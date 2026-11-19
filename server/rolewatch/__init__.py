@@ -1,0 +1,1 @@
+"""Rolewatch application."""
