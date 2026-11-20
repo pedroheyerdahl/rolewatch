@@ -15,7 +15,7 @@ from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .exa import discovery_run, watch
 from .graph import build_graph
 from .store import (assessment_mode, database_url, db, enqueue_run, initialize, employer_suppression,
-                    posting_id, profile_data, record_presence, record_status, settle_run, version_posting)
+                    posting_id, profile_data, record_presence, record_status, settle_run, version_posting, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
@@ -119,8 +119,10 @@ def process_assessment(task, graph):
             if current["current_version"] == task["version"] and current["status"] == "Not applied yet":
                 record_status(conn, task["job_id"], "Decided not to apply")
         if not paused and data["outcome"] in ("strong", "plausible"):
-            # An employer with one matching role is worth checking on every search.
-            watch(conn, task["input"]["posting"]["url"])
+            # An employer with one matching role is worth checking on every search. Discovery
+            # already resolved the board; a public job URL does not always name it.
+            for lead in conn.execute("SELECT DISTINCT board FROM discovery_leads WHERE job_id=%s", (task["job_id"],)).fetchall():
+                watch_board(conn, **lead["board"])
         if task["run_id"]:
             settle_run(conn, task["run_id"])
 
@@ -176,6 +178,9 @@ def main():
         # Employers the candidate applied to demonstrably post wanted roles.
         for job in ownership.execute("SELECT url FROM jobs WHERE status IN ('Submitted','Interviewing','Offer','Rejected')").fetchall():
             watch(ownership, job["url"])
+        for lead in ownership.execute("""SELECT DISTINCT l.board FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
+                                         WHERE j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
+            watch_board(ownership, **lead["board"])
         ownership.commit()
         saver.setup()
         graph = build_graph(saver)

@@ -109,7 +109,7 @@ def start_search(client):
     return run
 
 
-def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_history(search_stack):
+def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_history(search_stack, monkeypatch):
     client, calls = search_stack
     run = start_search(client)
     worker.process_run(run)
@@ -136,7 +136,11 @@ def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_histo
     with db() as conn:
         conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run["id"],))
         settle_run(conn, run["id"])
+    # Only a query that already succeeded gets a cutoff. A new one searches without it.
+    assert calls["since"] == [None, None]
+    monkeypatch.setattr(exa, "configured_queries", lambda _profile: [("first", "query one"), ("third", "query three")])
     worker.process_run(start_search(client))
+    assert calls["since"][2] and calls["since"][3] is None
     assert client.get("/api/runs").json()[0]["new_versions"] == 0
     assert client.get("/api/jobs/" + job_id).json()["status"] == "Submitted"
     listed = client.get("/api/jobs/browse", params={"status": "Submitted"}).json()

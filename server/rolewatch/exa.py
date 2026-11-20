@@ -128,19 +128,21 @@ def discovery_run(run):
         with db() as conn:
             plan = configured_queries(profile_data(conn))
             conn.execute("UPDATE runs SET search_plan=%s WHERE id=%s", (Jsonb(plan), run["id"]))
-    with db() as conn:
-        # Repeat searches return the same pages, so ask only for what was published since the last one.
-        # shortcut: two days of overlap cover Exa's indexing delay, widen if new postings are missed.
-        since = conn.execute(
-            """SELECT to_char(max(created_at) - interval '2 days', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at
-               FROM runs WHERE kind='search' AND id<>%s AND sources::text LIKE '%%"exa:%%'""", (run["id"],),
-        ).fetchone()["at"]
     if not any(receipt.get("stop") for receipt in receipts):
         for label, query, *_ in plan:
             query_id = "exa:" + label
             if query_id in finished:
                 continue
-            receipt = {"id": query_id, "name": label, "state": "ok", "seen": 0, "error": None}
+            receipt = {"id": query_id, "name": label, "query": query, "state": "ok", "seen": 0, "error": None}
+            with db() as conn:
+                # Repeat searches return the same pages, so ask only for what was published since this
+                # query last succeeded. A new or changed query has no cutoff.
+                # shortcut: two days of overlap cover Exa's indexing delay, widen if new postings are missed.
+                since = conn.execute(
+                    """SELECT to_char(max(r.created_at) - interval '2 days', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at
+                       FROM runs r, jsonb_array_elements(r.sources) x
+                       WHERE r.id<>%s AND x->>'query'=%s AND x->>'state'='ok'""", (run["id"], query),
+                ).fetchone()["at"]
             try:
                 leads, cost = search(query + SCOPE, since)
                 receipt.update(seen=len(leads), cost_usd=cost)

@@ -13,10 +13,10 @@ _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
 # shortcut: a city listed without its country is recognized only if named here, extend when a board needs it.
 _BRAZIL = re.compile(r"\b(?:bra[sz]il|s[aã]o paulo|rio de janeiro|belo horizonte|bras[ií]lia|porto alegre"
                      r"|curitiba|campinas|florian[oó]polis|recife|fortaleza)\b")
-_REGION = re.compile(r"\b(?:latin america|latam|south america|americas|amer|worldwide|global|anywhere(?! in\b))\b")
-_REMOTE = re.compile(r"\b(?:remot[eoa]|anywhere|work from home)\b")
+_REGION = re.compile(r"\b(?:latin america|latam|south america|americas|amer|worldwide|world|global|international|anywhere(?! in\b))\b")
+_REMOTE = re.compile(r"\b(?:remot[eoa]|distributed|anywhere|work from home)\b")
 _OFFICE = re.compile(r"\b(?:hybrid|h[ií]brid[oa]|on-?site|presencial)\b")
-_UNPLACED = re.compile(r"\W*(?:remot[eoa])?\W*")
+_UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
 LOCAL_EMPLOYER = "Most of this employer's openings are local to Brazil"
 _HIDDEN_TAGS = ("script", "style", "noscript", "svg")
 _BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
@@ -256,10 +256,10 @@ def _salary(kind, raw):
     if kind == "ashby":
         pay = raw.get("compensation") if isinstance(raw.get("compensation"), dict) else {}
         tiers = [tier for tier in pay.get("compensationTiers") or [] if isinstance(tier, dict)]
-        if len(tiers) > 1:
-            # Several tiers are regional. Only one that names Brazil or a region containing it is comparable.
-            tiers = [tier for tier in tiers if (title := str(tier.get("title") or "").casefold())
-                     and (_BRAZIL.search(title) or _REGION.search(title))]
+        # A titled tier is regional or role-specific. It is comparable only if it names Brazil or a
+        # region containing it. An untitled tier is comparable only when it is the only one.
+        tiers = [tier for tier in tiers if (_BRAZIL.search(title) or _REGION.search(title)
+                                            if (title := str(tier.get("title") or "").casefold()) else len(tiers) == 1)]
         amounts = [part["maxValue"] for tier in tiers for part in tier.get("components") or []
                    if isinstance(part, dict) and part.get("compensationType") == "Salary"
                    and part.get("interval") == "1 YEAR" and part.get("currencyCode") == "USD"

@@ -89,6 +89,9 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(ashby("United States", "Remote", "United States", [("Buenos Aires", "Argentina"), ("Rio de Janeiro", "Brazil")]), "brazil")
         self.assertEqual(greenhouse("Latin America - Remote"), "brazil")
         self.assertEqual(greenhouse("Brazil (Remote)"), "brazil")
+        self.assertEqual(greenhouse("Remote - Anywhere in the world"), "brazil")
+        self.assertEqual(greenhouse("Remote - International"), "brazil")
+        self.assertEqual(greenhouse("Distributed"), "unknown")
         self.assertEqual(lever(["Anywhere in Latin America"], "remote"), "brazil")
         self.assertEqual(lever(["Buenos Aires", "Belo Horizonte"], "remote"), "brazil")
         # An office role is excluded wherever the office is.
@@ -169,6 +172,7 @@ class CollectorTests(unittest.TestCase):
         regional = [{"title": "US", "components": [part(maxValue=225000)]}, {"title": "LATAM", "components": [part(maxValue=146250)]}]
         self.assertEqual(_salary("ashby", ashby(*regional))[1], 146250)
         self.assertIsNone(_salary("ashby", ashby(regional[0], {"title": "CAN", "components": [part()]}))[1])
+        self.assertIsNone(_salary("ashby", ashby({"title": "United States", "components": [part(maxValue=90000)]}))[1])
         lever = lambda **pay: {"salaryRange": pay, "salaryDescriptionPlain": "About us. " * 60}
         self.assertEqual(_salary("lever", lever(min=150000, max=190000, currency="USD", interval="per-year-salary")),
                          ("USD 150,000 – 190,000 per year", 190000))

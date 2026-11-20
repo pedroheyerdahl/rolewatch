@@ -263,6 +263,10 @@ def get_criteria():
 
 @app.put("/api/criteria")
 def update_criteria(criteria: SearchCriteria):
+    # Titles only guide discovery. Screening matches a posting against the wanted work.
+    # Checked on save only, so criteria saved before this rule still load.
+    if not criteria.skills:
+        raise HTTPException(422, "Add the work you want.")
     with db() as conn:
         save_profile(conn, {**profile_data(conn, lock=True), "criteria": criteria.model_dump()})
     return criteria.model_dump()
