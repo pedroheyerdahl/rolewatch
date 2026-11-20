@@ -12,13 +12,15 @@ from psycopg.types.json import Jsonb
 
 from .collector import collect
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
-from .exa import discovery_run
+from .exa import discovery_run, watch
 from .graph import build_graph
 from .store import (assessment_mode, database_url, db, enqueue_run, initialize, employer_suppression,
-                    posting_id, profile_data, record_presence, record_status, settle_run, version_posting)
+                    posting_id, profile_data, record_presence, record_status, settle_run, version_posting, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
+# Assessments wait on the model, so a few run at once.
+CONCURRENT_ASSESSMENTS = 4
 
 
 def claim(conn, table: str):
@@ -82,7 +84,7 @@ def process_run(run):
             run = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
         discovery_run(run)
     with db() as conn:
-        settle_run(conn, run["id"])
+        settle_run(conn, run["id"], collected=True)
 
 
 def process_assessment(task, graph):
@@ -116,8 +118,28 @@ def process_assessment(task, graph):
             ).fetchone()
             if current["current_version"] == task["version"] and current["status"] == "Not applied yet":
                 record_status(conn, task["job_id"], "Decided not to apply")
+        if not paused and data["outcome"] in ("strong", "plausible"):
+            # An employer with one matching role is worth checking on every search. Discovery
+            # already resolved the board; a public job URL does not always name it.
+            for lead in conn.execute("SELECT DISTINCT board FROM discovery_leads WHERE job_id=%s", (task["job_id"],)).fetchall():
+                watch_board(conn, **lead["board"])
         if task["run_id"]:
             settle_run(conn, task["run_id"])
+
+
+def assess(task, graph):
+    try:
+        process_assessment(task, graph)
+    except Exception as exc:
+        LOG.exception("Assessment failed for %s", task["version"])
+        with db() as conn:
+            conn.execute(
+                "UPDATE assessments SET state=%s,error=%s WHERE version=%s",
+                ("queued" if task["attempts"] < MAX_ATTEMPTS else "error",
+                 f"{type(exc).__name__}: {str(exc)[:300]}", task["version"]),
+            )
+            if task["run_id"]:
+                settle_run(conn, task["run_id"])
 
 
 def scheduled_run(now, started_at, times):
@@ -153,30 +175,26 @@ def main():
         # still marked running was abandoned by a previous worker.
         ownership.execute("UPDATE runs SET state='queued' WHERE state='running'")
         ownership.execute("UPDATE assessments SET state='queued' WHERE state='running'")
+        # Employers the candidate applied to demonstrably post wanted roles.
+        for job in ownership.execute("SELECT url FROM jobs WHERE status IN ('Submitted','Interviewing','Offer','Rejected')").fetchall():
+            watch(ownership, job["url"])
+        for lead in ownership.execute("""SELECT DISTINCT l.board FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
+                                         WHERE j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
+            watch_board(ownership, **lead["board"])
         ownership.commit()
         saver.setup()
         graph = build_graph(saver)
+        pool = ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS)
         next_schedule_check = 0
         while True:
             if times and time.monotonic() >= next_schedule_check:
                 scheduled_run(datetime.now(timezone), started_at, times)
                 next_schedule_check = time.monotonic() + 30
             with db() as conn:
-                task = claim(conn, "assessments")
-                run = None if task else claim(conn, "runs")
-            if task:
-                try:
-                    process_assessment(task, graph)
-                except Exception as exc:
-                    LOG.exception("Assessment failed for %s", task["version"])
-                    with db() as conn:
-                        conn.execute(
-                            "UPDATE assessments SET state=%s,error=%s WHERE version=%s",
-                            ("queued" if task["attempts"] < MAX_ATTEMPTS else "error",
-                             f"{type(exc).__name__}: {str(exc)[:300]}", task["version"]),
-                        )
-                        if task["run_id"]:
-                            settle_run(conn, task["run_id"])
+                tasks = [task for _ in range(CONCURRENT_ASSESSMENTS) if (task := claim(conn, "assessments"))]
+                run = None if tasks else claim(conn, "runs")
+            if tasks:
+                list(pool.map(lambda task: assess(task, graph), tasks))
             elif run:
                 try:
                     process_run(run)

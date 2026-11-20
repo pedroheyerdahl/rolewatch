@@ -68,9 +68,14 @@ Then assess fit. strong or plausible needs a posting quote mapped to at least on
 fact. Ordinary growth gaps can be plausible. excluded needs a quoted role, level or hard
 requirement conflict. Missing retrieval evidence does not prove a missing skill. Unknown
 location, pay, exact years of experience and tool differences are uncertainties the
-applicant can check with the employer, never questions. location_scope is already
-resolved in code. Ask about geography only if the posting requires a specific city or
-travel.
+applicant can check with the employer, never questions.
+
+The candidate works remotely from Brazil for employers based abroad. location_scope is
+what the posting's location fields establish: brazil means remote and open to Brazil,
+unknown means the fields do not say. In either case read the posting itself. Exclude,
+with the quote, a role that requires working from an office, or residence or work
+authorization somewhere that leaves Brazil out. Without such a requirement, an unknown
+scope is an uncertainty.
 
 Use needs_review, with one concise review_question, only for a grounded fit that hinges
 on a mandatory fact the applicant alone can settle and that changes whether to apply,
@@ -86,7 +91,7 @@ def facts_gate(posting: dict, profile: dict) -> dict | None:
     """Exclusions provable from normalized posting fields, before any model call."""
     if posting["location_scope"] == "excluded":
         evidence = posting.get("location_evidence") or posting["location"]
-        return result("excluded", "The opening explicitly restricts work to locations outside Brazil.",
+        return result("excluded", "The opening is office-based, based outside Brazil, or with a Brazil-local employer.",
                       [dict(quote=evidence, fact_ids=[])])
     unmet = sorted(set(posting["required_languages"]) - set(profile["languages"]))
     if unmet:

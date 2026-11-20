@@ -33,6 +33,8 @@ def test_saved_criteria_replace_the_defaults_and_drive_discovery_queries():
     assert "MCP" in configured_queries(data)[1][1]
     # A profile saved before a field existed picks up that field's default.
     assert criteria_from({"criteria": {"titles": ["AI Architect"]}})["avoid"] == SearchCriteria().avoid
+    # Criteria saved before wanted work was required still load.
+    assert criteria_from({"criteria": {"titles": ["AI Architect"], "skills": []}})["skills"] == []
     with pytest.raises(ValueError, match="at least the reference"):
         SearchCriteria(salary_reference=200000, salary_preferred=150000)
 
@@ -100,6 +102,7 @@ def test_api_keeps_criteria_and_experience_separate_and_retrieval_embeds_each_fa
         saved = client.put("/api/profile", json={"facts": first["facts"], "languages": [" English", "english"]}).json()
         assert saved["languages"] == ["english"] and saved["resume"] == first["resume"]
         assert client.get("/api/criteria").json() == criteria
+        assert client.put("/api/criteria", json={**criteria, "skills": []}).status_code == 422
         duplicate = {"facts": [first["facts"][0]] * 2, "languages": []}
         assert client.put("/api/profile", json=duplicate).status_code == 422
 

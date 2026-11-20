@@ -72,7 +72,6 @@ POSTING = {
 LEADS = [
     {"url": POSTING["url"], "title": "Exact opening", "highlight": "Own production agent workflows."},
     {"url": "https://jobs.ashbyhq.com/fixture/stale", "title": "Stale opening", "highlight": ""},
-    {"url": "https://custom.example/careers/job", "title": "Custom careers site", "highlight": ""},
 ]
 
 
@@ -84,11 +83,11 @@ def search_stack(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
     monkeypatch.setenv("EXA_API_KEY", "stub")
     monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
-    monkeypatch.delenv("ROLEWATCH_EXA_JOB_SITES", raising=False)
-    calls = {"searches": [], "boards": []}
+    calls = {"searches": [], "since": [], "boards": []}
 
-    def search(query, include_domains=None):
+    def search(query, since=None):
         calls["searches"].append(query)
+        calls["since"].append(since)
         assert "Brazil" in query
         return LEADS, 0.007
 
@@ -110,7 +109,7 @@ def start_search(client):
     return run
 
 
-def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_history(search_stack):
+def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_history(search_stack, monkeypatch):
     client, calls = search_stack
     run = start_search(client)
     worker.process_run(run)
@@ -122,7 +121,7 @@ def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_histo
     job_id = digest(POSTING["key"])[:24]
     with db() as conn:
         leads = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s", (run["id"],)).fetchall()
-        assert {lead["state"]: lead["job_id"] for lead in leads} == {"verified": job_id, "not_listed": None, "manual": None}
+        assert {lead["state"]: lead["job_id"] for lead in leads} == {"verified": job_id, "not_listed": None}
         conn.execute("UPDATE assessments SET state='running' WHERE run_id=%s", (run["id"],))
         stored = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
     assert client.get("/api/runs").json()[0]["current_assessment"] == {"title": "AI Engineer", "company": "Fixture"}
@@ -137,7 +136,11 @@ def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_histo
     with db() as conn:
         conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run["id"],))
         settle_run(conn, run["id"])
+    # Only a query that already succeeded gets a cutoff. A new one searches without it.
+    assert calls["since"] == [None, None]
+    monkeypatch.setattr(exa, "configured_queries", lambda _profile: [("first", "query one"), ("third", "query three")])
     worker.process_run(start_search(client))
+    assert calls["since"][2] and calls["since"][3] is None
     assert client.get("/api/runs").json()[0]["new_versions"] == 0
     assert client.get("/api/jobs/" + job_id).json()["status"] == "Submitted"
     listed = client.get("/api/jobs/browse", params={"status": "Submitted"}).json()

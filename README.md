@@ -27,7 +27,7 @@ Rolewatch starts with three example employer boards. To watch your own, import t
 python3 scripts/import_sources.py /path/to/sources.json
 ```
 
-The importer accepts an array or a `{"feeds": [...]}` object with `name`, `kind`, and `url`. It supports public Ashby, Greenhouse, and Lever boards, including EU Lever, and reports rows it could not import.
+The importer accepts an array or a `{"feeds": [...]}` object with `name`, `kind`, and `url`. It supports public Ashby, Greenhouse, Lever, and Workable boards, including EU Lever, and reports rows it could not import.
 
 ### Bring over an existing tracker
 
@@ -55,17 +55,17 @@ Choose chat models that support structured output. The verification model is opt
 
 1. Create or edit the repo's `.env`. Add `EXA_API_KEY=your-key` while keeping the settings above if you want AI screening as well. Discovery works with manual review when you leave the OpenAI settings blank.
 2. Run `docker compose up --build -d --wait` and open [Rolewatch](http://localhost:3039). Set your targets in **Search criteria** and import a résumé and add languages in **Profile** before running model screening.
-3. On **Jobs**, select **Run search**. The worker groups your target titles four to a query and your target work eight to a query, with up to 20 results per query. Set `ROLEWATCH_EXA_JOB_SITES` to a comma-separated list of public job-site domains or paths to repeat each query across those sites. Exa receives your target titles and work. Rolewatch follows unambiguous links to supported employer postings and verifies the exact requisition before screening. Unresolved links remain in the local discovery log. Rolewatch reuses assessments for unchanged requisitions.
+3. On **Jobs**, select **Run search**. The worker groups your target titles four to a query and your target work eight to a query, with up to 20 results per query. Queries are restricted to the Ashby, Greenhouse, Lever, and Workable posting hosts, so every result can be verified, and after the first search they ask only for pages published since the previous one. Exa receives your target titles and work. Rolewatch verifies the exact requisition on the employer's board before screening. It starts watching a board when one of its roles matches, and the boards of jobs you applied to. Rolewatch reuses assessments for unchanged requisitions.
 
 ### Schedule searches
 
 Set `ROLEWATCH_SEARCH_TIMES=08:00,19:00` in `.env` and run `docker compose up -d`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. With an Exa key, the first search of the day also runs Exa discovery. A search already in progress takes priority and satisfies the slot if it finishes after the scheduled time. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches. Set the times to blank to disable the schedule.
 
-Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries. Links that could not be matched to a supported employer board stay in the `discovery_leads` table for diagnostics.
+Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries.
 
 ## How it works
 
-Next.js provides the jobs, search criteria, and profile screens. FastAPI exposes the data and review actions. The worker reads the public Ashby, Greenhouse, and Lever board APIs directly, records source health and hashes material evidence before queuing work. Postgres keeps posting identity, application status and graph checkpoints. LangChain produces structured assessments. LangGraph routes confirmed conflicts, fit review, blind verification and human decisions. Postgres full-text search and pgvector retrieve relevant experience facts.
+Next.js provides the jobs, search criteria, and profile screens. FastAPI exposes the data and review actions. The worker reads the public Ashby, Greenhouse, Lever, and Workable board APIs directly, records source health and hashes material evidence before queuing work. Postgres keeps posting identity, application status and graph checkpoints. LangChain produces structured assessments. LangGraph routes confirmed conflicts, fit review, blind verification and human decisions. Postgres full-text search and pgvector retrieve relevant experience facts.
 
 See the [architecture](docs/ARCHITECTURE.md) and [implementation plan](docs/superpowers/plans/2026-11-19-rolewatch.md).
 
