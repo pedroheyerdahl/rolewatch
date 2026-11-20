@@ -2,6 +2,7 @@
 import logging
 import os
 import time
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -10,12 +11,12 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
 from psycopg.types.json import Jsonb
 
-from .collector import collect
+from .collector import DETAIL_BOARDS, collect, posting_key
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
-from .exa import discovery_run, watch
+from .exa import ats_lead, discovery_run
 from .graph import build_graph
-from .store import (assessment_mode, database_url, db, enqueue_run, initialize, employer_suppression,
-                    posting_id, profile_data, record_presence, record_status, settle_run, version_posting, watch_board)
+from .store import (APPLIED_STATUSES, assessment_mode, database_url, db, enqueue_run, ingest_posting, initialize, posting_id,
+                    profile_data, record_presence, record_status, settle_run, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
@@ -36,7 +37,7 @@ def claim(conn, table: str):
     return conn.execute("""
         UPDATE assessments task SET state='running',attempts=task.attempts+1 FROM (
             SELECT a.version,
-                   j.current_version=a.version AND j.status='Not applied yet'
+                   j.duplicate_of IS NULL AND j.current_version=a.version AND j.status='Not applied yet'
                    AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS actionable
             FROM assessments a
             JOIN jobs j ON j.id=a.job_id
@@ -64,9 +65,16 @@ def claim_work(conn):
 def source_run(run):
     kind = run["kind"]
     mode = assessment_mode(kind)
+    known = defaultdict(list)
     with db() as conn:
         profile = DEMO_PROFILE if kind == "demo" else profile_data(conn)
         sources = DEMO_SOURCES if kind == "demo" else conn.execute("SELECT * FROM sources ORDER BY name").fetchall()
+        if kind != "demo":
+            for row in conn.execute("""SELECT s.id,j.url FROM sources s
+                JOIN job_sources p ON p.source_id=s.id AND p.on_board
+                JOIN jobs j ON j.id=p.job_id
+                WHERE s.kind IN ('workday','smartrecruiters') AND j.status='Not applied yet' AND j.duplicate_of IS NULL"""):
+                known[row["id"]].append(row["url"])
 
     receipts = list(run["sources"])
     # Resume finished boards after interruption. Each board commits its receipt and queue together.
@@ -76,7 +84,8 @@ def source_run(run):
     pending = [source for source in sources if source["id"] not in finished]
     for start in range(0, len(pending), 4):
         with ThreadPoolExecutor(max_workers=4) as pool:
-            fetching = {pool.submit(collect_board, source): source for source in pending[start:start + 4]}
+            fetching = {pool.submit(collect_board, source, **({"known_urls": known[source["id"]]}
+                if known[source["id"]] else {})): source for source in pending[start:start + 4]}
             for future in as_completed(fetching):
                 source = fetching[future]
                 receipt = {"id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
@@ -87,10 +96,10 @@ def source_run(run):
                         new = 0
                         seen_ids = []
                         for posting in postings:
-                            if kind != "demo" and employer_suppression(conn, posting) in ("known", "excluded"):
-                                continue
-                            new += version_posting(conn, posting, profile, mode, run["id"])
-                            seen_ids.append(posting_id(posting))
+                            job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"])
+                            new += queued
+                            if job_id:
+                                seen_ids.append(job_id)
                         record_presence(conn, source["id"], seen_ids, complete=True)
                         conn.execute(
                             "UPDATE runs SET sources=%s, seen=seen+%s, new_versions=new_versions+%s WHERE id=%s",
@@ -191,9 +200,8 @@ def scheduled_run(now, started_at, times):
                     AND COALESCE(collection_started_at, created_at) >= %s) AS searched_today
         """, (slot, midnight)).fetchone()
         if due["due"]:
-            # Web discovery runs once a day. Later slots only refresh the watched boards.
-            use_exa = os.getenv("EXA_API_KEY", "").strip() and not due["searched_today"]
-            enqueue_run(conn, "search" if use_exa else "live")
+            # Public discovery runs once a day. Later slots only refresh the watched boards.
+            enqueue_run(conn, "live" if due["searched_today"] else "search")
 
 
 def main():
@@ -211,8 +219,18 @@ def main():
         ownership.execute("UPDATE runs SET state='queued' WHERE state='running'")
         ownership.execute("UPDATE assessments SET state='queued' WHERE state='running'")
         # Employers the candidate applied to demonstrably post wanted roles.
-        for job in ownership.execute("SELECT url FROM jobs WHERE status IN ('Submitted','Interviewing','Offer','Rejected')").fetchall():
-            watch(ownership, job["url"])
+        for job in ownership.execute("""SELECT id,url,company,status FROM jobs
+            WHERE duplicate_of IS NULL AND status<>'Not applied yet'""").fetchall():
+            lead = ats_lead(job["url"])
+            if not lead:
+                continue
+            board, req = lead
+            if board["kind"] in DETAIL_BOARDS:
+                native_id = posting_id({"key": posting_key(board["kind"], board["url"], req)})
+                if native_id != job["id"]:
+                    ownership.execute("INSERT INTO known_jobs(id) VALUES (%s) ON CONFLICT DO NOTHING", (native_id,))
+            if job["status"] in APPLIED_STATUSES:
+                watch_board(ownership, **{**board, "name": job["company"]})
         for lead in ownership.execute("""SELECT DISTINCT l.board FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
                                          WHERE j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
             watch_board(ownership, **lead["board"])

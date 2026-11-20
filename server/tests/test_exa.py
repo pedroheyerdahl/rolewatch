@@ -13,6 +13,9 @@ from rolewatch import exa
     ("https://jobs.eu.lever.co/acme/abc/apply", "lever", "abc"),
     ("https://boards.greenhouse.io/acme/jobs/42?gh_src=x", "greenhouse", "42"),
     ("https://apply.workable.com/acme/j/37A90941C3/apply", "workable", "37a90941c3"),
+    ("https://abb.wd3.myworkdayjobs.com/en-US/External_Career_Page/job/Global-AI-Solution-Engineer_JR00051137-1", "workday", "jr00051137"),
+    ("https://vigil-global.breezy.hr/p/c4035bc588f101-data-ml-engineer", "breezy", "c4035bc588f101"),
+    ("https://jobs.smartrecruiters.com/Talan/744000000000001-staff-data-engineer", "smartrecruiters", "744000000000001"),
 ])
 def test_resolves_exact_supported_opening(url, kind, req):
     board, requisition = exa.ats_lead(url)
@@ -28,6 +31,9 @@ def test_resolves_exact_supported_opening(url, kind, req):
     "https://user@jobs.lever.co/acme/abc",
     "https://jobs.lever.co/acme/%2Fetc",
     "https://apply.workable.com/j/6AFC2BDFA3",
+    "https://abb.wd3.myworkdayjobs.com.evil.test/External/job/Engineer_JR10",
+    "https://abb.wd3.myworkdayjobs.com/External/job/%2e%2e/Engineer_JR10",
+    "https://vigil-global.breezy.hr/p/%2e%2e",
 ])
 def test_unknown_or_untrusted_urls_are_never_fetched_as_boards(url):
     assert exa.ats_lead(url) is None
@@ -55,7 +61,8 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
         assert body["numResults"] == 20 and body["type"] == "auto" and body["userLocation"] == "BR"
         assert body["startPublishedDate"] == "2026-11-18T00:00:00Z"
         assert set(body["includeDomains"]) == {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co", "apply.workable.com",
-                                               "job-boards.greenhouse.io", "boards.greenhouse.io"}
+                                               "job-boards.greenhouse.io", "boards.greenhouse.io", "myworkdayjobs.com",
+                                               "breezy.hr", "jobs.smartrecruiters.com"}
         assert sent.full_url == "https://api.exa.ai/search"
         exa.search("First search")
         assert "startPublishedDate" not in json.loads(request.call_args.args[0].data)
@@ -69,6 +76,21 @@ def test_no_key_fails_before_network(monkeypatch):
     with patch.object(exa.OPENER, "open") as opener, pytest.raises(exa.SearchError, match="EXA_API_KEY"):
         exa.search("Test")
     opener.assert_not_called()
+
+
+def test_hacker_news_checks_only_new_posts_and_requires_an_exact_employer_link(monkeypatch):
+    active = "https://jobs.ashbyhq.com/employer/requisition"
+    responses = {
+        "jobstories.json": [11, 12, 13, 14],
+        "12.json": {"type": "job", "url": active, "title": "Staff AI Engineer"},
+        "13.json": {"type": "job", "url": "https://employer.test/careers"},
+        "14.json": {"type": "job", "url": active, "deleted": True},
+    }
+    monkeypatch.setattr(exa, "_fetch_json", lambda url: responses[url.rsplit("/", 1)[-1]])
+    items, checked, leads = exa.hacker_news({11})
+    assert items == [11, 12, 13, 14]
+    assert checked == 3
+    assert leads == [{"url": active, "title": "Staff AI Engineer", "highlight": ""}]
 
 
 def test_reordered_terms_keep_exa_query_text_and_batches_stable():

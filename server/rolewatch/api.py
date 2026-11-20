@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, field_validator
 
 from . import resume
+from .collector import SOURCE_KINDS
 from .criteria import SearchCriteria, criteria_from
 from .store import STATUSES, add_source, db, enqueue_run, initialize, profile_data, record_status, save_profile
 
@@ -59,7 +60,7 @@ class Profile(BaseModel):
 
 class SourceRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    kind: Literal["ashby", "greenhouse", "lever", "workable"]
+    kind: Literal[SOURCE_KINDS]
     url: str = Field(min_length=1, max_length=1000)
 
 
@@ -72,7 +73,7 @@ def health():
 
 # Which jobs the inbox shows. Demo postings live in their own workspace.
 JOBS = "FROM jobs j LEFT JOIN assessments a ON a.version=j.current_version"
-IN_WORKSPACE = "COALESCE((j.posting->'raw'->>'demo')::boolean,false)=%(demo)s"
+IN_WORKSPACE = "j.duplicate_of IS NULL AND COALESCE((j.posting->'raw'->>'demo')::boolean,false)=%(demo)s"
 UNACTED = ("j.status='Not applied yet' AND j.posting->>'location_scope' IS DISTINCT FROM 'excluded'"
            " AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)")
 MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"

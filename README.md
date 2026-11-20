@@ -27,7 +27,9 @@ Rolewatch starts with three example employer boards. To watch your own, import t
 python3 scripts/import_sources.py /path/to/sources.json
 ```
 
-The importer accepts an array or a `{"feeds": [...]}` object with `name`, `kind`, and `url`. It supports public Ashby, Greenhouse, Lever, and Workable boards, including EU Lever, and reports rows it could not import.
+The importer accepts an array or a `{"feeds": [...]}` object with `name`, `kind`, and `url`. It supports public Ashby, Greenhouse, Lever, Workable, Workday, Breezy HR, and SmartRecruiters boards, including EU Lever.
+
+Workday and SmartRecruiters watches paginate regional queries for Brazil, Latin America, and worldwide remote work. Roles already seen on those boards are rechecked by their exact employer link. Breezy watches read the full published board. Exa leads from these platforms are checked against their exact employer requisition.
 
 ### Bring over an existing tracker
 
@@ -55,17 +57,19 @@ Choose chat models that support structured output. The verification model is opt
 
 1. Create or edit the repo's `.env`. Add `EXA_API_KEY=your-key` while keeping the settings above if you want AI screening as well. Discovery works with manual review when you leave the OpenAI settings blank.
 2. Run `docker compose up --build -d --wait` and open [Rolewatch](http://localhost:3039). Set your targets in **Search criteria** and import a résumé and add languages in **Profile** before running model screening.
-3. On **Jobs**, select **Run search**. The worker groups your target titles four to a query and your target work eight to a query, with up to 20 results per query. Queries are restricted to the Ashby, Greenhouse, Lever, and Workable posting hosts, so every result can be verified, and after the first search they ask only for pages published since the previous one. Exa receives your target titles and work. Rolewatch verifies the exact requisition on the employer's board before screening. It starts watching a board when one of its roles matches, and the boards of jobs you applied to. Rolewatch reuses assessments for unchanged requisitions.
+3. On **Jobs**, select **Run search**. The worker groups your target titles four to a query and your target work eight to a query, with up to 20 results per query. Queries target supported employer posting hosts and use a publication cutoff from the previous successful search. Exa receives your target titles and work. Rolewatch verifies the exact requisition on the employer's board before screening. It starts watching a board when one of its roles matches, and the boards of jobs you applied to. Rolewatch reuses assessments for unchanged requisitions.
 
 ### Schedule searches
 
-Set `ROLEWATCH_SEARCH_TIMES=08:00,19:00` in `.env` and run `docker compose up -d`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. With an Exa key, the first search of the day also runs Exa discovery. A collection that starts during the slot satisfies it. When an earlier search is still screening, the next collection runs between batches. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches. Set the times to blank to disable the schedule.
+Set `ROLEWATCH_SEARCH_TIMES=08:00,19:00` in `.env` and run `docker compose up -d`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. The first search of the day also checks new Hacker News Jobs posts for supported employer posting links and runs Exa discovery if a key is configured. A collection that starts during the slot satisfies it. When an earlier search is still screening, the next collection runs between batches. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches. Set the times to blank to disable the schedule.
 
 Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries.
 
+Discovery and watched boards share one opening record when they resolve to the same requisition or exact application link. Exact copies across supported hiring platforms can also share a record when the employer, title, location and full description match. Existing application status takes priority when Rolewatch reconciles duplicates.
+
 ## How it works
 
-Next.js provides the jobs, search criteria, and profile screens. FastAPI exposes the data and review actions. The worker reads the public Ashby, Greenhouse, Lever, and Workable board APIs directly, records source health and hashes material evidence before queuing work. Postgres keeps posting identity, application status and graph checkpoints. LangChain produces structured assessments. LangGraph routes confirmed conflicts, fit review, blind verification and human decisions. Postgres full-text search and pgvector retrieve relevant experience facts.
+Next.js provides the jobs, search criteria, and profile screens. FastAPI exposes the data and review actions. The worker reads employer boards directly, records source health and hashes material evidence before queuing work. Postgres keeps posting identity, application status and graph checkpoints. LangChain produces structured assessments. LangGraph routes confirmed conflicts, fit review, blind verification and human decisions. Postgres full-text search and pgvector retrieve relevant experience facts.
 
 See the [architecture](docs/ARCHITECTURE.md) and [implementation plan](docs/superpowers/plans/2026-11-19-rolewatch.md).
 

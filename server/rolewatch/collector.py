@@ -1,9 +1,11 @@
-"""Collect public Ashby, Greenhouse, Lever and Workable boards into normalized, evidence-preserving postings."""
+"""Collect public employer boards into normalized, evidence-preserving postings."""
+from concurrent.futures import ThreadPoolExecutor
 from html import unescape
 from html.parser import HTMLParser
 import json
 import re
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.error import HTTPError
+from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 MAX_RESPONSE_BYTES = 60_000_000
@@ -20,13 +22,38 @@ _UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
 LOCAL_EMPLOYER = "Most of this employer's openings are local to Brazil"
 _HIDDEN_TAGS = ("script", "style", "noscript", "svg")
 _BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
+_TENANT = r"[a-z0-9][a-z0-9-]{0,62}"
+_WORKDAY_HOST = re.compile(rf"({_TENANT})\.wd[0-9]+\.myworkdayjobs\.com")
+_BREEZY_HOST = re.compile(rf"({_TENANT})\.breezy\.hr")
+_WORKDAY_SITE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
+_WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({_WORKDAY_SITE})(/job/(?:[^/?#]+/)*[^/?#]+)")
+_BREEZY_POSTING = re.compile(r"/p/(([0-9a-f]{14})(?:-[A-Za-z0-9-]+)?)")
+_SMART_POSTING = re.compile(rf"/({_WORKDAY_SITE})/(\d+)(?:-[^/]+)?")
+DETAIL_BOARDS = frozenset(("workday", "breezy", "smartrecruiters"))
+PUBLIC_JOB_DOMAINS = ("myworkdayjobs.com", "breezy.hr", "jobs.smartrecruiters.com")
 # kind: (API hosts, board route, query that returns complete postings)
 _ROUTES = {
     "ashby": (("api.ashbyhq.com",), re.compile(r"^/posting-api/job-board/([^/]+)/?$"), "includeCompensation=true"),
     "greenhouse": (("boards-api.greenhouse.io",), re.compile(r"^/v1/boards/([^/]+)/jobs/?$"), "content=true"),
     "lever": (("api.lever.co", "api.eu.lever.co"), re.compile(r"^/v0/postings/([^/]+)/?$"), "mode=json"),
     "workable": (("apply.workable.com",), re.compile(r"^/api/v1/widget/accounts/([^/]+)/?$"), "details=true"),
+    "workday": (_WORKDAY_HOST, re.compile(rf"/wday/cxs/({_TENANT})/{_WORKDAY_SITE}/jobs/?"), ""),
+    "breezy": (_BREEZY_HOST, re.compile(r"/(json)/?"), ""),
+    "smartrecruiters": (("api.smartrecruiters.com",), re.compile(rf"/v1/companies/({_WORKDAY_SITE})/postings/?"), ""),
 }
+SOURCE_KINDS = tuple(_ROUTES)
+
+
+# Public posting hosts: kind, board API endpoint, path of one opening.
+_OPENING = r"/([^/]+)/([a-zA-Z0-9_-]+)"
+_BOARDS = {
+    "jobs.ashbyhq.com": ("ashby", "https://api.ashbyhq.com/posting-api/job-board/{}", _OPENING),
+    "jobs.lever.co": ("lever", "https://api.lever.co/v0/postings/{}", _OPENING),
+    "jobs.eu.lever.co": ("lever", "https://api.eu.lever.co/v0/postings/{}", _OPENING),
+    "job-boards.greenhouse.io": ("greenhouse", "https://boards-api.greenhouse.io/v1/boards/{}/jobs", r"/([^/]+)/jobs/(\d+)"),
+    "apply.workable.com": ("workable", "https://apply.workable.com/api/v1/widget/accounts/{}", r"/([^/]+)/j/([A-Za-z0-9]+)"),
+}
+_BOARDS["boards.greenhouse.io"] = _BOARDS["job-boards.greenhouse.io"]
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -57,7 +84,9 @@ def validate_source(kind: str, url: str) -> str:
     hosts, route, _ = _ROUTES[kind]
     match = route.fullmatch(parts.path)
     slug = unquote(match.group(1)) if match else ""
-    if (parts.hostname not in hosts or parts.fragment or not match
+    host = hosts.fullmatch(parts.hostname) if isinstance(hosts, re.Pattern) else parts.hostname in hosts
+    if (not host or parts.fragment or not match
+            or (kind == "workday" and host.group(1) != slug)
             or not _SLUG.fullmatch(slug) or slug in (".", "..") or "  " in slug):
         raise ValueError("Unsupported public ATS endpoint")
     # Query parameters are not part of board identity and can carry provider options.
@@ -67,7 +96,69 @@ def validate_source(kind: str, url: str) -> str:
 def posting_key(kind: str, board_url: str, requisition: str) -> str:
     board = urlsplit(board_url)
     slug = unquote(_ROUTES[kind][1].fullmatch(board.path).group(1))
+    if kind in DETAIL_BOARDS:
+        slug = board.hostname.split(".")[0] if kind == "breezy" else slug.lower()
     return f"{kind}:{board.hostname}:{slug}:{requisition}"
+
+
+def detail_board_lead(parts, path):
+    """Resolve a public job on a board that can fetch a single posting."""
+    host = parts.hostname
+    if (tenant := _WORKDAY_HOST.fullmatch(host)) and (match := _WORKDAY_POSTING.fullmatch(path)):
+        site, external = match.groups()
+        if any(unquote(piece) in (".", "..") or re.search(r"[/\\?#]", unquote(piece)) for piece in external.split("/")[2:]):
+            return None
+        req = external.rsplit("/", 1)[-1].rsplit("_", 1)[-1]
+        if not re.fullmatch(r"[A-Za-z0-9-]+", req):
+            return None
+        # Some Workday public URLs append the posting revision to a requisition.
+        req = re.sub(r"^([A-Za-z]+\d+)-\d+$", r"\1", req)
+        kind, name, board = "workday", tenant[1], f"https://{host}/wday/cxs/{tenant[1]}/{site}/jobs"
+    elif (tenant := _BREEZY_HOST.fullmatch(host)) and (match := _BREEZY_POSTING.fullmatch(path)):
+        kind, name, board, req = "breezy", tenant[1], f"https://{host}/json", match[2]
+    elif host == "jobs.smartrecruiters.com" and (match := _SMART_POSTING.fullmatch(path)):
+        name, req = match.groups()
+        kind, board = "smartrecruiters", f"https://api.smartrecruiters.com/v1/companies/{name}/postings"
+    else:
+        return None
+    return {"kind": kind, "name": name, "url": validate_source(kind, board)}, req.lower()
+
+
+def _parts(url):
+    if not isinstance(url, str) or len(url) > 2048 or re.search(r"\s|[\\\x00-\x1f]", url):
+        return None
+    try:
+        parts = https_parts(url)
+    except ValueError:
+        return None
+    return parts if parts.netloc.lower() == parts.hostname and "." in parts.hostname else None
+
+
+def _opening_path(parts):
+    return re.sub(r"/(?:apply|application)$", "", parts.path.rstrip("/"))
+
+
+def ats_lead(url: str):
+    """Derive a board and exact requisition from a supported public job URL."""
+    parts = _parts(url)
+    if not parts:
+        return None
+    path = _opening_path(parts)
+    if parts.hostname == "careers.turing.com" and (match := re.fullmatch(r"/job/apply/(\d+)", path)):
+        return {"name": "Turing", "kind": "greenhouse",
+                "url": "https://boards-api.greenhouse.io/v1/boards/turing/jobs"}, match[1]
+    if parts.hostname not in _BOARDS:
+        return detail_board_lead(parts, path)
+    kind, endpoint, pattern = _BOARDS[parts.hostname]
+    match = re.fullmatch(pattern, path)
+    if not match:
+        return None
+    slug, requisition = match.groups()
+    try:
+        board_url = validate_source(kind, endpoint.format(slug))
+    except ValueError:
+        return None
+    return {"name": slug, "kind": kind, "url": board_url}, requisition.lower()
 
 
 class _VisibleText(HTMLParser):
@@ -116,19 +207,28 @@ def _job_url(value):
     return urlunsplit(("https", parts.netloc.lower(), parts.path, parts.query, ""))
 
 
-def _fetch_json(url: str):
-    request = Request(url, headers={"Accept": "application/json", "User-Agent": "rolewatch"})
+def _fetch(url: str, accept: str, payload=None):
+    headers = {"Accept": accept, "User-Agent": "rolewatch"}
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+    request = Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
     with OPENER.open(request, timeout=25) as response:
         body = response.read(MAX_RESPONSE_BYTES + 1)
     if len(body) > MAX_RESPONSE_BYTES:
         raise ValueError("ATS response exceeded the size limit")
-    return json.loads(body)
+    return body
 
 
-def collect(source: dict) -> list[dict]:
+def _fetch_json(url: str, payload=None):
+    return json.loads(_fetch(url, "application/json", payload))
+
+
+def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
+    if kind in DETAIL_BOARDS:
+        return _collect_detail_board(source, exact_urls, known_urls)
     payload = _fetch_json(f"{source['url']}?{_ROUTES[kind][2]}")
     jobs = payload if kind == "lever" else payload.get("jobs") if isinstance(payload, dict) else None
     if not isinstance(jobs, list) or not all(isinstance(raw, dict) for raw in jobs):
@@ -146,6 +246,188 @@ def collect(source: dict) -> list[dict]:
                 posting["location_scope"] = "excluded"
                 posting["location_evidence"] += " | " + LOCAL_EMPLOYER
     return postings
+
+
+_REGIONAL_QUERIES = ("Brazil", "LATAM", "Latin America", "South America", "Worldwide remote", "Global remote", "Remote Americas")
+
+
+def _pages(fetch, rows_key, total_key, identity):
+    offset, seen = 0, set()
+    while True:
+        payload = fetch(offset)
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid paginated ATS response")
+        rows, total = payload.get(rows_key), payload.get(total_key)
+        if not isinstance(rows, list) or not isinstance(total, int) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError("Invalid paginated ATS response")
+        keys = {identity(row) for row in rows}
+        if (not rows and offset < total) or (keys and keys <= seen):
+            raise ValueError("ATS pagination stopped before the listing was complete")
+        seen.update(keys)
+        yield from rows
+        offset += len(rows)
+        if offset >= total:
+            return
+
+
+def _exact_routes(source, urls, *, strict):
+    routes = {}
+    for url in urls:
+        parts = https_parts(url)
+        path = re.sub(r"/(?:apply|application)$", "", parts.path.rstrip("/"))
+        lead = detail_board_lead(parts, path)
+        if not lead or lead[0]["url"].casefold() != source["url"].casefold():
+            if strict:
+                raise ValueError("Opening link does not belong to this board")
+            continue
+        routes[lead[1]] = path
+    return routes
+
+
+def _workday_detail(source, path):
+    board = source["url"][:-len("/jobs")]
+    parts = urlsplit(board)
+    site = parts.path.rsplit("/", 1)[-1]
+    public_url = f"https://{parts.hostname}/{site}{path}"
+    if not detail_board_lead(https_parts(public_url), f"/{site}{path}"):
+        raise ValueError("Invalid Workday opening path")
+    try:
+        data = _fetch_json(board + path)
+    except HTTPError as exc:
+        if exc.code == 403:
+            try:
+                if json.loads(exc.read(4096)).get("errorCode") == "S22":
+                    return None
+            except (ValueError, AttributeError):
+                pass
+        raise
+    info = data.get("jobPostingInfo") if isinstance(data, dict) else None
+    if not isinstance(info, dict):
+        raise ValueError("Invalid Workday posting response")
+    if info.get("posted") is False or info.get("canApply") is False:
+        return None
+    job_id, description = info.get("jobReqId"), info.get("jobDescription")
+    if not job_id or not info.get("title") or not description:
+        raise ValueError("Workday posting lacks an ID, title or description")
+    locations = [info.get("location"), *(info.get("additionalLocations") or [])]
+    places = [_plain(value) for value in locations if isinstance(value, str) and value.strip()]
+    return {"id": str(job_id), "title": info["title"], "url": public_url,
+            "company": data.get("hiringOrganization"),
+            "applyUrl": public_url + "/apply", "description": description,
+            "place_labels": places, "screening_locations": [x for x in places if _REMOTE.search(x.casefold())] or places,
+            "first_published": info.get("startDate")}
+
+
+class _BreezyDescription(_VisibleText):
+    def __init__(self):
+        super().__init__()
+        self.depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "div" and (self.depth or "description" in (dict(attrs).get("class") or "").split()):
+            self.depth += 1
+        if self.depth:
+            super().handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if self.depth:
+            super().handle_endtag(tag)
+            if tag == "div":
+                self.depth -= 1
+
+    def handle_data(self, data):
+        if self.depth:
+            super().handle_data(data)
+
+
+def _breezy_detail(source, row):
+    slug = row.get("friendly_id")
+    match = _BREEZY_POSTING.fullmatch(f"/p/{slug}")
+    if not match or match[2] != row.get("id") or not row.get("name"):
+        raise ValueError("Invalid Breezy listing identity")
+    url = source["url"][:-len("/json")] + match[0]
+    parser = _BreezyDescription()
+    parser.feed(_fetch(url, "text/html").decode("utf-8", errors="replace"))
+    parser.close()
+    description = _plain("".join(parser.parts))
+    if not description:
+        raise ValueError("Breezy opening lacks a published description")
+    locations = [loc for loc in (row.get("locations") or [row.get("location")]) if isinstance(loc, dict)]
+    places = [_plain(loc.get("name") or (loc.get("country") or {}).get("name")) for loc in locations]
+    remote = [place for place, loc in zip(places, locations)
+              if loc.get("is_remote") is True and not _OFFICE.search(str(loc.get("remote_details")).casefold())]
+    workplace = "Remote" if remote else ("OnSite" if locations and all(loc.get("is_remote") is False for loc in locations) else None)
+    return {**row, "title": row["name"], "url": url, "description": description,
+            "place_labels": places, "screening_locations": remote or places,
+            "workplaceType": workplace, "first_published": row.get("published_date")}
+
+
+def _smart_detail(source, req):
+    if not re.fullmatch(r"\d+", req):
+        raise ValueError("Invalid SmartRecruiters posting ID")
+    try:
+        data = _fetch_json(source["url"] + "/" + req)
+    except HTTPError as exc:
+        if exc.code in (404, 410):
+            return None
+        raise
+    if not isinstance(data, dict):
+        raise ValueError("Invalid SmartRecruiters posting response")
+    if data.get("active") is False:
+        return None
+    sections = (data.get("jobAd") or {}).get("sections") or {}
+    description = "\n\n".join(f"<h3>{item.get('title') or ''}</h3>{item['text']}"
+                              for item in sections.values() if isinstance(item, dict) and item.get("text"))
+    if str(data.get("id")) != req or not data.get("postingUrl") or not data.get("name") or not description:
+        raise ValueError("Invalid SmartRecruiters posting details")
+    loc = data.get("location") or {}
+    label = loc.get("fullLocation") or ", ".join(str(loc[k]) for k in ("city", "region", "country") if loc.get(k))
+    workplace = "Hybrid" if loc.get("hybrid") is True else ("Remote" if loc.get("remote") is True else
+                 "OnSite" if loc.get("remote") is False else None)
+    return {**data, "title": data["name"], "url": data["postingUrl"], "description": description,
+            "place_labels": [label], "workplaceType": workplace, "first_published": data.get("releasedDate")}
+
+
+def _collect_detail_board(source, exact_urls, known_urls):
+    kind, board = source["kind"], source["url"]
+    exact = _exact_routes(source, exact_urls or known_urls, strict=bool(exact_urls))
+    if kind == "breezy":
+        rows = _fetch_json(board)
+        if not isinstance(rows, list) or not all(isinstance(row, dict) and row.get("id") for row in rows):
+            raise ValueError("Invalid Breezy board response")
+        targets = [row for row in rows if not exact_urls or row["id"] in exact]
+        fetch = lambda row: _breezy_detail(source, row)
+    elif kind == "workday":
+        targets = {path.split("/job/", 1)[1] for path in exact.values()}
+        if not exact_urls:
+            for query in _REGIONAL_QUERIES:
+                for row in _pages(lambda offset: _fetch_json(board, {"limit": 20, "offset": offset,
+                                  "searchText": query, "appliedFacets": {}}), "jobPostings", "total",
+                                  lambda row: row["externalPath"]):
+                    path = row["externalPath"]
+                    if not isinstance(path, str) or not path.startswith("/job/"):
+                        raise ValueError("Invalid Workday listing path")
+                    targets.add(path[len("/job/"):])
+        fetch = lambda path: _workday_detail(source, "/job/" + path)
+    else:
+        targets = set(exact)
+        if not exact_urls:
+            for params in ({"country": "br"}, *({"q": query} for query in _REGIONAL_QUERIES)):
+                for row in _pages(lambda offset: _fetch_json(board + "?" + urlencode(
+                    {**params, "offset": offset, "limit": 100})), "content", "totalFound", lambda row: row["id"]):
+                    targets.add(str(row["id"]))
+        fetch = lambda req: _smart_detail(source, req)
+    if isinstance(targets, set):
+        targets = sorted(targets)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        rows = [row for row in pool.map(fetch, targets) if row is not None]
+    postings = {}
+    for row in rows:
+        employer = row.get("company")
+        company = employer.get("name") if isinstance(employer, dict) else None
+        posting = _normalize({**source, "company": company or source["name"]}, row)
+        postings[posting["key"]] = posting
+    return list(postings.values())
 
 
 def _normalize(source: dict, raw: dict) -> dict:
@@ -175,7 +457,7 @@ def _description(kind, raw):
     if kind == "ashby":
         fields = [("Role", raw.get("descriptionPlain") or raw.get("descriptionHtml")),
                   ("Compensation", raw.get("compensation", {}).get("compensationTierSummary") if isinstance(raw.get("compensation"), dict) else None)]
-    elif kind in ("greenhouse", "workable"):
+    elif kind in ("greenhouse", "workable") or kind in DETAIL_BOARDS:
         fields = [("Role", raw.get("content") or raw.get("description"))]
     else:
         fields = [("Role", raw.get("description") or raw.get("descriptionPlain")),
@@ -220,9 +502,11 @@ def _places(kind, raw):
     elif kind == "lever":
         categories = raw.get("categories") if isinstance(raw.get("categories"), dict) else {}
         places = categories.get("allLocations") or [categories.get("location")]
-    else:
+    elif kind == "workable":
         places = [", ".join(str(item[key]) for key in ("city", "region", "country") if item.get(key))
                   for item in raw.get("locations") or [] if isinstance(item, dict)]
+    else:
+        places = raw.get("place_labels", [])
     return list(dict.fromkeys(_plain(place) for place in places if isinstance(place, str) and _plain(place)))
 
 
@@ -233,14 +517,14 @@ def _location(kind, raw):
     elsewhere, and unknown when the fields settle neither. Reading the posting text is the model's job.
     """
     labels = _places(kind, raw)
-    text = [label.casefold() for label in labels]
+    text = [label.casefold() for label in raw.get("screening_locations", labels)]
     named = [label for label in text if not _UNPLACED.fullmatch(label)]
     open_to_brazil = any(_BRAZIL.search(label) or _REGION.search(label) for label in named)
     stated = re.sub(r"[\s_-]", "", str(raw.get("workplaceType") or "")).casefold()
     office = stated in ("hybrid", "onsite") or any(_OFFICE.search(label) for label in text)
     remote = (stated == "remote" or raw.get("telecommuting") is True
               or any(_REMOTE.search(label) or _REGION.search(label) for label in text))
-    if office or (named and not open_to_brazil):
+    if office or (named and not open_to_brazil and (remote or kind not in DETAIL_BOARDS)):
         scope = "excluded"
     else:
         scope = "brazil" if remote and open_to_brazil else "unknown"
@@ -265,6 +549,8 @@ def _salary(kind, raw):
                    and part.get("interval") == "1 YEAR" and part.get("currencyCode") == "USD"
                    and isinstance(part.get("maxValue"), (int, float))]
         text, top = _plain(pay.get("compensationTierSummary")), max(amounts, default=None)
+    elif kind == "breezy" and isinstance(raw.get("salary"), str):
+        text = _plain(raw["salary"])
     elif kind == "lever":
         pay = raw.get("salaryRange") if isinstance(raw.get("salaryRange"), dict) else {}
         low, high = pay.get("min"), pay.get("max")
