@@ -44,24 +44,44 @@ def vector(values: list[float]) -> str:
     return "[" + ",".join(str(value) for value in values) + "]"
 
 
-def retrieve(conn, namespace: str, facts: list[dict], query: str, mode: str) -> list[dict]:
+def index_facts(conn, namespace: str, facts: list[dict], mode: str):
     indexed = conn.execute(
         "SELECT fact_id FROM experience_index WHERE namespace = %s", (namespace,),
     ).fetchall()
     existing = {row["fact_id"] for row in indexed}
     missing = [fact for fact in facts if fact["id"] not in existing]
-    if missing:
-        texts = [fact["text"] for fact in missing]
-        vectors = (provider_embeddings().embed_documents(texts) if embedding_mode(mode)
-                   else [local_embedding(text) for text in texts])
-        for fact, values in zip(missing, vectors, strict=True):
+    if not missing:
+        return
+    provider = embedding_mode(mode) or "local-hash-v1"
+    texts = {hashlib.sha256(fact["text"].encode()).hexdigest(): fact["text"] for fact in missing}
+    cached = {row["fingerprint"]: row["embedding"] for row in conn.execute(
+        """SELECT fingerprint,embedding::text AS embedding FROM experience_vectors
+           WHERE provider=%s AND fingerprint=ANY(%s)""", (provider, list(texts)),
+    )}
+    uncached = [key for key in texts if key not in cached]
+    if uncached:
+        new_texts = [texts[key] for key in uncached]
+        vectors = (provider_embeddings().embed_documents(new_texts) if embedding_mode(mode)
+                   else [local_embedding(text) for text in new_texts])
+        for key, values in zip(uncached, vectors, strict=True):
+            cached[key] = vector(values)
             conn.execute(
-                """INSERT INTO experience_index (namespace, fact_id, content, embedding)
-                   VALUES (%s, %s, %s, %s::vector) ON CONFLICT DO NOTHING""",
-                (namespace, fact["id"], fact["text"], vector(values)),
+                """INSERT INTO experience_vectors (provider,fingerprint,embedding)
+                   VALUES (%s,%s,%s::vector) ON CONFLICT DO NOTHING""", (provider, key, cached[key]),
             )
+    for fact in missing:
+        key = hashlib.sha256(fact["text"].encode()).hexdigest()
+        conn.execute(
+            """INSERT INTO experience_index (namespace, fact_id, content, embedding)
+               VALUES (%s, %s, %s, %s::vector) ON CONFLICT DO NOTHING""",
+            (namespace, fact["id"], fact["text"], cached[key]),
+        )
+
+
+def retrieve(conn, namespace: str, facts: list[dict], query: str, mode: str) -> list[dict]:
     if not facts:
         return []
+    index_facts(conn, namespace, facts, mode)
     lexical = conn.execute(
         """SELECT fact_id, content FROM experience_index
            WHERE namespace = %s AND search @@ websearch_to_tsquery('english', %s)

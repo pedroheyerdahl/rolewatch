@@ -3,6 +3,8 @@ import logging
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
@@ -10,8 +12,11 @@ from psycopg.types.json import Jsonb
 
 from .collector import collect
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
-from .graph import build_graph
-from .store import assessment_mode, database_url, db, digest, enqueue_run, initialize, record_status, version_posting
+from .exa import discovery_run
+from .graph import GROUNDING_FAILURE, build_graph
+from .store import (assessment_mode, database_url, db, digest, enqueue_run, initialize,
+                    employer_suppression, posting_id, record_presence, record_status,
+                    settle_run, version_posting)
 
 LOG = logging.getLogger("rolewatch.worker")
 
@@ -33,9 +38,9 @@ def claim(conn, table: str):
     """).fetchone()
 
 
-def source_run(run):
+def source_run(run, *, finalize=True):
     kind = run["kind"]
-    mode = assessment_mode(kind)
+    mode = assessment_mode("live" if kind == "search" else kind)
     with db() as conn:
         profile = DEMO_PROFILE if kind == "demo" else conn.execute("SELECT data FROM profile").fetchone()["data"]
         sources = DEMO_SOURCES if kind == "demo" else conn.execute(
@@ -58,20 +63,14 @@ def source_run(run):
                     postings = future.result()
                     receipt["seen"] = len(postings)
                     with db() as conn:
-                        new = sum(version_posting(conn, posting, profile, mode, run["id"]) for posting in postings)
-                        seen_ids = [digest(posting["key"])[:24] for posting in postings]
-                        conn.execute(
-                            """UPDATE job_sources SET on_board=false
-                               WHERE source_id=%s AND on_board AND NOT (job_id = ANY(%s))""",
-                            (source["id"], seen_ids),
-                        )
-                        with conn.cursor() as cursor:
-                            cursor.executemany(
-                                """INSERT INTO job_sources(job_id,source_id) VALUES (%s,%s)
-                                   ON CONFLICT (job_id,source_id) DO UPDATE
-                                   SET on_board=true,last_seen_at=now()""",
-                                [(job_id, source["id"]) for job_id in seen_ids],
-                            )
+                        new = 0
+                        seen_ids = []
+                        for posting in postings:
+                            if kind != "demo" and employer_suppression(conn, posting) in ("known", "excluded"):
+                                continue
+                            new += version_posting(conn, posting, profile, mode, run["id"])
+                            seen_ids.append(posting_id(posting))
+                        record_presence(conn, source["id"], seen_ids, complete=True)
                         conn.execute(
                             """UPDATE runs SET sources=%s, seen=seen+%s, new_versions=new_versions+%s,
                                lease_until=now()+interval '15 minutes' WHERE id=%s""",
@@ -84,19 +83,18 @@ def source_run(run):
                         conn.execute("UPDATE runs SET sources=%s, lease_until=now()+interval '15 minutes' WHERE id=%s",
                                      (Jsonb(receipts + [receipt]), run["id"]))
                 receipts.append(receipt)
-    with db() as conn:
-        state = "partial" if any(item["state"] == "error" for item in receipts) else "complete"
-        if not sources:
-            state = "partial"
-        conn.execute(
-            """UPDATE runs SET state=%s, finished_at=now(), lease_until=NULL, error=%s WHERE id=%s""",
-            (state, "No enabled sources" if not sources else None, run["id"]),
-        )
+    if finalize:
+        with db() as conn:
+            settle_run(conn, run["id"])
 
 
 def process_assessment(task, graph):
     config = {"configurable": {"thread_id": task["version"]}}
     snapshot = graph.get_state(config)
+    retry_grounding = task["attempts"] > 1 and (snapshot.values.get("result") or {}).get("reason") == GROUNDING_FAILURE
+    if retry_grounding:
+        graph.checkpointer.delete_thread(task["version"])
+        snapshot = graph.get_state(config)
     paused = any(getattr(item, "interrupts", ()) for item in snapshot.tasks)
     if paused:
         output = graph.invoke(Command(resume=task["review"]), config) if task["review"] else snapshot.values
@@ -111,13 +109,18 @@ def process_assessment(task, graph):
     for key in ("profile_facts", "verification", "review_question", "model_calls", "input_tokens", "output_tokens"):
         if key in output:
             data[key] = output[key]
+    if retry_grounding:
+        for key in ("model_calls", "input_tokens", "output_tokens"):
+            data[key] = data.get(key, 0) + (task["result"] or {}).get(key, 0)
     if not paused:
         data.pop("review_question", None)
+    error = data["reason"] if data["outcome"] == "error" else None
+    state = "error" if error else ("review" if paused else "complete")
     with db() as conn:
         conn.execute(
-            """UPDATE assessments SET state=%s,result=%s,lease_until=NULL,error=NULL
+            """UPDATE assessments SET state=%s,result=%s,lease_until=NULL,error=%s
                WHERE version=%s""",
-            ("review" if paused else "complete", Jsonb(data), task["version"]),
+            (state, Jsonb(data), error, task["version"]),
         )
         if not paused and task["review"] and task["review"]["decision"] == "decline":
             current = conn.execute(
@@ -125,26 +128,38 @@ def process_assessment(task, graph):
             ).fetchone()
             if current["current_version"] == task["version"] and current["status"] == "Not applied yet":
                 record_status(conn, task["job_id"], "Decided not to apply")
+        if task.get("run_id"):
+            settle_run(conn, task["run_id"])
 
 
-def scheduled_run():
+def scheduled_run(now, started_at, times):
     minutes = int(os.getenv("ROLEWATCH_LIVE_INTERVAL_MINUTES", "0"))
-    if minutes <= 0:
+    if not times and minutes <= 0:
+        return
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    slot = max((datetime.combine(now.date(), at, tzinfo=now.tzinfo) for at in times if at <= now.time()), default=None)
+    if times and (slot is None or slot < started_at):
         return
     with db() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(111917)")
-        due = conn.execute(
-            """SELECT NOT EXISTS (
-                 SELECT FROM runs WHERE kind='live' AND
-                 (state IN ('queued','running') OR created_at > now() - make_interval(mins => %s))
-               ) AS due""", (minutes,),
-        ).fetchone()["due"]
-        if due:
-            enqueue_run(conn, "live")
+        due = conn.execute("""
+            SELECT NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search','discovery')
+                AND state IN ('queued','running','screening')) AND NOT EXISTS (
+                SELECT FROM runs WHERE kind IN ('live','search') AND GREATEST(created_at, finished_at)
+                >= COALESCE(%s::timestamptz, now() - make_interval(mins => %s))) AS due,
+                EXISTS (SELECT FROM runs WHERE kind='search' AND created_at >= %s) AS searched_today
+        """, (slot, minutes, midnight)).fetchone()
+        if due["due"]:
+            use_exa = times and os.getenv("EXA_API_KEY", "").strip() and not due["searched_today"]
+            enqueue_run(conn, "search" if use_exa else "live")
 
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    timezone = ZoneInfo("America/Sao_Paulo")
+    started_at = datetime.now(timezone)
+    times = [datetime.strptime(value.strip(), "%H:%M").time()
+             for value in os.getenv("ROLEWATCH_SEARCH_TIMES", "").split(",") if value.strip()]
     initialize()
     with db() as ownership, PostgresSaver.from_conn_string(database_url()) as saver:
         acquired = ownership.execute("SELECT pg_try_advisory_lock(111918) AS acquired").fetchone()
@@ -157,8 +172,11 @@ def main():
         ownership.commit()
         saver.setup()
         graph = build_graph(saver)
+        next_schedule_check = 0
         while True:
-            scheduled_run()
+            if time.monotonic() >= next_schedule_check:
+                scheduled_run(datetime.now(timezone), started_at, times)
+                next_schedule_check = time.monotonic() + 30
             with db() as conn:
                 task = claim(conn, "assessments")
                 run = None if task else claim(conn, "runs")
@@ -172,9 +190,21 @@ def main():
                             "UPDATE assessments SET state='error',error=%s,lease_until=NULL WHERE version=%s",
                             (f"{type(exc).__name__}: assessment failed. Review or retry.", task["version"]),
                         )
+                        if task.get("run_id"):
+                            settle_run(conn, task["run_id"])
             elif run:
                 try:
-                    source_run(run)
+                    if run["kind"] == "discovery":
+                        discovery_run(run)
+                    elif run["kind"] == "search":
+                        source_run(run, finalize=False)
+                        with db() as conn:
+                            current = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
+                        discovery_run(current, finalize=False)
+                        with db() as conn:
+                            settle_run(conn, run["id"])
+                    else:
+                        source_run(run)
                 except Exception:
                     LOG.exception("Run failed for %s", run["id"])
                     with db() as conn:

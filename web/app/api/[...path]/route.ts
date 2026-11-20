@@ -12,8 +12,10 @@ async function proxy(request: NextRequest, context: RouteContext) {
   const headers = new Headers();
   const contentType = request.headers.get('content-type');
   const accept = request.headers.get('accept');
+  const resumeName = request.headers.get('x-resume-name');
   if (contentType) headers.set('content-type', contentType);
   if (accept) headers.set('accept', accept);
+  if (resumeName) headers.set('x-resume-name', resumeName);
 
   try {
     const response = await fetch(destination, {

@@ -81,8 +81,72 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(_location_proof({"location": "Remote"}, "Applicants from Brazil are not eligible." )[1], "excluded")
         self.assertEqual(_location_proof({"location": "Remote"}, "Remote worldwide, excluding Brazil." )[1], "excluded")
         normalized = _normalize({"kind": "ashby", "url": "https://api.ashbyhq.com/posting-api/job-board/acme", "name": "Acme"},
-                                {"id": "1", "title": "Engineer", "jobUrl": "https://jobs.ashbyhq.com/acme/1", "location": "Remote", "descriptionPlain": "U.S. applicants only."})
+                                {"id": "1", "title": "Engineer", "jobUrl": "https://jobs.ashbyhq.com/acme/1", "applyUrl": "https://jobs.ashbyhq.com/acme/1/application", "location": {"name": "Remote"}, "descriptionPlain": "U.S. applicants only."})
+        self.assertTrue(normalized["location_evidence"].startswith("Remote | "))
         self.assertIn("U.S. applicants only.", normalized["location_evidence"])
+        self.assertTrue(normalized["application_url"].endswith("/application"))
+
+    def test_nested_greenhouse_markup_is_decoded_without_splashing_text_into_location(self):
+        from html import escape
+
+        duty = "Ship production AI agents."
+        content = escape(escape(f'<div><p>{duty}</p><ul><li data-font="Symbol">Work from anywhere.</li></ul></div>'))
+        posting = _normalize({"kind": "greenhouse", "url": "https://boards-api.greenhouse.io/v1/boards/fixture/jobs", "name": "Fixture"},
+                             {"id": 1, "title": "FDE", "absolute_url": "https://job-boards.greenhouse.io/fixture/jobs/1",
+                              "location": {"name": "Latin America - Remote"}, "content": content})
+        self.assertEqual(posting["location"], "Latin America - Remote")
+        self.assertEqual(posting["description"], duty + "\nWork from anywhere.")
+        self.assertIn("Work from anywhere.", posting["location_evidence"])
+
+    def test_role_location_beats_company_remote_boilerplate_and_labels_hybrid_buenos_aires(self):
+        mx = {"location": {"name": "MEXICO"}}
+        auth = "This position requires current legal authorization to work in the country where this position is located."
+        self.assertEqual(_location_proof(mx, "We are a fully remote global company. " + auth), (["MX"], "excluded"))
+        self.assertEqual(_location_proof(mx, "Remote work available."), (["MX"], "unknown"))
+        argentina = {"categories": {"location": "Ciudad Autónoma de Buenos Aires"}, "workplaceType": "hybrid"}
+        self.assertEqual(_location_proof(argentina, "Híbrido en CABA (2 días presenciales por semana)."), (["AR"], "excluded"))
+
+    def test_remote_regions_are_eligible_when_they_include_brazil(self):
+        for location in ("Brazil", "Remote – LATAM", "Latin America", "Worldwide", "Global", "Anywhere", "Remote (Global)"):
+            with self.subTest(location=location):
+                self.assertEqual(_location_proof({"location": location}, ""), (["BR"], "brazil"))
+        self.assertEqual(_location_proof({}, "Work remotely. Remote — LATAM."), (["BR"], "brazil"))
+        self.assertEqual(_location_proof({}, "You can work from anywhere."), (["BR"], "brazil"))
+        self.assertEqual(_location_proof({}, "You can work from anywhere in Canada.")[1], "unknown")
+        self.assertEqual(_location_proof({"location": "Remote – LATAM", "eligibleCountries": ["MX", "CO"]}, "")[1], "excluded")
+        self.assertEqual(_location_proof({"location": "Remote – LATAM"}, "We hire across LATAM, excluding Brazil.")[1], "excluded")
+
+    def test_hybrid_metadata_requires_an_eligible_office_even_with_remote_flag(self):
+        posting = {"location": "New York", "workplaceType": "Hybrid", "isRemote": True,
+                   "address": {"postalAddress": {"addressCountry": "United States"}}, "secondaryLocations": []}
+        self.assertEqual(_location_proof(posting, ""), (["US"], "excluded"))
+        self.assertEqual(_location_proof({**posting, "workplaceType": "Remote"}, ""), ([], "unknown"))
+        self.assertEqual(_location_proof(posting, "Work from anywhere in the world.")[1], "unknown")
+        self.assertEqual(_location_proof({**posting, "secondaryLocations": [{"location": "São Paulo", "country": "BR"}]}, "")[1], "brazil")
+        self.assertEqual(_location_proof({**posting, "secondaryLocations": [{"location": "São Paulo"}]}, "")[1], "unknown")
+        alternate = {"location": "San Mateo", "address": {"postalAddress": {"addressCountry": "United States"}}}
+        self.assertEqual(_location_proof({**posting, "secondaryLocations": [alternate]}, "")[1], "excluded")
+
+    def test_explicit_remote_scopes_use_the_role_and_all_allowed_locations(self):
+        for location in ("US Remote", "United States", "North America", "Remote (USA)", "United States, Remote"):
+            with self.subTest(location=location):
+                self.assertEqual(_location_proof({"location": location}, "We are a global remote company.")[1], "excluded")
+        lever = {"country": "US", "categories": {"location": "Remote USA", "allLocations": ["Remote USA", "Brazil"]}}
+        self.assertEqual(_location_proof(lever, "")[1], "brazil")
+        lever["categories"]["allLocations"] = ["Remote USA", "Rio de Janeiro"]
+        self.assertEqual(_location_proof(lever, "Candidates must reside exclusively in the United States or Brazil.")[1], "unknown")
+        self.assertEqual(_location_proof({"location": "US Remote"}, "You can work from anywhere in the world.")[1], "unknown")
+        self.assertEqual(_location_proof({"location": "South America"}, "")[1], "brazil")
+        required = "We do require successful candidates to be located in the United States."
+        self.assertEqual(_location_proof({"location": "Remote"}, required)[1], "excluded")
+        india = {"location": {"name": "Bengaluru, Karnataka, India"}}
+        self.assertEqual(_location_proof(india, "Bengaluru, hybrid, two days a week in office.")[1], "excluded")
+        self.assertEqual(_location_proof(india, "Benefits include hybrid flexibility.")[1], "unknown")
+
+    def test_specific_required_office_and_country_overrule_employer_perk(self):
+        assert _location_proof({"location": {"name": "San Francisco"}}, "This role requires in-office attendance 5 days a week.")[1] == "excluded"
+        assert _location_proof({"location": "Sydney, Australia", "workplaceType": "Hybrid"}, "") == (["AU"], "excluded")
+        assert _location_proof({"location": "United States"}, "Our team members can work from anywhere.")[1] == "excluded"
 
     def test_languages_require_mandatory_wording(self):
         self.assertEqual(_languages("Fluent German required. Spanish is a plus; English preferred."), ["german"])

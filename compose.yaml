@@ -1,6 +1,7 @@
 services:
   db:
     image: pgvector/pgvector:0.8.2-pg16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: rolewatch
       POSTGRES_PASSWORD: rolewatch
@@ -16,6 +17,7 @@ services:
       retries: 30
   api:
     image: rolewatch-server:local
+    restart: unless-stopped
     build: ./server
     environment:
       DATABASE_URL: postgresql://rolewatch:rolewatch@db:5432/rolewatch
@@ -32,20 +34,25 @@ services:
       retries: 30
   worker:
     image: rolewatch-server:local
+    restart: unless-stopped
     pull_policy: never
     command: ["python", "-m", "rolewatch.worker"]
     environment:
       DATABASE_URL: postgresql://rolewatch:rolewatch@db:5432/rolewatch
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      EXA_API_KEY: ${EXA_API_KEY:-}
       ROLEWATCH_MODEL: ${ROLEWATCH_MODEL:-}
       ROLEWATCH_VERIFY_MODEL: ${ROLEWATCH_VERIFY_MODEL:-}
       ROLEWATCH_EMBEDDING_MODEL: ${ROLEWATCH_EMBEDDING_MODEL:-}
       ROLEWATCH_LIVE_INTERVAL_MINUTES: ${ROLEWATCH_LIVE_INTERVAL_MINUTES:-0}
+      ROLEWATCH_SEARCH_TIMES: ${ROLEWATCH_SEARCH_TIMES:-}
+      ROLEWATCH_EXA_JOB_SITES: ${ROLEWATCH_EXA_JOB_SITES:-}
     depends_on:
       api:
         condition: service_healthy
   web:
     build: ./web
+    restart: unless-stopped
     environment:
       API_ORIGIN: http://api:8000
     ports:

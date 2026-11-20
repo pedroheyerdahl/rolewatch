@@ -1,6 +1,6 @@
 # Rolewatch
 
-Rolewatch is a local job search inbox for Brazil-based applied AI and data engineering. It collects complete employer postings, assesses only new versions, and shows the evidence behind each recommendation. The dashboard tracks applications and shows board coverage alongside the assessment queue.
+Rolewatch is a local job search inbox for Brazil-based applied AI and data engineering. It collects complete employer postings, assesses only new versions, and shows the evidence behind each recommendation.
 
 ## Start here
 
@@ -10,42 +10,61 @@ Install Docker with Compose v2, then run from this repository:
 docker compose up --build -d
 ```
 
-Open [Rolewatch](http://localhost:3039) and click **Run demo**. The demo uses nine synthetic openings and a synthetic candidate profile. It runs without an account, API key, or model charges.
-
-1. Open **Senior AI Platform Engineer** and inspect the competing fit and location evidence.
-2. Choose **Accept match** to resume the paused assessment with your decision.
-3. Mark another opening **Submitted** and check **Applications**.
-4. Run the demo again. **Coverage** should show the same nine postings and zero new versions.
+Open [Rolewatch](http://localhost:3039) and select **Run search** to scan watched employer boards. The app can collect openings and queue them for manual review without API keys.
 
 The API docs are at [localhost:8039/docs](http://localhost:8039/docs). To stop the app and keep your data, use `docker compose down`. Postgres data lives in the Compose volume. Ports can be changed in a local `.env` using [the example](.env.example).
 
 ## Use it for your search
 
-1. In **Profile**, add short, verified project facts and languages. The demo keeps using its synthetic profile. Private live assessments use your saved profile.
-2. Open **Coverage** and choose **Scan sources**. The starter boards are CaptivateIQ, Sourcegraph, and Fireworks AI. Add employer boards there or import an existing source list using the command below. Public Ashby, Greenhouse, and Lever APIs are supported, including EU Lever.
-3. Review plausible matches and uncertainty, and set application statuses as you act on them.
+1. Open **Search criteria** to set the roles and work you want. Rolewatch looks for work you can do from Brazil, including qualifying LATAM and worldwide remote postings. Set a salary reference and preferred pay under **Location and compensation**. Missing eligibility or pay stays visible for review.
+2. In **Profile**, upload a PDF résumé with selectable text or paste your résumé. Review the summary of changes, expand additions to adjust individual statements, and select **Save to profile**. Rolewatch processes the upload on this machine and reuses embeddings for unchanged experience.
+3. On **Jobs**, select **Run search**. **Latest search** shows screening progress. Expand **Run details** for the current assessment, outcomes, errors, and recorded model usage. Combine title or company, location, screening, and application statuses, then select **Apply filters**. Choose **Include review items** under Screening to include unresolved assessments.
+4. Open a match to see the fit, location, and pay. Apply on the employer's site, then select **Mark submitted**, or select **Skip** to keep your decision in history. Open an application to save an optional next action and follow-up date.
 
 ```sh
 python3 scripts/import_sources.py /path/to/sources.json
 ```
 
-The importer accepts an array or a `{"feeds": [...]}` object with `name`, `kind`, and `url`. It skips unsupported providers and reports failed rows. It imports source configuration only.
+The importer accepts an array or a `{"feeds": [...]}` object with `name`, `kind`, and `url`. It supports public Ashby, Greenhouse, and Lever boards, including EU Lever, and reports rows it could not import.
+
+### Bring over an existing tracker
+
+Export the **Jobs** sheet as an XLSX workbook and keep it outside this repository. With the local app running, preview the import, then repeat the command without `--dry-run` to save it:
+
+```sh
+uv run --locked --project server python scripts/import_tracker.py /path/to/tracker.xlsx --dry-run
+```
+
+The import keeps application statuses, skips, pay, and posting links. It leaves historical status dates blank when the workbook has no timestamps. Reimporting a tracker updates untouched jobs that still show **Not applied yet** when the tracker records a decision or application for the same posting. Status edits made in Rolewatch take priority. If you have the legacy search configuration, pass `--source-catalog`, `--employer-exclusions`, and `--ledger` with the corresponding local files to migrate focused boards, employer exclusions, and previously seen identities.
 
 The default mode fetches live postings on command and sends undecided candidates to manual review. To enable model assessments and semantic profile embeddings, create a local `.env`:
 
 ```dotenv
 OPENAI_API_KEY=your-key
-ROLEWATCH_MODEL=openai:your-chat-model
-ROLEWATCH_VERIFY_MODEL=openai:your-verification-model
+ROLEWATCH_MODEL=openai:gpt-6.1-terra
+ROLEWATCH_VERIFY_MODEL=openai:gpt-6.2-sol
 ROLEWATCH_EMBEDDING_MODEL=text-embedding-3-small
+ROLEWATCH_SEARCH_TIMES=
 ROLEWATCH_LIVE_INTERVAL_MINUTES=0
 ```
 
-Choose chat models that support structured output. The verification model is optional and defaults to the primary model in a separate, blind call. An unset embedding model uses key-free hashed vectors. A positive live interval opts into scheduled collection. Restart with `docker compose up -d` after editing `.env`. Model mode sends relevant posting text and retrieved profile facts to the configured provider and may incur usage charges. Keep the instance on localhost for private use.
+Choose chat models that support structured output. The verification model is optional and defaults to the primary model in a separate, blind call. An unset embedding model uses key-free hashed vectors. Model mode sends relevant posting text and retrieved profile facts to the configured provider and may incur usage charges. Keep the instance on localhost for private use.
+
+### Find additional openings with Exa
+
+1. Create or edit the repo's `.env`. Add `EXA_API_KEY=your-key` while keeping the settings above if you want AI screening as well. Discovery works with manual review when you leave the OpenAI settings blank.
+2. Run `docker compose up --build -d --wait` and open [Rolewatch](http://localhost:3039). Set your targets in **Search criteria** and import a résumé and add languages in **Profile** before running model screening.
+3. On **Jobs**, select **Run search**. The worker runs up to six public searches based on your target roles and skills, with up to 20 results per query. Set `ROLEWATCH_EXA_JOB_SITES` to a comma-separated list of public job-site domains or paths to add two focused searches across those sites. Exa receives your search criteria. Rolewatch follows unambiguous links to supported employer postings and verifies the exact requisition before screening. Unresolved links remain in the local discovery log. Rolewatch reuses assessments for unchanged requisitions.
+
+### Schedule searches
+
+Set `ROLEWATCH_SEARCH_TIMES=08:00,19:00` in `.env` and run `docker compose up -d`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. With an Exa key, the first search of the day also runs Exa discovery. A search already in progress takes priority and satisfies the slot if it finishes after the scheduled time. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches. Set the times to blank to disable the clock schedule. When times are blank, a positive `ROLEWATCH_LIVE_INTERVAL_MINUTES` enables interval-based board collection.
+
+Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries. Run receipts and unverified discovery leads are available through the local API for diagnostics.
 
 ## How it works
 
-Next.js provides the inbox, tracker, coverage and profile screens. FastAPI exposes the data and review actions. The worker reuses [Jobmaxxing's public employer-board providers](https://github.com/nick-ruzicka/jobmaxxing), records source health and hashes material evidence before queuing work. Postgres keeps posting identity, application status and graph checkpoints. LangChain produces structured assessments. LangGraph routes confirmed conflicts, fit review, blind verification and human decisions. Postgres full-text search and pgvector retrieve relevant experience facts.
+Next.js provides the inbox, tracker, search criteria, and profile screens. FastAPI exposes the data, review actions, and diagnostics. The worker reuses [Jobmaxxing's public employer-board providers](https://github.com/nick-ruzicka/jobmaxxing), records source health and hashes material evidence before queuing work. Postgres keeps posting identity, application status and graph checkpoints. LangChain produces structured assessments. LangGraph routes confirmed conflicts, fit review, blind verification and human decisions. Postgres full-text search and pgvector retrieve relevant experience facts.
 
 See the [architecture](docs/ARCHITECTURE.md) and [implementation plan](docs/superpowers/plans/2026-11-19-rolewatch.md).
 
@@ -65,7 +84,7 @@ For an end-to-end benchmark, use a fresh Rolewatch database and run:
 uv run --locked --python 3.12 --directory server python ../scripts/replay.py --restart-worker
 ```
 
-The replay compares decisions with synthetic labels, restarts the worker while a review is paused, and checks that the same review resumes and a submitted application survives unchanged collection. A previously replayed demo database requires an isolated fresh Compose project or volume for the first-run assertions. For a separate project, set unique web, API and database ports and pass the API URL with `--api`.
+The replay checks synthetic decisions, review recovery after a worker restart, demo isolation, application follow-ups, and deduplication. Use a fresh Compose project and volume with unique web, API, and database ports. Pass the project and API URL to the script with `--project` and `--api`.
 
 Fixture replay verifies workflow mechanics. Run records expose chat calls, provider-reported tokens, pending assessments and source failures. With the model configured and the local database running, compare the routed graph with a single assessment on the same synthetic postings:
 
@@ -73,4 +92,4 @@ Fixture replay verifies workflow mechanics. Run records expose chat calls, provi
 uv run --locked --project server --env-file .env python scripts/benchmark_models.py --run-models
 ```
 
-That command makes billable calls and prints precision, recall, review counts, latency, and chat tokens by approach. Embedding usage is separate. Treat the nine synthetic cases as regression checks and expand the labeled corpus before basing search policy on the results. This release imports source lists and tracks applications locally. Google Sheets and mailbox integration remain in the existing search.
+That command makes billable calls and prints precision, recall, review counts, latency, and chat tokens by approach. Embedding usage is separate. The nine synthetic cases exercise the workflow. A larger labeled corpus is needed to measure screening quality.

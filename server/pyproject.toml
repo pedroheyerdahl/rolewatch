@@ -11,6 +11,7 @@ dependencies = [
   "langgraph>=1,<2",
   "langgraph-checkpoint-postgres>=3,<4",
   "psycopg[binary,pool]>=3.2,<4",
+  "pypdf>=7,<8",
 ]
 
 [dependency-groups]
