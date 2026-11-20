@@ -32,15 +32,16 @@ def test_status_events_are_recorded_only_for_a_change_to_a_known_job():
 
 
 class SettleConn:
-    def __init__(self, pending, sources=({"state": "error"},)):
+    def __init__(self, pending, sources=({"state": "error"},), state="screening"):
         self.pending = pending
+        self.state = state
         self.sources = list(sources)
         self.calls = []
 
     def execute(self, sql, params=()):
         self.calls.append((sql, params))
         if sql.startswith("SELECT sources"):
-            return Result({"sources": self.sources})
+            return Result({"sources": self.sources, "state": self.state})
         if "'queued','running'" in sql:
             return Result({"ok": 1} if self.pending else None)
         return Result()
@@ -55,6 +56,10 @@ def test_a_run_stays_screening_until_assessments_finish_then_reports_failures():
     assert settled(pending=True) == "screening"
     assert settled(pending=False) == "partial"
     assert settled(pending=False, sources=[{"state": "ok"}]) == "complete"
+    # An assessment finishing must not close a run that is queued to collect again.
+    interrupted = SettleConn(pending=False, state="queued")
+    settle_run(interrupted, "run")
+    assert len(interrupted.calls) == 1
     # A run that collected nothing did not succeed.
     assert settled(pending=False, sources=[]) == "partial"
 

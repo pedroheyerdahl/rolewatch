@@ -4,7 +4,7 @@ import os
 import re
 from collections import defaultdict
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qsl, urlencode, urlunsplit
+from urllib.parse import urlunsplit
 from urllib.request import Request
 
 from psycopg.types.json import Jsonb
@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from .collector import OPENER, collect, https_parts, validate_source
 from .criteria import configured_queries
 from .store import (assessment_mode, db, digest, employer_suppression, lead_suppression,
-                    posting_id, profile_data, record_presence, version_posting)
+                    posting_id, profile_data, record_presence, version_posting, watch_board)
 
 SCOPE = ". Active employer job postings for remote work from Brazil, Latin America or worldwide."
 RESULTS_PER_QUERY = 20
@@ -23,6 +23,7 @@ _BOARDS = {
     "jobs.lever.co": ("lever", "https://api.lever.co/v0/postings/{}", _OPENING),
     "jobs.eu.lever.co": ("lever", "https://api.eu.lever.co/v0/postings/{}", _OPENING),
     "job-boards.greenhouse.io": ("greenhouse", "https://boards-api.greenhouse.io/v1/boards/{}/jobs", r"/([^/]+)/jobs/(\d+)"),
+    "apply.workable.com": ("workable", "https://apply.workable.com/api/v1/widget/accounts/{}", r"/([^/]+)/j/([A-Za-z0-9]+)"),
 }
 _BOARDS["boards.greenhouse.io"] = _BOARDS["job-boards.greenhouse.io"]
 
@@ -64,26 +65,22 @@ def ats_lead(url: str):
     return {"name": slug, "kind": kind, "url": board_url}, requisition.lower()
 
 
-def _lead_url(raw: str) -> str | None:
-    parts = _parts(raw)
-    if not parts:
-        return None
-    if ats_lead(raw):
-        host = "job-boards.greenhouse.io" if parts.hostname == "boards.greenhouse.io" else parts.hostname
-        return urlunsplit(("https", host, _opening_path(parts), "", ""))
-    query = [(key, value) for key, value in parse_qsl(parts.query)
-             if not key.lower().startswith("utm_") and key.lower() not in ("ref", "gh_src", "lever-source")]
-    return urlunsplit(("https", parts.hostname, parts.path, urlencode(sorted(query)), ""))
+def watch(conn, url: str):
+    """Watch the board behind a public job URL, if it is one we can collect."""
+    lead = ats_lead(url)
+    if lead:
+        watch_board(conn, **lead[0])
 
 
-def search(query: str, *, include_domains: list[str] | None = None) -> tuple[list[dict], float | None]:
+def search(query: str, since: str | None = None) -> tuple[list[dict], float | None]:
+    """Search the posting hosts we can verify, for pages published since the last search."""
     key = os.getenv("EXA_API_KEY", "").strip()
     if not key:
         raise SearchError("Set EXA_API_KEY in .env and recreate the worker.", stop=True)
     payload = {"query": query, "type": "auto", "numResults": RESULTS_PER_QUERY, "userLocation": "BR",
-               "contents": {"highlights": True, "extras": {"links": 20}}}
-    if include_domains:
-        payload["includeDomains"] = include_domains
+               "includeDomains": list(_BOARDS), "contents": {"highlights": True}}
+    if since:
+        payload["startPublishedDate"] = since
     request = Request(
         "https://api.exa.ai/search",
         data=json.dumps(payload).encode(),
@@ -105,14 +102,12 @@ def search(query: str, *, include_domains: list[str] | None = None) -> tuple[lis
         raise SearchError("Exa did not return a result list.")
     leads = {}
     for item in result["results"][:RESULTS_PER_QUERY]:
-        if not isinstance(item, dict) or not (url := _lead_url(item.get("url"))):
+        parts = _parts(item.get("url")) if isinstance(item, dict) else None
+        if not parts or not ats_lead(item["url"]):
             continue
-        extras = item.get("extras")
-        links = extras.get("links") if isinstance(extras, dict) else None
-        if not ats_lead(url) and isinstance(links, list):
-            employer_links = {_lead_url(link) for link in links if ats_lead(link)}
-            if len(employer_links) == 1:
-                url = employer_links.pop()
+        # One URL per opening: drop tracking parameters and the apply suffix.
+        host = "job-boards.greenhouse.io" if parts.hostname == "boards.greenhouse.io" else parts.hostname
+        url = urlunsplit(("https", host, _opening_path(parts), "", ""))
         highlights = item.get("highlights")
         excerpt = next((value for value in highlights if isinstance(value, str) and value.strip()), "") if isinstance(highlights, list) else ""
         leads.setdefault(url, {"url": url, "title": str(item.get("title") or url)[:300],
@@ -132,18 +127,22 @@ def discovery_run(run):
     if plan is None:
         with db() as conn:
             plan = configured_queries(profile_data(conn))
-            sites = [site.strip() for site in os.getenv("ROLEWATCH_EXA_JOB_SITES", "").split(",") if site.strip()]
-            if sites:
-                plan += [(f"{label} on job sites", query, sites) for label, query in plan]
             conn.execute("UPDATE runs SET search_plan=%s WHERE id=%s", (Jsonb(plan), run["id"]))
+    with db() as conn:
+        # Repeat searches return the same pages, so ask only for what was published since the last one.
+        # shortcut: two days of overlap cover Exa's indexing delay, widen if new postings are missed.
+        since = conn.execute(
+            """SELECT to_char(max(created_at) - interval '2 days', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at
+               FROM runs WHERE kind='search' AND id<>%s AND sources::text LIKE '%%"exa:%%'""", (run["id"],),
+        ).fetchone()["at"]
     if not any(receipt.get("stop") for receipt in receipts):
-        for label, query, *domains in plan:
+        for label, query, *_ in plan:
             query_id = "exa:" + label
             if query_id in finished:
                 continue
             receipt = {"id": query_id, "name": label, "state": "ok", "seen": 0, "error": None}
             try:
-                leads, cost = search(query + SCOPE, include_domains=domains[0] if domains else None)
+                leads, cost = search(query + SCOPE, since)
                 receipt.update(seen=len(leads), cost_usd=cost)
             except SearchError as exc:
                 receipt.update(state="error", error=str(exc), stop=exc.stop)
@@ -151,14 +150,13 @@ def discovery_run(run):
             receipts.append(receipt)
             with db() as conn:
                 for lead in leads:
-                    matched = ats_lead(lead["url"])
-                    suppressed = lead_suppression(conn, lead["url"], matched[0]["name"] if matched else "")
+                    board, requisition = ats_lead(lead["url"])
+                    suppressed = lead_suppression(conn, lead["url"], board["name"])
                     conn.execute(
                         """INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state)
                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                         (run["id"], lead["url"], lead["title"], lead["highlight"], label,
-                         Jsonb(matched[0]) if matched else None, matched[1] if matched else None,
-                         "excluded" if suppressed else ("pending" if matched else "manual")),
+                         Jsonb(board), requisition, "excluded" if suppressed else "pending"),
                     )
                 conn.execute(
                     """UPDATE runs SET sources=%s,
@@ -195,7 +193,7 @@ def discovery_run(run):
         posted = {}
         for posting in postings:
             # Use both the documented raw requisition ID and its public ATS URL.
-            raw_id = posting["raw"].get("id")
+            raw_id = posting["raw"].get("id") or posting["raw"].get("shortcode")
             if raw_id is not None:
                 posted[str(raw_id).lower()] = posting
             public = ats_lead(posting["url"])

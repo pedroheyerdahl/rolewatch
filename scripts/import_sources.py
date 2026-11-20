@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import configured Ashby, Lever and Greenhouse boards from a source JSON file."""
+"""Import configured Ashby, Greenhouse, Lever and Workable boards from a source JSON file."""
 import argparse
 import json
 from pathlib import Path
@@ -17,7 +17,7 @@ def main():
     processed = skipped = 0
     failures = []
     for row in entries:
-        if row.get("kind") not in ("ashby", "greenhouse", "lever"):
+        if row.get("kind") not in ("ashby", "greenhouse", "lever", "workable"):
             skipped += 1
             continue
         source = {"name": row.get("company") or row["name"], "kind": row["kind"], "url": row["url"]}

@@ -10,7 +10,7 @@ Next.js serves Jobs, Search Criteria, and Profile through a shared workspace. Th
 flowchart LR
     S[Run search] --> A[Watched employer boards]
     S --> X[Optional Exa discovery]
-    A --> B[Ashby, Greenhouse and Lever board APIs]
+    A --> B[Ashby, Greenhouse, Lever and Workable board APIs]
     X --> B
     B --> C[Stored source evidence and version comparison]
     C --> D[Postgres work queue]
@@ -37,7 +37,7 @@ Search criteria and experience are edited separately. The criteria are the only 
 
 PDF and text résumé previews extract literal work statements locally. Only confirmed statements become candidate evidence. Revising a résumé can retire old imported statements, and manual facts and corrections are preserved. Each distinct fact text is embedded once per embedding provider, when an assessment first retrieves it.
 
-Run search combines watched boards and configured Exa discovery. Exa searches a bounded set of public queries, deduplicates URLs, and verifies exact requisition IDs through the ATS collector. Successful hits share identity, the version queue, and application records with board scans. Unverified custom URLs and query receipts are kept in the database. Query receipts and lead states resume independently. Discovery does not infer closure from search results. Watched boards are added through the importer. The inbox shows collection and screening progress and filters results by user action.
+Run search combines watched boards and configured Exa discovery. Exa searches a bounded set of queries restricted to the supported ATS hosts and to pages published since the previous search, deduplicates URLs, and verifies exact requisition IDs through the ATS collector. Successful hits share identity, the version queue, and application records with board scans. Query receipts are kept in the database. Query receipts and lead states resume independently. Discovery does not infer closure from search results. Watched boards are added through the importer, when a role on a board matches, and for the boards of jobs already applied to. The inbox shows collection and screening progress and filters results by user action.
 
 Deterministic code decides what it can prove from the posting: Brazil eligibility, a mandatory language outside the profile, and a comparable salary well below the reference. It also handles deduplication and valid state transitions. Judging the kind of work is left to the model and the criteria. Unknown Brazil eligibility or pay stays visible. Retrieval supplies relevant experience facts and every structured assessment cites literal posting evidence and existing profile fact IDs. A model answer that cites text absent from the posting or facts absent from the profile is rejected and retried. An independent verification call receives the same evidence without the first judgment. When the two disagree the job is held back as unconfirmed, and when both raise a question only the applicant can answer the LangGraph pauses for review via an interrupt. An accepted plausible match can display clear uncertainties. Users can decline an opening or record an application directly. Their decisions are separate from model verdicts.
 

@@ -37,8 +37,9 @@ class SearchCriteria(BaseModel):
 
     @model_validator(mode="after")
     def consistent(self):
-        if not self.titles and not self.skills:
-            raise ValueError("Add a target title or skill.")
+        # Titles only guide discovery. Screening matches a posting against the wanted work.
+        if not self.skills:
+            raise ValueError("Add the work you want.")
         if self.salary_preferred < self.salary_reference:
             raise ValueError("Preferred salary must be at least the reference.")
         return self

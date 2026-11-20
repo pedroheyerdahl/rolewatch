@@ -15,7 +15,7 @@ from .retrieval import embedding_mode
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when the screening rules change so every open posting is assessed again.
-POLICY = "2026-11-v2"
+POLICY = "2026-11-v3"
 STATUSES = (
     "Not applied yet", "Decided not to apply", "Submitted", "Interviewing",
     "Offer", "Rejected", "Incomplete", "Unknown",
@@ -59,6 +59,12 @@ def add_source(conn, name: str, kind: str, url: str) -> dict:
            ON CONFLICT (url) DO UPDATE SET name=excluded.name RETURNING id,name,kind,url""",
         (digest(url)[:20], name, kind, url),
     ).fetchone()
+
+
+def watch_board(conn, name: str, kind: str, url: str):
+    """Start watching a board the candidate applies to or that produced a match. Keeps an existing name."""
+    conn.execute("INSERT INTO sources(id,name,kind,url) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                 (digest(url)[:20], name, kind, validate_source(kind, url)))
 
 
 def employer_suppression(conn, posting: dict) -> str | None:
@@ -173,10 +179,11 @@ def record_status(conn, job_id: str, status: str) -> bool:
     return True
 
 
-def settle_run(conn, run_id):
+def settle_run(conn, run_id, *, collected=False):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
-    row = conn.execute("SELECT sources FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
-    if not row:
+    row = conn.execute("SELECT sources,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
+    # A run interrupted during collection is queued again. Its assessments must not close it.
+    if not row or not (collected or row["state"] == "screening"):
         return
     pending = conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),

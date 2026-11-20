@@ -58,7 +58,7 @@ class Profile(BaseModel):
 
 class SourceRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    kind: Literal["ashby", "greenhouse", "lever"]
+    kind: Literal["ashby", "greenhouse", "lever", "workable"]
     url: str = Field(min_length=1, max_length=1000)
 
 
