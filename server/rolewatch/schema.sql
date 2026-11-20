@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS runs (
     kind text NOT NULL,
     state text NOT NULL DEFAULT 'queued',
     created_at timestamptz NOT NULL DEFAULT now(),
+    collection_started_at timestamptz,
     finished_at timestamptz,
     error text,
     sources jsonb NOT NULL DEFAULT '[]',
@@ -92,6 +93,7 @@ CREATE TABLE IF NOT EXISTS experience (
 -- Upgrade a database created by the first release. Every statement is a no-op afterwards.
 ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_kind_check;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS search_plan jsonb;
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS collection_started_at timestamptz;
 ALTER TABLE runs DROP COLUMN IF EXISTS lease_until;
 ALTER TABLE assessments DROP COLUMN IF EXISTS lease_until;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS next_action text;

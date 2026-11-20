@@ -51,7 +51,7 @@ def configured_queries(profile: dict) -> list[tuple[str, str]]:
     criteria = criteria_from(profile)
     plan = []
     for field, label, batch_size in (("titles", "Target roles", 4), ("skills", "Target work", 8)):
-        terms = criteria[field]
+        terms = sorted(criteria[field], key=str.casefold)
         groups = [terms[i:i + batch_size] for i in range(0, len(terms), batch_size)]
         for index, group in enumerate(groups, 1):
             suffix = f" {index}" if len(groups) > 1 else ""

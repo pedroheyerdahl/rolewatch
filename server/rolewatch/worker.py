@@ -27,15 +27,19 @@ def claim(conn, table: str):
     """Claim a collection or assessment. User reviews and new postings take priority."""
     if table == "runs":
         return conn.execute("""
-            UPDATE runs SET state='running' WHERE id=(
+            UPDATE runs SET state='running', collection_started_at=COALESCE(collection_started_at,now()) WHERE id=(
                 SELECT id FROM runs WHERE state='queued' ORDER BY created_at,id LIMIT 1
             ) RETURNING *
         """).fetchone()
     if table != "assessments":
         raise ValueError("Unknown queue")
     return conn.execute("""
-        UPDATE assessments SET state='running',attempts=attempts+1 WHERE version=(
-            SELECT a.version FROM assessments a
+        UPDATE assessments task SET state='running',attempts=task.attempts+1 FROM (
+            SELECT a.version,
+                   j.current_version=a.version AND j.status='Not applied yet'
+                   AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS actionable
+            FROM assessments a
+            JOIN jobs j ON j.id=a.job_id
             LEFT JOIN run_postings p ON p.run_id=a.run_id AND p.job_id=a.job_id
             LEFT JOIN runs r ON r.id=a.run_id
             WHERE a.state='queued'
@@ -45,8 +49,16 @@ def claim(conn, table: str):
                      )),
                      r.created_at,a.version
             LIMIT 1
-        ) RETURNING *
+        ) candidate WHERE task.version=candidate.version
+        RETURNING task.*,candidate.actionable
     """).fetchone()
+
+
+def claim_work(conn):
+    run = claim(conn, "runs")
+    return run, [] if run else [
+        task for _ in range(CONCURRENT_ASSESSMENTS) if (task := claim(conn, "assessments"))
+    ]
 
 
 def source_run(run):
@@ -143,6 +155,13 @@ def process_assessment(task, graph):
 
 
 def assess(task, graph):
+    if not task["actionable"]:
+        with db() as conn:
+            conn.execute("UPDATE assessments SET state='superseded',review=NULL,error=NULL WHERE version=%s",
+                         (task["version"],))
+            if task["run_id"]:
+                settle_run(conn, task["run_id"])
+        return
     try:
         process_assessment(task, graph)
     except Exception as exc:
@@ -167,8 +186,9 @@ def scheduled_run(now, started_at, times):
         conn.execute("SELECT pg_advisory_xact_lock(111917)")
         due = conn.execute("""
             SELECT NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
-                AND (state IN ('queued','running','screening') OR GREATEST(created_at, finished_at) >= %s)) AS due,
-                EXISTS (SELECT FROM runs WHERE kind='search' AND created_at >= %s) AS searched_today
+                AND (state IN ('queued','running') OR COALESCE(collection_started_at, created_at) >= %s)) AS due,
+                EXISTS (SELECT FROM runs WHERE kind='search'
+                    AND COALESCE(collection_started_at, created_at) >= %s) AS searched_today
         """, (slot, midnight)).fetchone()
         if due["due"]:
             # Web discovery runs once a day. Later slots only refresh the watched boards.
@@ -206,8 +226,7 @@ def main():
                 scheduled_run(datetime.now(timezone), started_at, times)
                 next_schedule_check = time.monotonic() + 30
             with db() as conn:
-                tasks = [task for _ in range(CONCURRENT_ASSESSMENTS) if (task := claim(conn, "assessments"))]
-                run = None if tasks else claim(conn, "runs")
+                run, tasks = claim_work(conn)
             if tasks:
                 list(pool.map(lambda task: assess(task, graph), tasks))
             elif run:

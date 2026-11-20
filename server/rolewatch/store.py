@@ -148,17 +148,21 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     verifier = os.getenv("ROLEWATCH_VERIFY_MODEL", "") if mode == "model" else ""
     context = [profile, POLICY, mode, model, verifier, embedding_mode(mode)]
     version = digest([material, *context])
-    current = conn.execute("SELECT current_version,status FROM jobs WHERE id=%s FOR UPDATE", (job_id,)).fetchone()
+    current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url
+                              FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
     if current and current["current_version"] == version:
+        links = {"url": posting["url"], "application_url": posting.get("application_url")}
+        if any(current[key] != value for key, value in links.items()):
+            conn.execute("UPDATE jobs SET url=%s,posting=posting || %s WHERE id=%s",
+                         (posting["url"], Jsonb(links), job_id))
         if current["status"] != "Not applied yet":
             return False
         existing = conn.execute("SELECT state FROM assessments WHERE version=%s", (version,)).fetchone()
-        if existing and existing["state"] == "error":
-            # A new run gives an assessment that exhausted its attempts another chance.
-            conn.execute("UPDATE assessments SET state='queued',attempts=0,error=NULL,run_id=%s WHERE version=%s",
-                         (run_id, version))
         if existing:
-            retry = existing["state"] == "error"
+            retry = existing["state"] in ("error", "superseded")
+            if retry:
+                conn.execute("UPDATE assessments SET state='queued',attempts=0,error=NULL,run_id=%s WHERE version=%s",
+                             (run_id, version))
             record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
             return retry
     if current and current["status"] == "Not applied yet":
@@ -185,7 +189,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     inserted = conn.execute(
         """INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)
            ON CONFLICT (version) DO UPDATE SET state='queued',attempts=0,error=NULL,run_id=excluded.run_id
-           WHERE assessments.state='error' RETURNING version""",
+           WHERE assessments.state IN ('error','superseded') RETURNING version""",
         (version, job_id, run_id, Jsonb({"posting": material, "profile": profile, "mode": mode})),
     ).fetchone()
     disposition = ("updated" if current else "new") if inserted else "reused"

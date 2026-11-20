@@ -62,13 +62,14 @@ export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: bool
   </button>;
 }
 
-export function RunProgress({ run }: { run: Run }) {
+export function RunProgress({ run, earlierPending }: { run: Run; earlierPending: number }) {
   const phases = { queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening', ready: 'Ready', partial: 'Partial results', error: 'Search failed' };
   const processed = run.new_versions - run.pending_assessments;
   const startedScreening = run.phase !== 'queued' && run.phase !== 'collecting' && run.new_versions > 0;
   return <section className="run-progress" aria-label="Latest search progress">
     <div className="run-progress-head"><strong>Latest search</strong><span aria-live="polite">{phases[run.phase]}{run.finished_at && ` · ${displayDate(run.finished_at)}`}</span></div>
     <p className="search-outcomes">{run.matches} {run.matches === 1 ? 'match' : 'matches'} · {run.waiting_for_review} need review</p>
+    {earlierPending > 0 && <p className="search-outcomes">{earlierPending} jobs still screening from earlier searches</p>}
     {startedScreening && <label className="screening-progress">
       <span>{processed} of {run.new_versions} processed</span>
       <progress max={run.new_versions} value={processed} />

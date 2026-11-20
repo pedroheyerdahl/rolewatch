@@ -33,4 +33,19 @@ test('search, open a match, submit it, and find it in Applications', async ({ pa
   await expect(atlas).toContainText('Submitted');
   await expect(atlas).toContainText('Status updated');
   await expect(page.getByRole('button', { name: /Northstar AI.*Senior Agent Systems Engineer/ })).toHaveCount(0);
+
+  await presets.getByRole('link', { name: 'To review' }).click();
+  const indexWorks = page.getByRole('button', { name: /Index Works.*Senior Knowledge Systems Engineer/ });
+  await indexWorks.click();
+  await expect(detail.getByRole('button', { name: 'Skip' })).toBeVisible();
+  const response = await page.request.get(origin + '/api/jobs/browse?workspace=demo&queue=review');
+  const job = (await response.json()).jobs.find(({ company }) => company === 'Index Works');
+  const update = await page.request.put(origin + `/api/jobs/${job.id}/application?workspace=demo`, {
+    data: { status: 'Submitted' },
+  });
+  expect(update.ok()).toBeTruthy();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(indexWorks).toHaveCount(0);
+  await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
+  await expect(detail.getByRole('button', { name: 'Skip' })).toHaveCount(0);
 });

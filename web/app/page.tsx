@@ -65,6 +65,7 @@ function Workspace() {
   const previewRequest = useRef(0);
   const refreshRequest = useRef(0);
   const detailRequest = useRef(0);
+  const detailRefresh = useRef(0);
   const jobList = useRef<HTMLElement>(null);
   const jobDetail = useRef<HTMLElement>(null);
   const [languagesDraft, setLanguagesDraft] = useState('');
@@ -99,31 +100,36 @@ function Workspace() {
   }, [jobsQuery, listKey, page, section]);
 
   const showJob = useCallback(async (id: string) => {
+    const request = ++detailRefresh.current;
     const job = await api<JobDetail>(`jobs/${id}`);
+    if (request !== detailRefresh.current) return;
     setSelection((current) => current?.job.id === id && current.listKey === listKey ? { listKey, job } : current);
   }, [listKey]);
 
   useEffect(() => { void refresh().catch(failed('Could not load Rolewatch')); }, [failed, refresh]);
 
+  const selectedId = selected?.id;
+  const refreshView = useCallback(() => Promise.all([refresh(), selectedId ? showJob(selectedId) : undefined]),
+    [refresh, selectedId, showJob]);
+
   useEffect(() => {
     if (section !== 'jobs') return;
-    const onFocus = () => void refresh().catch(failed('Could not refresh status'));
+    const onFocus = () => void refreshView().catch(failed('Could not refresh status'));
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [section, failed, refresh]);
+  }, [section, failed, refreshView]);
 
-  const selectedId = selected?.id;
   useEffect(() => {
     if (!watching) return;
     let refreshing = false;
     const timer = window.setInterval(() => {
       if (refreshing) return;
       refreshing = true;
-      void refresh().then(() => selectedId ? showJob(selectedId) : undefined)
+      void refreshView()
         .catch(failed('Could not refresh status')).finally(() => { refreshing = false; });
     }, 1800);
     return () => window.clearInterval(timer);
-  }, [watching, failed, refresh, showJob, selectedId]);
+  }, [watching, failed, refreshView]);
 
   useEffect(() => {
     if (section !== 'profile' || profile) return;
@@ -165,7 +171,12 @@ function Workspace() {
 
   const updateApplication = (status: string) => attempt('Could not update status', async () => {
     if (!selected) return;
-    await send(`jobs/${selected.id}/application`, 'PUT', { status });
+    try {
+      await send(`jobs/${selected.id}/application`, 'PUT', { status, expected_status: selected.status });
+    } catch (reason) {
+      await Promise.allSettled([showJob(selected.id), refresh()]);
+      throw reason;
+    }
     setNotice(status === 'Submitted' ? 'Application marked submitted' :
       status === 'Decided not to apply' ? 'Job skipped' : 'Application status updated');
     await Promise.all([showJob(selected.id), refresh()]);
@@ -279,7 +290,8 @@ function Workspace() {
 
     {section === 'jobs' && <>
       <h1 className="view-title">{active.label}</h1>
-      {runs[0] && <RunProgress run={runs[0]} />}
+      {runs[0] && <RunProgress run={runs[0]}
+        earlierPending={runs.slice(1).reduce((total, run) => total + run.pending_assessments, 0)} />}
       <nav className="job-views" aria-label="Job views">
         {JOB_VIEWS.map(({ id, label }) => <Link key={id} href={viewHref(id)}
           aria-current={queue === id ? 'page' : undefined} onClick={clearSelection}>{label}</Link>)}

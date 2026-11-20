@@ -37,6 +37,7 @@ class ReviewRequest(BaseModel):
 
 class ApplicationRequest(BaseModel):
     status: Literal[STATUSES]
+    expected_status: Literal[STATUSES] | None = None
 
 
 class Fact(BaseModel):
@@ -191,10 +192,13 @@ def review(job_id: str, request: ReviewRequest, workspace: Workspace = "real"):
 @app.put("/api/jobs/{job_id}/application")
 def application(job_id: str, request: ApplicationRequest, workspace: Workspace = "real"):
     with db() as conn:
-        found = conn.execute(f"SELECT 1 FROM jobs j WHERE j.id=%(id)s AND {IN_WORKSPACE}",
+        found = conn.execute(f"SELECT j.status FROM jobs j WHERE j.id=%(id)s AND {IN_WORKSPACE} FOR UPDATE",
                              {"id": job_id, "demo": workspace == "demo"}).fetchone()
-        if not found or not record_status(conn, job_id, request.status):
+        if not found:
             raise HTTPException(404, "Job not found")
+        if request.expected_status is not None and found["status"] not in (request.expected_status, request.status):
+            raise HTTPException(409, "Job status changed. Review the current status and try again.")
+        record_status(conn, job_id, request.status)
     return {"status": request.status}
 
 

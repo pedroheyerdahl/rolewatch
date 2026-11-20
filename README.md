@@ -59,7 +59,7 @@ Choose chat models that support structured output. The verification model is opt
 
 ### Schedule searches
 
-Set `ROLEWATCH_SEARCH_TIMES=08:00,19:00` in `.env` and run `docker compose up -d`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. With an Exa key, the first search of the day also runs Exa discovery. A search already in progress takes priority and satisfies the slot if it finishes after the scheduled time. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches. Set the times to blank to disable the schedule.
+Set `ROLEWATCH_SEARCH_TIMES=08:00,19:00` in `.env` and run `docker compose up -d`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. With an Exa key, the first search of the day also runs Exa discovery. A collection that starts during the slot satisfies it. When an earlier search is still screening, the next collection runs between batches. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches. Set the times to blank to disable the schedule.
 
 Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries.
 
