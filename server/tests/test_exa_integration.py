@@ -8,7 +8,7 @@ import pytest
 
 from rolewatch import exa, worker
 from rolewatch.api import app
-from rolewatch.store import db, digest, enqueue_run, initialize, settle_run, version_posting
+from rolewatch.store import db, digest, enqueue_run, initialize, record_presence, record_status, settle_run, version_posting
 from rolewatch.worker import claim
 
 pytestmark = pytest.mark.skipif(not os.getenv("ROLEWATCH_TEST_DB_URL"), reason="requires a disposable Postgres database")
@@ -61,6 +61,73 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
         conn.execute("DELETE FROM assessments WHERE job_id=%s", (job_id,))
         conn.execute("DELETE FROM jobs WHERE id=%s", (job_id,))
         conn.execute("DELETE FROM runs WHERE id=%s", (run_id,))
+
+
+def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    initialize()
+    old = {"key": "fixture:incremental-existing", "company": "Fixture", "title": "AI Engineer",
+           "url": "https://example.test/work", "description": "Build agent runtimes.",
+           "location": "Brazil remote", "location_scope": "brazil"}
+    new = {**old, "key": "fixture:incremental-new", "url": "https://example.test/new"}
+    old_id, new_id = (digest(p["key"])[:24] for p in (old, new))
+    profile = {"facts": [], "languages": [], "criteria": {"skills": ["RAG", "Evaluation"]}}
+    with db() as conn:
+        first, repeat = (enqueue_run(conn, "demo") for _ in range(2))
+        assert version_posting(conn, old, profile, "manual", first)
+        conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (old_id,))
+        cosmetic = {**old, "url": old["url"] + "?utm_source=board"}
+        reordered = {**profile, "criteria": {"skills": ["Evaluation", "RAG"]}}
+        assert not version_posting(conn, cosmetic, reordered, "manual", repeat)
+        assert conn.execute("SELECT url FROM jobs WHERE id=%s", (old_id,)).fetchone()["url"] == cosmetic["url"]
+        assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (repeat,)).fetchall() == [
+            {"disposition": "reused"},
+        ]
+        changed = {**profile, "criteria": {"skills": ["Agent runtimes"]}}
+        assert version_posting(conn, old, changed, "manual", repeat)
+        assert version_posting(conn, new, changed, "manual", repeat)
+        assert not version_posting(conn, new, changed, "manual", repeat)
+        assert conn.execute("""SELECT disposition FROM run_postings WHERE run_id=%s
+            ORDER BY disposition""", (repeat,)).fetchall() == [{"disposition": "new"}, {"disposition": "updated"}]
+        assert claim(conn, "assessments")["job_id"] == new_id
+        assert claim(conn, "assessments")["job_id"] == old_id
+        conn.rollback()
+
+
+def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(monkeypatch):
+    from fastapi.testclient import TestClient
+    from psycopg.types.json import Jsonb
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    initialize()
+    with db() as conn:
+        # Use the actual API over one transaction, rolled back when the test ends.
+        monkeypatch.setattr("rolewatch.api.db", lambda: nullcontext(conn))
+        client = TestClient(app)
+        run_id = enqueue_run(conn, "demo")
+        for name, status in (("open", "Not applied yet"), ("review", "Not applied yet"),
+                             ("submitted", "Submitted"), ("skipped", "Decided not to apply")):
+            posting = {**POSTING, "key": f"fixture:preset:{name}", "company": "Preset test",
+                       "raw": {"demo": True}}
+            assert version_posting(conn, posting, {"facts": [], "languages": []}, "fixture", run_id)
+            job_id = digest(posting["key"])[:24]
+            record_presence(conn, "preset-fixture", [job_id])
+            state = "review" if name == "review" else "complete"
+            conn.execute("UPDATE assessments SET state=%s,result=%s WHERE job_id=%s",
+                         (state, Jsonb({"outcome": "plausible"}), job_id))
+            record_status(conn, job_id, status)
+
+        def statuses(queue, **filters):
+            resp = client.get("/api/jobs/browse", params={"workspace": "demo", "queue": queue, **filters})
+            assert resp.status_code == 200, resp.text
+            data = resp.json()
+            return data["total"], [r["value"] for r in data["facets"]["status"]]
+
+        assert statuses("review") == (2, ["Needs review", "Not applied yet"])
+        assert statuses("review", status="Needs review", title="AI Engineer", place="Brazil remote")[0] == 1
+        assert statuses("applications") == (1, ["Submitted"])
+        assert statuses("all")[0] == 4
+        conn.rollback()
 
 
 POSTING = {
@@ -118,6 +185,7 @@ def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_histo
     assert (first["phase"], first["new_versions"], first["pending_assessments"]) == ("screening", 1, 1)
     assert first["current_assessment"] is None and first["source_failures"] == []
     assert len(calls["searches"]) == 2 and len(calls["boards"]) == 1
+    assert client.get("/api/runs").json()[0]["postings"] == {"new": 1}
     job_id = digest(POSTING["key"])[:24]
     with db() as conn:
         leads = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s", (run["id"],)).fetchall()

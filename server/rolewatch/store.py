@@ -11,6 +11,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .collector import validate_source
+from .criteria import criteria_from
 from .retrieval import embedding_mode
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
@@ -113,11 +114,28 @@ def enqueue_run(conn, kind: str):
 
 
 def screening_content(posting: dict) -> dict:
-    content = {key: value for key, value in posting.items() if key != "countries"}
+    content = {key: value for key, value in posting.items() if key not in ("countries", "url", "application_url")}
     for key in ("location", "location_evidence"):
         if key in content:
             content[key] = sorted({text.strip() for text in content[key].split("|") if text.strip()})
     return content
+
+
+def screening_profile(profile: dict) -> dict:
+    criteria = criteria_from(profile)
+    for field in ("titles", "skills", "avoid"):
+        criteria[field] = sorted(criteria[field], key=str.casefold)
+    return {**profile, "criteria": criteria}
+
+
+def record_run_posting(conn, run_id, job_id: str, disposition: str):
+    # A second sighting on another source must not overwrite an assessment queued by this run.
+    conn.execute(
+        """INSERT INTO run_postings(run_id,job_id,disposition) VALUES (%s,%s,%s)
+           ON CONFLICT (run_id,job_id) DO UPDATE SET disposition=excluded.disposition
+           WHERE run_postings.disposition='reused' AND excluded.disposition<>'reused'""",
+        (run_id, job_id, disposition),
+    )
 
 
 def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bool:
@@ -140,16 +158,20 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             conn.execute("UPDATE assessments SET state='queued',attempts=0,error=NULL,run_id=%s WHERE version=%s",
                          (run_id, version))
         if existing:
-            return existing["state"] == "error"
+            retry = existing["state"] == "error"
+            record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
+            return retry
     if current and current["status"] == "Not applied yet":
         previous = conn.execute("SELECT input FROM assessments WHERE version=%s AND state IN ('complete','review')",
                                 (current["current_version"],)).fetchone()
         if previous:
-            old_posting = previous["input"]["posting"]
+            old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
             if (screening_content(old_posting) == screening_content(material)
-                    and digest([old_posting, *context]) == current["current_version"]):
-                conn.execute("UPDATE jobs SET posting=%s WHERE id=%s AND posting IS DISTINCT FROM %s",
-                             (Jsonb(posting), job_id, Jsonb(posting)))
+                    and screening_profile(old_profile) == screening_profile(profile)
+                    and digest([old_posting, old_profile, *context[1:]]) == current["current_version"]):
+                conn.execute("UPDATE jobs SET url=%s,posting=%s WHERE id=%s AND posting IS DISTINCT FROM %s",
+                             (posting["url"], Jsonb(posting), job_id, Jsonb(posting)))
+                record_run_posting(conn, run_id, job_id, "reused")
                 return False
     conn.execute(
         """INSERT INTO jobs(id,title,company,url,current_version,posting)
@@ -162,9 +184,12 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
         return False
     inserted = conn.execute(
         """INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)
-           ON CONFLICT DO NOTHING RETURNING version""",
+           ON CONFLICT (version) DO UPDATE SET state='queued',attempts=0,error=NULL,run_id=excluded.run_id
+           WHERE assessments.state='error' RETURNING version""",
         (version, job_id, run_id, Jsonb({"posting": material, "profile": profile, "mode": mode})),
     ).fetchone()
+    disposition = ("updated" if current else "new") if inserted else "reused"
+    record_run_posting(conn, run_id, job_id, disposition)
     return bool(inserted)
 
 

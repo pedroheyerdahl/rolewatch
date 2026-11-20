@@ -59,6 +59,12 @@ CREATE TABLE IF NOT EXISTS assessments (
 );
 CREATE INDEX IF NOT EXISTS assessments_run ON assessments (run_id);
 CREATE INDEX IF NOT EXISTS assessments_job ON assessments (job_id);
+CREATE TABLE IF NOT EXISTS run_postings (
+    run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    job_id text NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    disposition text NOT NULL CHECK (disposition IN ('new', 'updated', 'reused')),
+    PRIMARY KEY (run_id, job_id)
+);
 CREATE TABLE IF NOT EXISTS job_sources (
     job_id text NOT NULL REFERENCES jobs(id),
     source_id text NOT NULL,

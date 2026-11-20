@@ -78,7 +78,11 @@ MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
 NEEDS_REVIEW = f"{UNACTED} AND a.state='review'"
 VISIBLE = f"(j.status <> 'Not applied yet' OR ({UNACTED} AND ({MATCH} OR a.state='review')))"
 JOB_DATE = "COALESCE(status_changed_at, posted_at, found_at)"
-JOB_ORDER = f"{JOB_DATE} DESC NULLS LAST, id"
+JOB_ORDER = f"""
+    CASE %(queue)s WHEN 'applications' THEN status_changed_at
+                   WHEN 'review' THEN found_at END DESC NULLS LAST,
+    {JOB_DATE} DESC NULLS LAST, id
+"""
 PUBLISHED = "COALESCE(j.posting#>>'{raw,publishedAt}',j.posting#>>'{raw,first_published}')"
 JOB_COLUMNS = f"""
        j.id,j.title,j.company,j.url,j.posting->>'location' AS location,
@@ -100,11 +104,12 @@ JOB_COLUMNS = f"""
 def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge=0),
                 workspace: Workspace = "real", status: list[str] = Query(default=[]),
                 title: list[str] = Query(default=[]), place: list[str] = Query(default=[]),
+                queue: Literal["review", "applications", "all"] = "all",
                 days: Literal["7", "30"] | None = None):
     if any(value not in (*STATUSES, "Needs review") for value in status):
         raise HTTPException(422, "Unknown job status")
     params = {"demo": workspace == "demo", "status": status, "title": title, "place": place,
-              "limit": limit, "offset": offset, "days": days}
+              "limit": limit, "offset": offset, "days": days, "queue": queue}
     with db() as conn:
         rows = conn.execute(f"""
         WITH entries AS (
@@ -114,6 +119,11 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                     COALESCE(NULLIF(btrim(j.posting->>'location'), ''), 'Not disclosed'), '[|;]'
                 ) AS value WHERE btrim(value) <> '') AS places
             {JOBS} WHERE {IN_WORKSPACE} AND {VISIBLE}
+              AND CASE %(queue)s
+                    WHEN 'review' THEN j.status='Not applied yet'
+                    WHEN 'applications' THEN j.status NOT IN ('Not applied yet','Decided not to apply')
+                    ELSE true
+                  END
         ), choices AS (
             SELECT *,
                 (cardinality(%(title)s::text[]) = 0 OR title = ANY(%(title)s)) AS title_ok,
@@ -206,6 +216,11 @@ def runs(workspace: Workspace = "real"):
                    CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END AS phase,
                    m.pending AS pending_assessments, m.review AS waiting_for_review,
                    m.errors AS failed_assessments, m.matches,
+                   jsonb_array_length(r.sources) AS source_checks,
+                   (SELECT jsonb_object_agg(disposition, n) FROM (
+                        SELECT disposition, count(*) AS n FROM run_postings
+                        WHERE run_id=r.id GROUP BY disposition
+                    ) counts) AS postings,
                    (SELECT jsonb_build_object('title',j.title,'company',j.company)
                     FROM assessments a JOIN jobs j ON j.id=a.job_id
                     WHERE a.run_id=r.id AND a.state='running' LIMIT 1) AS current_assessment,

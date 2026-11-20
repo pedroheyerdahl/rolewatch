@@ -24,13 +24,28 @@ CONCURRENT_ASSESSMENTS = 4
 
 
 def claim(conn, table: str):
-    """Take the oldest queued row. One worker owns the database, so no lease is needed."""
-    identity, order, extra = {"runs": ("id", "created_at,id", ""),
-                              "assessments": ("version", "version", ",attempts=attempts+1")}[table]
-    return conn.execute(f"""
-        UPDATE {table} t SET state='running'{extra}
-        FROM (SELECT {identity} FROM {table} WHERE state='queued' ORDER BY {order} LIMIT 1) c
-        WHERE t.{identity}=c.{identity} RETURNING t.*
+    """Claim a collection or assessment. User reviews and new postings take priority."""
+    if table == "runs":
+        return conn.execute("""
+            UPDATE runs SET state='running' WHERE id=(
+                SELECT id FROM runs WHERE state='queued' ORDER BY created_at,id LIMIT 1
+            ) RETURNING *
+        """).fetchone()
+    if table != "assessments":
+        raise ValueError("Unknown queue")
+    return conn.execute("""
+        UPDATE assessments SET state='running',attempts=attempts+1 WHERE version=(
+            SELECT a.version FROM assessments a
+            LEFT JOIN run_postings p ON p.run_id=a.run_id AND p.job_id=a.job_id
+            LEFT JOIN runs r ON r.id=a.run_id
+            WHERE a.state='queued'
+            ORDER BY (a.review IS NULL),
+                     COALESCE(p.disposition<>'new', EXISTS (
+                         SELECT FROM assessments prior WHERE prior.job_id=a.job_id AND prior.version<>a.version
+                     )),
+                     r.created_at,a.version
+            LIMIT 1
+        ) RETURNING *
     """).fetchone()
 
 

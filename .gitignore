@@ -8,6 +8,7 @@ node_modules/
 .next/
 *.tsbuildinfo
 coverage/
+test-results/
 *.log
 data/
 .DS_Store

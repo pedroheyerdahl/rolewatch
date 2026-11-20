@@ -18,7 +18,7 @@ The API docs are at [localhost:8039/docs](http://localhost:8039/docs). To stop t
 
 1. Open **Search criteria** to set the role titles you are targeting, the work you want, and the work to rule out. A job matches when the work you want is its main deliverable, and is excluded when its main deliverable is something else, even when the title or team sounds right. Rolewatch looks for work you can do from Brazil, including qualifying LATAM and worldwide remote postings. Set a salary reference and preferred pay under **Location and compensation**. Missing eligibility or pay stays visible for review. The next search screens open jobs again whenever the criteria change.
 2. In **Profile**, upload a PDF résumé with selectable text or paste your résumé. Review the summary of changes, expand additions to adjust individual statements, and select **Save to profile**. Rolewatch processes the upload on this machine and reuses embeddings for unchanged experience.
-3. On **Jobs**, select **Run search**. **Latest search** shows screening progress. Expand **Run details** for the current assessment, outcomes, and errors. Filter the list by title, location, status, and date.
+3. On **Jobs**, select **Run search**. **To review** is the default list of open decisions. Select **Applications** to track status changes, or **All jobs** to include skips. You can combine title, location, status, and date filters in every view. **Run details** shows new postings, rechecks, reused assessments, and source failures.
 4. Open a match to see the fit, location, and pay. Apply on the employer's site, then select **Mark submitted**, or select **Skip** to keep your decision in history.
 
 Rolewatch starts with three example employer boards. To watch your own, import them from a JSON file:
@@ -88,6 +88,14 @@ uv run --locked --python 3.12 --directory server python ../scripts/replay.py --r
 ```
 
 The replay checks synthetic decisions, review recovery after a worker restart, demo isolation, application status history, and deduplication. Use a fresh Compose project and volume with unique web, API, and database ports. Pass the project and API URL to the script with `--project` and `--api`.
+
+The browser test runs a fixture search, opens a match, and verifies that submitting it moves it to **Applications**. Run it against a fresh test instance on port 3139, or set `ROLEWATCH_BROWSER_URL` to that instance's address.
+
+```sh
+cd web
+npx playwright install chromium
+npx playwright test tests/jobs.spec.mjs
+```
 
 Fixture replay verifies workflow mechanics. With the model configured and the local database running, compare the routed graph with a single assessment on the same synthetic postings:
 
