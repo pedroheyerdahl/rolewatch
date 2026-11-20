@@ -15,7 +15,7 @@ from xml.etree import ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from rolewatch.collector import posting_key as ats_posting_key, validate_source
 from rolewatch.exa import ats_lead
-from rolewatch.store import STATUSES, db, digest, record_status
+from rolewatch.store import STATUSES, add_source, db, digest, posting_id, record_status
 from psycopg.types.json import Jsonb
 
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
@@ -112,7 +112,7 @@ def prepare(records):
                 continue
             if previous["status"] != "Not applied yet":
                 raise ValueError(f"Jobs row {number} has a conflicting status for the same opening")
-        rows[key] = {"id": digest(key)[:24], "key": key, "company": company, "title": title,
+        rows[key] = {"id": posting_id({"key": key}), "key": key, "company": company, "title": title,
                      "url": url, "salary": row.get("C") or "", "status": status, "action": action}
     return list(rows.values())
 
@@ -128,9 +128,7 @@ def curated_sources(path):
     sources = []
     for name in requested:
         feed = feeds_by_name[name][0]
-        kind = feed["kind"]
-        url = validate_source(kind, feed["url"])
-        sources.append((digest(url)[:20], feed.get("company") or name, kind, url))
+        sources.append((feed.get("company") or name, feed["kind"], validate_source(feed["kind"], feed["url"])))
     return sources
 
 
@@ -160,7 +158,7 @@ def exclusion_aliases(path):
 
 
 def apply(rows, sources, exclusions, additional_keys, dry_run):
-    known = {row["id"] for row in rows} | {digest(key)[:24] for key in additional_keys}
+    known = {row["id"] for row in rows} | {posting_id({"key": key}) for key in additional_keys}
     counts = {"tracker_rows": len(rows),
               "application_records": sum(r["status"] not in ("Not applied yet", "Decided not to apply") for r in rows),
               "skipped": sum(r["status"] == "Decided not to apply" for r in rows),
@@ -193,12 +191,8 @@ def apply(rows, sources, exclusions, additional_keys, dry_run):
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING""",
                 (row["id"], row["title"], row["company"], row["url"], version,
                  Jsonb(material), row["status"], row["action"] or None))
-        for row in sources:
-            conn.execute(
-                """INSERT INTO sources(id,name,kind,url) SELECT %s,%s,%s,%s
-                   WHERE NOT EXISTS (SELECT 1 FROM sources WHERE split_part(url,'?',1)=%s)
-                   ON CONFLICT (url) DO NOTHING""", (*row, row[3]),
-            )
+        for source in sources:
+            add_source(conn, *source)
         for name in exclusions:
             conn.execute("INSERT INTO employer_exclusions(name) VALUES (%s) ON CONFLICT DO NOTHING", (name,))
     return counts

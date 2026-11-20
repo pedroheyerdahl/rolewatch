@@ -1,28 +1,33 @@
-"""Search preferences, distinct from verified experience."""
-from typing import Annotated, Literal
+"""Search criteria: the one definition of the work the candidate wants.
+
+Discovery queries, deterministic gates and the model prompt all read this.
+Location is fixed to remote work from Brazil; the collector proves it in code.
+"""
+from typing import Annotated
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
-DEFAULT_TITLES = [
-    "Senior Applied AI Engineer", "Senior Agent Systems Engineer", "Forward Deployed AI Engineer",
-    "Hands-on AI Architect", "Staff Data Engineer", "Principal Data Engineer", "Technical Head of Data",
-]
-DEFAULT_SKILLS = [
-    "Production agent orchestration", "Agent runtime", "Context engineering", "Hybrid retrieval",
-    "Knowledge graphs", "RAG", "MCP infrastructure", "LLM and agent evaluation",
-    "AI product infrastructure", "Data platform architecture", "Technical data platform ownership",
-]
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 
 class SearchCriteria(BaseModel):
-    titles: list[Term] = Field(max_length=12)
-    skills: list[Term] = Field(max_length=24)
-    country: Literal["Brazil"] = "Brazil"
-    salary_reference: int = Field(gt=0, le=10_000_000)
-    salary_preferred: int = Field(gt=0, le=10_000_000)
+    titles: list[Term] = Field(max_length=12, default=[
+        "Senior Applied AI Engineer", "Senior Agent Systems Engineer", "Forward Deployed AI Engineer",
+        "Hands-on AI Architect", "Staff Data Engineer", "Principal Data Engineer", "Technical Head of Data",
+    ])
+    skills: list[Term] = Field(max_length=24, default=[
+        "Production agent orchestration", "Agent runtime", "Context engineering", "Hybrid retrieval",
+        "Knowledge graphs", "RAG", "MCP infrastructure", "LLM and agent evaluation",
+        "AI product infrastructure", "Data platform architecture", "Technical data platform ownership",
+    ])
+    avoid: list[Term] = Field(max_length=12, default=[
+        "Site reliability, on-call and incident operations", "Presales and solutions selling",
+        "General product engineering where AI is incidental",
+    ])
+    salary_reference: int = Field(default=144_000, gt=0, le=10_000_000)
+    salary_preferred: int = Field(default=185_000, gt=0, le=10_000_000)
 
-    @field_validator("titles", "skills")
+    @field_validator("titles", "skills", "avoid")
     @classmethod
     def deduplicate(cls, terms):
         unique = {}
@@ -40,35 +45,17 @@ class SearchCriteria(BaseModel):
 
 
 def criteria_from(profile: dict) -> dict:
-    targets = profile.get("criteria", {})
-    return {
-        "titles": targets.get("titles", DEFAULT_TITLES),
-        "skills": targets.get("skills", DEFAULT_SKILLS),
-        "country": profile["country"],
-        "salary_reference": profile["salary_reference"],
-        "salary_preferred": profile["salary_preferred"],
-    }
-
-
-def set_criteria(profile: dict, criteria: SearchCriteria) -> dict:
-    data = criteria.model_dump()
-    profile = {**profile, **{key: data[key] for key in ("country", "salary_reference", "salary_preferred")}}
-    targets = {key: data[key] for key in ("titles", "skills")}
-    if targets != {"titles": DEFAULT_TITLES, "skills": DEFAULT_SKILLS}:
-        profile["criteria"] = targets
-    else:
-        profile.pop("criteria", None)
-    return profile
+    return SearchCriteria(**profile.get("criteria", {})).model_dump()
 
 
 def configured_queries(profile: dict) -> list[tuple[str, str]]:
-    """Each configured term appears in one bounded query. Discovery only."""
-    prefs = criteria_from(profile)
+    """Each target term appears in one bounded query. Discovery only."""
+    criteria = criteria_from(profile)
     plan = []
     for field, label, batch_size in (("titles", "Target roles", 4), ("skills", "Target work", 8)):
-        terms = prefs[field]
+        terms = criteria[field]
         groups = [terms[i:i + batch_size] for i in range(0, len(terms), batch_size)]
         for index, group in enumerate(groups, 1):
             suffix = f" {index}" if len(groups) > 1 else ""
-            plan.append((label + suffix, "Senior employer job postings matching any of: " + "; ".join(group)))
+            plan.append((label + suffix, "Employer job postings for any of: " + "; ".join(group)))
     return plan

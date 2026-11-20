@@ -1,5 +1,5 @@
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } });
+  const response = await fetch(`/api/${url}`, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) {
     const problem: { detail?: unknown } = await response.json().catch(() => ({}));
     throw new Error(typeof problem.detail === 'string' ? problem.detail : `Request failed (${response.status})`);

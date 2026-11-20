@@ -1,7 +1,6 @@
 """Synthetic roles and transparent labels for the local portfolio demo."""
 DEMO_PROFILE = {
-    "country": "Brazil", "languages": ["portuguese", "english"],
-    "salary_reference": 144000, "salary_preferred": 185000,
+    "languages": ["portuguese", "english"],
     "facts": [
         {"id": "context", "text": "Built production context and retrieval systems using RAG, MCP, and knowledge graphs."},
         {"id": "agents", "text": "Owned production agent workflows, tool use, durable execution, and evaluation harnesses."},
@@ -9,7 +8,7 @@ DEMO_PROFILE = {
         {"id": "languages", "text": "Portuguese native and fluent English. Intermediate Spanish."},
     ],
 }
-DEMO_SOURCES = [{"id": "fixture-board", "name": "Demo AI and Data Employers", "kind": "demo", "url": "fixture://rolewatch", "enabled": True}]
+DEMO_SOURCES = [{"id": "fixture-board", "name": "Demo AI and Data Employers", "kind": "demo", "url": "fixture://rolewatch"}]
 
 _ROWS = [
     ("agent", "Senior Agent Systems Engineer", "Northstar AI", "Worldwide remote", "Build and own production agent orchestration, tool execution, context retrieval and evaluation systems. Senior hands-on role. Brazil explicitly eligible. Annual salary USD 190000.", ["BR"], "brazil", 190000),

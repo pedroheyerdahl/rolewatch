@@ -16,7 +16,7 @@ from urllib.error import HTTPError
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
 from rolewatch.demo import DEMO_LABELS, DEMO_SOURCES, demo_postings
-from rolewatch.store import digest
+from rolewatch.store import posting_id
 
 
 def main():
@@ -46,102 +46,85 @@ def main():
             return run
         return None
 
+    def browse(**filters):
+        return request("jobs/browse?" + urlencode({"workspace": "demo", **filters}, doseq=True))
+
+    def detail(job_id):
+        return request(f"jobs/{job_id}?workspace=demo")
+
     started = time.monotonic()
-    real_before = request("summary")
+    real_before = request("jobs/browse")["total"]
     first_id = request("runs", "POST", {"kind": "demo"})["id"]
     first = until(lambda: finished(first_id))
-    keys = {digest(row["key"])[:24]: row["key"] for row in demo_postings(DEMO_SOURCES[0])}
-    jobs = {keys[row["id"]]: row for row in request("jobs?view=all&workspace=demo") if row["id"] in keys}
-    outcomes = {key: row["outcome"] for key, row in jobs.items()}
+    ids = {row["key"]: posting_id(row) for row in demo_postings(DEMO_SOURCES[0])}
+    outcomes = {key: detail(job_id)["outcome"] for key, job_id in ids.items()}
     assert outcomes == DEMO_LABELS, (outcomes, DEMO_LABELS)
-    assert first["seen"] == len(DEMO_LABELS) and first["new_versions"] == len(DEMO_LABELS), first
+    assert first["new_versions"] == len(DEMO_LABELS) and first["matches"] == 5, first
     assert first["failed_assessments"] == 0 and first["waiting_for_review"] == 1, first
-    review = jobs["ambiguous"]["id"]
-    totals = request("summary?workspace=demo")
-    matches = request("jobs?view=matches&workspace=demo")
-    needs_review = request("jobs?view=review&workspace=demo")
-    assert len(matches) == totals["matches"] == 5
-    assert request("jobs?view=inbox&workspace=demo") == matches
-    assert request("jobs?view=tracked&workspace=demo") == matches
-    assert [row["id"] for row in needs_review] == [review] and totals["needs_review"] == 1
-    assert review not in {row["id"] for row in matches}
-    browse = request("jobs/browse?workspace=demo&limit=1")
-    assert len(browse["jobs"]) == 1
-    assert browse["total"] == len(matches) + len(needs_review)
-    next_page = request("jobs/browse?workspace=demo&limit=1&offset=1")
-    assert len(next_page["jobs"]) == 1 and next_page["jobs"][0]["id"] != browse["jobs"][0]["id"]
-    assert next_page["total"] == browse["total"] and next_page["facets"] == browse["facets"]
-    assert browse["jobs"][0]["found_at"] and not browse["jobs"][0]["posted_at"]
-    assert request("jobs/browse?workspace=demo&days=7&limit=1") == browse
-    assert {r["value"]: r["count"] for r in browse["facets"]["title"]}[jobs["agent"]["title"]] == 2
-    assert {r["value"]: r["count"] for r in browse["facets"]["place"]}[jobs["agent"]["location"]] == 2
-    review_filters = {"workspace": "demo", "status": "Needs review", "title": jobs["ambiguous"]["title"],
-                      "place": jobs["ambiguous"]["location"]}
-    narrowed = request("jobs/browse?" + urlencode(review_filters))
-    assert [row["id"] for row in narrowed["jobs"]] == [review]
-    assert narrowed["total"] == 1
-    assert sum(option["count"] for option in narrowed["facets"]["title"]) == 1
-    narrowed = request("jobs/browse?" + urlencode({**review_filters, "status": "Not applied yet"}))
-    assert narrowed["jobs"] == []
-    paused = request(f"jobs/{review}?workspace=demo")
+    review = ids["ambiguous"]
+    agent = detail(ids["agent"])
+
+    # The inbox shows matches and open reviews, and hides exclusions.
+    listed = browse()
+    assert listed["total"] == 6 and review in {row["id"] for row in listed["jobs"]}
+    page = browse(limit=1)
+    next_page = browse(limit=1, offset=1)
+    assert len(page["jobs"]) == 1 and next_page["jobs"][0]["id"] != page["jobs"][0]["id"]
+    assert next_page["total"] == page["total"] == 6 and next_page["facets"] == page["facets"]
+    assert page["jobs"][0]["found_at"] and not page["jobs"][0]["posted_at"]
+    assert browse(days=7, limit=1) == page
+    assert {r["value"]: r["count"] for r in listed["facets"]["title"]}[agent["title"]] == 2
+    assert {r["value"]: r["count"] for r in listed["facets"]["place"]}[agent["location"]] == 2
+    paused = detail(review)
     assert paused["review_question"]
+    review_filters = {"status": "Needs review", "title": paused["title"], "place": paused["location"]}
+    narrowed = browse(**review_filters)
+    assert [row["id"] for row in narrowed["jobs"]] == [review] and narrowed["total"] == 1
+    assert sum(option["count"] for option in narrowed["facets"]["title"]) == 1
+    assert browse(**{**review_filters, "status": "Not applied yet"})["jobs"] == []
+
     if options.restart_worker:
         subprocess.run(["docker", "compose", "-p", options.project, "restart", "worker"],
                        cwd=ROOT, check=True, stdout=sys.stderr)
-    try:
-        request(f"jobs/{review}/review?workspace=demo", "POST", {"decision": "accept", "version": "0" * 64})
-        raise AssertionError("A stale review was accepted")
-    except HTTPError as exc:
-        assert exc.code == 409, exc
+
+    def rejected(code, path, method, body):
+        try:
+            request(path, method, body)
+        except HTTPError as exc:
+            return exc.code == code
+        return False
+
+    assert rejected(409, f"jobs/{review}/review?workspace=demo", "POST", {"decision": "accept", "version": "0" * 64})
+    assert rejected(404, "jobs/missing/application?workspace=demo", "PUT", {"status": "Submitted"})
+    assert rejected(404, f"jobs/{review}/application", "PUT", {"status": "Submitted"})
     request(f"jobs/{review}/review?workspace=demo", "POST", {"decision": "accept", "version": paused["version"],
                                            "note": "Keep visible while Brazil hiring is unconfirmed."})
-    def accepted_review():
-        job = request(f"jobs/{review}?workspace=demo")
-        return job if job["outcome"] == "plausible" else None
+    accepted = until(lambda: (job := detail(review))["outcome"] == "plausible" and job)
+    assert accepted["uncertainties"] and not accepted["review_question"], accepted
 
-    accepted = until(accepted_review)
-    assert accepted["uncertainties"], accepted
-    submitted = jobs["agent"]["id"]
+    submitted, skipped = ids["agent"], ids["data"]
     request(f"jobs/{submitted}/application?workspace=demo", "PUT", {"status": "Submitted"})
-    tracked = request("jobs?view=applications&workspace=demo")[0]
-    assert tracked["id"] == submitted and tracked["status_changed_at"]
-    skipped = jobs["data"]["id"]
+    tracked = detail(submitted)
+    assert tracked["status"] == "Submitted" and tracked["status_changed_at"]
     request(f"jobs/{skipped}/application?workspace=demo", "PUT", {"status": "Decided not to apply"})
-    assert {row["id"] for row in request("jobs?view=applications&workspace=demo")} == {submitted, skipped}
-    assert [row["id"] for row in request("jobs?view=applied&workspace=demo")] == [submitted]
-    assert [row["id"] for row in request("jobs?view=skipped&workspace=demo")] == [skipped]
-    assert [row["id"] for row in request("jobs?view=applied&status=Submitted&workspace=demo")] == [submitted]
-    base_filters = {"view": "visible", "workspace": "demo", "screening": "matches",
-                    "status": ["Submitted", "Decided not to apply"]}
-    both = request("jobs?" + urlencode(base_filters, doseq=True))
-    assert {row["id"] for row in both} == {submitted, skipped}
-    narrowed = {**base_filters, "q": jobs["agent"]["title"], "location": jobs["agent"]["location"]}
-    assert [row["id"] for row in request("jobs?" + urlencode(narrowed, doseq=True))] == [submitted]
-    assert request("jobs?" + urlencode({**narrowed, "location": "Nowhere fixture"}, doseq=True)) == []
-    assert request("jobs?view=applied&status=Interviewing&workspace=demo") == []
-    tracked_ids = {row["id"] for row in request("jobs?view=tracked&workspace=demo")}
-    remaining_matches = {row["id"] for row in request("jobs?view=matches&workspace=demo")}
-    assert tracked_ids == remaining_matches | {submitted, skipped}
-    assert request("summary?workspace=demo")["applications"] == 1
-    assert request("summary?workspace=demo")["skipped"] == 1
-    request(f"jobs/{submitted}/application?workspace=demo", "PUT", {
-        "next_action": "Follow up", "follow_up_on": "2030-04-22",
-    })
-    tracked_again = request(f"jobs/{submitted}?workspace=demo")
-    assert tracked_again["status_changed_at"] == tracked["status_changed_at"]
-    assert (tracked_again["next_action"], tracked_again["follow_up_on"]) == ("Follow up", "2030-04-22")
+    assert [row["id"] for row in browse(status="Submitted")["jobs"]] == [submitted]
+    assert [row["id"] for row in browse(status="Decided not to apply")["jobs"]] == [skipped]
+    assert {row["id"] for row in browse(status=["Submitted", "Decided not to apply"])["jobs"]} == {submitted, skipped}
+    assert browse(status="Interviewing")["jobs"] == []
+    assert browse()["total"] == 6
+    request(f"jobs/{submitted}/application?workspace=demo", "PUT", {"status": "Submitted"})
+    assert detail(submitted)["status_changed_at"] == tracked["status_changed_at"]
+
     second_id = request("runs", "POST", {"kind": "demo"})["id"]
     repeat = until(lambda: finished(second_id))
-    assert repeat["seen"] == first["seen"] and repeat["new_versions"] == 0, repeat
-    assert request(f"jobs/{submitted}?workspace=demo")["status"] == "Submitted"
-    assert len({row["id"] for row in request("jobs?view=all&workspace=demo") if row["id"] in keys}) == len(keys)
-    assert request("summary") == real_before
-    assert not any(row["id"] in keys for row in request("jobs?view=all"))
+    assert repeat["new_versions"] == 0, repeat
+    assert detail(submitted)["status"] == "Submitted"
+    assert request("jobs/browse")["total"] == real_before
+    assert rejected(404, f"jobs/{submitted}", "GET", None)
     assert not any(row["kind"] == "demo" for row in request("runs"))
     print(json.dumps({"labels_matched": len(outcomes), "initial_versions": first["new_versions"],
                       "replay_new_versions": repeat["new_versions"], "paused_reviews": first["waiting_for_review"],
                       "review_resumed_after_restart": options.restart_worker, "application_preserved": True,
-                      "fixture_tokens": first["input_tokens"] + first["output_tokens"],
                       "seconds": round(time.monotonic() - started, 2)}, indent=2))
 
 

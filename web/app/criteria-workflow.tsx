@@ -7,24 +7,24 @@ export function CriteriaEditor({ criteria, busy, onSave, onChange }: {
   onChange: (criteria: Criteria) => void;
 }) {
   if (!criteria) return <section className="page-section"><p>Loading search criteria…</p></section>;
-  const lines = (value: string) => value.split('\n');
+  const terms = (field: 'titles' | 'skills' | 'avoid', label: string, hint: string, rows: number) =>
+    <label>{label} <span>{hint}</span>
+      <textarea rows={rows} value={criteria[field].join('\n')} onChange={(event) => onChange({ ...criteria, [field]: event.target.value.split('\n') })} />
+    </label>;
   return <section className="page-section criteria-page">
     <p className="eyebrow">SEARCH SETUP</p><h1>Search criteria</h1>
     <p className="section-intro">Set the work you want to do and the constraints for each opening.</p>
     <form className="criteria-form" onSubmit={(event) => void onSave(event)}>
       <section className="criteria-group" aria-labelledby="roles-heading">
-        <h2 id="roles-heading">Roles and skills</h2>
-        <label>Desired role titles <span>One title per line</span>
-          <textarea rows={5} value={criteria.titles.join('\n')} onChange={(event) => onChange({ ...criteria, titles: lines(event.target.value) })} />
-        </label>
-        <label>Skills and responsibilities <span>One skill or responsibility per line</span>
-          <textarea rows={8} value={criteria.skills.join('\n')} onChange={(event) => onChange({ ...criteria, skills: lines(event.target.value) })} />
-        </label>
+        <h2 id="roles-heading">Roles and work</h2>
+        {terms('titles', 'Desired role titles', 'One title per line. Sets the level and guides discovery.', 5)}
+        {terms('skills', 'Work you want', 'One skill or responsibility per line. A job matches when this is its main deliverable.', 8)}
+        {terms('avoid', 'Work to rule out', 'One kind of work per line. A job is excluded when this is its main deliverable.', 4)}
       </section>
       <section className="criteria-group" aria-labelledby="location-heading">
         <h2 id="location-heading">Location and compensation</h2>
         <div className="location-policy">
-          <h3>Remote work from {criteria.country}</h3>
+          <h3>Remote work from Brazil</h3>
           <p>Brazil, Latin America (LATAM) when Brazil is eligible, and worldwide remote (global or anywhere) all qualify. Unclear eligibility goes to review.</p>
         </div>
         <div className="criteria-pay">

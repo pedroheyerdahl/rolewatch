@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from rolewatch.criteria import SearchCriteria, configured_queries, criteria_from, set_criteria
+from rolewatch.criteria import SearchCriteria, configured_queries, criteria_from
 from rolewatch.resume import ResumeImport, merge, preview, statements
 
 TEXT = """Skills
@@ -19,19 +19,22 @@ EVIDENCE = [
     "Built production retrieval services and shipped a hybrid search API.",
     "Led evaluation for deployed agent workflows.",
 ]
-PROFILE = {"facts": [{"id": "manual", "text": "Led a data modeling project."}], "languages": ["english"],
-           "country": "Brazil", "salary_reference": 144000, "salary_preferred": 185000}
+PROFILE = {"facts": [{"id": "manual", "text": "Led a data modeling project."}], "languages": ["english"]}
 
 
-def test_criteria_change_search_terms_without_changing_verified_experience():
+def test_saved_criteria_replace_the_defaults_and_drive_discovery_queries():
+    assert criteria_from(PROFILE) == SearchCriteria().model_dump()
     desired = SearchCriteria(titles=[" Staff Data Engineer ", "staff data engineer", "AI Architect"],
-                             skills=["MCP", "Agent evaluation"], salary_reference=150000, salary_preferred=185000)
-    data = set_criteria(PROFILE, desired)
-    assert data["facts"] == PROFILE["facts"] and data["languages"] == ["english"]
+                             skills=["MCP", "Agent evaluation"], avoid=[], salary_reference=150000, salary_preferred=185000)
+    data = {**PROFILE, "criteria": desired.model_dump()}
     assert criteria_from(data)["titles"] == ["Staff Data Engineer", "AI Architect"]
-    assert criteria_from(data)["salary_reference"] == 150000
+    assert criteria_from(data)["avoid"] == [] and criteria_from(data)["salary_reference"] == 150000
     assert [lookup[0] for lookup in configured_queries(data)] == ["Target roles", "Target work"]
     assert "MCP" in configured_queries(data)[1][1]
+    # A profile saved before a field existed picks up that field's default.
+    assert criteria_from({"criteria": {"titles": ["AI Architect"]}})["avoid"] == SearchCriteria().avoid
+    with pytest.raises(ValueError, match="at least the reference"):
+        SearchCriteria(salary_reference=200000, salary_preferred=150000)
 
 
 def test_resume_preserves_literal_work_statements_and_skips_skills_lists():
@@ -39,7 +42,6 @@ def test_resume_preserves_literal_work_statements_and_skips_skills_lists():
     proposed = preview(PROFILE, TEXT, "private/folder/resume.pdf")
     assert proposed["filename"] == "resume.pdf"
     assert proposed["retired"] == []
-    assert proposed["candidates"][0]["topics"] == ["Context and retrieval"]
     assert proposed["candidates"][0]["source"] == EVIDENCE[0]
 
 
@@ -75,7 +77,7 @@ def test_exact_existing_cv_import_does_not_duplicate_a_saved_fact():
 
 
 @pytest.mark.skipif(not os.getenv("ROLEWATCH_TEST_DB_URL"), reason="requires a disposable Postgres database")
-def test_api_import_and_criteria_persist_separately_with_reusable_local_index(monkeypatch):
+def test_api_keeps_criteria_and_experience_separate_and_retrieval_embeds_each_fact_once(monkeypatch):
     from fastapi.testclient import TestClient
 
     from rolewatch import retrieval
@@ -83,18 +85,11 @@ def test_api_import_and_criteria_persist_separately_with_reusable_local_index(mo
     from rolewatch.store import db
 
     monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
-    values = []
-    base = retrieval.local_embedding
-
-    def embed(text):
-        values.append(text)
-        return base(text)
-
-    monkeypatch.setattr(retrieval, "local_embedding", embed)
     with TestClient(app) as client:
         initial = client.get("/api/profile").json()
+        assert "criteria" not in initial
         criteria = client.get("/api/criteria").json()
-        criteria.update(titles=["AI Architect"], skills=["Knowledge graphs"], salary_reference=146000)
+        criteria.update(titles=["AI Architect"], skills=["Knowledge graphs"], avoid=["Presales"], salary_reference=146000)
         assert client.put("/api/criteria", json=criteria).json() == criteria
         drafted = client.post("/api/profile/resume/preview", json={"text": TEXT}).json()
         assert client.get("/api/profile").json()["facts"] == initial["facts"]
@@ -102,10 +97,19 @@ def test_api_import_and_criteria_persist_separately_with_reusable_local_index(mo
         first = client.put("/api/profile/resume", json=request).json()
         assert first["resume"]["count"] == 2
         assert len(first["facts"]) == len(initial["facts"]) + 2
-        assert EVIDENCE[0] in values
-        values.clear()
-        assert client.put("/api/profile/resume", json=request).status_code == 200
-        assert values == []
+        saved = client.put("/api/profile", json={"facts": first["facts"], "languages": [" English", "english"]}).json()
+        assert saved["languages"] == ["english"] and saved["resume"] == first["resume"]
         assert client.get("/api/criteria").json() == criteria
-        with db() as conn:
-            assert conn.execute("SELECT count(*) AS n FROM experience_vectors").fetchone()["n"] >= 2
+        duplicate = {"facts": [first["facts"][0]] * 2, "languages": []}
+        assert client.put("/api/profile", json=duplicate).status_code == 422
+
+    embedded = []
+    base = retrieval.local_embedding
+    monkeypatch.setattr(retrieval, "local_embedding", lambda text: embedded.append(text) or base(text))
+    with db() as conn:
+        found = retrieval.retrieve(conn, first["facts"], "hybrid search retrieval services", "manual")
+        assert found[0]["text"] == EVIDENCE[0] and found[0] in first["facts"]
+        assert set(EVIDENCE) <= set(embedded)
+        embedded.clear()
+        retrieval.retrieve(conn, first["facts"], "evaluation of agent workflows", "manual")
+        assert embedded == ["evaluation of agent workflows"]

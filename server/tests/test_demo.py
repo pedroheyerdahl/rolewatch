@@ -11,5 +11,5 @@ class DemoTests(unittest.TestCase):
             job=next(j for j in jobs if j['key']==key)
             for a in assessments:
                 for ev in a['evidence']: self.assertIn(ev['quote'],job['description'])
-        self.assertEqual(DEMO_PROFILE['country'],'Brazil')
+        self.assertIn('english',DEMO_PROFILE['languages'])
         self.assertEqual(DEMO_LABELS['german'],'excluded')

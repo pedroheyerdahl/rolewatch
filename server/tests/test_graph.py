@@ -24,26 +24,6 @@ def test_missing_eligibility_and_pay_preserve_candidate(postings):
     assert facts_gate(postings["modest"], DEMO_PROFILE) is None
 
 
-def test_primary_sre_craft_fails_before_the_model_even_on_an_ai_team(postings):
-    required = "Extensive experience in site reliability, infrastructure or platform engineering."
-    posting = {**postings["agent"], "title": "Staff Site Reliability Engineer - Dev Platform",
-               "description": "Own the reliability of the AI Gateway and agent runtime.\n"
-                              "Set the SLOs and own the error budgets.\n" + required}
-    decision = facts_gate(posting, DEMO_PROFILE)
-    assert decision["outcome"] == "excluded"
-    assert decision["evidence"][0]["quote"] == required
-    assert facts_gate({**posting, "title": "Staff Applied AI Engineer"}, DEMO_PROFILE) is None
-    assert facts_gate({**posting, "description": "Build LLM agents for the SRE team."}, DEMO_PROFILE) is None
-
-
-def test_explicit_primary_presales_focus_fails_but_customer_delivery_survives(postings):
-    posting = {**postings["agent"], "description": "This role primarily focuses on supporting presales.\n"
-                                                  "Build MCP tools and agentic workflows."}
-    assert facts_gate(posting, DEMO_PROFILE)["outcome"] == "excluded"
-    delivery = {**posting, "description": "Build MCP tools and agentic workflows.\nOccasionally support presales."}
-    assert facts_gate(delivery, DEMO_PROFILE) is None
-
-
 def test_language_only_fails_with_literal_requirement_and_verified_profile(postings):
     posting = deepcopy(postings["german"])
     posting["location_scope"] = "unknown"
@@ -68,68 +48,72 @@ def test_key_free_embeddings_are_reproducible_and_distinct():
     assert len(local_embedding("RAG")) == 256
 
 
-def test_ungrounded_output_is_a_screening_error_in_both_passes(monkeypatch, postings):
+def model_reply(parsed):
     from types import SimpleNamespace
 
+    sent = []
+    reply = {"raw": SimpleNamespace(usage_metadata={"input_tokens": 6, "output_tokens": 2}), "parsed": parsed}
+    return sent, lambda _name: SimpleNamespace(invoke=lambda messages: sent.append(messages) or reply)
+
+
+def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypatch, postings):
+    import json
+    from rolewatch.criteria import SearchCriteria
+
+    quote = "Build and own production agent orchestration"
+    sent, reviewer = model_reply(dict(
+        outcome="strong", reason="Central production agent ownership.", uncertainties=[],
+        evidence=[{"quote": quote, "fact_ids": ["agents"]}],
+        primary_work="target", central_duty=quote, review_question=None))
     monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
-    monkeypatch.setattr(graph, "reviewer", lambda _: SimpleNamespace(invoke=lambda _: {
-        "raw": SimpleNamespace(usage_metadata={"input_tokens": 6, "output_tokens": 2}),
-        "parsed": None,
-    }))
+    monkeypatch.setattr(graph, "reviewer", reviewer)
+    wanted = SearchCriteria(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"])
+    profile = {**DEMO_PROFILE, "criteria": wanted.model_dump()}
+    state = {"input": {"mode": "model", "posting": postings["agent"], "profile": profile},
+             "profile_facts": DEMO_PROFILE["facts"]}
+    card, usage = graph.evaluate(state, 0)
+    assert card["outcome"] == "strong" and usage == {"model_calls": 1, "input_tokens": 6, "output_tokens": 2}
+    (system, prompt), (_, payload) = sent[0]
+    assert json.loads(payload)["search_criteria"] == wanted.model_dump()
+    # The instructions stay generic. Any role named in them would override the criteria.
+    for term in wanted.titles + wanted.skills + SearchCriteria().titles + SearchCriteria().avoid:
+        assert term.casefold() not in prompt.casefold()
+
+
+def test_ungrounded_model_output_raises_so_the_worker_retries(monkeypatch, postings):
+    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
+    monkeypatch.setattr(graph, "reviewer", model_reply(None)[1])
     state = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}}
-    failed, usage = graph.evaluate(state, 0)
-    assert failed["outcome"] == "error" and usage["model_calls"] == 1
-    result = graph.verify({**state, "first": {"outcome": "strong"}, **usage})
-    assert result["result"]["outcome"] == "error" and result["model_calls"] == 2
-    assert "review_question" not in result
+    with pytest.raises(ValueError):
+        graph.evaluate(state, 0)
 
 
-def test_review_requires_target_work_a_question_and_profile_evidence():
-    quote = "Own production retrieval"
-    model = dict(outcome="needs_review", reason="The reason for the assessment.",
-                 evidence=[{"quote": quote, "fact_ids": ["context"]}], uncertainties=[],
-                 dominant_work="outside", work_family="production_ai", central_duty=quote,
-                 review_question="Can you travel weekly?",
-                 review_basis="mandatory_candidate_fact")
-    assess = lambda **updates: graph.grounded_model_result(model | updates, quote, DEMO_PROFILE["facts"])
-
-    assert assess()["outcome"] == "excluded"
-    assert assess(dominant_work="unclear")["outcome"] == "deferred"
-    assert assess(dominant_work="target", review_question=None)["outcome"] == "plausible"
-    assert assess(dominant_work="target", evidence=[])["outcome"] == "deferred"
-    assert assess(dominant_work="target")["review_question"] == model["review_question"]
-    tenure = assess(dominant_work="target", review_question="Do you have two years of RAG experience?", review_basis="tenure")
-    assert tenure["outcome"] == "plausible" and "review_question" not in tenure and tenure["uncertainties"]
-    with pytest.raises(ValueError, match="literal quote"):
-        assess(evidence=[])
-
-
-@pytest.mark.parametrize("family", ["reliability_operations", "business_product", "other"])
-def test_overlap_cannot_override_an_out_of_scope_primary_deliverable(family):
+def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evidence():
     primary = "Own the core service architecture."
     adjacent = "Lead adoption of agentic tooling."
-    proposal = dict(outcome="plausible", reason="There is overlap with agent tooling.",
-                    dominant_work="target", work_family=family, central_duty=primary,
-                    evidence=[{"quote": adjacent, "fact_ids": ["context"]}], uncertainties=[],
-                    review_question=None, review_basis="none")
-    card = graph.grounded_model_result(proposal, primary + "\n" + adjacent, DEMO_PROFILE["facts"])
-    assert card["outcome"] == "excluded"
-    assert card["evidence"][0]["quote"] == primary
-    assert not card["evidence"][0]["fact_ids"]
+    model = dict(outcome="plausible", reason="There is overlap with agent tooling.",
+                 evidence=[{"quote": adjacent, "fact_ids": ["context"]}], uncertainties=[],
+                 primary_work="target", central_duty=primary, review_question=None)
+    assess = lambda **updates: graph.grounded_model_result(model | updates, primary + "\n" + adjacent, DEMO_PROFILE["facts"])
 
+    assert assess()["outcome"] == "plausible"
+    other = assess(primary_work="other")
+    assert other["outcome"] == "excluded"
+    assert other["evidence"] == [{"quote": primary, "fact_ids": []}]
+    assert assess(primary_work="unclear")["outcome"] == "deferred"
+    assert assess(primary_work="unclear", outcome="excluded")["outcome"] == "excluded"
 
-def test_match_requires_grounded_primary_deliverable_distinct_from_title():
-    primary = "Build and own the agent execution platform."
-    proposal = dict(outcome="plausible", reason="The primary platform overlaps with agent tooling.",
-                    dominant_work="target", work_family="production_ai", central_duty=primary,
-                    evidence=[{"quote": primary, "fact_ids": ["context"]}], uncertainties=[],
-                    review_question=None, review_basis="none")
-    assert graph.grounded_model_result(proposal, primary, DEMO_PROFILE["facts"])["outcome"] == "plausible"
-    assert graph.grounded_model_result(proposal | {"work_family": "unclear"}, primary,
-                                       DEMO_PROFILE["facts"])["outcome"] == "deferred"
+    question = "Can you travel weekly?"
+    assert assess(outcome="needs_review", review_question=question)["review_question"] == question
+    assert assess(outcome="needs_review")["outcome"] == "plausible"
+    assert assess(outcome="needs_review", review_question=question, evidence=[])["outcome"] == "deferred"
+
     with pytest.raises(ValueError, match="primary duty"):
-        graph.grounded_model_result(proposal | {"central_duty": "Own a different output."}, primary,
-                                    DEMO_PROFILE["facts"])
+        assess(central_duty="Own a different output.")
+    with pytest.raises(ValueError, match="literal quote"):
+        assess(outcome="excluded", evidence=[])
+    with pytest.raises(ValueError, match="cited profile fact"):
+        assess(evidence=[{"quote": adjacent, "fact_ids": []}])
 
 
 def test_first_pass_review_goes_to_verifier_before_human(monkeypatch, postings):
@@ -150,7 +134,7 @@ def test_first_pass_review_goes_to_verifier_before_human(monkeypatch, postings):
 
     monkeypatch.setattr(graph, "evaluate", evaluate)
     workflow = graph.build_graph(InMemorySaver())
-    initial = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE, "namespace": "test"}}
+    initial = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}}
     second = graph.result("plausible", "The central work fits.")
     reviewed = workflow.invoke(initial, {"configurable": {"thread_id": "agrees"}})
     assert calls == [0, 1]

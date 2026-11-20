@@ -15,8 +15,9 @@ const NAVIGATION: { id: Section; label: string }[] = [
   { id: 'criteria', label: 'Search criteria' }, { id: 'profile', label: 'Profile' },
 ];
 const sectionHref = (section: Section) => section === 'jobs' ? '/' : `/?view=${section}`;
-const APPLICATION_STATUSES = STATUSES.filter((status) => status !== 'Not applied yet' && status !== 'Decided not to apply');
 const JOBS_PER_PAGE = 10;
+const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
+const terms = (values: string[]) => values.map((value) => value.trim()).filter(Boolean);
 
 export default function Home() {
   return <Suspense fallback={<main className="shell-loading">Loading Rolewatch…</main>}>
@@ -28,21 +29,13 @@ function Workspace() {
   const searchParams = useSearchParams();
   const active = NAVIGATION.find((item) => item.id === searchParams.get('view')) ?? NAVIGATION[0];
   const section = active.id;
-  const criteriaScreen = section === 'criteria';
-  const legacyFilter = searchParams.get('filter');
-  const oldScreening = searchParams.get('screening') || legacyFilter;
-  const statuses = searchParams.getAll('status').filter((value) => STATUSES.includes(value) || value === 'Needs review');
-  if (!statuses.length && legacyFilter === 'applied') statuses.push(...APPLICATION_STATUSES);
-  if (!statuses.length && legacyFilter === 'skipped') statuses.push('Decided not to apply');
-  if (!statuses.length && oldScreening === 'review') statuses.push('Needs review');
-  if (!statuses.length && oldScreening === 'matches') statuses.push('Not applied yet');
-  const q = searchParams.get('q') || '';
-  const location = searchParams.get('location') || '';
   const requestedDays = searchParams.get('days');
   const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
-  const filters = { title: searchParams.getAll('title'), place: searchParams.getAll('place'), status: statuses };
-  const query = new URLSearchParams({ q, location });
-  if (days) query.set('days', days);
+  const filters = {
+    title: searchParams.getAll('title'), place: searchParams.getAll('place'),
+    status: searchParams.getAll('status').filter((value) => STATUSES.includes(value) || value === 'Needs review'),
+  };
+  const query = new URLSearchParams(days ? { days } : {});
   for (const [name, values] of Object.entries(filters)) {
     values.forEach((value) => query.append(name, value));
   }
@@ -72,11 +65,20 @@ function Workspace() {
   const [watching, setWatching] = useState(false);
   const [notice, setNotice] = useState('');
 
+  const failed = useCallback((fallback: string) => (reason: unknown) =>
+    setError(reason instanceof Error ? reason.message : fallback), []);
+  // Run a user action behind a busy flag, replacing any earlier error with its own.
+  async function attempt(fallback: string, action: () => Promise<void>, setPending = setBusy) {
+    setPending(true);
+    setError('');
+    try { await action(); } catch (reason) { failed(fallback)(reason); } finally { setPending(false); }
+  }
+
   const refresh = useCallback(async () => {
     const request = ++refreshRequest.current;
     const [nextListing, nextRuns] = await Promise.all([
-      section === 'jobs' ? api<JobBrowse>(`/api/jobs/browse?${jobsQuery}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`) : null,
-      api<Run[]>('/api/runs'),
+      section === 'jobs' ? api<JobBrowse>(`jobs/browse?${jobsQuery}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`) : null,
+      api<Run[]>('runs'),
     ]);
     if (request !== refreshRequest.current) return;
     setRuns(nextRuns);
@@ -85,185 +87,120 @@ function Workspace() {
       const lastPage = Math.max(0, Math.ceil(nextListing.total / JOBS_PER_PAGE) - 1);
       if (page > lastPage) setPagination({ listKey, index: lastPage });
     }
-    const activeRuns = nextRuns.some((run) => ['queued', 'collecting', 'screening'].includes(run.phase) || run.pending_assessments > 0);
-    setWatching(activeRuns || !!nextListing?.jobs.some((job) => job.outcome === 'queued' || job.outcome === 'running'));
+    setWatching(nextRuns.some((run) => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0));
   }, [jobsQuery, listKey, page, section]);
 
-  useEffect(() => {
-    void refresh().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Could not load Rolewatch'));
-  }, [refresh]);
+  const showJob = useCallback(async (id: string) => {
+    const job = await api<JobDetail>(`jobs/${id}`);
+    setSelection((current) => current?.job.id === id && current.listKey === listKey ? { listKey, job } : current);
+  }, [listKey]);
+
+  useEffect(() => { void refresh().catch(failed('Could not load Rolewatch')); }, [failed, refresh]);
 
   const selectedId = selected?.id;
   useEffect(() => {
     if (!watching) return;
     let refreshing = false;
-    let cancelled = false;
     const timer = window.setInterval(() => {
       if (refreshing) return;
       refreshing = true;
-      void refresh().then(async () => {
-        if (selectedId && !cancelled) {
-          const detail = await api<JobDetail>(`/api/jobs/${selectedId}`);
-          if (cancelled) return;
-          setSelection((current) => current?.job.id === detail.id && current.listKey === listKey
-            ? { listKey, job: detail } : current);
-        }
-      }).catch((reason: unknown) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : 'Could not refresh status');
-      }).finally(() => { refreshing = false; });
+      void refresh().then(() => selectedId ? showJob(selectedId) : undefined)
+        .catch(failed('Could not refresh status')).finally(() => { refreshing = false; });
     }, 1800);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [watching, refresh, selectedId, listKey]);
+    return () => window.clearInterval(timer);
+  }, [watching, failed, refresh, showJob, selectedId]);
 
   useEffect(() => {
     if (section !== 'profile' || profile) return;
-    void api<Profile>('/api/profile').then((nextProfile) => {
+    void api<Profile>('profile').then((nextProfile) => {
       setProfile(nextProfile);
       setLanguagesDraft(nextProfile.languages.join(', '));
-    })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Could not load profile'));
-  }, [section, profile]);
+    }).catch(failed('Could not load profile'));
+  }, [section, profile, failed]);
 
   useEffect(() => {
-    if (!criteriaScreen || criteria) return;
-    void api<Criteria>('/api/criteria').then(setCriteria)
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Could not load search criteria'));
-  }, [criteriaScreen, criteria]);
+    if (section !== 'criteria' || criteria) return;
+    void api<Criteria>('criteria').then(setCriteria).catch(failed('Could not load search criteria'));
+  }, [section, criteria, failed]);
 
   async function openJob(id: string) {
     const request = ++detailRequest.current;
-    try {
-      const detail = await api<JobDetail>(`/api/jobs/${id}`);
-      if (request !== detailRequest.current) return;
-      setSelection({ listKey, job: detail });
-      setError('');
-      jobDetail.current?.scrollTo(0, 0);
-      if (window.matchMedia('(max-width: 1020px)').matches) {
-        window.requestAnimationFrame(() => jobDetail.current?.scrollIntoView({ block: 'start' }));
-      }
-      if (detail.outcome === 'queued' || detail.outcome === 'running') setWatching(true);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not open this role');
+    const job = await api<JobDetail>(`jobs/${id}`);
+    if (request !== detailRequest.current) return;
+    setSelection({ listKey, job });
+    setError('');
+    jobDetail.current?.scrollTo(0, 0);
+    if (window.matchMedia('(max-width: 1020px)').matches) {
+      window.requestAnimationFrame(() => jobDetail.current?.scrollIntoView({ block: 'start' }));
     }
   }
 
-  async function runSearch() {
-    setBusy(true);
-    setError('');
-    try {
-      await send('/api/runs', 'POST', { kind: 'search' });
-      setNotice('Search queued');
-      setWatching(true);
-      await refresh();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not start run');
-    } finally { setBusy(false); }
-  }
+  const runSearch = () => attempt('Could not start run', async () => {
+    await send('runs', 'POST', { kind: 'search' });
+    setNotice('Search queued');
+    await refresh();
+  });
 
-  async function review(decision: 'accept' | 'decline') {
+  const review = (decision: 'accept' | 'decline') => attempt('Could not save review', async () => {
     if (!selected) return;
-    setBusy(true);
-    try {
-      await send(`/api/jobs/${selected.id}/review`, 'POST', { decision, version: selected.version, note: '' });
-      setNotice(decision === 'accept' ? 'Job kept' : 'Job skipped');
-      setWatching(true);
-      await refresh();
-      await openJob(selected.id);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save review'); }
-    finally { setBusy(false); }
-  }
+    await send(`jobs/${selected.id}/review`, 'POST', { decision, version: selected.version, note: '' });
+    setNotice(decision === 'accept' ? 'Job kept' : 'Job skipped');
+    await Promise.all([showJob(selected.id), refresh()]);
+  });
 
-  async function updateApplication(patch: { status: string }) {
+  const updateApplication = (status: string) => attempt('Could not update status', async () => {
     if (!selected) return;
-    setBusy(true);
-    try {
-      await send(`/api/jobs/${selected.id}/application`, 'PUT', patch);
-      const job = await api<JobDetail>(`/api/jobs/${selected.id}`);
-      setSelection((current) => current?.job.id === selected.id && current.listKey === listKey
-        ? { listKey, job } : current);
-      await refresh();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not update status'); }
-    finally { setBusy(false); }
-  }
+    await send(`jobs/${selected.id}/application`, 'PUT', { status });
+    await Promise.all([showJob(selected.id), refresh()]);
+  });
 
-  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+  const saveProfile = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!profile) return;
-    setBusy(true);
-    try {
-      const saved = await send<Profile>('/api/profile', 'PUT', {
-        ...profile,
-        languages: languagesDraft.split(',').map((value) => value.trim()).filter(Boolean),
-      });
+    return attempt('Could not save profile', async () => {
+      if (!profile) return;
+      const saved = await send<Profile>('profile', 'PUT', { facts: profile.facts, languages: terms(languagesDraft.split(',')) });
       setProfile(saved);
       setLanguagesDraft(saved.languages.join(', '));
       setNotice('Profile saved');
-      setError('');
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save profile'); }
-    finally { setBusy(false); }
-  }
+    });
+  };
 
-  async function saveCriteria(event: FormEvent<HTMLFormElement>) {
+  const saveCriteria = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!criteria) return;
-    setBusy(true);
-    try {
-      const saved = await send<Criteria>('/api/criteria', 'PUT', {
-        ...criteria,
-        titles: criteria.titles.map((value) => value.trim()).filter(Boolean),
-        skills: criteria.skills.map((value) => value.trim()).filter(Boolean),
-      });
-      setCriteria(saved);
-      setNotice('Search criteria saved');
-      setError('');
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save search criteria'); }
-    finally { setBusy(false); }
-  }
+    return attempt('Could not save search criteria', async () => {
+      if (!criteria) return;
+      setCriteria(await send<Criteria>('criteria', 'PUT', {
+        ...criteria, titles: terms(criteria.titles), skills: terms(criteria.skills), avoid: terms(criteria.avoid),
+      }));
+      setNotice('Search criteria saved. The next search screens open jobs again.');
+    });
+  };
 
-  async function previewResume(file?: File) {
-    if (file && file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      setError('Choose a PDF file.');
-      return;
-    }
+  const previewResume = (file?: File) => attempt('Could not preview résumé', async () => {
+    if (file && file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) throw new Error('Choose a PDF file.');
     const request = ++previewRequest.current;
-    setResumeBusy(true);
-    setError('');
     setResumePreview(null);
-    try {
-      const response = await fetch('/api/profile/resume/preview', {
-        method: 'POST',
-        headers: file ? { 'Content-Type': 'application/pdf', 'X-Resume-Name': encodeURIComponent(file.name) } : { 'Content-Type': 'application/json' },
-        body: file || JSON.stringify({ text: resumeText }),
-      });
-      if (!response.ok) {
-        const problem: { detail?: unknown } = await response.json().catch(() => ({}));
-        throw new Error(typeof problem.detail === 'string' ? problem.detail : `Resume preview failed (${response.status})`);
-      }
-      const result = await response.json() as Omit<ResumePreview, 'candidates'> & { candidates: Omit<ResumeCandidate, 'selected'>[] };
-      if (request === previewRequest.current) setResumePreview({ ...result, candidates: result.candidates.map((candidate) => ({ ...candidate, selected: true })) });
-    } catch (reason) {
-      if (request === previewRequest.current) setError(reason instanceof Error ? reason.message : 'Could not preview résumé');
-    } finally { if (request === previewRequest.current) setResumeBusy(false); }
-  }
+    const result = await api<Omit<ResumePreview, 'candidates'> & { candidates: Omit<ResumeCandidate, 'selected'>[] }>('profile/resume/preview', {
+      method: 'POST',
+      ...(file ? { headers: { 'Content-Type': 'application/pdf', 'X-Resume-Name': encodeURIComponent(file.name) }, body: file }
+        : { body: JSON.stringify({ text: resumeText }) }),
+    });
+    if (request === previewRequest.current) setResumePreview({ ...result, candidates: result.candidates.map((candidate) => ({ ...candidate, selected: true })) });
+  }, setResumeBusy);
 
-  async function saveResume() {
+  const saveResume = () => attempt('Could not save résumé experience', async () => {
     if (!resumePreview) return;
-    setResumeBusy(true);
-    try {
-      const previousIds = new Set(profile?.facts.map((fact) => fact.id));
-      const saved = await send<Profile>('/api/profile/resume', 'PUT', {
-        filename: resumePreview.filename,
-        candidates: resumePreview.candidates.filter((candidate) => candidate.selected).map(({ source, text }) => ({ source, text })),
-      });
-      setProfile(saved);
-      setResumePreview(null);
-      setResumeText('');
-      const added = saved.facts.filter((fact) => !previousIds.has(fact.id)).length;
-      setNotice(added ? `Added ${added} experience ${added === 1 ? 'statement' : 'statements'}.` : 'Résumé saved.');
-      setError('');
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save résumé experience'); }
-    finally { setResumeBusy(false); }
-  }
+    const previousIds = new Set(profile?.facts.map((fact) => fact.id));
+    const saved = await send<Profile>('profile/resume', 'PUT', {
+      filename: resumePreview.filename,
+      candidates: resumePreview.candidates.filter((candidate) => candidate.selected).map(({ source, text }) => ({ source, text })),
+    });
+    setProfile(saved);
+    setResumePreview(null);
+    setResumeText('');
+    const added = saved.facts.filter((fact) => !previousIds.has(fact.id)).length;
+    setNotice(added ? `Added ${added} experience ${added === 1 ? 'statement' : 'statements'}.` : 'Résumé saved.');
+  }, setResumeBusy);
 
   function setFact(index: number, field: keyof Fact, value: string) {
     if (!profile) return;
@@ -286,15 +223,10 @@ function Workspace() {
   function changeFilter(name: JobFacetName | 'days', values: string[]) {
     const query = new URLSearchParams(window.location.search);
     query.delete(name);
-    if (name === 'status') {
-      query.delete('filter');
-      query.delete('screening');
-    }
     values.forEach((value) => query.append(name, value));
     clearSelection();
     window.history.pushState(null, '', query.size ? `/?${query}` : '/');
   }
-  const searchInProgress = runs.some((run) => ['queued', 'collecting', 'screening'].includes(run.phase));
 
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
@@ -311,11 +243,11 @@ function Workspace() {
     <main id="main-content" className="app-main" tabIndex={-1}>
     <header className="app-toolbar">
       <div className="top">
-        {section === 'jobs' && <button disabled={busy || searchInProgress} onClick={() => void runSearch()}>Run search</button>}
+        {section === 'jobs' && <button disabled={busy || watching} onClick={() => void runSearch()}>Run search</button>}
       </div>
     </header>
 
-    {error && <div className="error" role="alert"><span>{error}</span><button className="quiet" onClick={() => { setError(''); void refresh(); }}>Retry</button></div>}
+    {error && <div className="error" role="alert"><span>{error}</span><button className="quiet" onClick={() => { setError(''); void refresh().catch(failed('Could not load Rolewatch')); }}>Retry</button></div>}
     {notice && <div className="notice" role="status">{notice}<button className="icon" aria-label="Dismiss message" onClick={() => setNotice('')}>×</button></div>}
 
     {section === 'jobs' && <>
@@ -324,20 +256,19 @@ function Workspace() {
       <div className="jobs-filters" role="group" aria-label="Filter jobs">
         <JobFacet label="Title" options={listing?.facets.title ?? []} selected={filters.title} searchable onChange={(values) => changeFilter('title', values)} />
         <JobFacet label="Location" options={listing?.facets.place ?? []} selected={filters.place} searchable onChange={(values) => changeFilter('place', values)} />
-        <JobFacet label="Status" options={listing?.facets.status ?? []} selected={statuses} onChange={(values) => changeFilter('status', values)} />
+        <JobFacet label="Status" options={listing?.facets.status ?? []} selected={filters.status} onChange={(values) => changeFilter('status', values)} />
         <select className="date-filter" aria-label="Date" value={days}
           onChange={(event) => changeFilter('days', event.currentTarget.value ? [event.currentTarget.value] : [])}>
           <option value="">Any date</option>
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>
         </select>
-        {(filters.title.length > 0 || filters.place.length > 0 || statuses.length > 0 || q || location || days) &&
-          <Link href="/" onClick={clearSelection}>Clear filters</Link>}
+        {jobsQuery && <Link href="/" onClick={clearSelection}>Clear filters</Link>}
       </div>
       <div className="workspace">
         <section ref={jobList} className="jobs-list" aria-label={active.label}>
           {jobs === null ? <p className="empty-inline" role="status">Loading jobs…</p> :
-            jobs.length ? jobs.map((job) => <JobCard key={job.id} job={job} selected={selected?.id === job.id} onOpen={() => void openJob(job.id)} />) :
+            jobs.length ? jobs.map((job) => <JobCard key={job.id} job={job} selected={selected?.id === job.id} onOpen={() => void openJob(job.id).catch(failed('Could not open this role'))} />) :
             <div className="empty"><h2>No jobs match these filters</h2>
               {!runs[0] && <p>Select Run search to check for new openings.</p>}
             </div>}
@@ -355,7 +286,7 @@ function Workspace() {
       </div>
     </>}
 
-    {criteriaScreen && <CriteriaEditor criteria={criteria} busy={busy} onSave={saveCriteria} onChange={setCriteria} />}
+    {section === 'criteria' && <CriteriaEditor criteria={criteria} busy={busy} onSave={saveCriteria} onChange={setCriteria} />}
     {section === 'profile' && <ProfileEditor profile={profile} languagesDraft={languagesDraft} busy={busy} resumeBusy={resumeBusy}
       resumeText={resumeText} resumePreview={resumePreview} onResumeText={setResumeText} onResumeFile={(file) => void previewResume(file)}
       onPreviewPaste={() => void previewResume()} onResumeCandidate={(id, patch) => setResumePreview((current) => current ? ({ ...current, candidates: current.candidates.map((candidate) => candidate.id === id ? { ...candidate, ...patch } : candidate) }) : current)}

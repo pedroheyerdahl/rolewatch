@@ -7,31 +7,20 @@ CREATE TABLE IF NOT EXISTS sources (
     id text PRIMARY KEY,
     name text NOT NULL,
     kind text NOT NULL,
-    url text NOT NULL UNIQUE,
-    enabled boolean NOT NULL DEFAULT true
+    url text NOT NULL UNIQUE
 );
 CREATE TABLE IF NOT EXISTS runs (
     id uuid PRIMARY KEY,
-    kind text NOT NULL CHECK (kind IN ('demo', 'live', 'discovery', 'search')),
+    kind text NOT NULL,
     state text NOT NULL DEFAULT 'queued',
     created_at timestamptz NOT NULL DEFAULT now(),
     finished_at timestamptz,
-    lease_until timestamptz,
     error text,
     sources jsonb NOT NULL DEFAULT '[]',
     seen integer NOT NULL DEFAULT 0,
-    new_versions integer NOT NULL DEFAULT 0
+    new_versions integer NOT NULL DEFAULT 0,
+    search_plan jsonb
 );
--- Upgrade existing local volumes without changing prior runs.
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='runs'::regclass
-                   AND conname='runs_kind_check' AND pg_get_constraintdef(oid) LIKE '%search%') THEN
-        ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_kind_check;
-        ALTER TABLE runs ADD CONSTRAINT runs_kind_check CHECK (kind IN ('demo', 'live', 'discovery', 'search'));
-    END IF;
-END $$;
-ALTER TABLE runs ADD COLUMN IF NOT EXISTS search_plan jsonb;
 CREATE TABLE IF NOT EXISTS jobs (
     id text PRIMARY KEY,
     title text NOT NULL,
@@ -40,10 +29,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     current_version text NOT NULL,
     posting jsonb NOT NULL,
     status text NOT NULL DEFAULT 'Not applied yet',
-    updated_at timestamptz NOT NULL DEFAULT now()
+    next_action text
 );
-ALTER TABLE jobs ADD COLUMN IF NOT EXISTS next_action text;
-ALTER TABLE jobs ADD COLUMN IF NOT EXISTS follow_up_on date;
 CREATE TABLE IF NOT EXISTS employer_exclusions (name text PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS known_jobs (id text PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS discovery_leads (
@@ -64,14 +51,12 @@ CREATE TABLE IF NOT EXISTS assessments (
     job_id text NOT NULL REFERENCES jobs(id),
     run_id uuid REFERENCES runs(id),
     state text NOT NULL DEFAULT 'queued',
-    lease_until timestamptz,
     input jsonb NOT NULL,
     result jsonb,
     review jsonb,
     attempts integer NOT NULL DEFAULT 0,
     error text
 );
-CREATE INDEX IF NOT EXISTS assessments_queue ON assessments (state, lease_until);
 CREATE INDEX IF NOT EXISTS assessments_run ON assessments (run_id);
 CREATE INDEX IF NOT EXISTS assessments_job ON assessments (job_id);
 CREATE TABLE IF NOT EXISTS job_sources (
@@ -88,18 +73,28 @@ CREATE TABLE IF NOT EXISTS application_events (
     status text NOT NULL,
     recorded_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS experience_index (
-    namespace text NOT NULL,
-    fact_id text NOT NULL,
+-- One embedded row per distinct fact text and embedding provider.
+CREATE TABLE IF NOT EXISTS experience (
+    provider text NOT NULL,
+    fingerprint text NOT NULL,
     content text NOT NULL,
     search tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
     embedding vector(256) NOT NULL,
-    PRIMARY KEY (namespace, fact_id)
-);
-CREATE INDEX IF NOT EXISTS experience_search ON experience_index USING gin(search);
-CREATE TABLE IF NOT EXISTS experience_vectors (
-    provider text NOT NULL,
-    fingerprint text NOT NULL,
-    embedding vector(256) NOT NULL,
     PRIMARY KEY (provider, fingerprint)
 );
+
+-- Upgrade a database created by the first release. Every statement is a no-op afterwards.
+ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_kind_check;
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS search_plan jsonb;
+ALTER TABLE runs DROP COLUMN IF EXISTS lease_until;
+ALTER TABLE assessments DROP COLUMN IF EXISTS lease_until;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS next_action text;
+ALTER TABLE jobs DROP COLUMN IF EXISTS follow_up_on;
+ALTER TABLE jobs DROP COLUMN IF EXISTS updated_at;
+ALTER TABLE sources DROP COLUMN IF EXISTS enabled;
+DROP TABLE IF EXISTS experience_index, experience_vectors, posting_index;
+UPDATE sources SET url=split_part(url,'?',1) WHERE url LIKE '%?%';
+UPDATE profile SET data = (data - 'country' - 'salary_reference' - 'salary_preferred') || jsonb_build_object(
+    'criteria', COALESCE(data->'criteria', '{}') || jsonb_build_object(
+        'salary_reference', data->'salary_reference', 'salary_preferred', data->'salary_preferred'))
+WHERE data ? 'salary_reference';

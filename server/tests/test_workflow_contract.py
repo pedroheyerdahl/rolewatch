@@ -1,5 +1,4 @@
-from rolewatch.api import ApplicationRequest
-from rolewatch.store import employer_suppression, lead_suppression, settle_run, update_application
+from rolewatch.store import employer_suppression, lead_suppression, record_status, settle_run
 
 
 class Result:
@@ -10,55 +9,54 @@ class Result:
         return self.row
 
 
-class ApplicationConn:
-    def __init__(self, status="Submitted"):
+class StatusConn:
+    def __init__(self, status):
         self.status = status
         self.calls = []
 
     def execute(self, sql, params=()):
         self.calls.append((sql, params))
-        if sql.startswith("SELECT status FROM jobs"):
-            return Result({"status": self.status})
-        return Result()
+        return Result({"status": self.status} if sql.startswith("SELECT status") and self.status else None)
 
 
-def test_application_omitted_follow_up_is_preserved_and_explicit_null_is_saved():
-    omitted = ApplicationConn()
-    assert update_application(omitted, "job", ApplicationRequest()) == "Submitted"
-    assert len(omitted.calls) == 1
+def test_status_events_are_recorded_only_for_a_change_to_a_known_job():
+    unchanged = StatusConn("Submitted")
+    assert record_status(unchanged, "job", "Submitted")
+    assert len(unchanged.calls) == 1
 
-    clear = ApplicationConn()
-    assert update_application(clear, "job", ApplicationRequest(follow_up_on=None)) == "Submitted"
-    update_sql, params = clear.calls[1]
-    assert "follow_up_on=CASE" in update_sql
-    assert params[2:4] == (True, None)
-    assert not any("application_events" in sql for sql, _ in clear.calls)
+    changed = StatusConn("Not applied yet")
+    assert record_status(changed, "job", "Submitted")
+    assert any("application_events" in sql for sql, _ in changed.calls)
+
+    assert not record_status(StatusConn(None), "missing", "Submitted")
 
 
 class SettleConn:
-    def __init__(self, pending):
+    def __init__(self, pending, sources=({"state": "error"},)):
         self.pending = pending
+        self.sources = list(sources)
         self.calls = []
 
     def execute(self, sql, params=()):
         self.calls.append((sql, params))
-        if sql.startswith("SELECT kind,sources"):
-            return Result({"kind": "search", "sources": [{"state": "error"}]})
-        if "count(*) AS n" in sql:
-            return Result({"n": self.pending})
-        if "discovery_leads" in sql or "assessments" in sql:
-            return Result(None)
+        if sql.startswith("SELECT sources"):
+            return Result({"sources": self.sources})
+        if "'queued','running'" in sql:
+            return Result({"ok": 1} if self.pending else None)
         return Result()
 
 
-def test_combined_search_stays_screening_until_assessments_finish_then_keeps_partial_failure():
-    conn = SettleConn(pending=2)
-    settle_run(conn, "run")
-    assert conn.calls[-1][1][0] == "screening"
+def test_a_run_stays_screening_until_assessments_finish_then_reports_failures():
+    def settled(**options):
+        conn = SettleConn(**options)
+        settle_run(conn, "run")
+        return conn.calls[-1][1][0]
 
-    conn = SettleConn(pending=0)
-    settle_run(conn, "run")
-    assert conn.calls[-1][1][0] == "partial"
+    assert settled(pending=True) == "screening"
+    assert settled(pending=False) == "partial"
+    assert settled(pending=False, sources=[{"state": "ok"}]) == "complete"
+    # A run that collected nothing did not succeed.
+    assert settled(pending=False, sources=[]) == "partial"
 
 
 class ExclusionConn:
