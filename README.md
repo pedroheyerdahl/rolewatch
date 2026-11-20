@@ -16,10 +16,12 @@ The API docs are at [localhost:8039/docs](http://localhost:8039/docs). To stop t
 
 ## Use it for your search
 
-1. Open **Search criteria** to set the roles and work you want. Rolewatch looks for work you can do from Brazil, including qualifying LATAM and worldwide remote postings. Set a salary reference and preferred pay under **Location and compensation**. Missing eligibility or pay stays visible for review.
+1. Open **Search criteria** to set the role titles you are targeting, the work you want, and the work to rule out. A job matches when the work you want is its main deliverable, and is excluded when its main deliverable is something else, even when the title or team sounds right. Rolewatch looks for work you can do from Brazil, including qualifying LATAM and worldwide remote postings. Set a salary reference and preferred pay under **Location and compensation**. Missing eligibility or pay stays visible for review. The next search screens open jobs again whenever the criteria change.
 2. In **Profile**, upload a PDF résumé with selectable text or paste your résumé. Review the summary of changes, expand additions to adjust individual statements, and select **Save to profile**. Rolewatch processes the upload on this machine and reuses embeddings for unchanged experience.
-3. On **Jobs**, select **Run search**. **Latest search** shows screening progress. Expand **Run details** for the current assessment, outcomes, errors, and recorded model usage. Combine title or company, location, screening, and application statuses, then select **Apply filters**. Choose **Include review items** under Screening to include unresolved assessments.
-4. Open a match to see the fit, location, and pay. Apply on the employer's site, then select **Mark submitted**, or select **Skip** to keep your decision in history. Open an application to save an optional next action and follow-up date.
+3. On **Jobs**, select **Run search**. **Latest search** shows screening progress. Expand **Run details** for the current assessment, outcomes, and errors. Filter the list by title, location, status, and date.
+4. Open a match to see the fit, location, and pay. Apply on the employer's site, then select **Mark submitted**, or select **Skip** to keep your decision in history.
+
+Rolewatch starts with three example employer boards. To watch your own, import them from a JSON file:
 
 ```sh
 python3 scripts/import_sources.py /path/to/sources.json
@@ -45,7 +47,6 @@ ROLEWATCH_MODEL=openai:gpt-6.1-terra
 ROLEWATCH_VERIFY_MODEL=openai:gpt-6.2-sol
 ROLEWATCH_EMBEDDING_MODEL=text-embedding-3-small
 ROLEWATCH_SEARCH_TIMES=
-ROLEWATCH_LIVE_INTERVAL_MINUTES=0
 ```
 
 Choose chat models that support structured output. The verification model is optional and defaults to the primary model in a separate, blind call. An unset embedding model uses key-free hashed vectors. Model mode sends relevant posting text and retrieved profile facts to the configured provider and may incur usage charges. Keep the instance on localhost for private use.
@@ -54,23 +55,25 @@ Choose chat models that support structured output. The verification model is opt
 
 1. Create or edit the repo's `.env`. Add `EXA_API_KEY=your-key` while keeping the settings above if you want AI screening as well. Discovery works with manual review when you leave the OpenAI settings blank.
 2. Run `docker compose up --build -d --wait` and open [Rolewatch](http://localhost:3039). Set your targets in **Search criteria** and import a résumé and add languages in **Profile** before running model screening.
-3. On **Jobs**, select **Run search**. The worker runs up to six public searches based on your target roles and skills, with up to 20 results per query. Set `ROLEWATCH_EXA_JOB_SITES` to a comma-separated list of public job-site domains or paths to add two focused searches across those sites. Exa receives your search criteria. Rolewatch follows unambiguous links to supported employer postings and verifies the exact requisition before screening. Unresolved links remain in the local discovery log. Rolewatch reuses assessments for unchanged requisitions.
+3. On **Jobs**, select **Run search**. The worker groups your target titles four to a query and your target work eight to a query, with up to 20 results per query. Set `ROLEWATCH_EXA_JOB_SITES` to a comma-separated list of public job-site domains or paths to repeat each query across those sites. Exa receives your target titles and work. Rolewatch follows unambiguous links to supported employer postings and verifies the exact requisition before screening. Unresolved links remain in the local discovery log. Rolewatch reuses assessments for unchanged requisitions.
 
 ### Schedule searches
 
-Set `ROLEWATCH_SEARCH_TIMES=08:00,19:00` in `.env` and run `docker compose up -d`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. With an Exa key, the first search of the day also runs Exa discovery. A search already in progress takes priority and satisfies the slot if it finishes after the scheduled time. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches. Set the times to blank to disable the clock schedule. When times are blank, a positive `ROLEWATCH_LIVE_INTERVAL_MINUTES` enables interval-based board collection.
+Set `ROLEWATCH_SEARCH_TIMES=08:00,19:00` in `.env` and run `docker compose up -d`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. With an Exa key, the first search of the day also runs Exa discovery. A search already in progress takes priority and satisfies the slot if it finishes after the scheduled time. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches. Set the times to blank to disable the schedule.
 
-Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries. Run receipts and unverified discovery leads are available through the local API for diagnostics.
+Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries. Links that could not be matched to a supported employer board stay in the `discovery_leads` table for diagnostics.
 
 ## How it works
 
-Next.js provides the inbox, tracker, search criteria, and profile screens. FastAPI exposes the data, review actions, and diagnostics. The worker reuses [Jobmaxxing's public employer-board providers](https://github.com/nick-ruzicka/jobmaxxing), records source health and hashes material evidence before queuing work. Postgres keeps posting identity, application status and graph checkpoints. LangChain produces structured assessments. LangGraph routes confirmed conflicts, fit review, blind verification and human decisions. Postgres full-text search and pgvector retrieve relevant experience facts.
+Next.js provides the jobs, search criteria, and profile screens. FastAPI exposes the data and review actions. The worker reads the public Ashby, Greenhouse, and Lever board APIs directly, records source health and hashes material evidence before queuing work. Postgres keeps posting identity, application status and graph checkpoints. LangChain produces structured assessments. LangGraph routes confirmed conflicts, fit review, blind verification and human decisions. Postgres full-text search and pgvector retrieve relevant experience facts.
 
 See the [architecture](docs/ARCHITECTURE.md) and [implementation plan](docs/superpowers/plans/2026-11-19-rolewatch.md).
 
 ## Verify and develop
 
-Python 3.12, [uv](https://docs.astral.sh/uv/) and Node.js are needed for local development. Docker builds bundle the runtime.
+Python 3.12 and [uv](https://docs.astral.sh/uv/) are needed for the server, and Node.js for the web app. Docker builds bundle the runtime.
+
+Tests that need Postgres are skipped unless `ROLEWATCH_TEST_DB_URL` points at an empty, disposable pgvector database. They write fixed rows and expect to start from nothing, so use a new database for each run and never the one you use.
 
 ```sh
 uv run --locked --python 3.12 --directory server python -m pytest -q
@@ -84,9 +87,9 @@ For an end-to-end benchmark, use a fresh Rolewatch database and run:
 uv run --locked --python 3.12 --directory server python ../scripts/replay.py --restart-worker
 ```
 
-The replay checks synthetic decisions, review recovery after a worker restart, demo isolation, application follow-ups, and deduplication. Use a fresh Compose project and volume with unique web, API, and database ports. Pass the project and API URL to the script with `--project` and `--api`.
+The replay checks synthetic decisions, review recovery after a worker restart, demo isolation, application status history, and deduplication. Use a fresh Compose project and volume with unique web, API, and database ports. Pass the project and API URL to the script with `--project` and `--api`.
 
-Fixture replay verifies workflow mechanics. Run records expose chat calls, provider-reported tokens, pending assessments and source failures. With the model configured and the local database running, compare the routed graph with a single assessment on the same synthetic postings:
+Fixture replay verifies workflow mechanics. With the model configured and the local database running, compare the routed graph with a single assessment on the same synthetic postings:
 
 ```sh
 uv run --locked --project server --env-file .env python scripts/benchmark_models.py --run-models

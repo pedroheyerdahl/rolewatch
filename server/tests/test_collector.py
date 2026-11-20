@@ -1,4 +1,3 @@
-import json
 import unittest
 from unittest.mock import patch
 
@@ -40,20 +39,29 @@ class CollectorTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 _normalize({"kind": "lever", "url": "https://api.lever.co/v0/postings/acme", "name": "Acme"}, {**raw, "jobUrl": value})
 
-    def test_collect_runs_only_after_source_validation_and_rejects_bad_provider_payload(self):
-        with patch("rolewatch.collector.subprocess.run") as run:
-            run.return_value.returncode = 0
-            run.return_value.stdout = '{"collector":"jobmaxxing","jobs":[]}'
-            run.return_value.stderr = ""
-            self.assertEqual(collect({"id": "x", "name": "Acme", "kind": "lever", "url": "https://api.lever.co/v0/postings/acme?junk=1"}), [])
-            passed = json.loads(run.call_args.kwargs["input"])
-            self.assertEqual(passed["url"], "https://api.lever.co/v0/postings/acme")
+    def test_collect_fetches_only_the_validated_board_and_rejects_a_malformed_response(self):
+        lever = {"id": "x", "name": "Acme", "kind": "lever", "url": "https://api.lever.co/v0/postings/acme?junk=1"}
+        with patch("rolewatch.collector._fetch_json", return_value=[]) as fetch:
+            self.assertEqual(collect(lever), [])
+            fetch.assert_called_once_with("https://api.lever.co/v0/postings/acme?mode=json")
             with self.assertRaises(ValueError):
-                collect({"id": "x", "name": "Acme", "kind": "lever", "url": "https://evil.example/v0/postings/acme"})
-            self.assertEqual(run.call_count, 1)
-            run.return_value.stdout = '{"collector":"wrong","jobs":[]}'
-            with self.assertRaisesRegex(ValueError, "Invalid collector response"):
-                collect({"id": "x", "name": "Acme", "kind": "lever", "url": "https://api.lever.co/v0/postings/acme"})
+                collect({**lever, "url": "https://evil.example/v0/postings/acme"})
+            self.assertEqual(fetch.call_count, 1)
+            fetch.return_value = {"jobs": []}
+            with self.assertRaisesRegex(ValueError, "Invalid ATS response"):
+                collect(lever)
+
+    def test_each_provider_response_shape_is_read_and_unlisted_ashby_postings_are_skipped(self):
+        ashby = {"id": "x", "name": "Acme", "kind": "ashby", "url": "https://api.ashbyhq.com/posting-api/job-board/acme"}
+        job = {"id": "1", "title": "Engineer", "jobUrl": "https://jobs.ashbyhq.com/acme/1"}
+        with patch("rolewatch.collector._fetch_json", return_value={"jobs": [job, {**job, "id": "2", "isListed": False}]}) as fetch:
+            self.assertEqual([posting["title"] for posting in collect(ashby)], ["Engineer"])
+            fetch.assert_called_once_with(ashby["url"] + "?includeCompensation=true")
+        greenhouse = {"id": "x", "name": "Acme", "kind": "greenhouse", "url": "https://boards-api.greenhouse.io/v1/boards/acme/jobs"}
+        listing = {"id": 7, "title": "Engineer", "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/7"}
+        with patch("rolewatch.collector._fetch_json", return_value={"jobs": [listing]}) as fetch:
+            self.assertTrue(collect(greenhouse)[0]["key"].endswith(":acme:7"))
+            fetch.assert_called_once_with(greenhouse["url"] + "?content=true")
 
     def test_html_is_visible_plain_text_and_duplicate_format_variants_are_removed(self):
         description = _description("ashby", {"descriptionHtml": "<h2>Responsibilities</h2><p>Build <b>agent systems</b>.</p><script>bad()</script>", "descriptionPlain": "Responsibilities\nBuild agent systems."})
@@ -160,9 +168,8 @@ class CollectorTests(unittest.TestCase):
         self.assertIsNone(_salary({"salary": "USD 190000 annually"}, "", "unknown")[1])
         self.assertIsNone(_salary({"salary": "USD 190000 OTE annually"}, "Brazil eligible", "brazil")[1])
 
-    def test_malformed_provider_fails(self):
-        with patch("rolewatch.collector.subprocess.run") as run:
-            run.return_value.returncode = 1
-            run.return_value.stderr = "HTTP 503"
-            with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
-                collect({"id": "x", "name": "Acme", "kind": "ashby", "url": "https://api.ashbyhq.com/posting-api/job-board/acme"})
+    def test_board_requests_are_never_redirected_off_the_allowlisted_host(self):
+        from rolewatch.collector import OPENER, _NoRedirect
+
+        handler = next(item for item in OPENER.handlers if isinstance(item, _NoRedirect))
+        self.assertIsNone(handler.redirect_request(None, None, 302, "Found", {}, "https://evil.example/"))

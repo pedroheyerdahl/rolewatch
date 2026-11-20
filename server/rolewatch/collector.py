@@ -1,13 +1,12 @@
-"""Small Python interface to the vetted public Jobmaxxing ATS providers."""
+"""Collect public Ashby, Greenhouse and Lever boards into normalized, evidence-preserving postings."""
 from html import unescape
 from html.parser import HTMLParser
 import json
 import re
-import subprocess
-from pathlib import Path
 from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-BRIDGE = Path(__file__).resolve().parents[1] / "vendor" / "collector.mjs"
+MAX_RESPONSE_BYTES = 60_000_000
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
 _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
 _LOCAL_AUTHORIZATION = r"\bauthori[sz]ation to work in the country where (?:this|the) (?:role|position) is located\b"
@@ -32,29 +31,52 @@ _OFFICE_DAYS = (
     r"|\brequires? in[- ]office attendance (?:\d+|one|two|three|four|five) days? (?:a|per) week\b"
 )
 _COMPANY_REMOTE = r"^\s*(?:our (?:team members|employees|people|workforce)|we are a fully remote)\b"
+_BRAZIL_ELIGIBLE = (
+    r"\b(?:brazil|brasil)\b.{0,55}\b(?:eligible|available|accepted|remote|hire|hiring|work from|work location|employment)\b"
+    r"|\b(?:eligible|available|accepted|remote|hire|hiring|work from|work location|employment|must reside)\b.{0,55}\b(?:brazil|brasil)\b"
+)
+_FOREIGN_ONLY = rf"\b(?:{_US}|canada|germany|uk|united kingdom)(?=\W|$)\s+(?:applicants|residents|work authorization|only)\b"
+_LOCATION_LISTS = ("secondaryLocations", "additionalLocations", "offices", "workplaceLocations")
+_HIDDEN_TAGS = ("script", "style", "noscript", "svg")
+_BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
+# kind: (API hosts, board route, query that returns complete postings)
 _ROUTES = {
-    "ashby": ("api.ashbyhq.com", re.compile(r"^/posting-api/job-board/([^/]+)/?$")),
-    "greenhouse": ("boards-api.greenhouse.io", re.compile(r"^/v1/boards/([^/]+)/jobs/?$")),
-    "lever": (("api.lever.co", "api.eu.lever.co"), re.compile(r"^/v0/postings/([^/]+)/?$")),
+    "ashby": (("api.ashbyhq.com",), re.compile(r"^/posting-api/job-board/([^/]+)/?$"), "includeCompensation=true"),
+    "greenhouse": (("boards-api.greenhouse.io",), re.compile(r"^/v1/boards/([^/]+)/jobs/?$"), "content=true"),
+    "lever": (("api.lever.co", "api.eu.lever.co"), re.compile(r"^/v0/postings/([^/]+)/?$"), "mode=json"),
 }
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        return None
+
+
+# Every outbound request targets an allowlisted host and must not be redirected off it.
+OPENER = build_opener(_NoRedirect())
+
+
+def https_parts(value):
+    """Split an HTTPS URL that has a plain host: no credentials and no explicit port."""
+    if not isinstance(value, str):
+        raise ValueError("Not an HTTPS URL")
+    parts = urlsplit(value.strip())
+    if (parts.scheme != "https" or not parts.hostname or parts.username is not None
+            or parts.password is not None or parts.port is not None):
+        raise ValueError("Not an HTTPS URL")
+    return parts
 
 
 def validate_source(kind: str, url: str) -> str:
     """Validate and canonicalize an exact supported public ATS board endpoint."""
-    if kind not in _ROUTES or not isinstance(url, str):
+    if kind not in _ROUTES:
         raise ValueError("Unsupported public ATS endpoint")
-    try:
-        parts = urlsplit(url.strip())
-        port = parts.port
-    except ValueError as exc:
-        raise ValueError("Invalid ATS URL") from exc
-    hosts, route = _ROUTES[kind]
-    if isinstance(hosts, str): hosts = (hosts,)
+    parts = https_parts(url)
+    hosts, route, _ = _ROUTES[kind]
     match = route.fullmatch(parts.path)
     slug = unquote(match.group(1)) if match else ""
-    if (parts.scheme != "https" or parts.hostname not in hosts or parts.username is not None
-            or parts.password is not None or port is not None or parts.fragment
-            or not match or not _SLUG.fullmatch(slug) or slug in (".", "..") or "  " in slug):
+    if (parts.hostname not in hosts or parts.fragment or not match
+            or not _SLUG.fullmatch(slug) or slug in (".", "..") or "  " in slug):
         raise ValueError("Unsupported public ATS endpoint")
     # Query parameters are not part of board identity and can carry provider options.
     return urlunsplit(("https", parts.hostname, parts.path.rstrip("/"), "", ""))
@@ -72,17 +94,17 @@ class _VisibleText(HTMLParser):
         self.parts = []
         self.hidden = 0
 
-    def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style", "noscript", "svg"):
-            self.hidden += 1
-        elif not self.hidden and tag in ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr"):
+    def _tag(self, tag, step):
+        if tag in _HIDDEN_TAGS:
+            self.hidden = max(0, self.hidden + step)
+        elif not self.hidden and tag in _BLOCK_TAGS:
             self.parts.append("\n")
 
+    def handle_starttag(self, tag, attrs):
+        self._tag(tag, 1)
+
     def handle_endtag(self, tag):
-        if tag in ("script", "style", "noscript", "svg") and self.hidden:
-            self.hidden -= 1
-        elif not self.hidden and tag in ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr"):
-            self.parts.append("\n")
+        self._tag(tag, -1)
 
     def handle_data(self, data):
         if not self.hidden:
@@ -108,32 +130,29 @@ def _plain(value):
 
 
 def _job_url(value):
-    if not isinstance(value, str):
-        raise ValueError("Posting has no valid HTTPS job URL")
-    try:
-        parts = urlsplit(value.strip())
-        port = parts.port
-    except ValueError as exc:
-        raise ValueError("Posting has no valid HTTPS job URL") from exc
-    if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.password is not None or port is not None:
-        raise ValueError("Posting has no valid HTTPS job URL")
+    parts = https_parts(value)
     return urlunsplit(("https", parts.netloc.lower(), parts.path, parts.query, ""))
 
 
+def _fetch_json(url: str):
+    request = Request(url, headers={"Accept": "application/json", "User-Agent": "rolewatch"})
+    with OPENER.open(request, timeout=25) as response:
+        body = response.read(MAX_RESPONSE_BYTES + 1)
+    if len(body) > MAX_RESPONSE_BYTES:
+        raise ValueError("ATS response exceeded the size limit")
+    return json.loads(body)
+
+
 def collect(source: dict) -> list[dict]:
-    """Fetch one configured ATS board and return normalized, evidence-preserving jobs."""
-    canonical = validate_source(source.get("kind"), source.get("url"))
-    source = {**source, "url": canonical}
-    result = subprocess.run(
-        ["node", str(BRIDGE)], input=json.dumps(source), text=True,
-        capture_output=True, timeout=40, check=False,
-    )
-    if result.returncode:
-        raise RuntimeError(result.stderr.strip() or "ATS collection failed")
-    payload = json.loads(result.stdout)
-    if payload.get("collector") != "jobmaxxing" or not isinstance(payload.get("jobs"), list):
-        raise ValueError("Invalid collector response")
-    return [_normalize(source, raw) for raw in payload["jobs"]]
+    """Fetch one ATS board and return its listed postings, normalized."""
+    kind = source.get("kind")
+    source = {**source, "url": validate_source(kind, source.get("url"))}
+    payload = _fetch_json(f"{source['url']}?{_ROUTES[kind][2]}")
+    jobs = payload if kind == "lever" else payload.get("jobs") if isinstance(payload, dict) else None
+    if not isinstance(jobs, list) or not all(isinstance(raw, dict) for raw in jobs):
+        raise ValueError("Invalid ATS response")
+    # Only Ashby marks unlisted postings.
+    return [_normalize(source, raw) for raw in jobs if raw.get("isListed") is not False]
 
 
 def _normalize(source: dict, raw: dict) -> dict:
@@ -147,7 +166,7 @@ def _normalize(source: dict, raw: dict) -> dict:
     description = _description(kind, raw)
     locations = []
     workplace = [raw.get("location")]
-    for key in ("secondaryLocations", "additionalLocations", "offices", "workplaceLocations"):
+    for key in _LOCATION_LISTS:
         workplace.extend(raw.get(key, []) or [])
     categories = raw.get("categories")
     if isinstance(categories, dict):
@@ -240,7 +259,7 @@ def _location_proof(raw, description):
                 add_location(value.get(key), found)
             for key in ("address", "postalAddress"):
                 add_location(value.get(key), found)
-            for key in ("secondaryLocations", "additionalLocations", "offices", "workplaceLocations"):
+            for key in _LOCATION_LISTS:
                 for item in value.get(key, []) or []: add_location(item, found)
         elif isinstance(value, list):
             for item in value: add_location(item, found)
@@ -251,8 +270,7 @@ def _location_proof(raw, description):
                 if re.search(rf"\b{re.escape(name)}\b", normalized): found.add(code)
     # Consult the fields that describe this role's workplace, never the whole raw
     # posting: company boilerplate like "customers worldwide" is not eligibility.
-    for key in ("location", "secondaryLocations", "additionalLocations", "offices", "workplaceLocations",
-                "locationRestrictions", "eligibleCountries", "allowedCountries", "countries"):
+    for key in ("location", *_LOCATION_LISTS, "locationRestrictions", "eligibleCountries", "allowedCountries", "countries"):
         add_location(raw.get(key))
     requires_office = _requires_office(raw)
     address_country = set()
@@ -270,24 +288,20 @@ def _location_proof(raw, description):
     section_text = section.group(1).strip().casefold() if section else ""
     location_context = " ".join(part for part in (location, section_text) if part)
     body_positive = bool(re.search(_BROAD_REMOTE, body))
-    brazil_positive = bool(re.search(r"\b(?:brazil|brasil)\b.{0,55}\b(?:eligible|available|accepted|remote|hire|hiring|work from|work location|employment)\b|\b(?:eligible|available|accepted|remote|hire|hiring|work from|work location|employment|must reside)\b.{0,55}\b(?:brazil|brasil)\b", body))
+    brazil_positive = bool(re.search(_BRAZIL_ELIGIBLE, body))
     loc_positive = (
         bool(re.search(r"\b(?:brazil|brasil|latin america|south america|latam|worldwide)\b", location_context))
         or bool(re.search(_BROAD_REMOTE, location_context))
         or any(re.fullmatch(_REMOTE_REGION, value.strip().casefold()) for value in [*location_texts, section_text])
     )
     explicit_br = "BR" in codes or bool(re.search(r"\b(brazil|brasil)\b", location_context))
-    offices = [item for key in ("secondaryLocations", "additionalLocations", "offices", "workplaceLocations")
-               for item in raw.get(key, []) or []]
+    offices = [item for key in _LOCATION_LISTS for item in raw.get(key, []) or []]
     office_countries = []
     for office in offices:
         found = set()
         add_location(office, found)
         office_countries.append(found)
-    restrictive = bool(re.search(_WORK_LOCATION, body + "\n" + location_context)) or bool(re.search(
-        rf"\b(?:{_US}|canada|germany|uk|united kingdom)(?=\W|$)\s+(?:applicants|residents|work authorization|only)\b",
-        body + "\n" + location_context,
-    ))
+    restrictive = bool(re.search(rf"{_WORK_LOCATION}|{_FOREIGN_ONLY}", body + "\n" + location_context))
     primary = set(address_country)
     add_location(raw.get("location"), primary)
     if isinstance(categories, dict):
@@ -342,12 +356,11 @@ def _location_quotes(description):
         _BRAZIL_EXCLUSION,
         _LOCAL_AUTHORIZATION,
         r"\b(?:h[ií]brid[oa] en|d[ií]as presenciales por semana)\b",
-        r"\b(?:brazil|brasil)\b.{0,55}\b(?:eligible|available|accepted|remote|hire|hiring|work from|work location|employment)\b",
-        r"\b(?:eligible|available|accepted|remote|hire|hiring|work from|work location|employment|must reside)\b.{0,55}\b(?:brazil|brasil)\b",
+        _BRAZIL_ELIGIBLE,
         _BROAD_REMOTE,
         _WORK_LOCATION,
         _OFFICE_DAYS,
-        r"\b(?:u\.s\.?|u\.?s\.?|usa|united states(?: of america)?|canada|germany|uk|united kingdom)(?=\W|$)\s+(?:applicants|residents|work authorization|only)\b",
+        _FOREIGN_ONLY,
     )
     return [line.strip() for line in re.split(r"\n+", description)
             if 0 < len(line.strip()) <= 240 and any(re.search(pattern, line, re.I) for pattern in patterns)]
@@ -380,10 +393,8 @@ def _salary(raw, description, scope):
     parse_text = " | ".join(applicable) if applicable else (salary if not (isinstance(comp, dict) and comp.get("compensationTiers")) else "")
     match = re.search(r"(?:USD\s*)?\$?\s*([\d,]+)\s*(?:-|–|to)\s*(?:USD\s*)?\$?\s*([\d,]+)\s*(?:per year|/year|annually|annual)\b|(?:USD\s*)?\$?\s*([\d,]+)\s*(?:per year|/year|annually|annual)\b", parse_text, re.I)
     if not match or re.search(r"\b(OTE|on-target|commission|equity|total compensation)\b", parse_text, re.I): return salary, None
-    nums = [int(x.replace(",", "")) for x in match.groups() if x]
     if not re.search(r"\bUSD\b|\$", parse_text, re.I): return salary, None
-    maximum = max(nums)
-    return salary, maximum
+    return salary, max(int(x.replace(",", "")) for x in match.groups() if x)
 
 
 def _languages(description):

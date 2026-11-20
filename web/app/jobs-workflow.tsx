@@ -59,7 +59,6 @@ export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: bool
     <h3>{job.title}</h3><div className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></div>
     {unacted && !needsReview && job.reason && <p>{job.reason}</p>}
     {!unacted && job.next_action && <small className="job-activity">Next action · {job.next_action}</small>}
-    {!unacted && job.follow_up_on && <small className="job-activity">Follow up {job.follow_up_on}</small>}
   </button>;
 }
 
@@ -90,7 +89,7 @@ export function RunProgress({ run }: { run: Run }) {
 export function JobPanel({ job, busy, onClose, onReview, onApplication }: {
   job: JobDetail; busy: boolean; onClose: () => void;
   onReview: (decision: 'accept' | 'decline') => Promise<void>;
-  onApplication: (patch: { status: string }) => Promise<void>;
+  onApplication: (status: string) => Promise<void>;
 }) {
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
   const applying = job.application_url || job.url;
@@ -104,9 +103,9 @@ export function JobPanel({ job, busy, onClose, onReview, onApplication }: {
     <p className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></p>
     <div className="application-actions" aria-label="Application actions">
       {applying && <a className="button-link" href={applying} target="_blank" rel="noreferrer">{job.application_url ? 'Open application' : 'Open posting'} ↗</a>}
-      <button disabled={busy || submitted} onClick={() => void onApplication({ status: 'Submitted' })}>{submitted ? 'Submitted' : 'Mark submitted'}</button>
+      <button disabled={busy || submitted} onClick={() => void onApplication('Submitted')}>{submitted ? 'Submitted' : 'Mark submitted'}</button>
       <button className="quiet" disabled={busy || job.status === 'Decided not to apply'}
-        onClick={() => void (needsReview ? onReview('decline') : onApplication({ status: 'Decided not to apply' }))}>Skip</button>
+        onClick={() => void (needsReview ? onReview('decline') : onApplication('Decided not to apply'))}>Skip</button>
     </div>
     {unacted && !needsReview && job.reason && <p className="outcome">{job.reason}</p>}
     {needsReview && job.review_question && <div className="uncertain"><b>Before applying</b><p>{job.review_question}</p>
@@ -119,7 +118,7 @@ export function JobPanel({ job, busy, onClose, onReview, onApplication }: {
       <p>“{item.quote}”</p><small>{item.fact_ids.map((id) => factNames.get(id)).filter(Boolean).join(' · ')}</small>
     </blockquote>)}</details>}
     {job.description && <details className="posting"><summary>Full job description</summary><p className="description">{job.description}</p></details>}
-    <label className="status">Job status<select value={job.status || 'Not applied yet'} disabled={busy} onChange={(event) => void onApplication({ status: event.target.value })}>
+    <label className="status">Job status<select value={job.status || 'Not applied yet'} disabled={busy} onChange={(event) => void onApplication(event.target.value)}>
       {STATUSES.map((status) => <option key={status}>{status}</option>)}
     </select></label>
   </>;

@@ -8,8 +8,8 @@ import pytest
 
 from rolewatch import exa, worker
 from rolewatch.api import app
-from rolewatch.store import db, digest, enqueue_run, initialize, record_status, settle_run, version_posting
-from rolewatch.worker import claim, source_run
+from rolewatch.store import db, digest, enqueue_run, initialize, settle_run, version_posting
+from rolewatch.worker import claim
 
 pytestmark = pytest.mark.skipif(not os.getenv("ROLEWATCH_TEST_DB_URL"), reason="requires a disposable Postgres database")
 
@@ -63,123 +63,110 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
         conn.execute("DELETE FROM runs WHERE id=%s", (run_id,))
 
 
-def test_discovery_worker_handoff_resumes_and_deduplicates(monkeypatch):
+POSTING = {
+    "key": "ashby:api.ashbyhq.com:fixture:exact", "title": "AI Engineer", "company": "Fixture",
+    "url": "https://jobs.ashbyhq.com/fixture/exact", "location": "Brazil remote",
+    "description": "Own production agent workflows.", "salary": "Not disclosed", "countries": ["BR"],
+    "location_scope": "brazil", "required_languages": [], "salary_usd_max": None, "raw": {"id": "exact"},
+}
+LEADS = [
+    {"url": POSTING["url"], "title": "Exact opening", "highlight": "Own production agent workflows."},
+    {"url": "https://jobs.ashbyhq.com/fixture/stale", "title": "Stale opening", "highlight": ""},
+    {"url": "https://custom.example/careers/job", "title": "Custom careers site", "highlight": ""},
+]
+
+
+@pytest.fixture
+def search_stack(monkeypatch):
+    """A real database and API with the network replaced by fixed search and board results."""
     from fastapi.testclient import TestClient
 
     monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
-    monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
-    initialize()
-    with db() as conn:
-        # Exercise migration from the constraint installed by the previous release.
-        conn.execute("ALTER TABLE runs DROP CONSTRAINT runs_kind_check")
-        conn.execute("ALTER TABLE runs ADD CONSTRAINT runs_kind_check CHECK (kind IN ('demo', 'live'))")
-
-    url = "https://jobs.ashbyhq.com/fixture/exact"
-    leads = [
-        {"url": url, "title": "Exact opening", "highlight": "Own production agent workflows."},
-        {"url": "https://jobs.ashbyhq.com/fixture/stale", "title": "Stale opening", "highlight": ""},
-        {"url": "https://custom.example/careers/job", "title": "Custom careers site", "highlight": ""},
-    ]
-    posting = {
-        "key": "ashby:api.ashbyhq.com:fixture:exact", "title": "AI Engineer", "company": "Fixture",
-        "url": url, "location": "Brazil remote", "description": "Own production agent workflows.",
-        "salary": "Not disclosed", "countries": ["BR"], "location_scope": "brazil",
-        "required_languages": [], "salary_usd_max": None, "raw": {"id": "exact"},
-    }
-    searches, boards = [], []
-
-    def search(query):
-        searches.append(query)
-        assert "Brazil" in query
-        return leads, 0.007
-
-    def collect(board):
-        boards.append(board["url"])
-        return [posting]
-
-    monkeypatch.setattr(exa, "QUERIES", (("first", "query one"), ("second", "query two")))
-    monkeypatch.setattr(exa, "search", search)
-    monkeypatch.setattr(exa, "collect", collect)
-
-    with TestClient(app) as client:
-        response = client.post("/api/runs", json={"kind": "discovery"})
-        assert response.status_code == 202
-        run_id = response.json()["id"]
-        with db() as conn:
-            run = claim(conn, "runs")
-        exa.discovery_run(run)
-        first = client.get("/api/runs").json()[0]
-        assert first["id"] == run_id
-        assert (first["state"], first["seen"], first["new_versions"]) == ("complete", 3, 1)
-        assert first["pending_assessments"] == 1
-        assert len(searches) == 2 and len(boards) == 1
-        by_state = {lead["state"]: lead for lead in client.get("/api/discovery").json()}
-        assert set(by_state) == {"verified", "not_listed", "manual"}
-        job_id = by_state["verified"]["job_id"]
-        assert job_id == digest(posting["key"])[:24]
-        assert by_state["manual"]["job_id"] is None
-        with db() as conn:
-            run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
-            record_status(conn, job_id, "Submitted")
-        # A reclaimed run uses stored receipts and never repeats searches or board verification.
-        exa.discovery_run(run)
-        assert len(searches) == 2 and len(boards) == 1
-        with db() as conn:
-            next_id = enqueue_run(conn, "discovery")
-        with db() as conn:
-            next_run = claim(conn, "runs")
-        assert next_run["id"] == next_id
-        exa.discovery_run(next_run)
-        assert client.get("/api/runs").json()[0]["new_versions"] == 0
-        assert client.get("/api/jobs/" + job_id).json()["status"] == "Submitted"
-
-
-def test_search_combines_watched_boards_and_unique_exa_leads_without_network(monkeypatch):
-    from fastapi.testclient import TestClient
-    from rolewatch import worker
-
-    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
-    monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
     monkeypatch.setenv("EXA_API_KEY", "stub")
-    initialize()
-    suffix = digest("combined-workflow-test")[:8]
-    url = f"https://jobs.ashbyhq.com/fixture/req-{suffix}"
-    posting = {
-        "key": f"ashby:fixture:{suffix}", "title": "Workflow fixture", "company": "Fixture",
-        "url": url, "location": "Brazil remote", "description": "Own a production workflow.",
-        "salary": "Not disclosed", "countries": ["BR"], "location_scope": "brazil",
-        "required_languages": [], "salary_usd_max": None, "raw": {"id": f"req-{suffix}"},
-    }
-    monkeypatch.setattr(worker, "collect", lambda _source: [posting])
-    monkeypatch.setattr(exa, "collect", lambda _source: [posting])
-    monkeypatch.setattr(exa, "QUERIES", (("first", "first query"), ("second", "second query")))
-    monkeypatch.setattr(exa, "search", lambda _query: ([
-        {"url": url, "title": "Workflow fixture", "highlight": "Own a production workflow."},
-    ], 0.0))
+    monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
+    monkeypatch.delenv("ROLEWATCH_EXA_JOB_SITES", raising=False)
+    calls = {"searches": [], "boards": []}
 
+    def search(query, include_domains=None):
+        calls["searches"].append(query)
+        assert "Brazil" in query
+        return LEADS, 0.007
+
+    monkeypatch.setattr(exa, "configured_queries", lambda _profile: [("first", "query one"), ("second", "query two")])
+    monkeypatch.setattr(exa, "search", search)
+    monkeypatch.setattr(exa, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
+    monkeypatch.setattr(worker, "collect", lambda _source: [])
     with TestClient(app) as client:
-        run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
         with db() as conn:
-            run = claim(conn, "runs")
-        assert str(run["id"]) == run_id
-        source_run(run, finalize=False)
-        with db() as conn:
-            current = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
-        exa.discovery_run(current, finalize=False)
-        with db() as conn:
-            settle_run(conn, run_id)
+            conn.execute("UPDATE runs SET state='complete' WHERE state IN ('queued','running','screening')")
+        yield client, calls
 
-        result = next(row for row in client.get("/api/runs").json() if row["id"] == run_id)
-        assert result["kind"] == "search"
-        assert result["phase"] == "screening"
-        assert result["seen"] == sum(source["seen"] for source in result["sources"] if not source["id"].startswith("exa:")) + 1
-        assert result["new_versions"] == 1
-        assert result["pending_assessments"] == 1
-        assert result["current_assessment"] is None
-        assert result["source_failures"] == []
-        assert len(client.get("/api/discovery").json()) == 1
 
-        with db() as conn:
-            conn.execute("UPDATE assessments SET state='running' WHERE run_id=%s", (run_id,))
-        result = next(row for row in client.get("/api/runs").json() if row["id"] == run_id)
-        assert result["current_assessment"] == {"title": "Workflow fixture", "company": "Fixture"}
+def start_search(client):
+    run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
+    with db() as conn:
+        run = claim(conn, "runs")
+    assert str(run["id"]) == run_id
+    return run
+
+
+def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_history(search_stack):
+    client, calls = search_stack
+    run = start_search(client)
+    worker.process_run(run)
+    first = client.get("/api/runs").json()[0]
+    assert first["id"] == str(run["id"]) and first["kind"] == "search"
+    assert (first["phase"], first["new_versions"], first["pending_assessments"]) == ("screening", 1, 1)
+    assert first["current_assessment"] is None and first["source_failures"] == []
+    assert len(calls["searches"]) == 2 and len(calls["boards"]) == 1
+    job_id = digest(POSTING["key"])[:24]
+    with db() as conn:
+        leads = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s", (run["id"],)).fetchall()
+        assert {lead["state"]: lead["job_id"] for lead in leads} == {"verified": job_id, "not_listed": None, "manual": None}
+        conn.execute("UPDATE assessments SET state='running' WHERE run_id=%s", (run["id"],))
+        stored = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
+    assert client.get("/api/runs").json()[0]["current_assessment"] == {"title": "AI Engineer", "company": "Fixture"}
+
+    # A reclaimed run uses stored receipts and never repeats searches or board verification.
+    worker.process_run(stored)
+    assert len(calls["searches"]) == 2 and len(calls["boards"]) == 1
+
+    assert client.put("/api/jobs/missing/application", json={"status": "Submitted"}).status_code == 404
+    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Nonsense"}).status_code == 422
+    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).json() == {"status": "Submitted"}
+    with db() as conn:
+        conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run["id"],))
+        settle_run(conn, run["id"])
+    worker.process_run(start_search(client))
+    assert client.get("/api/runs").json()[0]["new_versions"] == 0
+    assert client.get("/api/jobs/" + job_id).json()["status"] == "Submitted"
+    listed = client.get("/api/jobs/browse", params={"status": "Submitted"}).json()
+    assert job_id in {job["id"] for job in listed["jobs"]}
+
+
+def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessments(search_stack, monkeypatch):
+    client, _ = search_stack
+
+    def unavailable(_board):
+        raise OSError("HTTP 503")
+
+    monkeypatch.setattr(exa, "collect", unavailable)
+    run = start_search(client)
+    worker.process_run(run)
+    result = client.get("/api/runs").json()[0]
+    assert result["phase"] == "partial"
+    assert {"name": "fixture", "error": "HTTP 503"} in result["source_failures"]
+
+    posting = {**POSTING, "key": "fixture:retry", "url": "https://example.test/retry"}
+    with db() as conn:
+        profile = conn.execute("SELECT data FROM profile").fetchone()["data"]
+        assert version_posting(conn, posting, profile, "manual", run["id"])
+        assert not version_posting(conn, posting, profile, "manual", run["id"])
+        task = claim(conn, "assessments")
+        assert task["attempts"] == 1
+        conn.execute("UPDATE assessments SET state='error',error='boom' WHERE version=%s", (task["version"],))
+        assert version_posting(conn, posting, profile, "manual", run["id"])
+        retried = conn.execute("SELECT state,attempts,error FROM assessments WHERE version=%s", (task["version"],)).fetchone()
+        assert retried == {"state": "queued", "attempts": 0, "error": None}
+        conn.execute("DELETE FROM assessments WHERE version=%s", (task["version"],))
+        conn.execute("DELETE FROM jobs WHERE id=%s", (task["job_id"],))

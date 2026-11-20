@@ -1,38 +1,30 @@
 export type JobRow = {
   id: string; title: string; company: string; url: string; location: string | null;
   application_url?: string | null; salary: string | null; outcome: string; reason: string; status: string;
-  review_pending: boolean; updated_at: string; status_changed_at?: string | null;
-  posted_at: string | null; found_at: string | null;
-  next_action?: string | null; follow_up_on?: string | null;
+  review_pending: boolean; status_changed_at: string | null;
+  posted_at: string | null; found_at: string | null; next_action: string | null;
 };
 export type Evidence = { quote: string; fact_ids: string[] };
 export type Fact = { id: string; text: string };
 export type JobDetail = JobRow & {
   version: string; description: string; evidence: Evidence[]; profile_facts: Fact[];
   uncertainties: string[]; review_question: string | null;
-  verification: { outcome: string; reason: string; evidence: Evidence[] } | null;
 };
 export type Run = {
   created_at: string;
   finished_at: string | null;
-  seen: number;
   new_versions: number;
   pending_assessments: number;
   matches: number;
   waiting_for_review: number;
-  deferred_assessments: number;
   failed_assessments: number;
   source_failures: { name: string; error: string }[];
   current_assessment: { title: string; company: string } | null;
-  model_calls: number;
-  input_tokens: number;
-  output_tokens: number;
   phase: 'queued' | 'collecting' | 'screening' | 'ready' | 'partial' | 'error';
 };
-export type Profile = { facts: Fact[]; languages: string[]; country: string; salary_reference: number; salary_preferred: number;
-  resume?: { filename: string; imported_at: string; count: number } };
-export type Criteria = { titles: string[]; skills: string[]; country: 'Brazil'; salary_reference: number; salary_preferred: number };
-export type ResumeCandidate = { id: string; source: string; text: string; topics: string[]; existing: boolean; selected: boolean };
+export type Profile = { facts: Fact[]; languages: string[]; resume?: { filename: string; imported_at: string; count: number } };
+export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; salary_reference: number; salary_preferred: number };
+export type ResumeCandidate = { id: string; source: string; text: string; existing: boolean; selected: boolean };
 export type ResumePreview = { filename: string; candidates: ResumeCandidate[]; retired: { text: string; preserved: boolean }[] };
 export type Section = 'jobs' | 'profile' | 'criteria';
 export type JobFacetName = 'title' | 'place' | 'status';

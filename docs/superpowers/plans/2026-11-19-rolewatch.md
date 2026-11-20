@@ -4,7 +4,7 @@
 
 **Goal** — Ship a local full-stack job inbox with real durable agent review and a reproducible portfolio demo.
 
-**Architecture** — Reuse the verified Jobmaxxing ATS providers. Use an immutable versioned queue, Postgres checkpoints, and an evidence-first API that serves a Next.js UI.
+**Architecture** — Collect the public Ashby, Greenhouse and Lever board APIs. Use an immutable versioned queue, Postgres checkpoints, and an evidence-first API that serves a Next.js UI.
 
 **Stack** — Python 3.12, FastAPI, LangChain, LangGraph, Postgres with pgvector, Next.js and Docker Compose.
 

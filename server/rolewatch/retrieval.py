@@ -34,70 +34,38 @@ def embedding_mode(mode: str) -> str:
     return os.getenv("ROLEWATCH_EMBEDDING_MODEL", "") if mode == "model" else ""
 
 
-def embed(text: str, mode: str) -> list[float]:
-    if embedding_mode(mode):
-        return provider_embeddings().embed_query(text[:12000])
-    return local_embedding(text)
-
-
 def vector(values: list[float]) -> str:
     return "[" + ",".join(str(value) for value in values) + "]"
 
 
-def index_facts(conn, namespace: str, facts: list[dict], mode: str):
-    indexed = conn.execute(
-        "SELECT fact_id FROM experience_index WHERE namespace = %s", (namespace,),
-    ).fetchall()
-    existing = {row["fact_id"] for row in indexed}
-    missing = [fact for fact in facts if fact["id"] not in existing]
-    if not missing:
-        return
-    provider = embedding_mode(mode) or "local-hash-v1"
-    texts = {hashlib.sha256(fact["text"].encode()).hexdigest(): fact["text"] for fact in missing}
-    cached = {row["fingerprint"]: row["embedding"] for row in conn.execute(
-        """SELECT fingerprint,embedding::text AS embedding FROM experience_vectors
-           WHERE provider=%s AND fingerprint=ANY(%s)""", (provider, list(texts)),
-    )}
-    uncached = [key for key in texts if key not in cached]
-    if uncached:
-        new_texts = [texts[key] for key in uncached]
-        vectors = (provider_embeddings().embed_documents(new_texts) if embedding_mode(mode)
-                   else [local_embedding(text) for text in new_texts])
-        for key, values in zip(uncached, vectors, strict=True):
-            cached[key] = vector(values)
-            conn.execute(
-                """INSERT INTO experience_vectors (provider,fingerprint,embedding)
-                   VALUES (%s,%s,%s::vector) ON CONFLICT DO NOTHING""", (provider, key, cached[key]),
-            )
-    for fact in missing:
-        key = hashlib.sha256(fact["text"].encode()).hexdigest()
-        conn.execute(
-            """INSERT INTO experience_index (namespace, fact_id, content, embedding)
-               VALUES (%s, %s, %s, %s::vector) ON CONFLICT DO NOTHING""",
-            (namespace, fact["id"], fact["text"], cached[key]),
-        )
-
-
-def retrieve(conn, namespace: str, facts: list[dict], query: str, mode: str) -> list[dict]:
+def retrieve(conn, facts: list[dict], query: str, mode: str) -> list[dict]:
+    """Return the five facts most relevant to the query, embedding each distinct text once per provider."""
     if not facts:
         return []
-    index_facts(conn, namespace, facts, mode)
+    provider = embedding_mode(mode) or "local-hash-v1"
+    embed = provider_embeddings().embed_documents if embedding_mode(mode) else (
+        lambda texts: [local_embedding(text) for text in texts])
+    by_print = {hashlib.sha256(fact["text"].encode()).hexdigest(): fact for fact in facts}
+    prints = list(by_print)
+    stored = {row["fingerprint"] for row in conn.execute(
+        "SELECT fingerprint FROM experience WHERE provider=%s AND fingerprint=ANY(%s)", (provider, prints))}
+    missing = [key for key in prints if key not in stored]
+    if missing:
+        texts = [by_print[key]["text"] for key in missing]
+        for key, text, values in zip(missing, texts, embed(texts), strict=True):
+            conn.execute(
+                """INSERT INTO experience(provider,fingerprint,content,embedding)
+                   VALUES (%s,%s,%s,%s::vector) ON CONFLICT DO NOTHING""", (provider, key, text, vector(values)))
+    words = " OR ".join(sorted(set(re.findall(r"[a-zA-Z]{4,}", query.casefold())))[:60])
+    scope = "FROM experience, websearch_to_tsquery('english', %s) words WHERE provider=%s AND fingerprint=ANY(%s)"
     lexical = conn.execute(
-        """SELECT fact_id, content FROM experience_index
-           WHERE namespace = %s AND search @@ websearch_to_tsquery('english', %s)
-           ORDER BY ts_rank_cd(search, websearch_to_tsquery('english', %s)) DESC, fact_id LIMIT 8""",
-        (namespace, " OR ".join(sorted(set(re.findall(r"[a-zA-Z]{4,}", query.casefold())))[:60]),
-         " OR ".join(sorted(set(re.findall(r"[a-zA-Z]{4,}", query.casefold())))[:60])),
-    ).fetchall()
+        f"SELECT fingerprint {scope} AND search @@ words ORDER BY ts_rank_cd(search, words) DESC, fingerprint LIMIT 8",
+        (words, provider, prints)).fetchall()
     semantic = conn.execute(
-        """SELECT fact_id, content FROM experience_index WHERE namespace = %s
-           ORDER BY embedding <=> %s::vector, fact_id LIMIT 8""",
-        (namespace, vector(embed(query, mode))),
-    ).fetchall()
+        f"SELECT fingerprint {scope} ORDER BY embedding <=> %s::vector, fingerprint LIMIT 8",
+        (words, provider, prints, vector(embed([query[:12000]])[0]))).fetchall()
     scores: Counter = Counter()
-    content = {}
     for results in (lexical, semantic):
         for rank, row in enumerate(results, 1):
-            scores[row["fact_id"]] += 1 / (60 + rank)
-            content[row["fact_id"]] = row["content"]
-    return [{"id": fact_id, "text": content[fact_id]} for fact_id, _ in scores.most_common(5)]
+            scores[row["fingerprint"]] += 1 / (60 + rank)
+    return [by_print[key] for key, _ in scores.most_common(5)]

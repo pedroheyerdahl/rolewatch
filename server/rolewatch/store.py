@@ -10,13 +10,20 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from .collector import validate_source
 from .retrieval import embedding_mode
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
-POLICY = "2026-11-v1"
+# Bump when the screening rules change so every open posting is assessed again.
+POLICY = "2026-11-v2"
 STATUSES = (
     "Not applied yet", "Decided not to apply", "Submitted", "Interviewing",
     "Offer", "Rejected", "Incomplete", "Unknown",
+)
+STARTER_SOURCES = (
+    ("CaptivateIQ", "lever", "https://api.lever.co/v0/postings/captivateiq"),
+    ("Sourcegraph", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/sourcegraph91/jobs"),
+    ("Fireworks AI", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fireworks"),
 )
 
 
@@ -34,6 +41,24 @@ def digest(data) -> str:
 
 def posting_id(posting: dict) -> str:
     return digest(posting["key"])[:24]
+
+
+def profile_data(conn, *, lock=False) -> dict:
+    return conn.execute("SELECT data FROM profile" + (" FOR UPDATE" if lock else "")).fetchone()["data"]
+
+
+def save_profile(conn, data: dict):
+    conn.execute("UPDATE profile SET data=%s", (Jsonb(data),))
+
+
+def add_source(conn, name: str, kind: str, url: str) -> dict:
+    """Watch a board. The canonical URL is its identity; adding it again renames it."""
+    url = validate_source(kind, url)
+    return conn.execute(
+        """INSERT INTO sources(id,name,kind,url) VALUES (%s,%s,%s,%s)
+           ON CONFLICT (url) DO UPDATE SET name=excluded.name RETURNING id,name,kind,url""",
+        (digest(url)[:20], name, kind, url),
+    ).fetchone()
 
 
 def employer_suppression(conn, posting: dict) -> str | None:
@@ -59,26 +84,14 @@ def lead_suppression(conn, url: str, employer: str = "") -> str | None:
 
 
 def initialize():
-    from .collector import validate_source
-    from .demo import DEMO_PROFILE
-
     with db() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(111916)")
         conn.execute(Path(__file__).with_name("schema.sql").read_text())
-        private_profile = {**DEMO_PROFILE, "facts": [], "languages": []}
-        conn.execute("INSERT INTO profile(data) VALUES (%s) ON CONFLICT DO NOTHING", (Jsonb(private_profile),))
-        for name, kind, url in (
-            ("CaptivateIQ", "lever", "https://api.lever.co/v0/postings/captivateiq?mode=json"),
-            ("Sourcegraph", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/sourcegraph91/jobs?content=true"),
-            ("Fireworks AI", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fireworks?includeCompensation=true"),
-        ):
-            canonical = validate_source(kind, url)
-            conn.execute(
-                """INSERT INTO sources(id,name,kind,url) SELECT %s,%s,%s,%s
-                   WHERE NOT EXISTS (SELECT FROM sources WHERE split_part(url,'?',1)=%s)
-                   ON CONFLICT DO NOTHING""",
-                (digest(canonical)[:20], name, kind, canonical, canonical),
-            )
+        conn.execute("INSERT INTO profile(data) VALUES (%s) ON CONFLICT DO NOTHING",
+                     (Jsonb({"facts": [], "languages": []}),))
+        if not conn.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
+            for source in STARTER_SOURCES:
+                add_source(conn, *source)
 
 
 def assessment_mode(kind: str) -> str:
@@ -91,10 +104,6 @@ def enqueue_run(conn, kind: str):
     run_id = uuid4()
     conn.execute("INSERT INTO runs(id,kind) VALUES (%s,%s)", (run_id, kind))
     return run_id
-
-
-def evidence_namespace(facts: list[dict], mode: str) -> str:
-    return digest([facts, embedding_mode(mode) or "local-hash-v1"])
 
 
 def screening_content(posting: dict) -> dict:
@@ -117,10 +126,15 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     version = digest([material, *context])
     current = conn.execute("SELECT current_version,status FROM jobs WHERE id=%s FOR UPDATE", (job_id,)).fetchone()
     if current and current["current_version"] == version:
-        if current["status"] != "Not applied yet" or conn.execute(
-            "SELECT 1 FROM assessments WHERE version=%s", (version,),
-        ).fetchone():
+        if current["status"] != "Not applied yet":
             return False
+        existing = conn.execute("SELECT state FROM assessments WHERE version=%s", (version,)).fetchone()
+        if existing and existing["state"] == "error":
+            # A new run gives an assessment that exhausted its attempts another chance.
+            conn.execute("UPDATE assessments SET state='queued',attempts=0,error=NULL,run_id=%s WHERE version=%s",
+                         (run_id, version))
+        if existing:
+            return existing["state"] == "error"
     if current and current["status"] == "Not applied yet":
         previous = conn.execute("SELECT input FROM assessments WHERE version=%s AND state IN ('complete','review')",
                                 (current["current_version"],)).fetchone()
@@ -135,7 +149,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
         """INSERT INTO jobs(id,title,company,url,current_version,posting)
            VALUES (%s,%s,%s,%s,%s,%s)
            ON CONFLICT (id) DO UPDATE SET title=excluded.title,company=excluded.company,
-           url=excluded.url,current_version=excluded.current_version,posting=excluded.posting,updated_at=now()""",
+           url=excluded.url,current_version=excluded.current_version,posting=excluded.posting""",
         (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)),
     )
     if current and current["status"] != "Not applied yet":
@@ -143,51 +157,31 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     inserted = conn.execute(
         """INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)
            ON CONFLICT DO NOTHING RETURNING version""",
-        (version, job_id, run_id, Jsonb({"posting": material, "profile": profile, "mode": mode,
-                                       "namespace": evidence_namespace(profile["facts"], mode)})),
+        (version, job_id, run_id, Jsonb({"posting": material, "profile": profile, "mode": mode})),
     ).fetchone()
     return bool(inserted)
 
 
-def record_status(conn, job_id: str, status: str):
+def record_status(conn, job_id: str, status: str) -> bool:
+    """Set a job's application status, logging an event only when it changes. False if the job is unknown."""
     old = conn.execute("SELECT status FROM jobs WHERE id=%s FOR UPDATE", (job_id,)).fetchone()
     if old is None:
         return False
     if old["status"] != status:
-        conn.execute("UPDATE jobs SET status=%s, updated_at=now() WHERE id=%s", (status, job_id))
+        conn.execute("UPDATE jobs SET status=%s WHERE id=%s", (status, job_id))
         conn.execute("INSERT INTO application_events(job_id,status) VALUES (%s,%s)", (job_id, status))
     return True
 
 
-def update_application(conn, job_id: str, request, *, demo=False):
-    old = conn.execute(
-        "SELECT status FROM jobs WHERE id=%s AND COALESCE((posting->'raw'->>'demo')::boolean,false)=%s FOR UPDATE",
-        (job_id, demo),
-    ).fetchone()
-    if old is None:
-        return False
-    if request.model_fields_set & {"next_action", "follow_up_on"}:
-        conn.execute(
-            """UPDATE jobs SET next_action=CASE WHEN %s THEN %s ELSE next_action END,
-               follow_up_on=CASE WHEN %s THEN %s ELSE follow_up_on END WHERE id=%s""",
-            ("next_action" in request.model_fields_set, request.next_action,
-             "follow_up_on" in request.model_fields_set, request.follow_up_on, job_id),
-        )
-    if request.status is not None and old["status"] != request.status:
-        record_status(conn, job_id, request.status)
-    return request.status or old["status"]
-
-
 def settle_run(conn, run_id):
-    row = conn.execute("SELECT kind,sources FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
+    """Close a collected run once its assessments finish: screening, then complete or partial."""
+    row = conn.execute("SELECT sources FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     if not row:
         return
     pending = conn.execute(
-        "SELECT count(*) AS n FROM assessments WHERE run_id=%s AND state IN ('queued','running')", (run_id,),
-    ).fetchone()["n"]
-    failures = any(x.get("state") == "error" for x in row["sources"])
-    if row["kind"] in ("search", "live", "demo") and not row["sources"]:
-        failures = True
+        "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),
+    ).fetchone()
+    failures = not row["sources"] or any(x.get("state") == "error" for x in row["sources"])
     failures |= bool(conn.execute(
         "SELECT 1 FROM discovery_leads WHERE run_id=%s AND state='board_unavailable' LIMIT 1", (run_id,),
     ).fetchone())
@@ -195,9 +189,10 @@ def settle_run(conn, run_id):
         "SELECT 1 FROM assessments WHERE run_id=%s AND state='error' LIMIT 1", (run_id,),
     ).fetchone())
     state = "screening" if pending else ("partial" if failures else "complete")
-    error = "Some sources or assessments failed." if failures else None
-    conn.execute("""UPDATE runs SET state=%s,finished_at=CASE WHEN %s='screening' THEN NULL ELSE now() END,
-        lease_until=NULL,error=%s WHERE id=%s""", (state, state, error, run_id))
+    conn.execute(
+        "UPDATE runs SET state=%s,finished_at=CASE WHEN %s THEN NULL ELSE now() END,error=%s WHERE id=%s",
+        (state, bool(pending), "Some sources or assessments failed." if failures else None, run_id),
+    )
 
 
 def record_presence(conn, source_id: str, job_ids: list[str], *, complete=False):
@@ -213,25 +208,3 @@ def record_presence(conn, source_id: str, job_ids: list[str], *, complete=False)
                ON CONFLICT (job_id,source_id) DO UPDATE SET on_board=true,last_seen_at=now()""",
             [(job_id, source_id) for job_id in job_ids],
         )
-
-
-JOB_COLUMNS = """
-       j.id,j.title,j.company,j.url,j.posting->>'location' AS location,
-       j.posting->>'salary' AS salary,j.status,j.updated_at,j.next_action,j.follow_up_on,
-       j.posting->>'application_url' AS application_url,
-       (SELECT e.recorded_at FROM application_events e WHERE e.job_id=j.id AND e.status=j.status
-        ORDER BY e.id DESC LIMIT 1) AS status_changed_at,
-       CASE WHEN COALESCE(j.posting#>>'{raw,publishedAt}',j.posting#>>'{raw,first_published}') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
-        AND pg_input_is_valid(
-           COALESCE(j.posting#>>'{raw,publishedAt}',j.posting#>>'{raw,first_published}'), 'timestamptz'
-       ) THEN COALESCE(j.posting#>>'{raw,publishedAt}',j.posting#>>'{raw,first_published}')::timestamptz END AS posted_at,
-       (SELECT min(r.created_at) FROM assessments seen JOIN runs r ON r.id=seen.run_id
-        WHERE seen.job_id=j.id) AS found_at,
-       CASE WHEN a.state IN ('queued','running','error') THEN a.state
-            ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
-       COALESCE(a.result->>'reason', a.error, '') AS reason,
-       COALESCE(a.state='review', false) AS review_pending,
-       EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS on_board
-"""
-JOB_JOIN = "FROM jobs j LEFT JOIN assessments a ON a.version=j.current_version"
-JOB_QUERY = f"SELECT {JOB_COLUMNS} {JOB_JOIN}"

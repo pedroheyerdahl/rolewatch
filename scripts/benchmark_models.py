@@ -18,8 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
 from rolewatch.demo import DEMO_LABELS, DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from rolewatch.graph import build_graph, evaluate
-from rolewatch.retrieval import embedding_mode
-from rolewatch.store import digest
 
 
 def measure(records):
@@ -52,8 +50,7 @@ def main():
     facts = DEMO_PROFILE["facts"]
     for posting in demo_postings(DEMO_SOURCES[0]):
         key = posting["key"]
-        input_data = dict(posting=posting, profile=DEMO_PROFILE, mode="model",
-                          namespace=digest([DEMO_PROFILE, "model", embedding_mode("model")]))
+        input_data = dict(posting=posting, profile=DEMO_PROFILE, mode="model")
         started = perf_counter()
         first, usage = evaluate({"input": input_data, "profile_facts": facts}, 0)
         comparison["one_pass"].append(dict(

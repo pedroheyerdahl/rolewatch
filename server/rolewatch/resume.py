@@ -27,13 +27,6 @@ SECTION = re.compile(
 )
 WORK_SECTIONS = {"professional experience", "work experience", "experience", "employment", "career history", "work history",
                  "projects", "selected projects"}
-TOPICS = {
-    "Agents": r"\bagents?\b|agentic|orchestrat",
-    "Context and retrieval": r"retrieval|\brag\b|knowledge graph|\bmcp\b|embeddings|vector search|context.engineering",
-    "Evaluation": r"evaluat|benchmark|grading|tracing",
-    "Data platforms": r"data platform|pipeline|\bdbt\b|snowflake|warehous|ingestion",
-    "Technical leadership": r"\bled\b|mentor|architect|managed|\bowned\b",
-}
 
 
 class ResumeCandidate(BaseModel):
@@ -140,8 +133,7 @@ def preview(profile: dict, text: str, filename: str) -> dict:
     for source in statements(text):
         current = existing_fact(profile["facts"], source)
         candidates.append({"id": fact_id(source), "source": source, "text": current["text"] if current else source,
-                           "existing": bool(current),
-                           "topics": [topic for topic, pattern in TOPICS.items() if re.search(pattern, source, re.I)]})
+                           "existing": bool(current)})
     if not candidates:
         raise ValueError("No experience statements found. Paste the experience section with one bullet per line.")
     return {"filename": safe_name(filename), "candidates": candidates,
