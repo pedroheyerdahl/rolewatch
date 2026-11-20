@@ -62,12 +62,14 @@ export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: bool
   </button>;
 }
 
-export function RunProgress({ run }: { run: Run }) {
+export function RunProgress({ run, earlierPending }: { run: Run; earlierPending: number }) {
   const phases = { queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening', ready: 'Ready', partial: 'Partial results', error: 'Search failed' };
   const processed = run.new_versions - run.pending_assessments;
   const startedScreening = run.phase !== 'queued' && run.phase !== 'collecting' && run.new_versions > 0;
   return <section className="run-progress" aria-label="Latest search progress">
     <div className="run-progress-head"><strong>Latest search</strong><span aria-live="polite">{phases[run.phase]}{run.finished_at && ` · ${displayDate(run.finished_at)}`}</span></div>
+    <p className="search-outcomes">{run.matches} {run.matches === 1 ? 'match' : 'matches'} · {run.waiting_for_review} need review</p>
+    {earlierPending > 0 && <p className="search-outcomes">{earlierPending} jobs still screening from earlier searches</p>}
     {startedScreening && <label className="screening-progress">
       <span>{processed} of {run.new_versions} processed</span>
       <progress max={run.new_versions} value={processed} />
@@ -77,11 +79,17 @@ export function RunProgress({ run }: { run: Run }) {
       {run.current_assessment && <p>Screening {run.current_assessment.title} at {run.current_assessment.company}</p>}
       <dl>
         <div><dt>Started</dt><dd>{displayDate(run.created_at)}</dd></div>
-        <div><dt>Jobs found</dt><dd>{run.matches}</dd></div>
-        <div><dt>Needs review</dt><dd>{run.waiting_for_review}</dd></div>
+        <div><dt>Source checks</dt><dd>{run.source_checks}</dd></div>
+        {run.postings && <>
+          <div><dt>New postings</dt><dd>{run.postings.new ?? 0}</dd></div>
+          <div><dt>Rechecks</dt><dd>{run.postings.updated ?? 0}</dd></div>
+          <div><dt>Assessments reused</dt><dd>{run.postings.reused ?? 0}</dd></div>
+        </>}
         {run.failed_assessments > 0 && <div><dt>Jobs we couldn't check</dt><dd>{run.failed_assessments}</dd></div>}
         {run.source_failures.length > 0 && <div><dt>Sources unavailable</dt><dd>{run.source_failures.length}</dd></div>}
       </dl>
+      {run.source_failures.length > 0 && <ul>{run.source_failures.map(({ name, error }) =>
+        <li key={`${name}:${error}`}>{name} — {error}</li>)}</ul>}
     </details>
   </section>;
 }
@@ -92,9 +100,8 @@ export function JobPanel({ job, busy, onClose, onReview, onApplication }: {
   onApplication: (status: string) => Promise<void>;
 }) {
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
-  const applying = job.application_url || job.url;
   const unacted = job.status === 'Not applied yet';
-  const submitted = job.status === 'Submitted';
+  const applying = unacted ? job.application_url || job.url : job.url || job.application_url;
   const evidence = job.evidence.filter((item) => item.fact_ids.some((id) => factNames.has(id)));
   const needsReview = unacted && job.review_pending;
   return <>
@@ -102,11 +109,17 @@ export function JobPanel({ job, busy, onClose, onReview, onApplication }: {
     <p className="company">{job.company}</p><h2>{job.title}</h2>
     <p className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></p>
     <div className="application-actions" aria-label="Application actions">
-      {applying && <a className="button-link" href={applying} target="_blank" rel="noreferrer">{job.application_url ? 'Open application' : 'Open posting'} ↗</a>}
-      <button disabled={busy || submitted} onClick={() => void onApplication('Submitted')}>{submitted ? 'Submitted' : 'Mark submitted'}</button>
-      <button className="quiet" disabled={busy || job.status === 'Decided not to apply'}
-        onClick={() => void (needsReview ? onReview('decline') : onApplication('Decided not to apply'))}>Skip</button>
+      {applying && <a className="button-link" href={applying} target="_blank" rel="noreferrer">{applying === job.application_url ? 'Open application' : 'Open posting'} ↗</a>}
+      {unacted && <>
+        <button disabled={busy} onClick={() => void onApplication('Submitted')}>Mark submitted</button>
+        <button className="quiet" disabled={busy}
+          onClick={() => void (needsReview ? onReview('decline') : onApplication('Decided not to apply'))}>Skip</button>
+      </>}
     </div>
+    <label className="status">Job status<select value={job.status} disabled={busy}
+      onChange={(event) => void onApplication(event.target.value)}>
+      {STATUSES.map((status) => <option key={status}>{status}</option>)}
+    </select></label>
     {unacted && !needsReview && job.reason && <p className="outcome">{job.reason}</p>}
     {needsReview && job.review_question && <div className="uncertain"><b>Before applying</b><p>{job.review_question}</p>
       <button className="quiet" disabled={busy} onClick={() => void onReview('accept')}>Keep job</button>
@@ -118,8 +131,5 @@ export function JobPanel({ job, busy, onClose, onReview, onApplication }: {
       <p>“{item.quote}”</p><small>{item.fact_ids.map((id) => factNames.get(id)).filter(Boolean).join(' · ')}</small>
     </blockquote>)}</details>}
     {job.description && <details className="posting"><summary>Full job description</summary><p className="description">{job.description}</p></details>}
-    <label className="status">Job status<select value={job.status || 'Not applied yet'} disabled={busy} onChange={(event) => void onApplication(event.target.value)}>
-      {STATUSES.map((status) => <option key={status}>{status}</option>)}
-    </select></label>
   </>;
 }

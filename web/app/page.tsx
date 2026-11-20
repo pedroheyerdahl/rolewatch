@@ -17,6 +17,11 @@ const NAVIGATION: { id: Section; label: string }[] = [
 const sectionHref = (section: Section) => section === 'jobs' ? '/' : `/?view=${section}`;
 const JOBS_PER_PAGE = 10;
 const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
+const JOB_VIEWS = [
+  { id: 'review', label: 'To review' },
+  { id: 'applications', label: 'Applications' },
+  { id: 'all', label: 'All jobs' },
+] as const;
 const terms = (values: string[]) => values.map((value) => value.trim()).filter(Boolean);
 
 export default function Home() {
@@ -35,7 +40,10 @@ function Workspace() {
     title: searchParams.getAll('title'), place: searchParams.getAll('place'),
     status: searchParams.getAll('status').filter((value) => STATUSES.includes(value) || value === 'Needs review'),
   };
-  const query = new URLSearchParams(days ? { days } : {});
+  const queue = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue'))?.id ??
+    (filters.status.length ? 'all' : 'review');
+  const query = new URLSearchParams({ queue });
+  if (days) query.set('days', days);
   for (const [name, values] of Object.entries(filters)) {
     values.forEach((value) => query.append(name, value));
   }
@@ -57,6 +65,7 @@ function Workspace() {
   const previewRequest = useRef(0);
   const refreshRequest = useRef(0);
   const detailRequest = useRef(0);
+  const detailRefresh = useRef(0);
   const jobList = useRef<HTMLElement>(null);
   const jobDetail = useRef<HTMLElement>(null);
   const [languagesDraft, setLanguagesDraft] = useState('');
@@ -91,24 +100,36 @@ function Workspace() {
   }, [jobsQuery, listKey, page, section]);
 
   const showJob = useCallback(async (id: string) => {
+    const request = ++detailRefresh.current;
     const job = await api<JobDetail>(`jobs/${id}`);
+    if (request !== detailRefresh.current) return;
     setSelection((current) => current?.job.id === id && current.listKey === listKey ? { listKey, job } : current);
   }, [listKey]);
 
   useEffect(() => { void refresh().catch(failed('Could not load Rolewatch')); }, [failed, refresh]);
 
   const selectedId = selected?.id;
+  const refreshView = useCallback(() => Promise.all([refresh(), selectedId ? showJob(selectedId) : undefined]),
+    [refresh, selectedId, showJob]);
+
+  useEffect(() => {
+    if (section !== 'jobs') return;
+    const onFocus = () => void refreshView().catch(failed('Could not refresh status'));
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [section, failed, refreshView]);
+
   useEffect(() => {
     if (!watching) return;
     let refreshing = false;
     const timer = window.setInterval(() => {
       if (refreshing) return;
       refreshing = true;
-      void refresh().then(() => selectedId ? showJob(selectedId) : undefined)
+      void refreshView()
         .catch(failed('Could not refresh status')).finally(() => { refreshing = false; });
     }, 1800);
     return () => window.clearInterval(timer);
-  }, [watching, failed, refresh, showJob, selectedId]);
+  }, [watching, failed, refreshView]);
 
   useEffect(() => {
     if (section !== 'profile' || profile) return;
@@ -150,7 +171,14 @@ function Workspace() {
 
   const updateApplication = (status: string) => attempt('Could not update status', async () => {
     if (!selected) return;
-    await send(`jobs/${selected.id}/application`, 'PUT', { status });
+    try {
+      await send(`jobs/${selected.id}/application`, 'PUT', { status, expected_status: selected.status });
+    } catch (reason) {
+      await Promise.allSettled([showJob(selected.id), refresh()]);
+      throw reason;
+    }
+    setNotice(status === 'Submitted' ? 'Application marked submitted' :
+      status === 'Decided not to apply' ? 'Job skipped' : 'Application status updated');
     await Promise.all([showJob(selected.id), refresh()]);
   });
 
@@ -172,7 +200,7 @@ function Workspace() {
       setCriteria(await send<Criteria>('criteria', 'PUT', {
         ...criteria, titles: terms(criteria.titles), skills: terms(criteria.skills), avoid: terms(criteria.avoid),
       }));
-      setNotice('Search criteria saved. The next search screens open jobs again.');
+      setNotice('Search criteria saved.');
     });
   };
 
@@ -222,11 +250,21 @@ function Workspace() {
 
   function changeFilter(name: JobFacetName | 'days', values: string[]) {
     const query = new URLSearchParams(window.location.search);
+    query.set('queue', queue);
     query.delete(name);
     values.forEach((value) => query.append(name, value));
     clearSelection();
-    window.history.pushState(null, '', query.size ? `/?${query}` : '/');
+    window.history.pushState(null, '', `/?${query}`);
   }
+
+  function viewHref(id: typeof queue) {
+    const query = new URLSearchParams(searchParams.toString());
+    query.set('queue', id);
+    query.delete('status');
+    return `/?${query}`;
+  }
+
+  const filtered = filters.title.length > 0 || filters.place.length > 0 || filters.status.length > 0 || !!days;
 
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
@@ -252,7 +290,12 @@ function Workspace() {
 
     {section === 'jobs' && <>
       <h1 className="view-title">{active.label}</h1>
-      {runs[0] && <RunProgress run={runs[0]} />}
+      {runs[0] && <RunProgress run={runs[0]}
+        earlierPending={runs.slice(1).reduce((total, run) => total + run.pending_assessments, 0)} />}
+      <nav className="job-views" aria-label="Job views">
+        {JOB_VIEWS.map(({ id, label }) => <Link key={id} href={viewHref(id)}
+          aria-current={queue === id ? 'page' : undefined} onClick={clearSelection}>{label}</Link>)}
+      </nav>
       <div className="jobs-filters" role="group" aria-label="Filter jobs">
         <JobFacet label="Title" options={listing?.facets.title ?? []} selected={filters.title} searchable onChange={(values) => changeFilter('title', values)} />
         <JobFacet label="Location" options={listing?.facets.place ?? []} selected={filters.place} searchable onChange={(values) => changeFilter('place', values)} />
@@ -263,13 +306,14 @@ function Workspace() {
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>
         </select>
-        {jobsQuery && <Link href="/" onClick={clearSelection}>Clear filters</Link>}
+        {filtered && <Link href={`/?queue=${queue}`} onClick={clearSelection}>Clear filters</Link>}
       </div>
       <div className="workspace">
         <section ref={jobList} className="jobs-list" aria-label={active.label}>
           {jobs === null ? <p className="empty-inline" role="status">Loading jobs…</p> :
             jobs.length ? jobs.map((job) => <JobCard key={job.id} job={job} selected={selected?.id === job.id} onOpen={() => void openJob(job.id).catch(failed('Could not open this role'))} />) :
-            <div className="empty"><h2>No jobs match these filters</h2>
+            <div className="empty"><h2>{filtered ? 'No jobs match these filters' :
+              queue === 'review' ? 'No jobs to review' : queue === 'applications' ? 'No applications yet' : 'No jobs yet'}</h2>
               {!runs[0] && <p>Select Run search to check for new openings.</p>}
             </div>}
           {pageCount > 1 && <nav className="pagination" aria-label="Job pages">

@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS runs (
     kind text NOT NULL,
     state text NOT NULL DEFAULT 'queued',
     created_at timestamptz NOT NULL DEFAULT now(),
+    collection_started_at timestamptz,
     finished_at timestamptz,
     error text,
     sources jsonb NOT NULL DEFAULT '[]',
@@ -59,6 +60,12 @@ CREATE TABLE IF NOT EXISTS assessments (
 );
 CREATE INDEX IF NOT EXISTS assessments_run ON assessments (run_id);
 CREATE INDEX IF NOT EXISTS assessments_job ON assessments (job_id);
+CREATE TABLE IF NOT EXISTS run_postings (
+    run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    job_id text NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    disposition text NOT NULL CHECK (disposition IN ('new', 'updated', 'reused')),
+    PRIMARY KEY (run_id, job_id)
+);
 CREATE TABLE IF NOT EXISTS job_sources (
     job_id text NOT NULL REFERENCES jobs(id),
     source_id text NOT NULL,
@@ -86,6 +93,7 @@ CREATE TABLE IF NOT EXISTS experience (
 -- Upgrade a database created by the first release. Every statement is a no-op afterwards.
 ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_kind_check;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS search_plan jsonb;
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS collection_started_at timestamptz;
 ALTER TABLE runs DROP COLUMN IF EXISTS lease_until;
 ALTER TABLE assessments DROP COLUMN IF EXISTS lease_until;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS next_action text;

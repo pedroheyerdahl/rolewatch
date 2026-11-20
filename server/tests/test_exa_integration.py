@@ -8,13 +8,14 @@ import pytest
 
 from rolewatch import exa, worker
 from rolewatch.api import app
-from rolewatch.store import db, digest, enqueue_run, initialize, settle_run, version_posting
+from rolewatch.store import db, digest, enqueue_run, initialize, record_presence, record_status, settle_run, version_posting
 from rolewatch.worker import claim
 
 pytestmark = pytest.mark.skipif(not os.getenv("ROLEWATCH_TEST_DB_URL"), reason="requires a disposable Postgres database")
 
 
-def test_scheduled_slots_run_exa_once_and_wait_for_an_active_search(monkeypatch):
+@pytest.mark.parametrize("morning_finished", [False, True])
+def test_evening_collection_runs_after_a_morning_search_spans_the_slot(monkeypatch, morning_finished):
     monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
     monkeypatch.setenv("EXA_API_KEY", "fixture-key")
     zone = ZoneInfo("America/Sao_Paulo")
@@ -24,18 +25,21 @@ def test_scheduled_slots_run_exa_once_and_wait_for_an_active_search(monkeypatch)
     times = [time(8), time(19)]
     with db() as conn:
         conn.execute("""CREATE TEMP TABLE runs (id uuid PRIMARY KEY, kind text, state text DEFAULT 'queued',
-                        created_at timestamptz DEFAULT '2026-11-19 11:00:00+00', finished_at timestamptz)""")
+                        created_at timestamptz DEFAULT '2026-11-19 11:00:00+00',
+                        collection_started_at timestamptz, finished_at timestamptz)""")
         monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
         worker.scheduled_run(morning, morning + timedelta(minutes=1), times)
         assert conn.execute("SELECT kind FROM runs").fetchall() == []
         worker.scheduled_run(morning, started_at, times)
         worker.scheduled_run(evening, started_at, times)
         assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "search"}]
-        conn.execute("UPDATE runs SET state='complete',finished_at=created_at")
-        conn.execute("ALTER TABLE runs ALTER COLUMN created_at SET DEFAULT '2026-11-19 22:00:00+00'")
-        worker.scheduled_run(evening, started_at, times)
-        conn.execute("UPDATE runs SET state='complete',finished_at=created_at")
-        worker.scheduled_run(evening, started_at, times)
+        conn.execute("UPDATE runs SET state=%s,collection_started_at=created_at,finished_at=%s",
+                     ("complete" if morning_finished else "screening",
+                      evening + timedelta(minutes=20) if morning_finished else None))
+        conn.execute("ALTER TABLE runs ALTER COLUMN created_at SET DEFAULT '2026-11-19 22:30:00+00'")
+        worker.scheduled_run(evening + timedelta(minutes=30), started_at, times)
+        conn.execute("UPDATE runs SET state='complete',collection_started_at=created_at WHERE kind='live'")
+        worker.scheduled_run(evening + timedelta(minutes=31), started_at, times)
         assert conn.execute("SELECT kind FROM runs ORDER BY created_at").fetchall() == [
             {"kind": "search"}, {"kind": "live"},
         ]
@@ -61,6 +65,115 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
         conn.execute("DELETE FROM assessments WHERE job_id=%s", (job_id,))
         conn.execute("DELETE FROM jobs WHERE id=%s", (job_id,))
         conn.execute("DELETE FROM runs WHERE id=%s", (run_id,))
+
+
+def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    initialize()
+    old = {"key": "fixture:incremental-existing", "company": "Fixture", "title": "AI Engineer",
+           "url": "https://example.test/work", "description": "Build agent runtimes.",
+           "location": "Brazil remote", "location_scope": "brazil"}
+    new = {**old, "key": "fixture:incremental-new", "url": "https://example.test/new"}
+    old_id, new_id = (digest(p["key"])[:24] for p in (old, new))
+    profile = {"facts": [], "languages": [], "criteria": {"skills": ["RAG", "Evaluation"]}}
+    with db() as conn:
+        first, repeat = (enqueue_run(conn, "demo") for _ in range(2))
+        assert version_posting(conn, old, profile, "manual", first)
+        conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (old_id,))
+        cosmetic = {**old, "url": old["url"] + "?utm_source=board",
+                    "application_url": "https://example.test/work/apply-temporary"}
+        reordered = {**profile, "criteria": {"skills": ["Evaluation", "RAG"]}}
+        assert not version_posting(conn, cosmetic, reordered, "manual", repeat)
+        assert conn.execute("SELECT url FROM jobs WHERE id=%s", (old_id,)).fetchone()["url"] == cosmetic["url"]
+        assert not version_posting(conn, old, profile, "manual", repeat)
+        restored = conn.execute("SELECT url,posting->>'application_url' AS apply FROM jobs WHERE id=%s",
+                                (old_id,)).fetchone()
+        assert restored == {"url": old["url"], "apply": None}
+        assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (repeat,)).fetchall() == [
+            {"disposition": "reused"},
+        ]
+        changed = {**profile, "criteria": {"skills": ["Agent runtimes"]}}
+        assert version_posting(conn, old, changed, "manual", repeat)
+        assert version_posting(conn, new, changed, "manual", repeat)
+        assert not version_posting(conn, new, changed, "manual", repeat)
+        assert conn.execute("""SELECT disposition FROM run_postings WHERE run_id=%s
+            ORDER BY disposition""", (repeat,)).fetchall() == [{"disposition": "new"}, {"disposition": "updated"}]
+        assert claim(conn, "assessments")["job_id"] == new_id
+        assert claim(conn, "assessments")["job_id"] == old_id
+        conn.rollback()
+
+
+def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    initialize()
+    profile = {"facts": [], "languages": []}
+    old = {**POSTING, "key": "fixture:overlap"}
+    changed = {**old, "description": "Updated agent runtime work."}
+    with db() as conn:
+        morning = enqueue_run(conn, "live")
+        conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (morning,))
+        assert version_posting(conn, old, profile, "manual", morning)
+        job_id = digest(old["key"])[:24]
+        record_presence(conn, "overlap-test", [job_id])
+        evening = enqueue_run(conn, "live")
+        run, tasks = worker.claim_work(conn)
+        assert run["id"] == evening and run["collection_started_at"] and tasks == []
+        assert version_posting(conn, changed, profile, "manual", evening)
+        first = claim(conn, "assessments")
+        second = claim(conn, "assessments")
+        obsolete = first if first["run_id"] == morning else second
+        current = second if obsolete is first else first
+        assert obsolete["actionable"] is False and current["actionable"] is True
+        monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+        worker.assess(obsolete, None)
+        assert conn.execute("SELECT state FROM assessments WHERE version=%s",
+                            (obsolete["version"],)).fetchone()["state"] == "superseded"
+        assert version_posting(conn, old, profile, "manual", evening)
+        assert claim(conn, "assessments")["version"] == obsolete["version"]
+        conn.rollback()
+
+
+def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(monkeypatch):
+    from fastapi.testclient import TestClient
+    from psycopg.types.json import Jsonb
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    initialize()
+    with db() as conn:
+        # Use the actual API over one transaction, rolled back when the test ends.
+        monkeypatch.setattr("rolewatch.api.db", lambda: nullcontext(conn))
+        client = TestClient(app)
+        run_id = enqueue_run(conn, "demo")
+        for name, status in (("open", "Not applied yet"), ("review", "Not applied yet"),
+                             ("submitted", "Submitted"), ("skipped", "Decided not to apply")):
+            posting = {**POSTING, "key": f"fixture:preset:{name}", "company": "Preset test",
+                       "raw": {"demo": True}}
+            assert version_posting(conn, posting, {"facts": [], "languages": []}, "fixture", run_id)
+            job_id = digest(posting["key"])[:24]
+            record_presence(conn, "preset-fixture", [job_id])
+            state = "review" if name == "review" else "complete"
+            conn.execute("UPDATE assessments SET state=%s,result=%s WHERE job_id=%s",
+                         (state, Jsonb({"outcome": "plausible"}), job_id))
+            record_status(conn, job_id, status)
+
+        def statuses(queue, **filters):
+            resp = client.get("/api/jobs/browse", params={"workspace": "demo", "queue": queue, **filters})
+            assert resp.status_code == 200, resp.text
+            data = resp.json()
+            return data["total"], [r["value"] for r in data["facets"]["status"]]
+
+        assert statuses("review") == (2, ["Needs review", "Not applied yet"])
+        assert statuses("review", status="Needs review", title="AI Engineer", place="Brazil remote")[0] == 1
+        assert statuses("applications") == (1, ["Submitted"])
+        assert statuses("all")[0] == 4
+        submitted = digest("fixture:preset:submitted")[:24]
+        path = f"/api/jobs/{submitted}/application?workspace=demo"
+        stale = client.put(path, json={"status": "Decided not to apply", "expected_status": "Not applied yet"})
+        assert stale.status_code == 409
+        assert statuses("applications") == (1, ["Submitted"])
+        retry = client.put(path, json={"status": "Submitted", "expected_status": "Not applied yet"})
+        assert retry.status_code == 200
+        conn.rollback()
 
 
 POSTING = {
@@ -118,6 +231,7 @@ def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_histo
     assert (first["phase"], first["new_versions"], first["pending_assessments"]) == ("screening", 1, 1)
     assert first["current_assessment"] is None and first["source_failures"] == []
     assert len(calls["searches"]) == 2 and len(calls["boards"]) == 1
+    assert client.get("/api/runs").json()[0]["postings"] == {"new": 1}
     job_id = digest(POSTING["key"])[:24]
     with db() as conn:
         leads = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s", (run["id"],)).fetchall()

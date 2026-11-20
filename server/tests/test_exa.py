@@ -3,6 +3,8 @@ from unittest.mock import patch
 
 import pytest
 
+from rolewatch.criteria import configured_queries
+
 from rolewatch import exa
 
 
@@ -67,3 +69,11 @@ def test_no_key_fails_before_network(monkeypatch):
     with patch.object(exa.OPENER, "open") as opener, pytest.raises(exa.SearchError, match="EXA_API_KEY"):
         exa.search("Test")
     opener.assert_not_called()
+
+
+def test_reordered_terms_keep_exa_query_text_and_batches_stable():
+    criteria = {"titles": ["AI Engineer", "Data Engineer", "Research Engineer",
+                          "Platform Architect", "Technical Lead"],
+                "skills": ["Retrieval", "Evaluation", "Orchestration"]}
+    reordered = {field: list(reversed(terms)) for field, terms in criteria.items()}
+    assert configured_queries({"criteria": criteria}) == configured_queries({"criteria": reordered})

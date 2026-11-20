@@ -18,6 +18,8 @@ export type Run = {
   matches: number;
   waiting_for_review: number;
   failed_assessments: number;
+  source_checks: number;
+  postings: Partial<Record<'new' | 'updated' | 'reused', number>> | null;
   source_failures: { name: string; error: string }[];
   current_assessment: { title: string; company: string } | null;
   phase: 'queued' | 'collecting' | 'screening' | 'ready' | 'partial' | 'error';
