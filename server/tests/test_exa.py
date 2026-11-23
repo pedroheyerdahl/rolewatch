@@ -58,7 +58,7 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
         leads, cost = exa.search("Hands-on applied AI roles remote from Brazil", "2026-11-18T00:00:00Z")
         sent = request.call_args.args[0]
         body = json.loads(sent.data)
-        assert body["numResults"] == 20 and body["type"] == "auto" and body["userLocation"] == "BR"
+        assert body["numResults"] == exa.RESULTS_PER_QUERY and body["type"] == "auto" and body["userLocation"] == "BR"
         assert body["startPublishedDate"] == "2026-11-18T00:00:00Z"
         assert set(body["includeDomains"]) == {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co", "apply.workable.com",
                                                "job-boards.greenhouse.io", "boards.greenhouse.io", "myworkdayjobs.com",

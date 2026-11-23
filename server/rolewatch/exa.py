@@ -15,7 +15,8 @@ from .criteria import configured_queries
 from .store import assessment_mode, db, digest, ingest_posting, lead_suppression, profile_data, record_presence
 
 SCOPE = ". Active employer job postings for remote work from Brazil, Latin America or worldwide."
-RESULTS_PER_QUERY = 20
+# Exa caps a single search at 100 results; take the most we can so discovery misses fewer open postings.
+RESULTS_PER_QUERY = 100
 _SEARCH_DOMAINS = [*_BOARDS, *PUBLIC_JOB_DOMAINS]
 _HN_API = "https://hacker-news.firebaseio.com/v0"
 
