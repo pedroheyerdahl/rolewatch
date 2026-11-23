@@ -26,6 +26,8 @@ STARTER_SOURCES = (
     ("CaptivateIQ", "lever", "https://api.lever.co/v0/postings/captivateiq"),
     ("Sourcegraph", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/sourcegraph91/jobs"),
     ("Fireworks AI", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fireworks"),
+    ("TuxCare", "workable", "https://apply.workable.com/api/v1/widget/accounts/tuxcare"),
+    ("Genesys", "workday", "https://genesys.wd1.myworkdayjobs.com/wday/cxs/genesys/Genesys/jobs"),
 )
 
 
