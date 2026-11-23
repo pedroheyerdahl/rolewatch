@@ -4,13 +4,13 @@ import json
 import os
 from pathlib import Path
 from uuid import uuid4
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .collector import validate_source
+from .collector import ats_lead, posting_key, validate_source
 from .criteria import criteria_from
 from .retrieval import embedding_mode
 
@@ -21,6 +21,7 @@ STATUSES = (
     "Not applied yet", "Decided not to apply", "Submitted", "Interviewing",
     "Offer", "Rejected", "Incomplete", "Unknown",
 )
+APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
 STARTER_SOURCES = (
     ("CaptivateIQ", "lever", "https://api.lever.co/v0/postings/captivateiq"),
     ("Sourcegraph", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/sourcegraph91/jobs"),
@@ -42,6 +43,77 @@ def digest(data) -> str:
 
 def posting_id(posting: dict) -> str:
     return digest(posting["key"])[:24]
+
+
+def identity_keys(posting):
+    """Strong opening aliases: the exact requisition and the normalized application link."""
+    if (posting.get("raw") or {}).get("demo"):
+        return []
+    company = " ".join(posting.get("company", "").casefold().split())
+    title = " ".join(posting.get("title", "").casefold().split())
+    keys = set()
+    for url in (posting.get("url"), posting.get("application_url")):
+        if not url:
+            continue
+        if lead := ats_lead(url):
+            board, req = lead
+            keys.add("ats:" + posting_key(board["kind"], board["url"], req).casefold())
+            continue
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname or ""
+            query = sorted((name, value) for name, value in parse_qsl(parts.query)
+                           if not name.lower().startswith("utm_") and name.lower() not in ("ref", "source", "trk"))
+        except ValueError:
+            continue
+        if parts.scheme == "https" and host and parts.path not in ("", "/"):
+            keys.add("url:" + digest([host, parts.path.rstrip("/"), query, company, title]))
+    return sorted(keys)
+
+
+def find_job_identity(conn, keys):
+    if not keys:
+        return None
+    rows = conn.execute(
+        """SELECT id, status, posting->>'key' AS key, identity_keys FROM jobs
+           WHERE duplicate_of IS NULL AND identity_keys && %s""", (keys,),
+    ).fetchall()
+    if not rows:
+        return None
+    return min(rows, key=lambda row: (row["status"] not in APPLIED_STATUSES,
+                                      row["status"] == "Not applied yet", row["id"]))
+
+
+def remember_identities(conn, job_id, keys):
+    conn.execute("""UPDATE jobs SET identity_keys=ARRAY(
+        SELECT DISTINCT unnest(COALESCE(identity_keys,'{}') || %s::text[]))
+        WHERE id=%s AND (identity_keys IS NULL OR NOT identity_keys @> %s::text[])""", (keys, job_id, keys))
+
+
+def backfill_job_identities(conn):
+    """Index existing rows in application-first order and retain duplicate rows for history."""
+    conn.execute("SELECT pg_advisory_xact_lock(111919)")
+    rows = conn.execute("""SELECT j.id,j.url,j.company,j.title,j.posting FROM jobs j
+        LEFT JOIN assessments a ON a.version=j.current_version
+        WHERE j.identity_keys IS NULL ORDER BY (j.status<>ALL(%s)), (j.status='Not applied yet'),
+        (SELECT max(e.recorded_at) FROM application_events e WHERE e.job_id=j.id) DESC NULLS LAST,
+        COALESCE(a.state IN ('complete','review'),false) DESC,j.id""", (list(APPLIED_STATUSES),)).fetchall()
+    for row in rows:
+        posting = {**row["posting"], **{key: row[key] for key in ("url", "company", "title")}}
+        keys = identity_keys(posting)
+        match = find_job_identity(conn, keys)
+        if match:
+            canonical = match["id"]
+            conn.execute("UPDATE jobs SET duplicate_of=%s,identity_keys=%s WHERE id=%s",
+                         (canonical, keys, row["id"]))
+            conn.execute("""INSERT INTO job_sources(job_id,source_id,last_seen_at,on_board)
+                SELECT %s,source_id,last_seen_at,on_board FROM job_sources WHERE job_id=%s
+                ON CONFLICT (job_id,source_id) DO UPDATE SET
+                last_seen_at=GREATEST(job_sources.last_seen_at,excluded.last_seen_at),
+                on_board=job_sources.on_board OR excluded.on_board""", (canonical, row["id"]))
+            remember_identities(conn, canonical, keys)
+        else:
+            remember_identities(conn, row["id"], keys)
 
 
 def profile_data(conn, *, lock=False) -> dict:
@@ -96,6 +168,7 @@ def initialize():
         conn.execute(Path(__file__).with_name("schema.sql").read_text())
         conn.execute("INSERT INTO profile(data) VALUES (%s) ON CONFLICT DO NOTHING",
                      (Jsonb({"facts": [], "languages": []}),))
+        backfill_job_identities(conn)
         if not conn.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
             for source in STARTER_SOURCES:
                 add_source(conn, *source)
@@ -115,6 +188,8 @@ def enqueue_run(conn, kind: str):
 
 def screening_content(posting: dict) -> dict:
     content = {key: value for key, value in posting.items() if key not in ("countries", "url", "application_url")}
+    if "company" in content:
+        content["company"] = " ".join(content["company"].casefold().split())
     for key in ("location", "location_evidence"):
         if key in content:
             content[key] = sorted({text.strip() for text in content[key].split("|") if text.strip()})
@@ -195,6 +270,34 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     disposition = ("updated" if current else "new") if inserted else "reused"
     record_run_posting(conn, run_id, job_id, disposition)
     return bool(inserted)
+
+
+def ingest_posting(conn, posting, profile, mode, run_id):
+    """Resolve a job once for both discovery and watched boards before queuing screening."""
+    native = posting_id(posting)
+    suppression = None if mode == "fixture" else employer_suppression(conn, posting)
+    if suppression == "excluded":
+        return None, False, suppression
+    keys = identity_keys(posting)
+    if keys:
+        conn.execute("SELECT pg_advisory_xact_lock(111919)")
+    match = find_job_identity(conn, keys)
+    if match and match["id"] != native:
+        job_id = match["id"]
+        remember_identities(conn, job_id, keys)
+        if match["status"] == "Not applied yet":
+            if suppression == "known":
+                record_run_posting(conn, run_id, job_id, "reused")
+                return job_id, False, "verified"
+            # Refresh the canonical record from whichever source is still listing it.
+            queued = version_posting(conn, {**posting, "key": match["key"]}, profile, mode, run_id)
+            return job_id, queued, "verified"
+        return job_id, False, "tracked"
+    if suppression == "known":
+        return None, False, suppression
+    queued = version_posting(conn, posting, profile, mode, run_id)
+    remember_identities(conn, native, keys)
+    return native, queued, suppression or "verified"
 
 
 def record_status(conn, job_id: str, status: str) -> bool:

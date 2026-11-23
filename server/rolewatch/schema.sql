@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE TABLE IF NOT EXISTS employer_exclusions (name text PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS known_jobs (id text PRIMARY KEY);
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS identity_keys text[];
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS duplicate_of text REFERENCES jobs(id);
+CREATE INDEX IF NOT EXISTS jobs_identity_keys ON jobs USING gin (identity_keys) WHERE duplicate_of IS NULL;
 CREATE TABLE IF NOT EXISTS discovery_leads (
     run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     url text NOT NULL,
@@ -45,8 +48,10 @@ CREATE TABLE IF NOT EXISTS discovery_leads (
     state text NOT NULL,
     job_id text REFERENCES jobs(id),
     error text,
+    hn_id bigint,
     PRIMARY KEY (run_id, url)
 );
+ALTER TABLE discovery_leads ADD COLUMN IF NOT EXISTS hn_id bigint;
 CREATE TABLE IF NOT EXISTS assessments (
     version text PRIMARY KEY,
     job_id text NOT NULL REFERENCES jobs(id),

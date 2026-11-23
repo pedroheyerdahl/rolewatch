@@ -13,9 +13,9 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
-from rolewatch.collector import posting_key as ats_posting_key, validate_source
-from rolewatch.exa import ats_lead
-from rolewatch.store import STATUSES, add_source, db, digest, posting_id, record_status
+from rolewatch.collector import ats_lead, posting_key as ats_posting_key, validate_source
+from rolewatch.store import (STATUSES, add_source, backfill_job_identities, db, digest, find_job_identity,
+                            identity_keys, posting_id, record_status, remember_identities)
 from psycopg.types.json import Jsonb
 
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
@@ -166,31 +166,36 @@ def apply(rows, sources, exclusions, additional_keys, dry_run):
     if dry_run:
         return counts
     with db() as conn:
+        backfill_job_identities(conn)
         for job_id in known:
             conn.execute("INSERT INTO known_jobs(id) VALUES (%s) ON CONFLICT DO NOTHING", (job_id,))
         imported = conn.execute("""SELECT id,url,company,title FROM jobs
-                                   WHERE posting->>'tracker_import'='true'""").fetchall()
+                                   WHERE posting->>'tracker_import'='true' AND duplicate_of IS NULL""").fetchall()
         existing_keys = {posting_key(row["url"], row["company"], row["title"]): row["id"] for row in imported}
         counts["statuses_updated"] = 0
         for row in rows:
             if row["status"] == "Not applied yet":
                 continue
+            material = {"key": row["key"], "title": row["title"], "company": row["company"], "url": row["url"],
+                        "location": "Not disclosed", "salary": row["salary"], "description": "", "tracker_import": True}
+            keys = identity_keys(material)
+            match = find_job_identity(conn, keys)
+            job_id = match["id"] if match else existing_keys.get(row["key"], row["id"])
             existing = conn.execute("""SELECT j.id,j.status,
                     NOT EXISTS (SELECT FROM application_events e WHERE e.job_id=j.id) AS untouched
-                FROM jobs j WHERE j.id=%s FOR UPDATE""",
-                (existing_keys.get(row["key"], row["id"]),)).fetchone()
+                FROM jobs j WHERE j.id=%s FOR UPDATE""", (job_id,)).fetchone()
             if existing:
+                remember_identities(conn, job_id, keys)
                 if existing["status"] == "Not applied yet" and existing["untouched"] and row["status"] != "Unknown":
                     record_status(conn, existing["id"], row["status"])
                     counts["statuses_updated"] += 1
                 continue
-            material = {"key": row["key"], "title": row["title"], "company": row["company"], "url": row["url"],
-                        "location": "Not disclosed", "salary": row["salary"], "description": "", "tracker_import": True}
             version = digest(material)
             conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status,next_action)
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING""",
                 (row["id"], row["title"], row["company"], row["url"], version,
                  Jsonb(material), row["status"], row["action"] or None))
+            remember_identities(conn, row["id"], keys)
         for source in sources:
             add_source(conn, *source)
         for name in exclusions:
