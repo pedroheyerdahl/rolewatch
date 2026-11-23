@@ -55,6 +55,78 @@ def test_cross_source_opening_preserves_existing_application(monkeypatch):
         conn.rollback()
 
 
+def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(monkeypatch):
+    from rolewatch.store import ingest_posting, posting_id
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    initialize()
+    first = {"key": "ashby:api.ashbyhq.com:survivor:req1", "company": "Employer", "title": "Data Engineer",
+             "url": "https://jobs.ashbyhq.com/survivor/req1", "location": "Brazil remote",
+             "description": "Own the ingestion platform.", "application_url": "https://apply.test/req1"}
+    # A different ATS lists the same opening (shared application link) with changed content.
+    second = {**first, "key": "greenhouse:boards-api.greenhouse.io:survivor:900001",
+              "url": "https://job-boards.greenhouse.io/survivor/jobs/900001",
+              "description": "Own the ingestion platform and on-call rotation."}
+    profile = {"facts": [], "languages": []}
+    with db() as conn:
+        run = enqueue_run(conn, "live")
+        canonical, queued, _ = ingest_posting(conn, first, profile, "manual", run)
+        assert queued and canonical == posting_id(first)
+        job_id, requeued, disposition = ingest_posting(conn, second, profile, "manual", run)
+        # Same record, but the changed content from the surviving source re-screens it.
+        assert (job_id, requeued, disposition) == (canonical, True, "verified")
+        stored = conn.execute("SELECT url,posting->>'description' AS description FROM jobs WHERE id=%s",
+                              (canonical,)).fetchone()
+        assert stored["url"] == second["url"] and stored["description"] == second["description"]
+        conn.rollback()
+
+
+def test_hacker_news_lead_retries_after_a_transient_board_failure(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    initialize()
+    url = "https://jobs.ashbyhq.com/retry-fixture/req"
+    posting = {"key": "ashby:api.ashbyhq.com:retry-fixture:req", "title": "AI Engineer", "company": "Retry",
+               "url": url, "location": "Brazil remote", "description": "Own agent workflows.",
+               "countries": ["BR"], "location_scope": "brazil", "raw": {"id": "req"}}
+    monkeypatch.setattr(exa, "hacker_news",
+                        lambda previous: ([55], 1, [] if 55 in previous
+                                          else [{"url": url, "title": "AI Engineer", "highlight": "", "hn_id": 55}]))
+    boards = []
+    monkeypatch.setattr(exa, "collect", lambda board, **_: boards.append(board["url"]) or _raise(OSError("HTTP 503")))
+
+    def lead_state(run_id):
+        with db() as conn:
+            return conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchone()
+
+    def fresh_run():
+        with db() as conn:
+            run_id = enqueue_run(conn, "search")
+            return conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
+
+    first = fresh_run()
+    exa.discovery_run(first)
+    assert lead_state(first["id"])["state"] == "board_unavailable"
+
+    # The failed story is re-checked next run instead of being skipped as already seen.
+    monkeypatch.setattr(exa, "collect", lambda board, **_: boards.append(board["url"]) or [posting])
+    second = fresh_run()
+    exa.discovery_run(second)
+    assert lead_state(second["id"])["state"] == "verified"
+    assert len(boards) == 2
+    # Clear the committed fixture so the shared disposable database stays isolated.
+    with db() as conn:
+        job_id = conn.execute("SELECT id FROM jobs WHERE url=%s", (url,)).fetchone()["id"]
+        conn.execute("DELETE FROM assessments WHERE job_id=%s", (job_id,))
+        conn.execute("DELETE FROM job_sources WHERE job_id=%s", (job_id,))
+        conn.execute("DELETE FROM runs WHERE id IN (%s,%s)", (first["id"], second["id"]))
+        conn.execute("DELETE FROM jobs WHERE id=%s", (job_id,))
+
+
+def _raise(exc):
+    raise exc
+
+
 @pytest.mark.parametrize("morning_finished", [False, True])
 def test_evening_collection_runs_after_a_morning_search_spans_the_slot(monkeypatch, morning_finished):
     monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])

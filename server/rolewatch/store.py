@@ -286,11 +286,12 @@ def ingest_posting(conn, posting, profile, mode, run_id):
         job_id = match["id"]
         remember_identities(conn, job_id, keys)
         if match["status"] == "Not applied yet":
-            if suppression != "known" and (match["key"] or "").casefold() == posting["key"].casefold():
-                queued = version_posting(conn, {**posting, "key": match["key"]}, profile, mode, run_id)
-                return job_id, queued, "verified"
-            record_run_posting(conn, run_id, job_id, "reused")
-            return job_id, False, "verified"
+            if suppression == "known":
+                record_run_posting(conn, run_id, job_id, "reused")
+                return job_id, False, "verified"
+            # Refresh the canonical record from whichever source is still listing it.
+            queued = version_posting(conn, {**posting, "key": match["key"]}, profile, mode, run_id)
+            return job_id, queued, "verified"
         return job_id, False, "tracked"
     if suppression == "known":
         return None, False, suppression

@@ -48,8 +48,10 @@ CREATE TABLE IF NOT EXISTS discovery_leads (
     state text NOT NULL,
     job_id text REFERENCES jobs(id),
     error text,
+    hn_id bigint,
     PRIMARY KEY (run_id, url)
 );
+ALTER TABLE discovery_leads ADD COLUMN IF NOT EXISTS hn_id bigint;
 CREATE TABLE IF NOT EXISTS assessments (
     version text PRIMARY KEY,
     job_id text NOT NULL REFERENCES jobs(id),

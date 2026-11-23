@@ -82,15 +82,15 @@ def test_hacker_news_checks_only_new_posts_and_requires_an_exact_employer_link(m
     active = "https://jobs.ashbyhq.com/employer/requisition"
     responses = {
         "jobstories.json": [11, 12, 13, 14],
-        "12.json": {"type": "job", "url": active, "title": "Staff AI Engineer"},
-        "13.json": {"type": "job", "url": "https://employer.test/careers"},
-        "14.json": {"type": "job", "url": active, "deleted": True},
+        "12.json": {"id": 12, "type": "job", "url": active, "title": "Staff AI Engineer"},
+        "13.json": {"id": 13, "type": "job", "url": "https://employer.test/careers"},
+        "14.json": {"id": 14, "type": "job", "url": active, "deleted": True},
     }
     monkeypatch.setattr(exa, "_fetch_json", lambda url: responses[url.rsplit("/", 1)[-1]])
     items, checked, leads = exa.hacker_news({11})
     assert items == [11, 12, 13, 14]
     assert checked == 3
-    assert leads == [{"url": active, "title": "Staff AI Engineer", "highlight": ""}]
+    assert leads == [{"url": active, "title": "Staff AI Engineer", "highlight": "", "hn_id": 12}]
 
 
 def test_reordered_terms_keep_exa_query_text_and_batches_stable():

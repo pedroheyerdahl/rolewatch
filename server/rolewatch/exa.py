@@ -85,7 +85,8 @@ def hacker_news(previous_ids):
     for story in stories:
         if (isinstance(story, dict) and story.get("type") == "job" and not story.get("dead")
                 and not story.get("deleted") and ats_lead(story.get("url"))):
-            leads.append({"url": story["url"], "title": str(story.get("title") or "")[:300], "highlight": ""})
+            leads.append({"url": story["url"], "title": str(story.get("title") or "")[:300],
+                          "highlight": "", "hn_id": story["id"]})
     return ids, len(fresh), leads
 
 
@@ -96,10 +97,10 @@ def _save_discovery(run_id, receipts, receipt, leads):
             board, requisition = ats_lead(lead["url"])
             suppressed = lead_suppression(conn, lead["url"], board["name"])
             conn.execute(
-                """INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                """INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,hn_id)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                 (run_id, lead["url"], lead["title"], lead["highlight"], receipt["name"],
-                 Jsonb(board), requisition, "excluded" if suppressed else "pending"),
+                 Jsonb(board), requisition, "excluded" if suppressed else "pending", lead.get("hn_id")),
             )
         conn.execute(
             """UPDATE runs SET sources=%s,
@@ -119,12 +120,18 @@ def discovery_run(run):
         receipt = {"id": "hn:jobs", "name": "Hacker News Jobs", "state": "ok", "seen": 0, "error": None}
         with db() as conn:
             previous = conn.execute(
-                """SELECT x->'items' AS items FROM runs r, jsonb_array_elements(r.sources) x
+                """SELECT r.id, x->'items' AS items FROM runs r, jsonb_array_elements(r.sources) x
                    WHERE r.id<>%s AND x->>'id'='hn:jobs' AND x->>'state'='ok'
                    ORDER BY r.created_at DESC LIMIT 1""", (run["id"],),
             ).fetchone()
+            # Re-check stories whose employer board failed last time, not just brand-new posts.
+            unresolved = {row["hn_id"] for row in conn.execute(
+                """SELECT hn_id FROM discovery_leads WHERE run_id=%s AND hn_id IS NOT NULL
+                   AND state IN ('board_unavailable','pending')""", (previous["id"],),
+            )} if previous else set()
         try:
-            items, checked, leads = hacker_news(set(previous["items"] if previous else ()))
+            seen_ids = set(previous["items"]) - unresolved if previous else set()
+            items, checked, leads = hacker_news(seen_ids)
             receipt.update(items=items, seen=checked, linked=len(leads))
         except (ValueError, OSError) as exc:
             receipt.update(state="error", error=str(exc)[:250])
