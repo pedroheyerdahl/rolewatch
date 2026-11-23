@@ -38,6 +38,34 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     assert len(calls) == 1 and calls[0][1] is None and opening["url"] == public
 
 
+@pytest.mark.parametrize(("location", "country", "additional", "description", "scope"), [
+    ("China World Trade Centre", "China", ["Shanghai - The Hub"],
+     "Benefit from flexible working hours, and the possibility of remote/mobile working.", "excluded"),
+    ("Singapore - Metropolis", "Singapore", [],
+     "Benefit from flexible working hours, and the possibility of remote/mobile working.", "excluded"),
+    ("New York", "United States", [], "This role may also be remote in Brazil.", "brazil"),
+    ("Remote, United States", "United States", ["São Paulo, Brazil"],
+     "This role may also be remote in Brazil.", "brazil"),
+    ("Remote, United States", "United States", ["São Paulo, Brazil"],
+     "Own data pipelines.", "unknown"),
+    ("Remote - Global", "United States", [], "Own data pipelines.", "brazil"),
+    ("Remote from anywhere", "United States", [], "Own data pipelines.", "brazil"),
+    ("Remote", "", [], "Own data pipelines.", "unknown"),
+    ("Various locations", "", [], "Own data pipelines.", "unknown"),
+    ("New York", "United States", [], "This role is remote worldwide except Brazil.", "excluded"),
+])
+def test_workday_location_uses_country_and_distinguishes_offices_from_remote_regions(
+        monkeypatch, location, country, additional, description, scope):
+    public = "https://fixture.wd3.myworkdayjobs.com/Careers/job/Data-Engineer_R1234"
+    board, _ = source(public)
+    monkeypatch.setattr(collector, "_fetch_json", lambda _: {"jobPostingInfo": {
+        "jobReqId": "R1234", "title": "Data Engineer", "location": location, "country": {"descriptor": country},
+        "additionalLocations": additional, "jobDescription": description, "canApply": True,
+    }})
+    opening, = collector.collect(board, exact_urls=[public])
+    assert opening["location_scope"] == scope
+
+
 def test_breezy_reads_employer_description_and_resolves_all_remote_locations(monkeypatch):
     public = "https://sample.breezy.hr/p/c4035bc588f101-data-ml-engineer"
     board, key = source(public)
