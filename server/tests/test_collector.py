@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from rolewatch.collector import LOCAL_EMPLOYER, _description, _languages, _location, _normalize, _salary, collect, validate_source
+from rolewatch.collector import _description, _languages, _location, _normalize, _salary, collect, validate_source
 
 
 class CollectorTests(unittest.TestCase):
@@ -116,24 +116,30 @@ class CollectorTests(unittest.TestCase):
         workable = {"telecommuting": True, "locations": [{"city": "Paris", "region": "Île-de-France", "country": "France"}]}
         self.assertEqual(_location("workable", workable)[:2], (["Paris, Île-de-France, France"], "excluded"))
         self.assertEqual(_location("workable", {"telecommuting": True, "locations": [{"country": "Brazil"}]})[1], "brazil")
-        labels, scope, evidence, local = _location("ashby", {"location": "São Paulo", "workplaceType": "Hybrid",
+        labels, scope, evidence = _location("ashby", {"location": "São Paulo", "workplaceType": "Hybrid",
                                                              "address": {"postalAddress": {"addressCountry": "Brazil"}}})
-        self.assertEqual((labels, evidence, local), (["São Paulo, Brazil"], "São Paulo, Brazil | Hybrid", True))
+        self.assertEqual((labels, scope, evidence), (["São Paulo, Brazil"], "excluded", "São Paulo, Brazil | Hybrid"))
 
-    def test_a_board_of_mostly_brazil_local_openings_is_a_brazilian_employer(self):
+    def test_board_mix_does_not_determine_employer_origin(self):
         source = {"id": "x", "name": "Acme", "kind": "greenhouse", "url": "https://boards-api.greenhouse.io/v1/boards/acme/jobs"}
         job = lambda number, place: {"id": number, "title": "Engineer", "location": {"name": place},
                                      "absolute_url": f"https://job-boards.greenhouse.io/acme/jobs/{number}"}
         local = [job(number, "Campinas, São Paulo, Brazil") for number in range(5)]
-        with patch("rolewatch.collector._fetch_json", return_value={"jobs": [*local, job(9, "Remote")]}):
+        with patch("rolewatch.collector._fetch_json", return_value={"jobs": [*local, job(9, "Worldwide Remote")]}):
             postings = collect(source)
-        self.assertEqual({posting["location_scope"] for posting in postings}, {"excluded"})
-        self.assertTrue(all(posting["location_evidence"].endswith(LOCAL_EMPLOYER) for posting in postings))
-        # An international employer that also hires in Brazil keeps its remote roles.
-        abroad = [job(number, "Latin America - Remote") for number in range(10, 16)]
-        with patch("rolewatch.collector._fetch_json", return_value={"jobs": [*local, *abroad]}):
-            scopes = [posting["location_scope"] for posting in collect(source)]
-        self.assertEqual(scopes, ["unknown"] * 5 + ["brazil"] * 6)
+        self.assertEqual([posting["location_scope"] for posting in postings], ["unknown"] * 5 + ["brazil"])
+
+    def test_explicit_brazil_exceptions_override_broad_regions(self):
+        for label in ("Remote LATAM (excluding Brazil)", "Worldwide remote except Brazil",
+                      "Remote Latin America - Brazil excluded", "Remote global, not available in Brazil",
+                      "Remote worldwide, not open to Brazil", "Global remote - Brazil is not eligible",
+                      "LATAM except Brazil", "LATAM exceto Brasil", "Remote outside Brazil",
+                      "LATAM except for residents of Brazil"):
+            with self.subTest(label=label):
+                self.assertEqual(_location("greenhouse", {"location": {"name": label}})[1], "excluded")
+        for label in ("Remote LATAM including Brazil", "Worldwide remote except Canada", "Brazil remote", "Remoto no Brasil"):
+            with self.subTest(label=label):
+                self.assertEqual(_location("greenhouse", {"location": {"name": label}})[1], "brazil")
 
     def test_workable_board_is_read_and_keyed_by_shortcode(self):
         source = {"id": "x", "name": "Acme", "kind": "workable", "url": "https://apply.workable.com/api/v1/widget/accounts/acme"}
@@ -173,6 +179,8 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(_salary("ashby", ashby(*regional))[1], 146250)
         self.assertIsNone(_salary("ashby", ashby(regional[0], {"title": "CAN", "components": [part()]}))[1])
         self.assertIsNone(_salary("ashby", ashby({"title": "United States", "components": [part(maxValue=90000)]}))[1])
+        for title in ("LATAM excluding Brazil", "LATAM exceto Brasil"):
+            self.assertIsNone(_salary("ashby", ashby({"title": title, "components": [part()]}))[1])
         lever = lambda **pay: {"salaryRange": pay, "salaryDescriptionPlain": "About us. " * 60}
         self.assertEqual(_salary("lever", lever(min=150000, max=190000, currency="USD", interval="per-year-salary")),
                          ("USD 150,000 – 190,000 per year", 190000))

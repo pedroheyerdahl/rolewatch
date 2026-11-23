@@ -21,6 +21,22 @@ The API docs are at [localhost:8039/docs](http://localhost:8039/docs). To stop t
 3. On **Jobs**, select **Run search**. **To review** is the default list of open decisions. Select **Applications** to track status changes, or **All jobs** to include skips. You can combine title, location, status, and date filters in every view. **Run details** shows new postings, rechecks, reused assessments, and source failures.
 4. Open a match to see the fit, location, and pay. Apply on the employer's site, then select **Mark submitted**, or select **Skip** to keep your decision in history.
 
+**Jobs → Screened out** lists open roles excluded or deferred by screening. Select a role to read the reason and available posting evidence. **Restore to review** puts it back in **To review** and keeps the original screening in the detail panel. The override survives a later assessment of that opening. Your application status stays separate. Explicit Brazil exceptions in ATS location labels take precedence over broader regions like LATAM. The collector evaluates each role independently of the other locations on that board.
+
+### Check matching against your decisions
+
+**Baseline** uses your recorded applications and explicit skips automatically. Interviewing, offer and employer-rejected statuses count as applications. For each decided opening it compares your decision with the latest comparable saved screening from a run started by the time of the first recorded decision, when that timestamp exists. Imported jobs without an assessment appear in the coverage totals.
+
+The **To review** queue learns title patterns from all recorded applications and explicit skips, including tracker imports. It ranks eligible roles by that preference and uses recency for ties. The Baseline page tests the ranking with employers held out of training and compares it with first-seen ordering on previously surfaced roles. Eligibility, evidence-based assessments and application status remain separate from this ordering.
+
+To compare a changed matcher against your historical decisions, run:
+
+```sh
+docker compose exec -T worker python -m rolewatch.baseline --replay-model
+```
+
+Replay uses the saved posting and profile. It re-normalizes ATS fields when available for the assessed version and otherwise uses the normalized posting from that assessment. It can incur provider charges.
+
 Rolewatch starts with three example employer boards. To watch your own, import them from a JSON file:
 
 ```sh

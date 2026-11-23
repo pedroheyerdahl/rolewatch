@@ -48,4 +48,16 @@ test('search, open a match, submit it, and find it in Applications', async ({ pa
   await expect(indexWorks).toHaveCount(0);
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
   await expect(detail.getByRole('button', { name: 'Skip' })).toHaveCount(0);
+
+  await presets.getByRole('link', { name: 'Screened out' }).click();
+  const excluded = page.getByRole('button', { name: /Bright SaaS.*Senior Product Engineer/ });
+  await excluded.click();
+  await expect(detail.getByText('Build billing and account settings', { exact: true })).toBeVisible();
+  await detail.getByRole('button', { name: 'Restore to review' }).click();
+  await expect(excluded).toHaveCount(0);
+  await presets.getByRole('link', { name: 'To review' }).click();
+  await excluded.click();
+  await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Not applied yet');
+  await detail.getByText('Original screening before restore').click();
+  await expect(detail.getByText('Build billing and account settings', { exact: true })).toBeVisible();
 });

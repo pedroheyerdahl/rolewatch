@@ -79,3 +79,19 @@ def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch
 def test_incomplete_listing_is_an_error():
     with pytest.raises(ValueError, match="pagination"):
         list(collector._pages(lambda _: {"content": [{"id": 1}], "total": 2}, "content", "total", lambda row: row["id"]))
+
+
+def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):
+    workday, _ = source("https://test.wd3.myworkdayjobs.com/Careers/job/NY/Engineer_JR1234")
+    monkeypatch.setattr(collector, "_fetch_json", lambda url, payload=None: {
+        "jobPostingInfo": {"jobReqId": "JR1234", "title": "Engineer", "location": "Remote worldwide", "additionalLocations": ["LATAM excluding Brazil"],
+                           "jobDescription": "Build systems.", "canApply": True}})
+    opening, = collector.collect(workday, exact_urls=["https://test.wd3.myworkdayjobs.com/Careers/job/NY/Engineer_JR1234"])
+    assert opening["location_scope"] == "excluded"
+
+    breezy, _ = source("https://sample.breezy.hr/p/c4035bc588f101-engineer")
+    monkeypatch.setattr(collector, "_fetch_json", lambda _: [{"id": "c4035bc588f101", "friendly_id": "c4035bc588f101-engineer",
+        "name": "Engineer", "locations": [{"name": "Remote worldwide except Brazil", "is_remote": True}]}])
+    monkeypatch.setattr(collector, "_fetch", lambda *_: b'<div class="description">Build systems.</div>')
+    opening, = collector.collect(breezy)
+    assert opening["location_scope"] == "excluded"

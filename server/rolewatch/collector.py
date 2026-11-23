@@ -19,7 +19,11 @@ _REGION = re.compile(r"\b(?:latin america|latam|south america|americas|amer|worl
 _REMOTE = re.compile(r"\b(?:remot[eoa]|distributed|anywhere|work from home)\b")
 _OFFICE = re.compile(r"\b(?:hybrid|h[ií]brid[oa]|on-?site|presencial)\b")
 _UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
-LOCAL_EMPLOYER = "Most of this employer's openings are local to Brazil"
+_BRAZIL_EXCEPTION = re.compile(
+    r"\b(?:(?:excluding|except(?: for)?|exceto|excluindo|fora (?:do|de)|outside(?: of)?|not (?:available|eligible|hiring) in|not open to)"
+    r"\s+(?:(?:residents of|candidates in)\s+)?bra[sz]il"
+    r"|bra[sz]il\s+(?:is\s+)?(?:excluded|ineligible|not (?:included|eligible|available|supported)))\b"
+)
 _HIDDEN_TAGS = ("script", "style", "noscript", "svg")
 _BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
 _TENANT = r"[a-z0-9][a-z0-9-]{0,62}"
@@ -235,17 +239,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
         raise ValueError("Invalid ATS response")
     # Only Ashby marks unlisted postings.
     jobs = [raw for raw in jobs if raw.get("isListed") is not False]
-    postings = [_normalize(source, raw) for raw in jobs]
-    # An employer whose openings are mostly local to Brazil is a Brazilian employer, not an
-    # international one that hires in Brazil.
-    # shortcut: inferred from the board's own mix, replace with employer data if a source provides it.
-    local = sum(_location(kind, raw)[3] for raw in jobs)
-    if local >= 5 and local * 2 > len(postings):
-        for posting in postings:
-            if posting["location_scope"] != "excluded":
-                posting["location_scope"] = "excluded"
-                posting["location_evidence"] += " | " + LOCAL_EMPLOYER
-    return postings
+    return [_normalize(source, raw) for raw in jobs]
 
 
 # shortcut: two sweeps cover Brazil-local and worldwide-remote roles. Add synonyms if openings are missed.
@@ -315,7 +309,7 @@ def _workday_detail(source, path):
     return {"id": str(job_id), "title": info["title"], "url": public_url,
             "company": data.get("hiringOrganization"),
             "applyUrl": public_url + "/apply", "description": description,
-            "place_labels": places, "screening_locations": [x for x in places if _REMOTE.search(x.casefold())] or places,
+            "place_labels": places, "screening_locations": [x for x in places if _REMOTE.search(x.casefold()) or _BRAZIL_EXCEPTION.search(x.casefold())] or places,
             "first_published": info.get("startDate")}
 
 
@@ -440,7 +434,7 @@ def _normalize(source: dict, raw: dict) -> dict:
     except ValueError:
         application_url = None
     description = _description(kind, raw)
-    labels, scope, evidence, _ = _location(kind, raw)
+    labels, scope, evidence = _location(kind, raw)
     salary, salary_max = _salary(kind, raw)
     # Workable identifies an opening by its shortcode. Public links vary its case.
     stable_id = str(raw.get("id") or raw.get("shortcode") or "").strip().lower() or url
@@ -512,7 +506,7 @@ def _places(kind, raw):
 
 
 def _location(kind, raw):
-    """What the ATS location fields establish: labels, scope, evidence, and whether the role is local to Brazil.
+    """Return the ATS location labels, Brazil eligibility and supporting evidence.
 
     scope is brazil for a remote role open to Brazil, excluded for an office role or one based
     elsewhere, and unknown when the fields settle neither. Reading the posting text is the model's job.
@@ -525,14 +519,14 @@ def _location(kind, raw):
     office = stated in ("hybrid", "onsite") or any(_OFFICE.search(label) for label in text)
     remote = (stated == "remote" or raw.get("telecommuting") is True
               or any(_REMOTE.search(label) or _REGION.search(label) for label in text))
-    if office or (named and not open_to_brazil and (remote or kind not in DETAIL_BOARDS)):
+    brazil_excluded = any(_BRAZIL_EXCEPTION.search(label) for label in text)
+    if office or brazil_excluded or (named and not open_to_brazil and (remote or kind not in DETAIL_BOARDS)):
         scope = "excluded"
     else:
         scope = "brazil" if remote and open_to_brazil else "unknown"
     arrangement = raw["workplaceType"] if stated in ("hybrid", "onsite", "remote") else None
     evidence = " | ".join(filter(None, [*labels, arrangement])) or "Not disclosed"
-    local = bool(named) and all(_BRAZIL.search(label) and not _REGION.search(label) for label in named)
-    return labels, scope, evidence, local
+    return labels, scope, evidence
 
 
 def _salary(kind, raw):
@@ -543,7 +537,7 @@ def _salary(kind, raw):
         tiers = [tier for tier in pay.get("compensationTiers") or [] if isinstance(tier, dict)]
         # A titled tier is regional or role-specific. It is comparable only if it names Brazil or a
         # region containing it. An untitled tier is comparable only when it is the only one.
-        tiers = [tier for tier in tiers if (_BRAZIL.search(title) or _REGION.search(title)
+        tiers = [tier for tier in tiers if (not _BRAZIL_EXCEPTION.search(title) and (_BRAZIL.search(title) or _REGION.search(title))
                                             if (title := str(tier.get("title") or "").casefold()) else len(tiers) == 1)]
         amounts = [part["maxValue"] for tier in tiers for part in tier.get("components") or []
                    if isinstance(part, dict) and part.get("compensationType") == "Salary"

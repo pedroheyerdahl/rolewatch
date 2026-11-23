@@ -2,6 +2,7 @@ export type JobRow = {
   id: string; title: string; company: string; url: string; location: string | null;
   application_url?: string | null; salary: string | null; outcome: string; reason: string; status: string;
   review_pending: boolean; status_changed_at: string | null;
+  screened_out: boolean; restored: boolean; screening_stage: string | null;
   posted_at: string | null; found_at: string | null; next_action: string | null;
 };
 export type Evidence = { quote: string; fact_ids: string[] };
@@ -9,6 +10,7 @@ export type Fact = { id: string; text: string };
 export type JobDetail = JobRow & {
   version: string; description: string; evidence: Evidence[]; profile_facts: Fact[];
   uncertainties: string[]; review_question: string | null;
+  restored_screening: { version: string; outcome: string; reason: string; evidence: Evidence[]; screening_stage: string | null } | null;
 };
 export type Run = {
   created_at: string;
@@ -28,7 +30,7 @@ export type Profile = { facts: Fact[]; languages: string[]; resume?: { filename:
 export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; salary_reference: number; salary_preferred: number };
 export type ResumeCandidate = { id: string; source: string; text: string; existing: boolean; selected: boolean };
 export type ResumePreview = { filename: string; candidates: ResumeCandidate[]; retired: { text: string; preserved: boolean }[] };
-export type Section = 'jobs' | 'profile' | 'criteria';
+export type Section = 'jobs' | 'profile' | 'criteria' | 'baseline';
 export type JobFacetName = 'title' | 'place' | 'status';
 export type JobFacetOption = { value: string; count: number };
 export type JobBrowse = { jobs: JobRow[]; total: number; facets: Record<JobFacetName, JobFacetOption[]> };
