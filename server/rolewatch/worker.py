@@ -123,6 +123,14 @@ def process_run(run):
         settle_run(conn, run["id"], collected=True)
 
 
+def screening_stage(output):
+    if "verification" in output:
+        return "verification"
+    if "first" in output:
+        return "assessment"
+    return "eligibility"
+
+
 def process_assessment(task, graph):
     config = {"configurable": {"thread_id": task["version"]}}
     snapshot = graph.get_state(config)
@@ -137,7 +145,7 @@ def process_assessment(task, graph):
     else:
         output = graph.invoke({"input": task["input"]}, config)
     paused = any(item.interrupts for item in graph.get_state(config).tasks)
-    data = {**output["result"]}
+    data = {**output["result"], "screening_stage": screening_stage(output)}
     for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
         if key in output:
             data[key] = output[key]

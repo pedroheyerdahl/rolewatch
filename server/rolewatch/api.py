@@ -11,8 +11,11 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, field_validator
 
 from . import resume
+from .baseline import router as baseline_router
+from .calibration import review_scores
 from .collector import SOURCE_KINDS
 from .criteria import SearchCriteria, criteria_from
+from .queues import MATCH, NEEDS_REVIEW, SCREENED_OUT, TO_REVIEW, VISIBLE
 from .store import STATUSES, add_source, db, enqueue_run, initialize, profile_data, record_status, save_profile
 
 
@@ -23,6 +26,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Rolewatch", lifespan=lifespan)
+app.include_router(baseline_router)
 Workspace = Literal["real", "demo"]
 
 
@@ -34,6 +38,10 @@ class ReviewRequest(BaseModel):
     decision: Literal["accept", "decline"]
     version: str = Field(pattern=r"^[0-9a-f]{64}$")
     note: str = Field(default="", max_length=650)
+
+
+class RestoreRequest(BaseModel):
+    version: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class ApplicationRequest(BaseModel):
@@ -74,13 +82,9 @@ def health():
 # Which jobs the inbox shows. Demo postings live in their own workspace.
 JOBS = "FROM jobs j LEFT JOIN assessments a ON a.version=j.current_version"
 IN_WORKSPACE = "j.duplicate_of IS NULL AND COALESCE((j.posting->'raw'->>'demo')::boolean,false)=%(demo)s"
-UNACTED = ("j.status='Not applied yet' AND j.posting->>'location_scope' IS DISTINCT FROM 'excluded'"
-           " AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)")
-MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
-NEEDS_REVIEW = f"{UNACTED} AND a.state='review'"
-VISIBLE = f"(j.status <> 'Not applied yet' OR ({UNACTED} AND ({MATCH} OR a.state='review')))"
 JOB_DATE = "COALESCE(status_changed_at, posted_at, found_at)"
 JOB_ORDER = f"""
+    preference DESC,
     CASE %(queue)s WHEN 'applications' THEN status_changed_at
                    WHEN 'review' THEN found_at END DESC NULLS LAST,
     {JOB_DATE} DESC NULLS LAST, id
@@ -97,8 +101,12 @@ JOB_COLUMNS = f"""
         WHERE seen.job_id=j.id) AS found_at,
        CASE WHEN a.state IN ('queued','running','error') THEN a.state
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
-       COALESCE(a.result->>'reason', a.error, '') AS reason,
-       COALESCE(a.state='review', false) AS review_pending
+       COALESCE(a.result->>'reason', a.error, CASE WHEN j.posting->>'location_scope'='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
+       COALESCE(a.state='review', false) AS review_pending,
+       COALESCE(({SCREENED_OUT}), false) AS screened_out,
+       (j.restore_override IS NOT NULL) AS restored, j.current_version AS version,
+       CASE WHEN j.posting->>'location_scope'='excluded' THEN 'geography'
+            ELSE a.result->>'screening_stage' END AS screening_stage
 """
 
 
@@ -106,21 +114,29 @@ JOB_COLUMNS = f"""
 def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge=0),
                 workspace: Workspace = "real", status: list[str] = Query(default=[]),
                 title: list[str] = Query(default=[]), place: list[str] = Query(default=[]),
-                queue: Literal["review", "applications", "all"] = "all",
+                queue: Literal["review", "applications", "all", "screened_out"] = "all",
                 days: Literal["7", "30"] | None = None):
     if any(value not in (*STATUSES, "Needs review") for value in status):
         raise HTTPException(422, "Unknown job status")
     params = {"demo": workspace == "demo", "status": status, "title": title, "place": place,
               "limit": limit, "offset": offset, "days": days, "queue": queue}
     with db() as conn:
+        scores = {}
+        if workspace == "real" and queue == "review":
+            titles = conn.execute(f"""SELECT DISTINCT j.title {JOBS}
+                WHERE {IN_WORKSPACE} AND ({TO_REVIEW})""", params).fetchall()
+            if titles:
+                scores = review_scores(conn, [row["title"] for row in titles])
+        params["preferences"] = Jsonb(scores)
         rows = conn.execute(f"""
         WITH entries AS (
             SELECT {JOB_COLUMNS},
+                COALESCE((%(preferences)s::jsonb ->> j.title)::float, 0) AS preference,
                 CASE WHEN {NEEDS_REVIEW} THEN 'Needs review' ELSE j.status END AS display_status,
                 ARRAY(SELECT DISTINCT btrim(value) FROM regexp_split_to_table(
                     COALESCE(NULLIF(btrim(j.posting->>'location'), ''), 'Not disclosed'), '[|;]'
                 ) AS value WHERE btrim(value) <> '') AS places
-            {JOBS} WHERE {IN_WORKSPACE} AND {VISIBLE}
+            {JOBS} WHERE {IN_WORKSPACE} AND (CASE WHEN %(queue)s='screened_out' THEN ({SCREENED_OUT}) ELSE ({VISIBLE}) END)
               AND CASE %(queue)s
                     WHEN 'review' THEN j.status='Not applied yet'
                     WHEN 'applications' THEN j.status NOT IN ('Not applied yet','Decided not to apply')
@@ -150,7 +166,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
         )
         SELECT (SELECT count(*) FROM filtered) AS total,
                (SELECT COALESCE(jsonb_agg(to_jsonb(page) - ARRAY[
-                       'places','display_status','title_ok','place_ok','status_ok'
+                       'places','display_status','title_ok','place_ok','status_ok','preference'
                    ] ORDER BY {JOB_ORDER}), '[]'::jsonb) FROM page) AS jobs,
                (SELECT COALESCE(jsonb_agg(counts ORDER BY count DESC, lower(value), value), '[]'::jsonb)
                 FROM counts) AS facets
@@ -161,18 +177,62 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
     return {"jobs": rows["jobs"], "total": rows["total"], "facets": facets}
 
 
+def screening_evidence(result, location_scope, location_evidence):
+    # Older verification disagreements stored the first, positive assessment's citations.
+    if (result.get("outcome") == "deferred" and not result.get("screening_stage")
+            and result.get("reason", "").startswith("Independent assessment did not establish a shared fit.")):
+        return []
+    evidence = result.get("evidence") or []
+    if not evidence and location_scope == "excluded" and location_evidence:
+        return [{"quote": location_evidence, "fact_ids": []}]
+    return evidence
+
+
 @app.get("/api/jobs/{job_id}")
 def detail(job_id: str, workspace: Workspace = "real"):
     with db() as conn:
         job = conn.execute(
-            f"""SELECT {JOB_COLUMNS}, j.current_version AS version, j.posting->>'description' AS description,
+            f"""SELECT {JOB_COLUMNS}, j.posting->>'description' AS description, j.restore_override AS restored_screening,
+                       j.posting->>'location_scope' AS location_scope,
+                       COALESCE(j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
                        COALESCE(a.result, '{{}}') AS result {JOBS} WHERE j.id=%(id)s AND {IN_WORKSPACE}""",
             {"id": job_id, "demo": workspace == "demo"}).fetchone()
     if not job:
         raise HTTPException(404, "Job not found")
     result = job.pop("result")
-    return {**job, "evidence": result.get("evidence", []), "profile_facts": result.get("profile_facts", []),
+    evidence = screening_evidence(result, job.pop("location_scope"), job.pop("location_evidence"))
+    return {**job, "evidence": evidence, "profile_facts": result.get("profile_facts", []),
             "uncertainties": result.get("uncertainties", []), "review_question": result.get("review_question")}
+
+
+@app.post("/api/jobs/{job_id}/restore")
+def restore(job_id: str, request: RestoreRequest, workspace: Workspace = "real"):
+    params = {"id": job_id, "version": request.version, "demo": workspace == "demo"}
+    with db() as conn:
+        job = conn.execute(
+            f"""SELECT j.current_version, j.restore_override, ({SCREENED_OUT}) AS eligible,
+                       j.posting->>'location_scope' AS location_scope,
+                       COALESCE(j.posting->>'location_evidence', j.posting->>'location') AS location, a.result
+                {JOBS} WHERE j.id=%(id)s AND {IN_WORKSPACE} FOR UPDATE OF j""", params).fetchone()
+        if not job:
+            raise HTTPException(404, "Job not found")
+        if job["current_version"] != request.version:
+            raise HTTPException(409, "This job has changed. Refresh and try again.")
+        if job["restore_override"] is not None:
+            if job["restore_override"].get("version") == request.version:
+                return {"restored": True}
+            raise HTTPException(409, "This job has already been restored. Refresh the job.")
+        if not job["eligible"]:
+            raise HTTPException(409, "This job is no longer screened out. Refresh the job.")
+        result = job["result"] or {}
+        geography = job["location_scope"] == "excluded"
+        snapshot = {"version": request.version,
+                    "outcome": result.get("outcome") or "excluded",
+                    "reason": result.get("reason") or ("Location did not match the search criteria." if geography else ""),
+                    "evidence": screening_evidence(result, job["location_scope"], job["location"]),
+                    "screening_stage": "geography" if geography else result.get("screening_stage")}
+        conn.execute("UPDATE jobs SET restore_override=%s WHERE id=%s", (Jsonb(snapshot), job_id))
+    return {"restored": True}
 
 
 @app.post("/api/jobs/{job_id}/review")

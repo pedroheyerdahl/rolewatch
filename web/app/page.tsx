@@ -9,10 +9,12 @@ import { STATUSES, type Criteria, type Fact, type JobBrowse, type JobDetail, typ
 import { JobCard, JobFacet, JobPanel, RunProgress } from './jobs-workflow';
 import { CriteriaEditor } from './criteria-workflow';
 import { ProfileEditor } from './profile-workflow';
+import BaselineWorkflow from './baseline-workflow';
 
 const NAVIGATION: { id: Section; label: string }[] = [
   { id: 'jobs', label: 'Jobs' },
   { id: 'criteria', label: 'Search criteria' }, { id: 'profile', label: 'Profile' },
+  { id: 'baseline', label: 'Baseline' },
 ];
 const sectionHref = (section: Section) => section === 'jobs' ? '/' : `/?view=${section}`;
 const JOBS_PER_PAGE = 10;
@@ -20,6 +22,7 @@ const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
 const JOB_VIEWS = [
   { id: 'review', label: 'To review' },
   { id: 'applications', label: 'Applications' },
+  { id: 'screened_out', label: 'Screened out' },
   { id: 'all', label: 'All jobs' },
 ] as const;
 const terms = (values: string[]) => values.map((value) => value.trim()).filter(Boolean);
@@ -182,6 +185,19 @@ function Workspace() {
     await Promise.all([showJob(selected.id), refresh()]);
   });
 
+  const restore = () => attempt('Could not restore this job', async () => {
+    if (!selected) return;
+    try {
+      await send(`jobs/${selected.id}/restore`, 'POST', { version: selected.version });
+    } catch (reason) {
+      await Promise.allSettled([showJob(selected.id), refresh()]);
+      throw reason;
+    }
+    clearSelection();
+    setNotice('Job restored to your review queue.');
+    await refresh();
+  });
+
   const saveProfile = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     return attempt('Could not save profile', async () => {
@@ -313,7 +329,8 @@ function Workspace() {
           {jobs === null ? <p className="empty-inline" role="status">Loading jobs…</p> :
             jobs.length ? jobs.map((job) => <JobCard key={job.id} job={job} selected={selected?.id === job.id} onOpen={() => void openJob(job.id).catch(failed('Could not open this role'))} />) :
             <div className="empty"><h2>{filtered ? 'No jobs match these filters' :
-              queue === 'review' ? 'No jobs to review' : queue === 'applications' ? 'No applications yet' : 'No jobs yet'}</h2>
+              queue === 'review' ? 'No jobs to review' : queue === 'applications' ? 'No applications yet' :
+                queue === 'screened_out' ? 'No screened-out jobs' : 'No jobs yet'}</h2>
               {!runs[0] && <p>Select Run search to check for new openings.</p>}
             </div>}
           {pageCount > 1 && <nav className="pagination" aria-label="Job pages">
@@ -324,12 +341,13 @@ function Workspace() {
         </section>
         <aside ref={jobDetail} className="jobdetail" aria-label="Job details" tabIndex={selected ? 0 : undefined}>
           {selected ? <JobPanel key={selected.id} job={selected} busy={busy} onClose={clearSelection}
-            onReview={review} onApplication={updateApplication} /> :
+            onReview={review} onRestore={restore} onApplication={updateApplication} /> :
             <div className="asideempty"><h3>Select a job</h3></div>}
         </aside>
       </div>
     </>}
 
+    {section === 'baseline' && <BaselineWorkflow />}
     {section === 'criteria' && <CriteriaEditor criteria={criteria} busy={busy} onSave={saveCriteria} onChange={setCriteria} />}
     {section === 'profile' && <ProfileEditor profile={profile} languagesDraft={languagesDraft} busy={busy} resumeBusy={resumeBusy}
       resumeText={resumeText} resumePreview={resumePreview} onResumeText={setResumeText} onResumeFile={(file) => void previewResume(file)}

@@ -1,10 +1,14 @@
 'use client';
-import type { JobDetail, JobFacetOption, JobRow, Run } from './types';
+import type { Evidence, JobDetail, JobFacetOption, JobRow, Run } from './types';
 import { STATUSES } from './types';
 import { displayDate } from './api-client';
 import { useState } from 'react';
 
 const facetLabel = (value: string) => value === 'Decided not to apply' ? 'Skipped' : value;
+
+function screeningLabel(outcome: string) {
+  return outcome === 'deferred' ? 'Deferred' : 'Screened out';
+}
 
 export function JobFacet({ label, options, selected, onChange, searchable = false }: {
   label: string; options: JobFacetOption[]; selected: string[];
@@ -54,8 +58,11 @@ function JobDate({ job }: { job: JobRow }) {
 export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: boolean; onOpen: () => void }) {
   const unacted = job.status === 'Not applied yet';
   const needsReview = unacted && job.review_pending;
+  let badge = needsReview ? 'Needs review' : job.status;
+  if (job.screened_out) badge = screeningLabel(job.outcome);
+  else if (unacted && job.restored) badge = 'Restored';
   return <button className={`job ${selected ? 'chosen' : ''}`} onClick={onOpen}>
-    <div className="jobtop"><span>{job.company}</span><span className={`tag ${needsReview ? 'review' : ''}`}>{needsReview ? 'Needs review' : job.status}</span></div>
+    <div className="jobtop"><span>{job.company}</span><span className={`tag ${needsReview ? 'review' : ''}`}>{badge}</span></div>
     <h3>{job.title}</h3><div className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></div>
     {unacted && !needsReview && job.reason && <p>{job.reason}</p>}
     {!unacted && job.next_action && <small className="job-activity">Next action · {job.next_action}</small>}
@@ -94,9 +101,25 @@ export function RunProgress({ run, earlierPending }: { run: Run; earlierPending:
   </section>;
 }
 
-export function JobPanel({ job, busy, onClose, onReview, onApplication }: {
+function ScreeningDecision({ title, reason, stage, evidence }: {
+  title: string; reason: string; stage: string | null; evidence: Evidence[];
+}) {
+  const stages: Record<string, string> = {
+    geography: 'Location eligibility', eligibility: 'Eligibility rules', assessment: 'Fit assessment',
+    verification: 'Independent verification',
+  };
+  return <section className="screening-decision">
+    <h3>{title}</h3>
+    {stage && <small>{stages[stage] ?? stage}</small>}
+    {reason && <p>{reason}</p>}
+    {evidence.map((item, index) => <blockquote key={index}>{item.quote}</blockquote>)}
+  </section>;
+}
+
+export function JobPanel({ job, busy, onClose, onReview, onRestore, onApplication }: {
   job: JobDetail; busy: boolean; onClose: () => void;
   onReview: (decision: 'accept' | 'decline') => Promise<void>;
+  onRestore: () => Promise<void>;
   onApplication: (status: string) => Promise<void>;
 }) {
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
@@ -104,11 +127,18 @@ export function JobPanel({ job, busy, onClose, onReview, onApplication }: {
   const applying = unacted ? job.application_url || job.url : job.url || job.application_url;
   const evidence = job.evidence.filter((item) => item.fact_ids.some((id) => factNames.has(id)));
   const needsReview = unacted && job.review_pending;
+  const original = job.restored_screening;
   return <>
     <div className="detailhead"><p className="eyebrow">ROLE DETAILS</p><button className="icon mobile-close" aria-label="Close details" onClick={onClose}>×</button></div>
     <p className="company">{job.company}</p><h2>{job.title}</h2>
     <p className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></p>
+    {job.screened_out && <ScreeningDecision title={screeningLabel(job.outcome)} reason={job.reason}
+      stage={job.screening_stage} evidence={job.evidence} />}
+    {original && <details className="posting"><summary>Original screening before restore</summary>
+      <ScreeningDecision title={screeningLabel(original.outcome)} reason={original.reason}
+        stage={original.screening_stage} evidence={original.evidence} /></details>}
     <div className="application-actions" aria-label="Application actions">
+      {job.screened_out && <button disabled={busy} onClick={() => void onRestore()}>Restore to review</button>}
       {applying && <a className="button-link" href={applying} target="_blank" rel="noreferrer">{applying === job.application_url ? 'Open application' : 'Open posting'} ↗</a>}
       {unacted && <>
         <button disabled={busy} onClick={() => void onApplication('Submitted')}>Mark submitted</button>
@@ -120,14 +150,14 @@ export function JobPanel({ job, busy, onClose, onReview, onApplication }: {
       onChange={(event) => void onApplication(event.target.value)}>
       {STATUSES.map((status) => <option key={status}>{status}</option>)}
     </select></label>
-    {unacted && !needsReview && job.reason && <p className="outcome">{job.reason}</p>}
+    {unacted && !needsReview && !job.screened_out && original?.version !== job.version && job.reason && <p className="outcome">{job.reason}</p>}
     {needsReview && job.review_question && <div className="uncertain"><b>Before applying</b><p>{job.review_question}</p>
       <button className="quiet" disabled={busy} onClick={() => void onReview('accept')}>Keep job</button>
     </div>}
     {unacted && job.uncertainties.length > 0 && <details className="posting"><summary>Things to confirm</summary>
       {job.uncertainties.map((item, index) => <p key={index}>{item}</p>)}
     </details>}
-    {unacted && evidence.length > 0 && <details className="posting"><summary>Relevant experience</summary>{evidence.map((item, index) => <blockquote key={`${index}-${item.quote}`}>
+    {unacted && !job.screened_out && evidence.length > 0 && <details className="posting"><summary>Relevant experience</summary>{evidence.map((item, index) => <blockquote key={`${index}-${item.quote}`}>
       <p>“{item.quote}”</p><small>{item.fact_ids.map((id) => factNames.get(id)).filter(Boolean).join(' · ')}</small>
     </blockquote>)}</details>}
     {job.description && <details className="posting"><summary>Full job description</summary><p className="description">{job.description}</p></details>}

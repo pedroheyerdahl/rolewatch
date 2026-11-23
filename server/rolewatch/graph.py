@@ -91,7 +91,7 @@ def facts_gate(posting: dict, profile: dict) -> dict | None:
     """Exclusions provable from normalized posting fields, before any model call."""
     if posting["location_scope"] == "excluded":
         evidence = posting.get("location_evidence") or posting["location"]
-        return result("excluded", "The opening is office-based, based outside Brazil, or with a Brazil-local employer.",
+        return result("excluded", "The opening is office-based or not open to work from Brazil.",
                       [dict(quote=evidence, fact_ids=[])])
     unmet = sorted(set(posting["required_languages"]) - set(profile["languages"]))
     if unmet:
@@ -233,6 +233,7 @@ def verify(state: State):
     if second["outcome"] in ("excluded", "deferred"):
         return {**usage, "verification": second, "result": {
             **first, "outcome": "deferred", "reason": "Independent assessment did not establish a shared fit. " + second["reason"],
+            "evidence": second["evidence"],
             "uncertainties": uncertainties,
         }}
     decisions = (first["outcome"], second["outcome"])

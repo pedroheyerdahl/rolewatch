@@ -111,3 +111,4 @@ UPDATE profile SET data = (data - 'country' - 'salary_reference' - 'salary_prefe
     'criteria', COALESCE(data->'criteria', '{}') || jsonb_build_object(
         'salary_reference', data->'salary_reference', 'salary_preferred', data->'salary_preferred'))
 WHERE data ? 'salary_reference';
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS restore_override jsonb;
