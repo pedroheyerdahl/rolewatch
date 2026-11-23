@@ -15,20 +15,10 @@ _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
 # shortcut: a city listed without its country is recognized only if named here, extend when a board needs it.
 _BRAZIL = re.compile(r"\b(?:bra[sz]il|s[aã]o paulo|rio de janeiro|belo horizonte|bras[ií]lia|porto alegre"
                      r"|curitiba|campinas|florian[oó]polis|recife|fortaleza)\b")
-_REGION = re.compile(
-    r"\b(?:latin america|latam|south america|americas|amer|anywhere in (?:the )?world)\b"
-    r"|^\W*(?:(?:remote|work)\W+(?:from\W+)?)?(?:world|worldwide|global|international|anywhere)(?:\W+remote)?\W*$"
-)
+_REGION = re.compile(r"\b(?:latin america|latam|south america|americas|amer|worldwide|world|global|international|anywhere(?! in\b))\b")
 _REMOTE = re.compile(r"\b(?:remot[eoa]|distributed|anywhere|work from home)\b")
-_REMOTE_ELIGIBILITY = re.compile(
-    r"(?:^|[.!?\n])\s*(?:(?:this (?:role|position) (?:is|can be|may (?:also )?be)|you can work)\s+"
-    r"|location\s*:\s*)(?:fully )?remote(?:ly)?(?:\s+(?:(?:from|in|within|across)\s+)?|\s*[,–-]\s*)"
-    r"(?:brazil|latam|latin america|south america|(?:the )?americas|worldwide|anywhere in (?:the )?world)"
-    r"(?=\s*(?:[.!?\n]|$))",
-    re.IGNORECASE,
-)
 _OFFICE = re.compile(r"\b(?:hybrid|h[ií]brid[oa]|on-?site|presencial)\b")
-_UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed|not disclosed|(?:multiple|various) locations)?\W*")
+_UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
 LOCAL_EMPLOYER = "Most of this employer's openings are local to Brazil"
 _HIDDEN_TAGS = ("script", "style", "noscript", "svg")
 _BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
@@ -321,12 +311,10 @@ def _workday_detail(source, path):
         raise ValueError("Workday posting lacks an ID, title or description")
     locations = [info.get("location"), *(info.get("additionalLocations") or [])]
     places = [_plain(value) for value in locations if isinstance(value, str) and value.strip()]
-    country = info.get("country")
     return {"id": str(job_id), "title": info["title"], "url": public_url,
             "company": data.get("hiringOrganization"),
             "applyUrl": public_url + "/apply", "description": description,
             "place_labels": places, "screening_locations": [x for x in places if _REMOTE.search(x.casefold())] or places,
-            "posting_country": _plain(country.get("descriptor")) if isinstance(country, dict) else "",
             "first_published": info.get("startDate")}
 
 
@@ -532,29 +520,16 @@ def _location(kind, raw):
     text = [label.casefold() for label in raw.get("screening_locations", labels)]
     named = [label for label in text if not _UNPLACED.fullmatch(label)]
     open_to_brazil = any(_BRAZIL.search(label) or _REGION.search(label) for label in named)
-    country = raw.get("posting_country") or ""
-    any_brazil_location = open_to_brazil or any(
-        _BRAZIL.search(label.casefold()) or _REGION.search(label.casefold()) for label in [*labels, country]
-    )
-    explicit_remote = (kind in DETAIL_BOARDS
-                       and _REMOTE_ELIGIBILITY.search(_plain(raw.get("description"))))
     stated = re.sub(r"[\s_-]", "", str(raw.get("workplaceType") or "")).casefold()
     office = stated in ("hybrid", "onsite") or any(_OFFICE.search(label) for label in text)
     remote = (stated == "remote" or raw.get("telecommuting") is True
               or any(_REMOTE.search(label) or _REGION.search(label) for label in text))
-    if office:
-        scope = "excluded"
-    elif explicit_remote or (remote and open_to_brazil):
-        scope = "brazil"
-    elif (named or country) and not any_brazil_location:
+    if office or (named and not open_to_brazil and (remote or kind not in DETAIL_BOARDS)):
         scope = "excluded"
     else:
-        scope = "unknown"
+        scope = "brazil" if remote and open_to_brazil else "unknown"
     arrangement = raw["workplaceType"] if stated in ("hybrid", "onsite", "remote") else None
-    if country and not any(country.casefold() in label.casefold() for label in labels):
-        labels = [*labels, country]
-    eligibility = explicit_remote[0].lstrip(".!? \n") if explicit_remote else None
-    evidence = " | ".join(filter(None, [*labels, arrangement, eligibility])) or "Not disclosed"
+    evidence = " | ".join(filter(None, [*labels, arrangement])) or "Not disclosed"
     local = bool(named) and all(_BRAZIL.search(label) and not _REGION.search(label) for label in named)
     return labels, scope, evidence, local
 
