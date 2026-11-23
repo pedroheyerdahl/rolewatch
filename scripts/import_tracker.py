@@ -179,7 +179,7 @@ def apply(rows, sources, exclusions, additional_keys, dry_run):
             material = {"key": row["key"], "title": row["title"], "company": row["company"], "url": row["url"],
                         "location": "Not disclosed", "salary": row["salary"], "description": "", "tracker_import": True}
             keys = identity_keys(material)
-            match = find_job_identity(conn, material, keys)
+            match = find_job_identity(conn, keys)
             job_id = match["id"] if match else existing_keys.get(row["key"], row["id"])
             existing = conn.execute("""SELECT j.id,j.status,
                     NOT EXISTS (SELECT FROM application_events e WHERE e.job_id=j.id) AS untouched

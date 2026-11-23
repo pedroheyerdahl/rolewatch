@@ -29,7 +29,7 @@ python3 scripts/import_sources.py /path/to/sources.json
 
 The importer accepts an array or a `{"feeds": [...]}` object with `name`, `kind`, and `url`. It supports public Ashby, Greenhouse, Lever, Workable, Workday, Breezy HR, and SmartRecruiters boards, including EU Lever.
 
-Workday and SmartRecruiters watches paginate regional queries for Brazil, Latin America, and worldwide remote work. Roles already seen on those boards are rechecked by their exact employer link. Breezy watches read the full published board. Exa leads from these platforms are checked against their exact employer requisition.
+Workday and SmartRecruiters watches paginate queries for Brazil and worldwide remote work. Roles already seen on those boards are rechecked by their exact employer link. Breezy watches read the full published board. Exa leads from these platforms are checked against their exact employer requisition.
 
 ### Bring over an existing tracker
 
@@ -65,7 +65,7 @@ Set `ROLEWATCH_SEARCH_TIMES=08:00,19:00` in `.env` and run `docker compose up -d
 
 Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries.
 
-Discovery and watched boards share one opening record when they resolve to the same requisition or exact application link. Exact copies across supported hiring platforms can also share a record when the employer, title, location and full description match. Existing application status takes priority when Rolewatch reconciles duplicates.
+Discovery and watched boards share one opening record when they resolve to the same requisition or exact application link. Existing application status takes priority when Rolewatch reconciles duplicates.
 
 ## How it works
 

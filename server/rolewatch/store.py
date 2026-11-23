@@ -2,7 +2,6 @@
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 from uuid import uuid4
 from urllib.parse import parse_qsl, urlsplit
@@ -11,7 +10,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .collector import SOURCE_KINDS, ats_lead, posting_key, validate_source
+from .collector import ats_lead, posting_key, validate_source
 from .criteria import criteria_from
 from .retrieval import embedding_mode
 
@@ -47,7 +46,7 @@ def posting_id(posting: dict) -> str:
 
 
 def identity_keys(posting):
-    """Strong opening aliases, plus exact posting content for cross-ATS copies."""
+    """Strong opening aliases: the exact requisition and the normalized application link."""
     if (posting.get("raw") or {}).get("demo"):
         return []
     company = " ".join(posting.get("company", "").casefold().split())
@@ -69,30 +68,20 @@ def identity_keys(posting):
             continue
         if parts.scheme == "https" and host and parts.path not in ("", "/"):
             keys.add("url:" + digest([host, parts.path.rstrip("/"), query, company, title]))
-    description = " ".join((posting.get("description") or "").casefold().split())
-    location = sorted({place.strip().casefold() for place in (posting.get("location") or "").split("|") if place.strip()})
-    if len(description) >= 300 and company and title and location and location != ["not disclosed"]:
-        keys.add("content:" + digest([company, title, location, description]))
     return sorted(keys)
 
 
-def find_job_identity(conn, posting, keys):
+def find_job_identity(conn, keys):
     if not keys:
         return None
     rows = conn.execute(
         """SELECT id, status, posting->>'key' AS key, identity_keys FROM jobs
            WHERE duplicate_of IS NULL AND identity_keys && %s""", (keys,),
     ).fetchall()
-    strong = {key for key in keys if not key.startswith("content:")}
-    exact = [row for row in rows if strong.intersection(row["identity_keys"])]
-    if exact:
-        return min(exact, key=lambda row: (row["status"] not in APPLIED_STATUSES,
-                                           row["status"] == "Not applied yet", row["id"]))
-    # shortcut: exact full-text matches across supported ATSs only. Same-provider ID differences may be real openings.
-    provider = (posting.get("key") or "").split(":", 1)[0]
-    cross_ats = [row for row in rows if row["key"] and row["key"].split(":", 1)[0] in SOURCE_KINDS
-                 and row["key"].split(":", 1)[0] != provider]
-    return cross_ats[0] if provider in SOURCE_KINDS and len(cross_ats) == 1 else None
+    if not rows:
+        return None
+    return min(rows, key=lambda row: (row["status"] not in APPLIED_STATUSES,
+                                      row["status"] == "Not applied yet", row["id"]))
 
 
 def remember_identities(conn, job_id, keys):
@@ -112,7 +101,7 @@ def backfill_job_identities(conn):
     for row in rows:
         posting = {**row["posting"], **{key: row[key] for key in ("url", "company", "title")}}
         keys = identity_keys(posting)
-        match = find_job_identity(conn, posting, keys)
+        match = find_job_identity(conn, keys)
         if match:
             canonical = match["id"]
             conn.execute("UPDATE jobs SET duplicate_of=%s,identity_keys=%s WHERE id=%s",
@@ -292,7 +281,7 @@ def ingest_posting(conn, posting, profile, mode, run_id):
     keys = identity_keys(posting)
     if keys:
         conn.execute("SELECT pg_advisory_xact_lock(111919)")
-    match = find_job_identity(conn, posting, keys)
+    match = find_job_identity(conn, keys)
     if match and match["id"] != native:
         job_id = match["id"]
         remember_identities(conn, job_id, keys)

@@ -248,7 +248,8 @@ def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
     return postings
 
 
-_REGIONAL_QUERIES = ("Brazil", "LATAM", "Latin America", "South America", "Worldwide remote", "Global remote", "Remote Americas")
+# shortcut: two sweeps cover Brazil-local and worldwide-remote roles. Add synonyms if openings are missed.
+_REGIONAL_QUERIES = ("Brazil", "Worldwide remote")
 
 
 def _pages(fetch, rows_key, total_key, identity):

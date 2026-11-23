@@ -55,30 +55,6 @@ def test_cross_source_opening_preserves_existing_application(monkeypatch):
         conn.rollback()
 
 
-def test_cross_ats_exact_copy_reuses_screening_but_distinct_requisitions_stay_separate(monkeypatch):
-    from rolewatch.store import ingest_posting
-
-    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
-    initialize()
-    first = {"key": "ashby:api.ashbyhq.com:copy-fixture:req1", "company": "Employer", "title": "Data Engineer",
-             "url": "https://jobs.ashbyhq.com/copy-fixture/req1",
-             "location": "Brazil | Remote", "description": "Own the production ingestion platform. " * 12}
-    second = {**first, "key": "greenhouse:boards-api.greenhouse.io:copy-fixture:530000001",
-              "url": "https://job-boards.greenhouse.io/copy-fixture/jobs/530000001", "location": "Remote | Brazil"}
-    third = {**first, "key": "ashby:api.ashbyhq.com:copy-fixture:req2",
-             "url": "https://jobs.ashbyhq.com/copy-fixture/req2"}
-    with db() as conn:
-        run = enqueue_run(conn, "live")
-        profile = {"facts": [], "languages": []}
-        job_id, queued, _ = ingest_posting(conn, first, profile, "manual", run)
-        assert queued
-        assert ingest_posting(conn, second, profile, "manual", run) == (job_id, False, "verified")
-        distinct, queued, _ = ingest_posting(conn, third, profile, "manual", run)
-        assert distinct != job_id and queued
-        assert ingest_posting(conn, second, profile, "manual", run) == (job_id, False, "verified")
-        conn.rollback()
-
-
 @pytest.mark.parametrize("morning_finished", [False, True])
 def test_evening_collection_runs_after_a_morning_search_spans_the_slot(monkeypatch, morning_finished):
     monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
