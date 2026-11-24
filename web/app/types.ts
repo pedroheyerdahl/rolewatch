@@ -1,6 +1,6 @@
 export type JobRow = {
   id: string; title: string; company: string; url: string; location: string | null;
-  application_url?: string | null; salary: string | null; outcome: string; reason: string; status: string;
+  salary: string | null; outcome: string; reason: string; status: string;
   review_pending: boolean; status_changed_at: string | null;
   screened_out: boolean; restored: boolean; screening_stage: string | null;
   posted_at: string | null; found_at: string | null; next_action: string | null;
