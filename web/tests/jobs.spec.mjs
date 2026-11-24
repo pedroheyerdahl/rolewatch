@@ -66,14 +66,14 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await expect(skipDialog).toHaveCount(0);
   await expect(harbor).toBeVisible();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
-  await skipDialog.getByRole('combobox', { name: /Reason/ }).selectOption('work-mismatch');
+  await skipDialog.getByRole('combobox', { name: /Reason/ }).selectOption({ label: 'This job requires full-time office attendance' });
   await skipDialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(harbor).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(harbor).toBeVisible();
   await harbor.click();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
-  await skipDialog.getByRole('combobox', { name: /Reason/ }).selectOption('work-mismatch');
+  await skipDialog.getByRole('combobox', { name: /Reason/ }).selectOption({ label: 'This job is hybrid and requires some days in the office' });
   await skipDialog.getByRole('button', { name: 'Skip role' }).click();
   await nav.getByRole('link', { name: 'Skipped' }).click();
   await harbor.click();
@@ -104,7 +104,7 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await expect(detail.getByText('Build billing and account settings', { exact: true })).toBeVisible();
 
   await nav.getByRole('link', { name: 'Screening feedback' }).click();
-  await expect(page.getByText("The work doesn't match what I want").first()).toBeVisible();
+  await expect(page.getByText('Skipped · This job is hybrid and requires some days in the office', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('I changed my mind').first()).toBeVisible();
   await expect(page.getByText('The work is relevant to me')).toHaveCount(0);
   await expect(page.getByText(/Decision evidence:/).first()).toBeVisible();
