@@ -1,8 +1,8 @@
 'use client';
-import type { Evidence, JobDetail, JobFacetOption, JobRow, Run } from './types';
+import type { Evidence, FeedbackEntry, JobDetail, JobFacetOption, JobRow, Run } from './types';
 import { STATUSES } from './types';
-import { displayDate } from './api-client';
-import { useState } from 'react';
+import { api, displayDate } from './api-client';
+import { useEffect, useRef, useState } from 'react';
 
 const facetLabel = (value: string) => value === 'Decided not to apply' ? 'Skipped' : value;
 
@@ -55,14 +55,17 @@ function JobDate({ job }: { job: JobRow }) {
   })}</time>;
 }
 
+function StatusBadge({ job }: { job: JobRow }) {
+  const label = job.screened_out ? screeningLabel(job.outcome) : job.status !== 'Not applied yet' ? facetLabel(job.status) :
+    job.restored ? 'Restored' : job.review_pending ? 'Needs review' : 'Ready to review';
+  return <span className={`tag ${label.toLowerCase().replaceAll(' ', '-')}`}>{label}</span>;
+}
+
 export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: boolean; onOpen: () => void }) {
   const unacted = job.status === 'Not applied yet';
   const needsReview = unacted && job.review_pending;
-  let badge = needsReview ? 'Needs review' : job.status;
-  if (job.screened_out) badge = screeningLabel(job.outcome);
-  else if (unacted && job.restored) badge = 'Restored';
   return <button className={`job ${selected ? 'chosen' : ''}`} onClick={onOpen}>
-    <div className="jobtop"><span>{job.company}</span><span className={`tag ${needsReview ? 'review' : ''}`}>{badge}</span></div>
+    <div className="jobtop"><span>{job.company}</span><StatusBadge job={job} /></div>
     <h3>{job.title}</h3><div className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></div>
     {unacted && !needsReview && job.reason && <p>{job.reason}</p>}
     {!unacted && job.next_action && <small className="job-activity">Next action · {job.next_action}</small>}
@@ -73,8 +76,8 @@ export function RunProgress({ run, earlierPending }: { run: Run; earlierPending:
   const phases = { queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening', ready: 'Ready', partial: 'Partial results', error: 'Search failed' };
   const processed = run.new_versions - run.pending_assessments;
   const startedScreening = run.phase !== 'queued' && run.phase !== 'collecting' && run.new_versions > 0;
-  return <section className="run-progress" aria-label="Latest search progress">
-    <div className="run-progress-head"><strong>Latest search</strong><span aria-live="polite">{phases[run.phase]}{run.finished_at && ` · ${displayDate(run.finished_at)}`}</span></div>
+  return <section className="run-progress" aria-label="Search progress">
+    <div className="run-progress-head"><strong>{displayDate(run.created_at)}</strong><span aria-live="polite">{phases[run.phase]}{run.finished_at && ` · ${displayDate(run.finished_at)}`}</span></div>
     <p className="search-outcomes">{run.matches} {run.matches === 1 ? 'match' : 'matches'} · {run.waiting_for_review} need review</p>
     {earlierPending > 0 && <p className="search-outcomes">{earlierPending} jobs still screening from earlier searches</p>}
     {startedScreening && <label className="screening-progress">
@@ -116,12 +119,58 @@ function ScreeningDecision({ title, reason, stage, evidence }: {
   </section>;
 }
 
-export function JobPanel({ job, busy, onClose, onReview, onRestore, onApplication }: {
+const reasons = {
+  skip: [
+    ['location', "Location or work arrangement doesn't work"], ['compensation', "Compensation doesn't meet my needs"],
+    ['local-employer', 'I prefer an employer based outside my country'], ['work-mismatch', "The work doesn't match what I want"],
+    ['skill-gap', "The role requires experience I don't have"], ['prefer-not', "I'd rather not apply"],
+    ['eligibility-error', 'The location or eligibility was wrong'], ['pay-error', 'The compensation information was wrong'],
+  ],
+  restore: [
+    ['eligible', 'I can work from my location'], ['pay-acceptable', 'The compensation works for me'],
+    ['work-relevant', 'The work is relevant to me'], ['skills-sufficient', 'My experience is a good fit'],
+    ['want-to-consider', "I'd like to consider this role"], ['changed-mind', 'I changed my mind'],
+  ],
+};
+
+export function ScreeningFeedback() {
+  const [entries, setEntries] = useState<FeedbackEntry[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    const load = () => api<{ entries: FeedbackEntry[] }>('screening-feedback')
+      .then(data => { if (active) { setEntries(data.entries); setError(''); } })
+      .catch(e => { if (active) setError(e.message); });
+    void load();
+    window.addEventListener('focus', load);
+    return () => { active = false; window.removeEventListener('focus', load); };
+  }, []);
+  if (error) return <p role="alert">{error}</p>;
+  if (!entries) return <p role="status">Loading feedback…</p>;
+  if (!entries.length) return <p>No reasons added yet. Reasons you add when skipping or restoring a role will appear here.</p>;
+  return <div className="feedback-summary"><p>{entries.length} recorded {entries.length === 1 ? 'reason' : 'reasons'}.</p>
+    {entries.map((entry) => <section className="screening-decision" key={entry.id}>
+      <strong>{entry.title} · {entry.company}</strong>
+      <p>{entry.action === 'skip' ? 'Skipped' : entry.source === 'screened' ? 'Restored screened role' : 'Restored skipped role'} · {reasons[entry.action].find(([code]) => code === entry.reason)?.[1] || entry.reason}</p>
+      {entry.evidence.reason && <p>Decision evidence: {entry.evidence.reason}</p>}
+      {entry.evidence.evidence?.map((item, index) => <blockquote key={index}>{item.quote}</blockquote>)}
+    </section>)}
+  </div>;
+}
+
+export function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication }: {
   job: JobDetail; busy: boolean; onClose: () => void;
-  onReview: (decision: 'accept' | 'decline') => Promise<void>;
-  onRestore: () => Promise<void>;
+  onKeep: () => Promise<void>;
+  onRestore: (reason: string, id: string, version: string, status: string) => Promise<void>;
+  onSkip: (reason: string, id: string, version: string, status: string) => Promise<void>;
   onApplication: (status: string) => Promise<void>;
 }) {
+  const [pending, setPending] = useState<{action: 'skip' | 'restore'; id: string; version: string; status: string; title: string; company: string} | null>(null);
+  const [reason, setReason] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (pending && dialog.current && !dialog.current.open) dialog.current.showModal(); }, [pending]);
+  useEffect(() => { setPending(null); }, [job.id, job.version]);
+  const prompt = (action: 'skip' | 'restore') => { setReason(''); setPending({ action, id: job.id, version: job.version, status: job.status, title: job.title, company: job.company }); };
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
   const unacted = job.status === 'Not applied yet';
   const applying = unacted ? job.application_url || job.url : job.url || job.application_url;
@@ -129,30 +178,43 @@ export function JobPanel({ job, busy, onClose, onReview, onRestore, onApplicatio
   const needsReview = unacted && job.review_pending;
   const original = job.restored_screening;
   return <>
-    <div className="detailhead"><p className="eyebrow">ROLE DETAILS</p><button className="icon mobile-close" aria-label="Close details" onClick={onClose}>×</button></div>
-    <p className="company">{job.company}</p><h2>{job.title}</h2>
+    {pending && pending.id === job.id && pending.version === job.version && <dialog ref={dialog} aria-labelledby="decision-title" className="feedback-dialog" onCancel={(event) => { event.preventDefault(); setPending(null); }}>
+      <form onSubmit={(event) => { event.preventDefault(); const decision = pending; setPending(null); void (decision.action === 'skip' ? onSkip(reason, decision.id, decision.version, decision.status) : onRestore(reason, decision.id, decision.version, decision.status)); }}>
+        <h2 id="decision-title">{pending.action === 'skip' ? 'Skip this role?' : 'Restore this role?'}</h2>
+        <p>{pending.title} at {pending.company}</p><label>Reason (optional)<select value={reason} onChange={(event) => setReason(event.target.value)}>
+          <option value="">No reason</option>{reasons[pending.action].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label><div className="application-actions"><button type="button" onClick={() => setPending(null)}>Cancel</button>
+        <button type="submit" disabled={busy}>{pending.action === 'skip' ? 'Skip role' : 'Restore to inbox'}</button></div>
+      </form></dialog>}
+    <div className="detailhead"><span className="company">{job.company}</span><StatusBadge job={job} /><button className="icon mobile-close" aria-label="Close details" onClick={onClose}>×</button></div>
+    <h2>{job.title}</h2>
     <p className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></p>
     {job.screened_out && <ScreeningDecision title={screeningLabel(job.outcome)} reason={job.reason}
       stage={job.screening_stage} evidence={job.evidence} />}
-    {original && <details className="posting"><summary>Original screening before restore</summary>
+    {original?.restored_from === 'skipped' && !job.has_live_source && <p className="uncertain">Restored from your history. The current availability of this posting is unconfirmed.</p>}
+    {original?.restored_from === 'skipped' && !job.has_current_assessment && <p>This posting has no saved assessment.</p>}
+    {original?.outcome && <details className="posting"><summary>Original screening before restore</summary>
       <ScreeningDecision title={screeningLabel(original.outcome)} reason={original.reason}
         stage={original.screening_stage} evidence={original.evidence} /></details>}
     <div className="application-actions" aria-label="Application actions">
-      {job.screened_out && <button disabled={busy} onClick={() => void onRestore()}>Restore to review</button>}
+      {(job.screened_out || job.status === 'Decided not to apply') && <><button disabled={busy} onClick={() => void onRestore('', job.id, job.version, job.status)}>Restore to inbox</button>
+        <button className="quiet" disabled={busy} onClick={() => prompt('restore')}>Restore with reason</button></>}
       {applying && <a className="button-link" href={applying} target="_blank" rel="noreferrer">{applying === job.application_url ? 'Open application' : 'Open posting'} ↗</a>}
-      {unacted && <>
-        <button disabled={busy} onClick={() => void onApplication('Submitted')}>Mark submitted</button>
+      {unacted && !job.screened_out && <>
+        <button className="quiet" disabled={busy} onClick={() => void onApplication('Submitted')}>Mark applied</button>
         <button className="quiet" disabled={busy}
-          onClick={() => void (needsReview ? onReview('decline') : onApplication('Decided not to apply'))}>Skip</button>
+          onClick={() => prompt('skip')}>Skip</button>
       </>}
     </div>
     <label className="status">Job status<select value={job.status} disabled={busy}
-      onChange={(event) => void onApplication(event.target.value)}>
+      onChange={(event) => { if (event.target.value === 'Decided not to apply') prompt('skip');
+        else if (job.status === 'Decided not to apply' && event.target.value === 'Not applied yet') prompt('restore');
+        else void onApplication(event.target.value); }}>
       {STATUSES.map((status) => <option key={status}>{status}</option>)}
     </select></label>
-    {unacted && !needsReview && !job.screened_out && original?.version !== job.version && job.reason && <p className="outcome">{job.reason}</p>}
+    {unacted && !needsReview && !job.screened_out && original?.version !== job.version && job.reason && <section className="outcome"><h3>Why this role matched</h3><p>{job.reason}</p></section>}
     {needsReview && job.review_question && <div className="uncertain"><b>Before applying</b><p>{job.review_question}</p>
-      <button className="quiet" disabled={busy} onClick={() => void onReview('accept')}>Keep job</button>
+      <button className="quiet" disabled={busy} onClick={() => void onKeep()}>Keep job</button>
     </div>}
     {unacted && job.uncertainties.length > 0 && <details className="posting"><summary>Things to confirm</summary>
       {job.uncertainties.map((item, index) => <p key={index}>{item}</p>)}
@@ -160,6 +222,12 @@ export function JobPanel({ job, busy, onClose, onReview, onRestore, onApplicatio
     {unacted && !job.screened_out && evidence.length > 0 && <details className="posting"><summary>Relevant experience</summary>{evidence.map((item, index) => <blockquote key={`${index}-${item.quote}`}>
       <p>“{item.quote}”</p><small>{item.fact_ids.map((id) => factNames.get(id)).filter(Boolean).join(' · ')}</small>
     </blockquote>)}</details>}
+    <details className="posting" open><summary>Location and compensation</summary>
+      <dl className="posting-facts"><dt>Work location</dt><dd>{job.location_evidence || job.location || 'Not disclosed'}</dd>
+        <dt>Published compensation</dt><dd>{job.salary || 'Not disclosed'}</dd>
+        {job.hq_evidence && <><dt>Employer headquarters</dt><dd>{job.hq_evidence}</dd></>}
+      </dl>
+    </details>
     {job.description && <details className="posting"><summary>Full job description</summary><p className="description">{job.description}</p></details>}
   </>;
 }

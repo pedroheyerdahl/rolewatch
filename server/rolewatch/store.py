@@ -118,6 +118,13 @@ def backfill_job_identities(conn):
             remember_identities(conn, row["id"], keys)
 
 
+def search_times(conn):
+    times = conn.execute("SELECT search_times FROM profile").fetchone()["search_times"]
+    if times is not None:
+        return times
+    return [value.strip() for value in os.getenv("ROLEWATCH_SEARCH_TIMES", "").split(",") if value.strip()]
+
+
 def profile_data(conn, *, lock=False) -> dict:
     return conn.execute("SELECT data FROM profile" + (" FOR UPDATE" if lock else "")).fetchone()["data"]
 
@@ -218,6 +225,28 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
     profile = {key: value for key, value in profile.items() if key not in ("resume", "resume_evidence")}
+    from .collector import _location, _salary, employer_headquarters, location_for
+    country, hq_evidence = employer_headquarters(posting.get("description", ""))
+    posting = {key: value for key, value in posting.items() if key not in ("employer_hq_country", "employer_hq_evidence")}
+    if country:
+        posting.update(employer_hq_country=country, employer_hq_evidence=hq_evidence)
+    residence = criteria_from(profile)["residence"]
+    if posting.get("key", "").startswith("ashby:") and isinstance(posting.get("raw"), dict):
+        salary, maximum = _salary("ashby", posting["raw"], residence)
+        posting = {**posting, "salary": salary, "salary_usd_max": maximum}
+    raw = posting.get("raw")
+    scope_hint = posting.get("location_scope")
+    structured_exclusion = False
+    if isinstance(raw, dict) and (raw.get("screening_locations") or (residence == "BR" and raw.get("workplaceType"))):
+        # Older postings combined remote options and other office locations in the saved evidence.
+        _, scope_hint, evidence = _location(posting["key"].split(":", 1)[0], raw)
+        structured_exclusion = scope_hint == "excluded"
+        if raw.get("screening_locations") or structured_exclusion:
+            posting = {**posting, "location_evidence": evidence}
+    scope = location_for(posting.get("location_evidence") or posting.get("location", ""), residence)
+    if residence == "BR" and (structured_exclusion or (scope == "unknown" and scope_hint == "excluded")):
+        scope = "excluded"
+    posting = {**posting, "location_scope": "brazil" if scope == "eligible" else scope}
     job_id = posting_id(posting)
     # Raw ATS representations include display markup and volatile fetch metadata.
     material = {key: value for key, value in posting.items() if key != "raw"}

@@ -5,7 +5,9 @@ OPEN = """j.status='Not applied yet' AND EXISTS
 AUTOMATED = """j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_user', 'false') <> 'true'
                AND COALESCE(a.review->>'decision', '') <> 'decline'"""
 MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
-UNACTED = f"{OPEN} AND (j.posting->>'location_scope' IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"
+UNACTED = f"""j.status='Not applied yet'
+             AND (({OPEN}) OR j.restore_override->>'restored_from'='skipped')
+             AND (j.posting->>'location_scope' IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"""
 NEEDS_REVIEW = f"{UNACTED} AND a.state='review'"
 TO_REVIEW = f"{UNACTED} AND ({MATCH} OR a.state='review' OR j.restore_override IS NOT NULL)"
 SCREENED_OUT = f"""{OPEN} AND {AUTOMATED} AND (j.posting->>'location_scope'='excluded'

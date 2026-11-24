@@ -1,14 +1,14 @@
 import { expect, test } from '@playwright/test';
 
-test('search, open a match, submit it, and find it in Applications', async ({ page }) => {
+test('applications, skip and restore decisions, feedback, and undo', async ({ page }) => {
   const origin = process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3139';
-  // Exercise the real UI, API and worker with key-free demo fixtures in the test database.
-  await page.route('**/api/**', async (route) => {
+  // Keep every request in the demo workspace while exercising the real API and worker.
+  await page.context().route('**/api/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.pathname === '/api/runs' && request.method() === 'POST') {
       await route.continue({ postData: JSON.stringify({ kind: 'demo' }) });
-    } else if (url.pathname === '/api/runs' || url.pathname.startsWith('/api/jobs/')) {
+    } else if (url.pathname === '/api/runs' || url.pathname.startsWith('/api/jobs/') || url.pathname === '/api/screening-feedback') {
       url.searchParams.set('workspace', 'demo');
       await route.continue({ url: url.href });
     } else {
@@ -17,47 +17,113 @@ test('search, open a match, submit it, and find it in Applications', async ({ pa
   });
 
   await page.goto(origin);
-  const presets = page.getByRole('navigation', { name: 'Job views' });
-  await expect(presets.getByRole('link', { name: 'To review' })).toHaveAttribute('aria-current', 'page');
+  const nav = page.getByRole('navigation', { name: 'Workspace' });
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  const skipDialog = page.getByRole('dialog', { name: 'Skip this role?' });
+  const restoreDialog = page.getByRole('dialog', { name: 'Restore this role?' });
+  await expect(nav.getByRole('link', { name: 'Job inbox' })).toHaveAttribute('aria-current', 'page');
   await page.getByRole('button', { name: 'Run search' }).click();
+
+  // Preserve the existing application path and the refresh of an externally changed status.
   const atlas = page.getByRole('button', { name: /Atlas Data.*Staff Data Platform Engineer/ });
   await expect(atlas).toBeVisible();
   await atlas.click();
-  const detail = page.getByRole('complementary', { name: 'Job details' });
-  await expect(detail.getByRole('link', { name: /Open posting|Open application/ })).toBeVisible();
-  await detail.getByRole('button', { name: 'Mark submitted' }).click();
+  await expect(detail.getByRole('link', { name: /posting|application/i })).toBeVisible();
+  await detail.getByRole('button', { name: 'Mark applied' }).click();
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
-  await expect(detail.getByRole('button', { name: 'Skip' })).toHaveCount(0);
   await expect(atlas).toHaveCount(0);
-  await presets.getByRole('link', { name: 'Applications' }).click();
+  await nav.getByRole('link', { name: 'Applications' }).click();
   await expect(atlas).toContainText('Submitted');
   await expect(atlas).toContainText('Status updated');
-  await expect(page.getByRole('button', { name: /Northstar AI.*Senior Agent Systems Engineer/ })).toHaveCount(0);
+  await atlas.click();
+  await detail.getByRole('combobox', { name: 'Job status' }).selectOption('Decided not to apply');
+  await expect(skipDialog).toBeVisible();
+  await skipDialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
 
-  await presets.getByRole('link', { name: 'To review' }).click();
+  await nav.getByRole('link', { name: 'Job inbox' }).click();
   const indexWorks = page.getByRole('button', { name: /Index Works.*Senior Knowledge Systems Engineer/ });
   await indexWorks.click();
-  await expect(detail.getByRole('button', { name: 'Skip' })).toBeVisible();
   const response = await page.request.get(origin + '/api/jobs/browse?workspace=demo&queue=review');
   const job = (await response.json()).jobs.find(({ company }) => company === 'Index Works');
-  const update = await page.request.put(origin + `/api/jobs/${job.id}/application?workspace=demo`, {
-    data: { status: 'Submitted' },
-  });
+  expect(job).toBeTruthy();
+  const update = await page.request.put(origin + `/api/jobs/${job.id}/application?workspace=demo`, { data: { status: 'Submitted' } });
   expect(update.ok()).toBeTruthy();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(indexWorks).toHaveCount(0);
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
-  await expect(detail.getByRole('button', { name: 'Skip' })).toHaveCount(0);
 
-  await presets.getByRole('link', { name: 'Screened out' }).click();
+  // Both the Skip button and status selector ask first; cancellation and Escape do nothing.
+  const harbor = page.getByRole('button', { name: /Harbor Analytics.*Principal Data Engineer/ });
+  await harbor.click();
+  await detail.getByRole('button', { name: 'Skip', exact: true }).click();
+  await expect(skipDialog).toBeVisible();
+  await skipDialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(harbor).toBeVisible();
+  await detail.getByRole('combobox', { name: 'Job status' }).selectOption('Decided not to apply');
+  await expect(skipDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(skipDialog).toHaveCount(0);
+  await expect(harbor).toBeVisible();
+  await detail.getByRole('button', { name: 'Skip', exact: true }).click();
+  await skipDialog.getByRole('combobox', { name: /Reason/ }).selectOption('work-mismatch');
+  await skipDialog.getByRole('button', { name: 'Skip role' }).click();
+  await expect(harbor).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(harbor).toBeVisible();
+  await harbor.click();
+  await detail.getByRole('button', { name: 'Skip', exact: true }).click();
+  await skipDialog.getByRole('combobox', { name: /Reason/ }).selectOption('work-mismatch');
+  await skipDialog.getByRole('button', { name: 'Skip role' }).click();
+  await nav.getByRole('link', { name: 'Skipped' }).click();
+  await harbor.click();
+  await detail.getByRole('button', { name: 'Restore with reason' }).click();
+  await restoreDialog.getByRole('combobox', { name: /Reason/ }).selectOption('changed-mind');
+  await restoreDialog.getByRole('button', { name: 'Restore to inbox' }).click();
+  await expect(harbor).toHaveCount(0);
+
+  // Undo a screened restore, then exercise the one-click restore and original evidence.
+  await nav.getByRole('link', { name: 'Screened out' }).click();
   const excluded = page.getByRole('button', { name: /Bright SaaS.*Senior Product Engineer/ });
   await excluded.click();
   await expect(detail.getByText('Build billing and account settings', { exact: true })).toBeVisible();
-  await detail.getByRole('button', { name: 'Restore to review' }).click();
+  await detail.getByRole('button', { name: 'Restore with reason' }).click();
+  await restoreDialog.getByRole('combobox', { name: /Reason/ }).selectOption('work-relevant');
+  await restoreDialog.getByRole('button', { name: 'Restore to inbox' }).click();
   await expect(excluded).toHaveCount(0);
-  await presets.getByRole('link', { name: 'To review' }).click();
+  const feedbackBeforeUndo = await page.request.get(origin + '/api/screening-feedback?workspace=demo');
+  expect((await feedbackBeforeUndo.json()).entries.some((entry) => entry.reason === 'work-relevant' && entry.evidence.evidence.length > 0)).toBeTruthy();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(excluded).toBeVisible();
   await excluded.click();
-  await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Not applied yet');
+  await detail.getByRole('button', { name: 'Restore to inbox', exact: true }).click();
+  await expect(excluded).toHaveCount(0);
+  await nav.getByRole('link', { name: 'Job inbox' }).click();
+  await excluded.click();
   await detail.getByText('Original screening before restore').click();
   await expect(detail.getByText('Build billing and account settings', { exact: true })).toBeVisible();
+
+  await nav.getByRole('link', { name: 'Screening feedback' }).click();
+  await expect(page.getByText("The work doesn't match what I want").first()).toBeVisible();
+  await expect(page.getByText('I changed my mind').first()).toBeVisible();
+  await expect(page.getByText('The work is relevant to me')).toHaveCount(0);
+  await expect(page.getByText(/Decision evidence:/).first()).toBeVisible();
+
+  // A decision made in a second tab must not be overwritten by an older dialog.
+  await nav.getByRole('link', { name: 'Job inbox' }).click();
+  await harbor.click();
+  await detail.getByRole('button', { name: 'Skip', exact: true }).click();
+  await expect(skipDialog).toBeVisible();
+  const secondTab = await page.context().newPage();
+  await secondTab.goto(origin);
+  const secondJob = secondTab.getByRole('button', { name: /Harbor Analytics.*Principal Data Engineer/ });
+  await secondJob.click();
+  await secondTab.getByRole('complementary', { name: 'Job details' }).getByRole('button', { name: 'Mark applied' }).click();
+  await expect(secondJob).toHaveCount(0);
+  const stale = page.waitForResponse((response) => response.url().includes('/skip') && response.request().method() === 'POST');
+  await skipDialog.getByRole('button', { name: 'Skip role' }).click();
+  expect((await stale).status()).toBe(409);
+  await expect(page.getByRole('alert').filter({ hasText: 'This job has changed' })).toBeVisible();
+  await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
+  await secondTab.close();
 });

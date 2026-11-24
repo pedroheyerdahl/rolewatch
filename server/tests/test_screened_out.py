@@ -10,7 +10,7 @@ class EmptyConnection:
         return self
 
     def fetchone(self):
-        return {"jobs": [], "total": 0, "facets": []}
+        return {"jobs": [], "total": 0, "totals": {}, "facets": []}
 
 
 def test_screened_out_is_a_supported_browse_queue(monkeypatch):
@@ -88,8 +88,12 @@ def test_restore_database_contract(monkeypatch):
         assert client.get("/api/jobs/oldverify").json()["restored_screening"]["evidence"] == []
         assert client.post("/api/jobs/geo/restore", json={"version": version}).status_code == 409
         body = {"version": version_for("geo")}
-        assert client.post("/api/jobs/geo/restore", json=body).json() == {"restored": True}
-        assert client.post("/api/jobs/geo/restore", json=body).json() == {"restored": True}
+        restored = client.post("/api/jobs/geo/restore", json=body).json()
+        assert restored["restored"] is True
+        assert client.post("/api/jobs/geo/undo", json={**body, "decision_id": restored["decision_id"]}).json() == {"undone": True}
+        assert client.get("/api/jobs/geo").json()["screened_out"] is True
+        assert client.post("/api/jobs/geo/restore", json=body).json()["restored"] is True
+        assert client.post("/api/jobs/geo/restore", json=body).json()["restored"] is True
         assert {r["id"] for r in client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]} == {"geo", "oldverify"}
         snapshot = client.get("/api/jobs/geo").json()["restored_screening"]
         assert snapshot["version"] == body["version"] and snapshot["outcome"] == "excluded"

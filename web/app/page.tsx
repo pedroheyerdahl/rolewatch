@@ -4,26 +4,21 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, send } from './api-client';
-import { STATUSES, type Criteria, type Fact, type JobBrowse, type JobDetail, type JobFacetName, type Profile, type ResumeCandidate, type ResumePreview, type Run, type Section } from './types';
-import { JobCard, JobFacet, JobPanel, RunProgress } from './jobs-workflow';
+import { api, displayDate, send } from './api-client';
+import { STATUSES, type Criteria, type JobBrowse, type JobDetail, type JobFacetName, type Run, type Section } from './types';
+import { JobCard, JobFacet, JobPanel, RunProgress, ScreeningFeedback } from './jobs-workflow';
 import { CriteriaEditor } from './criteria-workflow';
 import { ProfileEditor } from './profile-workflow';
-import BaselineWorkflow from './baseline-workflow';
+import RankingHistory from './ranking-history';
 
-const NAVIGATION: { id: Section; label: string }[] = [
-  { id: 'jobs', label: 'Jobs' },
-  { id: 'criteria', label: 'Search criteria' }, { id: 'profile', label: 'Profile' },
-  { id: 'baseline', label: 'Baseline' },
-];
-const sectionHref = (section: Section) => section === 'jobs' ? '/' : `/?view=${section}`;
+const SETUP = { criteria: 'Search brief', profile: 'Résumé & skills', activity: 'Search activity' } as const;
 const JOBS_PER_PAGE = 10;
 const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
 const JOB_VIEWS = [
-  { id: 'review', label: 'To review' },
+  { id: 'review', label: 'Job inbox' },
   { id: 'applications', label: 'Applications' },
   { id: 'screened_out', label: 'Screened out' },
-  { id: 'all', label: 'All jobs' },
+  { id: 'skipped', label: 'Skipped' },
 ] as const;
 const terms = (values: string[]) => values.map((value) => value.trim()).filter(Boolean);
 
@@ -35,17 +30,27 @@ export default function Home() {
 
 function Workspace() {
   const searchParams = useSearchParams();
-  const active = NAVIGATION.find((item) => item.id === searchParams.get('view')) ?? NAVIGATION[0];
-  const section = active.id;
+  const view = searchParams.get('view') as Section;
+  const section = view && (Object.hasOwn(SETUP, view) || view === 'feedback' || view === 'baseline') ? view : 'jobs';
+  const setup = Object.hasOwn(SETUP, section);
   const requestedDays = searchParams.get('days');
   const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
   const filters = {
     title: searchParams.getAll('title'), place: searchParams.getAll('place'),
-    status: searchParams.getAll('status').filter((value) => STATUSES.includes(value) || value === 'Needs review'),
+    status: searchParams.getAll('status').filter((value) => STATUSES.includes(value) || ['Needs review', 'Ready to review', 'Restored', 'Screened out', 'Deferred'].includes(value)),
   };
-  const queue = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue'))?.id ??
-    (filters.status.length ? 'all' : 'review');
-  const query = new URLSearchParams({ queue });
+  const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
+  const queue = jobView.id;
+  const title = setup ? 'Search setup' : section === 'feedback' ? 'Screening feedback' : section === 'baseline' ? 'Ranking history' : jobView.label;
+  const q = searchParams.get('q') || '';
+  const sort = searchParams.get('sort') === 'newest' ? 'newest' : 'recommended';
+  const requestedPay = searchParams.get('pay');
+  const pay = requestedPay === 'published' || requestedPay === 'undisclosed' ? requestedPay : '';
+  const eligibility = searchParams.get('eligibility') || '';
+  const query = new URLSearchParams({ queue, sort });
+  if (eligibility) query.set('eligibility', eligibility);
+  if (q) query.set('q', q);
+  if (pay) query.set('pay', pay);
   if (days) query.set('days', days);
   for (const [name, values] of Object.entries(filters)) {
     values.forEach((value) => query.append(name, value));
@@ -60,22 +65,18 @@ function Workspace() {
   const pageCount = listing?.listKey === listKey ? Math.ceil(listing.total / JOBS_PER_PAGE) : 0;
   const [selection, setSelection] = useState<{ listKey: string; job: JobDetail } | null>(null);
   const selected = selection?.listKey === listKey ? selection.job : null;
-  const [profile, setProfile] = useState<Profile | null>(null);
+  const [visitedProfile, setVisitedProfile] = useState(section === 'profile');
+  useEffect(() => { if (section === 'profile') setVisitedProfile(true); }, [section]);
   const [criteria, setCriteria] = useState<Criteria | null>(null);
-  const [resumeText, setResumeText] = useState('');
-  const [resumePreview, setResumePreview] = useState<ResumePreview | null>(null);
-  const [resumeBusy, setResumeBusy] = useState(false);
-  const previewRequest = useRef(0);
   const refreshRequest = useRef(0);
   const detailRequest = useRef(0);
   const detailRefresh = useRef(0);
   const jobList = useRef<HTMLElement>(null);
   const jobDetail = useRef<HTMLElement>(null);
-  const [languagesDraft, setLanguagesDraft] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [watching, setWatching] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ text: string; undo?: { id: string; version: string; decision_id: number } } | null>(null);
 
   const failed = useCallback((fallback: string) => (reason: unknown) =>
     setError(reason instanceof Error ? reason.message : fallback), []);
@@ -135,40 +136,40 @@ function Workspace() {
   }, [watching, failed, refreshView]);
 
   useEffect(() => {
-    if (section !== 'profile' || profile) return;
-    void api<Profile>('profile').then((nextProfile) => {
-      setProfile(nextProfile);
-      setLanguagesDraft(nextProfile.languages.join(', '));
-    }).catch(failed('Could not load profile'));
-  }, [section, profile, failed]);
-
-  useEffect(() => {
     if (section !== 'criteria' || criteria) return;
     void api<Criteria>('criteria').then(setCriteria).catch(failed('Could not load search criteria'));
   }, [section, criteria, failed]);
 
-  async function openJob(id: string) {
+  const openJob = useCallback(async (id: string) => {
     const request = ++detailRequest.current;
     const job = await api<JobDetail>(`jobs/${id}`);
     if (request !== detailRequest.current) return;
     setSelection({ listKey, job });
     setError('');
     jobDetail.current?.scrollTo(0, 0);
-    if (window.matchMedia('(max-width: 1020px)').matches) {
+    if (window.matchMedia('(max-width: 760px)').matches) {
       window.requestAnimationFrame(() => jobDetail.current?.scrollIntoView({ block: 'start' }));
     }
-  }
+  }, [listKey]);
+
+  const firstId = jobs?.[0]?.id;
+  useEffect(() => {
+    if (firstId && !selectedId && window.matchMedia('(min-width: 761px)').matches) {
+      void openJob(firstId).catch(failed('Could not open this role'));
+    }
+    return () => { detailRequest.current += 1; };
+  }, [firstId, selectedId, openJob, failed]);
 
   const runSearch = () => attempt('Could not start run', async () => {
     await send('runs', 'POST', { kind: 'search' });
-    setNotice('Search queued');
+    setNotice({ text: 'Search queued' });
     await refresh();
   });
 
-  const review = (decision: 'accept' | 'decline') => attempt('Could not save review', async () => {
+  const keepJob = () => attempt('Could not save review', async () => {
     if (!selected) return;
-    await send(`jobs/${selected.id}/review`, 'POST', { decision, version: selected.version, note: '' });
-    setNotice(decision === 'accept' ? 'Job kept' : 'Job skipped');
+    await send(`jobs/${selected.id}/review`, 'POST', { decision: 'accept', version: selected.version, note: '' });
+    setNotice({ text: 'Job kept' });
     await Promise.all([showJob(selected.id), refresh()]);
   });
 
@@ -180,34 +181,31 @@ function Workspace() {
       await Promise.allSettled([showJob(selected.id), refresh()]);
       throw reason;
     }
-    setNotice(status === 'Submitted' ? 'Application marked submitted' :
-      status === 'Decided not to apply' ? 'Job skipped' : 'Application status updated');
+    setNotice({ text: status === 'Submitted' ? 'Application marked submitted' : 'Application status updated' });
     await Promise.all([showJob(selected.id), refresh()]);
   });
 
-  const restore = () => attempt('Could not restore this job', async () => {
-    if (!selected) return;
-    try {
-      await send(`jobs/${selected.id}/restore`, 'POST', { version: selected.version });
-    } catch (reason) {
-      await Promise.allSettled([showJob(selected.id), refresh()]);
-      throw reason;
-    }
-    clearSelection();
-    setNotice('Job restored to your review queue.');
-    await refresh();
-  });
-
-  const saveProfile = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    return attempt('Could not save profile', async () => {
-      if (!profile) return;
-      const saved = await send<Profile>('profile', 'PUT', { facts: profile.facts, languages: terms(languagesDraft.split(',')) });
-      setProfile(saved);
-      setLanguagesDraft(saved.languages.join(', '));
-      setNotice('Profile saved');
+  const decide = (action: 'skip' | 'restore', reason: string, id: string, version: string, expected_status?: string) =>
+    attempt('Could not save this decision', async () => {
+      try {
+        const { decision_id } = await send<{ decision_id?: number }>(`jobs/${id}/${action}`, 'POST', { version, reason, expected_status });
+        setNotice({ text: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
+          undo: decision_id ? { id, version, decision_id } : undefined });
+      } catch (error) {
+        await Promise.allSettled([showJob(id), refresh()]);
+        throw error;
+      }
+      await refresh();
+      clearSelection();
     });
-  };
+
+  const undo = () => attempt('Could not undo this decision', async () => {
+    if (!notice?.undo) return;
+    const { id, version, decision_id } = notice.undo;
+    await send(`jobs/${id}/undo`, 'POST', { version, decision_id });
+    setNotice({ text: 'Decision undone.' });
+    await refreshView();
+  });
 
   const saveCriteria = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -216,41 +214,9 @@ function Workspace() {
       setCriteria(await send<Criteria>('criteria', 'PUT', {
         ...criteria, titles: terms(criteria.titles), skills: terms(criteria.skills), avoid: terms(criteria.avoid),
       }));
-      setNotice('Search criteria saved.');
+      setNotice({ text: 'Search brief saved.' });
     });
   };
-
-  const previewResume = (file?: File) => attempt('Could not preview résumé', async () => {
-    if (file && file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) throw new Error('Choose a PDF file.');
-    const request = ++previewRequest.current;
-    setResumePreview(null);
-    const result = await api<Omit<ResumePreview, 'candidates'> & { candidates: Omit<ResumeCandidate, 'selected'>[] }>('profile/resume/preview', {
-      method: 'POST',
-      ...(file ? { headers: { 'Content-Type': 'application/pdf', 'X-Resume-Name': encodeURIComponent(file.name) }, body: file }
-        : { body: JSON.stringify({ text: resumeText }) }),
-    });
-    if (request === previewRequest.current) setResumePreview({ ...result, candidates: result.candidates.map((candidate) => ({ ...candidate, selected: true })) });
-  }, setResumeBusy);
-
-  const saveResume = () => attempt('Could not save résumé experience', async () => {
-    if (!resumePreview) return;
-    const previousIds = new Set(profile?.facts.map((fact) => fact.id));
-    const saved = await send<Profile>('profile/resume', 'PUT', {
-      filename: resumePreview.filename,
-      candidates: resumePreview.candidates.filter((candidate) => candidate.selected).map(({ source, text }) => ({ source, text })),
-    });
-    setProfile(saved);
-    setResumePreview(null);
-    setResumeText('');
-    const added = saved.facts.filter((fact) => !previousIds.has(fact.id)).length;
-    setNotice(added ? `Added ${added} experience ${added === 1 ? 'statement' : 'statements'}.` : 'Résumé saved.');
-  }, setResumeBusy);
-
-  function setFact(index: number, field: keyof Fact, value: string) {
-    if (!profile) return;
-    const facts = profile.facts.map((fact, position) => position === index ? { ...fact, [field]: value } : fact);
-    setProfile({ ...profile, facts });
-  }
 
   function clearSelection() {
     detailRequest.current += 1;
@@ -264,7 +230,7 @@ function Workspace() {
     jobList.current?.scrollIntoView({ block: 'start' });
   }
 
-  function changeFilter(name: JobFacetName | 'days', values: string[]) {
+  function changeFilter(name: JobFacetName | 'days' | 'q' | 'sort' | 'pay' | 'eligibility', values: string[]) {
     const query = new URLSearchParams(window.location.search);
     query.set('queue', queue);
     query.delete(name);
@@ -273,59 +239,72 @@ function Workspace() {
     window.history.pushState(null, '', `/?${query}`);
   }
 
-  function viewHref(id: typeof queue) {
-    const query = new URLSearchParams(searchParams.toString());
-    query.set('queue', id);
-    query.delete('status');
-    return `/?${query}`;
-  }
-
-  const filtered = filters.title.length > 0 || filters.place.length > 0 || filters.status.length > 0 || !!days;
-
+  const otherFilters = filters.title.length + filters.place.length + Number(!!pay) + Number(!!eligibility) + Number(!!days);
+  const filtered = !!(otherFilters || filters.status.length || q);
+  const latest = runs[0];
+  const monitorLabel = !latest ? 'No searches yet' : latest.phase === 'error' ? 'Search failed' :
+    latest.source_failures.length ? `${latest.source_failures.length} source${latest.source_failures.length === 1 ? '' : 's'} unavailable` :
+    latest.phase === 'partial' ? 'Partial results' : watching ? 'Search in progress' : 'Up to date';
+  const monitorWarning = latest && (latest.phase === 'partial' || latest.phase === 'error' || latest.source_failures.length > 0);
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
     <div className="app-sidebar">
-      <Link className="brand" href="/">rolewatch<span aria-hidden="true">●</span></Link>
-      <nav className="app-nav" aria-label="Main navigation">
-        {NAVIGATION.map((item) => <Link key={item.id} href={sectionHref(item.id)}
-          aria-current={section === item.id ? 'page' : undefined}
-          onClick={clearSelection}>
-          {item.label}
-        </Link>)}
+      <Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">◎</span>Rolewatch</Link>
+      <nav className="app-nav" aria-label="Workspace">
+        {JOB_VIEWS.map(({ id, label }) => <Link key={id} href={id === 'review' ? '/' : `/?queue=${id}`}
+          onClick={clearSelection} aria-current={section === 'jobs' && queue === id ? 'page' : undefined}>{label}{listing && <span className="nav-count">{listing.totals[id]}</span>}</Link>)}
+        <hr/><Link href="/?view=criteria" onClick={clearSelection} aria-current={setup ? 'page' : undefined}>Search setup</Link>
+        <Link href="/?view=feedback" onClick={clearSelection} aria-current={section === 'feedback' ? 'page' : undefined}>Screening feedback</Link>
       </nav>
     </div>
     <main id="main-content" className="app-main" tabIndex={-1}>
-    <header className="app-toolbar">
-      <div className="top">
-        {section === 'jobs' && <button disabled={busy || watching} onClick={() => void runSearch()}>Run search</button>}
-      </div>
+    <header className="app-toolbar"><div><h1>{title}</h1></div>
+      {((section === 'jobs' && queue === 'review') || section === 'activity') && <div className="top">
+        {section === 'jobs' && <Link className={`monitor ${monitorWarning ? 'warning' : ''}`} href="/?view=activity">
+          <strong>{monitorLabel}</strong>{latest && <small>{displayDate(latest.finished_at || latest.created_at)}</small>}</Link>}
+        <button disabled={busy || watching} onClick={() => void runSearch()}>Run search</button>
+      </div>}
     </header>
+    {setup && <nav className="setup-tabs" aria-label="Search setup">{Object.entries(SETUP).map(([id, label]) =>
+      <Link key={id} href={`/?view=${id}`} aria-current={section === id ? 'page' : undefined}>{label}</Link>)}</nav>}
 
     {error && <div className="error" role="alert"><span>{error}</span><button className="quiet" onClick={() => { setError(''); void refresh().catch(failed('Could not load Rolewatch')); }}>Retry</button></div>}
-    {notice && <div className="notice" role="status">{notice}<button className="icon" aria-label="Dismiss message" onClick={() => setNotice('')}>×</button></div>}
+    {notice && <div className="notice" role="status">{notice.text}{notice.undo && <button className="quiet" disabled={busy} onClick={() => void undo()}>Undo</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button></div>}
 
     {section === 'jobs' && <>
-      <h1 className="view-title">{active.label}</h1>
-      {runs[0] && <RunProgress run={runs[0]}
-        earlierPending={runs.slice(1).reduce((total, run) => total + run.pending_assessments, 0)} />}
-      <nav className="job-views" aria-label="Job views">
-        {JOB_VIEWS.map(({ id, label }) => <Link key={id} href={viewHref(id)}
-          aria-current={queue === id ? 'page' : undefined} onClick={clearSelection}>{label}</Link>)}
-      </nav>
       <div className="jobs-filters" role="group" aria-label="Filter jobs">
+        <form key={queue+q} role="search" onSubmit={event => {
+          event.preventDefault();
+          const term = String(new FormData(event.currentTarget).get('q') || '').trim();
+          changeFilter('q', term ? [term] : []);
+        }}><input type="search" name="q" defaultValue={q} aria-label="Search titles or companies" placeholder="Search titles or companies" onChange={event=>{
+          if (!event.target.value && q) changeFilter('q', []);
+        }}/><button type="submit" aria-label="Search jobs">⌕</button></form>
+        <JobFacet label="Status" options={listing?.facets.status ?? []} selected={filters.status} onChange={(values) => changeFilter('status', values)} />
+        <details className="more-filters"><summary>Filters{otherFilters ? ` (${otherFilters})` : ''}</summary><div className="filter-options">
         <JobFacet label="Title" options={listing?.facets.title ?? []} selected={filters.title} searchable onChange={(values) => changeFilter('title', values)} />
         <JobFacet label="Location" options={listing?.facets.place ?? []} selected={filters.place} searchable onChange={(values) => changeFilter('place', values)} />
-        <JobFacet label="Status" options={listing?.facets.status ?? []} selected={filters.status} onChange={(values) => changeFilter('status', values)} />
+        <select aria-label="Work eligibility" value={eligibility} onChange={e => changeFilter('eligibility', e.target.value ? [e.target.value] : [])}>
+          <option value="">Any eligibility</option><option value="eligible">Eligible location</option><option value="unknown">Unclear location</option><option value="excluded">Location excluded</option>
+        </select>
+        <select className="date-filter" aria-label="Pay disclosure" value={pay} onChange={e=>changeFilter('pay', e.target.value ? [e.target.value] : [])}>
+          <option value="">Any pay</option><option value="published">Published pay</option><option value="undisclosed">Undisclosed pay</option>
+        </select>
         <select className="date-filter" aria-label="Date" value={days}
           onChange={(event) => changeFilter('days', event.currentTarget.value ? [event.currentTarget.value] : [])}>
           <option value="">Any date</option>
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>
         </select>
+        </div></details>
         {filtered && <Link href={`/?queue=${queue}`} onClick={clearSelection}>Clear filters</Link>}
       </div>
+      <div className="list-heading"><span>{listing?.listKey === listKey ? `${listing.total} roles` : 'Loading roles…'}</span>
+        {queue === 'review' && <div><label>Sort by <select value={sort} onChange={e=>changeFilter('sort', [e.target.value])}>
+          <option value="recommended">Recommended</option><option value="newest">Newest posting</option></select></label>
+          <Link href="/?view=baseline">Ranking history</Link></div>}</div>
       <div className="workspace">
-        <section ref={jobList} className="jobs-list" aria-label={active.label}>
+        <section ref={jobList} className="jobs-list" aria-label={jobView.label}>
           {jobs === null ? <p className="empty-inline" role="status">Loading jobs…</p> :
             jobs.length ? jobs.map((job) => <JobCard key={job.id} job={job} selected={selected?.id === job.id} onOpen={() => void openJob(job.id).catch(failed('Could not open this role'))} />) :
             <div className="empty"><h2>{filtered ? 'No jobs match these filters' :
@@ -341,21 +320,45 @@ function Workspace() {
         </section>
         <aside ref={jobDetail} className="jobdetail" aria-label="Job details" tabIndex={selected ? 0 : undefined}>
           {selected ? <JobPanel key={selected.id} job={selected} busy={busy} onClose={clearSelection}
-            onReview={review} onRestore={restore} onApplication={updateApplication} /> :
+            onKeep={keepJob} onSkip={(reason,id,version,status) => decide('skip',reason,id,version,status)} onRestore={(reason,id,version,status) => decide('restore',reason,id,version,status)} onApplication={updateApplication} /> :
             <div className="asideempty"><h3>Select a job</h3></div>}
         </aside>
       </div>
     </>}
 
-    {section === 'baseline' && <BaselineWorkflow />}
+    {section === 'baseline' && <RankingHistory />}
     {section === 'criteria' && <CriteriaEditor criteria={criteria} busy={busy} onSave={saveCriteria} onChange={setCriteria} />}
-    {section === 'profile' && <ProfileEditor profile={profile} languagesDraft={languagesDraft} busy={busy} resumeBusy={resumeBusy}
-      resumeText={resumeText} resumePreview={resumePreview} onResumeText={setResumeText} onResumeFile={(file) => void previewResume(file)}
-      onPreviewPaste={() => void previewResume()} onResumeCandidate={(id, patch) => setResumePreview((current) => current ? ({ ...current, candidates: current.candidates.map((candidate) => candidate.id === id ? { ...candidate, ...patch } : candidate) }) : current)}
-      onSaveResume={saveResume} onCancelResume={() => { setResumePreview(null); setError(''); }} onSave={saveProfile}
-      onLanguages={setLanguagesDraft} onFact={setFact}
-      onAddFact={() => profile && setProfile({ ...profile, facts: [...profile.facts, { id: `fact-${Date.now()}`, text: '' }] })}
-      onRemoveFact={(index) => profile && setProfile({ ...profile, facts: profile.facts.filter((_, position) => position !== index) })} />}
+    {(visitedProfile || section === 'profile') && <div hidden={section !== 'profile'}><ProfileEditor /></div>}
+    {section === 'feedback' && <ScreeningFeedback key={notice?.text} />}
+    {section === 'activity' && <section className="activity-page">
+      <SearchSchedule />
+      <h2>Recent searches</h2>
+      {!runs.length && <p>No searches yet.</p>}
+      {runs.map((run, i) => <RunProgress key={run.created_at} run={run} earlierPending={i === 0 ? runs.slice(1).reduce((n,r)=>n+r.pending_assessments,0) : 0}/>)}
+    </section>}
     </main>
   </div>;
+}
+
+function SearchSchedule() {
+  const [times, setTimes] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void api<{times:string[]}>('schedule').then(s=>setTimes(s.times.join(', '))).catch(e=>setMessage(e.message)); }, []);
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = (times || '').split(',').map(t=>t.trim()).filter(Boolean);
+    if (values.some(t=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(t))) { setMessage('Enter times as HH:MM, separated by commas.'); return; }
+    setBusy(true);
+    try {
+      const saved=await send<{times:string[]}>('schedule','PUT',{times:values});
+      setTimes(saved.times.join(', '));setMessage(saved.times.length ? 'Schedule saved.' : 'Scheduled searches paused.');
+    } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not save schedule'); }
+    finally { setBusy(false); }
+  }
+  return <form className="panel schedule" onSubmit={save}><h2>Search schedule</h2>
+    <label>Daily times · São Paulo<input value={times ?? ''} disabled={times===null} placeholder="08:00, 19:00" onChange={e=>setTimes(e.target.value)}/></label>
+    <p>Use 24-hour times separated by commas. Leave blank to pause scheduled searches.</p>
+    <button disabled={busy || times===null}>Save schedule</button><span role="status">{message}</span>
+  </form>;
 }

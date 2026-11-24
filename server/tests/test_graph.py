@@ -27,6 +27,7 @@ def test_missing_eligibility_and_pay_preserve_candidate(postings):
 def test_language_only_fails_with_literal_requirement_and_verified_profile(postings):
     posting = deepcopy(postings["german"])
     posting["location_scope"] = "unknown"
+    posting["location"] = "Remote"
     assert facts_gate(posting, DEMO_PROFILE)["outcome"] == "excluded"
     assert facts_gate(posting, {**DEMO_PROFILE, "languages": []})["outcome"] == "needs_review"
     assert facts_gate(posting, {**DEMO_PROFILE, "languages": ["german"]}) is None
