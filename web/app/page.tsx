@@ -60,7 +60,7 @@ function Workspace() {
   const listKey = `${section}:${jobsQuery}`;
   const [pagination, setPagination] = useState({ listKey, index: 0 });
   const page = pagination.listKey === listKey ? pagination.index : 0;
-  const [runs, setRuns] = useState<Run[]>([]);
+  const [runs, setRuns] = useState<Run[] | null>(null);
   const [listing, setListing] = useState<({ listKey: string; page: number } & JobBrowse) | null>(null);
   const jobs = listing?.listKey === listKey && listing.page === page ? listing.jobs : null;
   const pageCount = listing?.listKey === listKey ? Math.ceil(listing.total / JOBS_PER_PAGE) : 0;
@@ -76,7 +76,7 @@ function Workspace() {
   const jobDetail = useRef<HTMLElement>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [watching, setWatching] = useState(false);
+  const watching = runs?.some((run) => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0) ?? false;
   const [notice, setNotice] = useState<{ text: string; undo?: { id: string; version: string; decision_id: number } } | null>(null);
 
   const failed = useCallback((fallback: string) => (reason: unknown) =>
@@ -101,7 +101,6 @@ function Workspace() {
       const lastPage = Math.max(0, Math.ceil(nextListing.total / JOBS_PER_PAGE) - 1);
       if (page > lastPage) setPagination({ listKey, index: lastPage });
     }
-    setWatching(nextRuns.some((run) => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0));
   }, [jobsQuery, listKey, page, section]);
 
   const showJob = useCallback(async (id: string) => {
@@ -125,16 +124,16 @@ function Workspace() {
   }, [section, failed, refreshView]);
 
   useEffect(() => {
-    if (!watching) return;
+    if (!watching && section !== 'runs') return;
     let refreshing = false;
     const timer = window.setInterval(() => {
       if (refreshing) return;
       refreshing = true;
       void refreshView()
         .catch(failed('Could not refresh status')).finally(() => { refreshing = false; });
-    }, 1800);
+    }, watching ? 1800 : 30_000);
     return () => window.clearInterval(timer);
-  }, [watching, failed, refreshView]);
+  }, [watching, section, failed, refreshView]);
 
   useEffect(() => {
     if (section !== 'criteria' || criteria) return;
@@ -242,8 +241,8 @@ function Workspace() {
 
   const otherFilters = filters.title.length + filters.place.length + Number(!!pay) + Number(!!eligibility) + Number(!!days);
   const filtered = !!(otherFilters || filters.status.length || q);
-  const latest = runs[0];
-  const monitorLabel = !latest ? 'No searches yet' : latest.phase === 'error' ? 'Search failed' :
+  const latest = runs?.[0];
+  const monitorLabel = !runs ? 'Search runs' : !latest ? 'No searches yet' : latest.phase === 'error' ? 'Search failed' :
     latest.source_failures.length ? `${latest.source_failures.length} source${latest.source_failures.length === 1 ? '' : 's'} unavailable` :
     latest.phase === 'partial' ? 'Partial results' : watching ? 'Search in progress' : 'Up to date';
   const monitorWarning = latest && (latest.phase === 'partial' || latest.phase === 'error' || latest.source_failures.length > 0);
@@ -312,7 +311,7 @@ function Workspace() {
             <div className="empty"><h2>{filtered ? 'No jobs match these filters' :
               queue === 'review' ? 'No jobs to review' : queue === 'applications' ? 'No applications yet' :
                 queue === 'screened_out' ? 'No screened-out jobs' : 'No jobs yet'}</h2>
-              {!runs[0] && <p>Select Run search to check for new openings.</p>}
+              {runs?.length === 0 && <p>Select Run search to check for new openings.</p>}
             </div>}
           {pageCount > 1 && <nav className="pagination" aria-label="Job pages">
             <button className="quiet" disabled={page === 0} onClick={() => changePage(page - 1)}>Previous</button>
@@ -335,8 +334,9 @@ function Workspace() {
     {section === 'runs' && <section className="runs-page">
       <SearchSchedule />
       <h2>Recent runs</h2>
-      {!runs.length && <p>No searches yet.</p>}
-      {runs.map((run, i) => <RunProgress key={run.created_at} run={run} earlierPending={i === 0 ? runs.slice(1).reduce((n,r)=>n+r.pending_assessments,0) : 0}/>)}
+      {runs === null && !error && <p>Loading search runs…</p>}
+      {runs?.length === 0 && <p>No searches yet.</p>}
+      {runs?.map((run, i) => <RunProgress key={run.created_at} run={run} earlierPending={i === 0 ? runs.slice(1).reduce((n,r)=>n+r.pending_assessments,0) : 0}/>)}
     </section>}
     </main>
   </div>;

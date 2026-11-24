@@ -127,3 +127,29 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
   await secondTab.close();
 });
+
+test('Search runs picks up a scheduled search while the page is open', async ({ page }) => {
+  await page.clock.install();
+  let runs = [];
+  let releaseHistory;
+  const historyReady = new Promise(resolve => { releaseHistory = resolve; });
+  await page.route('**/api/runs', async route => {
+    await historyReady;
+    await route.fulfill({ json: runs });
+  });
+  await page.route('**/api/schedule', route => route.fulfill({ json: { times: [] } }));
+  const origin = process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3139';
+  await page.goto(origin + '/?view=activity');
+  const link = page.getByRole('link', { name: 'Search runs' });
+  await expect(link).toHaveAttribute('aria-current', 'page');
+  await expect(link).toHaveAttribute('href', '/?view=runs');
+  await expect(page.getByText('No searches yet.')).toHaveCount(0);
+  releaseHistory();
+  await expect(page.getByText('No searches yet.')).toBeVisible();
+
+  runs = [{ phase: 'queued', created_at: '2026-11-24T12:00:00Z', source_failures: [],
+    matches: 0, waiting_for_review: 0, pending_assessments: 0, source_checks: 0, new_versions: 0 }];
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText('Queued', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run search' })).toBeDisabled();
+});
