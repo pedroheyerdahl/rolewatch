@@ -383,6 +383,7 @@ def _smart_detail(source, req):
 def _collect_detail_board(source, exact_urls, known_urls, residence):
     kind, board = source["kind"], source["url"]
     exact = _exact_routes(source, exact_urls or known_urls, strict=bool(exact_urls))
+    search_terms = (_COUNTRIES["names"].get(residence, residence), "Worldwide remote")
     if kind == "breezy":
         rows = _fetch_json(board)
         if not isinstance(rows, list) or not all(isinstance(row, dict) and row.get("id") for row in rows):
@@ -392,7 +393,7 @@ def _collect_detail_board(source, exact_urls, known_urls, residence):
     elif kind == "workday":
         targets = {path.split("/job/", 1)[1] for path in exact.values()}
         if not exact_urls:
-            for query in (_COUNTRIES["names"].get(residence, residence), "Worldwide remote"):
+            for query in search_terms:
                 for row in _pages(lambda offset: _fetch_json(board, {"limit": 20, "offset": offset,
                                   "searchText": query, "appliedFacets": {}}), "jobPostings", "total",
                                   lambda row: row["externalPath"]):
@@ -404,7 +405,7 @@ def _collect_detail_board(source, exact_urls, known_urls, residence):
     else:
         targets = set(exact)
         if not exact_urls:
-            for params in ({"country": residence.lower()}, *({"q": query} for query in (_COUNTRIES["names"].get(residence, residence), "Worldwide remote"))):
+            for params in ({"country": residence.lower()}, *({"q": query} for query in search_terms)):
                 for row in _pages(lambda offset: _fetch_json(board + "?" + urlencode(
                     {**params, "offset": offset, "limit": 100})), "content", "totalFound", lambda row: row["id"]):
                     targets.add(str(row["id"]))

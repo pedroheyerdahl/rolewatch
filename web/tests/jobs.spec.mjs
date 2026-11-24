@@ -54,33 +54,33 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
 
   // Both the Skip button and status selector ask first; cancellation and Escape do nothing.
-  const northstar = page.getByRole('button', { name: /Harbor Analytics.*Principal Data Engineer/ });
-  await northstar.click();
+  const harbor = page.getByRole('button', { name: /Harbor Analytics.*Principal Data Engineer/ });
+  await harbor.click();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   await expect(skipDialog).toBeVisible();
   await skipDialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(northstar).toBeVisible();
+  await expect(harbor).toBeVisible();
   await detail.getByRole('combobox', { name: 'Job status' }).selectOption('Decided not to apply');
   await expect(skipDialog).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(skipDialog).toHaveCount(0);
-  await expect(northstar).toBeVisible();
+  await expect(harbor).toBeVisible();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   await skipDialog.getByRole('combobox', { name: /Reason/ }).selectOption('work-mismatch');
   await skipDialog.getByRole('button', { name: 'Skip role' }).click();
-  await expect(northstar).toHaveCount(0);
+  await expect(harbor).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect(northstar).toBeVisible();
-  await northstar.click();
+  await expect(harbor).toBeVisible();
+  await harbor.click();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   await skipDialog.getByRole('combobox', { name: /Reason/ }).selectOption('work-mismatch');
   await skipDialog.getByRole('button', { name: 'Skip role' }).click();
   await nav.getByRole('link', { name: 'Skipped' }).click();
-  await northstar.click();
+  await harbor.click();
   await detail.getByRole('button', { name: 'Restore with reason' }).click();
   await restoreDialog.getByRole('combobox', { name: /Reason/ }).selectOption('changed-mind');
   await restoreDialog.getByRole('button', { name: 'Restore to inbox' }).click();
-  await expect(northstar).toHaveCount(0);
+  await expect(harbor).toHaveCount(0);
 
   // Undo a screened restore, then exercise the one-click restore and original evidence.
   await nav.getByRole('link', { name: 'Screened out' }).click();
@@ -111,7 +111,7 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
 
   // A decision made in a second tab must not be overwritten by an older dialog.
   await nav.getByRole('link', { name: 'Job inbox' }).click();
-  await northstar.click();
+  await harbor.click();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   await expect(skipDialog).toBeVisible();
   const secondTab = await page.context().newPage();
