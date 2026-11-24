@@ -1,6 +1,5 @@
 """The single local worker: collects runs and assesses queued posting versions."""
 import logging
-import os
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -11,12 +10,13 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
 from psycopg.types.json import Jsonb
 
+from .criteria import criteria_from
 from .collector import DETAIL_BOARDS, ats_lead, collect, posting_key
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .exa import discovery_run
 from .graph import build_graph
 from .store import (APPLIED_STATUSES, assessment_mode, database_url, db, enqueue_run, ingest_posting, initialize, posting_id,
-                    profile_data, record_presence, record_status, settle_run, watch_board)
+                    search_times, profile_data, record_presence, record_status, settle_run, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
@@ -80,11 +80,12 @@ def source_run(run):
     # Resume finished boards after interruption. Each board commits its receipt and queue together.
     finished = {receipt["id"] for receipt in receipts}
     collect_board = demo_postings if kind == "demo" else collect
+    residence = criteria_from(profile)["residence"] if kind != "demo" else "BR"
     # Limit submissions per group to avoid retaining a whole catalog in memory.
     pending = [source for source in sources if source["id"] not in finished]
     for start in range(0, len(pending), 4):
         with ThreadPoolExecutor(max_workers=4) as pool:
-            fetching = {pool.submit(collect_board, source, **({"known_urls": known[source["id"]]}
+            fetching = {pool.submit(collect_board, source, **({"residence": residence} if residence != "BR" else {}), **({"known_urls": known[source["id"]]}
                 if known[source["id"]] else {})): source for source in pending[start:start + 4]}
             for future in as_completed(fetching):
                 source = fetching[future]
@@ -216,8 +217,6 @@ def main():
     logging.basicConfig(level=logging.INFO)
     timezone = ZoneInfo("America/Sao_Paulo")
     started_at = datetime.now(timezone)
-    times = [datetime.strptime(value.strip(), "%H:%M").time()
-             for value in os.getenv("ROLEWATCH_SEARCH_TIMES", "").split(",") if value.strip()]
     initialize()
     with db() as ownership, PostgresSaver.from_conn_string(database_url()) as saver:
         if not ownership.execute("SELECT pg_try_advisory_lock(111918) AS acquired").fetchone()["acquired"]:
@@ -246,10 +245,17 @@ def main():
         saver.setup()
         graph = build_graph(saver)
         pool = ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS)
+        times = None
         next_schedule_check = 0
         while True:
-            if times and time.monotonic() >= next_schedule_check:
-                scheduled_run(datetime.now(timezone), started_at, times)
+            if time.monotonic() >= next_schedule_check:
+                with db() as conn:
+                    current = [datetime.strptime(value, "%H:%M").time() for value in search_times(conn)]
+                now = datetime.now(timezone)
+                if times is not None and current != times:
+                    started_at = now
+                times = current
+                scheduled_run(now, started_at, times)
                 next_schedule_check = time.monotonic() + 30
             with db() as conn:
                 run, tasks = claim_work(conn)

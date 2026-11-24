@@ -8,9 +8,10 @@ export type JobRow = {
 export type Evidence = { quote: string; fact_ids: string[] };
 export type Fact = { id: string; text: string };
 export type JobDetail = JobRow & {
-  version: string; description: string; evidence: Evidence[]; profile_facts: Fact[];
+  version: string; description: string; location_scope: string | null; location_evidence: string | null; hq_evidence: string | null;
+  has_live_source: boolean; has_current_assessment: boolean; evidence: Evidence[]; profile_facts: Fact[];
   uncertainties: string[]; review_question: string | null;
-  restored_screening: { version: string; outcome: string; reason: string; evidence: Evidence[]; screening_stage: string | null } | null;
+  restored_screening: { restored_from?: 'skipped'; version: string; outcome: string; reason: string; evidence: Evidence[]; screening_stage: string | null } | null;
 };
 export type Run = {
   created_at: string;
@@ -27,11 +28,13 @@ export type Run = {
   phase: 'queued' | 'collecting' | 'screening' | 'ready' | 'partial' | 'error';
 };
 export type Profile = { facts: Fact[]; languages: string[]; resume?: { filename: string; imported_at: string; count: number } };
-export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; salary_reference: number; salary_preferred: number };
-export type ResumeCandidate = { id: string; source: string; text: string; existing: boolean; selected: boolean };
-export type ResumePreview = { filename: string; candidates: ResumeCandidate[]; retired: { text: string; preserved: boolean }[] };
-export type Section = 'jobs' | 'profile' | 'criteria' | 'baseline';
+export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; salary_reference: number; salary_preferred: number; salary_minimum: number; salary_target: number; residence: string; authorized: string[]; employer_preference: "any" | "abroad" | "exclude-local"; pay_period: "annual" | "monthly" };
+export type ResumeCandidate = { id: string; source: string; text: string; existing: boolean; retire_on_deselect: string | null; selected: boolean };
+export type ResumePreview = { filename: string; skills: string[]; candidates: ResumeCandidate[]; retired: { text: string; preserved: boolean }[] };
+export type Section = 'jobs' | 'profile' | 'criteria' | 'baseline' | 'activity' | 'feedback';
 export type JobFacetName = 'title' | 'place' | 'status';
 export type JobFacetOption = { value: string; count: number };
-export type JobBrowse = { jobs: JobRow[]; total: number; facets: Record<JobFacetName, JobFacetOption[]> };
+export type JobBrowse = { jobs: JobRow[]; total: number; totals: Record<string, number>; facets: Record<JobFacetName, JobFacetOption[]> };
 export const STATUSES = ['Not applied yet', 'Incomplete', 'Submitted', 'Interviewing', 'Offer', 'Rejected', 'Unknown', 'Decided not to apply'];
+
+export type FeedbackEntry = { id: number; job_id: string; title: string; company: string; action: 'skip' | 'restore'; source: string; reason: string; evidence: { reason?: string; evidence?: Evidence[] }; created_at: string };

@@ -1,6 +1,6 @@
 # Rolewatch
 
-Rolewatch is a local job search inbox for Brazil-based applied AI and data engineering. It collects complete employer postings, assesses only new versions, and shows the evidence behind each recommendation.
+Rolewatch is a local inbox for finding jobs abroad, initially configured for applied AI and data engineering from Brazil. It collects complete employer postings, assesses only new versions, and shows the evidence behind each recommendation.
 
 ## Start here
 
@@ -16,18 +16,14 @@ The API docs are at [localhost:8039/docs](http://localhost:8039/docs). To stop t
 
 ## Use it for your search
 
-1. Open **Search criteria** to set the role titles you are targeting, the work you want, and the work to rule out. A job matches when the work you want is its main deliverable, and is excluded when its main deliverable is something else, even when the title or team sounds right. Rolewatch looks for work you can do from Brazil, including qualifying LATAM and worldwide remote postings. Set a salary reference and preferred pay under **Location and compensation**. Missing eligibility or pay stays visible for review. The next search screens open jobs again whenever the criteria change.
-2. In **Profile**, upload a PDF résumé with selectable text or paste your résumé. Review the summary of changes, expand additions to adjust individual statements, and select **Save to profile**. Rolewatch processes the upload on this machine and reuses embeddings for unchanged experience.
-3. On **Jobs**, select **Run search**. **To review** is the default list of open decisions. Select **Applications** to track status changes, or **All jobs** to include skips. You can combine title, location, status, and date filters in every view. **Run details** shows new postings, rechecks, reused assessments, and source failures.
-4. Open a match to see the fit, location, and pay. Apply on the employer's site, then select **Mark submitted**, or select **Skip** to keep your decision in history.
-
-**Jobs → Screened out** lists open roles excluded or deferred by screening. Select a role to read the reason and available posting evidence. **Restore to review** puts it back in **To review** and keeps the original screening in the detail panel. The override survives a later assessment of that opening. Your application status stays separate. Explicit Brazil exceptions in ATS location labels take precedence over broader regions like LATAM. The collector evaluates each role independently of the other locations on that board.
+1. Open **Search setup → Search brief**. Set your country of residence, additional work authorizations, employer headquarters preference, minimum and target compensation, role titles, desired work, and work to avoid. Titles guide discovery; desired work guides assessment. Unclear eligibility and undisclosed or incomparable pay remain visible for review.
+2. Under **Résumé & skills**, upload a PDF with selectable text, DOCX, or TXT file. Review suggested skills and experience before saving; add or remove skills manually as needed. Confirmed skills and experience support job matching. Replacing a résumé refreshes its imported skills and unedited experience, while preserving manual skills and edited or manual experience.
+3. In **Job inbox**, select **Run search**. Open a role to review the assessment, apply on the employer's site, then select **Mark applied**, or select **Skip**. Use **Applications**, **Screened out**, and **Skipped** to revisit decisions. **Search setup → Search activity** shows run details.
+4. Restore a screened-out or skipped role to return it to the inbox. You can optionally record a reason when skipping or restoring; **Screening feedback** lists those reasons. Reasons do not automatically change matching.
 
 ### Check matching against your decisions
 
-**Baseline** uses your recorded applications and explicit skips automatically. Interviewing, offer and employer-rejected statuses count as applications. For each decided opening it compares your decision with the latest comparable saved screening from a run started by the time of the first recorded decision, when that timestamp exists. Imported jobs without an assessment appear in the coverage totals.
-
-The **To review** queue learns title patterns from all recorded applications and explicit skips, including tracker imports. It ranks eligible roles by that preference and uses recency for ties. The Baseline page tests the ranking with employers held out of training and compares it with first-seen ordering on previously surfaced roles. Eligibility, evidence-based assessments and application status remain separate from this ordering.
+**Ranking history** uses recorded applications and explicit skips, including tracker imports. The inbox ranks eligible roles using learned title preferences and recency. Ranking history compares this ordering with first-seen ordering on previously surfaced roles, holding employers out of training. It also compares historical decisions with saved screening results; imported jobs without an assessment appear in coverage totals.
 
 To compare a changed matcher against your historical decisions, run:
 
@@ -72,12 +68,12 @@ Choose chat models that support structured output. The verification model is opt
 ### Find additional openings with Exa
 
 1. Create or edit the repo's `.env`. Add `EXA_API_KEY=your-key` while keeping the settings above if you want AI screening as well. Discovery works with manual review when you leave the OpenAI settings blank.
-2. Run `docker compose up --build -d --wait` and open [Rolewatch](http://localhost:3039). Set your targets in **Search criteria** and import a résumé and add languages in **Profile** before running model screening.
-3. On **Jobs**, select **Run search**. The worker groups your target titles four to a query and your target work eight to a query, with up to 20 results per query. Queries target supported employer posting hosts and use a publication cutoff from the previous successful search. Exa receives your target titles and work. Rolewatch verifies the exact requisition on the employer's board before screening. It starts watching a board when one of its roles matches, and the boards of jobs you applied to. Rolewatch reuses assessments for unchanged requisitions.
+2. Run `docker compose up --build -d --wait` and open [Rolewatch](http://localhost:3039). Set your targets in **Search setup → Search brief** and import a résumé and add languages under **Résumé & skills** before running model screening.
+3. In **Job inbox**, select **Run search**. The worker groups your target titles four to a query and your target work eight to a query, with up to 20 results per query. Queries target supported employer posting hosts and use a publication cutoff from the previous successful search. Exa receives your target titles and work. Rolewatch verifies the exact requisition on the employer's board before screening. It starts watching a board when one of its roles matches, and the boards of jobs you applied to. Rolewatch reuses assessments for unchanged requisitions.
 
 ### Schedule searches
 
-Set `ROLEWATCH_SEARCH_TIMES=08:00,19:00` in `.env` and run `docker compose up -d`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. The first search of the day also checks new Hacker News Jobs posts for supported employer posting links and runs Exa discovery if a key is configured. A collection that starts during the slot satisfies it. When an earlier search is still screening, the next collection runs between batches. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches. Set the times to blank to disable the schedule.
+In **Search setup → Search activity**, enter daily search times or clear the field to pause. Before the first saved schedule, the worker uses `ROLEWATCH_SEARCH_TIMES` from `.env`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. The first search of the day also checks new Hacker News Jobs posts for supported employer posting links and runs Exa discovery if a key is configured. A collection that starts during the slot satisfies it. When an earlier search is still screening, the next collection runs between batches. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches.
 
 Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries.
 
@@ -85,7 +81,7 @@ Discovery and watched boards share one opening record when they resolve to the s
 
 ## How it works
 
-Next.js provides the jobs, search criteria, and profile screens. FastAPI exposes the data and review actions. The worker reads employer boards directly, records source health and hashes material evidence before queuing work. Postgres keeps posting identity, application status and graph checkpoints. LangChain produces structured assessments. LangGraph routes confirmed conflicts, fit review, blind verification and human decisions. Postgres full-text search and pgvector retrieve relevant experience facts.
+Next.js provides the job inbox, search setup, and feedback screens. FastAPI exposes the data and review actions. The worker reads employer boards directly, records source health and hashes material evidence before queuing work. Postgres keeps posting identity, application status and graph checkpoints. LangChain produces structured assessments. LangGraph routes confirmed conflicts, fit review, blind verification and human decisions. Postgres full-text search and pgvector retrieve relevant experience facts.
 
 See the [architecture](docs/ARCHITECTURE.md) and [implementation plan](docs/superpowers/plans/2026-11-19-rolewatch.md).
 

@@ -10,7 +10,7 @@ type Ranking = { evaluated: number; pairwise_accuracy: number | null; inbox_eval
 type Response = { history: History; ranking: Ranking };
 const percent = (value: number) => (value * 100).toFixed(1) + '%';
 
-export default function BaselineWorkflow() {
+export default function RankingHistory() {
   const [data, setData] = useState<Response | null>(null);
   const history = data?.history;
   const ranking = data?.ranking;
@@ -20,18 +20,17 @@ export default function BaselineWorkflow() {
     setLoading(true);
     setError('');
     try { setData(await api<Response>('baseline')); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Could not load the baseline'); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not load ranking history'); }
     finally { setLoading(false); }
   }
 
   useEffect(() => { void loadHistory(); }, []);
 
   return <section className="page-section baseline-page">
-    <h1>Matching baseline</h1>
     <p className="section-intro">Compare Rolewatch’s screening with the jobs you applied to or explicitly skipped.</p>
     {error && <p className="error" role="alert">{error}
       <button className="quiet" disabled={loading} onClick={() => void loadHistory()}>Reload</button></p>}
-    {loading && <p role="status">Loading baseline…</p>}
+    {loading && <p role="status">Loading ranking history…</p>}
     {history && <section className="baseline-posting">
       <h2>Application history</h2>
       <table className="baseline-history">

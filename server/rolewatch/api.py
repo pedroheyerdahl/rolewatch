@@ -1,4 +1,4 @@
-"""Local HTTP interface for the Jobs, Search criteria and Profile screens."""
+"""Local HTTP interface for Rolewatch."""
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -16,7 +16,7 @@ from .calibration import review_scores
 from .collector import SOURCE_KINDS
 from .criteria import SearchCriteria, criteria_from
 from .queues import MATCH, NEEDS_REVIEW, SCREENED_OUT, TO_REVIEW, VISIBLE
-from .store import STATUSES, add_source, db, enqueue_run, initialize, profile_data, record_status, save_profile
+from .store import search_times, STATUSES, add_source, db, enqueue_run, initialize, profile_data, record_status, save_profile
 
 
 @asynccontextmanager
@@ -40,8 +40,15 @@ class ReviewRequest(BaseModel):
     note: str = Field(default="", max_length=650)
 
 
-class RestoreRequest(BaseModel):
+class DecisionRequest(BaseModel):
     version: str = Field(pattern=r"^[0-9a-f]{64}$")
+    reason: str = Field(default="", max_length=650)
+    expected_status: Literal[STATUSES] | None = None
+
+
+class UndoRequest(BaseModel):
+    version: str = Field(pattern=r"^[0-9a-f]{64}$")
+    decision_id: int
 
 
 class ApplicationRequest(BaseModel):
@@ -72,6 +79,31 @@ class SourceRequest(BaseModel):
     url: str = Field(min_length=1, max_length=1000)
 
 
+class SearchSchedule(BaseModel):
+    times: list[str] = Field(max_length=24)
+
+    @field_validator("times")
+    @classmethod
+    def daily_times(cls, times):
+        for value in times:
+            if datetime.strptime(value, "%H:%M").strftime("%H:%M") != value:
+                raise ValueError("Use 24-hour times such as 08:00")
+        return sorted(set(times))
+
+
+@app.get("/api/schedule")
+def get_schedule():
+    with db() as conn:
+        return {"times": search_times(conn)}
+
+
+@app.put("/api/schedule")
+def set_schedule(schedule: SearchSchedule):
+    with db() as conn:
+        conn.execute("UPDATE profile SET search_times=%s", (schedule.times,))
+    return schedule
+
+
 @app.get("/api/health")
 def health():
     with db() as conn:
@@ -84,7 +116,8 @@ JOBS = "FROM jobs j LEFT JOIN assessments a ON a.version=j.current_version"
 IN_WORKSPACE = "j.duplicate_of IS NULL AND COALESCE((j.posting->'raw'->>'demo')::boolean,false)=%(demo)s"
 JOB_DATE = "COALESCE(status_changed_at, posted_at, found_at)"
 JOB_ORDER = f"""
-    preference DESC,
+    CASE WHEN %(sort)s='newest' THEN COALESCE(posted_at, found_at) END DESC NULLS LAST,
+    hq_preference DESC, preference DESC,
     CASE %(queue)s WHEN 'applications' THEN status_changed_at
                    WHEN 'review' THEN found_at END DESC NULLS LAST,
     {JOB_DATE} DESC NULLS LAST, id
@@ -114,31 +147,45 @@ JOB_COLUMNS = f"""
 def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge=0),
                 workspace: Workspace = "real", status: list[str] = Query(default=[]),
                 title: list[str] = Query(default=[]), place: list[str] = Query(default=[]),
-                queue: Literal["review", "applications", "all", "screened_out"] = "all",
+                queue: Literal["review", "applications", "all", "screened_out", "skipped"] = "all",
+                q: str = "", pay: Literal["published", "undisclosed"] | None = None,
+                sort: Literal["recommended", "newest"] = "recommended",
+                eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
                 days: Literal["7", "30"] | None = None):
-    if any(value not in (*STATUSES, "Needs review") for value in status):
+    if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out", "Deferred") for value in status):
         raise HTTPException(422, "Unknown job status")
     params = {"demo": workspace == "demo", "status": status, "title": title, "place": place,
-              "limit": limit, "offset": offset, "days": days, "queue": queue}
+              "limit": limit, "offset": offset, "days": days, "queue": queue, "q": q.strip(), "pay": pay, "sort": sort, "eligibility": eligibility}
     with db() as conn:
         scores = {}
-        if workspace == "real" and queue == "review":
+        recommended = workspace == "real" and queue == "review" and sort == "recommended"
+        criteria = criteria_from(profile_data(conn)) if recommended else {}
+        if recommended:
             titles = conn.execute(f"""SELECT DISTINCT j.title {JOBS}
                 WHERE {IN_WORKSPACE} AND ({TO_REVIEW})""", params).fetchall()
             if titles:
                 scores = review_scores(conn, [row["title"] for row in titles])
         params["preferences"] = Jsonb(scores)
+        params["prefer_abroad"] = criteria.get("employer_preference") == "abroad"
+        params["residence"] = criteria.get("residence", "")
         rows = conn.execute(f"""
         WITH entries AS (
             SELECT {JOB_COLUMNS},
+                COALESCE(%(prefer_abroad)s AND j.posting->>'employer_hq_country' <> %(residence)s, false) AS hq_preference,
                 COALESCE((%(preferences)s::jsonb ->> j.title)::float, 0) AS preference,
-                CASE WHEN {NEEDS_REVIEW} THEN 'Needs review' ELSE j.status END AS display_status,
+                CASE WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
+                     WHEN %(queue)s='screened_out' THEN CASE WHEN a.result->>'outcome'='deferred' THEN 'Deferred' ELSE 'Screened out' END
+                     WHEN {NEEDS_REVIEW} THEN 'Needs review'
+                     WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
                 ARRAY(SELECT DISTINCT btrim(value) FROM regexp_split_to_table(
                     COALESCE(NULLIF(btrim(j.posting->>'location'), ''), 'Not disclosed'), '[|;]'
                 ) AS value WHERE btrim(value) <> '') AS places
             {JOBS} WHERE {IN_WORKSPACE} AND (CASE WHEN %(queue)s='screened_out' THEN ({SCREENED_OUT}) ELSE ({VISIBLE}) END)
+              AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
+                   CASE j.posting->>'location_scope' WHEN 'brazil' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
               AND CASE %(queue)s
                     WHEN 'review' THEN j.status='Not applied yet'
+                    WHEN 'skipped' THEN j.status='Decided not to apply'
                     WHEN 'applications' THEN j.status NOT IN ('Not applied yet','Decided not to apply')
                     ELSE true
                   END
@@ -148,7 +195,9 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                 (cardinality(%(place)s::text[]) = 0 OR places && %(place)s) AS place_ok,
                 (cardinality(%(status)s::text[]) = 0 OR display_status = ANY(%(status)s)) AS status_ok
             FROM entries
-            WHERE %(days)s::int IS NULL OR {JOB_DATE} >= now() - make_interval(days => %(days)s::int)
+            WHERE (%(days)s::int IS NULL OR {JOB_DATE} >= now() - make_interval(days => %(days)s::int))
+              AND strpos(lower(title || ' ' || company), lower(%(q)s)) > 0
+              AND (%(pay)s::text IS NULL OR (lower(trim(coalesce(salary,''))) NOT IN ('','not disclosed','undisclosed')) = (%(pay)s='published'))
         ), filtered AS (
             SELECT * FROM choices WHERE title_ok AND place_ok AND status_ok
         ), page AS (
@@ -164,9 +213,15 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
             ) options
             GROUP BY facet, value
         )
-        SELECT (SELECT count(*) FROM filtered) AS total,
+        SELECT (SELECT jsonb_build_object(
+                   'review', count(*) FILTER (WHERE {TO_REVIEW}),
+                   'applications', count(*) FILTER (WHERE j.status NOT IN ('Not applied yet','Decided not to apply')),
+                   'screened_out', count(*) FILTER (WHERE {SCREENED_OUT}),
+                   'skipped', count(*) FILTER (WHERE j.status='Decided not to apply'))
+                {JOBS} WHERE {IN_WORKSPACE}) AS totals,
+               (SELECT count(*) FROM filtered) AS total,
                (SELECT COALESCE(jsonb_agg(to_jsonb(page) - ARRAY[
-                       'places','display_status','title_ok','place_ok','status_ok','preference'
+                       'places','display_status','hq_preference','title_ok','place_ok','status_ok','preference'
                    ] ORDER BY {JOB_ORDER}), '[]'::jsonb) FROM page) AS jobs,
                (SELECT COALESCE(jsonb_agg(counts ORDER BY count DESC, lower(value), value), '[]'::jsonb)
                 FROM counts) AS facets
@@ -174,7 +229,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
     facets = {name: [] for name in ("title", "place", "status")}
     for option in rows["facets"]:
         facets[option.pop("facet")].append(option)
-    return {"jobs": rows["jobs"], "total": rows["total"], "facets": facets}
+    return {"jobs": rows["jobs"], "total": rows["total"], "totals": rows["totals"], "facets": facets}
 
 
 def screening_evidence(result, location_scope, location_evidence):
@@ -192,7 +247,9 @@ def screening_evidence(result, location_scope, location_evidence):
 def detail(job_id: str, workspace: Workspace = "real"):
     with db() as conn:
         job = conn.execute(
-            f"""SELECT {JOB_COLUMNS}, j.posting->>'description' AS description, j.restore_override AS restored_screening,
+            f"""SELECT {JOB_COLUMNS}, j.posting->>'description' AS description, j.posting->>'employer_hq_evidence' AS hq_evidence, j.restore_override AS restored_screening,
+                       EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS has_live_source,
+                       (a.version IS NOT NULL) AS has_current_assessment,
                        j.posting->>'location_scope' AS location_scope,
                        COALESCE(j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
                        COALESCE(a.result, '{{}}') AS result {JOBS} WHERE j.id=%(id)s AND {IN_WORKSPACE}""",
@@ -200,39 +257,113 @@ def detail(job_id: str, workspace: Workspace = "real"):
     if not job:
         raise HTTPException(404, "Job not found")
     result = job.pop("result")
-    evidence = screening_evidence(result, job.pop("location_scope"), job.pop("location_evidence"))
+    evidence = screening_evidence(result, job["location_scope"], job["location_evidence"])
     return {**job, "evidence": evidence, "profile_facts": result.get("profile_facts", []),
             "uncertainties": result.get("uncertainties", []), "review_question": result.get("review_question")}
 
 
+def record_decision(conn, job_id, version, action, source, reason, evidence):
+    row = conn.execute("""
+        INSERT INTO decision_feedback(job_id,version,action,source,reason,evidence,event_id)
+        VALUES (%s,%s,%s,%s,%s,%s,(SELECT max(id) FROM application_events WHERE job_id=%s))
+        RETURNING id""", (job_id, version, action, source, reason, Jsonb(evidence), job_id)).fetchone()
+    return row["id"]
+
+
+@app.post("/api/jobs/{job_id}/skip")
+def skip(job_id: str, request: DecisionRequest, workspace: Workspace = "real"):
+    with db() as conn:
+        job = conn.execute(
+            f"""SELECT j.current_version, j.status, a.result, j.posting->>'location_scope' AS location_scope,
+                       COALESCE(j.posting->>'location_evidence', j.posting->>'location') AS location
+                {JOBS} WHERE j.id=%(id)s AND {IN_WORKSPACE} FOR UPDATE OF j""",
+            {"id": job_id, "demo": workspace == "demo"}).fetchone()
+        if not job:
+            raise HTTPException(404, "Job not found")
+        if job["current_version"] != request.version or job["status"] != (request.expected_status or "Not applied yet") or job["status"] == "Decided not to apply":
+            raise HTTPException(409, "This job has changed. Refresh and try again.")
+        result = job["result"] or {}
+        evidence = {"reason": result.get("reason", ""), "evidence": screening_evidence(result, job["location_scope"], job["location"]), "previous_status": job["status"]}
+        record_status(conn, job_id, "Decided not to apply")
+        decision_id = record_decision(conn, job_id, request.version, "skip", "review", request.reason, evidence)
+    return {"skipped": True, "decision_id": decision_id}
+
+
+@app.get("/api/screening-feedback")
+def feedback(workspace: Workspace = "real"):
+    with db() as conn:
+        entries = conn.execute(
+            f"""SELECT f.id, f.action, f.source, f.reason, f.evidence, f.created_at, j.id AS job_id, j.title, j.company
+                FROM (SELECT *, lead(action) OVER (PARTITION BY job_id ORDER BY id) AS next_action
+                      FROM decision_feedback) f JOIN jobs j ON j.id=f.job_id
+                WHERE {IN_WORKSPACE} AND f.next_action IS DISTINCT FROM 'undo' AND f.reason <> '' ORDER BY f.created_at DESC, f.id DESC""",
+            {"demo": workspace == "demo"}).fetchall()
+    return {"entries": entries}
+
+
 @app.post("/api/jobs/{job_id}/restore")
-def restore(job_id: str, request: RestoreRequest, workspace: Workspace = "real"):
+def restore(job_id: str, request: DecisionRequest, workspace: Workspace = "real"):
     params = {"id": job_id, "version": request.version, "demo": workspace == "demo"}
     with db() as conn:
         job = conn.execute(
-            f"""SELECT j.current_version, j.restore_override, ({SCREENED_OUT}) AS eligible,
+            f"""SELECT j.current_version, j.status, j.restore_override, ({SCREENED_OUT}) AS eligible,
                        j.posting->>'location_scope' AS location_scope,
                        COALESCE(j.posting->>'location_evidence', j.posting->>'location') AS location, a.result
                 {JOBS} WHERE j.id=%(id)s AND {IN_WORKSPACE} FOR UPDATE OF j""", params).fetchone()
         if not job:
             raise HTTPException(404, "Job not found")
-        if job["current_version"] != request.version:
+        if job["current_version"] != request.version or (request.expected_status and job["status"] != request.expected_status):
             raise HTTPException(409, "This job has changed. Refresh and try again.")
-        if job["restore_override"] is not None:
-            if job["restore_override"].get("version") == request.version:
-                return {"restored": True}
-            raise HTTPException(409, "This job has already been restored. Refresh the job.")
-        if not job["eligible"]:
-            raise HTTPException(409, "This job is no longer screened out. Refresh the job.")
+
         result = job["result"] or {}
         geography = job["location_scope"] == "excluded"
-        snapshot = {"version": request.version,
-                    "outcome": result.get("outcome") or "excluded",
+        evidence = screening_evidence(result, job["location_scope"], job["location"])
+        snapshot = {"version": request.version, "outcome": result.get("outcome") or "excluded",
                     "reason": result.get("reason") or ("Location did not match the search criteria." if geography else ""),
-                    "evidence": screening_evidence(result, job["location_scope"], job["location"]),
-                    "screening_stage": "geography" if geography else result.get("screening_stage")}
-        conn.execute("UPDATE jobs SET restore_override=%s WHERE id=%s", (Jsonb(snapshot), job_id))
-    return {"restored": True}
+                    "evidence": evidence, "screening_stage": "geography" if geography else result.get("screening_stage")}
+        previous = job["restore_override"]
+        if job["status"] == "Decided not to apply":
+            source = "skipped"
+            original = previous or (snapshot if geography or result.get("outcome") in ("excluded", "deferred") else {})
+            override = {**original, "restored_from": "skipped"}
+            feedback = {"previous_override": previous, "reason": result.get("reason", ""), "evidence": evidence}
+            record_status(conn, job_id, "Not applied yet")
+        elif job["eligible"]:
+            source = "screened"
+            override = feedback = snapshot
+        elif previous and previous.get("version") == request.version:
+            return {"restored": True}
+        else:
+            raise HTTPException(409, "This job is no longer screened out. Refresh the job.")
+        conn.execute("UPDATE jobs SET restore_override=%s WHERE id=%s", (Jsonb(override), job_id))
+        decision_id = record_decision(conn, job_id, request.version, "restore", source, request.reason, feedback)
+    return {"restored": True, "decision_id": decision_id}
+
+
+@app.post("/api/jobs/{job_id}/undo")
+def undo(job_id: str, request: UndoRequest, workspace: Workspace = "real"):
+    with db() as conn:
+        job = conn.execute(f"SELECT j.current_version, j.status, j.restore_override FROM jobs j WHERE j.id=%(id)s AND {IN_WORKSPACE} FOR UPDATE", {"id": job_id, "demo": workspace == "demo"}).fetchone()
+        if not job:
+            raise HTTPException(404, "Job not found")
+        decision = conn.execute("SELECT *, (SELECT max(id) FROM application_events WHERE job_id=%s) AS current_event FROM decision_feedback WHERE job_id=%s ORDER BY id DESC LIMIT 1", (job_id, job_id)).fetchone()
+        if not decision or decision["id"] != request.decision_id or job["current_version"] != request.version or decision["version"] != request.version or decision["event_id"] != decision["current_event"]:
+            raise HTTPException(409, "This job has changed. Refresh and try again.")
+        if decision["action"] == "skip" and job["status"] == "Decided not to apply":
+            record_status(conn, job_id, decision["evidence"].get("previous_status", "Not applied yet"))
+        elif decision["action"] == "restore" and job["status"] == "Not applied yet":
+            if decision["source"] == "skipped":
+                previous = decision["evidence"].get("previous_override")
+                conn.execute("UPDATE jobs SET restore_override=%s WHERE id=%s", (Jsonb(previous) if previous is not None else None, job_id))
+                record_status(conn, job_id, "Decided not to apply")
+            elif decision["source"] == "screened" and job["restore_override"] == decision["evidence"]:
+                conn.execute("UPDATE jobs SET restore_override=NULL WHERE id=%s", (job_id,))
+            else:
+                raise HTTPException(409, "This job has changed. Refresh and try again.")
+        else:
+            raise HTTPException(409, "This job has changed. Refresh and try again.")
+        record_decision(conn, job_id, request.version, "undo", decision["source"], "", {})
+    return {"undone": True}
 
 
 @app.post("/api/jobs/{job_id}/review")
@@ -335,6 +466,12 @@ def update_profile(profile: Profile):
     return public_profile(saved)
 
 
+@app.get("/api/countries")
+def countries():
+    from .collector import _COUNTRIES
+    return _COUNTRIES["names"]
+
+
 @app.get("/api/criteria")
 def get_criteria():
     with db() as conn:
@@ -348,7 +485,21 @@ def update_criteria(criteria: SearchCriteria):
     if not criteria.skills:
         raise HTTPException(422, "Add the work you want.")
     with db() as conn:
-        save_profile(conn, {**profile_data(conn, lock=True), "criteria": criteria.model_dump()})
+        from .store import assessment_mode, version_posting
+        old = profile_data(conn, lock=True)
+        updated = {**old, "criteria": criteria.model_dump()}
+        save_profile(conn, updated)
+        if criteria_from(old) != criteria.model_dump():
+            jobs = conn.execute("""SELECT posting FROM jobs j WHERE status='Not applied yet'
+                AND duplicate_of IS NULL AND NOT COALESCE((posting->'raw'->>'demo')::boolean,false)
+                AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)""").fetchall()
+            if jobs:
+                run_id = enqueue_run(conn, "live")
+                conn.execute("UPDATE runs SET state='screening',collection_started_at=now(),sources=%s WHERE id=%s", (Jsonb([{"id": "criteria", "state": "ok"}]), run_id))
+                count = sum(version_posting(conn, row["posting"], updated, assessment_mode("live"), run_id) for row in jobs)
+                conn.execute("UPDATE runs SET seen=%s,new_versions=%s WHERE id=%s", (len(jobs), count, run_id))
+                from .store import settle_run
+                settle_run(conn, run_id, collected=True)
     return criteria.model_dump()
 
 
@@ -363,9 +514,10 @@ def preview_resume(text, filename: str):
 @app.post("/api/profile/resume/preview")
 async def create_resume_preview(request: Request):
     content_type = request.headers.get("content-type", "").split(";")[0]
-    if content_type not in ("application/pdf", "application/json"):
-        raise HTTPException(415, "Choose a PDF file or paste your résumé.")
-    limit = resume.MAX_PDF_BYTES if content_type == "application/pdf" else resume.MAX_RESUME_TEXT * 6 + 1000
+    docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    if content_type not in ("application/pdf", docx, "text/plain", "application/json"):
+        raise HTTPException(415, "Choose a PDF, DOCX, or TXT file.")
+    limit = resume.MAX_RESUME_TEXT * 6 + 1000 if content_type == "application/json" else resume.MAX_PDF_BYTES
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > limit:
@@ -375,6 +527,12 @@ async def create_resume_preview(request: Request):
         if content_type == "application/pdf":
             text = await run_in_threadpool(resume.pdf_text, bytes(body))
             filename = unquote(request.headers.get("x-resume-name", "Résumé.pdf"))
+        elif content_type == docx:
+            text = await run_in_threadpool(resume.docx_text, bytes(body))
+            filename = unquote(request.headers.get("x-resume-name", "Résumé.docx"))
+        elif content_type == "text/plain":
+            text = bytes(body).decode("utf-8-sig")
+            filename = unquote(request.headers.get("x-resume-name", "Résumé.txt"))
         else:
             data = json.loads(body)
             text = data.get("text") if isinstance(data, dict) else None

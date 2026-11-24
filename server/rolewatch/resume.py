@@ -2,6 +2,8 @@
 from io import BytesIO
 from pathlib import PurePath
 import re
+from zipfile import BadZipFile, ZipFile
+from xml.etree import ElementTree
 
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
@@ -37,6 +39,7 @@ class ResumeCandidate(BaseModel):
 class ResumeImport(BaseModel):
     filename: str = Field(default="Pasted résumé", max_length=256)
     candidates: list[ResumeCandidate] = Field(max_length=MAX_CANDIDATES)
+    skills: list[str] | None = Field(default=None, max_length=80)
 
 
 def safe_name(value: str) -> str:
@@ -64,6 +67,42 @@ def pdf_text(content: bytes) -> str:
     text = "\n".join(pages)
     if not text.strip():
         raise ValueError("This PDF has no selectable text. Paste the résumé text instead.")
+    return text
+
+
+# A bounded vocabulary produces suggestions; people can add other skills manually.
+SKILLS = ["Python", "SQL", "JavaScript", "TypeScript", "Java", "Go", "Rust", "R", "Bash",
+          "React", "Next.js", "Node.js", "FastAPI", "Django", "Flask", "AWS", "Azure", "Google Cloud",
+          "Docker", "Kubernetes", "Terraform", "Snowflake", "PostgreSQL", "BigQuery", "dbt", "Spark",
+          "Airflow", "Databricks", "Data engineering", "Data architecture", "Data modeling", "Data governance",
+          "Data analytics", "Analytics engineering", "Business intelligence", "ETL", "ELT", "Machine learning",
+          "Deep learning", "Natural language processing", "Computer vision", "Generative AI", "Large language models",
+          "LLM", "RAG", "Retrieval augmented generation", "Agentic workflows", "AI agents", "Agent orchestration",
+          "MCP", "Context engineering", "Knowledge graphs", "Vector databases", "Prompt engineering", "Evaluation",
+          "Product management", "Project management", "Leadership", "Stakeholder management", "Communication",
+          "Data visualization", "Tableau", "Power BI", "PostHog", "Git"]
+
+
+def extract_skills(text: str) -> list[str]:
+    text = re.sub(r"[\u2010-\u2015]", "-", text)
+    return [skill for skill in SKILLS if re.search(
+        r"(?<![a-z0-9])" + re.escape(skill).replace(r"\ ", r"[\s-]+") + r"(?![a-z0-9])", text, re.I)]
+
+
+def docx_text(content: bytes) -> str:
+    try:
+        with ZipFile(BytesIO(content)) as archive:
+            info = archive.getinfo("word/document.xml")
+            if info.file_size > 5 * 1024 * 1024:
+                raise ValueError("This document is too large.")
+            root = ElementTree.fromstring(archive.read(info))
+            paragraphs = root.findall(".//{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p")
+            text = "\n".join("".join(node.text or "" for node in paragraph.iter(
+                "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")) for paragraph in paragraphs)
+    except (BadZipFile, KeyError, ElementTree.ParseError, OSError) as exc:
+        raise ValueError("Could not read this DOCX file.") from exc
+    if not text.strip():
+        raise ValueError("This document has no readable text.")
     return text
 
 
@@ -130,20 +169,23 @@ def retired_facts(profile, retained):
 
 def preview(profile: dict, text: str, filename: str) -> dict:
     candidates = []
+    owned = {entry["id"]: entry["source"] for entry in profile.get("resume_evidence", []) if entry["owned"]}
     for source in statements(text):
         current = existing_fact(profile["facts"], source)
         candidates.append({"id": fact_id(source), "source": source, "text": current["text"] if current else source,
-                           "existing": bool(current)})
-    if not candidates:
-        raise ValueError("No experience statements found. Paste the experience section with one bullet per line.")
-    return {"filename": safe_name(filename), "candidates": candidates,
+                           "existing": bool(current),
+                           "retire_on_deselect": current["text"] if current and current["id"] in owned and current["text"] == owned[current["id"]] else None})
+    skills = extract_skills(text)
+    if not text.strip():
+        raise ValueError("This résumé has no readable text.")
+    return {"filename": safe_name(filename), "candidates": candidates, "skills": skills,
             "retired": retired_facts(profile, {candidate["id"] for candidate in candidates})}
 
 
 def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
     old_sources = {row["id"]: row["source"] for row in profile.get("resume_evidence", []) if row["owned"]}
     selected = {fact_id(row.source): row for row in requested.candidates}
-    if not selected or len(selected) != len(requested.candidates):
+    if len(selected) != len(requested.candidates) or (not selected and requested.skills is None):
         raise ValueError("Select at least one unique experience statement.")
     facts = {}
     for existing in profile["facts"]:
@@ -161,6 +203,19 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
         else:
             facts[key] = {"id": key, "text": text}
             evidence.append({"id": key, "source": source, "owned": True})
+    if requested.skills is not None:
+        for key in list(facts):
+            if key.startswith("skill-resume-"):
+                del facts[key]
+        seen = {fact["text"].casefold() for fact in facts.values()}
+        for skill in requested.skills:
+            skill = " ".join(skill.split())
+            if not skill or len(skill) > 100:
+                raise ValueError("Skills must be between 1 and 100 characters.")
+            text = "Skill: " + skill
+            if text.casefold() not in seen:
+                facts["skill-resume-" + digest(skill.casefold())[:24]] = {"id": "skill-resume-" + digest(skill.casefold())[:24], "text": text}
+                seen.add(text.casefold())
     if len(facts) > 80:
         raise ValueError("Keep at most 80 experience statements.")
     return {**profile, "facts": list(facts.values()), "resume_evidence": evidence,

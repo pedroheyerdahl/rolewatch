@@ -174,7 +174,7 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
         assert not version_posting(conn, visible, profile, "manual", run_id)
         assert conn.execute("SELECT posting->>'location' AS name FROM jobs WHERE id=%s",
                             (job_id,)).fetchone()["name"] == visible["location"]
-        assert version_posting(conn, {**visible, "location_scope": "unknown"}, profile, "manual", run_id)
+        assert version_posting(conn, {**visible, "location": "Remote", "location_scope": "unknown"}, profile, "manual", run_id)
         conn.execute("DELETE FROM assessments WHERE job_id=%s", (job_id,))
         conn.execute("DELETE FROM jobs WHERE id=%s", (job_id,))
         conn.execute("DELETE FROM runs WHERE id=%s", (run_id,))
@@ -269,16 +269,26 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
                          (state, Jsonb({"outcome": "plausible"}), job_id))
             record_status(conn, job_id, status)
 
+        # The saved schedule overrides the environment, including an explicit pause.
+        assert client.put("/api/schedule", json={"times": ["25:30"]}).status_code == 422
+        for times in (["19:00", "08:00", "08:00"], []):
+            assert client.put("/api/schedule", json={"times": times}).status_code == 200
+            assert client.get("/api/schedule").json()["times"] == sorted(set(times))
+
         def statuses(queue, **filters):
             resp = client.get("/api/jobs/browse", params={"workspace": "demo", "queue": queue, **filters})
             assert resp.status_code == 200, resp.text
             data = resp.json()
             return data["total"], [r["value"] for r in data["facets"]["status"]]
 
-        assert statuses("review") == (2, ["Needs review", "Not applied yet"])
+        assert statuses("review") == (2, ["Needs review", "Ready to review"])
         assert statuses("review", status="Needs review", title="AI Engineer", place="Brazil remote")[0] == 1
         assert statuses("applications") == (1, ["Submitted"])
         assert statuses("all")[0] == 4
+        assert statuses("skipped", q="Preset test", pay="undisclosed")[0] == 1
+        assert statuses("review", pay="published")[0] == 0
+        assert statuses("review", eligibility="eligible")[0] == 2
+        assert statuses("review", eligibility="unknown")[0] == 0
         submitted = digest("fixture:preset:submitted")[:24]
         path = f"/api/jobs/{submitted}/application?workspace=demo"
         stale = client.put(path, json={"status": "Decided not to apply", "expected_status": "Not applied yet"})

@@ -1,102 +1,98 @@
 'use client';
+
+import { useEffect, useState } from 'react';
+import { api, send } from './api-client';
 import type { Fact, Profile, ResumeCandidate, ResumePreview } from './types';
-import type { FormEvent } from 'react';
-import { useState } from 'react';
 
-function ResumeReview({ preview, currentFilename, disabled, onCandidate, onSave, onCancel }: {
-  preview: ResumePreview; currentFilename?: string; disabled: boolean;
-  onCandidate: (id: string, patch: Partial<ResumeCandidate>) => void;
-  onSave: () => Promise<void>; onCancel: () => void;
-}) {
+export function ProfileEditor() {
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [languages, setLanguages] = useState('');
+  const [skill, setSkill] = useState('');
+  const [preview, setPreview] = useState<ResumePreview | null>(null);
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [dirty, setDirty] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
-  const additions = preview.candidates.filter((candidate) => !candidate.existing);
-  const removals = preview.retired.filter((item) => !item.preserved);
-  const selected = preview.candidates.filter((candidate) => candidate.selected);
-  const selectedAdditions = additions.filter((candidate) => candidate.selected).length;
-  const unchanged = !additions.length && !removals.length && currentFilename === preview.filename;
-  const canSave = selected.length > 0 && selected.every((candidate) => candidate.text.trim().length >= 5);
 
-  return <section className="resume-preview" aria-labelledby="resume-review-heading">
-    <h2 id="resume-review-heading">Confirm résumé import</h2>
-    <p className="resume-filename">{preview.filename}</p>
-    <p className="resume-change-summary">
-      {unchanged ? 'Your profile is already up to date.' : `${selectedAdditions} to add · ${preview.candidates.length - additions.length} already saved`}
-    </p>
-    {removals.length > 0 && <p className="field-help">Saving removes {removals.length} older résumé {removals.length === 1 ? 'statement' : 'statements'} from job matching.</p>}
-    {additions.length > 0 && <details className="resume-changes">
-      <summary>Review additions ({additions.length})</summary>
-      <ul className="resume-additions">
-        {additions.map((candidate, index) => <li key={candidate.id}>
-          <div className="resume-addition">
-            <label><input type="checkbox" checked={candidate.selected} disabled={disabled}
-              onChange={(event) => onCandidate(candidate.id, { selected: event.target.checked })} />
-              <span>{candidate.text || candidate.source}</span>
-            </label>
-            <button type="button" className="quiet" aria-expanded={editing === candidate.id}
-              aria-label={`${editing === candidate.id ? 'Finish editing' : 'Edit'} addition ${index + 1}`}
-              disabled={disabled} onClick={() => setEditing(editing === candidate.id ? null : candidate.id)}>
-              {editing === candidate.id ? 'Done' : 'Edit'}
-            </button>
-          </div>
-          {editing === candidate.id && <label className="resume-statement-edit">Edit statement
-            <textarea rows={3} maxLength={2000} value={candidate.text} disabled={disabled}
-              onChange={(event) => onCandidate(candidate.id, { text: event.target.value })} />
-          </label>}
-        </li>)}
-      </ul>
-    </details>}
-    {removals.length > 0 && <details className="resume-changes">
-      <summary>Review removals ({removals.length})</summary>
-      <ul className="resume-removals">{removals.map((item, index) => <li key={index}>{item.text}</li>)}</ul>
-    </details>}
-    <div className="resume-actions">
-      {!unchanged && <button type="button" disabled={disabled || !canSave} onClick={() => void onSave()}>{disabled ? 'Saving…' : 'Save to profile'}</button>}
-      <button type="button" className="quiet" onClick={onCancel} disabled={disabled}>{unchanged ? 'Done' : 'Cancel'}</button>
-    </div>
-  </section>;
-}
+  useEffect(() => {
+    api<Profile>('profile').then((data) => { setProfile(data); setLanguages(data.languages.join(', ')); })
+      .catch((reason) => setError(reason instanceof Error ? reason.message : 'Could not load profile.'));
+  }, []);
 
-export function ProfileEditor({ profile, languagesDraft, busy, resumeBusy, resumeText, resumePreview, onSave, onFact, onAddFact, onRemoveFact, onResumeText, onResumeFile, onPreviewPaste, onResumeCandidate, onSaveResume, onCancelResume, onLanguages }: {
-  profile: Profile | null; languagesDraft: string; busy: boolean; resumeBusy: boolean; resumeText: string; resumePreview: ResumePreview | null;
-  onSave: (event: FormEvent<HTMLFormElement>) => Promise<void>;
-  onFact: (index: number, field: keyof Fact, value: string) => void; onLanguages: (value: string) => void;
-  onAddFact: () => void; onRemoveFact: (index: number) => void;
-  onResumeText: (value: string) => void; onResumeFile: (file: File) => void; onPreviewPaste: () => void;
-  onResumeCandidate: (id: string, patch: Partial<ResumeCandidate>) => void; onSaveResume: () => Promise<void>; onCancelResume: () => void;
-}) {
-  if (!profile) return <section className="page-section"><p>Loading profile…</p></section>;
+  async function action(fn: () => Promise<void>) {
+    setBusy(true); setError(''); setMessage('');
+    try { await fn(); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Something went wrong.'); }
+    finally { setBusy(false); }
+  }
+  async function save(facts: Fact[], nextLanguages = languages) {
+    const saved = await send<Profile>('profile', 'PUT', { facts, languages: nextLanguages.split(',').map((x) => x.trim()).filter(Boolean) });
+    setProfile(saved); setLanguages(saved.languages.join(', ')); setDirty(false);
+    setMessage('Profile saved.');
+  }
+  async function readFile(file: File) {
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    const mime: Record<string, string> = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', txt: 'text/plain' };
+    if (!extension || !mime[extension]) throw new Error('Choose a PDF, DOCX, or TXT file.');
+    const result = await api<Omit<ResumePreview, 'candidates'> & { candidates: Omit<ResumeCandidate, 'selected'>[] }>('profile/resume/preview', {
+      method: 'POST', headers: { 'Content-Type': mime[extension], 'X-Resume-Name': encodeURIComponent(file.name) }, body: file,
+    });
+    setPreview({ ...result, candidates: result.candidates.map((candidate) => ({ ...candidate, selected: true })) });
+    setSelectedSkills(result.skills);
+  }
+  if (!profile) return <section className="page-section"><p>{error || 'Loading profile…'}</p></section>;
+  const skills = profile.facts.filter((fact) => fact.id.startsWith('skill-'));
+  const experience = profile.facts.filter((fact) => !fact.id.startsWith('skill-'));
+  const removals = preview ? [...preview.retired.filter((item) => !item.preserved).map((item) => item.text),
+    ...preview.candidates.filter((item) => !item.selected && item.retire_on_deselect).map((item) => item.retire_on_deselect as string)] : [];
   return <section className="page-section profile-page">
-    <h1>Profile</h1>
-    {resumePreview ? <ResumeReview preview={resumePreview} currentFilename={profile.resume?.filename} disabled={resumeBusy || busy}
-      onCandidate={onResumeCandidate} onSave={onSaveResume} onCancel={onCancelResume} /> : <>
-      <section className="resume-import" aria-labelledby="resume-heading">
-        <h2 id="resume-heading">Résumé</h2>
-        <p className="resume-filename">{profile.resume?.filename || 'Upload your résumé to add experience for job matching.'}</p>
-        <div className="resume-actions">
-          <label className="button-link resume-file-button">{profile.resume ? 'Replace PDF' : 'Upload PDF'}
-            <input className="sr-only" type="file" accept="application/pdf,.pdf" disabled={resumeBusy || busy} onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              if (file) onResumeFile(file);
-              event.currentTarget.value = '';
-            }} />
-          </label>
-          {resumeBusy && <span role="status">Reading résumé…</span>}
-        </div>
-        <details className="resume-changes"><summary>Paste résumé text</summary>
-          <label className="resume-statement-edit">Résumé text<textarea rows={5} value={resumeText} onChange={(event) => onResumeText(event.target.value)} /></label>
-          <button type="button" className="quiet" disabled={resumeBusy || busy || !resumeText.trim()} onClick={onPreviewPaste}>Preview résumé</button>
-        </details>
+    <p className="section-intro">Your résumé and skills provide evidence for matching against your search brief.</p>
+    {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+    {preview ? <section className="resume-preview">
+      <h2>Review résumé</h2><p>{preview.filename}</p>
+      <p>Select the skills you want to use as evidence.</p>
+      {preview.skills.length ? <div className="resume-additions">{preview.skills.map((item) => <label key={item} style={{ display: 'inline-block', margin: '0 14px 10px 0' }}>
+        <input type="checkbox" checked={selectedSkills.includes(item)} disabled={busy} onChange={(event) => setSelectedSkills(event.target.checked ? [...selectedSkills, item] : selectedSkills.filter((name) => name !== item))} /> {item}
+      </label>)}</div> : <p>No recognized skills found. You can add skills manually.</p>}
+      {preview.candidates.length > 0 && <details className="resume-changes"><summary>Review experience ({preview.candidates.length})</summary>
+        <ul className="resume-additions">{preview.candidates.map((candidate) => <li key={candidate.id}><label>
+          <input type="checkbox" checked={candidate.selected} disabled={busy} onChange={(event) => setPreview({ ...preview, candidates: preview.candidates.map((row) => row.id === candidate.id ? { ...row, selected: event.target.checked } : row) })} /> {candidate.text}
+        </label> <button type="button" className="quiet" disabled={busy} onClick={() => setEditing(editing === candidate.id ? null : candidate.id)}>{editing === candidate.id ? 'Done' : 'Edit'}</button>
+        {editing === candidate.id && <label className="resume-statement-edit">Edit statement<textarea value={candidate.text} maxLength={2000} onChange={(event) => setPreview({ ...preview, candidates: preview.candidates.map((row) => row.id === candidate.id ? { ...row, text: event.target.value } : row) })} /></label>}
+        </li>)}</ul></details>}
+      {removals.length > 0 && <details className="resume-changes" open><summary>Experience removed from matching ({removals.length})</summary><ul>{removals.map((text, index) => <li key={index}>{text}</li>)}</ul><p>Edited and manual experience is preserved.</p></details>}
+      <p>Replacing this résumé also refreshes its imported skills. Manually added skills are preserved.</p>
+      <div className="resume-actions"><button disabled={busy || preview.candidates.some((row) => row.selected && row.text.trim().length < 5)} onClick={() => void action(async () => {
+        const saved = await send<Profile>('profile/resume', 'PUT', { filename: preview.filename, skills: selectedSkills,
+          candidates: preview.candidates.filter((row) => row.selected).map(({ source, text }) => ({ source, text })) });
+        setProfile(saved); setPreview(null); setMessage('Résumé saved.');
+      })}>Save to profile</button><button className="quiet" disabled={busy} onClick={() => setPreview(null)}>Cancel</button></div>
+    </section> : <>
+      <section className="resume-import"><h2>Import from your résumé</h2>
+        <p>Choose a PDF, DOCX, or TXT file and review recognized skills before saving.</p>
+        {profile.resume && <p className="resume-filename">Last imported · {profile.resume.filename}</p>}
+        {dirty && <p>Save your profile edits before importing a résumé.</p>}
+        <label className="button-link resume-file-button">Choose file<input className="sr-only" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" disabled={busy || dirty} onChange={(event) => {
+          const file = event.currentTarget.files?.[0]; if (file) void action(() => readFile(file)); event.currentTarget.value = '';
+        }} /></label> {busy && <span role="status">Working…</span>}
       </section>
-      <form onSubmit={(event) => void onSave(event)}>
-      <div className="profile-fields"><label>Languages<input value={languagesDraft} onChange={(event) => onLanguages(event.target.value)} /></label></div>
-      <details className="manual-facts"><summary>Manage saved experience ({profile.facts.length})</summary>
-        <div className="sectionhead profile-facts-head"><div><h2>Saved experience</h2></div><button className="quiet" type="button" onClick={onAddFact}>Add experience</button></div>
-        <div className="fact-editor">{profile.facts.map((fact, index) => <div className="fact-edit-row" key={fact.id}>
-          <label>Fact text<input value={fact.text} onChange={(event) => onFact(index, 'text', event.target.value)} required minLength={5} /></label>
-          <button className="icon" type="button" aria-label={`Remove fact ${index + 1}`} onClick={() => onRemoveFact(index)}>×</button>
-        </div>)}</div>
-      </details>
-      <button disabled={busy || resumeBusy} type="submit">Save profile</button>
+      <section className="manual-facts"><h2>Your skills ({skills.length})</h2><p>Skills are supporting evidence for matching.</p>
+        <form onSubmit={(event) => { event.preventDefault(); const name = skill.trim(); if (!name) return;
+          if (skills.some((item) => item.text.slice(7).toLowerCase() === name.toLowerCase())) { setError('That skill is already saved.'); return; }
+          void action(async () => { await save([...profile.facts, { id: `skill-manual-${crypto.randomUUID()}`, text: `Skill: ${name}` }]); setSkill(''); }); }}>
+          <label>Add a skill <input value={skill} maxLength={100} onChange={(event) => setSkill(event.target.value)} placeholder="e.g. Python" /></label> <button disabled={busy || dirty || !skill.trim()}>Add skill</button>
+        </form>
+        {skills.length ? <ul>{skills.map((item) => <li key={item.id}>{item.text.slice(7)} <small>{item.id.startsWith('skill-resume-') ? 'Résumé' : 'Manual'}</small> <button type="button" className="quiet" disabled={busy || dirty} aria-label={`Remove ${item.text.slice(7)}`} onClick={() => void action(() => save(profile.facts.filter((fact) => fact.id !== item.id)))}>Remove</button></li>)}</ul> : <p>No skills added yet.</p>}
+      </section>
+      <form onSubmit={(event) => { event.preventDefault(); void action(() => save(profile.facts)); }}>
+        <div className="profile-fields"><label>Languages<input value={languages} onChange={(event) => { setLanguages(event.target.value); setDirty(true); }} /></label></div>
+        <details className="manual-facts"><summary>Manage saved experience ({experience.length})</summary>
+          <button type="button" className="quiet" onClick={() => { setProfile({ ...profile, facts: [...profile.facts, { id: `manual-${crypto.randomUUID()}`, text: '' }] }); setDirty(true); }}>Add experience</button>
+          <div className="fact-editor">{experience.map((fact, index) => <div className="fact-edit-row" key={fact.id}>
+            <label>Fact text<input value={fact.text} required minLength={5} onChange={(event) => { setProfile({ ...profile, facts: profile.facts.map((row) => row.id === fact.id ? { ...row, text: event.target.value } : row) }); setDirty(true); }} /></label>
+            <button className="icon" type="button" aria-label={`Remove fact ${index + 1}`} onClick={() => { setProfile({ ...profile, facts: profile.facts.filter((row) => row.id !== fact.id) }); setDirty(true); }}>×</button>
+          </div>)}</div></details><button disabled={busy} type="submit">Save profile</button>
       </form>
     </>}
   </section>;

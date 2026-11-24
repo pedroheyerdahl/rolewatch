@@ -112,3 +112,17 @@ UPDATE profile SET data = (data - 'country' - 'salary_reference' - 'salary_prefe
         'salary_reference', data->'salary_reference', 'salary_preferred', data->'salary_preferred'))
 WHERE data ? 'salary_reference';
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS restore_override jsonb;
+
+CREATE TABLE IF NOT EXISTS decision_feedback (
+    id bigserial PRIMARY KEY,
+    job_id text NOT NULL REFERENCES jobs(id),
+    version text NOT NULL,
+    action text NOT NULL,
+    source text NOT NULL,
+    reason text NOT NULL DEFAULT '',
+    evidence jsonb NOT NULL DEFAULT '{}'::jsonb,
+    event_id bigint,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE profile ADD COLUMN IF NOT EXISTS search_times text[];

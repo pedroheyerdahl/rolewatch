@@ -1,9 +1,10 @@
 """Search criteria: the one definition of the work the candidate wants.
 
 Discovery queries, deterministic gates and the model prompt all read this.
-Location is fixed to remote work from Brazil; the collector proves it in code.
+Location and compensation preferences are applied to each posting.
 """
-from typing import Annotated
+from typing import Annotated, Literal
+from .collector import _COUNTRIES
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
@@ -24,8 +25,41 @@ class SearchCriteria(BaseModel):
         "Site reliability, on-call and incident operations", "Presales and solutions selling",
         "General product engineering where AI is incidental",
     ])
+    residence: str = Field(default="BR", pattern=r"^[A-Z]{2}$")
+    authorized: list[str] = Field(default_factory=list, max_length=20)
+    employer_preference: Literal["any", "abroad", "exclude-local"] = "any"
+    salary_minimum: int = Field(default=108_000, gt=0, le=10_000_000)
+    salary_target: int = Field(default=185_000, gt=0, le=10_000_000)
+    pay_period: Literal["annual", "monthly"] = "annual"
     salary_reference: int = Field(default=144_000, gt=0, le=10_000_000)
     salary_preferred: int = Field(default=185_000, gt=0, le=10_000_000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_salary(cls, value):
+        value = dict(value)
+        if ("salary_minimum" not in value and "salary_target" not in value
+                and value.get("salary_preferred", 185000) < value.get("salary_reference", 144000)):
+            raise ValueError("Preferred salary must be at least the reference.")
+        if "salary_minimum" not in value and "salary_reference" in value:
+            value["salary_minimum"] = round(value["salary_reference"] * 0.75)
+        if "salary_target" not in value and "salary_preferred" in value:
+            value["salary_target"] = value["salary_preferred"]
+        return value
+
+    @field_validator("residence")
+    @classmethod
+    def valid_residence(cls, country):
+        if country not in _COUNTRIES["names"]:
+            raise ValueError("Unknown country")
+        return country
+
+    @field_validator("authorized")
+    @classmethod
+    def valid_authorizations(cls, countries):
+        if any(country not in _COUNTRIES["names"] for country in countries):
+            raise ValueError("Use two-letter country codes")
+        return list(dict.fromkeys(countries))
 
     @field_validator("titles", "skills", "avoid")
     @classmethod
@@ -37,8 +71,8 @@ class SearchCriteria(BaseModel):
 
     @model_validator(mode="after")
     def consistent(self):
-        if self.salary_preferred < self.salary_reference:
-            raise ValueError("Preferred salary must be at least the reference.")
+        if self.salary_target < self.salary_minimum:
+            raise ValueError("Target salary must be at least the minimum.")
         return self
 
 
@@ -55,5 +89,5 @@ def configured_queries(profile: dict) -> list[tuple[str, str]]:
         groups = [terms[i:i + batch_size] for i in range(0, len(terms), batch_size)]
         for index, group in enumerate(groups, 1):
             suffix = f" {index}" if len(groups) > 1 else ""
-            plan.append((label + suffix, "Employer job postings for any of: " + "; ".join(group)))
+            plan.append((label + suffix, "Employer job postings for any of: " + "; ".join(group) + ". Remote from " + _COUNTRIES["names"].get(criteria["residence"], criteria["residence"]) + " or worldwide."))
     return plan

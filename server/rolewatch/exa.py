@@ -10,11 +10,10 @@ from urllib.request import Request
 from psycopg.types.json import Jsonb
 
 from .collector import (DETAIL_BOARDS, OPENER, PUBLIC_JOB_DOMAINS, _BOARDS, _fetch_json, _opening_path,
-                        _parts, ats_lead, collect, posting_key)
-from .criteria import configured_queries
+                        _parts, _COUNTRIES, ats_lead, collect, posting_key)
+from .criteria import configured_queries, criteria_from
 from .store import assessment_mode, db, digest, ingest_posting, lead_suppression, profile_data, record_presence
 
-SCOPE = ". Active employer job postings for remote work from Brazil, Latin America or worldwide."
 # Exa caps a single search at 100 results; take the most we can so discovery misses fewer open postings.
 RESULTS_PER_QUERY = 100
 _SEARCH_DOMAINS = [*_BOARDS, *PUBLIC_JOB_DOMAINS]
@@ -149,6 +148,10 @@ def discovery_run(run):
             query_id = "exa:" + label
             if query_id in finished:
                 continue
+            if "Remote from " not in query:
+                with db() as conn:
+                    country = criteria_from(profile_data(conn))["residence"]
+                query += ". Remote from " + _COUNTRIES["names"][country] + " or worldwide."
             receipt = {"id": query_id, "name": label, "query": query, "domains": _SEARCH_DOMAINS,
                        "state": "ok", "seen": 0, "error": None}
             with db() as conn:
@@ -162,7 +165,7 @@ def discovery_run(run):
                     (run["id"], query, Jsonb(_SEARCH_DOMAINS)),
                 ).fetchone()["at"]
             try:
-                leads, cost = search(query + SCOPE, since)
+                leads, cost = search(query, since)
                 receipt.update(seen=len(leads), cost_usd=cost)
             except SearchError as exc:
                 receipt.update(state="error", error=str(exc), stop=exc.stop)
