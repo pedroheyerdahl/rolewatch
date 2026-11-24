@@ -569,7 +569,8 @@ def _location(kind, raw):
     elsewhere, and unknown when the fields settle neither. Reading the posting text is the model's job.
     """
     labels = _places(kind, raw)
-    text = [label.casefold() for label in raw.get("screening_locations", labels)]
+    screening = raw.get("screening_locations") or labels
+    text = [label.casefold() for label in screening]
     named = [label for label in text if not _UNPLACED.fullmatch(label)]
     open_to_brazil = any(_BRAZIL.search(label) or _REGION.search(label) for label in named)
     stated = re.sub(r"[\s_-]", "", str(raw.get("workplaceType") or "")).casefold()
@@ -582,8 +583,7 @@ def _location(kind, raw):
     else:
         scope = "brazil" if remote and open_to_brazil else "unknown"
     arrangement = raw["workplaceType"] if stated in ("hybrid", "onsite", "remote") else None
-    screening = [_plain(value) for value in raw.get("screening_locations", []) if isinstance(value, str)]
-    evidence = " | ".join(dict.fromkeys(filter(None, [*labels, *screening, arrangement]))) or "Not disclosed"
+    evidence = " | ".join(dict.fromkeys(filter(None, [*screening, arrangement]))) or "Not disclosed"
     return labels, scope, evidence
 
 

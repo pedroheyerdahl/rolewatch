@@ -25,7 +25,7 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
             req = "JR1234" if payload["offset"] == 0 else "JR5678"
             return {"total": 2, "jobPostings": [{"externalPath": "/job/NY/Agent-Engineer_" + req}]}
         return {"jobPostingInfo": {"jobReqId": url.rsplit("_", 1)[-1], "title": "Agent Engineer",
-                "location": "New York, US", "additionalLocations": ["Remote, Brazil"], "canApply": True,
+                "location": "Hybrid, United States", "additionalLocations": ["Remote, Brazil"], "canApply": True,
                 "jobDescription": "<p>Own production agent orchestration.</p>", "startDate": "2026-11-20"}}
 
     monkeypatch.setattr(collector, "_fetch_json", fetch)
@@ -35,6 +35,8 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     calls.clear()
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["key"] == key and opening["description"] == "Own production agent orchestration."
+    assert opening["location"] == "Hybrid, United States | Remote, Brazil"
+    assert opening["location_evidence"] == "Remote, Brazil"
     assert len(calls) == 1 and calls[0][1] is None and opening["url"] == public
 
 
@@ -52,6 +54,7 @@ def test_breezy_reads_employer_description_and_resolves_all_remote_locations(mon
     assert opening["key"] == key
     assert opening["description"] == "Requirements\nBuild production pipelines."
     assert opening["location"] == "United States | Brazil" and opening["location_scope"] == "brazil"
+    assert opening["location_evidence"] == "Brazil | Remote"
 
 
 def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch):

@@ -158,6 +158,32 @@ def test_evening_collection_runs_after_a_morning_search_spans_the_slot(monkeypat
         ]
 
 
+@pytest.mark.parametrize(("residence", "expected"), [("BR", "brazil"), ("US", "excluded")])
+def test_rescreen_mixed_workday_locations_from_saved_raw(monkeypatch, residence, expected):
+    from rolewatch.graph import facts_gate
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    initialize()
+    labels = ["Hybrid, United States", "Remote, Brazil"]
+    posting = {**POSTING, "key": "workday:fixture:mixed", "location": " | ".join(labels),
+               "location_evidence": " | ".join(labels), "location_scope": "excluded",
+               "raw": {"place_labels": labels, "screening_locations": [labels[1]]}}
+    profile = {"criteria": {"residence": residence}, "languages": [], "facts": []}
+    with db() as conn:
+        run = enqueue_run(conn, "live")
+        assert version_posting(conn, posting, profile, "manual", run)
+        saved = conn.execute("SELECT input->'posting' AS posting FROM assessments WHERE run_id=%s", (run,)).fetchone()["posting"]
+        assert saved["location"] == posting["location"]
+        assert saved["location_evidence"] == "Remote, Brazil"
+        assert saved["location_scope"] == expected
+        result = facts_gate(saved, profile)
+        if residence == "BR":
+            assert result is None
+        else:
+            assert result["outcome"] == "excluded"
+        conn.rollback()
+
+
 def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reopen_it(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
     initialize()

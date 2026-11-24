@@ -234,15 +234,17 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     if posting.get("key", "").startswith("ashby:") and isinstance(posting.get("raw"), dict):
         salary, maximum = _salary("ashby", posting["raw"], residence)
         posting = {**posting, "salary": salary, "salary_usd_max": maximum}
-    scope = location_for(posting.get("location_evidence") or posting.get("location", ""), residence)
     raw = posting.get("raw")
-    if residence == "BR" and isinstance(raw, dict) and (raw.get("screening_locations") or raw.get("workplaceType")):
-        kind = posting.get("key", "").split(":", 1)[0]
-        _, structured_scope, structured_evidence = _location(kind, raw)
-        if structured_scope == "excluded":
-            scope = "excluded"
-            posting = {**posting, "location_evidence": structured_evidence}
-    if scope == "unknown" and residence == "BR" and posting.get("location_scope") == "excluded":
+    scope_hint = posting.get("location_scope")
+    structured_exclusion = False
+    if isinstance(raw, dict) and (raw.get("screening_locations") or (residence == "BR" and raw.get("workplaceType"))):
+        # Older postings combined remote options and other office locations in the saved evidence.
+        _, scope_hint, evidence = _location(posting["key"].split(":", 1)[0], raw)
+        structured_exclusion = scope_hint == "excluded"
+        if raw.get("screening_locations") or structured_exclusion:
+            posting = {**posting, "location_evidence": evidence}
+    scope = location_for(posting.get("location_evidence") or posting.get("location", ""), residence)
+    if residence == "BR" and (structured_exclusion or (scope == "unknown" and scope_hint == "excluded")):
         scope = "excluded"
     posting = {**posting, "location_scope": "brazil" if scope == "eligible" else scope}
     job_id = posting_id(posting)
