@@ -119,19 +119,44 @@ function ScreeningDecision({ title, reason, stage, evidence }: {
   </section>;
 }
 
-const reasons = {
-  skip: [
-    ['location', "Location or work arrangement doesn't work"], ['compensation', "Compensation doesn't meet my needs"],
-    ['local-employer', 'I prefer an employer based outside my country'], ['work-mismatch', "The work doesn't match what I want"],
-    ['skill-gap', "The role requires experience I don't have"], ['prefer-not', "I'd rather not apply"],
-    ['eligibility-error', 'The location or eligibility was wrong'], ['pay-error', 'The compensation information was wrong'],
-  ],
-  restore: [
-    ['eligible', 'I can work from my location'], ['pay-acceptable', 'The compensation works for me'],
-    ['work-relevant', 'The work is relevant to me'], ['skills-sufficient', 'My experience is a good fit'],
-    ['want-to-consider', "I'd like to consider this role"], ['changed-mind', 'I changed my mind'],
-  ],
+const skipReasons = {
+  'Where you can work': {
+    'country-restriction': "This job doesn't allow remote work from my country",
+    'office-required': 'This job requires full-time office attendance',
+    'hybrid-required': 'This job is hybrid and requires some days in the office',
+    'work-authorization': "I don't have the required work authorization",
+    'location-error': 'Rolewatch shows the wrong job location',
+    'local-employer': 'I want an employer based outside my country',
+  },
+  Pay: {
+    'below-minimum': 'The pay is below my minimum',
+    'pay-undisclosed': "The posting doesn't list the pay",
+    'pay-error': 'Rolewatch shows the wrong pay',
+  },
+  'Type of work': {
+    'job-title': "This isn't a job title I'm looking for",
+    'desired-duties': "The main duties don't include the work I listed in my search brief",
+    'excluded-duties': 'The main duty is on my list of work to avoid',
+  },
+  Requirements: {
+    'missing-skills': "I don't have the required skills",
+    'years-required': 'The job requires more years of experience than I have',
+    'required-language': "I don't speak a required language",
+  },
 };
+
+const restoreReasons = {
+  eligible: 'I can work from my location', 'pay-acceptable': 'The compensation works for me',
+  'work-relevant': 'The work is relevant to me', 'skills-sufficient': 'My experience is a good fit',
+  'want-to-consider': "I'd like to consider this role", 'changed-mind': 'I changed my mind',
+};
+
+// Keep earlier decisions readable without assigning them a more specific reason.
+const reasonLabels: Record<string, string> = Object.assign({
+  location: "The location or office attendance didn't work for me", compensation: 'Compensation did not meet my needs',
+  'work-mismatch': 'Work did not match my preferences', 'skill-gap': 'Required experience I did not have',
+  'prefer-not': 'Preferred not to apply', 'eligibility-error': 'Incorrect location or eligibility',
+}, ...Object.values(skipReasons), restoreReasons);
 
 export function ScreeningFeedback() {
   const [entries, setEntries] = useState<FeedbackEntry[] | null>(null);
@@ -151,11 +176,15 @@ export function ScreeningFeedback() {
   return <div className="feedback-summary"><p>{entries.length} recorded {entries.length === 1 ? 'reason' : 'reasons'}.</p>
     {entries.map((entry) => <section className="screening-decision" key={entry.id}>
       <strong>{entry.title} · {entry.company}</strong>
-      <p>{entry.action === 'skip' ? 'Skipped' : entry.source === 'screened' ? 'Restored screened role' : 'Restored skipped role'} · {reasons[entry.action].find(([code]) => code === entry.reason)?.[1] || entry.reason}</p>
+      <p>{entry.action === 'skip' ? 'Skipped' : entry.source === 'screened' ? 'Restored screened role' : 'Restored skipped role'} · {reasonLabels[entry.reason] || entry.reason}</p>
       {entry.evidence.reason && <p>Decision evidence: {entry.evidence.reason}</p>}
       {entry.evidence.evidence?.map((item, index) => <blockquote key={index}>{item.quote}</blockquote>)}
     </section>)}
   </div>;
+}
+
+function reasonOptions(options: Record<string, string>) {
+  return Object.entries(options).map(([value, label]) => <option key={value} value={value}>{label}</option>);
 }
 
 export function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication }: {
@@ -182,7 +211,9 @@ export function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onAppl
       <form onSubmit={(event) => { event.preventDefault(); const decision = pending; setPending(null); void (decision.action === 'skip' ? onSkip(reason, decision.id, decision.version, decision.status) : onRestore(reason, decision.id, decision.version, decision.status)); }}>
         <h2 id="decision-title">{pending.action === 'skip' ? 'Skip this role?' : 'Restore this role?'}</h2>
         <p>{pending.title} at {pending.company}</p><label>Reason (optional)<select value={reason} onChange={(event) => setReason(event.target.value)}>
-          <option value="">No reason</option>{reasons[pending.action].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          <option value="">No reason</option>
+          {pending.action === 'skip' ? Object.entries(skipReasons).map(([group, options]) =>
+            <optgroup key={group} label={group}>{reasonOptions(options)}</optgroup>) : reasonOptions(restoreReasons)}
         </select></label><div className="application-actions"><button type="button" onClick={() => setPending(null)}>Cancel</button>
         <button type="submit" disabled={busy}>{pending.action === 'skip' ? 'Skip role' : 'Restore to inbox'}</button></div>
       </form></dialog>}

@@ -98,3 +98,27 @@ def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):
     monkeypatch.setattr(collector, "_fetch", lambda *_: b'<div class="description">Build systems.</div>')
     opening, = collector.collect(breezy)
     assert opening["location_scope"] == "excluded"
+
+
+@pytest.mark.parametrize(("place", "country", "extra", "remote_type", "scope"), [
+    ("Warsaw, Poland", "PL", [], None, "excluded"),
+    ("India, Bengaluru", "IN", [], None, "excluded"),
+    ("California - San Francisco", "US", [], None, "excluded"),
+    ("Liverpool Office Hub", "GB", [], "Partially Remote", "excluded"),
+    ("Warsaw", "PL", ["Remote, Brazil"], "Hybrid", "brazil"),
+    ("São Paulo", "BR", [], "Partially Remote", "excluded"),
+    ("Remote", None, [], None, "unknown"),
+])
+def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, country, extra, remote_type, scope):
+    from rolewatch.graph import facts_gate
+
+    url = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234"
+    board, _ = source(url)
+    monkeypatch.setattr(collector, "_fetch_json", lambda _: {"jobPostingInfo": {
+        "jobReqId": "JR1234", "title": "Engineer", "jobDescription": "Build systems.", "location": place,
+        "jobRequisitionLocation": {"country": {"alpha2Code": country}}, "remoteType": remote_type,
+        "additionalLocations": extra}})
+    opening, = collector.collect(board, exact_urls=[url])
+    assert opening["location_scope"] == scope
+    decision = facts_gate(opening, {"criteria": {"residence": "BR"}, "languages": []})
+    assert (decision["outcome"] if decision else None) == ("excluded" if scope == "excluded" else None)

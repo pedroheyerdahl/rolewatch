@@ -66,14 +66,14 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await expect(skipDialog).toHaveCount(0);
   await expect(harbor).toBeVisible();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
-  await skipDialog.getByRole('combobox', { name: /Reason/ }).selectOption('work-mismatch');
+  await skipDialog.getByRole('combobox', { name: /Reason/ }).selectOption({ label: 'This job requires full-time office attendance' });
   await skipDialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(harbor).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(harbor).toBeVisible();
   await harbor.click();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
-  await skipDialog.getByRole('combobox', { name: /Reason/ }).selectOption('work-mismatch');
+  await skipDialog.getByRole('combobox', { name: /Reason/ }).selectOption({ label: 'This job is hybrid and requires some days in the office' });
   await skipDialog.getByRole('button', { name: 'Skip role' }).click();
   await nav.getByRole('link', { name: 'Skipped' }).click();
   await harbor.click();
@@ -104,7 +104,7 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await expect(detail.getByText('Build billing and account settings', { exact: true })).toBeVisible();
 
   await nav.getByRole('link', { name: 'Screening feedback' }).click();
-  await expect(page.getByText("The work doesn't match what I want").first()).toBeVisible();
+  await expect(page.getByText('Skipped · This job is hybrid and requires some days in the office', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('I changed my mind').first()).toBeVisible();
   await expect(page.getByText('The work is relevant to me')).toHaveCount(0);
   await expect(page.getByText(/Decision evidence:/).first()).toBeVisible();
@@ -126,4 +126,30 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await expect(page.getByRole('alert').filter({ hasText: 'This job has changed' })).toBeVisible();
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
   await secondTab.close();
+});
+
+test('Search runs picks up a scheduled search while the page is open', async ({ page }) => {
+  await page.clock.install();
+  let runs = [];
+  let releaseHistory;
+  const historyReady = new Promise(resolve => { releaseHistory = resolve; });
+  await page.route('**/api/runs', async route => {
+    await historyReady;
+    await route.fulfill({ json: runs });
+  });
+  await page.route('**/api/schedule', route => route.fulfill({ json: { times: [] } }));
+  const origin = process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3139';
+  await page.goto(origin + '/?view=activity');
+  const link = page.getByRole('link', { name: 'Search runs' });
+  await expect(link).toHaveAttribute('aria-current', 'page');
+  await expect(link).toHaveAttribute('href', '/?view=runs');
+  await expect(page.getByText('No searches yet.')).toHaveCount(0);
+  releaseHistory();
+  await expect(page.getByText('No searches yet.')).toBeVisible();
+
+  runs = [{ phase: 'queued', created_at: '2026-11-24T12:00:00Z', source_failures: [],
+    matches: 0, waiting_for_review: 0, pending_assessments: 0, source_checks: 0, new_versions: 0 }];
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText('Queued', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run search' })).toBeDisabled();
 });

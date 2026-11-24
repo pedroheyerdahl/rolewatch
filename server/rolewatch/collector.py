@@ -18,7 +18,7 @@ _BRAZIL = re.compile(r"\b(?:bra[sz]il|s[aã]o paulo|rio de janeiro|belo horizont
                      r"|curitiba|campinas|florian[oó]polis|recife|fortaleza)\b")
 _REGION = re.compile(r"\b(?:latin america|latam|south america|americas|amer|worldwide|world|global|international|anywhere(?! in\b))\b")
 _REMOTE = re.compile(r"\b(?:remot[eoa]|distributed|anywhere|work from home)\b")
-_OFFICE = re.compile(r"\b(?:hybrid|h[ií]brid[oa]|on-?site|presencial)\b")
+_OFFICE = re.compile(r"\b(?:hybrid|h[ií]brid[oa]|partially remote|on[ -]?site|in[ -]office|presencial)\b")
 _UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
 _BRAZIL_EXCEPTION = re.compile(
     r"\b(?:(?:excluding|except(?: for)?|exceto|excluindo|fora (?:do|de)|outside(?: of)?|not (?:available|eligible|hiring) in|not open to)"
@@ -301,12 +301,23 @@ def _workday_detail(source, path):
     job_id, description = info.get("jobReqId"), info.get("jobDescription")
     if not job_id or not info.get("title") or not description:
         raise ValueError("Workday posting lacks an ID, title or description")
-    locations = [info.get("location"), *(info.get("additionalLocations") or [])]
+    primary = info.get("location")
+    # Workday's country describes the primary job location, not the additional options.
+    country = (info.get("jobRequisitionLocation") or {}).get("country") or info.get("country") or {}
+    country_name = _COUNTRIES["names"].get(country.get("alpha2Code")) or country.get("descriptor")
+    if primary and country_name and country_name.casefold() not in primary.casefold():
+        primary = f"{primary}, {country_name}"
+    locations = [primary, *(info.get("additionalLocations") or [])]
     places = [_plain(value) for value in locations if isinstance(value, str) and value.strip()]
+    remote_options = [place for place in places if (_REMOTE.search(place.casefold()) and not _OFFICE.search(place.casefold()))
+                      or _BRAZIL_EXCEPTION.search(place.casefold())]
+    workplace = {"partially remote": "Hybrid", "hybrid": "Hybrid", "on-site": "OnSite", "onsite": "OnSite",
+                 "remote": "Remote", "fully remote": "Remote"}.get(str(info.get("remoteType", "")).casefold())
     return {"id": str(job_id), "title": info["title"], "url": public_url,
             "company": data.get("hiringOrganization"),
             "applyUrl": public_url + "/apply", "description": description,
-            "place_labels": places, "screening_locations": [x for x in places if _REMOTE.search(x.casefold()) or _BRAZIL_EXCEPTION.search(x.casefold())] or places,
+            "place_labels": places, "screening_locations": remote_options or places,
+            "workplaceType": None if any(place in remote_options for place in places[1:]) else workplace,
             "first_published": info.get("startDate")}
 
 
@@ -559,8 +570,22 @@ def location_for(evidence, residence):
     if worldwide or residence in countries:
         return "eligible" if _REMOTE.search(included.casefold()) or worldwide or regions else "unknown"
     if regions or countries:
-        return "excluded" if _REMOTE.search(included.casefold()) or regions else "unknown"
+        # A foreign country in a job's location field is a restriction even without "remote".
+        # Another unresolved location in a multi-location listing may still be eligible.
+        if regions or _REMOTE.search(included.casefold()) or "|" not in included or all(
+                covered(place)[0] for place in included.split("|")):
+            return "excluded"
     return "unknown"
+
+
+def office_location_line(description):
+    """Use a posting's explicit location line, never general mentions of hybrid work."""
+    lines = re.findall(r"^[ \t]*(?:📍|(?:location|localizaç[ãa]o)[ \t]*:)[^\n]{1,150}$",
+                       description, flags=re.I | re.M)
+    if len(lines) == 1:
+        text = lines[0].strip().casefold()
+        if not _REMOTE.search(text) and re.search(r"(?:[-–—:(]|📍)\s*" + _OFFICE.pattern + r"\s*[).]?$", text):
+            return lines[0].strip()
 
 
 def _location(kind, raw):
@@ -585,6 +610,8 @@ def _location(kind, raw):
         scope = "brazil" if remote and open_to_brazil else "unknown"
     arrangement = raw["workplaceType"] if stated in ("hybrid", "onsite", "remote") else None
     evidence = " | ".join(dict.fromkeys(filter(None, [*screening, arrangement]))) or "Not disclosed"
+    if scope == "unknown" and location_for(evidence, "BR") == "excluded":
+        scope = "excluded"
     return labels, scope, evidence
 
 

@@ -303,3 +303,13 @@ def test_unchanged_brazil_posting_without_hq_does_not_requeue(monkeypatch):
         conn.execute("UPDATE assessments SET state='complete' WHERE version=%s", (assessment['version'],))
         assert not version_posting(conn, posting, profile, 'manual', run)
         conn.rollback()
+
+
+def test_local_postings_follow_residence_without_needing_a_remote_label():
+    from rolewatch.collector import location_for
+
+    assert location_for('Warsaw, Poland', 'PL') == 'unknown'
+    assert location_for('Warsaw, Poland', 'IN') == 'excluded'
+    assert location_for('Pune, India | Warsaw, Poland', 'BR') == 'excluded'
+    assert location_for('Pune, India | Campinas, Brazil', 'BR') == 'unknown'
+    assert location_for('Pune, India | Unspecified office', 'BR') == 'unknown'

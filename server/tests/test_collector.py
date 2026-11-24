@@ -195,3 +195,13 @@ class CollectorTests(unittest.TestCase):
 
         handler = next(item for item in OPENER.handlers if isinstance(item, _NoRedirect))
         self.assertIsNone(handler.redirect_request(None, None, 302, "Found", {}, "https://evil.example/"))
+
+
+def test_explicit_office_location_in_job_description():
+    from rolewatch.collector import office_location_line
+
+    line = '📍 São Paulo / Porto Alegre - Hybrid'
+    assert office_location_line('Join our team\n' + line) == line
+    assert office_location_line('Our teams build hybrid retrieval systems') is None
+    assert office_location_line('Location: Remote in Brazil or São Paulo - Hybrid') is None
+    assert office_location_line(line + '\nLocation: Brazil - Remote') is None

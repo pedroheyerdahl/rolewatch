@@ -225,7 +225,7 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
     profile = {key: value for key, value in profile.items() if key not in ("resume", "resume_evidence")}
-    from .collector import _location, _salary, employer_headquarters, location_for
+    from .collector import _location, _salary, employer_headquarters, location_for, office_location_line
     country, hq_evidence = employer_headquarters(posting.get("description", ""))
     posting = {key: value for key, value in posting.items() if key not in ("employer_hq_country", "employer_hq_evidence")}
     if country:
@@ -245,6 +245,9 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             posting = {**posting, "location_evidence": evidence}
     scope = location_for(posting.get("location_evidence") or posting.get("location", ""), residence)
     if residence == "BR" and (structured_exclusion or (scope == "unknown" and scope_hint == "excluded")):
+        scope = "excluded"
+    if scope == "unknown" and (office := office_location_line(posting.get("description", ""))):
+        posting = {**posting, "location_evidence": office}
         scope = "excluded"
     posting = {**posting, "location_scope": "brazil" if scope == "eligible" else scope}
     job_id = posting_id(posting)
