@@ -18,7 +18,7 @@ The API docs are at [localhost:8039/docs](http://localhost:8039/docs). To stop t
 
 1. Open **Search setup → Search brief**. Set your country of residence, additional work authorizations, employer headquarters preference, minimum and target compensation, role titles, desired work, and work to avoid. Titles guide discovery; desired work guides assessment. Unclear eligibility and undisclosed or incomparable pay remain visible for review.
 2. Under **Résumé & skills**, upload a PDF with selectable text, DOCX, or TXT file. Review suggested skills and experience before saving; add or remove skills manually as needed. Confirmed skills and experience support job matching. Replacing a résumé refreshes its imported skills and unedited experience, while preserving manual skills and edited or manual experience.
-3. In **Job inbox**, select **Run search**. Open a role to review the assessment, apply on the employer's site, then select **Mark applied**, or select **Skip**. Use **Applications**, **Screened out**, and **Skipped** to revisit decisions. **Search setup → Search activity** shows run details.
+3. In **Job inbox**, select **Run search**. Open a role to review the assessment, apply on the employer's site, then select **Mark applied**, or select **Skip**. Use **Applications**, **Screened out**, and **Skipped** to revisit decisions. **Search runs** shows run details.
 4. Restore a screened-out or skipped role to return it to the inbox. You can optionally record a reason when skipping or restoring; **Screening feedback** lists those reasons. Reasons do not automatically change matching.
 
 ### Check matching against your decisions
@@ -73,7 +73,7 @@ Choose chat models that support structured output. The verification model is opt
 
 ### Schedule searches
 
-In **Search setup → Search activity**, enter daily search times or clear the field to pause. Before the first saved schedule, the worker uses `ROLEWATCH_SEARCH_TIMES` from `.env`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. The first search of the day also checks new Hacker News Jobs posts for supported employer posting links and runs Exa discovery if a key is configured. A collection that starts during the slot satisfies it. When an earlier search is still screening, the next collection runs between batches. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches.
+In **Search runs → Search schedule**, enter daily search times or clear the field to pause. Before the first saved schedule, the worker uses `ROLEWATCH_SEARCH_TIMES` from `.env`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. The first search of the day also checks new Hacker News Jobs posts for supported employer posting links and runs Exa discovery if a key is configured. A collection that starts during the slot satisfies it. When an earlier search is still screening, the next collection runs between batches. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches.
 
 Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries.
 

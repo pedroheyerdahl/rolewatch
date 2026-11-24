@@ -65,13 +65,13 @@ input,textarea { min-width:0; } textarea { resize:vertical; }
 .eyebrow { font-size:10px; font-weight:650; letter-spacing:.12em; color:var(--muted); }.mobile-close { display:none; }
 .application-actions { margin:18px 0; }.status { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:13px; }
 .outcome,.screening-decision,.uncertain { padding:14px; border-radius:8px; margin:16px 0; }.outcome,.screening-decision { background:var(--sage); }
-.posting { margin:14px 0; border-top:1px solid var(--line); padding-top:12px; }.posting summary,.run-details summary,.resume-changes summary { font-weight:600; }.posting p,.uncertain p { margin:8px 0; }
+.posting { margin:14px 0; border-top:1px solid var(--line); padding-top:12px; }.posting summary,.run-details summary,.schedule summary,.resume-changes summary { font-weight:600; }.posting p,.uncertain p { margin:8px 0; }
 blockquote { border-left:2px solid #abc2ab; padding-left:10px; margin:10px 0; font-size:13px; }.description,.fact { white-space:pre-wrap; overflow-wrap:anywhere; }
 .empty,.asideempty,.empty-inline { text-align:center; padding:40px 18px; color:var(--muted); }.empty h2 { font-size:17px; }
 .pagination { display:flex; align-items:center; justify-content:center; gap:10px; margin:15px; font-size:12px; }
 .setup-tabs { gap:20px; border-bottom:1px solid var(--line); margin-bottom:22px; }.setup-tabs a { color:var(--muted); text-decoration:none; font-weight:600; padding:0 0 10px; }
 .setup-tabs a[aria-current] { color:var(--green); border-bottom:2px solid var(--green); }
-.page-section,.activity-page,.feedback-summary { max-width:1000px; }.section-intro { margin:8px 0 18px; }.page-section>h1 { font:500 28px var(--serif); }
+.page-section,.runs-page,.feedback-summary { max-width:1000px; }.section-intro { margin:8px 0 18px; }.page-section>h1 { font:500 28px var(--serif); }
 .panel,.criteria-group,.resume-preview,.resume-import,.manual-facts,.profile-page form,.baseline-posting,.run-progress { padding:clamp(16px,2vw,26px); background:var(--paper); border:1px solid var(--line); border-radius:10px; margin:14px 0; }
 .criteria-group>p,.schedule p,.resume-import p,.manual-facts p,.profile-page small { color:var(--muted); font-size:13px; margin:6px 0 12px; }
 .criteria-group label,.profile-fields label,.schedule label,.feedback-dialog label { display:grid; gap:5px; font-weight:600; font-size:13px; }

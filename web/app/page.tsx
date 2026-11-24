@@ -5,13 +5,13 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, displayDate, send } from './api-client';
-import { STATUSES, type Criteria, type JobBrowse, type JobDetail, type JobFacetName, type Run, type Section } from './types';
+import { STATUSES, type Criteria, type JobBrowse, type JobDetail, type JobFacetName, type Run } from './types';
 import { JobCard, JobFacet, JobPanel, RunProgress, ScreeningFeedback } from './jobs-workflow';
 import { CriteriaEditor } from './criteria-workflow';
 import { ProfileEditor } from './profile-workflow';
 import RankingHistory from './ranking-history';
 
-const SETUP = { criteria: 'Search brief', profile: 'Résumé & skills', activity: 'Search activity' } as const;
+const SETUP = { criteria: 'Search brief', profile: 'Résumé & skills' } as const;
 const JOBS_PER_PAGE = 10;
 const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
 const JOB_VIEWS = [
@@ -30,9 +30,10 @@ export default function Home() {
 
 function Workspace() {
   const searchParams = useSearchParams();
-  const view = searchParams.get('view') as Section;
-  const section = view && (Object.hasOwn(SETUP, view) || view === 'feedback' || view === 'baseline') ? view : 'jobs';
-  const setup = Object.hasOwn(SETUP, section);
+  const view = searchParams.get('view');
+  const setup = view !== null && Object.hasOwn(SETUP, view);
+  const section = view === 'activity' || view === 'runs' ? 'runs'
+    : setup || view === 'feedback' || view === 'baseline' ? view : 'jobs';
   const requestedDays = searchParams.get('days');
   const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
   const filters = {
@@ -41,7 +42,7 @@ function Workspace() {
   };
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const queue = jobView.id;
-  const title = setup ? 'Search setup' : section === 'feedback' ? 'Screening feedback' : section === 'baseline' ? 'Ranking history' : jobView.label;
+  const title = section === 'runs' ? 'Search runs' : setup ? 'Search setup' : section === 'feedback' ? 'Screening feedback' : section === 'baseline' ? 'Ranking history' : jobView.label;
   const q = searchParams.get('q') || '';
   const sort = searchParams.get('sort') === 'newest' ? 'newest' : 'recommended';
   const requestedPay = searchParams.get('pay');
@@ -253,14 +254,15 @@ function Workspace() {
       <nav className="app-nav" aria-label="Workspace">
         {JOB_VIEWS.map(({ id, label }) => <Link key={id} href={id === 'review' ? '/' : `/?queue=${id}`}
           onClick={clearSelection} aria-current={section === 'jobs' && queue === id ? 'page' : undefined}>{label}{listing && <span className="nav-count">{listing.totals[id]}</span>}</Link>)}
-        <hr/><Link href="/?view=criteria" onClick={clearSelection} aria-current={setup ? 'page' : undefined}>Search setup</Link>
+        <hr/><Link href="/?view=runs" onClick={clearSelection} aria-current={section === 'runs' ? 'page' : undefined}>Search runs</Link>
+        <Link href="/?view=criteria" onClick={clearSelection} aria-current={setup ? 'page' : undefined}>Search setup</Link>
         <Link href="/?view=feedback" onClick={clearSelection} aria-current={section === 'feedback' ? 'page' : undefined}>Screening feedback</Link>
       </nav>
     </div>
     <main id="main-content" className="app-main" tabIndex={-1}>
     <header className="app-toolbar"><div><h1>{title}</h1></div>
-      {((section === 'jobs' && queue === 'review') || section === 'activity') && <div className="top">
-        {section === 'jobs' && <Link className={`monitor ${monitorWarning ? 'warning' : ''}`} href="/?view=activity">
+      {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
+        {section === 'jobs' && <Link className={`monitor ${monitorWarning ? 'warning' : ''}`} href="/?view=runs">
           <strong>{monitorLabel}</strong>{latest && <small>{displayDate(latest.finished_at || latest.created_at)}</small>}</Link>}
         <button disabled={busy || watching} onClick={() => void runSearch()}>Run search</button>
       </div>}
@@ -330,9 +332,9 @@ function Workspace() {
     {section === 'criteria' && <CriteriaEditor criteria={criteria} busy={busy} onSave={saveCriteria} onChange={setCriteria} />}
     {(visitedProfile || section === 'profile') && <div hidden={section !== 'profile'}><ProfileEditor /></div>}
     {section === 'feedback' && <ScreeningFeedback key={notice?.text} />}
-    {section === 'activity' && <section className="activity-page">
+    {section === 'runs' && <section className="runs-page">
       <SearchSchedule />
-      <h2>Recent searches</h2>
+      <h2>Recent runs</h2>
       {!runs.length && <p>No searches yet.</p>}
       {runs.map((run, i) => <RunProgress key={run.created_at} run={run} earlierPending={i === 0 ? runs.slice(1).reduce((n,r)=>n+r.pending_assessments,0) : 0}/>)}
     </section>}
@@ -356,9 +358,11 @@ function SearchSchedule() {
     } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not save schedule'); }
     finally { setBusy(false); }
   }
-  return <form className="panel schedule" onSubmit={save}><h2>Search schedule</h2>
-    <label>Daily times · São Paulo<input value={times ?? ''} disabled={times===null} placeholder="08:00, 19:00" onChange={e=>setTimes(e.target.value)}/></label>
-    <p>Use 24-hour times separated by commas. Leave blank to pause scheduled searches.</p>
-    <button disabled={busy || times===null}>Save schedule</button><span role="status">{message}</span>
-  </form>;
+  return <details className="panel schedule"><summary>Search schedule</summary>
+    <form onSubmit={save}>
+      <label>Daily times · São Paulo<input value={times ?? ''} disabled={times===null} placeholder="08:00, 19:00" onChange={e=>setTimes(e.target.value)}/></label>
+      <p>Use 24-hour times separated by commas. Leave blank to pause scheduled searches.</p>
+      <button disabled={busy || times===null}>Save schedule</button><span role="status">{message}</span>
+    </form>
+  </details>;
 }
