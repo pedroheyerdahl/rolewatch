@@ -48,10 +48,10 @@ def post(endpoint, payload, error_type=ExaError):
 
 def get_live_pages(urls: list[str]) -> dict[str, tuple[str, str]]:
     """Return current Markdown and titles keyed by requested URL; omissions are unverified."""
-    urls = list(dict.fromkeys(urls))
+    urls = list(dict.fromkeys(url for url in urls if isinstance(url, str) and 0 < len(url) <= 2048))
     if not urls:
         return {}
-    if len(urls) > 10 or any(not isinstance(url, str) or not url or len(url) > 2048 for url in urls):
+    if len(urls) > 10:
         raise ValueError("Exa contents accepts at most 10 valid URLs per request.")
     payload = {"urls": urls, "text": {"maxCharacters": 50000}, "maxAgeHours": 0,
                "livecrawlTimeout": 15000, "extras": {"richLinks": 100}}

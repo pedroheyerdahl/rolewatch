@@ -61,3 +61,12 @@ def test_web_first_then_active_board_does_not_thrash(monkeypatch):
         assert ingest_posting(conn, web, profile, 'manual', run)[:2] == (canonical, False)
         assert conn.execute('SELECT posting FROM jobs WHERE id=%s', (canonical,)).fetchone()['posting']['description'] == 'Native content'
         conn.rollback()
+
+
+def test_shared_form_does_not_merge_distinct_web_openings():
+    first = {'key': 'web:1', 'company': 'Acme', 'title': 'Data Engineer',
+             'url': 'https://acme.com/jobs/1', 'application_url': 'https://acme.com/apply'}
+    second = {**first, 'key': 'web:2', 'url': 'https://acme.com/jobs/2'}
+    assert set(identity_keys(first)).isdisjoint(identity_keys(second))
+    ats = 'https://jobs.lever.co/acme/exact'
+    assert set(identity_keys({**first, 'application_url': ats})) & set(identity_keys({'url': ats}))

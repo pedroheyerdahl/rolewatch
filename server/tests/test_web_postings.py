@@ -12,7 +12,8 @@ def test_public_url_rejects_unsafe_or_implausible_hosts(url):
     assert public_url(url) is None
 
 
-def test_verifies_employer_page_with_application_form():
+@pytest.mark.parametrize('host', ['acme.com', 'careers.acme.com.br', 'careers.acme.co.uk'])
+def test_verifies_employer_page_with_application_form(host):
     title = 'AI Research Engineer, Data Pipelines (Remote, Latin America) | Careers at Acme'
     text = '''# AI Research Engineer, Data Pipelines
 
@@ -28,9 +29,10 @@ We are growing our delivery team. As an engineer, you will build pipelines.
 - Experience with software engineering.
 
 Type this number in the last question of the form.'''
-    result = verify_page('https://acme.com/open-roles/data', text, title)
+    result = verify_page(f'https://{host}/open-roles/data', text, title)
     assert result['title'] == 'AI Research Engineer, Data Pipelines'
     assert result['company'] == 'Acme'
+    assert verify_page('https://acme.com.br.other.com/jobs/1', text, title) is None
     assert 'Remote, Latin America' in result['location_evidence']
     assert result['application_url'] is None
     assert 'Build data pipelines' in result['description']
@@ -52,7 +54,9 @@ Location: Remote, Brazil
 def test_page_closed_requires_explicit_closure():
     from rolewatch.web_postings import page_closed
     assert page_closed('This position is no longer accepting applications.')
-    assert page_closed('This job has expired.')
+    assert page_closed('This job has expired. Thank you for your interest.')
+    assert not page_closed('Applications are closed only after we hire a candidate.')
+    assert not page_closed('If this role is closed, see our other roles.')
     assert not page_closed('Apply before the application deadline. See other positions.')
 
 
@@ -87,3 +91,7 @@ We encourage you to apply directly. Every application is reviewed by our Talent 
 
 def test_public_url_preserves_ambiguous_identity_parameters():
     assert public_url('https://example.com/job?source=team&ref=123&gh_src=board') == 'https://example.com/job?source=team&ref=123'
+
+
+def test_url_limit_applies_after_query_encoding():
+    assert public_url('https://acme.com/jobs?id=' + 'é' * 400) is None

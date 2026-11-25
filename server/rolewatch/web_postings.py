@@ -2,8 +2,11 @@
 import re
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
+from publicsuffixlist import PublicSuffixList
+
 from .collector import _languages, _location
 
+_SUFFIXES = PublicSuffixList()
 _TRACKING = re.compile(r'^(?:utm_.+|gclid|fbclid|msclkid|gh_src)$', re.I)
 _RESERVED = {'local', 'localhost', 'internal', 'intranet', 'invalid', 'test', 'example', 'onion'}
 
@@ -26,15 +29,20 @@ def public_url(value):
         if all(re.fullmatch(r'(?:0x[0-9a-f]+|[0-9]+)', label) for label in labels):
             return None
         query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not _TRACKING.match(k)])
-        return urlunsplit(('https', host, parts.path or '/', query, ''))
+        url = urlunsplit(('https', host, parts.path or '/', query, ''))
+        return url if len(url) <= 2048 else None
     except (ValueError, UnicodeError):
         return None
 
 
 def page_closed(markdown):
     """Recognize explicit closure, not merely a deadline or missing content."""
-    return bool(isinstance(markdown, str) and re.search(
-        r'\b(?:(?:this (?:job|position|opening|role)(?: posting)? (?:is |has been |has )?)(?:no longer (?:available|open|accepting applications)|filled|closed|expired)|(?:we are |we.re )?no longer accepting applications (?:for this (?:role|position|job))|applications (?:for this (?:job|role|position) )?are closed)\b', markdown, re.I))
+    return isinstance(markdown, str) and bool(re.search(
+        r"^[ \t#*]*(?:this (?:job|position|opening|role)(?: posting)? (?:is |has been |has )?"
+        r"(?:no longer (?:available|open|accepting applications)|filled|closed|expired)"
+        r"|(?:we are |we['’]re )?no longer accepting applications for this (?:role|position|job)"
+        r"|applications (?:for this (?:job|role|position) )?are closed)"
+        r"(?:[.!](?=\s|$)|[.!* \t]*$)", markdown, re.I | re.M))
 
 
 def verify_page(url, markdown, title):
@@ -66,7 +74,8 @@ def verify_page(url, markdown, title):
     if not company or len(company) > 100:
         return None
     company_token = re.sub(r'[^a-z0-9]', '', company.casefold())
-    host_token = re.sub(r'[^a-z0-9]', '', urlsplit(url).hostname.split('.')[-2])
+    domain = _SUFFIXES.privatesuffix(urlsplit(url).hostname) or ''
+    host_token = domain.partition('.')[0].replace('-', '')
     if len(company_token) < 3 or company_token != host_token:
         return None
     links = re.findall(r'\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)', markdown)
