@@ -17,7 +17,7 @@ def main():
     processed = skipped = 0
     failures = []
     for row in entries:
-        if row.get("kind") not in ("ashby", "greenhouse", "lever", "workable", "workday", "breezy", "smartrecruiters"):
+        if row.get("kind") not in ("ashby", "greenhouse", "lever", "workable", "workday", "breezy", "smartrecruiters", "teamtailor", "strider", "codelitt"):
             skipped += 1
             continue
         source = {"name": row.get("company") or row["name"], "kind": row["kind"], "url": row["url"]}
