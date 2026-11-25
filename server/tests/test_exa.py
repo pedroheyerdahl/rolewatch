@@ -62,7 +62,7 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
         assert body["startPublishedDate"] == "2026-11-18T00:00:00Z"
         assert set(body["includeDomains"]) == {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co", "apply.workable.com",
                                                "job-boards.greenhouse.io", "boards.greenhouse.io", "myworkdayjobs.com",
-                                               "breezy.hr", "jobs.smartrecruiters.com"}
+                                               "breezy.hr", "jobs.smartrecruiters.com", "teamtailor.com", "careers.flylance.com", "www.onstrider.com", "hirelitt.codelitt.dev"}
         assert sent.full_url == "https://api.exa.ai/search"
         exa.search("First search")
         assert "startPublishedDate" not in json.loads(request.call_args.args[0].data)
@@ -99,3 +99,16 @@ def test_reordered_terms_keep_exa_query_text_and_batches_stable():
                 "skills": ["Retrieval", "Evaluation", "Orchestration"]}
     reordered = {field: list(reversed(terms)) for field, terms in criteria.items()}
     assert configured_queries({"criteria": criteria}) == configured_queries({"criteria": reordered})
+
+
+def test_data_roles_have_independent_brazil_regional_searches_without_changing_existing_batches():
+    queries = dict(configured_queries({}))
+    assert "Principal Data Engineer; Senior Agent Systems Engineer" in queries["Target roles 1"]
+    assert "Senior Applied AI Engineer; Staff Data Engineer; Technical Head of Data" in queries["Target roles 2"]
+    for title in ("Senior Data Engineer", "Senior Data Platform Engineer", "Data Architect", "Senior Data Scientist"):
+        assert queries[f"Target role: {title}"] == f"Employer job postings for {title}. Remote from Brazil, Latin America, LATAM, Americas or worldwide."
+
+
+def test_independent_data_searches_respect_profile_titles_and_residence():
+    queries = dict(configured_queries({"criteria": {"titles": ["Data Architect"], "skills": [], "residence": "PT"}}))
+    assert queries == {"Target role: Data Architect": "Employer job postings for Data Architect. Remote from Portugal or worldwide."}

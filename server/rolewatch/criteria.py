@@ -9,12 +9,14 @@ from .collector import _COUNTRIES
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+DATA_TITLES = ("Senior Data Engineer", "Senior Data Platform Engineer", "Data Architect", "Senior Data Scientist")
 
 
 class SearchCriteria(BaseModel):
     titles: list[Term] = Field(max_length=12, default=[
         "Senior Applied AI Engineer", "Senior Agent Systems Engineer", "Forward Deployed AI Engineer",
         "Hands-on AI Architect", "Staff Data Engineer", "Principal Data Engineer", "Technical Head of Data",
+        *DATA_TITLES,
     ])
     skills: list[Term] = Field(max_length=24, default=[
         "Production agent orchestration", "Agent runtime", "Context engineering", "Hybrid retrieval",
@@ -84,10 +86,15 @@ def configured_queries(profile: dict) -> list[tuple[str, str]]:
     """Each target term appears in one bounded query. Discovery only."""
     criteria = criteria_from(profile)
     plan = []
+    independent = {title.casefold() for title in DATA_TITLES}
     for field, label, batch_size in (("titles", "Target roles", 4), ("skills", "Target work", 8)):
-        terms = sorted(criteria[field], key=str.casefold)
+        terms = sorted((term for term in criteria[field] if field != "titles" or term.casefold() not in independent), key=str.casefold)
         groups = [terms[i:i + batch_size] for i in range(0, len(terms), batch_size)]
         for index, group in enumerate(groups, 1):
             suffix = f" {index}" if len(groups) > 1 else ""
             plan.append((label + suffix, "Employer job postings for any of: " + "; ".join(group) + ". Remote from " + _COUNTRIES["names"].get(criteria["residence"], criteria["residence"]) + " or worldwide."))
+    country = _COUNTRIES["names"][criteria["residence"]]
+    location = "Brazil, Latin America, LATAM, Americas" if criteria["residence"] == "BR" else country
+    for title in sorted((term for term in criteria["titles"] if term.casefold() in independent), key=str.casefold):
+        plan.append((f"Target role: {title}", f"Employer job postings for {title}. Remote from {location} or worldwide."))
     return plan

@@ -1,12 +1,14 @@
 """Collect public employer boards into normalized, evidence-preserving postings."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
 from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 import json
 import re
 from urllib.error import HTTPError
-from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import unquote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 MAX_RESPONSE_BYTES = 60_000_000
@@ -30,12 +32,15 @@ _BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
 _TENANT = r"[a-z0-9][a-z0-9-]{0,62}"
 _WORKDAY_HOST = re.compile(rf"({_TENANT})\.wd[0-9]+\.myworkdayjobs\.com")
 _BREEZY_HOST = re.compile(rf"({_TENANT})\.breezy\.hr")
+_TEAMTAILOR_HOST = re.compile(rf"(?:{_TENANT}\.teamtailor\.com|careers\.flylance\.com)")
+_TEAMTAILOR_POSTING = re.compile(r"/jobs/(\d+)(?:-[A-Za-z0-9-]+)?")
+_STRIDER_POSTING = re.compile(r"/jobs/[a-z0-9-]+-([0-9a-f]{8})")
 _WORKDAY_SITE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
 _WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({_WORKDAY_SITE})(/job/(?:[^/?#]+/)*[^/?#]+)")
 _BREEZY_POSTING = re.compile(r"/p/(([0-9a-f]{14})(?:-[A-Za-z0-9-]+)?)")
 _SMART_POSTING = re.compile(rf"/({_WORKDAY_SITE})/(\d+)(?:-[^/]+)?")
-DETAIL_BOARDS = frozenset(("workday", "breezy", "smartrecruiters"))
-PUBLIC_JOB_DOMAINS = ("myworkdayjobs.com", "breezy.hr", "jobs.smartrecruiters.com")
+DETAIL_BOARDS = frozenset(("workday", "breezy", "smartrecruiters", "teamtailor", "strider"))
+PUBLIC_JOB_DOMAINS = ("myworkdayjobs.com", "breezy.hr", "jobs.smartrecruiters.com", "teamtailor.com", "careers.flylance.com", "www.onstrider.com", "hirelitt.codelitt.dev")
 # kind: (API hosts, board route, query that returns complete postings)
 _ROUTES = {
     "ashby": (("api.ashbyhq.com",), re.compile(r"^/posting-api/job-board/([^/]+)/?$"), "includeCompensation=true"),
@@ -44,6 +49,9 @@ _ROUTES = {
     "workable": (("apply.workable.com",), re.compile(r"^/api/v1/widget/accounts/([^/]+)/?$"), "details=true"),
     "workday": (_WORKDAY_HOST, re.compile(rf"/wday/cxs/({_TENANT})/{_WORKDAY_SITE}/jobs/?"), ""),
     "breezy": (_BREEZY_HOST, re.compile(r"/(json)/?"), ""),
+    "codelitt": (("hirelitt.codelitt.dev",), re.compile(r"/(careers)/?"), ""),
+    "strider": (("www.onstrider.com",), re.compile(r"/(jobs)/?"), ""),
+    "teamtailor": (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?"), ""),
     "smartrecruiters": (("api.smartrecruiters.com",), re.compile(rf"/v1/companies/({_WORKDAY_SITE})/postings/?"), ""),
 }
 SOURCE_KINDS = tuple(_ROUTES)
@@ -121,6 +129,10 @@ def detail_board_lead(parts, path):
         kind, name, board = "workday", tenant[1], f"https://{host}/wday/cxs/{tenant[1]}/{site}/jobs"
     elif (tenant := _BREEZY_HOST.fullmatch(host)) and (match := _BREEZY_POSTING.fullmatch(path)):
         kind, name, board, req = "breezy", tenant[1], f"https://{host}/json", match[2]
+    elif host == "www.onstrider.com" and (match := _STRIDER_POSTING.fullmatch(path)):
+        kind, name, board, req = "strider", "Strider", "https://www.onstrider.com/jobs", match[1]
+    elif _TEAMTAILOR_HOST.fullmatch(host) and (match := _TEAMTAILOR_POSTING.fullmatch(path)):
+        kind, name, board, req = "teamtailor", host.split(".")[0], f"https://{host}/jobs", match[1]
     elif host == "jobs.smartrecruiters.com" and (match := _SMART_POSTING.fullmatch(path)):
         name, req = match.groups()
         kind, board = "smartrecruiters", f"https://api.smartrecruiters.com/v1/companies/{name}/postings"
@@ -149,6 +161,8 @@ def ats_lead(url: str):
     if not parts:
         return None
     path = _opening_path(parts)
+    if parts.hostname == "hirelitt.codelitt.dev" and (match := re.fullmatch(r"/careers/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", path)):
+        return {"name": "Codelitt", "kind": "codelitt", "url": "https://hirelitt.codelitt.dev/careers"}, match[1]
     if parts.hostname == "careers.turing.com" and (match := re.fullmatch(r"/job/apply/(\d+)", path)):
         return {"name": "Turing", "kind": "greenhouse",
                 "url": "https://boards-api.greenhouse.io/v1/boards/turing/jobs"}, match[1]
@@ -232,6 +246,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), residence="BR") -> li
     """Fetch one ATS board and return its listed postings, normalized."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
+    if kind == "codelitt":
+        from .codelitt import collect as collect_codelitt
+        return collect_codelitt(source)
     if kind in DETAIL_BOARDS:
         return _collect_detail_board(source, exact_urls, known_urls, residence)
     payload = _fetch_json(f"{source['url']}?{_ROUTES[kind][2]}")
@@ -265,7 +282,12 @@ def _pages(fetch, rows_key, total_key, identity):
 def _exact_routes(source, urls, *, strict):
     routes = {}
     for url in urls:
-        parts = https_parts(url)
+        try:
+            parts = https_parts(url)
+        except ValueError:
+            if strict:
+                raise
+            continue
         path = re.sub(r"/(?:apply|application)$", "", parts.path.rstrip("/"))
         lead = detail_board_lead(parts, path)
         if not lead or lead[0]["url"].casefold() != source["url"].casefold():
@@ -391,11 +413,158 @@ def _smart_detail(source, req):
             "place_labels": [label], "workplaceType": workplace, "first_published": data.get("releasedDate")}
 
 
+class _JobBoardHTML(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links, self.scripts = [], []
+        self.script = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "a" and attrs.get("href"):
+            self.links.append(attrs["href"])
+        if tag == "script" and attrs.get("type") == "application/ld+json":
+            self.script = True
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.script = False
+
+    def handle_data(self, data):
+        if self.script:
+            self.scripts.append(data)
+
+
+def _structured_job_detail(source, path):
+    url = "https://" + urlsplit(source["url"]).hostname + path
+    try:
+        html = _fetch(url, "text/html").decode("utf-8", errors="replace")
+    except HTTPError as exc:
+        if exc.code in (404, 410):
+            return None
+        raise
+    parser = _JobBoardHTML()
+    parser.feed(html)
+    jobs = []
+    for script in parser.scripts:
+        try:
+            data = json.loads(script)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data.get("@type") == "JobPosting":
+            jobs.append(data)
+    if len(jobs) != 1:
+        raise ValueError(f"Invalid {source['kind']} posting details")
+    return _structured_job(source, url, jobs[0])
+
+
+def _structured_job(source, url, job):
+    kind = source["kind"]
+    lead = ats_lead(url)
+    if not lead or lead[0]["url"] != source["url"] or not isinstance(job, dict) or job.get("@type") != "JobPosting":
+        raise ValueError(f"Invalid {kind} posting details")
+    req = lead[1]
+    identifier = job.get("identifier")
+    value = identifier.get("value") if isinstance(identifier, dict) else identifier
+    if type(value) not in (str, int):
+        raise ValueError(f"Invalid {kind} posting identifier")
+    value = str(value)
+    if kind == "strider":
+        value = value.split("-", 1)[0]
+    if value != req or not job.get("title") or not job.get("description"):
+        raise ValueError(f"Invalid {kind} posting identity or description")
+    deadline = job.get("validThrough")
+    if deadline:
+        if not isinstance(deadline, str):
+            raise ValueError("Invalid posting deadline")
+        now = datetime.now(UTC)
+        if len(deadline) == 10:
+            expired = date.fromisoformat(deadline) < now.date()
+        else:
+            end = datetime.fromisoformat(deadline)
+            expired = (end if end.tzinfo else end.replace(tzinfo=UTC)) <= now
+        if expired:
+            return None
+    requirements = job.get("applicantLocationRequirements") or []
+    if isinstance(requirements, dict):
+        requirements = [requirements]
+    places = [item.get("name") for item in requirements if isinstance(item, dict) and item.get("name")]
+    screening = list(places)
+    # Teamtailor can put the client location in metadata even when the employer
+    # explicitly names other eligible locations in its remote-work terms.
+    if kind == "teamtailor":
+        explicit_remote = re.findall(
+            r"(?im)(?:^|(?<=[.!?]) )[ \t]*((?:(?:fully )?remote from |(?:type|location):[ \t]*remote[ \t]*\|[ \t]*)[^.!?\n]{2,200})(?=[.!?\n]|$)",
+            _plain(job["description"]),
+        )
+        screening.extend(explicit_remote)
+    locations = job.get("jobLocation") or []
+    if isinstance(locations, dict):
+        locations = [locations]
+    for location in locations:
+        if isinstance(location, dict):
+            address = location.get("address") or {}
+            if isinstance(address, dict):
+                label = ", ".join(str(address[k]) for k in ("addressLocality", "addressRegion", "addressCountry") if address.get(k))
+                if label:
+                    places.append(label)
+    return {"id": req, "title": job["title"], "url": url, "description": job["description"],
+            "company": job.get("hiringOrganization"), "place_labels": places, "screening_locations": screening,
+            "workplaceType": "Remote" if job.get("jobLocationType") == "TELECOMMUTE" else None,
+            "first_published": job.get("datePosted"), "baseSalary": job.get("baseSalary")}
+
+
+def _teamtailor_feed(source):
+    feed_url = source["url"] + ".json"
+    page = feed_url
+    visited = set()
+    rows = []
+    while page:
+        if page in visited:
+            raise ValueError("Repeated Teamtailor feed page")
+        visited.add(page)
+        feed = _fetch_json(page)
+        if (not isinstance(feed, dict) or not str(feed.get("version", "")).startswith("https://jsonfeed.org/version/")
+                or not isinstance(feed.get("items"), list)):
+            raise ValueError("Invalid Teamtailor feed")
+        for item in feed["items"]:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid Teamtailor feed item")
+            row = _structured_job(source, item.get("url"), item.get("_jobposting"))
+            if row is not None:
+                rows.append(row)
+        next_url = feed.get("next_url")
+        if next_url is None:
+            break
+        if not isinstance(next_url, str) or not next_url:
+            raise ValueError("Invalid Teamtailor feed pagination")
+        page = urljoin(page, next_url)
+        parts = _parts(page)
+        if not parts or parts.fragment or page.split("?", 1)[0] != feed_url:
+            raise ValueError("Invalid Teamtailor feed pagination")
+    return rows
+
+
 def _collect_detail_board(source, exact_urls, known_urls, residence):
     kind, board = source["kind"], source["url"]
     exact = _exact_routes(source, exact_urls or known_urls, strict=bool(exact_urls))
     search_terms = (_COUNTRIES["names"].get(residence, residence), "Worldwide remote")
-    if kind == "breezy":
+    if kind == "strider":
+        if not exact_urls:
+            parser = _JobBoardHTML()
+            parser.feed(_fetch(board, "text/html").decode("utf-8"))
+            listed = _exact_routes(source, [urljoin(board, link) for link in parser.links], strict=False)
+            if not listed:
+                raise ValueError("Strider returned no recognizable opening links")
+            exact.update(listed)
+        targets = sorted(exact.values())
+        fetch = lambda path: _structured_job_detail(source, path)
+    elif kind == "teamtailor":
+        if not exact_urls:
+            return _normalize_board_rows(source, _teamtailor_feed(source))
+        targets = sorted(exact.values())
+        fetch = lambda path: _structured_job_detail(source, path)
+    elif kind == "breezy":
         rows = _fetch_json(board)
         if not isinstance(rows, list) or not all(isinstance(row, dict) and row.get("id") for row in rows):
             raise ValueError("Invalid Breezy board response")
@@ -425,6 +594,10 @@ def _collect_detail_board(source, exact_urls, known_urls, residence):
         targets = sorted(targets)
     with ThreadPoolExecutor(max_workers=3) as pool:
         rows = [row for row in pool.map(fetch, targets) if row is not None]
+    return _normalize_board_rows(source, rows)
+
+
+def _normalize_board_rows(source, rows):
     postings = {}
     for row in rows:
         employer = row.get("company")
@@ -615,6 +788,40 @@ def _location(kind, raw):
     return labels, scope, evidence
 
 
+def _structured_salary(salary):
+    if not isinstance(salary, dict):
+        return "Not disclosed", None
+    value = salary.get("value")
+    amount = value if isinstance(value, dict) else {"value": value}
+    currency = str(salary.get("currency") or "").strip().upper()
+    period = str(amount.get("unitText") or "").strip().upper()
+
+    def number(field):
+        try:
+            n = Decimal(str(amount.get(field)))
+        except InvalidOperation:
+            return None
+        return n if n.is_finite() and 0 < n < 10**12 else None
+
+    low, high, fixed = (number(field) for field in ("minValue", "maxValue", "value"))
+    if low and high and low > high:
+        return "Not disclosed", None
+    if low and high:
+        label = f"{low:,f} – {high:,f}"
+    elif high:
+        label = f"Up to {high:,f}"
+    elif low:
+        label = f"From {low:,f}"
+    elif fixed:
+        label = f"{fixed:,f}"
+    else:
+        return "Not disclosed", None
+    maximum = high or fixed
+    annual = {"YEAR": 1, "MONTH": 12}.get(period)
+    top = float(maximum * annual) if maximum and annual and currency == "USD" else None
+    return " ".join(filter(None, (currency, label, period.lower()))), top
+
+
 def _salary(kind, raw, residence="BR"):
     """Published pay, and its annual USD maximum when the ATS structures one that applies to this role."""
     text, top = "", None
@@ -629,6 +836,8 @@ def _salary(kind, raw, residence="BR"):
                    and part.get("interval") == "1 YEAR" and part.get("currencyCode") == "USD"
                    and isinstance(part.get("maxValue"), (int, float))]
         text, top = _plain(pay.get("compensationTierSummary")), max(amounts, default=None)
+    elif kind in ("teamtailor", "strider"):
+        return _structured_salary(raw.get("baseSalary"))
     elif kind == "breezy" and isinstance(raw.get("salary"), str):
         text = _plain(raw["salary"])
     elif kind == "lever":

@@ -1,3 +1,4 @@
+import json
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -122,3 +123,92 @@ def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, 
     assert opening["location_scope"] == scope
     decision = facts_gate(opening, {"criteria": {"residence": "BR"}, "languages": []})
     assert (decision["outcome"] if decision else None) == ("excluded" if scope == "excluded" else None)
+
+
+def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):
+    url = "https://virtasant.teamtailor.com/jobs/123-engineer"
+    board, _ = ats_lead(url)
+    feed_url = board["url"] + ".json"
+    job = {"@type": "JobPosting", "identifier": "123", "title": "Engineer", "description": "Build data systems",
+           "applicantLocationRequirements": {"name": "United States"}, "jobLocationType": "TELECOMMUTE",
+           "jobLocation": {"address": {"addressRegion": "Latin America"}},
+           "baseSalary": {"currency": "USD", "value": {"minValue": 50000, "maxValue": 60000, "unitText": "YEAR"}}}
+    item = {"url": url, "_jobposting": job}
+    def feed(items, **fields):
+        return {"version": "https://jsonfeed.org/version/1.1", "items": items, **fields}
+    pages = {feed_url: feed([item], next_url="?page=2"),
+             feed_url + "?page=2": feed([{"url": url.replace("123", "124"),
+                                          "_jobposting": {**job, "identifier": 124, "validThrough": "2000-01-01"}}])}
+    calls = []
+    def fetch(target, accept, payload=None):
+        calls.append(target)
+        if target == url:
+            return f'<script type="application/ld+json">{json.dumps(job)}</script>'.encode()
+        return json.dumps(pages[target]).encode()
+    monkeypatch.setattr(collector, "_fetch", fetch)
+    posting, = collector.collect(board)
+    assert calls == list(pages)
+    assert posting["salary_usd_max"] == 60000 and "60,000" in posting["salary"]
+    assert posting["location_scope"] == "excluded"
+    assert collector.collect(board, exact_urls=[url]) == [posting]
+    assert calls[-1] == url
+    job["validThrough"] = "2000-01-01T23:00:00-03:00"
+    assert collector.collect(board, exact_urls=[url]) == []
+    job["validThrough"] = "2099-01-01"
+    assert collector.collect(board, exact_urls=[url]) == [posting]
+    job["identifier"] = ["123"]
+    with pytest.raises(ValueError, match="identifier"):
+        collector.collect(board, exact_urls=[url])
+
+
+@pytest.mark.parametrize("next_url", ["https://other.teamtailor.com/jobs.json", "/profile", "?page=2"])
+def test_teamtailor_feed_rejects_invalid_or_repeated_pagination(monkeypatch, next_url):
+    board, _ = ats_lead("https://virtasant.teamtailor.com/jobs/123-engineer")
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        return {"version": "https://jsonfeed.org/version/1.1", "items": [], "next_url": next_url}
+    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    with pytest.raises(ValueError):
+        collector.collect(board)
+    assert all(url.startswith(board["url"] + ".json") for url in calls)
+
+
+@pytest.mark.parametrize(("currency", "value", "expected"), [
+    ("USD", {"minValue": 60000, "unitText": "YEAR"}, None),
+    ("EUR", {"maxValue": 60000, "unitText": "YEAR"}, None),
+    ("USD", {"value": "5000", "unitText": "MONTH"}, 60000),
+    ("USD", {"maxValue": 50, "unitText": "HOUR"}, None),
+])
+def test_structured_pay_keeps_published_terms(currency, value, expected):
+    text, top = collector._structured_salary({"currency": currency, "value": value})
+    assert currency in text and top == expected
+
+
+def test_strider_verifies_slug_against_structured_job_and_ignores_unrelated_links(monkeypatch):
+    url = "https://www.onstrider.com/jobs/ai-engineer-90e69ec9"
+    board, req = ats_lead(url)
+    listing = '<a href="/jobs/skills/python">Python</a><a href="/jobs/ai-engineer-90e69ec9">Engineer</a>'
+    detail = json.dumps({"@type": "JobPosting", "identifier": {"value": "90e69ec9-aca4-4eb2-b9d6-4bbfe12adafa"},
+                         "title": "AI Engineer", "description": "Build production agents.", "jobLocationType": "TELECOMMUTE",
+                         "applicantLocationRequirements": [{"name": "Brazil"}]})
+    monkeypatch.setattr(collector, "_fetch", lambda target, accept: (listing if target == board["url"] else
+                        f'<script type="application/ld+json">{detail}</script>').encode())
+    job, = collector.collect(board)
+    assert job["raw"]["id"] == req and job["location_scope"] == "brazil"
+    with pytest.raises(ValueError, match="identity"):
+        collector.collect(board, exact_urls=[url.replace(req, "12345678")])
+
+
+@pytest.mark.parametrize("terms", ["Remote from Latin America on US time zones.", "Type: Remote | Brazil, Mexico, Chile, or Colombia"])
+def test_teamtailor_keeps_explicit_remote_region_alongside_client_metadata(monkeypatch, terms):
+    url = "https://careers.flylance.com/jobs/745538-engineer"
+    board, _ = ats_lead(url)
+    detail = {"@type": "JobPosting", "identifier": {"value": "745538"}, "title": "Engineer",
+              "description": "Serve US clients. " + terms,
+              "applicantLocationRequirements": {"name": "United States"}, "jobLocationType": "TELECOMMUTE"}
+    monkeypatch.setattr(collector, "_fetch", lambda *args:
+                        f'<script type="application/ld+json">{json.dumps(detail)}</script>'.encode())
+    job, = collector.collect(board, exact_urls=[url])
+    assert job["location_scope"] == "brazil"
+    assert "United States" in job["location_evidence"] and terms.rstrip(".") in job["location_evidence"]
