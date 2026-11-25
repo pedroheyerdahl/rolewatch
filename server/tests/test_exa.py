@@ -112,3 +112,16 @@ def test_data_roles_have_independent_brazil_regional_searches_without_changing_e
 def test_independent_data_searches_respect_profile_titles_and_residence():
     queries = dict(configured_queries({"criteria": {"titles": ["Data Architect"], "skills": [], "residence": "PT"}}))
     assert queries == {"Target role: Data Architect": "Employer job postings for Data Architect. Remote from Portugal or worldwide."}
+
+
+def test_open_search_omits_domain_and_date_filters_and_keeps_new_hosts(monkeypatch):
+    monkeypatch.setenv("EXA_API_KEY", "test-fixture-key")
+    with patch.object(exa.OPENER, "open") as request:
+        request.return_value.__enter__.return_value.read.return_value = json.dumps({
+            "results": [{"url": "https://newemployer.com/openings/123?utm_source=search"},
+                        {"url": "https://newemployer.com/openings/123#apply"},
+                        {"url": "https://127.0.0.1/internal"}]}).encode()
+        leads, _ = exa.search("remote research engineering positions", open_web=True)
+        body = json.loads(request.call_args.args[0].data)
+        assert "includeDomains" not in body and "startPublishedDate" not in body
+        assert [lead["url"] for lead in leads] == ["https://newemployer.com/openings/123"]

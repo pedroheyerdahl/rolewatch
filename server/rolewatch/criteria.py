@@ -98,3 +98,44 @@ def configured_queries(profile: dict) -> list[tuple[str, str]]:
     for title in sorted((term for term in criteria["titles"] if term.casefold() in independent), key=str.casefold):
         plan.append((f"Target role: {title}", f"Employer job postings for {title}. Remote from {location} or worldwide."))
     return plan
+
+
+def open_web_queries(profile: dict) -> list[tuple[str, str]]:
+    """Build a bounded, employer-blind search plan from the saved criteria."""
+    criteria = criteria_from(profile)
+    country = _COUNTRIES["names"][criteria["residence"]]
+    location = "Brazil, Latin America, LATAM, Americas" if criteria["residence"] == "BR" else country
+    plan = []
+    def add(label, terms):
+        plan.append((label, f"Remote jobs for {terms}. Remote from {location} or worldwide."))
+
+    for offset in range(0, len(criteria["titles"]), 6):
+        add(f"Open web roles {offset // 6 + 1}", "; ".join(criteria["titles"][offset:offset + 6]))
+
+    remaining = list(criteria["skills"])
+    families = (
+        ("AI research and evaluation", ("evaluation", "evals", "ai research", "machine learning research"),
+         "AI research engineer or research engineer for LLM evaluation"),
+        ("Analytics engineering", ("data model", "data platform", "analytics engineer"),
+         "Analytics engineer or data platform engineer"),
+    )
+    for label, triggers, variants in families:
+        matches = [term for term in remaining if any(trigger in term.casefold() for trigger in triggers)]
+        title_match = any(trigger in title.casefold() for title in criteria["titles"] for trigger in triggers)
+        if label == "AI research and evaluation" and not any(
+            word in (" " + term.casefold() + " ")
+            for term in criteria["titles"] + criteria["skills"]
+            for word in (" ai ", "llm", "agent", "machine learning")
+        ):
+            continue
+        if matches or title_match:
+            if label == "AI research and evaluation" and any(
+                phrase in term.casefold() for term in criteria["titles"] + criteria["skills"]
+                for phrase in ("data engineer", "data platform", "data pipeline")
+            ):
+                variants = "AI research and LLM evaluation engineering production data pipelines experiments"
+            add(f"Open web {label}", variants + ("; " + "; ".join(matches) if matches else ""))
+            remaining = [term for term in remaining if term not in matches]
+    if remaining:
+        add("Open web work", "; ".join(remaining))
+    return plan

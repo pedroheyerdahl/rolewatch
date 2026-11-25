@@ -353,6 +353,7 @@ def search_stack(monkeypatch):
         assert "Brazil" in query
         return LEADS, 0.007
 
+    monkeypatch.setattr(exa, "open_web_queries", lambda _profile: [])
     monkeypatch.setattr(exa, "configured_queries", lambda _profile: [("first", "query one"), ("second", "query two")])
     monkeypatch.setattr(exa, "hacker_news", lambda _previous: ([], 0, []))
     monkeypatch.setattr(exa, "search", search)
@@ -437,3 +438,47 @@ def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessm
         assert retried == {"state": "queued", "attempts": 0, "error": None}
         conn.execute("DELETE FROM assessments WHERE version=%s", (task["version"],))
         conn.execute("DELETE FROM jobs WHERE id=%s", (task["job_id"],))
+
+
+def test_open_web_discovery_keeps_unknown_hosts_and_verifies_before_screening(search_stack, monkeypatch):
+    client, _ = search_stack
+    url = "https://tulipsoftware.com/careers/engineer"
+    index = "https://tulipsoftware.com/careers"
+    pages = {url: ("# Data Engineer\nCompany: Tulip Software\nLocation: Remote, Brazil\n"
+                   "## Responsibilities\n- Build and operate data pipelines.\n"
+                   "[Apply now](https://tulipsoftware.com/apply/engineer)", "Data Engineer | Tulip Software"),
+             index: ("# Careers\nBrowse our open positions.", "Careers | Tulip Software")}
+    monkeypatch.setattr(exa, "configured_queries", lambda profile: [])
+    monkeypatch.setattr(exa, "open_web_queries", lambda profile: [("Open web work", "Remote data engineering jobs")])
+    def search(query, *, open_web):
+        assert open_web and "tulip" not in query.lower()
+        return [{"url": u, "title": "Search result", "highlight": ""} for u in pages], 0.01
+    monkeypatch.setattr(exa, "search", search)
+    monkeypatch.setattr(exa, "get_live_pages", lambda urls: {u: pages[u] for u in urls})
+    run = start_search(client)
+    worker.process_run(run)
+    with db() as conn:
+        leads = {r["url"]: r for r in conn.execute("SELECT * FROM discovery_leads WHERE run_id=%s", (run["id"],))}
+        assert leads[index]["state"] == "unverified" and leads[index]["job_id"] is None
+        job = leads[url]["job_id"]
+        assert job and leads[url]["state"] == "verified" and leads[url]["board"] is None
+        assert conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND on_board", (job,)).fetchone()
+        assert conn.execute("SELECT 1 FROM assessments WHERE job_id=%s", (job,)).fetchone()
+        receipt = next(r for r in conn.execute("SELECT sources FROM runs WHERE id=%s", (run["id"],)).fetchone()["sources"]
+                       if r["id"].startswith("exa:"))
+        assert receipt["domains"] == []
+    # Absence from future search results cannot close a role. A weekly page
+    # recheck can, once the employer explicitly marks the opening closed.
+    with db() as conn:
+        conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run["id"],))
+        settle_run(conn, run["id"])
+        conn.execute("UPDATE runs SET created_at=now()-interval '8 days' WHERE id=%s", (run["id"],))
+    monkeypatch.setattr(exa, "search", lambda *args, **kwargs: ([], 0))
+    monkeypatch.setattr(exa, "get_live_pages", lambda urls: {u: ("This position is closed.", "Data Engineer") for u in urls})
+    later = start_search(client)
+    worker.process_run(later)
+    with db() as conn:
+        lead = conn.execute("SELECT query,state FROM discovery_leads WHERE run_id=%s AND url=%s",
+                            (later["id"], url)).fetchone()
+        assert lead == {"query": "Open web recheck", "state": "not_listed"}
+        assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job,)).fetchone()["on_board"]
