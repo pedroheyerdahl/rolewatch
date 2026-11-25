@@ -423,7 +423,7 @@ def runs(workspace: Workspace = "real"):
                    (SELECT COALESCE(jsonb_agg(failure), '[]') FROM (
                       SELECT jsonb_build_object('name',x->>'name','error',x->>'error') AS failure
                       FROM jsonb_array_elements(r.sources) x WHERE x->>'state'='error'
-                      UNION SELECT jsonb_build_object('name',COALESCE(board->>'name','Exa page verification'),'error',error)
+                      UNION SELECT jsonb_build_object('name',board->>'name','error',error)
                       FROM discovery_leads WHERE run_id=r.id AND state='board_unavailable'
                    ) failures) AS source_failures
             FROM (SELECT * FROM runs WHERE (kind='demo')=%s ORDER BY created_at DESC LIMIT 50) r

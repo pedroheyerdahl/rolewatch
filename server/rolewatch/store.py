@@ -2,7 +2,6 @@
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 from uuid import uuid4
 from urllib.parse import parse_qsl, urlsplit
@@ -58,21 +57,12 @@ def identity_keys(posting):
     for url in (posting.get("url"), posting.get("application_url")):
         if not url:
             continue
-        try:
-            parts = urlsplit(url)
-            path = parts.path.rstrip("/")
-            if path.endswith("/application"):
-                path = path[:-len("/application")].rstrip("/")
-            uuid = re.search(r"/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", path, re.I)
-            if uuid and company and title:
-                keys.add("uuid:" + digest([uuid.group(1).lower(), company, title]))
-        except ValueError:
-            continue
         if lead := ats_lead(url):
             board, req = lead
             keys.add("ats:" + posting_key(board["kind"], board["url"], req).casefold())
             continue
         try:
+            parts = urlsplit(url)
             host = parts.hostname or ""
             query = sorted((name, value) for name, value in parse_qsl(parts.query)
                            if not name.lower().startswith("utm_") and name.lower() not in ("ref", "source", "trk"))
@@ -326,36 +316,17 @@ def ingest_posting(conn, posting, profile, mode, run_id):
     if keys:
         conn.execute("SELECT pg_advisory_xact_lock(111919)")
     match = find_job_identity(conn, keys)
-    # Older indexed records predate UUID aliases. Search only matching employer/title rows.
-    uuid_keys = [key for key in keys if key.startswith("uuid:")]
-    if uuid_keys and posting["key"].startswith("web:") and (not match or match["id"] == native):
-        candidates = conn.execute("""SELECT id,status,posting->>'key' AS key,identity_keys,posting,url,company,title
-            FROM jobs WHERE duplicate_of IS NULL AND lower(regexp_replace(trim(company),'\\s+',' ','g'))=%s
-            AND lower(regexp_replace(trim(title),'\\s+',' ','g'))=%s""",
-            (" ".join(posting.get("company", "").casefold().split()),
-             " ".join(posting.get("title", "").casefold().split()))).fetchall()
-        candidates = [row for row in candidates if set(uuid_keys) & set(identity_keys(
-            {**row["posting"], **{name: row[name] for name in ("url", "company", "title")}}))]
-        if match and all(row["id"] != match["id"] for row in candidates):
-            candidates.append(match)
-        if candidates:
-            match = min(candidates, key=lambda row: (row["status"] not in APPLIED_STATUSES,
-                        row["status"] == "Not applied yet", row["key"].startswith("web:"), row["id"]))
-    # A web sighting must not replace a still-active native board representation,
-    # including when the canonical ID was originally created from the web page.
-    active_board = match and posting["key"].startswith("web:") and conn.execute(
-        "SELECT 1 FROM job_sources WHERE job_id=%s AND on_board AND source_id NOT LIKE 'web:%%' LIMIT 1",
-        (match["id"],)).fetchone()
-    if match and (active_board or match["id"] != native):
+    if match and match["id"] != native:
         job_id = match["id"]
         remember_identities(conn, job_id, keys)
-        if match["status"] != "Not applied yet":
-            return job_id, False, "tracked"
-        if active_board or suppression == "known":
-            record_run_posting(conn, run_id, job_id, "reused")
-            return job_id, False, "verified"
-        queued = version_posting(conn, {**posting, "key": match["key"]}, profile, mode, run_id)
-        return job_id, queued, "verified"
+        if match["status"] == "Not applied yet":
+            if suppression == "known":
+                record_run_posting(conn, run_id, job_id, "reused")
+                return job_id, False, "verified"
+            # Refresh the canonical record from whichever source is still listing it.
+            queued = version_posting(conn, {**posting, "key": match["key"]}, profile, mode, run_id)
+            return job_id, queued, "verified"
+        return job_id, False, "tracked"
     if suppression == "known":
         return None, False, suppression
     queued = version_posting(conn, posting, profile, mode, run_id)
