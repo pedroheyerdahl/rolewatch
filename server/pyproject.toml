@@ -12,6 +12,7 @@ dependencies = [
   "langgraph-checkpoint-postgres>=3,<4",
   "psycopg[binary,pool]>=3.2,<4",
   "pypdf>=7,<8",
+  "publicsuffixlist>=1,<2",
 ]
 
 [dependency-groups]

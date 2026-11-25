@@ -58,6 +58,10 @@ def identity_keys(posting):
     for url in (posting.get("url"), posting.get("application_url")):
         if not url:
             continue
+        lead = ats_lead(url)
+        # Employer pages may link every opening to the same application form.
+        if posting.get("key", "").startswith("web:") and url != posting.get("url") and not lead:
+            continue
         try:
             parts = urlsplit(url)
             path = parts.path.rstrip("/")
@@ -68,7 +72,7 @@ def identity_keys(posting):
                 keys.add("uuid:" + digest([uuid.group(1).lower(), company, title]))
         except ValueError:
             continue
-        if lead := ats_lead(url):
+        if lead:
             board, req = lead
             keys.add("ats:" + posting_key(board["kind"], board["url"], req).casefold())
             continue

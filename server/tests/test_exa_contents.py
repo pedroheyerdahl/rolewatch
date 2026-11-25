@@ -18,9 +18,10 @@ def test_fresh_results_preserve_input_identity_and_links(monkeypatch):
                                                   {'anchor': 'Careers', 'url': 'https://employer.test/jobs'}]}}],
             'statuses': [{'id': url, 'status': 'success', 'source': 'livecrawl'}],
         }).encode()
-        pages = exa_client.get_live_pages([url])
+        pages = exa_client.get_live_pages([url, url + "x" * 2048])
         request = opener.call_args.args[0]
         assert request.full_url == 'https://api.exa.ai/contents'
+        assert json.loads(request.data)['urls'] == [url]
         assert json.loads(request.data)['maxAgeHours'] == 0
         assert pages == {url: ('Apply [here](https://employer.test/apply)\n[Apply now](https://employer.test/form)', 'AI Engineer')}
 

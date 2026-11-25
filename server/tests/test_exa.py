@@ -10,6 +10,8 @@ from rolewatch import exa, exa_client
 
 @pytest.mark.parametrize(("url", "kind", "req"), [
     ("https://jobs.ashbyhq.com/Acme/abc/application?utm_source=foo", "ashby", "abc"),
+    ("https://careers.turing.com/job/5819904004", "greenhouse", "5819904004"),
+    ("https://careers.turing.com/job/apply/5819904004", "greenhouse", "5819904004"),
     ("https://jobs.eu.lever.co/acme/abc/apply", "lever", "abc"),
     ("https://boards.greenhouse.io/acme/jobs/42?gh_src=x", "greenhouse", "42"),
     ("https://apply.workable.com/acme/j/37A90941C3/apply", "workable", "37a90941c3"),

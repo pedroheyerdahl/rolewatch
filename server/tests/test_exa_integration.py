@@ -482,3 +482,32 @@ def test_open_web_discovery_keeps_unknown_hosts_and_verifies_before_screening(se
                             (later["id"], url)).fetchone()
         assert lead == {"query": "Open web recheck", "state": "not_listed"}
         assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job,)).fetchone()["on_board"]
+
+
+@pytest.mark.parametrize('stop_at_search', [False, True])
+def test_exa_stop_skips_remaining_web_requests_and_still_checks_boards(search_stack, monkeypatch, stop_at_search):
+    client, calls = search_stack
+    web = [{'url': f'https://acme.com/jobs/{i}', 'title': 'Engineer', 'highlight': ''} for i in range(11)]
+
+    def search(query, **kwargs):
+        if stop_at_search and 'stop' in query:
+            raise exa.SearchError('Rate limited', stop=True)
+        return [*web, *LEADS], 0
+
+    contents_calls = []
+    def contents(urls):
+        contents_calls.append(urls)
+        raise exa.ContentsError('Rate limited', stop=True)
+
+    monkeypatch.setattr(exa, 'configured_queries', lambda _: [])
+    monkeypatch.setattr(exa, 'open_web_queries', lambda _: [('roles', 'roles'), ('stop', 'stop')])
+    monkeypatch.setattr(exa, 'search', search)
+    monkeypatch.setattr(exa, 'get_live_pages', contents)
+    run = start_search(client)
+    worker.process_run(run)
+    assert len(contents_calls) == (0 if stop_at_search else 1)
+    assert calls['boards']
+    with db() as conn:
+        states = conn.execute("SELECT state,error FROM discovery_leads WHERE run_id=%s AND board IS NULL",
+                              (run['id'],)).fetchall()
+        assert len(states) == 11 and all(row == {'state': 'board_unavailable', 'error': 'Rate limited'} for row in states)

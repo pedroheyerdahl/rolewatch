@@ -163,7 +163,7 @@ def ats_lead(url: str):
     path = _opening_path(parts)
     if parts.hostname == "hirelitt.codelitt.dev" and (match := re.fullmatch(r"/careers/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", path)):
         return {"name": "Codelitt", "kind": "codelitt", "url": "https://hirelitt.codelitt.dev/careers"}, match[1]
-    if parts.hostname == "careers.turing.com" and (match := re.fullmatch(r"/job/apply/(\d+)", path)):
+    if parts.hostname == "careers.turing.com" and (match := re.fullmatch(r"/job/(?:apply/)?(\d+)", path)):
         return {"name": "Turing", "kind": "greenhouse",
                 "url": "https://boards-api.greenhouse.io/v1/boards/turing/jobs"}, match[1]
     if parts.hostname not in _BOARDS:

@@ -729,6 +729,15 @@ wheels = [
 ]
 
 [[package]]
+name = "publicsuffixlist"
+version = "1.1.2.20261125"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/d1/dd039c75cfa6cfc0754208e1b74c1766155b1b6ccfec1a605fd726044e7c/publicsuffixlist-1.1.2.20261125.tar.gz", hash = "sha256:b1bb846d1892533320925c149fd61d2c3d2ef794b639618fb1102f457ebcf21b", size = 108338, upload-time = "2026-11-25T12:40:24.134Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4f/dd/cc107dc2200d2c410ef43ec7534fb9a0690904feaf1967952bed91c68435/publicsuffixlist-1.1.2.20261125-py3-none-any.whl", hash = "sha256:507949fd2a48b78f9891a8fe93f2d54a07975d4ac08417fbb0da2cd6c30ead31", size = 111047, upload-time = "2026-11-25T12:40:22.851Z" },
+]
+
+[[package]]
 name = "pydantic"
 version = "2.14.4"
 source = { registry = "https://pypi.org/simple" }
@@ -1012,6 +1021,7 @@ dependencies = [
     { name = "langgraph" },
     { name = "langgraph-checkpoint-postgres" },
     { name = "psycopg", extra = ["binary", "pool"] },
+    { name = "publicsuffixlist" },
     { name = "pypdf" },
     { name = "uvicorn" },
 ]
@@ -1030,6 +1040,7 @@ requires-dist = [
     { name = "langgraph", specifier = ">=1,<2" },
     { name = "langgraph-checkpoint-postgres", specifier = ">=3,<4" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2,<4" },
+    { name = "publicsuffixlist", specifier = ">=1,<2" },
     { name = "pypdf", specifier = ">=7,<8" },
     { name = "uvicorn", specifier = ">=0.34,<1" },
 ]

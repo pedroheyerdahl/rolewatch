@@ -185,7 +185,8 @@ def discovery_run(run):
             web_leads.append(lead)
         else:
             by_board[lead["board"]["url"]].append(lead)
-    _verify_web_leads(run["id"], profile, web_leads)
+    stop_error = next((r["error"] for r in receipts if r.get("stop")), None)
+    _verify_web_leads(run["id"], profile, web_leads, stop_error)
     for board_url, leads in by_board.items():
         board = sources.get(board_url) or {**leads[0]["board"], "id": digest(board_url)[:20]}
         try:
@@ -231,17 +232,22 @@ def _record_result(conn, run_id, profile, lead, posting, source_id, state, *, er
     return queued
 
 
-def _verify_web_leads(run_id, profile, leads):
+def _verify_web_leads(run_id, profile, leads, stop_error=None):
     # Commit each batch atomically so a restarted run only revisits pending leads.
     for start in range(0, len(leads), 10):
         batch = leads[start:start + 10]
         try:
+            if stop_error:
+                raise ContentsError(stop_error, stop=True)
             pages = get_live_pages([lead["url"] for lead in batch])
         except ContentsError as exc:
+            failed = leads[start:] if exc.stop else batch
             with db() as conn:
                 conn.execute("""UPDATE discovery_leads SET state='board_unavailable', error=%s
                                 WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
-                             (str(exc)[:200], run_id, [lead["url"] for lead in batch]))
+                             (str(exc)[:200], run_id, [lead["url"] for lead in failed]))
+            if exc.stop:
+                return
             continue
         with db() as conn:
             queued = 0
