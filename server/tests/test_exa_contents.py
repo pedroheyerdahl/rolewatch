@@ -1,0 +1,67 @@
+import json
+from unittest.mock import patch
+from urllib.error import URLError
+
+import pytest
+
+from rolewatch import exa_client
+
+
+def test_fresh_results_preserve_input_identity_and_links(monkeypatch):
+    monkeypatch.setenv('EXA_API_KEY', 'fixture')
+    url = 'https://revelo.com/job?ref=1'
+    with patch.object(exa_client.OPENER, 'open') as opener:
+        opener.return_value.__enter__.return_value.read.return_value = json.dumps({
+            'results': [{'id': url, 'url': url, 'title': 'AI Engineer',
+                         'text': 'Apply [here](https://employer.test/apply)',
+                         'extras': {'richLinks': [{'anchor': 'Apply now', 'url': 'https://employer.test/form'},
+                                                  {'anchor': 'Careers', 'url': 'https://employer.test/jobs'}]}}],
+            'statuses': [{'id': url, 'status': 'success', 'source': 'livecrawl'}],
+        }).encode()
+        pages = exa_client.get_live_pages([url, url + "x" * 2048])
+        request = opener.call_args.args[0]
+        assert request.full_url == 'https://api.exa.ai/contents'
+        assert json.loads(request.data)['urls'] == [url]
+        assert json.loads(request.data)['maxAgeHours'] == 0
+        assert pages == {url: ('Apply [here](https://employer.test/apply)\n[Apply now](https://employer.test/form)', 'AI Engineer')}
+
+
+def test_failed_page_is_unverified_and_transport_failure_raises(monkeypatch):
+    monkeypatch.setenv('EXA_API_KEY', 'fixture')
+    url = 'https://example.test/job'
+    with patch.object(exa_client.OPENER, 'open') as opener:
+        opener.return_value.__enter__.return_value.read.return_value = json.dumps({
+            'results': [], 'statuses': [{'id': url, 'status': 'error'}],
+        }).encode()
+        assert exa_client.get_live_pages([url]) == {}
+        opener.side_effect = URLError('unavailable')
+        with pytest.raises(exa_client.ContentsError):
+            exa_client.get_live_pages([url])
+
+
+def test_shared_transport_preserves_stop_policy_for_search_and_contents(monkeypatch):
+    from urllib.error import HTTPError
+    from rolewatch import exa
+
+    monkeypatch.setenv('EXA_API_KEY', 'fixture')
+    with patch.object(exa_client.OPENER, 'open', side_effect=HTTPError('https://api.exa.ai', 429, '', {}, None)):
+        with pytest.raises(exa.SearchError) as search_error:
+            exa.search('query')
+        with pytest.raises(exa_client.ContentsError) as contents_error:
+            exa_client.get_live_pages(['https://example.test/job'])
+    assert search_error.value.stop is True
+    assert contents_error.value.stop is True
+
+
+@pytest.mark.parametrize('body', [b'not json', b'x' * 2_000_001, b'{"error": "unavailable"}'])
+def test_invalid_provider_responses_raise_in_both_flows(monkeypatch, body):
+    from rolewatch import exa
+
+    monkeypatch.setenv('EXA_API_KEY', 'fixture')
+    with patch.object(exa_client.OPENER, 'open') as opener:
+        opener.return_value.__enter__.return_value.read.return_value = body
+        with pytest.raises(exa.SearchError) as search_error:
+            exa.search('query')
+        with pytest.raises(exa_client.ContentsError):
+            exa_client.get_live_pages(['https://example.test/job'])
+    assert not search_error.value.stop
