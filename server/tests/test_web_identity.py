@@ -36,3 +36,28 @@ def test_web_duplicate_keeps_active_native_and_tracked_status(monkeypatch):
         conn.execute("UPDATE jobs SET status='Submitted' WHERE id=%s", (resolved,))
         assert ingest_posting(conn, web, {'facts': [], 'languages': []}, 'manual', run) == (resolved, False, 'tracked')
         conn.rollback()
+
+
+def test_web_first_then_active_board_does_not_thrash(monkeypatch):
+    import os
+    import pytest
+    from rolewatch.store import db, enqueue_run, ingest_posting, initialize, record_presence
+    test_db = os.getenv('ROLEWATCH_TEST_DB_URL')
+    if not test_db:
+        pytest.skip('requires a disposable Postgres database')
+    monkeypatch.setenv('DATABASE_URL', test_db)
+    initialize()
+    uid = '4ab47068-65ee-4f77-bf67-e930f9e29498'
+    web = {'company': 'Example', 'title': 'Engineer', 'key': 'web:example-2',
+           'url': 'https://example.com/careers/' + uid, 'description': 'Web content'}
+    ats = {**web, 'key': 'ashby:test:' + uid, 'url': 'https://jobs.ashbyhq.com/example/' + uid,
+           'description': 'Native content'}
+    profile = {'facts': [], 'languages': []}
+    with db() as conn:
+        run = enqueue_run(conn, 'live')
+        canonical, _, _ = ingest_posting(conn, web, profile, 'manual', run)
+        assert ingest_posting(conn, ats, profile, 'manual', run)[0] == canonical
+        record_presence(conn, 'native-board', [canonical])
+        assert ingest_posting(conn, web, profile, 'manual', run)[:2] == (canonical, False)
+        assert conn.execute('SELECT posting FROM jobs WHERE id=%s', (canonical,)).fetchone()['posting']['description'] == 'Native content'
+        conn.rollback()

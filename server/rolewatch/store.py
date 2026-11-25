@@ -341,16 +341,20 @@ def ingest_posting(conn, posting, profile, mode, run_id):
         if candidates:
             match = min(candidates, key=lambda row: (row["status"] not in APPLIED_STATUSES,
                         row["status"] == "Not applied yet", row["key"].startswith("web:"), row["id"]))
+    # A web sighting must not replace a still-active native board representation,
+    # including when the canonical ID was originally created from the web page.
+    if (match and posting["key"].startswith("web:")
+            and conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND on_board AND source_id NOT LIKE 'web:%%' LIMIT 1", (match["id"],)).fetchone()):
+        remember_identities(conn, match["id"], keys)
+        if match["status"] != "Not applied yet":
+            return match["id"], False, "tracked"
+        record_run_posting(conn, run_id, match["id"], "reused")
+        return match["id"], False, "verified"
     if match and match["id"] != native:
         job_id = match["id"]
         remember_identities(conn, job_id, keys)
         if match["status"] == "Not applied yet":
             if suppression == "known":
-                record_run_posting(conn, run_id, job_id, "reused")
-                return job_id, False, "verified"
-            # Preserve the richer native posting while its board still lists the job.
-            if (posting["key"].startswith("web:")
-                    and conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND on_board AND source_id NOT LIKE 'web:%%' LIMIT 1", (job_id,)).fetchone()):
                 record_run_posting(conn, run_id, job_id, "reused")
                 return job_id, False, "verified"
             # Refresh the canonical record from whichever source is still listing it.
