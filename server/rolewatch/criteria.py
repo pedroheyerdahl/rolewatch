@@ -82,6 +82,10 @@ def criteria_from(profile: dict) -> dict:
     return SearchCriteria(**profile.get("criteria", {})).model_dump()
 
 
+def _search_location(residence):
+    return "Brazil, Latin America, LATAM, Americas" if residence == "BR" else _COUNTRIES["names"][residence]
+
+
 def configured_queries(profile: dict) -> list[tuple[str, str]]:
     """Each target term appears in one bounded query. Discovery only."""
     criteria = criteria_from(profile)
@@ -93,8 +97,7 @@ def configured_queries(profile: dict) -> list[tuple[str, str]]:
         for index, group in enumerate(groups, 1):
             suffix = f" {index}" if len(groups) > 1 else ""
             plan.append((label + suffix, "Employer job postings for any of: " + "; ".join(group) + ". Remote from " + _COUNTRIES["names"].get(criteria["residence"], criteria["residence"]) + " or worldwide."))
-    country = _COUNTRIES["names"][criteria["residence"]]
-    location = "Brazil, Latin America, LATAM, Americas" if criteria["residence"] == "BR" else country
+    location = _search_location(criteria["residence"])
     for title in sorted((term for term in criteria["titles"] if term.casefold() in independent), key=str.casefold):
         plan.append((f"Target role: {title}", f"Employer job postings for {title}. Remote from {location} or worldwide."))
     return plan
@@ -103,8 +106,7 @@ def configured_queries(profile: dict) -> list[tuple[str, str]]:
 def open_web_queries(profile: dict) -> list[tuple[str, str]]:
     """Build a bounded, employer-blind search plan from the saved criteria."""
     criteria = criteria_from(profile)
-    country = _COUNTRIES["names"][criteria["residence"]]
-    location = "Brazil, Latin America, LATAM, Americas" if criteria["residence"] == "BR" else country
+    location = _search_location(criteria["residence"])
     plan = []
     def add(label, terms):
         plan.append((label, f"Remote jobs for {terms}. Remote from {location} or worldwide."))
@@ -113,29 +115,22 @@ def open_web_queries(profile: dict) -> list[tuple[str, str]]:
         add(f"Open web roles {offset // 6 + 1}", "; ".join(criteria["titles"][offset:offset + 6]))
 
     remaining = list(criteria["skills"])
-    families = (
-        ("AI research and evaluation", ("evaluation", "evals", "ai research", "machine learning research"),
-         "AI research engineer or research engineer for LLM evaluation"),
-        ("Analytics engineering", ("data model", "data platform", "analytics engineer"),
-         "Analytics engineer or data platform engineer"),
-    )
-    for label, triggers, variants in families:
+    profile_terms = " | ".join((criteria["titles"] + remaining)).casefold()
+
+    def add_family(label, triggers, variants):
+        if not any(trigger in profile_terms for trigger in triggers):
+            return
         matches = [term for term in remaining if any(trigger in term.casefold() for trigger in triggers)]
-        title_match = any(trigger in title.casefold() for title in criteria["titles"] for trigger in triggers)
-        if label == "AI research and evaluation" and not any(
-            word in (" " + term.casefold() + " ")
-            for term in criteria["titles"] + criteria["skills"]
-            for word in (" ai ", "llm", "agent", "machine learning")
-        ):
-            continue
-        if matches or title_match:
-            if label == "AI research and evaluation" and any(
-                phrase in term.casefold() for term in criteria["titles"] + criteria["skills"]
-                for phrase in ("data engineer", "data platform", "data pipeline")
-            ):
-                variants = "AI research and LLM evaluation engineering production data pipelines experiments"
-            add(f"Open web {label}", variants + ("; " + "; ".join(matches) if matches else ""))
-            remaining = [term for term in remaining if term not in matches]
+        add(f"Open web {label}", "; ".join([variants, *matches]))
+        remaining[:] = [term for term in remaining if term not in matches]
+
+    if any(word in f" {profile_terms} " for word in (" ai ", "llm", "agent", "machine learning")):
+        research = "AI research engineer or research engineer for LLM evaluation"
+        if any(term in profile_terms for term in ("data engineer", "data platform", "data pipeline")):
+            research = "AI research and LLM evaluation engineering production data pipelines experiments"
+        add_family("AI research and evaluation", ("evaluation", "evals", "ai research", "machine learning research"), research)
+    add_family("Analytics engineering", ("data model", "data platform", "analytics engineer"),
+               "Analytics engineer or data platform engineer")
     if remaining:
         add("Open web work", "; ".join(remaining))
     return plan

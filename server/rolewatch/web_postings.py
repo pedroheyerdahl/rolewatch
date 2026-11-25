@@ -1,5 +1,4 @@
 """Conservative verification of supplied live page text; never fetch pages."""
-import ipaddress
 import re
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -24,11 +23,6 @@ def public_url(value):
                 or not re.fullmatch(r'[a-z][a-z0-9-]*', labels[-1])
                 or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in labels)):
             return None
-        try:
-            ipaddress.ip_address(host)
-            return None
-        except ValueError:
-            pass
         if all(re.fullmatch(r'(?:0x[0-9a-f]+|[0-9]+)', label) for label in labels):
             return None
         query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not _TRACKING.match(k)])

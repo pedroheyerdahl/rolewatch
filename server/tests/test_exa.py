@@ -5,7 +5,7 @@ import pytest
 
 from rolewatch.criteria import configured_queries
 
-from rolewatch import exa
+from rolewatch import exa, exa_client
 
 
 @pytest.mark.parametrize(("url", "kind", "req"), [
@@ -41,7 +41,7 @@ def test_unknown_or_untrusted_urls_are_never_fetched_as_boards(url):
 
 def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(monkeypatch):
     monkeypatch.setenv("EXA_API_KEY", "test-fixture-key")
-    with patch.object(exa.OPENER, "open") as request:
+    with patch.object(exa_client.OPENER, "open") as request:
         response = request.return_value.__enter__.return_value
         response.read.return_value = json.dumps({
             "results": [
@@ -73,7 +73,7 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
 
 def test_no_key_fails_before_network(monkeypatch):
     monkeypatch.delenv("EXA_API_KEY", raising=False)
-    with patch.object(exa.OPENER, "open") as opener, pytest.raises(exa.SearchError, match="EXA_API_KEY"):
+    with patch.object(exa_client.OPENER, "open") as opener, pytest.raises(exa.SearchError, match="EXA_API_KEY"):
         exa.search("Test")
     opener.assert_not_called()
 
@@ -116,7 +116,7 @@ def test_independent_data_searches_respect_profile_titles_and_residence():
 
 def test_open_search_omits_domain_and_date_filters_and_keeps_new_hosts(monkeypatch):
     monkeypatch.setenv("EXA_API_KEY", "test-fixture-key")
-    with patch.object(exa.OPENER, "open") as request:
+    with patch.object(exa_client.OPENER, "open") as request:
         request.return_value.__enter__.return_value.read.return_value = json.dumps({
             "results": [{"url": "https://newemployer.com/openings/123?utm_source=search"},
                         {"url": "https://newemployer.com/openings/123#apply"},

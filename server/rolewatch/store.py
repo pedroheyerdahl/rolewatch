@@ -59,7 +59,8 @@ def identity_keys(posting):
         if not url:
             continue
         try:
-            path = urlsplit(url).path.rstrip("/")
+            parts = urlsplit(url)
+            path = parts.path.rstrip("/")
             if path.endswith("/application"):
                 path = path[:-len("/application")].rstrip("/")
             uuid = re.search(r"/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", path, re.I)
@@ -72,7 +73,6 @@ def identity_keys(posting):
             keys.add("ats:" + posting_key(board["kind"], board["url"], req).casefold())
             continue
         try:
-            parts = urlsplit(url)
             host = parts.hostname or ""
             query = sorted((name, value) for name, value in parse_qsl(parts.query)
                            if not name.lower().startswith("utm_") and name.lower() not in ("ref", "source", "trk"))
@@ -343,24 +343,19 @@ def ingest_posting(conn, posting, profile, mode, run_id):
                         row["status"] == "Not applied yet", row["key"].startswith("web:"), row["id"]))
     # A web sighting must not replace a still-active native board representation,
     # including when the canonical ID was originally created from the web page.
-    if (match and posting["key"].startswith("web:")
-            and conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND on_board AND source_id NOT LIKE 'web:%%' LIMIT 1", (match["id"],)).fetchone()):
-        remember_identities(conn, match["id"], keys)
-        if match["status"] != "Not applied yet":
-            return match["id"], False, "tracked"
-        record_run_posting(conn, run_id, match["id"], "reused")
-        return match["id"], False, "verified"
-    if match and match["id"] != native:
+    active_board = match and posting["key"].startswith("web:") and conn.execute(
+        "SELECT 1 FROM job_sources WHERE job_id=%s AND on_board AND source_id NOT LIKE 'web:%%' LIMIT 1",
+        (match["id"],)).fetchone()
+    if match and (active_board or match["id"] != native):
         job_id = match["id"]
         remember_identities(conn, job_id, keys)
-        if match["status"] == "Not applied yet":
-            if suppression == "known":
-                record_run_posting(conn, run_id, job_id, "reused")
-                return job_id, False, "verified"
-            # Refresh the canonical record from whichever source is still listing it.
-            queued = version_posting(conn, {**posting, "key": match["key"]}, profile, mode, run_id)
-            return job_id, queued, "verified"
-        return job_id, False, "tracked"
+        if match["status"] != "Not applied yet":
+            return job_id, False, "tracked"
+        if active_board or suppression == "known":
+            record_run_posting(conn, run_id, job_id, "reused")
+            return job_id, False, "verified"
+        queued = version_posting(conn, {**posting, "key": match["key"]}, profile, mode, run_id)
+        return job_id, queued, "verified"
     if suppression == "known":
         return None, False, suppression
     queued = version_posting(conn, posting, profile, mode, run_id)

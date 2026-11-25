@@ -1,18 +1,15 @@
 """Discover openings across the web and verify each against its posting before screening."""
-import json
 import os
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlunsplit
-from urllib.request import Request
 
 from psycopg.types.json import Jsonb
 
-from .collector import (DETAIL_BOARDS, OPENER, PUBLIC_JOB_DOMAINS, _BOARDS, _fetch_json, _opening_path,
+from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, _BOARDS, _fetch_json, _opening_path,
                         _parts, _COUNTRIES, ats_lead, collect, posting_key)
 from .criteria import configured_queries, criteria_from, open_web_queries
-from .exa_contents import ContentsError, get_live_pages
+from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
 from .web_postings import page_closed, public_url, verify_page
 from .store import assessment_mode, db, digest, ingest_posting, lead_suppression, profile_data, record_presence
 
@@ -23,42 +20,15 @@ _SEARCH_DOMAINS = [*_BOARDS, *PUBLIC_JOB_DOMAINS]
 _HN_API = "https://hacker-news.firebaseio.com/v0"
 
 
-class SearchError(RuntimeError):
-    def __init__(self, message: str, *, stop=False):
-        super().__init__(message)
-        self.stop = stop
-
-
 def search(query: str, since: str | None = None, *, open_web=False) -> tuple[list[dict], float | None]:
     """Run a board-scoped or employer-blind Exa search."""
-    key = os.getenv("EXA_API_KEY", "").strip()
-    if not key:
-        raise SearchError("Set EXA_API_KEY in .env and recreate the worker.", stop=True)
     payload = {"query": query, "type": "auto", "numResults": WEB_RESULTS_PER_QUERY if open_web else RESULTS_PER_QUERY,
                "contents": {"highlights": True}}
     if not open_web:
         payload.update(includeDomains=_SEARCH_DOMAINS, userLocation="BR")
     if since:
         payload["startPublishedDate"] = since
-    request = Request(
-        "https://api.exa.ai/search",
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", "x-api-key": key},
-        method="POST",
-    )
-    try:
-        with OPENER.open(request, timeout=25) as response:
-            body = response.read(2_000_001)
-        if len(body) > 2_000_000:
-            raise SearchError("Exa response exceeded the size limit.")
-        result = json.loads(body)
-    except HTTPError as error:
-        raise SearchError(f"Exa returned HTTP {error.code}. Check the key, credits, or rate limit.",
-                          stop=error.code in (401, 402, 403, 429)) from None
-    except (URLError, OSError, ValueError):
-        raise SearchError("Exa did not return a readable search response.") from None
-    if not isinstance(result, dict) or not isinstance(result.get("results"), list):
-        raise SearchError("Exa did not return a result list.")
+    result = post("search", payload)
     leads = {}
     for item in result["results"][:payload["numResults"]]:
         parts = _parts(item.get("url")) if isinstance(item, dict) else None
@@ -241,22 +211,24 @@ def discovery_run(run):
         with db() as conn:
             count = 0
             for lead in leads:
-                posting = posted.get(lead["requisition"])
-                job_id = None
-                if posting:
-                    job_id, queued, state = ingest_posting(conn, posting, profile, assessment_mode("live"), run["id"])
-                    count += queued
-                    if job_id:
-                        record_presence(conn, board["id"], [job_id])
-                    if state == "tracked":
-                        state = "known"
-                else:
-                    state = "not_listed"
-                conn.execute(
-                    """UPDATE discovery_leads SET state=%s,job_id=%s WHERE run_id=%s AND url=%s""",
-                    (state, job_id, run["id"], lead["url"]),
-                )
+                count += _record_result(conn, run["id"], profile, lead, posted.get(lead["requisition"]),
+                                        board["id"], "not_listed")
             conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (count, run["id"]))
+
+
+def _record_result(conn, run_id, profile, lead, posting, source_id, state, *, error=None):
+    """Persist a verified lead and its presence in the same transaction."""
+    job_id, queued = None, False
+    if posting:
+        job_id, queued, state = ingest_posting(conn, posting, profile, assessment_mode("live"), run_id)
+        if job_id:
+            record_presence(conn, source_id, [job_id])
+        if state == "tracked":
+            state = "known"
+    conn.execute("""UPDATE discovery_leads SET state=%s,job_id=%s,error=%s
+                    WHERE run_id=%s AND url=%s""",
+                 (state, job_id, error, run_id, lead["url"]))
+    return queued
 
 
 def _verify_web_leads(run_id, profile, leads):
@@ -279,22 +251,11 @@ def _verify_web_leads(run_id, profile, leads):
                 closed = bool(page and page_closed(page[0]))
                 posting = verify_page(url, *page) if page and not closed else None
                 presence = "web:" + digest(url)[:20]
-                job_id = None
-                state = "unverified"
                 if closed:
-                    state = "not_listed"
                     record_presence(conn, presence, [], complete=True)
-                elif posting:
-                    job_id, added, state = ingest_posting(conn, posting, profile, assessment_mode("live"), run_id)
-                    queued += added
-                    if job_id:
-                        record_presence(conn, presence, [job_id])
-                    if state == "tracked":
-                        state = "known"
-                reason = None
-                if state == "unverified":
-                    reason = ("Page did not establish a specific employer opening with application evidence."
-                              if page else "Fresh page content was unavailable.")
-                conn.execute("""UPDATE discovery_leads SET state=%s, job_id=%s, error=%s
-                                WHERE run_id=%s AND url=%s""", (state, job_id, reason, run_id, url))
+                state = "not_listed" if closed else "unverified"
+                reason = None if closed or posting else (
+                    "Page did not establish a specific employer opening with application evidence."
+                    if page else "Fresh page content was unavailable.")
+                queued += _record_result(conn, run_id, profile, lead, posting, presence, state, error=reason)
             conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (queued, run_id))
