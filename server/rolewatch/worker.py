@@ -166,7 +166,7 @@ def process_assessment(task, graph):
         if not paused and data["outcome"] in ("strong", "plausible"):
             # An employer with one matching role is worth checking on every search. Discovery
             # already resolved the board; a public job URL does not always name it.
-            for lead in conn.execute("SELECT DISTINCT board FROM discovery_leads WHERE job_id=%s", (task["job_id"],)).fetchall():
+            for lead in conn.execute("SELECT DISTINCT board FROM discovery_leads WHERE board IS NOT NULL AND job_id=%s", (task["job_id"],)).fetchall():
                 watch_board(conn, **lead["board"])
         if task["run_id"]:
             settle_run(conn, task["run_id"])
@@ -239,7 +239,7 @@ def main():
             if job["status"] in APPLIED_STATUSES:
                 watch_board(ownership, **{**board, "name": job["company"]})
         for lead in ownership.execute("""SELECT DISTINCT l.board FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
-                                         WHERE j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
+                                         WHERE l.board IS NOT NULL AND j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
             watch_board(ownership, **lead["board"])
         ownership.commit()
         saver.setup()
