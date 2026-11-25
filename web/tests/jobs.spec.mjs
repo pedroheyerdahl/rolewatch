@@ -28,7 +28,7 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   const atlas = page.getByRole('button', { name: /Atlas Data.*Staff Data Platform Engineer/ });
   await expect(atlas).toBeVisible();
   await atlas.click();
-  await expect(detail.getByRole('link', { name: /posting|application/i })).toBeVisible();
+  await expect(detail.getByRole('link', { name: 'View job description' })).toHaveAttribute('href', 'https://demo.rolewatch.test/jobs/data');
   await detail.getByRole('button', { name: 'Mark applied' }).click();
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
   await expect(atlas).toHaveCount(0);

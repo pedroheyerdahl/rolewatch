@@ -202,7 +202,8 @@ export function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onAppl
   const prompt = (action: 'skip' | 'restore') => { setReason(''); setPending({ action, id: job.id, version: job.version, status: job.status, title: job.title, company: job.company }); };
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
   const unacted = job.status === 'Not applied yet';
-  const applying = unacted ? job.application_url || job.url : job.url || job.application_url;
+  // Some imported jobs only have a saved application form.
+  const hasPosting = job.url && !/\/(?:apply|application|job\/apply\/\d+)\/?(?:[?#].*)?$/i.test(job.url);
   const evidence = job.evidence.filter((item) => item.fact_ids.some((id) => factNames.has(id)));
   const needsReview = unacted && job.review_pending;
   const original = job.restored_screening;
@@ -230,7 +231,7 @@ export function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onAppl
     <div className="application-actions" aria-label="Application actions">
       {(job.screened_out || job.status === 'Decided not to apply') && <><button disabled={busy} onClick={() => void onRestore('', job.id, job.version, job.status)}>Restore to inbox</button>
         <button className="quiet" disabled={busy} onClick={() => prompt('restore')}>Restore with reason</button></>}
-      {applying && <a className="button-link" href={applying} target="_blank" rel="noreferrer">{applying === job.application_url ? 'Open application' : 'Open posting'} ↗</a>}
+      {hasPosting && <a className="button-link" href={job.url} target="_blank" rel="noreferrer">View job description ↗</a>}
       {unacted && !job.screened_out && <>
         <button className="quiet" disabled={busy} onClick={() => void onApplication('Submitted')}>Mark applied</button>
         <button className="quiet" disabled={busy}
