@@ -17,7 +17,7 @@ from .retrieval import embedding_mode
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when the screening rules change so every open posting is assessed again.
-POLICY = "2026-11-v3"
+POLICY = "2026-11-v4"
 STATUSES = (
     "Not applied yet", "Decided not to apply", "Submitted", "Interviewing",
     "Offer", "Rejected", "Incomplete", "Unknown",
@@ -48,8 +48,23 @@ def posting_id(posting: dict) -> str:
     return digest(posting["key"])[:24]
 
 
+def copy_identity(posting):
+    """Same-board copies with different requisitions need matching advertised terms."""
+    url = posting.get("url")
+    lead = ats_lead(url) if url else None
+    description = " ".join((posting.get("description") or "").split())
+    location = posting.get("location") or ""
+    title = " ".join((posting.get("title") or "").casefold().split())
+    if not (lead and location and title and len(description) >= 250):
+        return None
+    fields = [lead[0]["url"], title, description]
+    for value in (location, posting.get("location_evidence") or location, posting.get("salary") or ""):
+        fields.append(" ".join(value.casefold().split()))
+    return "copy:" + digest(fields)
+
+
 def identity_keys(posting):
-    """Strong opening aliases: the exact requisition and the normalized application link."""
+    """Opening aliases from application links, requisition IDs and exact board copies."""
     if (posting.get("raw") or {}).get("demo"):
         return []
     company = " ".join(posting.get("company", "").casefold().split())
@@ -84,6 +99,8 @@ def identity_keys(posting):
             continue
         if parts.scheme == "https" and host and parts.path not in ("", "/"):
             keys.add("url:" + digest([host, parts.path.rstrip("/"), query, company, title]))
+    if copy := copy_identity(posting):
+        keys.add(copy)
     return sorted(keys)
 
 
@@ -96,7 +113,9 @@ def find_job_identity(conn, keys):
     ).fetchall()
     if not rows:
         return None
-    return min(rows, key=lambda row: (row["status"] not in APPLIED_STATUSES,
+    strong = {key for key in keys if not key.startswith("copy:")}
+    return min(rows, key=lambda row: (strong.isdisjoint(row["identity_keys"]),
+                                      row["status"] not in APPLIED_STATUSES,
                                       row["status"] == "Not applied yet", row["id"]))
 
 
@@ -104,6 +123,23 @@ def remember_identities(conn, job_id, keys):
     conn.execute("""UPDATE jobs SET identity_keys=ARRAY(
         SELECT DISTINCT unnest(COALESCE(identity_keys,'{}') || %s::text[]))
         WHERE id=%s AND (identity_keys IS NULL OR NOT identity_keys @> %s::text[])""", (keys, job_id, keys))
+
+
+def replace_copy_identity(conn, job_id, copy):
+    conn.execute("""UPDATE jobs SET copy_identity_indexed=true,identity_keys=ARRAY(
+        SELECT key FROM unnest(identity_keys) key WHERE key NOT LIKE 'copy:%%') || %s::text[]
+        WHERE id=%s AND (NOT copy_identity_indexed OR
+            ARRAY(SELECT key FROM unnest(identity_keys) key WHERE key LIKE 'copy:%%') <> %s::text[])""",
+        ([copy] if copy else [], job_id, [copy] if copy else []))
+
+
+def mark_duplicate(conn, job_id, canonical):
+    conn.execute("UPDATE jobs SET duplicate_of=%s WHERE id=%s", (canonical, job_id))
+    conn.execute("""INSERT INTO job_sources(job_id,source_id,last_seen_at,on_board)
+        SELECT %s,source_id,last_seen_at,on_board FROM job_sources WHERE job_id=%s
+        ON CONFLICT (job_id,source_id) DO UPDATE SET
+        last_seen_at=GREATEST(job_sources.last_seen_at,excluded.last_seen_at),
+        on_board=job_sources.on_board OR excluded.on_board""", (canonical, job_id))
 
 
 def backfill_job_identities(conn):
@@ -116,20 +152,29 @@ def backfill_job_identities(conn):
         COALESCE(a.state IN ('complete','review'),false) DESC,j.id""", (list(APPLIED_STATUSES),)).fetchall()
     for row in rows:
         posting = {**row["posting"], **{key: row[key] for key in ("url", "company", "title")}}
-        keys = identity_keys(posting)
+        keys = [key for key in identity_keys(posting) if not key.startswith("copy:")]
         match = find_job_identity(conn, keys)
         if match:
             canonical = match["id"]
-            conn.execute("UPDATE jobs SET duplicate_of=%s,identity_keys=%s WHERE id=%s",
-                         (canonical, keys, row["id"]))
-            conn.execute("""INSERT INTO job_sources(job_id,source_id,last_seen_at,on_board)
-                SELECT %s,source_id,last_seen_at,on_board FROM job_sources WHERE job_id=%s
-                ON CONFLICT (job_id,source_id) DO UPDATE SET
-                last_seen_at=GREATEST(job_sources.last_seen_at,excluded.last_seen_at),
-                on_board=job_sources.on_board OR excluded.on_board""", (canonical, row["id"]))
+            mark_duplicate(conn, row["id"], canonical)
+            remember_identities(conn, row["id"], keys)
             remember_identities(conn, canonical, keys)
         else:
             remember_identities(conn, row["id"], keys)
+    rows = conn.execute("""SELECT j.id,j.url,j.posting,j.status FROM jobs j
+        LEFT JOIN assessments a ON a.version=j.current_version
+        WHERE j.duplicate_of IS NULL AND NOT j.copy_identity_indexed
+            AND NOT COALESCE((j.posting->'raw'->>'demo')::boolean,false)
+        ORDER BY (j.status<>ALL(%s)), (j.status='Not applied yet'),
+        EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) DESC,
+        COALESCE(a.state IN ('complete','review'),false) DESC,j.id""", (list(APPLIED_STATUSES),)).fetchall()
+    for row in rows:
+        if copy := copy_identity({**row["posting"], "url": row["url"]}):
+            match = find_job_identity(conn, [copy])
+            if match and match["id"] != row["id"] and row["status"] == "Not applied yet":
+                mark_duplicate(conn, row["id"], match["id"])
+            replace_copy_identity(conn, row["id"], copy)
+    conn.execute("UPDATE jobs SET copy_identity_indexed=true WHERE NOT copy_identity_indexed")
 
 
 def search_times(conn):
@@ -239,9 +284,12 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
     profile = {key: value for key, value in profile.items() if key not in ("resume", "resume_evidence")}
-    from .collector import _location, _salary, employer_headquarters, location_for, office_location_line
+    from .collector import (_location, _salary, employer_headquarters, location_for, office_location_line,
+                            verified_employer_headquarters)
     country, hq_evidence = employer_headquarters(posting.get("description", ""))
     posting = {key: value for key, value in posting.items() if key not in ("employer_hq_country", "employer_hq_evidence")}
+    if verified := verified_employer_headquarters(posting):
+        country, hq_evidence, _ = verified
     if country:
         posting.update(employer_hq_country=country, employer_hq_evidence=hq_evidence)
     residence = criteria_from(profile)["residence"]
@@ -330,6 +378,24 @@ def ingest_posting(conn, posting, profile, mode, run_id):
     if keys:
         conn.execute("SELECT pg_advisory_xact_lock(111919)")
     match = find_job_identity(conn, keys)
+    copy = next((key for key in keys if key.startswith("copy:")), None)
+    if match and copy and set(keys).difference({copy}).isdisjoint(match["identity_keys"]):
+        # Copies share a card while their requisition aliases remain independent.
+        # If a copy is edited later, it can be assessed as a separate opening.
+        job_id = match["id"]
+        if match["status"] != "Not applied yet":
+            return job_id, False, "tracked"
+        recorded = conn.execute("SELECT 1 FROM run_postings WHERE run_id=%s AND job_id=%s",
+                                (run_id, job_id)).fetchone()
+        if recorded:
+            return job_id, False, "verified"
+        queued = version_posting(conn, {**posting, "key": match["key"]}, profile, mode, run_id)
+        return job_id, queued, "verified"
+    if not match:
+        # A previously hidden copy can become a distinct requisition after an edit.
+        conn.execute("""UPDATE jobs SET duplicate_of=NULL WHERE id=%s AND duplicate_of IS NOT NULL
+            AND EXISTS (SELECT FROM unnest(identity_keys) key WHERE key LIKE 'copy:%%')
+            AND (%s::text IS NULL OR NOT %s=ANY(identity_keys))""", (native, copy, copy))
     # Older indexed records predate UUID aliases. Search only matching employer/title rows.
     uuid_keys = [key for key in keys if key.startswith("uuid:")]
     if uuid_keys and posting["key"].startswith("web:") and (not match or match["id"] == native):
@@ -352,18 +418,20 @@ def ingest_posting(conn, posting, profile, mode, run_id):
         (match["id"],)).fetchone()
     if match and (active_board or match["id"] != native):
         job_id = match["id"]
-        remember_identities(conn, job_id, keys)
+        remember_identities(conn, job_id, [key for key in keys if key != copy])
         if match["status"] != "Not applied yet":
             return job_id, False, "tracked"
         if active_board or suppression == "known":
             record_run_posting(conn, run_id, job_id, "reused")
             return job_id, False, "verified"
         queued = version_posting(conn, {**posting, "key": match["key"]}, profile, mode, run_id)
+        replace_copy_identity(conn, job_id, copy)
         return job_id, queued, "verified"
     if suppression == "known":
         return None, False, suppression
     queued = version_posting(conn, posting, profile, mode, run_id)
-    remember_identities(conn, native, keys)
+    remember_identities(conn, native, [key for key in keys if key != copy])
+    replace_copy_identity(conn, native, copy)
     return native, queued, suppression or "verified"
 
 

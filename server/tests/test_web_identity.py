@@ -70,3 +70,52 @@ def test_shared_form_does_not_merge_distinct_web_openings():
     assert set(identity_keys(first)).isdisjoint(identity_keys(second))
     ats = 'https://jobs.lever.co/acme/exact'
     assert set(identity_keys({**first, 'application_url': ats})) & set(identity_keys({'url': ats}))
+
+
+def test_same_board_reposts_require_matching_content_location_and_pay():
+    original = {
+        "company": "encora10", "title": "Senior Data Engineer", "location": "Campinas",
+        "description": "Build and operate the data platform and own pipeline reliability. " * 6,
+        "url": "https://job-boards.greenhouse.io/encora10/jobs/5252786007",
+    }
+    copy = {**original, "url": "https://job-boards.greenhouse.io/encora10/jobs/5303899007",
+            "description": "  ".join(original["description"].split())}
+    assert set(identity_keys(original)) & set(identity_keys(copy))
+    for changes in (
+        {"location": "Bogotá"}, {"salary": "USD 120,000"}, {"description": "Different team and responsibilities"},
+        {"url": "https://job-boards.greenhouse.io/other/jobs/5303899007"},
+    ):
+        assert set(identity_keys(original)).isdisjoint(identity_keys({**copy, **changes}))
+
+
+def test_existing_reposts_reconcile_and_changed_requisition_can_return(monkeypatch):
+    import os
+    import pytest
+    from rolewatch.store import (backfill_job_identities, db, enqueue_run, ingest_posting,
+                                 initialize, posting_id, record_presence, record_status, version_posting)
+    test_db = os.getenv("ROLEWATCH_TEST_DB_URL")
+    if not test_db:
+        pytest.skip("requires a disposable Postgres database")
+    monkeypatch.setenv("DATABASE_URL", test_db)
+    initialize()
+    profile = {"facts": [], "languages": []}
+    first = {"key": "first-copy-test", "company": "Acme", "title": "Data Engineer", "location": "Remote Brazil",
+             "url": "https://job-boards.greenhouse.io/acme/jobs/1101",
+             "description": "Maintain the production ingestion pipeline and the data platform. " * 6}
+    second = {**first, "key": "second-copy-test", "url": "https://job-boards.greenhouse.io/acme/jobs/1102"}
+    first_id, second_id = posting_id(first), posting_id(second)
+    with db() as conn:
+        run = enqueue_run(conn, "live")
+        for posting in (first, second):
+            version_posting(conn, posting, profile, "manual", run)
+        record_status(conn, first_id, "Submitted")
+        record_presence(conn, "acme-board", [second_id])
+        backfill_job_identities(conn)
+        backfill_job_identities(conn)
+        assert conn.execute("SELECT duplicate_of FROM jobs WHERE id=%s", (second_id,)).fetchone()["duplicate_of"] == first_id
+        assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (first_id,)).fetchone()["on_board"]
+        assert ingest_posting(conn, second, profile, "manual", run) == (first_id, False, "tracked")
+        updated = {**second, "description": "New team. " + second["description"]}
+        assert ingest_posting(conn, updated, profile, "manual", run)[:2] == (second_id, True)
+        assert conn.execute("SELECT duplicate_of FROM jobs WHERE id=%s", (second_id,)).fetchone()["duplicate_of"] is None
+        conn.rollback()

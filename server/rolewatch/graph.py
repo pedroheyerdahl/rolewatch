@@ -4,13 +4,15 @@ import os
 from functools import lru_cache
 from typing import Literal, TypedDict
 
+from langdetect import DetectorFactory, LangDetectException
+from langdetect.detector_factory import PROFILES_DIRECTORY
 from langchain.chat_models import init_chat_model
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
 from .criteria import criteria_from
-from .collector import location_for
+from .collector import location_for, verified_employer_headquarters
 from .retrieval import retrieve
 from .store import db
 
@@ -87,6 +89,29 @@ def result(outcome, reason, evidence=None, uncertainties=None):
     return dict(outcome=outcome, reason=reason, evidence=evidence or [], uncertainties=uncertainties or [])
 
 
+@lru_cache(maxsize=1)
+def description_language_detector():
+    factory = DetectorFactory()
+    factory.set_seed(0)
+    factory.load_profile(PROFILES_DIRECTORY)
+    return factory
+
+
+def portuguese_evidence(description):
+    sample = description[:4000].strip()
+    if len(sample.split()) < 20:
+        return None
+    detector = description_language_detector().create()
+    detector.append(sample)
+    try:
+        languages = detector.get_probabilities()
+    except LangDetectException:
+        return None
+    if languages and languages[0].lang == "pt" and languages[0].prob >= 0.90:
+        return sample[:500].rstrip()
+    return None
+
+
 def facts_gate(posting: dict, profile: dict) -> dict | None:
     """Exclusions provable from normalized posting fields, before any model call."""
     criteria = criteria_from(profile)
@@ -97,10 +122,16 @@ def facts_gate(posting: dict, profile: dict) -> dict | None:
                       [dict(quote=evidence, fact_ids=[])])
     hq = posting.get("employer_hq_country")
     hq_evidence = posting.get("employer_hq_evidence")
-    if (criteria["employer_preference"] == "exclude-local" and hq == criteria["residence"]
-            and hq_evidence and hq_evidence in posting.get("description", "")):
-        return result("excluded", "The employer is headquartered in your country of residence.",
-                      [dict(quote=hq_evidence, fact_ids=[])])
+    if criteria["employer_preference"] == "exclude-local":
+        verified = verified_employer_headquarters(posting)
+        if verified and verified[0] == criteria["residence"]:
+            return result("excluded", "The employer is headquartered in your country of residence.",
+                          [dict(quote=verified[1], fact_ids=[], source_url=verified[2])])
+        if hq == criteria["residence"] and hq_evidence and hq_evidence in posting.get("description", ""):
+            return result("excluded", "The employer is headquartered in your country of residence.",
+                          [dict(quote=hq_evidence, fact_ids=[])])
+    if quote := portuguese_evidence(posting.get("description") or ""):
+        return result("excluded", "The job description is in Portuguese.", [dict(quote=quote, fact_ids=[])])
     unmet = sorted(set(posting["required_languages"]) - set(profile["languages"]))
     if unmet:
         evidence = next((line for line in posting["description"].splitlines()

@@ -152,3 +152,32 @@ def test_first_pass_review_goes_to_verifier_before_human(monkeypatch, postings):
     assert calls == [0, 1, 0, 1, 0, 1]
     assert held["result"]["outcome"] == "deferred"
     assert "__interrupt__" not in held
+
+
+def test_portuguese_description_is_excluded_before_model_screening(monkeypatch, postings):
+    description = (
+        "Você vai desenvolver e manter pipelines de dados para apoiar as áreas de negócio. "
+        "Buscamos uma pessoa com experiência na construção de soluções escaláveis e na definição "
+        "de boas práticas de engenharia. Participe das decisões de arquitetura e colabore com outras equipes."
+    )
+    posting = {**postings["data"], "description": description, "title": "Senior Data Engineer"}
+    monkeypatch.setattr(graph, "evaluate", lambda *_: pytest.fail("Portuguese postings must bypass fit assessment"))
+    output = graph.build_graph(None).invoke({
+        "input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"},
+    })
+    assert output["result"]["outcome"] == "excluded"
+    assert output["result"]["reason"] == "The job description is in Portuguese."
+    assert output["result"]["evidence"][0]["quote"] in description
+
+
+@pytest.mark.parametrize("description", [
+    "Design and maintain our data platform. You will build reliable pipelines, review "
+    "architecture proposals, and work with international teams. Portuguese fluency is a plus.",
+    "Desarrollarás y mantendrás sistemas de datos fiables. Colaborarás con el equipo de ingeniería "
+    "para definir la arquitectura, mejorar el rendimiento y resolver problemas de producción.",
+    "Engenharia de dados",
+    "",
+])
+def test_posting_language_requires_confident_portuguese_body(postings, description):
+    posting = {**postings["data"], "description": description, "title": "Engenheiro de Dados"}
+    assert facts_gate(posting, DEMO_PROFILE) is None
