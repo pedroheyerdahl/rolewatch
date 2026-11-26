@@ -41,7 +41,7 @@ class SettleConn:
     def execute(self, sql, params=()):
         self.calls.append((sql, params))
         if sql.startswith("SELECT sources"):
-            return Result({"sources": self.sources, "state": self.state})
+            return Result({"sources": self.sources, "state": self.state, "kind": "search"})
         if "'queued','running'" in sql:
             return Result({"ok": 1} if self.pending else None)
         return Result()

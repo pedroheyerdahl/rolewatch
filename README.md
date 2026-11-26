@@ -78,7 +78,7 @@ In **Search runs → Search schedule**, enter daily search times or clear the fi
 Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries.
 Receipts record the publication cutoff, result limit, raw result count, and how many results were discarded or deduplicated before verification.
 
-To verify specific employer posting links without running a broad search, queue them directly in the worker. Unsupported posting hosts require Exa page verification.
+To verify specific employer posting links without running a broad search, queue them directly in the worker. Unsupported posting hosts require Exa page verification. Each link’s outcome and any verification error appear under **Search runs → Run details**.
 
 ```sh
 docker compose exec -T worker python -m rolewatch.import_links 'https://jobs.lever.co/employer/requisition'

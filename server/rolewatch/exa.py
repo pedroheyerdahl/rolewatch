@@ -11,7 +11,8 @@ from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, _BOARDS, _fetch_json,
 from .criteria import configured_queries, criteria_from, open_web_queries
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
 from .web_postings import page_closed, public_url, verify_page
-from .store import assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression, profile_data, record_presence
+from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
+                    posting_id, profile_data, record_presence)
 
 # Exa caps a single search at 100 results; take the most we can so discovery misses fewer open postings.
 RESULTS_PER_QUERY = 100
@@ -191,16 +192,18 @@ def discovery_run(run):
             # Recheck previously verified pages even when their search rank drops.
             # A failed crawl never closes a job; only an explicit closed posting does.
             rechecks = conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
-                            SELECT %s, prior.url, j.title, '', 'Open web recheck', 'pending'
-                            FROM (SELECT l.url, l.job_id FROM discovery_leads l
-                                  WHERE l.board IS NULL AND l.job_id IS NOT NULL GROUP BY l.url,l.job_id) prior
-                            JOIN jobs j ON j.id=prior.job_id
-                            WHERE j.status='Not applied yet' AND j.duplicate_of IS NULL AND EXISTS
+                            SELECT %s, l.url, max(j.title), '', 'Open web recheck', 'pending'
+                            FROM discovery_leads l
+                            JOIN runs attempt ON attempt.id=l.run_id
+                            LEFT JOIN jobs j ON l.board IS NULL AND j.id=l.job_id
+                              AND j.status='Not applied yet' AND j.duplicate_of IS NULL AND EXISTS
                                 (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.source_id LIKE 'web:%%' AND s.on_board)
-                              AND NOT EXISTS (SELECT FROM discovery_leads l JOIN runs r ON r.id=l.run_id
-                                  WHERE l.url=prior.url AND r.created_at>now()-interval '7 days')
-                              AND NOT EXISTS (SELECT FROM discovery_leads l WHERE l.run_id=%s AND l.query='Open web recheck')
-                            ORDER BY prior.url LIMIT 10 ON CONFLICT DO NOTHING""", (run["id"], run["id"])).rowcount
+                            WHERE NOT EXISTS (SELECT FROM discovery_leads current
+                                WHERE current.run_id=%s AND current.query='Open web recheck')
+                            GROUP BY l.url
+                            HAVING count(j.id)>0 AND max(attempt.created_at)<=now()-interval '7 days'
+                            ORDER BY max(attempt.created_at), l.url LIMIT 10
+                            ON CONFLICT DO NOTHING""", (run["id"], run["id"])).rowcount
             if rechecks:
                 conn.execute("UPDATE runs SET seen=seen+%s WHERE id=%s", (rechecks, run["id"]))
     stop_error = next((r["error"] for r in receipts if r.get("stop")), None)
@@ -247,8 +250,21 @@ def verify_leads(run_id, stop_error=None):
         with db() as conn:
             count = 0
             for lead in leads:
-                count += _record_result(conn, run_id, profile, lead, posted.get(lead["requisition"]),
-                                        board["id"], "not_listed")
+                requisition = lead["requisition"]
+                posting = posted.get(requisition)
+                error = None
+                if posting is None:
+                    # An earlier sighting may have matched a job under another identity.
+                    key = posting_key(board["kind"], board_url, requisition)
+                    conn.execute("""UPDATE job_sources s SET on_board=false FROM jobs j
+                        WHERE s.job_id=j.id AND s.source_id=%s AND s.on_board
+                        AND (j.id=%s OR j.identity_keys @> ARRAY[%s]::text[] OR EXISTS (
+                            SELECT FROM discovery_leads prior WHERE prior.job_id=j.id
+                            AND prior.board->>'url'=%s AND prior.requisition=%s
+                        ))""", (board["id"], posting_id({"key": key}), "ats:" + key.casefold(),
+                                 board_url, requisition))
+                    error = "The opening was not listed on the employer board."
+                count += _record_result(conn, run_id, profile, lead, posting, board["id"], "not_listed", error=error)
             conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (count, run_id))
 
 
@@ -295,8 +311,9 @@ def _verify_web_leads(run_id, profile, leads, stop_error=None):
                 if closed:
                     record_presence(conn, presence, [], complete=True)
                 state = "not_listed" if closed else "unverified"
-                reason = None if closed or posting else (
-                    "Page did not establish a specific employer opening with application evidence."
-                    if page else "Fresh page content was unavailable.")
+                reason = "The employer page says the opening is closed." if closed else None
+                if not closed and not posting:
+                    reason = ("Page did not establish a specific employer opening with application evidence."
+                              if page else "Fresh page content was unavailable.")
                 queued += _record_result(conn, run_id, profile, lead, posting, presence, state, error=reason)
             conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (queued, run_id))

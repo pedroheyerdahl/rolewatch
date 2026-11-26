@@ -380,7 +380,7 @@ def record_status(conn, job_id: str, status: str) -> bool:
 
 def settle_run(conn, run_id, *, collected=False):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
-    row = conn.execute("SELECT sources,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
+    row = conn.execute("SELECT sources,state,kind FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     # A run interrupted during collection is queued again. Its assessments must not close it.
     if not row or not (collected or row["state"] == "screening"):
         return
@@ -389,7 +389,9 @@ def settle_run(conn, run_id, *, collected=False):
     ).fetchone()
     failures = not row["sources"] or any(x.get("state") == "error" for x in row["sources"])
     failures |= bool(conn.execute(
-        "SELECT 1 FROM discovery_leads WHERE run_id=%s AND state='board_unavailable' LIMIT 1", (run_id,),
+        """SELECT 1 FROM discovery_leads WHERE run_id=%s
+           AND (state='board_unavailable' OR (%s AND state='unverified')) LIMIT 1""",
+        (run_id, row["kind"] == "links"),
     ).fetchone())
     failures |= bool(conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state='error' LIMIT 1", (run_id,),

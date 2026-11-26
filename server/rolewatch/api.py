@@ -413,6 +413,11 @@ def runs(workspace: Workspace = "real"):
                    m.pending AS pending_assessments, m.review AS waiting_for_review,
                    m.errors AS failed_assessments, m.matches,
                    jsonb_array_length(r.sources) AS source_checks,
+                   CASE WHEN r.kind='links' THEN (
+                       SELECT COALESCE(jsonb_agg(jsonb_build_object('url',d.url,'state',d.state,'error',d.error)
+                                                 ORDER BY d.url), '[]')
+                       FROM discovery_leads d WHERE d.run_id=r.id
+                   ) END AS link_results,
                    (SELECT jsonb_object_agg(disposition, n) FROM (
                         SELECT disposition, count(*) AS n FROM run_postings
                         WHERE run_id=r.id GROUP BY disposition
