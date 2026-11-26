@@ -153,3 +153,24 @@ test('Search runs picks up a scheduled search while the page is open', async ({ 
   await expect(page.getByText('Queued', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run search' })).toBeDisabled();
 });
+
+
+test('Search runs shows the outcome of each imported posting link', async ({ page }) => {
+  const verified = 'https://jobs.lever.co/acme/imported';
+  const unavailable = 'https://example.org/jobs/unavailable';
+  await page.route('**/api/runs', route => route.fulfill({ json: [{
+    phase: 'partial', created_at: '2026-11-26T12:00:00Z', source_failures: [],
+    matches: 0, waiting_for_review: 0, pending_assessments: 0, source_checks: 1, new_versions: 0,
+    link_results: [
+      { url: verified, state: 'verified', error: null },
+      { url: unavailable, state: 'unverified', error: 'Fresh page content was unavailable.' },
+    ],
+  }] }));
+  await page.route('**/api/schedule', route => route.fulfill({ json: { times: [] } }));
+  const origin = process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3139';
+  await page.goto(origin + '/?view=runs');
+  await page.getByText('Run details', { exact: true }).click();
+  const links = page.getByRole('list', { name: 'Posting links' });
+  await expect(links.getByRole('link', { name: verified })).toHaveAttribute('href', verified);
+  await expect(links.getByText('Fresh page content was unavailable.')).toBeVisible();
+});

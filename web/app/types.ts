@@ -24,6 +24,7 @@ export type Run = {
   source_checks: number;
   postings: Partial<Record<'new' | 'updated' | 'reused', number>> | null;
   source_failures: { name: string; error: string }[];
+  link_results?: { url: string; state: string; error: string | null }[] | null;
   current_assessment: { title: string; company: string } | null;
   phase: 'queued' | 'collecting' | 'screening' | 'ready' | 'partial' | 'error';
 };

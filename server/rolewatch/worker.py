@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from .criteria import criteria_from
 from .collector import DETAIL_BOARDS, ats_lead, collect, posting_key
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
-from .exa import discovery_run
+from .exa import discovery_run, verify_leads
 from .graph import build_graph
 from .store import (APPLIED_STATUSES, assessment_mode, database_url, db, enqueue_run, ingest_posting, initialize, posting_id,
                     search_times, profile_data, record_presence, record_status, settle_run, watch_board)
@@ -115,7 +115,10 @@ def source_run(run):
 
 
 def process_run(run):
-    source_run(run)
+    if run["kind"] == "links":
+        verify_leads(run["id"])
+    else:
+        source_run(run)
     if run["kind"] == "search":
         with db() as conn:
             run = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
@@ -166,7 +169,7 @@ def process_assessment(task, graph):
         if not paused and data["outcome"] in ("strong", "plausible"):
             # An employer with one matching role is worth checking on every search. Discovery
             # already resolved the board; a public job URL does not always name it.
-            for lead in conn.execute("SELECT DISTINCT board FROM discovery_leads WHERE job_id=%s", (task["job_id"],)).fetchall():
+            for lead in conn.execute("SELECT DISTINCT board FROM discovery_leads WHERE board IS NOT NULL AND job_id=%s", (task["job_id"],)).fetchall():
                 watch_board(conn, **lead["board"])
         if task["run_id"]:
             settle_run(conn, task["run_id"])
@@ -239,7 +242,7 @@ def main():
             if job["status"] in APPLIED_STATUSES:
                 watch_board(ownership, **{**board, "name": job["company"]})
         for lead in ownership.execute("""SELECT DISTINCT l.board FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
-                                         WHERE j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
+                                         WHERE l.board IS NOT NULL AND j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
             watch_board(ownership, **lead["board"])
         ownership.commit()
         saver.setup()

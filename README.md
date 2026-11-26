@@ -39,7 +39,7 @@ Rolewatch starts with three example employer boards. To watch your own, import t
 python3 scripts/import_sources.py /path/to/sources.json
 ```
 
-The importer accepts an array or a `{"feeds": [...]}` object with `name`, `kind`, and `url`. It supports public Ashby, Greenhouse, Lever, Workable, Workday, Breezy HR, SmartRecruiters, and Teamtailor boards, including EU Lever. It also supports Strider’s public job board and Codelitt’s employer-owned Hirelitt board. Teamtailor watches read the employer’s paginated JSON feed. Exact-link discovery checks the individual posting. Both paths support tenant subdomains and the verified Flylance custom domain.
+The importer accepts an array or a `{"feeds": [...]}` object with `name`, `kind`, and `url`. It supports public Ashby, Greenhouse, Lever, Workable, Workday, Breezy HR, SmartRecruiters, and Teamtailor boards, including EU Lever. It also supports Strider’s public job board, Codelitt’s Hirelitt board, and the public careers indexes for AgileEngine (`agileengine`) and Howdy (`howdy`). Teamtailor watches read the employer’s paginated JSON feed. Exact-link discovery checks the individual posting. Both paths support tenant subdomains and the verified Flylance custom domain.
 
 Workday and SmartRecruiters watches paginate queries for Brazil and worldwide remote work. Roles already seen on those boards are rechecked by their exact employer link. Breezy watches read the full published board. Exa leads from these platforms are checked against their exact employer requisition.
 
@@ -69,13 +69,20 @@ Choose chat models that support structured output. The verification model is opt
 
 1. Create or edit the repo's `.env`. Add `EXA_API_KEY=your-key` while keeping the settings above if you want AI screening as well. Discovery works with manual review when you leave the OpenAI settings blank.
 2. Run `docker compose up --build -d --wait` and open [Rolewatch](http://localhost:3039). Set your targets in **Search setup → Search brief** and import a résumé and add languages under **Résumé & skills** before running model screening.
-3. In **Job inbox**, select **Run search**. The worker groups your target titles four to a query and your target work eight to a query, with up to 100 results per query. The four data titles Senior Data Engineer, Senior Data Platform Engineer, Data Architect, and Senior Data Scientist each get a separate search when selected. For Brazil, those searches also include Latin America, LATAM, and Americas. Queries target supported employer posting hosts and use a publication cutoff from the previous successful search. Exa receives your target titles and work. Rolewatch verifies the exact requisition on the employer's board before screening. It starts watching a board when one of its roles matches, and the boards of jobs you applied to. Rolewatch reuses assessments for unchanged requisitions.
+3. In **Job inbox**, select **Run search**. The worker groups your target titles four to a query and your target work eight to a query, with up to 100 results per query. The four data titles Senior Data Engineer, Senior Data Platform Engineer, Data Architect, and Senior Data Scientist each get a separate search when selected. For Brazil, those searches also include Latin America, LATAM, and Americas. These board searches use a publication cutoff from the previous successful search. Rolewatch also runs up to five open-web searches using titles, related roles, and work from your profile. Each requests up to 25 results across any domain. Known board links use exact requisition verification. For unfamiliar sites, Rolewatch requests fresh page text through Exa and checks for a specific opening, employer, responsibilities, and application evidence before screening. Inconclusive pages are recorded as unverified. It starts watching a board when one of its roles matches, and the boards of jobs you applied to. Rolewatch reuses assessments for unchanged requisitions.
 
 ### Schedule searches
 
 In **Search runs → Search schedule**, enter daily search times or clear the field to pause. Before the first saved schedule, the worker uses `ROLEWATCH_SEARCH_TIMES` from `.env`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. The first search of the day also checks new Hacker News Jobs posts for supported employer posting links and runs Exa discovery if a key is configured. A collection that starts during the slot satisfies it. When an earlier search is still screening, the next collection runs between batches. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches.
 
 Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries.
+Receipts record the publication cutoff, result limit, raw result count, and how many results were discarded or deduplicated before verification.
+
+To verify specific employer posting links without running a broad search, queue them directly in the worker. Unsupported posting hosts require Exa page verification. Each link’s outcome and any verification error appear under **Search runs → Run details**.
+
+```sh
+docker compose exec -T worker python -m rolewatch.import_links 'https://jobs.lever.co/employer/requisition'
+```
 
 Discovery and watched boards share one opening record when they resolve to the same requisition or exact application link. Existing application status takes priority when Rolewatch reconciles duplicates.
 

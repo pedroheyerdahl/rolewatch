@@ -74,6 +74,11 @@ export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: bool
 
 export function RunProgress({ run, earlierPending }: { run: Run; earlierPending: number }) {
   const phases = { queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening', ready: 'Ready', partial: 'Partial results', error: 'Search failed' };
+  const linkStates: Record<string, string> = {
+    pending: 'Waiting for verification', verified: 'Verified', known: 'Already tracked',
+    not_listed: 'Opening unavailable', unverified: 'Could not verify',
+    board_unavailable: 'Source unavailable', excluded: 'Excluded by search settings',
+  };
   const processed = run.new_versions - run.pending_assessments;
   const startedScreening = run.phase !== 'queued' && run.phase !== 'collecting' && run.new_versions > 0;
   return <section className="run-progress" aria-label="Search progress">
@@ -98,6 +103,13 @@ export function RunProgress({ run, earlierPending }: { run: Run; earlierPending:
         {run.failed_assessments > 0 && <div><dt>Jobs we couldn't check</dt><dd>{run.failed_assessments}</dd></div>}
         {run.source_failures.length > 0 && <div><dt>Sources unavailable</dt><dd>{run.source_failures.length}</dd></div>}
       </dl>
+      {!!run.link_results?.length && <ul className="run-link-results" aria-label="Posting links">
+        {run.link_results.map(({ url, state, error }) => <li key={url}>
+          <a href={url} target="_blank" rel="noopener noreferrer">{url}</a>
+          <div>{linkStates[state] ?? state}</div>
+          {error && <div>{error}</div>}
+        </li>)}
+      </ul>}
       {run.source_failures.length > 0 && <ul>{run.source_failures.map(({ name, error }) =>
         <li key={`${name}:${error}`}>{name} — {error}</li>)}</ul>}
     </details>

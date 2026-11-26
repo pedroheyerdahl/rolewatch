@@ -86,6 +86,7 @@ blockquote { border-left:2px solid #abc2ab; padding-left:10px; margin:10px 0; fo
 .fact-edit-row { display:flex; gap:6px; margin:8px 0; }.fact-edit-row label,.fact-edit-row input,.fact-edit-row textarea { flex:1; min-width:0; }
 .baseline-history { width:100%; border-collapse:collapse; font-size:13px; }.baseline-history td,.baseline-history th { padding:6px; border-bottom:1px solid var(--line); text-align:right; }.baseline-history th:first-child { text-align:left; }.baseline-posting { overflow:auto; }.baseline-posting p { margin-top:10px; }
 .schedule label { max-width:350px; margin-top:10px; }.schedule span { margin-left:10px; }.run-progress-head { gap:9px; }.run-progress-head span,.search-outcomes,.run-details { color:var(--muted); font-size:13px; }.run-details { margin-top:10px; }.run-details dl { display:flex; flex-wrap:wrap; gap:15px; }.run-details dd { margin:0; color:var(--ink); }.screening-progress { display:grid; margin:8px 0; }
+.run-link-results { overflow-wrap:anywhere; }
 .feedback-dialog { border:1px solid var(--line); border-radius:12px; padding:22px; background:var(--paper); color:var(--ink); width:min(440px,calc(100% - 32px)); box-shadow:0 16px 70px #20372b30; }.feedback-dialog::backdrop { background:#1a302650; }.feedback-dialog h2 { font:32px var(--serif); }.feedback-dialog p { margin:8px 0 16px; }.feedback-dialog select { width:100%; }
 @media(max-width:1050px) {
   .app-shell { grid-template-columns:165px minmax(0,1fr); }.app-sidebar { padding:20px 10px; }.app-main { padding:22px 16px; }

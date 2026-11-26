@@ -351,8 +351,9 @@ def search_stack(monkeypatch):
         calls["searches"].append(query)
         calls["since"].append(since)
         assert "Brazil" in query
-        return LEADS, 0.007
+        return LEADS, 0.007, {}
 
+    monkeypatch.setattr(exa, "open_web_queries", lambda _profile: [])
     monkeypatch.setattr(exa, "configured_queries", lambda _profile: [("first", "query one"), ("second", "query two")])
     monkeypatch.setattr(exa, "hacker_news", lambda _previous: ([], 0, []))
     monkeypatch.setattr(exa, "search", search)
@@ -437,3 +438,189 @@ def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessm
         assert retried == {"state": "queued", "attempts": 0, "error": None}
         conn.execute("DELETE FROM assessments WHERE version=%s", (task["version"],))
         conn.execute("DELETE FROM jobs WHERE id=%s", (task["job_id"],))
+
+
+def test_open_web_discovery_keeps_unknown_hosts_and_verifies_before_screening(search_stack, monkeypatch):
+    client, _ = search_stack
+    url = "https://tulipsoftware.com/careers/engineer"
+    index = "https://tulipsoftware.com/careers"
+    pages = {url: ("# Data Engineer\nCompany: Tulip Software\nLocation: Remote, Brazil\n"
+                   "## Responsibilities\n- Build and operate data pipelines.\n"
+                   "[Apply now](https://tulipsoftware.com/apply/engineer)", "Data Engineer | Tulip Software"),
+             index: ("# Careers\nBrowse our open positions.", "Careers | Tulip Software")}
+    monkeypatch.setattr(exa, "configured_queries", lambda profile: [])
+    monkeypatch.setattr(exa, "open_web_queries", lambda profile: [("Open web work", "Remote data engineering jobs")])
+    def search(query, *, open_web):
+        assert open_web and "tulip" not in query.lower()
+        return [{"url": u, "title": "Search result", "highlight": ""} for u in pages], 0.01, {"raw_results": 2, "rejected_results": 0, "duplicate_results": 0}
+    monkeypatch.setattr(exa, "search", search)
+    monkeypatch.setattr(exa, "get_live_pages", lambda urls: {u: pages[u] for u in urls})
+    run = start_search(client)
+    worker.process_run(run)
+    with db() as conn:
+        leads = {r["url"]: r for r in conn.execute("SELECT * FROM discovery_leads WHERE run_id=%s", (run["id"],))}
+        assert leads[index]["state"] == "unverified" and leads[index]["job_id"] is None
+        job = leads[url]["job_id"]
+        assert job and leads[url]["state"] == "verified" and leads[url]["board"] is None
+        assert conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND on_board", (job,)).fetchone()
+        assert conn.execute("SELECT 1 FROM assessments WHERE job_id=%s", (job,)).fetchone()
+        receipt = next(r for r in conn.execute("SELECT sources FROM runs WHERE id=%s", (run["id"],)).fetchone()["sources"]
+                       if r["id"].startswith("exa:"))
+        assert receipt["domains"] == []
+        assert receipt["publication_cutoff"] is None
+        assert receipt["result_limit"] == 25
+        assert receipt["raw_results"] == 2
+        assert receipt["rejected_results"] == 0
+    # Absence from future search results cannot close a role. A weekly page
+    # recheck can, once the employer explicitly marks the opening closed.
+    with db() as conn:
+        conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run["id"],))
+        settle_run(conn, run["id"])
+        conn.execute("UPDATE runs SET created_at=now()-interval '8 days' WHERE id=%s", (run["id"],))
+    monkeypatch.setattr(exa, "search", lambda *args, **kwargs: ([], 0, {}))
+    monkeypatch.setattr(exa, "get_live_pages", lambda urls: {u: ("This position is closed.", "Data Engineer") for u in urls})
+    later = start_search(client)
+    worker.process_run(later)
+    with db() as conn:
+        lead = conn.execute("SELECT query,state FROM discovery_leads WHERE run_id=%s AND url=%s",
+                            (later["id"], url)).fetchone()
+        assert lead == {"query": "Open web recheck", "state": "not_listed"}
+        assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job,)).fetchone()["on_board"]
+
+
+@pytest.mark.parametrize('stop_at_search', [False, True])
+def test_exa_stop_skips_remaining_web_requests_and_still_checks_boards(search_stack, monkeypatch, stop_at_search):
+    client, calls = search_stack
+    web = [{'url': f'https://acme.com/jobs/{i}', 'title': 'Engineer', 'highlight': ''} for i in range(11)]
+
+    def search(query, **kwargs):
+        if stop_at_search and 'stop' in query:
+            raise exa.SearchError('Rate limited', stop=True)
+        return [*web, *LEADS], 0, {}
+
+    contents_calls = []
+    def contents(urls):
+        contents_calls.append(urls)
+        raise exa.ContentsError('Rate limited', stop=True)
+
+    monkeypatch.setattr(exa, 'configured_queries', lambda _: [])
+    monkeypatch.setattr(exa, 'open_web_queries', lambda _: [('roles', 'roles'), ('stop', 'stop')])
+    monkeypatch.setattr(exa, 'search', search)
+    monkeypatch.setattr(exa, 'get_live_pages', contents)
+    run = start_search(client)
+    worker.process_run(run)
+    assert len(contents_calls) == (0 if stop_at_search else 1)
+    assert calls['boards']
+    with db() as conn:
+        states = conn.execute("SELECT state,error FROM discovery_leads WHERE run_id=%s AND board IS NULL",
+                              (run['id'],)).fetchall()
+        assert len(states) == 11 and all(row == {'state': 'board_unavailable', 'error': 'Rate limited'} for row in states)
+
+
+def test_exact_links_use_normal_verification_without_running_a_broad_search(search_stack, monkeypatch):
+    _, calls = search_stack
+    url = "https://www.phdata.io/jobs?gh_jid=8084122&utm_source=example"
+    canonical = "https://job-boards.greenhouse.io/phdata/jobs/8084122"
+    from rolewatch.collector import _normalize
+
+    monkeypatch.setattr(exa, "collect", lambda source: [_normalize(source, {
+        "id": 8084122, "title": "Machine Learning Solutions Architect", "absolute_url": canonical,
+        "location": {"name": "LATAM - Remote"}, "content": "Build production AI systems.",
+    })])
+    for ordinal in range(2):
+        with db() as conn:
+            run_id = exa.enqueue_link_run(conn, [url, canonical])
+            run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
+        worker.process_run(run)
+        with db() as conn:
+            lead = conn.execute("SELECT url,job_id,state FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchone()
+            assert lead["url"] == canonical
+            assert conn.execute("SELECT url FROM jobs WHERE id=%s", (lead["job_id"],)).fetchone()["url"] == canonical
+            assert conn.execute("SELECT count(*) AS n FROM assessments WHERE job_id=%s", (lead["job_id"],)).fetchone()["n"] == 1
+            assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 1
+            if ordinal == 0:
+                assert lead["state"] == "verified"
+                record_status(conn, lead["job_id"], "Submitted")
+            else:
+                assert lead["state"] == "known"
+                assert conn.execute("SELECT status FROM jobs WHERE id=%s", (lead["job_id"],)).fetchone()["status"] == "Submitted"
+    assert not calls["searches"]
+
+
+def run_exact_links(*urls):
+    with db() as conn:
+        run_id = exa.enqueue_link_run(conn, urls)
+        run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
+    worker.process_run(run)
+    return run_id
+
+
+def test_exact_ats_absence_clears_only_the_confirmed_source(search_stack, monkeypatch):
+    from rolewatch.collector import _normalize
+
+    first = "https://jobs.lever.co/presencefixture/first"
+    sibling = "https://jobs.lever.co/presencefixture/sibling"
+    monkeypatch.setattr(exa, "collect", lambda source: [
+        _normalize(source, {"id": req, "text": title, "hostedUrl": url})
+        for req, title, url in [("first", "Data Engineer", first), ("sibling", "Support Engineer", sibling)]
+    ])
+    initial = run_exact_links(first, sibling)
+    with db() as conn:
+        job = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s AND url=%s", (initial, first)).fetchone()["job_id"]
+        record_presence(conn, "other-source", [job])
+
+    def unavailable(_):
+        raise OSError("Temporary board outage")
+
+    monkeypatch.setattr(exa, "collect", unavailable)
+    run_exact_links(first)
+    with db() as conn:
+        assert all(r["on_board"] for r in conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job,)))
+
+    monkeypatch.setattr(exa, "collect", lambda _: [])
+    removed = run_exact_links(first)
+    with db() as conn:
+        assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s", (removed,)).fetchone()["state"] == "not_listed"
+        presences = conn.execute("""SELECT j.url,s.source_id,s.on_board FROM job_sources s JOIN jobs j ON j.id=s.job_id
+            WHERE j.url IN (%s,%s)""", (first, sibling)).fetchall()
+        assert len(presences) == 3
+        assert [r["url"] for r in presences if not r["on_board"]] == [first]
+        assert next(r["on_board"] for r in presences if r["source_id"] == "other-source")
+
+
+def test_exact_link_run_exposes_unverified_and_missing_results(search_stack, monkeypatch):
+    client, _ = search_stack
+    web = "https://resultfixture.com/jobs/engineer"
+    ats = "https://jobs.lever.co/resultfixture/removed"
+    monkeypatch.setattr(exa, "get_live_pages", lambda _: {})
+    monkeypatch.setattr(exa, "collect", lambda _: [])
+    run_id = run_exact_links(web, ats)
+    result = next(row for row in client.get("/api/runs").json() if row["id"] == str(run_id))
+    assert result["phase"] == "partial"
+    assert result["link_results"] == [
+        {"url": ats, "state": "not_listed", "error": "The opening was not listed on the employer board."},
+        {"url": web, "state": "unverified", "error": "Fresh page content was unavailable."},
+    ]
+
+
+def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, monkeypatch):
+    client, _ = search_stack
+    earlier = "https://fairnessfixture.com/jobs/z"
+    later = [f"https://fairnessfixture.com/jobs/a{i}" for i in range(10)]
+    page = ("# Data Engineer\nCompany: FairnessFixture\nLocation: Remote, Brazil\n"
+            "## Responsibilities\nBuild pipelines.\n[Apply now](/apply)", "Data Engineer | FairnessFixture")
+    monkeypatch.setattr(exa, "get_live_pages", lambda urls: dict.fromkeys(urls, page))
+    older_run = run_exact_links(earlier)
+    newer_run = run_exact_links(*later)
+    with db() as conn:
+        conn.execute("UPDATE runs SET created_at=now()-interval '30 days',state='complete' WHERE id=%s", (older_run,))
+        conn.execute("UPDATE runs SET created_at=now()-interval '8 days',state='complete' WHERE id=%s", (newer_run,))
+    monkeypatch.setattr(exa, "configured_queries", lambda _: [])
+    monkeypatch.setattr(exa, "open_web_queries", lambda _: [("Open web work", "Data engineer")])
+    monkeypatch.setattr(exa, "search", lambda *args, **kwargs: ([], 0, {}))
+    run = start_search(client)
+    worker.process_run(run)
+    with db() as conn:
+        urls = {row["url"] for row in conn.execute(
+            "SELECT url FROM discovery_leads WHERE run_id=%s AND query='Open web recheck'", (run["id"],))}
+    assert urls == {earlier, *later[:9]}
