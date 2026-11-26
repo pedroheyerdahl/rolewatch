@@ -133,17 +133,11 @@ function ScreeningDecision({ title, reason, stage, evidence }: {
 
 const skipReasons = {
   'Where you can work': {
-    'country-restriction': "This job doesn't allow remote work from my country",
-    'office-required': 'This job requires full-time office attendance',
-    'hybrid-required': 'This job is hybrid and requires some days in the office',
-    'work-authorization': "I don't have the required work authorization",
-    'location-error': 'Rolewatch shows the wrong job location',
+    'location-requirements': "I can't work from my location",
     'local-employer': 'I want an employer based outside my country',
   },
   Pay: {
     'below-minimum': 'The pay is below my minimum',
-    'pay-undisclosed': "The posting doesn't list the pay",
-    'pay-error': 'Rolewatch shows the wrong pay',
   },
   'Type of work': {
     'job-title': "This isn't a job title I'm looking for",
@@ -154,6 +148,9 @@ const skipReasons = {
     'missing-skills': "I don't have the required skills",
     'years-required': 'The job requires more years of experience than I have',
     'required-language': "I don't speak a required language",
+  },
+  Other: {
+    duplicate: 'Job is a duplicate',
   },
 };
 
@@ -168,6 +165,13 @@ const reasonLabels: Record<string, string> = Object.assign({
   location: "The location or office attendance didn't work for me", compensation: 'Compensation did not meet my needs',
   'work-mismatch': 'Work did not match my preferences', 'skill-gap': 'Required experience I did not have',
   'prefer-not': 'Preferred not to apply', 'eligibility-error': 'Incorrect location or eligibility',
+  'country-restriction': "This job doesn't allow remote work from my country",
+  'office-required': 'This job requires full-time office attendance',
+  'hybrid-required': 'This job is hybrid and requires some days in the office',
+  'work-authorization': "I don't have the required work authorization",
+  'location-error': 'Rolewatch shows the wrong job location',
+  'pay-undisclosed': "The posting doesn't list the pay",
+  'pay-error': 'Rolewatch shows the wrong pay',
 }, ...Object.values(skipReasons), restoreReasons);
 
 export function ScreeningFeedback() {

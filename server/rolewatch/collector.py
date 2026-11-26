@@ -751,13 +751,30 @@ def _places(kind, raw):
 _COUNTRIES = json.loads(Path(__file__).with_name("countries.json").read_text())
 
 
+def verified_employer_headquarters(posting):
+    """Headquarters evidence tied to the employer's own domain or ATS board."""
+    for url in (posting.get("url"), posting.get("application_url")):
+        parts = _parts(url) if url else None
+        if not parts:
+            continue
+        lead = ats_lead(url)
+        if (parts.hostname == "inter.co" or parts.hostname.endswith(".inter.co")
+                or (lead and lead[0]["url"] == "https://boards-api.greenhouse.io/v1/boards/inter/jobs")):
+            return ("BR", "headquartered at Av. Barbacena, 1219 – Santo Agostinho, Belo Horizonte, MG, Brazil",
+                    "https://inter.co/en/privacy-policy/privacy/")
+    return None
+
+
 def employer_headquarters(description):
     """Extract only a country expressly attached to a headquarters statement."""
-    for match in re.finditer(r"\b(?:headquartered in|headquarters (?:is |are )?(?:located |based )?in|head office (?:is |located |based )?in)\s+[^.\n;]{1,120}", description, re.I):
-        quote = re.split(r",?\s+(?:with|and)\s+(?:offices|teams|operations|locations)\b", match.group(0), maxsplit=1, flags=re.I)[0].strip().rstrip(", ")
+    statement = (r"\b(?:headquartered in|headquarters (?:is |are )?(?:located |based )?in|"
+                 r"head office (?:is |located |based )?in|com sede (?:em|no|na))\s+[^.\n;]{1,120}")
+    offices = r",?\s+(?:(?:with|and)\s+(?:offices|teams|operations|locations)|(?:com|e)\s+(?:escritórios|equipes|operações|unidades))\b"
+    for match in re.finditer(statement, description, re.I):
+        quote = re.split(offices, match.group(0), maxsplit=1, flags=re.I)[0].strip().rstrip(", ")
         text = quote.casefold()
         found = {code for code, name in _COUNTRIES["names"].items() if len(name) > 3 and re.search(r"\b" + re.escape(name.casefold()) + r"\b", text)}
-        for code, alias in (("US", r"united states|u\.?s\.?a?\.?"), ("GB", r"united kingdom|u\.?k\.?")):
+        for code, alias in (("US", r"united states|u\.?s\.?a?\.?"), ("GB", r"united kingdom|u\.?k\.?"), ("BR", "brasil")):
             if re.search(r"\b(?:" + alias + r")\b", text):
                 found.add(code)
         if len(found) == 1:

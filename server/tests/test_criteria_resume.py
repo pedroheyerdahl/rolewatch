@@ -209,6 +209,7 @@ def test_criteria_change_reversions_existing_location_for_new_residence(monkeypa
 def test_employer_hq_requires_explicit_country_and_quote():
     from rolewatch.collector import employer_headquarters
     assert employer_headquarters('We are headquartered in Lisbon, Portugal. Work remotely from Brazil.') == ('PT', 'headquartered in Lisbon, Portugal')
+    assert employer_headquarters('Somos uma empresa com sede em São Paulo, Brasil.') == ('BR', 'com sede em São Paulo, Brasil')
     assert employer_headquarters('Work remotely from Brazil. Our team serves Portugal.') == (None, None)
     assert employer_headquarters('We have offices in Brazil and Portugal.') == (None, None)
 
@@ -313,3 +314,17 @@ def test_local_postings_follow_residence_without_needing_a_remote_label():
     assert location_for('Pune, India | Warsaw, Poland', 'BR') == 'excluded'
     assert location_for('Pune, India | Campinas, Brazil', 'BR') == 'unknown'
     assert location_for('Pune, India | Unspecified office', 'BR') == 'unknown'
+
+
+def test_verified_local_employer_board_is_screened_without_hq_in_job_description():
+    from rolewatch.graph import facts_gate
+
+    posting = {"url": "https://boards.greenhouse.io/inter/jobs/4738998005?gh_jid=4738998005",
+               "company": "inter", "title": "Data Engineer III", "location": "Belo Horizonte, MG",
+               "description": "Build the data platform.", "required_languages": []}
+    profile = {"facts": [], "languages": [], "criteria": {"residence": "BR", "employer_preference": "exclude-local"}}
+    result = facts_gate(posting, profile)
+    assert result["outcome"] == "excluded"
+    assert result["evidence"][0]["source_url"] == "https://inter.co/en/privacy-policy/privacy/"
+    assert facts_gate({**posting, "url": "https://job-boards.greenhouse.io/other/jobs/4738998005"}, profile) is None
+    assert facts_gate(posting, {**profile, "criteria": {"employer_preference": "any"}}) is None

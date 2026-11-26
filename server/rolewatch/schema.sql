@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS employer_exclusions (name text PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS known_jobs (id text PRIMARY KEY);
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS identity_keys text[];
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS duplicate_of text REFERENCES jobs(id);
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS copy_identity_indexed boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS jobs_identity_keys ON jobs USING gin (identity_keys) WHERE duplicate_of IS NULL;
 CREATE TABLE IF NOT EXISTS discovery_leads (
     run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
