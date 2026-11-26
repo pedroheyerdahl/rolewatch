@@ -152,6 +152,20 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(posting["key"], "workable:apply.workable.com:acme:81b46579fe")
         self.assertEqual((posting["location_scope"], posting["description"]), ("brazil", "Build agents."))
 
+    def test_workable_city_rows_preserve_all_locations_in_one_posting(self):
+        source = {"name": "Acme", "kind": "workable", "url": "https://apply.workable.com/api/v1/widget/accounts/acme"}
+        job = {"title": "Engineer", "shortcode": "BABB424268", "url": "https://apply.workable.com/j/BABB424268",
+               "telecommuting": True, "description": "Build agents."}
+        rows = [{**job, "locations": [{"country": country}]} for country in ("Brazil", "Chile", "Brazil")]
+        for order in (rows, rows[::-1], rows[1:]):
+            alternated = [{**row, "shortcode": row["shortcode"].lower()} if index == 1 else row
+                          for index, row in enumerate(order)]
+            with patch("rolewatch.collector._fetch_json", return_value={"jobs": alternated}):
+                posting, = collect(source)
+            self.assertEqual(posting["location"], "Brazil | Chile")
+            self.assertEqual(posting["location_evidence"], "Brazil | Chile | Remote")
+            self.assertEqual(posting["location_scope"], "brazil")
+
     def test_nested_greenhouse_markup_is_decoded_without_splashing_text_into_location(self):
         from html import escape
 

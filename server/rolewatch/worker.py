@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from .criteria import criteria_from
 from .collector import DETAIL_BOARDS, ats_lead, collect, posting_key
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
-from .exa import discovery_run
+from .exa import discovery_run, verify_leads
 from .graph import build_graph
 from .store import (APPLIED_STATUSES, assessment_mode, database_url, db, enqueue_run, ingest_posting, initialize, posting_id,
                     search_times, profile_data, record_presence, record_status, settle_run, watch_board)
@@ -115,7 +115,10 @@ def source_run(run):
 
 
 def process_run(run):
-    source_run(run)
+    if run["kind"] == "links":
+        verify_leads(run["id"])
+    else:
+        source_run(run)
     if run["kind"] == "search":
         with db() as conn:
             run = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()

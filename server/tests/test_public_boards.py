@@ -212,3 +212,35 @@ def test_teamtailor_keeps_explicit_remote_region_alongside_client_metadata(monke
     job, = collector.collect(board, exact_urls=[url])
     assert job["location_scope"] == "brazil"
     assert "United States" in job["location_evidence"] and terms.rstrip(".") in job["location_evidence"]
+
+
+@pytest.mark.parametrize("kind, board_url, job_url, identifier, name", [
+    ("agileengine", "https://join.agileengine.com/open-positions",
+     "https://join.agileengine.com/open-positions/data-engineer-isara-id99990/", "ID99990", "AgileEngine"),
+    ("howdy", "https://www.howdylatam.com/careers",
+     "https://www.howdylatam.com/careers/senior-voice-ai-engineer-a1ztq000011aaty2ac", "a1ZTQ000011Aaty2AC", "Howdy.com"),
+])
+def test_public_career_index_and_exact_job_agree(monkeypatch, kind, board_url, job_url, identifier, name):
+    board, req = ats_lead(job_url)
+    assert (board["kind"], board["url"], req) == (kind, board_url, identifier.lower())
+    job = {"@type": "JobPosting", "title": "Engineer", "description": "Build production systems.",
+           "identifier": {"value": identifier}, "url": job_url,
+           "hiringOrganization": {"name": name}, "jobLocationType": "TELECOMMUTE",
+           "applicantLocationRequirements": [{"name": "Brazil"}]}
+    requests = []
+
+    def fetch(url, accept):
+        requests.append(url)
+        if url == job_url:
+            return f'<script type="application/ld+json">{json.dumps(job)}</script>'.encode()
+        assert url.rstrip("/") == board_url
+        return (f'<a href="{job_url}?utm_source=a">One</a><a href="{job_url}">Duplicate</a>'
+                '<a href="https://unrelated.com/careers/test-a1ztq000011aaty2ac">Unrelated</a>').encode()
+
+    monkeypatch.setattr(collector, "_fetch", fetch)
+    listings = collector.collect(board)
+    assert requests.count(job_url) == 1
+    assert len(listings) == 1
+    assert listings == collector.collect(board, exact_urls=[job_url])
+    assert listings[0]["company"] == name
+    assert listings[0]["location_scope"] == "brazil"

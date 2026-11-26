@@ -57,7 +57,7 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
             ],
             "costDollars": {"total": 0.007},
         }).encode()
-        leads, cost = exa.search("Hands-on applied AI roles remote from Brazil", "2026-11-18T00:00:00Z")
+        leads, cost, _ = exa.search("Hands-on applied AI roles remote from Brazil", "2026-11-18T00:00:00Z")
         sent = request.call_args.args[0]
         body = json.loads(sent.data)
         assert body["numResults"] == exa.RESULTS_PER_QUERY and body["type"] == "auto" and body["userLocation"] == "BR"
@@ -123,7 +123,24 @@ def test_open_search_omits_domain_and_date_filters_and_keeps_new_hosts(monkeypat
             "results": [{"url": "https://newemployer.com/openings/123?utm_source=search"},
                         {"url": "https://newemployer.com/openings/123#apply"},
                         {"url": "https://127.0.0.1/internal"}]}).encode()
-        leads, _ = exa.search("remote research engineering positions", open_web=True)
+        leads, _, _ = exa.search("remote research engineering positions", open_web=True)
         body = json.loads(request.call_args.args[0].data)
         assert "includeDomains" not in body and "startPublishedDate" not in body
         assert [lead["url"] for lead in leads] == ["https://newemployer.com/openings/123"]
+
+
+def test_search_reports_raw_results_and_resolves_employer_greenhouse_alias(monkeypatch):
+    monkeypatch.setattr(exa, "post", lambda *_: {"results": [
+        {"url": "https://www.phdata.io/jobs?gh_jid=8084122&utm_source=search"},
+        {"url": "https://job-boards.greenhouse.io/phdata/jobs/8084122"},
+        {"url": "https://careers.cookunity.com/open-roles?gh_jid=8019593003"},
+        {"url": "https://unrelated.com/jobs?gh_jid=8084122"},
+        {"url": "https://www.phdata.io/jobs?gh_jid=1&gh_jid=2"},
+        {"url": "https://jobs.lever.co/acme"},
+    ]})
+    leads, _, counts = exa.search("Role")
+    assert [lead["url"] for lead in leads] == [
+        "https://job-boards.greenhouse.io/phdata/jobs/8084122",
+        "https://job-boards.greenhouse.io/cookunity/jobs/8019593003",
+    ]
+    assert counts == {"raw_results": 6, "rejected_results": 3, "duplicate_results": 1}

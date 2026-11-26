@@ -39,7 +39,7 @@ Rolewatch starts with three example employer boards. To watch your own, import t
 python3 scripts/import_sources.py /path/to/sources.json
 ```
 
-The importer accepts an array or a `{"feeds": [...]}` object with `name`, `kind`, and `url`. It supports public Ashby, Greenhouse, Lever, Workable, Workday, Breezy HR, SmartRecruiters, and Teamtailor boards, including EU Lever. It also supports Strider’s public job board and Codelitt’s employer-owned Hirelitt board. Teamtailor watches read the employer’s paginated JSON feed. Exact-link discovery checks the individual posting. Both paths support tenant subdomains and the verified Flylance custom domain.
+The importer accepts an array or a `{"feeds": [...]}` object with `name`, `kind`, and `url`. It supports public Ashby, Greenhouse, Lever, Workable, Workday, Breezy HR, SmartRecruiters, and Teamtailor boards, including EU Lever. It also supports Strider’s public job board, Codelitt’s Hirelitt board, and the public careers indexes for AgileEngine (`agileengine`) and Howdy (`howdy`). Teamtailor watches read the employer’s paginated JSON feed. Exact-link discovery checks the individual posting. Both paths support tenant subdomains and the verified Flylance custom domain.
 
 Workday and SmartRecruiters watches paginate queries for Brazil and worldwide remote work. Roles already seen on those boards are rechecked by their exact employer link. Breezy watches read the full published board. Exa leads from these platforms are checked against their exact employer requisition.
 
@@ -76,6 +76,13 @@ Choose chat models that support structured output. The verification model is opt
 In **Search runs → Search schedule**, enter daily search times or clear the field to pause. Before the first saved schedule, the worker uses `ROLEWATCH_SEARCH_TIMES` from `.env`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. The first search of the day also checks new Hacker News Jobs posts for supported employer posting links and runs Exa discovery if a key is configured. A collection that starts during the slot satisfies it. When an earlier search is still screening, the next collection runs between batches. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches.
 
 Each Exa query stores a receipt so a worker restart can resume discovery without repeating completed queries.
+Receipts record the publication cutoff, result limit, raw result count, and how many results were discarded or deduplicated before verification.
+
+To verify specific employer posting links without running a broad search, queue them directly in the worker. Unsupported posting hosts require Exa page verification.
+
+```sh
+docker compose exec -T worker python -m rolewatch.import_links 'https://jobs.lever.co/employer/requisition'
+```
 
 Discovery and watched boards share one opening record when they resolve to the same requisition or exact application link. Existing application status takes priority when Rolewatch reconciles duplicates.
 

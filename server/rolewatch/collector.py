@@ -8,7 +8,7 @@ from pathlib import Path
 import json
 import re
 from urllib.error import HTTPError
-from urllib.parse import unquote, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 MAX_RESPONSE_BYTES = 60_000_000
@@ -39,7 +39,11 @@ _WORKDAY_SITE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
 _WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({_WORKDAY_SITE})(/job/(?:[^/?#]+/)*[^/?#]+)")
 _BREEZY_POSTING = re.compile(r"/p/(([0-9a-f]{14})(?:-[A-Za-z0-9-]+)?)")
 _SMART_POSTING = re.compile(rf"/({_WORKDAY_SITE})/(\d+)(?:-[^/]+)?")
-DETAIL_BOARDS = frozenset(("workday", "breezy", "smartrecruiters", "teamtailor", "strider"))
+_CAREER_INDEXES = {
+    "agileengine": ("join.agileengine.com", "open-positions", "AgileEngine", r"id\d+"),
+    "howdy": ("www.howdylatam.com", "careers", "Howdy", r"a1z[a-z0-9]{15}"),
+}
+DETAIL_BOARDS = frozenset(("workday", "breezy", "smartrecruiters", "teamtailor", "strider", *_CAREER_INDEXES))
 PUBLIC_JOB_DOMAINS = ("myworkdayjobs.com", "breezy.hr", "jobs.smartrecruiters.com", "teamtailor.com", "careers.flylance.com", "www.onstrider.com", "hirelitt.codelitt.dev")
 # kind: (API hosts, board route, query that returns complete postings)
 _ROUTES = {
@@ -53,6 +57,8 @@ _ROUTES = {
     "strider": (("www.onstrider.com",), re.compile(r"/(jobs)/?"), ""),
     "teamtailor": (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?"), ""),
     "smartrecruiters": (("api.smartrecruiters.com",), re.compile(rf"/v1/companies/({_WORKDAY_SITE})/postings/?"), ""),
+    **{kind: ((host,), re.compile(rf"/({path})/?"), "")
+       for kind, (host, path, _, _) in _CAREER_INDEXES.items()},
 }
 SOURCE_KINDS = tuple(_ROUTES)
 
@@ -67,6 +73,18 @@ _BOARDS = {
     "apply.workable.com": ("workable", "https://apply.workable.com/api/v1/widget/accounts/{}", r"/([^/]+)/j/([A-Za-z0-9]+)"),
 }
 _BOARDS["boards.greenhouse.io"] = _BOARDS["job-boards.greenhouse.io"]
+_GREENHOUSE_EMBEDDERS = {
+    ("www.phdata.io", "/jobs"): "phdata",
+    ("careers.cookunity.com", "/open-roles"): "cookunity",
+}
+
+
+def greenhouse_embed_url(parts):
+    board = _GREENHOUSE_EMBEDDERS.get((parts.hostname, parts.path.rstrip("/")))
+    ids = parse_qs(parts.query, keep_blank_values=True).get("gh_jid", []) if board else []
+    if len(ids) == 1 and re.fullmatch(r"[0-9]+", ids[0]):
+        return f"https://job-boards.greenhouse.io/{board}/jobs/{ids[0]}"
+    return None
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -137,6 +155,14 @@ def detail_board_lead(parts, path):
         name, req = match.groups()
         kind, board = "smartrecruiters", f"https://api.smartrecruiters.com/v1/companies/{name}/postings"
     else:
+        for kind, (domain, index, name, id_pattern) in _CAREER_INDEXES.items():
+            if host != domain or not (match := re.fullmatch(rf"/{index}/([a-z0-9][a-z0-9-]{{0,159}})", path)):
+                continue
+            slug = match[1]
+            identifier = re.search(rf"(?:^|-)({id_pattern})$", slug)
+            if not identifier and kind != "agileengine":
+                return None
+            return {"kind": kind, "name": name, "url": f"https://{host}/{index}"}, identifier[1] if identifier else slug
         return None
     return {"kind": kind, "name": name, "url": validate_source(kind, board)}, req.lower()
 
@@ -160,6 +186,8 @@ def ats_lead(url: str):
     parts = _parts(url)
     if not parts:
         return None
+    if embed := greenhouse_embed_url(parts):
+        parts = urlsplit(embed)
     path = _opening_path(parts)
     if parts.hostname == "hirelitt.codelitt.dev" and (match := re.fullmatch(r"/careers/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", path)):
         return {"name": "Codelitt", "kind": "codelitt", "url": "https://hirelitt.codelitt.dev/careers"}, match[1]
@@ -257,7 +285,30 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), residence="BR") -> li
         raise ValueError("Invalid ATS response")
     # Only Ashby marks unlisted postings.
     jobs = [raw for raw in jobs if raw.get("isListed") is not False]
+    if kind == "workable":
+        jobs = _workable_openings(jobs)
     return [_normalize(source, raw) for raw in jobs]
+
+
+def _workable_openings(rows):
+    """Workable repeats one shortcode for each recruiting location."""
+    grouped, unkeyed = {}, []
+    for row in rows:
+        key = str(row.get("id") or row.get("shortcode") or "").strip().lower()
+        if key:
+            grouped.setdefault(key, []).append(row)
+        else:
+            unkeyed.append(row)
+    for matches in grouped.values():
+        first = matches[0]
+        if len(matches) > 1:
+            locations = {
+                json.dumps(location, sort_keys=True, ensure_ascii=False): location
+                for row in matches for location in row.get("locations") or [] if isinstance(location, dict)
+            }
+            first = {**first, "locations": [locations[key] for key in sorted(locations)]}
+        yield first
+    yield from unkeyed
 
 
 def _pages(fetch, rows_key, total_key, identity):
@@ -436,7 +487,7 @@ class _JobBoardHTML(HTMLParser):
 
 
 def _structured_job_detail(source, path):
-    url = "https://" + urlsplit(source["url"]).hostname + path
+    url = "https://" + urlsplit(source["url"]).hostname + path + ("/" if source["kind"] == "agileengine" else "")
     try:
         html = _fetch(url, "text/html").decode("utf-8", errors="replace")
     except HTTPError as exc:
@@ -471,6 +522,15 @@ def _structured_job(source, url, job):
     value = str(value)
     if kind == "strider":
         value = value.split("-", 1)[0]
+    if kind in _CAREER_INDEXES:
+        declared = _parts(job.get("url"))
+        actual = urlsplit(url)
+        if not declared or declared.hostname != actual.hostname or _opening_path(declared) != _opening_path(actual):
+            raise ValueError(f"Invalid {kind} posting URL")
+        value = value.casefold()
+        if kind == "agileengine" and not re.fullmatch(r"id\d+", req):
+            # Some AgileEngine pages omit their identifier from the public URL.
+            value = req
     if value != req or not job.get("title") or not job.get("description"):
         raise ValueError(f"Invalid {kind} posting identity or description")
     deadline = job.get("validThrough")
@@ -549,13 +609,14 @@ def _collect_detail_board(source, exact_urls, known_urls, residence):
     kind, board = source["kind"], source["url"]
     exact = _exact_routes(source, exact_urls or known_urls, strict=bool(exact_urls))
     search_terms = (_COUNTRIES["names"].get(residence, residence), "Worldwide remote")
-    if kind == "strider":
+    if kind == "strider" or kind in _CAREER_INDEXES:
         if not exact_urls:
             parser = _JobBoardHTML()
-            parser.feed(_fetch(board, "text/html").decode("utf-8"))
-            listed = _exact_routes(source, [urljoin(board, link) for link in parser.links], strict=False)
+            index = board + "/" if kind == "agileengine" else board
+            parser.feed(_fetch(index, "text/html").decode("utf-8"))
+            listed = _exact_routes(source, [urljoin(index, link) for link in parser.links], strict=False)
             if not listed:
-                raise ValueError("Strider returned no recognizable opening links")
+                raise ValueError(f"{source['name']} returned no recognizable opening links")
             exact.update(listed)
         targets = sorted(exact.values())
         fetch = lambda path: _structured_job_detail(source, path)
@@ -782,6 +843,8 @@ def _location(kind, raw):
     else:
         scope = "brazil" if remote and open_to_brazil else "unknown"
     arrangement = raw["workplaceType"] if stated in ("hybrid", "onsite", "remote") else None
+    if not arrangement and raw.get("telecommuting") is True:
+        arrangement = "Remote"
     evidence = " | ".join(dict.fromkeys(filter(None, [*screening, arrangement]))) or "Not disclosed"
     if scope == "unknown" and location_for(evidence, "BR") == "excluded":
         scope = "excluded"
@@ -836,7 +899,7 @@ def _salary(kind, raw, residence="BR"):
                    and part.get("interval") == "1 YEAR" and part.get("currencyCode") == "USD"
                    and isinstance(part.get("maxValue"), (int, float))]
         text, top = _plain(pay.get("compensationTierSummary")), max(amounts, default=None)
-    elif kind in ("teamtailor", "strider"):
+    elif kind in ("teamtailor", "strider") or kind in _CAREER_INDEXES:
         return _structured_salary(raw.get("baseSalary"))
     elif kind == "breezy" and isinstance(raw.get("salary"), str):
         text = _plain(raw["salary"])
