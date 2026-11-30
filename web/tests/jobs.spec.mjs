@@ -70,8 +70,7 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await expect(skipReason.locator('optgroup')).toHaveCount(0);
   await expect(skipReason.getByRole('option')).toHaveText([
     'No reason', "Can't work from my country", 'Job is not remote', 'Wrong job location',
-    'Employer is in my country', 'Pay below my minimum', 'Incorrect pay', "Work isn't a fit",
-    'Missing required skills', 'Missing required language',
+    'Employer is in my country', 'Pay below my minimum', "Work isn't a fit", 'Missing required skills',
   ]);
   await skipReason.selectOption({ label: "Can't work from my country" });
   await skipDialog.getByRole('button', { name: 'Skip role' }).click();

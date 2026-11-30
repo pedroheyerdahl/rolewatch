@@ -137,10 +137,8 @@ const skipReasons = {
   'location-error': 'Wrong job location',
   'local-employer': 'Employer is in my country',
   'below-minimum': 'Pay below my minimum',
-  'pay-error': 'Incorrect pay',
   'work-mismatch': "Work isn't a fit",
   'missing-skills': 'Missing required skills',
-  'required-language': 'Missing required language',
 };
 
 const restoreReasons = {
@@ -156,6 +154,7 @@ const reasonLabels: Record<string, string> = {
   'prefer-not': 'Preferred not to apply', 'eligibility-error': 'Incorrect location or eligibility',
   'office-required': 'Office attendance required', 'hybrid-required': 'Hybrid role',
   'work-authorization': 'Missing work authorization', 'pay-undisclosed': 'Pay undisclosed',
+  'pay-error': 'Incorrect pay', 'required-language': 'Missing required language',
   'job-title': 'Job title mismatch', 'desired-duties': 'Desired work missing',
   'excluded-duties': 'Includes work I want to avoid', 'years-required': 'Insufficient years of experience',
   ...skipReasons,
