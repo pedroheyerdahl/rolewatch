@@ -132,29 +132,15 @@ function ScreeningDecision({ title, reason, stage, evidence }: {
 }
 
 const skipReasons = {
-  'Where you can work': {
-    'country-restriction': "This job doesn't allow remote work from my country",
-    'office-required': 'This job requires full-time office attendance',
-    'hybrid-required': 'This job is hybrid and requires some days in the office',
-    'work-authorization': "I don't have the required work authorization",
-    'location-error': 'Rolewatch shows the wrong job location',
-    'local-employer': 'I want an employer based outside my country',
-  },
-  Pay: {
-    'below-minimum': 'The pay is below my minimum',
-    'pay-undisclosed': "The posting doesn't list the pay",
-    'pay-error': 'Rolewatch shows the wrong pay',
-  },
-  'Type of work': {
-    'job-title': "This isn't a job title I'm looking for",
-    'desired-duties': "The main duties don't include the work I listed in my search brief",
-    'excluded-duties': 'The main duty is on my list of work to avoid',
-  },
-  Requirements: {
-    'missing-skills': "I don't have the required skills",
-    'years-required': 'The job requires more years of experience than I have',
-    'required-language': "I don't speak a required language",
-  },
+  'country-restriction': "Can't work from my country",
+  'not-remote': 'Job is not remote',
+  'location-error': 'Wrong job location',
+  'local-employer': 'Employer is in my country',
+  'below-minimum': 'Pay below my minimum',
+  'pay-error': 'Incorrect pay',
+  'work-mismatch': "Work isn't a fit",
+  'missing-skills': 'Missing required skills',
+  'required-language': 'Missing required language',
 };
 
 const restoreReasons = {
@@ -163,12 +149,18 @@ const restoreReasons = {
   'want-to-consider': "I'd like to consider this role", 'changed-mind': 'I changed my mind',
 };
 
-// Keep earlier decisions readable without assigning them a more specific reason.
-const reasonLabels: Record<string, string> = Object.assign({
+// Preserve the meaning of earlier decisions whose options were retired.
+const reasonLabels: Record<string, string> = {
   location: "The location or office attendance didn't work for me", compensation: 'Compensation did not meet my needs',
-  'work-mismatch': 'Work did not match my preferences', 'skill-gap': 'Required experience I did not have',
+  'skill-gap': 'Required experience I did not have',
   'prefer-not': 'Preferred not to apply', 'eligibility-error': 'Incorrect location or eligibility',
-}, ...Object.values(skipReasons), restoreReasons);
+  'office-required': 'Office attendance required', 'hybrid-required': 'Hybrid role',
+  'work-authorization': 'Missing work authorization', 'pay-undisclosed': 'Pay undisclosed',
+  'job-title': 'Job title mismatch', 'desired-duties': 'Desired work missing',
+  'excluded-duties': 'Includes work I want to avoid', 'years-required': 'Insufficient years of experience',
+  ...skipReasons,
+  ...restoreReasons,
+};
 
 export function ScreeningFeedback() {
   const [entries, setEntries] = useState<FeedbackEntry[] | null>(null);
@@ -225,8 +217,7 @@ export function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onAppl
         <h2 id="decision-title">{pending.action === 'skip' ? 'Skip this role?' : 'Restore this role?'}</h2>
         <p>{pending.title} at {pending.company}</p><label>Reason (optional)<select value={reason} onChange={(event) => setReason(event.target.value)}>
           <option value="">No reason</option>
-          {pending.action === 'skip' ? Object.entries(skipReasons).map(([group, options]) =>
-            <optgroup key={group} label={group}>{reasonOptions(options)}</optgroup>) : reasonOptions(restoreReasons)}
+          {reasonOptions(pending.action === 'skip' ? skipReasons : restoreReasons)}
         </select></label><div className="application-actions"><button type="button" onClick={() => setPending(null)}>Cancel</button>
         <button type="submit" disabled={busy}>{pending.action === 'skip' ? 'Skip role' : 'Restore to inbox'}</button></div>
       </form></dialog>}
