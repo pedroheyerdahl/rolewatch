@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from rolewatch.criteria import SearchCriteria, configured_queries, criteria_from
+from rolewatch.criteria import SearchCriteria, migrate_work_criteria, criteria_from
 from rolewatch.resume import ResumeImport, merge, preview, statements
 
 TEXT = """Skills
@@ -22,15 +22,13 @@ EVIDENCE = [
 PROFILE = {"facts": [{"id": "manual", "text": "Led a data modeling project."}], "languages": ["english"]}
 
 
-def test_saved_criteria_replace_the_defaults_and_drive_discovery_queries():
+def test_saved_criteria_replace_the_defaults():
     assert criteria_from(PROFILE) == SearchCriteria().model_dump()
     desired = SearchCriteria(titles=[" Staff Data Engineer ", "staff data engineer", "AI Architect"],
                              skills=["MCP", "Agent evaluation"], avoid=[], salary_reference=150000, salary_preferred=185000)
     data = {**PROFILE, "criteria": desired.model_dump()}
     assert criteria_from(data)["titles"] == ["Staff Data Engineer", "AI Architect"]
     assert criteria_from(data)["avoid"] == [] and criteria_from(data)["salary_reference"] == 150000
-    assert [lookup[0] for lookup in configured_queries(data)] == ["Target roles", "Target work"]
-    assert "MCP" in configured_queries(data)[1][1]
     # A profile saved before a field existed picks up that field's default.
     assert criteria_from({"criteria": {"titles": ["AI Architect"]}})["avoid"] == SearchCriteria().avoid
     # Criteria saved before wanted work was required still load.
@@ -201,27 +199,9 @@ def test_criteria_change_reversions_existing_location_for_new_residence(monkeypa
         response = TestClient(api.app).put('/api/criteria', json={**profile['criteria'], 'residence': 'PT'})
         assert response.status_code == 200, response.text
         job = conn.execute("SELECT current_version, posting->>'location_scope' AS scope FROM jobs WHERE id=%s", (job_id,)).fetchone()
-        assert job['scope'] == 'brazil' and job['current_version'] != before
+        assert job['scope'] == 'unknown' and job['current_version'] != before
         assert conn.execute('SELECT state FROM assessments WHERE version=%s', (job['current_version'],)).fetchone()['state'] == 'queued'
         conn.rollback()
-
-
-def test_employer_hq_requires_explicit_country_and_quote():
-    from rolewatch.collector import employer_headquarters
-    assert employer_headquarters('We are headquartered in Lisbon, Portugal. Work remotely from Brazil.') == ('PT', 'headquartered in Lisbon, Portugal')
-    assert employer_headquarters('Work remotely from Brazil. Our team serves Portugal.') == (None, None)
-    assert employer_headquarters('We have offices in Brazil and Portugal.') == (None, None)
-
-
-def test_local_headquarters_exclusion_requires_verbatim_evidence():
-    from rolewatch.graph import facts_gate
-    base = {'location': 'Remote worldwide', 'location_scope': 'brazil', 'required_languages': [],
-            'salary_usd_max': None, 'salary': 'Not disclosed', 'description': 'We are headquartered in Brazil.',
-            'employer_hq_country': 'BR', 'employer_hq_evidence': 'headquartered in Brazil'}
-    profile = {'facts': [], 'languages': [], 'criteria': {'employer_preference': 'exclude-local'}}
-    assert facts_gate(base, profile)['outcome'] == 'excluded'
-    assert facts_gate({**base, 'employer_hq_evidence': None}, profile) is None
-    assert facts_gate({**base, 'employer_hq_evidence': 'invented evidence'}, profile) is None
 
 
 def test_prefer_abroad_orders_known_foreign_headquarters_first(monkeypatch):
@@ -246,7 +226,7 @@ def test_prefer_abroad_orders_known_foreign_headquarters_first(monkeypatch):
             assert version_posting(conn, posting, profile, 'manual', run)
             job_id = digest(posting['key'])[:24]
             record_presence(conn, 'hq-fixture', [job_id])
-            conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb({'outcome': 'plausible'}), job_id))
+            conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb({'outcome': 'plausible', 'location_scope': 'brazil', 'employer_hq_country': {'foreign': 'PT', 'local': 'BR'}.get(name)}), job_id))
         response = TestClient(api.app).get('/api/jobs/browse', params={'queue': 'review', 'title': 'HQ ranking fixture'})
         assert response.status_code == 200, response.text
         assert response.json()['jobs'][0]['id'] == digest('fixture:hq:foreign')[:24]
@@ -270,18 +250,6 @@ def test_location_exclusions_and_geographic_coverage():
     assert location_for('Remote worldwide except Europe', 'PT') == 'excluded'
     assert location_for('Remote worldwide excluding Brazil, Portugal and Canada', 'PT') == 'excluded'
     assert location_for('Remote worldwide excluding Europe', 'BR') == 'eligible'
-
-
-def test_headquarters_ignores_countries_named_only_for_offices():
-    from rolewatch.collector import employer_headquarters
-    assert employer_headquarters('Headquartered in London, with offices in Brazil.') == (None, None)
-
-
-def test_legacy_structured_location_exclusion_stays_enforced():
-    from rolewatch.graph import facts_gate
-    posting = {'location': 'Not disclosed', 'location_scope': 'excluded', 'required_languages': [],
-               'salary_usd_max': None, 'salary': 'Not disclosed', 'description': 'Build systems.'}
-    assert facts_gate(posting, {'languages': [], 'criteria': {}})['outcome'] == 'excluded'
 
 
 def test_unchanged_brazil_posting_without_hq_does_not_requeue(monkeypatch):
@@ -313,3 +281,15 @@ def test_local_postings_follow_residence_without_needing_a_remote_label():
     assert location_for('Pune, India | Warsaw, Poland', 'BR') == 'excluded'
     assert location_for('Pune, India | Campinas, Brazil', 'BR') == 'unknown'
     assert location_for('Pune, India | Unspecified office', 'BR') == 'unknown'
+
+
+def test_matching_migration_preserves_custom_briefs_and_drops_only_shipped_tangent():
+    custom = {"titles": ["Senior Data Scientist"], "skills": ["Data platform architecture"], "avoid": []}
+    assert migrate_work_criteria(custom) == custom
+    shipped = {**custom, "skills": ["Senior hands-on data product engineering, including production pipelines and predictive models",
+                                   "Custom data contracts"]}
+    corrected = migrate_work_criteria(shipped)
+    assert corrected["titles"] == [] and corrected["avoid"] == []
+    assert "Custom data contracts" in corrected["skills"]
+    assert all("predictive" not in work for work in corrected["skills"])
+    assert migrate_work_criteria(corrected) == corrected

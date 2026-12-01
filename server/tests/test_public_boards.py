@@ -32,12 +32,11 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     monkeypatch.setattr(collector, "_fetch_json", fetch)
     postings = collector.collect(board)
     assert {posting["key"].rsplit(":", 1)[-1] for posting in postings} == {"jr1234", "jr5678"}
-    assert next(posting for posting in postings if posting["key"] == key)["location_scope"] == "brazil"
     calls.clear()
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["key"] == key and opening["description"] == "Own production agent orchestration."
     assert opening["location"] == "Hybrid, United States | Remote, Brazil"
-    assert opening["location_evidence"] == "Remote, Brazil"
+    assert opening["location_evidence"] == "Hybrid, United States | Remote, Brazil"
     assert len(calls) == 1 and calls[0][1] is None and opening["url"] == public
 
 
@@ -54,8 +53,8 @@ def test_breezy_reads_employer_description_and_resolves_all_remote_locations(mon
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["key"] == key
     assert opening["description"] == "Requirements\nBuild production pipelines."
-    assert opening["location"] == "United States | Brazil" and opening["location_scope"] == "brazil"
-    assert opening["location_evidence"] == "Brazil | Remote"
+    assert opening["location"] == "United States | Brazil" and opening["workplace"] == "remote"
+    assert opening["location_evidence"] == "Brazil"
 
 
 def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch):
@@ -76,7 +75,7 @@ def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch
 
     monkeypatch.setattr(collector, "_fetch_json", fetch)
     opening, = collector.collect(board)
-    assert opening["key"] == key and opening["location_scope"] == "excluded"
+    assert opening["key"] == key and opening["workplace"] == "hybrid"
     assert "Own data architecture." in opening["description"] and "Production data platforms." in opening["description"]
 
 
@@ -91,26 +90,26 @@ def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):
         "jobPostingInfo": {"jobReqId": "JR1234", "title": "Engineer", "location": "Remote worldwide", "additionalLocations": ["LATAM excluding Brazil"],
                            "jobDescription": "Build systems.", "canApply": True}})
     opening, = collector.collect(workday, exact_urls=["https://test.wd3.myworkdayjobs.com/Careers/job/NY/Engineer_JR1234"])
-    assert opening["location_scope"] == "excluded"
+    assert "LATAM excluding Brazil" in opening["location_evidence"]
 
     breezy, _ = source("https://sample.breezy.hr/p/c4035bc588f101-engineer")
     monkeypatch.setattr(collector, "_fetch_json", lambda _: [{"id": "c4035bc588f101", "friendly_id": "c4035bc588f101-engineer",
         "name": "Engineer", "locations": [{"name": "Remote worldwide except Brazil", "is_remote": True}]}])
     monkeypatch.setattr(collector, "_fetch", lambda *_: b'<div class="description">Build systems.</div>')
     opening, = collector.collect(breezy)
-    assert opening["location_scope"] == "excluded"
+    assert "Remote worldwide except Brazil" in opening["location_evidence"]
 
 
-@pytest.mark.parametrize(("place", "country", "extra", "remote_type", "scope"), [
-    ("Warsaw, Poland", "PL", [], None, "excluded"),
-    ("India, Bengaluru", "IN", [], None, "excluded"),
-    ("California - San Francisco", "US", [], None, "excluded"),
-    ("Liverpool Office Hub", "GB", [], "Partially Remote", "excluded"),
-    ("Warsaw", "PL", ["Remote, Brazil"], "Hybrid", "brazil"),
-    ("São Paulo", "BR", [], "Partially Remote", "excluded"),
-    ("Remote", None, [], None, "unknown"),
+@pytest.mark.parametrize(("place", "country", "extra", "remote_type", "workplace"), [
+    ("Warsaw, Poland", "PL", [], None, None),
+    ("India, Bengaluru", "IN", [], None, None),
+    ("California - San Francisco", "US", [], None, None),
+    ("Liverpool Office Hub", "GB", [], "Partially Remote", "hybrid"),
+    ("Warsaw", "PL", ["Remote, Brazil"], "Hybrid", None),
+    ("São Paulo", "BR", [], "Partially Remote", "hybrid"),
+    ("Remote", None, [], None, None),
 ])
-def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, country, extra, remote_type, scope):
+def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, country, extra, remote_type, workplace):
     from rolewatch.graph import facts_gate
 
     url = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234"
@@ -120,9 +119,9 @@ def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, 
         "jobRequisitionLocation": {"country": {"alpha2Code": country}}, "remoteType": remote_type,
         "additionalLocations": extra}})
     opening, = collector.collect(board, exact_urls=[url])
-    assert opening["location_scope"] == scope
+    assert opening["workplace"] == workplace and place in opening["location_evidence"]
     decision = facts_gate(opening, {"criteria": {"residence": "BR"}, "languages": []})
-    assert (decision["outcome"] if decision else None) == ("excluded" if scope == "excluded" else None)
+    assert (decision["outcome"] if decision else None) == ("excluded" if workplace == "hybrid" else None)
 
 
 def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):
@@ -149,7 +148,7 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):
     posting, = collector.collect(board)
     assert calls == list(pages)
     assert posting["salary_usd_max"] == 60000 and "60,000" in posting["salary"]
-    assert posting["location_scope"] == "excluded"
+    assert posting["location_evidence"] == "United States" and posting["workplace"] == "remote"
     assert collector.collect(board, exact_urls=[url]) == [posting]
     assert calls[-1] == url
     job["validThrough"] = "2000-01-01T23:00:00-03:00"
@@ -195,7 +194,7 @@ def test_strider_verifies_slug_against_structured_job_and_ignores_unrelated_link
     monkeypatch.setattr(collector, "_fetch", lambda target, accept: (listing if target == board["url"] else
                         f'<script type="application/ld+json">{detail}</script>').encode())
     job, = collector.collect(board)
-    assert job["raw"]["id"] == req and job["location_scope"] == "brazil"
+    assert job["raw"]["id"] == req and job["workplace"] == "remote"
     with pytest.raises(ValueError, match="identity"):
         collector.collect(board, exact_urls=[url.replace(req, "12345678")])
 
@@ -210,8 +209,8 @@ def test_teamtailor_keeps_explicit_remote_region_alongside_client_metadata(monke
     monkeypatch.setattr(collector, "_fetch", lambda *args:
                         f'<script type="application/ld+json">{json.dumps(detail)}</script>'.encode())
     job, = collector.collect(board, exact_urls=[url])
-    assert job["location_scope"] == "brazil"
-    assert "United States" in job["location_evidence"] and terms.rstrip(".") in job["location_evidence"]
+    assert job["workplace"] == "remote"
+    assert "United States" in job["location_evidence"] and terms in job["description"]
 
 
 @pytest.mark.parametrize("kind, board_url, job_url, identifier, name", [
@@ -243,4 +242,4 @@ def test_public_career_index_and_exact_job_agree(monkeypatch, kind, board_url, j
     assert len(listings) == 1
     assert listings == collector.collect(board, exact_urls=[job_url])
     assert listings[0]["company"] == name
-    assert listings[0]["location_scope"] == "brazil"
+    assert listings[0]["workplace"] == "remote"

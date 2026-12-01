@@ -1,6 +1,6 @@
 """Search criteria: the one definition of the work the candidate wants.
 
-Discovery queries, deterministic gates and the model prompt all read this.
+Discovery and screening read the same saved Search Brief.
 Location and compensation preferences are applied to each posting.
 """
 from typing import Annotated, Literal
@@ -9,23 +9,21 @@ from .collector import _COUNTRIES
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-DATA_TITLES = ("Senior Data Engineer", "Senior Data Platform Engineer", "Data Architect", "Senior Data Scientist")
+DATA_WORK = "Build and own production data pipelines, platforms, analytics models, or data architecture"
+AGENT_WORK = "Own applied AI agent runtimes, orchestration, context, retrieval, MCP, or evaluation"
+OFF_TARGET_WORK = "General backend or product work, predictive modeling, and computer vision as the primary job"
 
 
 class SearchCriteria(BaseModel):
     titles: list[Term] = Field(max_length=12, default=[
         "Senior Applied AI Engineer", "Senior Agent Systems Engineer", "Forward Deployed AI Engineer",
         "Hands-on AI Architect", "Staff Data Engineer", "Principal Data Engineer", "Technical Head of Data",
-        *DATA_TITLES,
+        "Senior Data Engineer", "Senior Data Platform Engineer", "Data Architect", "Analytics Engineer",
     ])
-    skills: list[Term] = Field(max_length=24, default=[
-        "Production agent orchestration", "Agent runtime", "Context engineering", "Hybrid retrieval",
-        "Knowledge graphs", "RAG", "MCP infrastructure", "LLM and agent evaluation",
-        "AI product infrastructure", "Data platform architecture", "Technical data platform ownership",
-    ])
+    skills: list[Term] = Field(max_length=24, default=[DATA_WORK, AGENT_WORK])
     avoid: list[Term] = Field(max_length=12, default=[
         "Site reliability, on-call and incident operations", "Presales and solutions selling",
-        "General product engineering where AI is incidental",
+        OFF_TARGET_WORK,
     ])
     residence: str = Field(default="BR", pattern=r"^[A-Z]{2}$")
     authorized: list[str] = Field(default_factory=list, max_length=20)
@@ -82,55 +80,31 @@ def criteria_from(profile: dict) -> dict:
     return SearchCriteria(**profile.get("criteria", {})).model_dump()
 
 
-def _search_location(residence):
-    return "Brazil, Latin America, LATAM, Americas" if residence == "BR" else _COUNTRIES["names"][residence]
 
-
-def configured_queries(profile: dict) -> list[tuple[str, str]]:
-    """Each target term appears in one bounded query. Discovery only."""
-    criteria = criteria_from(profile)
-    plan = []
-    independent = {title.casefold() for title in DATA_TITLES}
-    for field, label, batch_size in (("titles", "Target roles", 4), ("skills", "Target work", 8)):
-        terms = sorted((term for term in criteria[field] if field != "titles" or term.casefold() not in independent), key=str.casefold)
-        groups = [terms[i:i + batch_size] for i in range(0, len(terms), batch_size)]
-        for index, group in enumerate(groups, 1):
-            suffix = f" {index}" if len(groups) > 1 else ""
-            plan.append((label + suffix, "Employer job postings for any of: " + "; ".join(group) + ". Remote from " + _COUNTRIES["names"].get(criteria["residence"], criteria["residence"]) + " or worldwide."))
-    location = _search_location(criteria["residence"])
-    for title in sorted((term for term in criteria["titles"] if term.casefold() in independent), key=str.casefold):
-        plan.append((f"Target role: {title}", f"Employer job postings for {title}. Remote from {location} or worldwide."))
-    return plan
-
-
-def open_web_queries(profile: dict) -> list[tuple[str, str]]:
-    """Build a bounded, employer-blind search plan from the saved criteria."""
-    criteria = criteria_from(profile)
-    location = _search_location(criteria["residence"])
-    plan = []
-    def add(label, terms):
-        plan.append((label, f"Remote jobs for {terms}. Remote from {location} or worldwide."))
-
-    for offset in range(0, len(criteria["titles"]), 6):
-        add(f"Open web roles {offset // 6 + 1}", "; ".join(criteria["titles"][offset:offset + 6]))
-
-    remaining = list(criteria["skills"])
-    profile_terms = " | ".join((criteria["titles"] + remaining)).casefold()
-
-    def add_family(label, triggers, variants):
-        if not any(trigger in profile_terms for trigger in triggers):
-            return
-        matches = [term for term in remaining if any(trigger in term.casefold() for trigger in triggers)]
-        add(f"Open web {label}", "; ".join([variants, *matches]))
-        remaining[:] = [term for term in remaining if term not in matches]
-
-    if any(word in f" {profile_terms} " for word in (" ai ", "llm", "agent", "machine learning")):
-        research = "AI research engineer or research engineer for LLM evaluation"
-        if any(term in profile_terms for term in ("data engineer", "data platform", "data pipeline")):
-            research = "AI research and LLM evaluation engineering production data pipelines experiments"
-        add_family("AI research and evaluation", ("evaluation", "evals", "ai research", "machine learning research"), research)
-    add_family("Analytics engineering", ("data model", "data platform", "analytics engineer"),
-               "Analytics engineer or data platform engineer")
-    if remaining:
-        add("Open web work", "; ".join(remaining))
-    return plan
+def migrate_work_criteria(saved: dict) -> dict:
+    """Correct the previously shipped work preferences without changing custom terms."""
+    criteria = {**saved}
+    predictive = "senior hands-on data product engineering, including production pipelines and predictive models"
+    translations = {
+        predictive: DATA_WORK,
+        "data platform architecture": DATA_WORK,
+        "technical data platform ownership": DATA_WORK,
+        "production data architecture, including substantive domain modeling and database schema design": DATA_WORK,
+        **dict.fromkeys(("production agent orchestration", "agent runtime", "context engineering",
+                        "hybrid retrieval", "knowledge graphs", "rag", "mcp infrastructure",
+                        "llm and agent evaluation", "ai product infrastructure"), AGENT_WORK),
+        "general product engineering where ai is incidental": OFF_TARGET_WORK,
+    }
+    skills = {item.casefold() for item in saved.get("skills", [])}
+    legacy_default = {"production agent orchestration", "agent runtime", "context engineering",
+                      "hybrid retrieval", "knowledge graphs", "rag", "mcp infrastructure",
+                      "llm and agent evaluation", "ai product infrastructure",
+                      "data platform architecture", "technical data platform ownership"}
+    if predictive not in skills and not legacy_default <= skills:
+        return criteria
+    if "titles" in saved:
+        criteria["titles"] = [item for item in saved.get("titles", []) if item.casefold() != "senior data scientist"]
+    for field in ("skills", "avoid"):
+        if field in criteria:
+            criteria[field] = list(dict.fromkeys(translations.get(item.casefold(), item) for item in criteria[field]))
+    return criteria

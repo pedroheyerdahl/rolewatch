@@ -96,8 +96,9 @@ def source_run(run):
                     with db() as conn:
                         new = 0
                         seen_ids = []
+                        listed_urls = {posting["url"] for posting in postings}
                         for posting in postings:
-                            job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"])
+                            job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"], listed_urls=listed_urls)
                             new += queued
                             if job_id:
                                 seen_ids.append(job_id)
@@ -128,9 +129,7 @@ def process_run(run):
 
 
 def screening_stage(output):
-    if "verification" in output:
-        return "verification"
-    if "first" in output:
+    if "assessment" in output:
         return "assessment"
     return "eligibility"
 
