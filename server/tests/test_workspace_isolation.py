@@ -149,7 +149,12 @@ def test_pilot_api_validates_workos_tokens_and_consumes_invites(pilot_database, 
         assert client.get('/api/profile', headers=token(email_verified=False)).status_code == 403
         alice = token()
         assert client.get('/api/profile', headers=alice).status_code == 200
+        assert client.post('/api/onboarding/dismiss').status_code == 401
+        assert client.post('/api/onboarding/dismiss', headers=alice).status_code == 200
+        assert client.post('/api/onboarding/dismiss', headers=alice).status_code == 200
         assert client.put('/api/profile', headers=alice, json={'facts': [], 'languages': ['pt']}).status_code == 200
+        assert client.get('/api/runs/latest?include_onboarding=true', headers=alice).json()['onboarding']['hidden']
+        assert 'onboarding_hidden' not in client.get('/api/profile', headers=alice).json()
         assert client.put('/api/schedule', headers=alice, json={'times': ['09:00']}).status_code == 200
         assert client.get('/api/profile', headers=token('user_impostor')).status_code == 403
         assert store.workspace_id_for_subject('user_impostor') is None
@@ -157,6 +162,7 @@ def test_pilot_api_validates_workos_tokens_and_consumes_invites(pilot_database, 
         store.allow_workspace_email('bob@example.test')
         bob = token('user_bob', 'bob@example.test')
         assert client.get('/api/profile', headers=bob).json()['languages'] == []
+        assert not client.get('/api/runs/latest?include_onboarding=true', headers=bob).json()['onboarding']['hidden']
         assert client.get('/api/schedule', headers=bob).json() == {'times': []}
         for subject in ('user_alice', 'user_bob'):
             with workspace_scope(subject):
@@ -171,6 +177,56 @@ def test_pilot_api_validates_workos_tokens_and_consumes_invites(pilot_database, 
                 assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
         assert client.get('/api/jobs/same-opening', headers=alice).json()['status'] == 'Submitted'
         assert client.get('/api/schedule', headers=alice).json() == {'times': ['09:00']}
+
+
+@pytest.mark.parametrize('finished_state', ['complete', 'partial'])
+def test_onboarding_uses_saved_profile_and_discovery_history(pilot_database, finished_state):
+    workspace_id = new_workspace('user_new')
+
+    def overview():
+        return api.latest_run(include_onboarding=True)
+
+    def add_run(kind, state, sources=()):
+        with store.db() as conn:
+            run_id = store.enqueue_run(conn, kind)
+            conn.execute("""
+                UPDATE runs SET state=%s,sources=%s,
+                    finished_at=CASE WHEN %s IN ('complete','partial','error') THEN now() END
+                WHERE id=%s
+            """, (state, Jsonb(list(sources)), state, run_id))
+
+    with store.bind_workspace(workspace_id):
+        defaults = api.get_criteria()
+        assert defaults['titles']
+        assert overview()['onboarding'] == {
+            'brief_saved': False, 'has_evidence': False, 'search_completed': False, 'hidden': False,
+        }
+        api.update_criteria(api.SearchCriteria(**defaults))
+        assert overview()['onboarding']['brief_saved']
+        api.update_criteria(api.SearchCriteria(**{**defaults, 'titles': []}))
+        api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
+        assert overview()['onboarding']['has_evidence']
+        checked = {'id': 'hn:jobs', 'state': 'ok', 'seen': 0}
+        failed = {'id': 'hn:jobs', 'state': 'error'}
+        bookkeeping = [{'id': 'agent:done', 'state': 'ok'}, {'id': 'agent:step:02', 'state': 'ok', 'inspected': 1}]
+        for state, sources in [('queued', []), ('error', [checked]), ('partial', [failed, *bookkeeping])]:
+            add_run('search', state, sources)
+            assert not overview()['onboarding']['search_completed']
+        for kind in ['demo', 'live', 'links']:
+            add_run(kind, 'complete', [checked])
+        assert not overview()['onboarding']['search_completed']
+        add_run('search', finished_state, [checked, *bookkeeping])
+        add_run('search', 'error')
+        for _ in range(51):
+            add_run('links', 'complete')
+        summary = overview()
+        assert summary['latest']['phase'] == 'ready'
+        assert summary['latest_search']['phase'] == 'error'
+        assert summary['onboarding']['search_completed']
+        assert summary['onboarding']['hidden']
+        assert 'onboarding' not in api.latest_run(workspace='demo', include_onboarding=True)
+        api.update_profile(api.Profile(facts=[], languages=[]))
+        assert overview()['onboarding']['hidden']
 
 
 def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(pilot_database, monkeypatch):

@@ -14,11 +14,11 @@ For hosted WorkOS setup, pilot invites, and owner migration, see [the architectu
 
 ## Search and review jobs
 
-1. Open **Search setup → Search brief** to set where you can work, your pay range and employer preference, and the work you want to do or avoid. Role titles guide discovery. The work itself drives assessment.
-2. In **Résumé & skills**, upload a PDF with selectable text, DOCX, or TXT file. Review the suggested skills and experience before saving. Replacing a résumé preserves manual skills and experience and any imported experience you edited.
+1. Open **Setup → Search brief** to set where you can work, your pay range and employer preference, and the work you want to do or avoid. Role titles guide discovery. The work itself drives assessment.
+2. In **Résumé & skills**, add skills and experience manually or import a PDF with selectable text, DOCX, or TXT file. Review the suggested skills and experience before saving. Replacing a résumé preserves manual skills and experience and any imported experience you edited.
 3. Select **Run search** in the **Job inbox**. Review each role's evidence, then **Mark applied** or **Skip**. Revisit decisions under **Applications**, **Screened out**, and **Skipped**. If you record a reason when skipping or restoring a role, it appears in **Screening feedback**.
 
-Use **Search runs → Search schedule** to set daily times in `America/Sao_Paulo`. Clear the saved schedule to pause. `ROLEWATCH_SEARCH_TIMES` supplies comma-separated times until you save your first schedule. The first full search of the day checks public discovery sources, and later scheduled refreshes scan watched boards.
+Use **Setup → Schedule** to set daily times in `America/Sao_Paulo`. **Search runs** also links to the schedule and shows search progress, results, and source issues. Clear the saved schedule to pause. `ROLEWATCH_SEARCH_TIMES` supplies comma-separated times until you save your first schedule. The first full search of the day checks public discovery sources, and later scheduled refreshes scan watched boards.
 
 ### Enable model assessment and discovery
 

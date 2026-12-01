@@ -17,8 +17,8 @@ from .calibration import review_scores
 from .collector import SOURCE_KINDS
 from .criteria import SearchCriteria, criteria_from
 from .queues import DEMO_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, OPEN, REAL_JOB, SCREENED_OUT, TO_REVIEW, VISIBLE
-from .store import (STATUSES, add_source, bind_connection_pool, connection_pool, db, enqueue_run, initialize,
-                    initialize_pilot, profile_data, record_status, save_profile, search_times)
+from .store import (STATUSES, add_source, bind_connection_pool, connection_pool, db, enqueue_run, inbox_onboarding,
+                    initialize, initialize_pilot, profile_data, record_status, save_profile, search_times)
 
 
 @asynccontextmanager
@@ -462,7 +462,7 @@ RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(failure), '[]') FROM (
 
 
 @app.get("/api/runs/latest")
-def latest_run(workspace: Workspace = "real"):
+def latest_run(workspace: Workspace = "real", include_onboarding: bool = False):
     demo = workspace == "demo"
     with db() as conn:
         row = conn.execute(f"""
@@ -476,8 +476,24 @@ def latest_run(workspace: Workspace = "real"):
                    ) AS watching
             FROM (SELECT id,created_at,finished_at,state,sources {RECENT_RUNS} LIMIT 1) r
         """, (demo, demo)).fetchone()
-    watching = row.pop("watching") if row else False
-    return {"latest": row, "watching": watching}
+        summary = {"latest": row, "watching": row.pop("watching") if row else False}
+        if include_onboarding and not demo:
+            summary["latest_search"] = conn.execute(f"""
+                SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase
+                FROM runs r WHERE r.kind='search' ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+            """).fetchone()
+            summary["onboarding"] = inbox_onboarding(conn)
+        return summary
+
+
+@app.post("/api/onboarding/dismiss")
+def dismiss_onboarding():
+    with db() as conn:
+        conn.execute("""
+            UPDATE profile SET data=data || '{"onboarding_hidden":true}'
+            WHERE NOT data @> '{"onboarding_hidden":true}'
+        """)
+    return {"hidden": True}
 
 
 @app.get("/api/runs")

@@ -161,7 +161,7 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   requested.length = 0;
   for (const [link, name, path] of [
-    [nav, 'Search setup', '/api/criteria'],
+    [nav, 'Setup', '/api/criteria'],
     [page, 'Résumé & skills', '/api/profile'],
     [nav, 'Screening feedback', '/api/screening-feedback'],
   ]) {
@@ -180,7 +180,8 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   await returnSummary;
   const start = requested.length;
   const ranking = load('/api/baseline');
-  await page.getByRole('link', { name: 'Ranking history' }).click();
+  await expect(page.locator('.list-heading').getByRole('link', { name: 'Ranking history' })).toBeVisible();
+  await nav.getByRole('link', { name: 'Ranking history' }).click();
   expect((await ranking).ok()).toBe(true);
   expect(requested.slice(start).some(url => url.pathname.startsWith('/api/runs'))).toBe(false);
 
@@ -204,12 +205,146 @@ const runSummary = watching => ({
   latest: { phase: 'ready', created_at: '2026-11-24T12:00:00Z', finished_at: null, source_failure_count: 0 },
 });
 
+test('Setup keeps the schedule in one place and works on mobile with a keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let times = [];
+  await page.route('**/api/schedule', route => {
+    if (route.request().method() === 'PUT') times = route.request().postDataJSON().times;
+    return route.fulfill({ json: { times } });
+  });
+  await page.goto(origin + '/?view=activity');
+  const nav = page.getByRole('navigation', { name: 'Workspace' });
+  await expect(nav.getByRole('link', { name: 'Search runs' })).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('group', { name: 'Work' })).toBeVisible();
+  await expect(nav.getByRole('group', { name: 'Insights' }).getByRole('link', { name: 'Ranking history' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save schedule' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Manage schedule' }).click();
+  await expect(page).toHaveURL(/view=schedule/);
+  await expect(nav.getByRole('link', { name: 'Setup', exact: true })).toHaveAttribute('aria-current', 'page');
+  const tabs = page.getByRole('navigation', { name: 'Setup' });
+  await expect(tabs.getByRole('link', { name: 'Schedule' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByText('Scheduled searches are paused.')).toBeVisible();
+  const input = page.getByLabel('Daily times · São Paulo');
+  await input.fill('09:00');
+  await input.press('Tab');
+  await expect(page.getByRole('button', { name: 'Save schedule' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Scheduled daily at 09:00.')).toBeVisible();
+  await input.fill('');
+  await page.getByRole('button', { name: 'Save schedule' }).click();
+  await expect(page.getByText('Scheduled searches are paused.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('the inbox guides a first search through a failure and a successful empty result', async ({ page }) => {
+  let phase = null;
+  let dismissed = false;
+  let briefSaved = false;
+  let hasEvidence = false;
+  await page.route('**/api/criteria', async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    briefSaved = response.ok();
+    return route.fulfill({ response });
+  });
+  await page.route('**/api/profile', async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    hasEvidence = response.ok() && (await response.json()).facts.length > 0;
+    return route.fulfill({ response });
+  });
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([]) }));
+  await page.route('**/api/runs/latest*', route => {
+    const summary = runSummary(phase === 'queued');
+    const onboarding = {
+      brief_saved: briefSaved, has_evidence: hasEvidence,
+      search_completed: phase === 'ready', hidden: dismissed || phase === 'ready',
+    };
+    return route.fulfill({ json: { ...summary, onboarding, latest_search: phase ? { ...summary.latest, phase } : null } });
+  });
+  await page.route('**/api/runs', route => {
+    phase = 'queued';
+    return route.fulfill({ json: { id: 'first-search' } });
+  });
+  await page.route('**/api/onboarding/dismiss', route => {
+    dismissed = true;
+    return route.fulfill({ json: { hidden: true } });
+  });
+  await page.goto(origin);
+  const checklist = page.getByRole('region', { name: 'Get started' });
+  await expect(checklist.getByRole('link', { name: 'Confirm your search brief' })).toHaveAttribute('href', '/?view=criteria');
+  await expect(checklist.getByRole('link', { name: 'Add profile evidence' })).toHaveAttribute('href', '/?view=profile');
+  const inbox = page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Job inbox' });
+  await checklist.getByRole('link', { name: 'Confirm your search brief' }).click();
+  await page.getByRole('button', { name: 'Save search brief' }).click();
+  await expect(page.getByText('Search brief saved.')).toBeVisible();
+  await inbox.click();
+  await expect(checklist.getByText('Done', { exact: true })).toHaveCount(1);
+  await checklist.getByRole('link', { name: 'Add profile evidence' }).click();
+  await page.getByLabel('Add a skill').fill(`Python fixture ${Date.now()}`);
+  await page.getByRole('button', { name: 'Add skill', exact: true }).click();
+  await expect(page.getByText('Profile saved.')).toBeVisible();
+  await inbox.click();
+  await expect(checklist.getByText('Done', { exact: true })).toHaveCount(2);
+  await checklist.getByRole('link', { name: 'Complete a search' }).click();
+  const search = page.getByRole('button', { name: 'Run search', exact: true });
+  await expect(search).toBeFocused();
+  await search.click();
+  await expect(search).toBeDisabled();
+  await expect(checklist).toBeVisible();
+  phase = 'error';
+  await page.reload();
+  await expect(page.getByText('The latest search failed.')).toBeVisible();
+  await expect(search).toBeEnabled();
+  await expect(checklist).toBeVisible();
+  await checklist.getByRole('button', { name: 'Dismiss checklist' }).click();
+  await page.reload();
+  await expect(page.getByText('The latest search failed.')).toBeVisible();
+  await expect(checklist).toHaveCount(0);
+  phase = 'ready';
+  await page.reload();
+  await expect(page.getByText('The latest search finished with no roles to review.')).toBeVisible();
+  await expect(checklist).toHaveCount(0);
+  await page.goto(origin + '/?q=filtered');
+  const empty = page.getByRole('heading', { name: 'No jobs match these filters' }).locator('..');
+  await empty.getByRole('link', { name: 'Clear filters' }).click();
+  await expect(page).not.toHaveURL(/q=filtered/);
+});
+
+test('runs explain partial results and group source failures with expandable details', async ({ page }) => {
+  await page.route('**/api/runs', route => route.fulfill({ json: [{
+    id: 'partial-search', kind: 'search', phase: 'partial', created_at: '2026-11-26T12:00:00Z',
+    matches: 1, waiting_for_review: 0, failed_assessments: 1, pending_assessments: 0, source_checks: 8, new_versions: 2,
+    source_failures: [
+      { name: 'A', error: 'HTTPError: HTTP Error 429: Too Many Requests' },
+      { name: 'B', error: 'HTTPError: HTTP Error 403: Forbidden' },
+      { name: 'C', error: 'HTTPError: HTTP Error 404: Not Found' },
+      { name: 'D', error: 'Client error 410 Gone' },
+      { name: 'E', error: 'HTTP Error 503: Service Unavailable' },
+      { name: 'F', error: 'TimeoutError: The read operation timed out' },
+      { name: 'G', error: 'Unexpected response from /sources/429/jobs' },
+    ],
+  }] }));
+  await page.goto(origin + '/?view=runs');
+  await expect(page.getByRole('link', { name: 'Open job inbox' })).toHaveAttribute('href', '/');
+  await page.getByText('Run details', { exact: true }).click();
+  for (const label of ['1 source rate-limited', '1 source blocked', '2 sources no longer available',
+    '2 sources temporarily unavailable', '1 source failed']) {
+    await expect(page.getByText(label, { exact: true })).toBeVisible();
+  }
+  const raw = page.getByText('HTTPError: HTTP Error 429: Too Many Requests', { exact: false });
+  await expect(raw).toBeHidden();
+  await page.getByText('Technical source details', { exact: true }).click();
+  await expect(raw).toBeVisible();
+});
+
 test('keeping a job starts polling for its reassessment', async ({ page }) => {
   await page.clock.install();
   let state = 'review';
   const review = { ...pollingJob, review_pending: true, review_question: 'Confirm the fit?' };
   const match = { ...pollingJob, outcome: 'plausible', reason: 'Reassessment complete' };
-  await page.route('**/api/runs/latest', route => route.fulfill({ json: runSummary(state === 'queued') }));
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(state === 'queued') }));
   await page.route('**/api/jobs/browse?*', route => route.fulfill({
     json: browseResponse(state === 'review' ? [review] : state === 'complete' ? [match] : []),
   }));
@@ -225,7 +360,7 @@ test('keeping a job starts polling for its reassessment', async ({ page }) => {
   await expect(page.getByText('Up to date', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Keep job' }).click();
   await expect(page.getByRole('heading', { name: 'No jobs to review' })).toBeVisible();
-  await expect(page.getByText('Search in progress', { exact: true })).toBeVisible();
+  await expect(page.getByText('Updates in progress', { exact: true })).toBeVisible();
 
   state = 'complete';
   await page.clock.fastForward(4000);
@@ -238,7 +373,7 @@ test('Screened out receives new results during an active search', async ({ page 
   await page.clock.install();
   let watching = false;
   let screened = false;
-  await page.route('**/api/runs/latest', route => route.fulfill({ json: runSummary(watching) }));
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(watching) }));
   await page.route('**/api/jobs/browse?*', route => route.fulfill({
     json: browseResponse(screened ? [{ ...pollingJob, screened_out: true, outcome: 'excluded' }] : []),
   }));
@@ -274,7 +409,7 @@ test('Search runs picks up a scheduled search while the page is open', async ({ 
   releaseHistory();
   await expect(page.getByText('No searches yet.')).toBeVisible();
 
-  runs = [{ phase: 'queued', created_at: '2026-11-24T12:00:00Z', source_failures: [],
+  runs = [{ id: 'scheduled', kind: 'search', phase: 'queued', created_at: '2026-11-24T12:00:00Z', source_failures: [],
     matches: 0, waiting_for_review: 0, pending_assessments: 0, source_checks: 0, new_versions: 0 }];
   await page.clock.fastForward(30_000);
   await expect(page.getByText('Queued', { exact: true })).toBeVisible();
@@ -286,7 +421,7 @@ test('Search runs shows the outcome of each imported posting link', async ({ pag
   const verified = 'https://jobs.lever.co/acme/imported';
   const unavailable = 'https://example.org/jobs/unavailable';
   await page.route('**/api/runs', route => route.fulfill({ json: [{
-    phase: 'partial', created_at: '2026-11-26T12:00:00Z', source_failures: [],
+    id: 'import', kind: 'links', phase: 'partial', created_at: '2026-11-26T12:00:00Z', source_failures: [],
     matches: 0, waiting_for_review: 0, pending_assessments: 0, source_checks: 1, new_versions: 0,
     link_results: [
       { url: verified, state: 'verified', error: null },

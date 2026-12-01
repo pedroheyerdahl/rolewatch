@@ -14,6 +14,8 @@ export type JobDetail = JobRow & {
   restored_screening: { restored_from?: 'skipped'; version: string; outcome: string; reason: string; evidence: Evidence[]; screening_stage: string | null } | null;
 };
 export type Run = {
+  id: string;
+  kind: 'search' | 'demo' | 'live' | 'links';
   created_at: string;
   finished_at: string | null;
   new_versions: number;
@@ -28,8 +30,16 @@ export type Run = {
   current_assessment: { title: string; company: string } | null;
   phase: 'queued' | 'collecting' | 'screening' | 'ready' | 'partial' | 'error';
 };
+export type OnboardingStatus = {
+  brief_saved: boolean;
+  has_evidence: boolean;
+  search_completed: boolean;
+  hidden: boolean;
+};
 export type RunSummary = {
   latest: (Pick<Run, 'created_at' | 'finished_at' | 'phase'> & { source_failure_count: number }) | null;
+  latest_search?: Pick<Run, 'created_at' | 'finished_at' | 'phase'> | null;
+  onboarding?: OnboardingStatus;
   watching: boolean;
 };
 export type Profile = { facts: Fact[]; languages: string[]; resume?: { filename: string; imported_at: string; count: number } };

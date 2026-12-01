@@ -359,11 +359,44 @@ def search_times(conn):
 
 
 def profile_data(conn, *, lock=False) -> dict:
-    return conn.execute("SELECT data FROM profile" + (" FOR UPDATE" if lock else "")).fetchone()["data"]
+    return conn.execute(
+        "SELECT data - 'onboarding_hidden' AS data FROM profile" + (" FOR UPDATE" if lock else "")
+    ).fetchone()["data"]
+
+
+COMPLETED_SEARCH = """EXISTS (
+    SELECT FROM runs WHERE kind='search' AND finished_at IS NOT NULL
+    AND (state='complete' OR (state='partial' AND EXISTS (
+        SELECT FROM jsonb_array_elements(sources) AS receipt
+        WHERE receipt->>'state'='ok' AND (
+            NOT starts_with(receipt->>'id', 'agent:') OR
+            (starts_with(receipt->>'id', 'agent:step:') AND NULLIF(receipt->>'query', '') IS NOT NULL)
+        )
+    )))
+)"""
+
+
+def inbox_onboarding(conn):
+    status = conn.execute(f"""
+        SELECT data ? 'criteria' AS brief_saved, COALESCE(jsonb_array_length(data->'facts') > 0, false) AS has_evidence,
+               {COMPLETED_SEARCH} AS search_completed, data @> '{{"onboarding_hidden":true}}' AS hidden
+        FROM profile
+    """).fetchone()
+    if status["brief_saved"] and status["has_evidence"] and status["search_completed"]:
+        status["hidden"] = True
+    return status
 
 
 def save_profile(conn, data: dict):
-    conn.execute("UPDATE profile SET data=%s", (Jsonb(data),))
+    # Keep dismissal, and remember completion if the user later removes their last profile fact.
+    conn.execute(f"""
+        UPDATE profile SET data=%s || CASE
+            WHEN data @> '{{"onboarding_hidden":true}}'
+              OR (NOT %s AND data ? 'criteria' AND jsonb_array_length(data->'facts') > 0 AND {COMPLETED_SEARCH})
+            THEN '{{"onboarding_hidden":true}}'::jsonb
+            ELSE '{{}}'::jsonb
+        END
+    """, (Jsonb(data), bool(data.get("facts"))))
 
 
 def add_source(conn, name: str, kind: str, url: str) -> dict:
