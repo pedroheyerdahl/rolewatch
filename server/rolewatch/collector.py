@@ -2,9 +2,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
 from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
+from threading import Lock
+from time import monotonic, sleep, time
 import json
 import re
 from urllib.error import HTTPError
@@ -93,6 +96,13 @@ class _NoRedirect(HTTPRedirectHandler):
 
 # Every outbound request targets an allowlisted host and must not be redirected off it.
 OPENER = build_opener(_NoRedirect())
+
+# Share one Workday request slot across tenants and workspace workers.
+_WORKDAY_LOCK = Lock()
+_WORKDAY_INTERVAL = 0.5
+_WORKDAY_MAX_RETRY_WAIT = 15
+_WORKDAY_COOLDOWN = 60
+_workday_ready_at = 0.0
 
 
 def https_parts(value):
@@ -258,11 +268,53 @@ def _fetch(url: str, accept: str, payload=None, *, timeout=25):
     if payload is not None:
         headers["Content-Type"] = "application/json"
     request = Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
+    if _WORKDAY_HOST.fullmatch(request.host.lower()):
+        return _fetch_workday(request, timeout)
+    return _read_response(request, timeout)
+
+
+def _read_response(request, timeout):
     with OPENER.open(request, timeout=timeout) as response:
         body = response.read(MAX_RESPONSE_BYTES + 1)
     if len(body) > MAX_RESPONSE_BYTES:
         raise ValueError("ATS response exceeded the size limit")
     return body
+
+
+def _retry_after(value):
+    value = value.strip()
+    if value.isascii() and value.isdecimal():
+        return float(value)
+    try:
+        retry_at = parsedate_to_datetime(value)
+    except (ValueError, OverflowError):
+        return 5
+    if retry_at.tzinfo is None:
+        retry_at = retry_at.replace(tzinfo=UTC)
+    return max(0, retry_at.timestamp() - time())
+
+
+def _fetch_workday(request, timeout):
+    global _workday_ready_at
+    with _WORKDAY_LOCK:
+        for retrying in (False, True):
+            wait = _workday_ready_at - monotonic()
+            if wait > (_WORKDAY_MAX_RETRY_WAIT if retrying else _WORKDAY_INTERVAL):
+                break
+            if wait > 0:
+                sleep(wait)
+            _workday_ready_at = monotonic() + _WORKDAY_INTERVAL
+            try:
+                return _read_response(request, timeout)
+            except HTTPError as error:
+                if error.code != 429:
+                    raise
+                with error:
+                    delay = _retry_after((error.headers or {}).get("Retry-After", ""))
+                minimum = _WORKDAY_COOLDOWN if retrying else _WORKDAY_INTERVAL
+                _workday_ready_at = monotonic() + max(minimum, delay)
+        remaining = _workday_ready_at - monotonic()
+        raise OSError(f"Workday rate limited requests (HTTP 429). Retry in {remaining:.0f} seconds.")
 
 
 def _fetch_json(url: str, payload=None, *, timeout=25):
