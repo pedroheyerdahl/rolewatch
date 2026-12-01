@@ -1,4 +1,7 @@
 import json
+from collections import deque
+from io import BytesIO
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -10,6 +13,71 @@ from rolewatch.exa import ats_lead
 def source(url):
     board, req = ats_lead(url)
     return board, collector.posting_key(board["kind"], board["url"], req)
+
+
+@pytest.fixture
+def workday_http(monkeypatch):
+    now = [100.0]
+    calls = []
+    responses = deque()
+
+    def advance(seconds):
+        now[0] += seconds
+
+    def open_request(request, *, timeout):
+        calls.append((request.host, request.get_method(), now[0]))
+        headers = responses.popleft()
+        if headers is not None:
+            raise HTTPError(request.full_url, 429, "Too Many Requests", headers, BytesIO())
+        return BytesIO(b"{}")
+
+    monkeypatch.setattr(collector.OPENER, "open", open_request)
+    monkeypatch.setattr(collector, "monotonic", lambda: now[0])
+    monkeypatch.setattr(collector, "time", lambda: 0)
+    monkeypatch.setattr(collector, "sleep", advance)
+    monkeypatch.setattr(collector, "_workday_ready_at", 0.0)
+    return responses, calls, advance
+
+
+_WORKDAY_LIST = "https://first.wd1.myworkdayjobs.com/wday/cxs/first/Careers/jobs"
+_WORKDAY_DETAIL = "https://other.wd3.myworkdayjobs.com/wday/cxs/other/Careers/job/Engineer_JR123"
+_ASHBY_LIST = "https://api.ashbyhq.com/posting-api/job-board/sample"
+
+
+@pytest.mark.parametrize("retry_after", ["7", "Thu, 01 Jan 1970 00:00:07 GMT"])
+def test_workday_retries_then_paces_requests_across_tenants(workday_http, retry_after):
+    responses, calls, _ = workday_http
+    responses.extend([{"Retry-After": retry_after}, None, None])
+
+    assert collector._fetch_json(_WORKDAY_LIST, {"offset": 20}) == {}
+    assert collector._fetch_json(_WORKDAY_DETAIL) == {}
+    assert calls == [
+        ("first.wd1.myworkdayjobs.com", "POST", 100.0),
+        ("first.wd1.myworkdayjobs.com", "POST", 107.0),
+        ("other.wd3.myworkdayjobs.com", "GET", 107.5),
+    ]
+
+
+@pytest.mark.parametrize(("rate_limits", "request_times", "cooldown"), [
+    ([{}, {}], [100.0, 105.0], 60),
+    ([{"Retry-After": "120"}], [100.0], 120),
+], ids=["repeated-429s", "long-retry-after"])
+def test_workday_cooldown_pauses_other_tenants_only(workday_http, rate_limits, request_times, cooldown):
+    responses, calls, advance = workday_http
+    responses.extend([*rate_limits, None, None])
+
+    with pytest.raises(OSError, match="Workday.*429"):
+        collector._fetch_json(_WORKDAY_LIST)
+    with pytest.raises(OSError, match="Workday.*429"):
+        collector._fetch_json(_WORKDAY_DETAIL)
+    assert collector._fetch_json(_ASHBY_LIST) == {}
+    assert [at for _, _, at in calls] == [*request_times, request_times[-1]]
+    advance(cooldown - 1)
+    with pytest.raises(OSError, match="Workday.*429"):
+        collector._fetch_json(_WORKDAY_DETAIL)
+    advance(1)
+    assert collector._fetch_json(_WORKDAY_DETAIL) == {}
+    assert calls[-1] == ("other.wd3.myworkdayjobs.com", "GET", request_times[-1] + cooldown)
 
 
 def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkeypatch):
