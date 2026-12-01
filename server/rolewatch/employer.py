@@ -7,7 +7,7 @@ from time import time
 
 from . import exa_client
 from .collector import ats_lead
-from .web_postings import domain_matches_employer, public_url, registrable_domain
+from .web_postings import domain_matches_employer, employer_brand, public_url, registrable_domain
 
 LOG = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ def _research(query, official_domain, board_url, company, _day):
         return ()
 
     sources = []
-    brand = "".join(c for c in company.casefold() if c.isalnum())
+    brand = employer_brand(company)
     for page in found["results"][:8]:
         if not isinstance(page, dict) or not (url := public_url(page.get("url"))):
             continue

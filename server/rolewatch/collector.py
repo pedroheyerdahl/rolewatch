@@ -265,8 +265,8 @@ def _fetch(url: str, accept: str, payload=None, *, timeout=25):
     return body
 
 
-def _fetch_json(url: str, payload=None, **options):
-    return json.loads(_fetch(url, "application/json", payload, **options))
+def _fetch_json(url: str, payload=None, *, timeout=25):
+    return json.loads(_fetch(url, "application/json", payload, timeout=timeout))
 
 
 def collect(source: dict, *, exact_urls=(), known_urls=(), residence="BR") -> list[dict]:

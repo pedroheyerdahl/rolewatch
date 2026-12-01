@@ -12,7 +12,7 @@ from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, _BOARDS, _fetch_json,
                         _parts, ats_lead, collect, greenhouse_embed_url, posting_key)
 from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
-from .web_postings import domain_matches_employer, page_closed, public_url, verify_pages
+from .web_postings import domain_matches_employer, employer_brand, page_closed, public_url, verify_pages
 from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence)
 
@@ -77,20 +77,17 @@ def hacker_news(previous_ids):
 
 
 def _jobgether_employer_link(offer, leads):
+    company = offer["company"]
+    brand = employer_brand(company)
     for lead in leads:
         url = lead["url"]
         if not jobgether.contains_phrase(lead["title"], offer["title"]):
             continue
-        native = ats_lead(url)
-        if native:
-            board, _ = native
-            if board["name"].casefold() == "jobgether":
-                continue
-            same_brand = (jobgether.words(board["name"]).replace(" ", "")
-                          == jobgether.words(offer["company"]).replace(" ", ""))
-            if same_brand or jobgether.contains_phrase(lead["title"], offer["company"]):
+        if native := ats_lead(url):
+            tenant = employer_brand(native[0]["name"])
+            if tenant != "jobgether" and (tenant == brand or jobgether.contains_phrase(lead["title"], company)):
                 return lead
-        elif domain_matches_employer(url, offer["company"]) and jobgether.words(offer["company"]) != "jobgether":
+        elif brand != "jobgether" and domain_matches_employer(url, company):
             return lead
     return None
 

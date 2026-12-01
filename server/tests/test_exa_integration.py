@@ -371,10 +371,7 @@ def search_stack(monkeypatch):
                         SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=decide)))
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read_pages))
     monkeypatch.setattr(exa, "hacker_news", lambda _previous: ([], 0, []))
-    fetch = collector._fetch_json
-    monkeypatch.setattr(collector, "_fetch_json", lambda url, *args, **kwargs:
-                        {"jobs": [], "pagination": {"hasMore": False}} if url.startswith(
-                            "https://jobgether.com/api/v1/jobs?") else fetch(url, *args, **kwargs))
+    monkeypatch.setattr(collector, "_fetch_json", lambda *_args, **_kwargs: {"jobs": []})
     monkeypatch.setattr(exa, "search", search)
     monkeypatch.setattr(exa, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
     monkeypatch.setattr(worker, "collect", lambda _source: [])
@@ -396,16 +393,17 @@ def test_jobgether_search_verifies_original_requisition(search_stack, monkeypatc
     from urllib.parse import parse_qs, urlsplit
 
     client, calls = search_stack
-    offer = {"title": "Staff AI Engineer", "company": "Discovery Fixture", "location": "Anywhere",
-             "url": "https://jobgether.com/offer/abc-staff-ai-engineer"}
+    offer = {"title": "Staff AI Engineer", "company": "Discovery Fixture"}
     direct = "https://jobs.ashbyhq.com/discovery-fixture/req1"
     queries = []
 
     def jobgether_api(url, **_kwargs):
         query = parse_qs(urlsplit(url).query)
         queries.append(query)
-        return {"jobs": [offer] if query["keyword"] == ["AI Engineer"] else [],
-                "pagination": {"hasMore": False}}
+        if query["page"] == ["2"]:
+            raise TimeoutError("timed out")
+        return {"jobs": [offer, {"title": "Finance Researcher", "company": offer["company"]}],
+                "pagination": {"hasMore": query["locations"] == ["brazil"]}}
 
     def search(query, **_kwargs):
         calls["searches"].append(query)
@@ -438,7 +436,9 @@ def test_jobgether_search_verifies_original_requisition(search_stack, monkeypatc
         lead = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s AND query='Jobgether'",
                             (run["id"],)).fetchone()
         assert lead == {"url": direct, "state": "verified"}
-        assert any(r["id"] == "jobgether:jobs" and r["linked"] == 1 for r in saved["sources"])
+        receipt = next(r for r in saved["sources"] if r["id"] == "jobgether:jobs")
+        assert (receipt["state"], receipt["linked"], receipt["error"]) == (
+            "error", 1, "AI Engineer / brazil: timed out")
         assert conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s AND state='queued'",
                             (run["id"],)).rowcount == 1
     worker.process_run(saved)

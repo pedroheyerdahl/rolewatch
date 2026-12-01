@@ -139,7 +139,7 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):
              feed_url + "?page=2": feed([{"url": url.replace("123", "124"),
                                           "_jobposting": {**job, "identifier": 124, "validThrough": "2000-01-01"}}])}
     calls = []
-    def fetch(target, accept, payload=None):
+    def fetch(target, accept, payload=None, **_options):
         calls.append(target)
         if target == url:
             return f'<script type="application/ld+json">{json.dumps(job)}</script>'.encode()

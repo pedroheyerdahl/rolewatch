@@ -52,9 +52,13 @@ def registrable_domain(url):
     return _SUFFIXES.privatesuffix(urlsplit(url).hostname) if url else None
 
 
+def employer_brand(name):
+    return "".join(c for c in name.casefold() if c.isalnum())
+
+
 def domain_matches_employer(url, employer):
     domain = registrable_domain(url)
-    brand = "".join(c for c in employer.casefold() if c.isalnum())
+    brand = employer_brand(employer)
     return bool(domain and len(brand) >= 3 and domain.split(".")[0].replace("-", "") == brand)
 
 

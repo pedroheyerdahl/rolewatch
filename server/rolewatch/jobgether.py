@@ -3,10 +3,10 @@ import re
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from itertools import product, zip_longest
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from . import collector
-from .web_postings import public_url
+from .web_postings import employer_brand
 
 API = "https://jobgether.com/api/v1/jobs"
 PAGE_SIZE = 25
@@ -39,12 +39,9 @@ def _search(keyword, location):
             if not isinstance(title, str) or not isinstance(company, str):
                 continue
             title, company = title.strip(), company.strip()
-            url = public_url(row.get("url"))
-            if (not url or urlsplit(url).hostname not in {"jobgether.com", "www.jobgether.com"}
-                    or not urlsplit(url).path.startswith("/offer/")):
-                continue
-            if 0 < len(title) <= 250 and 0 < len(company) <= 150 and contains_phrase(title, keyword):
-                matches.append({"title": title, "company": company, "url": url})
+            if (0 < len(title) <= 250 and 0 < len(company) <= 150
+                    and employer_brand(company) and contains_phrase(title, keyword)):
+                matches.append({"title": title, "company": company})
                 if len(matches) == MATCHES_PER_SEARCH:
                     return matches, None
         pagination = data.get("pagination")
@@ -72,8 +69,7 @@ def candidates(brief):
     groups = [matches for matches, _ in results]
     offers = {}
     for batch in zip_longest(*groups):
-        for offer in batch:
-            if offer:
-                key = words(offer["company"]), words(offer["title"])
-                offers.setdefault(key, offer)
+        for offer in filter(None, batch):
+            key = employer_brand(offer["company"]), words(offer["title"])
+            offers.setdefault(key, offer)
     return list(offers.values()), [error for _, error in results if error]
