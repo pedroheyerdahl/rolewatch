@@ -253,20 +253,20 @@ def _job_url(value):
     return urlunsplit(("https", parts.netloc.lower(), parts.path, parts.query, ""))
 
 
-def _fetch(url: str, accept: str, payload=None):
+def _fetch(url: str, accept: str, payload=None, *, timeout=25):
     headers = {"Accept": accept, "User-Agent": "rolewatch"}
     if payload is not None:
         headers["Content-Type"] = "application/json"
     request = Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
-    with OPENER.open(request, timeout=25) as response:
+    with OPENER.open(request, timeout=timeout) as response:
         body = response.read(MAX_RESPONSE_BYTES + 1)
     if len(body) > MAX_RESPONSE_BYTES:
         raise ValueError("ATS response exceeded the size limit")
     return body
 
 
-def _fetch_json(url: str, payload=None):
-    return json.loads(_fetch(url, "application/json", payload))
+def _fetch_json(url: str, payload=None, *, timeout=25):
+    return json.loads(_fetch(url, "application/json", payload, timeout=timeout))
 
 
 def collect(source: dict, *, exact_urls=(), known_urls=(), residence="BR") -> list[dict]:
