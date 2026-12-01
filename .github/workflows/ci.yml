@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: '0.10.9'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      - name: Server tests
+        env:
+          ROLEWATCH_TEST_DB_URL: postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch_test
+        run: |
+          docker compose up -d --wait db
+          docker compose exec -T db createdb -U rolewatch rolewatch_test
+          uv run --locked --python 3.12 --directory server python -m pytest -q
+
+      - name: Build and start the app
+        run: |
+          docker compose up -d --build --wait
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 http://localhost:3039/api/health
+
+      - name: Browser tests
+        working-directory: web
+        env:
+          ROLEWATCH_BROWSER_URL: http://localhost:3039
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test tests/jobs.spec.mjs
+
+      - name: Hosted login test
+        env:
+          ROLEWATCH_BROWSER_URL: http://localhost:3140
+          ROLEWATCH_TEST_WEB_PASSWORD: rolewatch-ci
+        run: |
+          docker compose run -d --no-deps -e ROLEWATCH_WEB_PASSWORD="$ROLEWATCH_TEST_WEB_PASSWORD" -p 127.0.0.1:3140:3000 web
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
+            --user "rolewatch:$ROLEWATCH_TEST_WEB_PASSWORD" "$ROLEWATCH_BROWSER_URL/api/health"
+          cd web
+          npx playwright test tests/access.spec.mjs
+
+      - name: App logs on failure
+        if: failure()
+        run: docker compose logs --tail 100
