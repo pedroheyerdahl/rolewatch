@@ -62,11 +62,13 @@ def get_baseline():
         return {"history": history_summary(conn), "ranking": validation_report(conn)}
 
 
-def replay(rows):
+def replay(rows, *, criteria=None):
     """Full graph replay; model and embedding providers may incur charges."""
     import os
     from langgraph.checkpoint.memory import MemorySaver
     from .collector import _normalize
+    from .criteria import criteria_from
+    from .store import screening_posting
     from .graph import build_graph
 
     if not os.getenv("ROLEWATCH_MODEL"):
@@ -80,12 +82,15 @@ def replay(rows):
         try:
             if source and isinstance(raw, dict):
                 posting = _normalize(source, raw)
-                posting.pop("raw", None)
                 item["input_source"] = "frozen ATS fields"
             else:
                 posting = envelope["posting"]
                 item["input_source"] = "saved normalized posting"
-            output = graph.invoke({"input": {"posting": posting, "profile": envelope["profile"], "mode": "model"}},
+            profile = envelope["profile"]
+            if criteria is not None:
+                profile = {**profile, "criteria": criteria}
+            posting = screening_posting(posting, criteria_from(profile)["residence"])
+            output = graph.invoke({"input": {"posting": posting, "profile": profile, "mode": "model"}},
                                   {"configurable": {"thread_id": row["version"]}})
             results.append({**item, "current": output.get("result", {}).get("outcome", "unavailable")})
         except Exception as exc:
@@ -131,18 +136,23 @@ def main():
     parser = argparse.ArgumentParser(description="Compare matching with your recorded job decisions")
     parser.add_argument("--replay-model", action="store_true",
                         help="Run the configured model and embeddings on comparable cases. May incur provider charges.")
+    parser.add_argument("--brief", choices=("saved", "historical"), default="saved",
+                        help="Replay with the active Search Brief or each posting's historical brief")
     args = parser.parse_args()
+    from .criteria import criteria_from
+    from .store import profile_data
     with db() as conn:
         summary = {"history": history_summary(conn), "ranking": validation_report(conn)}
         rows = history_replay_rows(conn) if args.replay_model else []
+        criteria = criteria_from(profile_data(conn)) if args.replay_model and args.brief == "saved" else None
     if args.replay_model:
         if not rows:
             parser.error("No labeled decisions have a comparable screening.")
         try:
-            results = replay(rows)
+            results = replay(rows, criteria=criteria)
         except ValueError as exc:
             parser.error(str(exc))
-        summary.update(summary=replay_summary(results), items=results)
+        summary.update(brief=args.brief, summary=replay_summary(results), items=results)
     print(json.dumps(summary, indent=2))
 
 

@@ -16,7 +16,8 @@ from .calibration import review_scores
 from .collector import SOURCE_KINDS
 from .criteria import SearchCriteria, criteria_from
 from .queues import MATCH, NEEDS_REVIEW, SCREENED_OUT, TO_REVIEW, VISIBLE
-from .store import search_times, STATUSES, add_source, db, enqueue_run, initialize, profile_data, record_status, save_profile
+from .store import (STATUSES, add_source, db, enqueue_run, initialize, profile_data, recheck_open_jobs,
+                    record_status, save_profile, search_times)
 
 
 @asynccontextmanager
@@ -490,21 +491,11 @@ def update_criteria(criteria: SearchCriteria):
     if not criteria.skills:
         raise HTTPException(422, "Add the work you want.")
     with db() as conn:
-        from .store import assessment_mode, version_posting
         old = profile_data(conn, lock=True)
         updated = {**old, "criteria": criteria.model_dump()}
         save_profile(conn, updated)
         if criteria_from(old) != criteria.model_dump():
-            jobs = conn.execute("""SELECT posting FROM jobs j WHERE status='Not applied yet'
-                AND duplicate_of IS NULL AND NOT COALESCE((posting->'raw'->>'demo')::boolean,false)
-                AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)""").fetchall()
-            if jobs:
-                run_id = enqueue_run(conn, "live")
-                conn.execute("UPDATE runs SET state='screening',collection_started_at=now(),sources=%s WHERE id=%s", (Jsonb([{"id": "criteria", "state": "ok"}]), run_id))
-                count = sum(version_posting(conn, row["posting"], updated, assessment_mode("live"), run_id) for row in jobs)
-                conn.execute("UPDATE runs SET seen=%s,new_versions=%s WHERE id=%s", (len(jobs), count, run_id))
-                from .store import settle_run
-                settle_run(conn, run_id, collected=True)
+            recheck_open_jobs(conn, updated)
     return criteria.model_dump()
 
 

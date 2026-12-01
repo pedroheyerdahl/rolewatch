@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS employer_exclusions (name text PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS known_jobs (id text PRIMARY KEY);
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS identity_keys text[];
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS duplicate_of text REFERENCES jobs(id);
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS identity_version smallint NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS jobs_identity_keys ON jobs USING gin (identity_keys) WHERE duplicate_of IS NULL;
 CREATE TABLE IF NOT EXISTS discovery_leads (
     run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -126,3 +127,4 @@ CREATE TABLE IF NOT EXISTS decision_feedback (
 );
 
 ALTER TABLE profile ADD COLUMN IF NOT EXISTS search_times text[];
+ALTER TABLE profile ADD COLUMN IF NOT EXISTS screening_policy text;

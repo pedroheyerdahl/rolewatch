@@ -65,7 +65,7 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
     sent, reviewer = model_reply(dict(
         outcome="strong", reason="Central production agent ownership.", uncertainties=[],
         evidence=[{"quote": quote, "fact_ids": ["agents"]}],
-        primary_work="target", central_duty=quote, review_question=None))
+        primary_work="target", central_duty=quote, matched_target="Incident response", review_question=None))
     monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     monkeypatch.setattr(graph, "reviewer", reviewer)
     wanted = SearchCriteria(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"])
@@ -94,10 +94,13 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
     adjacent = "Lead adoption of agentic tooling."
     model = dict(outcome="plausible", reason="There is overlap with agent tooling.",
                  evidence=[{"quote": adjacent, "fact_ids": ["context"]}], uncertainties=[],
-                 primary_work="target", central_duty=primary, review_question=None)
-    assess = lambda **updates: graph.grounded_model_result(model | updates, primary + "\n" + adjacent, DEMO_PROFILE["facts"])
+                 primary_work="target", central_duty=primary, matched_target="Agent runtimes", review_question=None)
+    assess = lambda **updates: graph.grounded_model_result(model | updates, primary + "\n" + adjacent, DEMO_PROFILE["facts"], ["Agent runtimes"])
 
     assert assess()["outcome"] == "plausible"
+    assert assess()["matched_target"] == "Agent runtimes"
+    assert assess(matched_target=None)["outcome"] == "deferred"
+    assert assess(matched_target="Predictive models")["outcome"] == "deferred"
     other = assess(primary_work="other")
     assert other["outcome"] == "excluded"
     assert other["evidence"] == [{"quote": primary, "fact_ids": []}]
@@ -152,3 +155,68 @@ def test_first_pass_review_goes_to_verifier_before_human(monkeypatch, postings):
     assert calls == [0, 1, 0, 1, 0, 1]
     assert held["result"]["outcome"] == "deferred"
     assert "__interrupt__" not in held
+
+
+def test_screening_defers_unknown_employers_and_unconfirmed_brazil_eligibility():
+    strict = {"facts": [], "languages": ["english", "portuguese"],
+              "criteria": {"employer_preference": "exclude-local"}}
+    base = {"company": "Example Robotics", "location": "LATAM Remote",
+            "description": "Example Robotics is a US-headquartered engineering company.",
+            "required_languages": [], "salary": "Not disclosed"}
+    assert facts_gate(base, strict) is None
+    assert facts_gate({**base, "location": "Remote"}, strict)["outcome"] == "deferred"
+    assert facts_gate({**base, "description": "We build a data platform."}, strict)["outcome"] == "deferred"
+    assert facts_gate({**base, "description": "This position is listed on behalf of a partner company. " + base["description"]},
+                      strict)["outcome"] == "deferred"
+    assert facts_gate({**base, "description": "Temos sede no Brasil. Você vai trabalhar com engenharia de dados."},
+                      strict)["outcome"] == "excluded"
+    portuguese = "Você vai desenvolver pipelines de dados. Nossos benefícios incluem horário flexível. A vaga é remota."
+    assert facts_gate({**base, "description": portuguese}, strict)["outcome"] == "deferred"
+    assert facts_gate({**base, "description": base["description"] + "\n" + portuguese}, strict) is None
+
+
+def test_portuguese_signal_is_attached_to_unverified_employer():
+    profile = {"criteria": {"employer_preference": "exclude-local"}, "languages": []}
+    posting = {"location": "Remote worldwide", "required_languages": [], "company": "Example",
+               "description": "Você terá responsabilidade pelo desenvolvimento de pipelines e pelos requisitos dos dados."}
+    decision = facts_gate(posting, profile)
+    assert decision["outcome"] == "deferred"
+    assert "Portuguese" in decision["reason"]
+
+
+def test_remote_hiring_evidence_and_linked_employer_site_can_confirm_a_role(monkeypatch):
+    from rolewatch import exa_client
+    from rolewatch.store import screening_posting
+
+    profile = {"criteria": {"employer_preference": "exclude-local"}, "languages": []}
+    posting = {"company": "Example Robotics", "key": "greenhouse:example:1",
+               "url": "https://job-boards.greenhouse.io/examplerobotics/jobs/1", "location": "Remote",
+               "description": "Build production data pipelines. This role is fully remote across Latin America.",
+               "required_languages": [], "salary": "Not disclosed"}
+    p = screening_posting(posting, "BR")
+    assert p["location_scope"] == "brazil"
+    assert facts_gate(p, profile)["outcome"] == "deferred"
+
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    monkeypatch.setattr(exa_client, "post", lambda *_: {"results": [
+        {"url": "https://other.example.org/companies/examplerobotics", "text": "Headquarters: Portugal"},
+        {"url": "https://examplerobotics.com/about", "text": "Headquarters: Chicago, IL."},
+    ]})
+    assert graph.gate({"input": {"mode": "model", "posting": p, "profile": profile}}) == {}
+
+    anonymous = {**p, "description": "Our partner is hiring a data engineer. " + p["description"]}
+    assert graph.gate({"input": {"mode": "model", "posting": anonymous, "profile": profile}})["result"]["outcome"] == "deferred"
+
+
+def test_employer_proof_accepts_matching_company_profile_only(monkeypatch):
+    from rolewatch import exa_client
+    from rolewatch.employer import verify_employer
+
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    monkeypatch.setattr(exa_client, "post", lambda *_: {"results": [
+        {"url": "https://www.linkedin.com/posts/exampletechnologies_hiring", "text": "Headquarters: Brazil"},
+        {"url": "https://www.linkedin.com/company/example-services", "text": "Headquarters: Brazil"},
+        {"url": "https://www.linkedin.com/company/example-technologies", "text": "# Example Technologies\n- Headquarters: Austin, Texas, United States."},
+    ]})
+    assert verify_employer({"company": "Example Technologies"}) == (
+        "US", "Headquarters: Austin, Texas, United States", "https://www.linkedin.com/company/example-technologies")

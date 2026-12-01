@@ -624,3 +624,28 @@ def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, mon
         urls = {row["url"] for row in conn.execute(
             "SELECT url FROM discovery_leads WHERE run_id=%s AND query='Open web recheck'", (run["id"],))}
     assert urls == {earlier, *later[:9]}
+
+
+def test_exact_ats_absence_keeps_an_open_repost_on_the_same_board(search_stack, monkeypatch):
+    from rolewatch.collector import _normalize
+
+    first = "https://jobs.lever.co/exactcopyfixture/first"
+    copy = "https://jobs.lever.co/exactcopyfixture/copy"
+    urls = {"first": first, "copy": copy}
+
+    def postings(source):
+        return [_normalize(source, {"id": key, "text": "Data Engineer", "hostedUrl": url,
+                                    "categories": {"location": "Remote Brazil"},
+                                    "descriptionPlain": "Build reliable pipelines for the data platform. " * 10})
+                for key, url in urls.items()]
+
+    monkeypatch.setattr(exa, "collect", postings)
+    initial = run_exact_links(first, copy)
+    with db() as conn:
+        job_ids = {r["job_id"] for r in conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (initial,))}
+        assert len(job_ids) == 1
+        job = job_ids.pop()
+    del urls["first"]
+    run_exact_links(first)
+    with db() as conn:
+        assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job,)).fetchone()["on_board"]

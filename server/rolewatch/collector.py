@@ -751,18 +751,65 @@ def _places(kind, raw):
 _COUNTRIES = json.loads(Path(__file__).with_name("countries.json").read_text())
 
 
-def employer_headquarters(description):
-    """Extract only a country expressly attached to a headquarters statement."""
-    for match in re.finditer(r"\b(?:headquartered in|headquarters (?:is |are )?(?:located |based )?in|head office (?:is |located |based )?in)\s+[^.\n;]{1,120}", description, re.I):
-        quote = re.split(r",?\s+(?:with|and)\s+(?:offices|teams|operations|locations)\b", match.group(0), maxsplit=1, flags=re.I)[0].strip().rstrip(", ")
-        text = quote.casefold()
-        found = {code for code, name in _COUNTRIES["names"].items() if len(name) > 3 and re.search(r"\b" + re.escape(name.casefold()) + r"\b", text)}
-        for code, alias in (("US", r"united states|u\.?s\.?a?\.?"), ("GB", r"united kingdom|u\.?k\.?")):
-            if re.search(r"\b(?:" + alias + r")\b", text):
-                found.add(code)
-        if len(found) == 1:
-            return found.pop(), quote
-    return None, None
+_INTERMEDIARY = re.compile(
+    r"\b(?:this (?:position|role) is listed on behalf of|our (?:partner|client) is (?:looking for|hiring))\b", re.I,
+)
+
+
+def anonymous_employer(description):
+    return bool(_INTERMEDIARY.search(description))
+
+
+def employer_headquarters(description, company=""):
+    """Read the hiring employer's own location claims from its posting."""
+    if anonymous_employer(description):
+        return None, None
+    prefix = r"(?:we (?:are|re)|somos)"
+    if company:
+        name = re.escape(company)
+        prefix += rf"|(?:{name})(?: is| é)"
+    patterns = (
+        rf"(?:^|(?<=[.!?\n]))[ \t]*(?:[-*#]+[ \t]*)?(?:(?:{prefix})\s+(?:a\s+)?)?"
+        r"(?:headquartered in|headquarters (?:is |are )?(?:located |based )?in|"
+        r"headquarters(?:[ \t]*:|\n)|head office (?:is |located |based )?in|"
+        r"(?:temos|empresa com) sede (?:em|no|na))\s+[^.\n;]{1,120}",
+        rf"\b(?:{prefix})\s+(?:an?\s+)?([A-Za-z][A-Za-z .-]{{0,25}}?)[ -](?:headquartered|based)\b",
+    )
+    matches = []
+    for pattern in patterns:
+        for match in re.finditer(pattern, description, re.I | re.M):
+            quote = re.split(r",?\s+(?:(?:with|and)\s+(?:offices|teams|operations|locations|is)|e\s+(?:escritórios|equipes))\b",
+                             match[0].strip(" #-*\t"), maxsplit=1, flags=re.I)[0].rstrip(", ")
+            if company:
+                quote = re.split(rf",\s+{re.escape(company)}\s+(?:also\s+)?(?:has|operates)\b", quote,
+                                 maxsplit=1, flags=re.I)[0]
+            if not match.lastindex:
+                quote = re.sub(rf"^(?:{prefix})\s+(?:a\s+)?", "", quote, flags=re.I)
+            place = match[1] if match.lastindex else quote
+            text = place.casefold()
+            countries = {code for code, name in _COUNTRIES["names"].items()
+                         if len(name) > 3 and re.search(r"\b" + re.escape(name.casefold()) + r"\b", text)}
+            for code, alias in (("US", r"united states|u\.?s\.?a?\.?"), ("GB", r"united kingdom|u\.?k\.?"), ("BR", "brasil|brazilian")):
+                if re.search(r"\b(?:" + alias + r")\b", text):
+                    countries.add(code)
+            # A postal state after a city is meaningful in an explicit headquarters clause.
+            if re.search(r",\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|"
+                         r"MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|"
+                         r"TN|TX|UT|VT|VA|WA|WV|WI|WY)(?:\s+\d{5})?(?:$|[,.])", place):
+                countries.add("US")
+            if len(countries) == 1:
+                matches.append((next(iter(countries)), quote))
+    return matches[0] if len({country for country, _ in matches}) == 1 else (None, None)
+
+
+def portuguese_signal(description):
+    """Return a short excerpt when multiple Portuguese words warrant verifying the employer."""
+    markers = re.compile(r"\b(?:você|vocês|nossa|nossos|nosso|vaga|requisitos|responsabilidades|benefícios|"
+                         r"experiência|desenvolvimento|atuação|engenharia|conhecimento|trabalhar|contratação)\b", re.I)
+    for line in description.splitlines():
+        if len({word.casefold() for word in markers.findall(line)}) >= 3:
+            return line.strip()[:350]
+    return None
 
 
 def location_for(evidence, residence):
@@ -820,6 +867,15 @@ def office_location_line(description):
         text = lines[0].strip().casefold()
         if not _REMOTE.search(text) and re.search(r"(?:[-–—:(]|📍)\s*" + _OFFICE.pattern + r"\s*[).]?$", text):
             return lines[0].strip()
+
+
+def remote_location_line(description, residence):
+    """Find an explicit remote hiring area when structured location is incomplete."""
+    for match in re.finditer(r"\b(?:this (?:role|position) is )?(?:fully |100% )?remote "
+                             r"(?:in|from|within|across)\s+[^.\n;]{1,120}", description, re.I):
+        quote = match[0]
+        if location_for(quote, residence) != "unknown":
+            return quote
 
 
 def _location(kind, raw):

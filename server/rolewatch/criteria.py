@@ -9,23 +9,26 @@ from .collector import _COUNTRIES
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-DATA_TITLES = ("Senior Data Engineer", "Senior Data Platform Engineer", "Data Architect", "Senior Data Scientist")
+WorkTarget = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=220)]
+DATA_WORK = ("Data engineering and architecture: own production data pipelines, warehouses, "
+             "data models, database schemas or data platforms")
+AGENT_WORK = ("Applied AI and agent engineering: build production agents, runtimes, orchestration, "
+              "context and retrieval systems, knowledge graphs, MCP infrastructure or agent evaluation")
+OFF_TARGET_WORK = ("General backend or product engineering with incidental data or AI; "
+                   "data science, predictive modeling and computer vision as the primary work")
 
 
 class SearchCriteria(BaseModel):
     titles: list[Term] = Field(max_length=12, default=[
+        "Senior Data Engineer", "Senior Data Platform Engineer", "Staff Data Engineer",
+        "Principal Data Engineer", "Data Architect", "Technical Head of Data", "Analytics Engineer",
         "Senior Applied AI Engineer", "Senior Agent Systems Engineer", "Forward Deployed AI Engineer",
-        "Hands-on AI Architect", "Staff Data Engineer", "Principal Data Engineer", "Technical Head of Data",
-        *DATA_TITLES,
+        "Hands-on AI Architect",
     ])
-    skills: list[Term] = Field(max_length=24, default=[
-        "Production agent orchestration", "Agent runtime", "Context engineering", "Hybrid retrieval",
-        "Knowledge graphs", "RAG", "MCP infrastructure", "LLM and agent evaluation",
-        "AI product infrastructure", "Data platform architecture", "Technical data platform ownership",
-    ])
-    avoid: list[Term] = Field(max_length=12, default=[
+    skills: list[WorkTarget] = Field(max_length=24, default=[DATA_WORK, AGENT_WORK])
+    avoid: list[WorkTarget] = Field(max_length=12, default=[
         "Site reliability, on-call and incident operations", "Presales and solutions selling",
-        "General product engineering where AI is incidental",
+        OFF_TARGET_WORK,
     ])
     residence: str = Field(default="BR", pattern=r"^[A-Z]{2}$")
     authorized: list[str] = Field(default_factory=list, max_length=20)
@@ -82,55 +85,50 @@ def criteria_from(profile: dict) -> dict:
     return SearchCriteria(**profile.get("criteria", {})).model_dump()
 
 
-def _search_location(residence):
-    return "Brazil, Latin America, LATAM, Americas" if residence == "BR" else _COUNTRIES["names"][residence]
+def migrate_work_criteria(saved: dict) -> dict:
+    """Replace the previous built-in work terms in the active brief; keep custom terms."""
+    criteria = SearchCriteria(**saved).model_dump()
+    previous_data = {
+        "data platform architecture", "technical data platform ownership",
+        "senior hands-on data product engineering, including production pipelines and predictive models",
+        "production data architecture, including substantive domain modeling and database schema design",
+    }
+    previous_agent = {
+        "production agent orchestration", "agent runtime", "context engineering", "hybrid retrieval",
+        "knowledge graphs", "rag", "mcp infrastructure", "llm and agent evaluation", "ai product infrastructure",
+    }
+    old_skills = {term.casefold() for term in criteria["skills"]}
+    if "titles" in saved:
+        criteria["titles"] = [title for title in criteria["titles"] if title.casefold() != "senior data scientist"]
+    criteria["skills"] = [
+        *([DATA_WORK] if old_skills & previous_data else []),
+        *([AGENT_WORK] if old_skills & previous_agent else []),
+        *(term for term in criteria["skills"] if term.casefold() not in previous_data | previous_agent),
+    ]
+    criteria["avoid"] = [OFF_TARGET_WORK if term.casefold() == "general product engineering where ai is incidental"
+                         else term for term in criteria["avoid"]]
+    if OFF_TARGET_WORK not in criteria["avoid"] and len(criteria["avoid"]) < 12:
+        criteria["avoid"].append(OFF_TARGET_WORK)
+    return SearchCriteria(**criteria).model_dump()
+
+
+def _search_queries(profile, title_batch, work_batch, title_label, work_label, prefix):
+    criteria = criteria_from(profile)
+    residence = criteria["residence"]
+    location = "Brazil, Latin America, LATAM, Americas" if residence == "BR" else _COUNTRIES["names"][residence]
+    plan = []
+    for field, label, size in (("titles", title_label, title_batch), ("skills", work_label, work_batch)):
+        terms = sorted(criteria[field], key=str.casefold)
+        for offset in range(0, len(terms), size):
+            suffix = f" {offset // size + 1}" if len(terms) > size else ""
+            roles = "; ".join(terms[offset:offset + size])
+            plan.append((label + suffix, f"{prefix}{roles}. Remote from {location} or worldwide."))
+    return plan
 
 
 def configured_queries(profile: dict) -> list[tuple[str, str]]:
-    """Each target term appears in one bounded query. Discovery only."""
-    criteria = criteria_from(profile)
-    plan = []
-    independent = {title.casefold() for title in DATA_TITLES}
-    for field, label, batch_size in (("titles", "Target roles", 4), ("skills", "Target work", 8)):
-        terms = sorted((term for term in criteria[field] if field != "titles" or term.casefold() not in independent), key=str.casefold)
-        groups = [terms[i:i + batch_size] for i in range(0, len(terms), batch_size)]
-        for index, group in enumerate(groups, 1):
-            suffix = f" {index}" if len(groups) > 1 else ""
-            plan.append((label + suffix, "Employer job postings for any of: " + "; ".join(group) + ". Remote from " + _COUNTRIES["names"].get(criteria["residence"], criteria["residence"]) + " or worldwide."))
-    location = _search_location(criteria["residence"])
-    for title in sorted((term for term in criteria["titles"] if term.casefold() in independent), key=str.casefold):
-        plan.append((f"Target role: {title}", f"Employer job postings for {title}. Remote from {location} or worldwide."))
-    return plan
+    return _search_queries(profile, 4, 8, "Target roles", "Target work", "Employer job postings for any of: ")
 
 
 def open_web_queries(profile: dict) -> list[tuple[str, str]]:
-    """Build a bounded, employer-blind search plan from the saved criteria."""
-    criteria = criteria_from(profile)
-    location = _search_location(criteria["residence"])
-    plan = []
-    def add(label, terms):
-        plan.append((label, f"Remote jobs for {terms}. Remote from {location} or worldwide."))
-
-    for offset in range(0, len(criteria["titles"]), 6):
-        add(f"Open web roles {offset // 6 + 1}", "; ".join(criteria["titles"][offset:offset + 6]))
-
-    remaining = list(criteria["skills"])
-    profile_terms = " | ".join((criteria["titles"] + remaining)).casefold()
-
-    def add_family(label, triggers, variants):
-        if not any(trigger in profile_terms for trigger in triggers):
-            return
-        matches = [term for term in remaining if any(trigger in term.casefold() for trigger in triggers)]
-        add(f"Open web {label}", "; ".join([variants, *matches]))
-        remaining[:] = [term for term in remaining if term not in matches]
-
-    if any(word in f" {profile_terms} " for word in (" ai ", "llm", "agent", "machine learning")):
-        research = "AI research engineer or research engineer for LLM evaluation"
-        if any(term in profile_terms for term in ("data engineer", "data platform", "data pipeline")):
-            research = "AI research and LLM evaluation engineering production data pipelines experiments"
-        add_family("AI research and evaluation", ("evaluation", "evals", "ai research", "machine learning research"), research)
-    add_family("Analytics engineering", ("data model", "data platform", "analytics engineer"),
-               "Analytics engineer or data platform engineer")
-    if remaining:
-        add("Open web work", "; ".join(remaining))
-    return plan
+    return _search_queries(profile, 6, 8, "Open web roles", "Open web work", "Remote jobs for ")

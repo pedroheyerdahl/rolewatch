@@ -247,6 +247,9 @@ def verify_leads(run_id, stop_error=None):
             public = ats_lead(posting["url"])
             if public and public[0]["url"] == board_url:
                 posted[public[1]] = posting
+        available = ["ats:" + posting_key(board["kind"], board_url, req).casefold() for req in posted]
+        missing = ["ats:" + posting_key(board["kind"], board_url, lead["requisition"]).casefold()
+                   for lead in leads if lead["requisition"] not in posted]
         with db() as conn:
             count = 0
             for lead in leads:
@@ -258,11 +261,17 @@ def verify_leads(run_id, stop_error=None):
                     key = posting_key(board["kind"], board_url, requisition)
                     conn.execute("""UPDATE job_sources s SET on_board=false FROM jobs j
                         WHERE s.job_id=j.id AND s.source_id=%s AND s.on_board
+                        AND NOT COALESCE(j.identity_keys && %s::text[],false)
+                        AND (NOT %s OR NOT EXISTS (
+                            SELECT FROM unnest(j.identity_keys) alias
+                            WHERE starts_with(alias,%s) AND NOT alias=ANY(%s::text[])
+                        ))
                         AND (j.id=%s OR j.identity_keys @> ARRAY[%s]::text[] OR EXISTS (
                             SELECT FROM discovery_leads prior WHERE prior.job_id=j.id
                             AND prior.board->>'url'=%s AND prior.requisition=%s
-                        ))""", (board["id"], posting_id({"key": key}), "ats:" + key.casefold(),
-                                 board_url, requisition))
+                        ))""", (board["id"], available, board["kind"] in DETAIL_BOARDS,
+                                 "ats:" + key.casefold().rsplit(":", 1)[0] + ":", missing,
+                                 posting_id({"key": key}), "ats:" + key.casefold(), board_url, requisition))
                     error = "The opening was not listed on the employer board."
                 count += _record_result(conn, run_id, profile, lead, posting, board["id"], "not_listed", error=error)
             conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (count, run_id))

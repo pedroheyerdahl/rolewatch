@@ -9,8 +9,9 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
+from .collector import employer_headquarters, location_for, portuguese_signal
 from .criteria import criteria_from
-from .collector import location_for
+from .employer import verify_employer
 from .retrieval import retrieve
 from .store import db
 
@@ -21,7 +22,7 @@ class Evidence(BaseModel):
 
 
 class Assessment(BaseModel):
-    outcome: Literal["strong", "plausible", "excluded", "needs_review"]
+    outcome: Literal["strong", "plausible", "excluded", "deferred", "needs_review"]
     reason: str = Field(min_length=10, max_length=650)
     evidence: list[Evidence] = Field(max_length=5)
     uncertainties: list[str] = Field(max_length=6)
@@ -30,6 +31,7 @@ class Assessment(BaseModel):
 class ModelAssessment(Assessment):
     primary_work: Literal["target", "other", "unclear"]
     central_duty: str = Field(min_length=5, max_length=800)
+    matched_target: str | None = Field(max_length=220)
     review_question: str | None = Field(max_length=300)
 
 
@@ -59,23 +61,25 @@ only fact IDs from profile_facts.
 
 First find the primary deliverable: the main thing this person ships or operates day to
 day. Quote it verbatim as central_duty and classify primary_work.
-- target: it is the work in skills, at the level of titles.
+- target: the quoted primary duty directly fulfills a target in skills. Copy that exact
+  entry into matched_target. Use null for matched_target on all other decisions.
 - other: it is anything else, including everything under avoid, even when the team,
   product or tooling involves target work. Incidental use of a target skill, the
   company's product, or a matching title does not make a role target work.
 - unclear: the posting does not establish it.
 
 Then assess fit. strong or plausible needs a posting quote mapped to at least one profile
-fact. Ordinary growth gaps can be plausible. excluded needs a quoted role, level or hard
-requirement conflict. Missing retrieval evidence does not prove a missing skill. Unknown
+fact. The profile fact must support the core work, even if an adjacent fact shares the
+same tools. Ordinary growth gaps can be plausible. If a mandatory specialty is central
+to the role and the supplied facts only establish adjacent work, use outcome deferred and
+record the gap. Missing retrieval evidence does not prove a missing
+skill. excluded needs a quoted role, level or hard requirement conflict. Unknown
 location, pay, exact years of experience and tool differences are uncertainties the
 applicant can check with the employer, never questions.
 
-Use search_criteria.residence and authorized to assess the posting's requirements. Location
-and work authorization are separate: authorization alone does not establish remote eligibility.
-Unknown location, authorization or employer headquarters remains an uncertainty. Exclude a
-role only with a quote proving a conflict. Employer headquarters is separate from job location;
-apply exclude-local only when the posting explicitly establishes the headquarters country.
+Use search_criteria.residence and authorized to assess the posting's work authorization
+requirements. Authorization alone does not establish remote eligibility. Fact-based employer,
+location and compensation screening runs separately. Quote any hard conflict you identify.
 
 Use needs_review, with one concise review_question, only for a grounded fit that hinges
 on a mandatory fact the applicant alone can settle and that changes whether to apply,
@@ -87,7 +91,7 @@ def result(outcome, reason, evidence=None, uncertainties=None):
     return dict(outcome=outcome, reason=reason, evidence=evidence or [], uncertainties=uncertainties or [])
 
 
-def facts_gate(posting: dict, profile: dict) -> dict | None:
+def facts_gate(posting: dict, profile: dict, *, verify_country=False) -> dict | None:
     """Exclusions provable from normalized posting fields, before any model call."""
     criteria = criteria_from(profile)
     evidence = posting.get("location_evidence") or posting.get("location", "")
@@ -95,26 +99,43 @@ def facts_gate(posting: dict, profile: dict) -> dict | None:
     if scope == "excluded" or posting.get("location_scope") == "excluded":
         return result("excluded", "The opening is office-based or not open to work from your country of residence.",
                       [dict(quote=evidence, fact_ids=[])])
-    hq = posting.get("employer_hq_country")
-    hq_evidence = posting.get("employer_hq_evidence")
-    if (criteria["employer_preference"] == "exclude-local" and hq == criteria["residence"]
-            and hq_evidence and hq_evidence in posting.get("description", "")):
-        return result("excluded", "The employer is headquartered in your country of residence.",
-                      [dict(quote=hq_evidence, fact_ids=[])])
+    language_review = None
     unmet = sorted(set(posting["required_languages"]) - set(profile["languages"]))
     if unmet:
-        evidence = next((line for line in posting["description"].splitlines()
-                         if any(language in line.casefold() for language in unmet)), None)
+        language_quote = next((line for line in posting["description"].splitlines()
+                               if any(language in line.casefold() for language in unmet)), None)
         # A grammar guess in the collector is insufficient without a literal line.
-        if evidence:
+        if language_quote:
             disposition = "excluded" if profile["languages"] else "needs_review"
-            return result(disposition, "Required language outside the verified profile: " + ", ".join(unmet),
-                          [dict(quote=evidence, fact_ids=[])])
+            language_review = result(disposition, "Required language outside the verified profile: " + ", ".join(unmet),
+                                     [dict(quote=language_quote, fact_ids=[])])
+            if disposition == "excluded":
+                return language_review
     maximum = posting.get("salary_usd_max")
     if maximum is not None and maximum < criteria["salary_minimum"]:
         return result("excluded", "The published comparable annual maximum is below your minimum.",
                       [dict(quote=posting["salary"], fact_ids=[])])
-    return None
+    if criteria["employer_preference"] == "exclude-local":
+        description = posting.get("description", "")
+        hq, quote = employer_headquarters(description, posting.get("employer_name", posting.get("company", "")))
+        source_url = None
+        if not hq and scope == "eligible" and verify_country and (verified := verify_employer(posting)):
+            hq, quote, source_url = verified
+        if hq == criteria["residence"]:
+            proof = dict(quote=quote, fact_ids=[])
+            if source_url:
+                proof["source_url"] = source_url
+            return result("excluded", "The employer is based in your country of residence.", [proof])
+        if not hq:
+            portuguese = portuguese_signal(description)
+            if portuguese:
+                return result("deferred", "The posting uses Portuguese and the hiring employer’s country is unconfirmed.",
+                              [dict(quote=portuguese, fact_ids=[])])
+            return result("deferred", "The hiring employer’s country is unconfirmed.")
+        if scope == "unknown":
+            return result("deferred", "The posting does not confirm that you can work from your country of residence.",
+                          [dict(quote=evidence, fact_ids=[])] if evidence else None)
+    return language_review
 
 
 def validated(value, description: str, facts: list[dict]) -> dict:
@@ -136,7 +157,7 @@ def reviewer(name: str):
     )
 
 
-def grounded_model_result(value, description: str, facts: list[dict]) -> dict:
+def grounded_model_result(value, description: str, facts: list[dict], targets: list[str]) -> dict:
     """Reduce the model's answer to an outcome the evidence supports. Raises if ungrounded."""
     assessment = ModelAssessment.model_validate(value)
     if assessment.central_duty not in description:
@@ -147,17 +168,21 @@ def grounded_model_result(value, description: str, facts: list[dict]) -> dict:
                       [dict(quote=assessment.central_duty, fact_ids=[])])
     card = validated(card, description, facts)
     question = (assessment.review_question or "").strip()
-    if card["outcome"] == "excluded":
+    if card["outcome"] in ("excluded", "deferred"):
         pass
     elif assessment.primary_work == "unclear" or (
             card["outcome"] == "needs_review" and not any(e["fact_ids"] for e in card["evidence"])):
         card["outcome"] = "deferred"
+    elif assessment.matched_target not in targets:
+        card["outcome"] = "deferred"
+        card["reason"] = "The primary responsibility was not tied to a saved work target."
     elif card["outcome"] == "needs_review":
         if question:
             card["review_question"] = question
         else:
             card["outcome"] = "plausible"
-    return {**card, "primary_work": assessment.primary_work, "central_duty": assessment.central_duty}
+    return {**card, "primary_work": assessment.primary_work, "central_duty": assessment.central_duty,
+            "matched_target": assessment.matched_target if assessment.matched_target in targets else None}
 
 
 def evaluate(state: State, stage: int) -> tuple[dict, dict]:
@@ -190,12 +215,12 @@ def evaluate(state: State, stage: int) -> tuple[dict, dict]:
     usage = {"model_calls": 1, "input_tokens": tokens.get("input_tokens", 0),
              "output_tokens": tokens.get("output_tokens", 0)}
     # An ungrounded answer raises. The worker retries the node from its checkpoint.
-    return grounded_model_result(response["parsed"], posting["description"], facts), usage
+    return grounded_model_result(response["parsed"], posting["description"], facts, data["search_criteria"]["skills"]), usage
 
 
 def gate(state: State):
     envelope = state["input"]
-    exclusion = facts_gate(envelope["posting"], envelope["profile"])
+    exclusion = facts_gate(envelope["posting"], envelope["profile"], verify_country=envelope["mode"] == "model")
     if not exclusion:
         return {}
     if exclusion["outcome"] == "needs_review":

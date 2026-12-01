@@ -45,6 +45,13 @@ def page_closed(markdown):
         r"(?:[.!](?=\s|$)|[.!* \t]*$)", markdown, re.I | re.M))
 
 
+def domain_matches_employer(url, company):
+    company_token = re.sub(r'[^a-z0-9]', '', company.casefold())
+    domain = _SUFFIXES.privatesuffix(urlsplit(url).hostname) or ''
+    host_token = domain.partition('.')[0].replace('-', '')
+    return len(company_token) >= 3 and company_token == host_token
+
+
 def verify_page(url, markdown, title):
     """Return a normalized posting only when the page supports one opening."""
     url = public_url(url)
@@ -73,10 +80,7 @@ def verify_page(url, markdown, title):
         company = match.group(1).strip() if match else None
     if not company or len(company) > 100:
         return None
-    company_token = re.sub(r'[^a-z0-9]', '', company.casefold())
-    domain = _SUFFIXES.privatesuffix(urlsplit(url).hostname) or ''
-    host_token = domain.partition('.')[0].replace('-', '')
-    if len(company_token) < 3 or company_token != host_token:
+    if not domain_matches_employer(url, company):
         return None
     links = re.findall(r'\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)', markdown)
     apply = next((safe for label, target in links if re.search(r'\b(?:apply|application)\b', label, re.I)

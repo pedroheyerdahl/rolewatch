@@ -76,14 +76,14 @@ export function CriteriaEditor({ criteria, busy, onSave, onChange }: {
           {countryNames[code] || code}<button type="button" aria-label={`Remove ${code} authorization`}
             onClick={() => onChange({ ...criteria, authorized: authorized.filter(item => item !== code) })}>×</button>
         </span>)}</div>
-        <p className="field-help">Authorization alone does not establish remote eligibility. Unclear locations stay visible for review.</p>
+        <p className="field-help">Authorization alone does not establish remote eligibility.</p>
         <label>Employer headquarters <span>Separate from where you work or have authorization.</span>
           <select value={criteria.employer_preference} onChange={event => onChange({ ...criteria, employer_preference: event.target.value as Criteria['employer_preference'] })}>
             <option value="any">Any country</option><option value="abroad">Prefer employers abroad</option>
-            <option value="exclude-local">Exclude employers based in my country</option>
+            <option value="exclude-local">Require an employer based abroad</option>
           </select>
         </label>
-        <p className="field-help">Unknown headquarters stay visible.</p>
+        <p className="field-help">Requiring an employer abroad also requires evidence that you can work from your country. Listings with missing evidence go to Screened out.</p>
       </section>
       <section className="criteria-group">
         <h2>Compensation</h2><p>Set a minimum and an aspirational target in USD.</p>
@@ -101,10 +101,10 @@ export function CriteriaEditor({ criteria, busy, onSave, onChange }: {
         <p className="field-help">A comparable published maximum below your minimum is screened out. Undisclosed or incomparable pay stays visible.</p>
       </section>
       <section className="criteria-group">
-        <h2>Work you’re looking for</h2><p>Titles guide discovery. Work descriptions guide assessment.</p>
+        <h2>Work you’re looking for</h2><p>Titles guide discovery. The primary responsibility must match a work target.</p>
         <div className="brief-tag-grid">{([
           ['titles', 'Role titles', 'Titles to search for'],
-          ['skills', 'Desired work', 'Responsibilities you want'],
+          ['skills', 'Work targets', 'Responsibilities the role must own'],
           ['avoid', 'Work to avoid', 'Exclude when it is the main focus'],
         ] as const).map(([field, label, help]) => <Tags key={field} label={label} help={help} values={criteria[field]}
           onChange={values => onChange({ ...criteria, [field]: values })} />)}</div>

@@ -127,7 +127,7 @@ function ScreeningDecision({ title, reason, stage, evidence }: {
     <h3>{title}</h3>
     {stage && <small>{stages[stage] ?? stage}</small>}
     {reason && <p>{reason}</p>}
-    {evidence.map((item, index) => <blockquote key={index}>{item.quote}</blockquote>)}
+    {evidence.map((item, index) => <blockquote key={index}>{item.quote}{item.source_url && <> · <a href={item.source_url} target="_blank" rel="noreferrer">Source</a></>}</blockquote>)}
   </section>;
 }
 

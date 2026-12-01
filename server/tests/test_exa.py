@@ -103,17 +103,17 @@ def test_reordered_terms_keep_exa_query_text_and_batches_stable():
     assert configured_queries({"criteria": criteria}) == configured_queries({"criteria": reordered})
 
 
-def test_data_roles_have_independent_brazil_regional_searches_without_changing_existing_batches():
+def test_default_data_and_agent_roles_share_the_same_brazil_regional_scope():
     queries = dict(configured_queries({}))
-    assert "Principal Data Engineer; Senior Agent Systems Engineer" in queries["Target roles 1"]
-    assert "Senior Applied AI Engineer; Staff Data Engineer; Technical Head of Data" in queries["Target roles 2"]
-    for title in ("Senior Data Engineer", "Senior Data Platform Engineer", "Data Architect", "Senior Data Scientist"):
-        assert queries[f"Target role: {title}"] == f"Employer job postings for {title}. Remote from Brazil, Latin America, LATAM, Americas or worldwide."
+    assert all("Brazil, Latin America, LATAM, Americas" in query for query in queries.values())
+    text = " ".join(queries.values())
+    assert all(title in text for title in ("Senior Data Engineer", "Data Architect", "Senior Agent Systems Engineer"))
+    assert "Senior Data Scientist" not in text
 
 
-def test_independent_data_searches_respect_profile_titles_and_residence():
+def test_board_search_respects_custom_titles_and_residence():
     queries = dict(configured_queries({"criteria": {"titles": ["Data Architect"], "skills": [], "residence": "PT"}}))
-    assert queries == {"Target role: Data Architect": "Employer job postings for Data Architect. Remote from Portugal or worldwide."}
+    assert queries == {"Target roles": "Employer job postings for any of: Data Architect. Remote from Portugal or worldwide."}
 
 
 def test_open_search_omits_domain_and_date_filters_and_keeps_new_hosts(monkeypatch):

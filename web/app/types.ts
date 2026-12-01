@@ -5,7 +5,7 @@ export type JobRow = {
   screened_out: boolean; restored: boolean; screening_stage: string | null;
   posted_at: string | null; found_at: string | null; next_action: string | null;
 };
-export type Evidence = { quote: string; fact_ids: string[] };
+export type Evidence = { quote: string; fact_ids: string[]; source_url?: string };
 export type Fact = { id: string; text: string };
 export type JobDetail = JobRow & {
   version: string; description: string; location_scope: string | null; location_evidence: string | null; hq_evidence: string | null;

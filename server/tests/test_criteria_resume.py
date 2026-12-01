@@ -220,8 +220,8 @@ def test_local_headquarters_exclusion_requires_verbatim_evidence():
             'employer_hq_country': 'BR', 'employer_hq_evidence': 'headquartered in Brazil'}
     profile = {'facts': [], 'languages': [], 'criteria': {'employer_preference': 'exclude-local'}}
     assert facts_gate(base, profile)['outcome'] == 'excluded'
-    assert facts_gate({**base, 'employer_hq_evidence': None}, profile) is None
-    assert facts_gate({**base, 'employer_hq_evidence': 'invented evidence'}, profile) is None
+    assert facts_gate({**base, 'description': 'Remote team.', 'employer_hq_evidence': None}, profile)['outcome'] == 'deferred'
+    assert facts_gate({**base, 'description': 'Remote team.', 'employer_hq_evidence': 'invented evidence'}, profile)['outcome'] == 'deferred'
 
 
 def test_prefer_abroad_orders_known_foreign_headquarters_first(monkeypatch):
@@ -313,3 +313,61 @@ def test_local_postings_follow_residence_without_needing_a_remote_label():
     assert location_for('Pune, India | Warsaw, Poland', 'BR') == 'excluded'
     assert location_for('Pune, India | Campinas, Brazil', 'BR') == 'unknown'
     assert location_for('Pune, India | Unspecified office', 'BR') == 'unknown'
+
+
+def test_migrating_the_old_brief_removes_off_target_work_and_preserves_custom_choices():
+    from rolewatch.criteria import migrate_work_criteria
+
+    old = {"titles": ["Senior Data Scientist", "Senior Data Engineer", "My custom role"],
+           "skills": ["Production agent orchestration", "Data platform architecture",
+                      "Senior hands-on data product engineering, including production pipelines and predictive models",
+                      "My custom work"],
+           "avoid": ["Presales"], "residence": "PT", "employer_preference": "exclude-local"}
+    updated = migrate_work_criteria(old)
+    assert updated["titles"] == ["Senior Data Engineer", "My custom role"]
+    assert updated["skills"][-1] == "My custom work"
+    assert {"Data engineering and architecture", "Applied AI and agent engineering"} <= {
+        target.split(":")[0] for target in updated["skills"]
+    }
+    assert updated["avoid"][0] == "Presales" and updated["employer_preference"] == "exclude-local"
+    assert updated["residence"] == "PT"
+    assert migrate_work_criteria(updated) == updated
+
+
+@pytest.mark.skipif(not os.getenv("ROLEWATCH_TEST_DB_URL"), reason="requires a disposable Postgres database")
+def test_screening_upgrade_migrates_and_queues_existing_open_jobs_once(monkeypatch):
+    from rolewatch.store import POLICY, db, enqueue_run, initialize, posting_id, record_presence, version_posting
+    from psycopg.types.json import Jsonb
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    initialize()
+    old = {"facts": [], "languages": [], "criteria": {
+        "titles": ["Senior Data Scientist", "Senior Data Engineer"],
+        "skills": ["Senior hands-on data product engineering, including production pipelines and predictive models"],
+    }}
+    posting = {"key": "fixture:policy-migration", "url": "https://example.test/policy-migration",
+               "location": "Remote worldwide", "title": "Engineer", "company": "Employer",
+               "description": "Build data platforms.", "required_languages": [], "salary": "Not disclosed"}
+    job_id = posting_id(posting)
+    with db() as conn:
+        previous = conn.execute("SELECT data,screening_policy FROM profile").fetchone()
+        conn.execute("UPDATE profile SET data=%s,screening_policy=NULL", (Jsonb(old),))
+        run_id = enqueue_run(conn, "live")
+        assert version_posting(conn, posting, old, "manual", run_id)
+        record_presence(conn, "migration-test", [job_id])
+    try:
+        initialize()
+        initialize()
+        with db() as conn:
+            profile = conn.execute("SELECT data,screening_policy FROM profile").fetchone()
+            assert profile["screening_policy"] == POLICY
+            assert profile["data"]["criteria"]["titles"] == ["Senior Data Engineer"]
+            assert [row["state"] for row in conn.execute("SELECT state FROM assessments WHERE job_id=%s AND run_id<>%s", (job_id, run_id))] == ["queued"]
+    finally:
+        with db() as conn:
+            upgraded_runs = conn.execute("SELECT DISTINCT run_id FROM assessments WHERE job_id=%s AND run_id<>%s", (job_id, run_id)).fetchall()
+            for table in ("assessments", "job_sources"):
+                conn.execute(f"DELETE FROM {table} WHERE job_id=%s", (job_id,))
+            conn.execute("DELETE FROM jobs WHERE id=%s", (job_id,))
+            conn.execute("DELETE FROM runs WHERE id=ANY(%s)", ([run_id, *(row["run_id"] for row in upgraded_runs)],))
+            conn.execute("UPDATE profile SET data=%s,screening_policy=%s", (Jsonb(previous["data"]), previous["screening_policy"]))

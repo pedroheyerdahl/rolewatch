@@ -86,3 +86,19 @@ def test_history_status_and_screening_chronology(monkeypatch):
         assert client.post('/api/baseline').status_code == 405
         assert client.post('/api/baseline/label', json={}).status_code == 404
         conn.rollback()
+
+
+def test_replay_can_apply_the_proposed_brief_to_frozen_postings(monkeypatch):
+    from rolewatch.baseline import replay
+    from rolewatch import graph
+
+    posting = {"key": "fixture:job", "title": "Data Engineer", "company": "Employer",
+               "url": "https://example.test/jobs/1", "description": "Build production data pipelines.",
+               "location": "Remote worldwide", "required_languages": [], "salary": "Not disclosed"}
+    old_profile = {"facts": [], "languages": [], "criteria": {"skills": ["Predictive modeling"]}}
+    rows = [{"stratum": "inbox", "label": "skip", "version": "old",
+             "input": {"posting": posting, "profile": old_profile}}]
+    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
+    monkeypatch.setattr(graph, "evaluate", lambda *_: (_ for _ in ()).throw(AssertionError("Expected pre-model screening")))
+    assert replay(rows, criteria={"employer_preference": "exclude-local"})[0]["current"] == "deferred"
+    assert old_profile["criteria"] == {"skills": ["Predictive modeling"]}

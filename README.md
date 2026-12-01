@@ -28,10 +28,10 @@ The API docs are at [localhost:8039/docs](http://localhost:8039/docs). To stop t
 To compare a changed matcher against your historical decisions, run:
 
 ```sh
-docker compose exec -T worker python -m rolewatch.baseline --replay-model
+docker compose exec -T worker python -m rolewatch.baseline --replay-model --brief saved
 ```
 
-Replay uses the saved posting and profile. It re-normalizes ATS fields when available for the assessed version and otherwise uses the normalized posting from that assessment. It can incur provider charges.
+Replay uses the saved posting and the profile at the time of assessment. Choose the current Search Brief with `--brief saved` or the original brief with `--brief historical`. It re-normalizes ATS fields when available for the assessed version and otherwise uses the normalized posting from that assessment. It can incur provider charges.
 
 Rolewatch starts with three example employer boards. To watch your own, import them from a JSON file:
 
@@ -69,7 +69,7 @@ Choose chat models that support structured output. The verification model is opt
 
 1. Create or edit the repo's `.env`. Add `EXA_API_KEY=your-key` while keeping the settings above if you want AI screening as well. Discovery works with manual review when you leave the OpenAI settings blank.
 2. Run `docker compose up --build -d --wait` and open [Rolewatch](http://localhost:3039). Set your targets in **Search setup → Search brief** and import a résumé and add languages under **Résumé & skills** before running model screening.
-3. In **Job inbox**, select **Run search**. The worker groups your target titles four to a query and your target work eight to a query, with up to 100 results per query. The four data titles Senior Data Engineer, Senior Data Platform Engineer, Data Architect, and Senior Data Scientist each get a separate search when selected. For Brazil, those searches also include Latin America, LATAM, and Americas. These board searches use a publication cutoff from the previous successful search. Rolewatch also runs up to five open-web searches using titles, related roles, and work from your profile. Each requests up to 25 results across any domain. Known board links use exact requisition verification. For unfamiliar sites, Rolewatch requests fresh page text through Exa and checks for a specific opening, employer, responsibilities, and application evidence before screening. Inconclusive pages are recorded as unverified. It starts watching a board when one of its roles matches, and the boards of jobs you applied to. Rolewatch reuses assessments for unchanged requisitions.
+3. In **Job inbox**, select **Run search**. Supported boards and Exa feed the same opening identity and screening queue. Exa builds its board and open-web queries from your saved titles and work targets. When you require an employer abroad, Rolewatch needs evidence of the hiring employer’s country and your ability to work from your residence. A matching employer site or company profile can supply missing headquarters evidence. Listings with unmet or unconfirmed requirements go to **Screened out**. Rolewatch reuses assessments for unchanged openings.
 
 ### Schedule searches
 
