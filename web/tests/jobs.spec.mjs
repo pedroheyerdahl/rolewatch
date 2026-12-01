@@ -81,6 +81,7 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   await skipReason.selectOption({ label: 'Job is not remote' });
   await skipDialog.getByRole('button', { name: 'Skip role' }).click();
+  await expect(harbor).toHaveCount(0);
   await nav.getByRole('link', { name: 'Skipped' }).click();
   await harbor.click();
   await detail.getByRole('button', { name: 'Restore with reason' }).click();
