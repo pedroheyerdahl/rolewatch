@@ -452,6 +452,11 @@ def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_histo
     first = client.get("/api/runs").json()[0]
     assert first["id"] == str(run["id"]) and first["kind"] == "search"
     assert (first["phase"], first["new_versions"], first["pending_assessments"]) == ("screening", 1, 1)
+    summary = client.get("/api/runs/latest").json()
+    assert summary == {
+        "latest": {"created_at": first["created_at"], "finished_at": None, "phase": "screening", "source_failure_count": 0},
+        "watching": True,
+    }
     assert first["current_assessment"] is None and first["source_failures"] == []
     assert len(calls["searches"]) == 2 and len(calls["boards"]) == 1
     assert client.get("/api/runs").json()[0]["postings"] == {"new": 1}
@@ -494,6 +499,7 @@ def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessm
     result = client.get("/api/runs").json()[0]
     assert result["phase"] == "partial"
     assert {"name": "fixture", "error": "HTTP 503"} in result["source_failures"]
+    assert client.get("/api/runs/latest").json()["latest"]["source_failure_count"] == len(result["source_failures"])
 
     posting = {**POSTING, "key": "fixture:retry", "url": "https://example.test/retry"}
     with db() as conn:

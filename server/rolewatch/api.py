@@ -17,20 +17,32 @@ from .calibration import review_scores
 from .collector import SOURCE_KINDS
 from .criteria import SearchCriteria, criteria_from
 from .queues import DEMO_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, OPEN, REAL_JOB, SCREENED_OUT, TO_REVIEW, VISIBLE
-from .store import search_times, STATUSES, add_source, db, enqueue_run, initialize, initialize_pilot, profile_data, record_status, save_profile
+from .store import (STATUSES, add_source, bind_connection_pool, connection_pool, db, enqueue_run, initialize,
+                    initialize_pilot, profile_data, record_status, save_profile, search_times)
 
 
 @asynccontextmanager
-async def lifespan(_app):
+async def lifespan(app):
     if pilot_enabled():
         workos_config()
         initialize_pilot()
     else:
         initialize()
-    yield
+    with connection_pool() as pool:
+        app.state.connection_pool = pool
+        try:
+            yield
+        finally:
+            app.state.connection_pool = None
 
 
-app = FastAPI(title="Rolewatch", lifespan=lifespan, dependencies=[Depends(authenticated_workspace)])
+async def use_connection_pool(request: Request):
+    with bind_connection_pool(getattr(request.app.state, "connection_pool", None)):
+        yield
+
+
+app = FastAPI(title="Rolewatch", lifespan=lifespan,
+              dependencies=[Depends(use_connection_pool), Depends(authenticated_workspace)])
 app.include_router(baseline_router)
 Workspace = Literal["real", "demo"]
 
@@ -126,24 +138,29 @@ def session():
 # Which jobs the inbox shows. Demo postings live in their own workspace.
 JOBS = "FROM jobs j LEFT JOIN assessments a ON a.version=j.current_version"
 IN_WORKSPACE = f"j.duplicate_of IS NULL AND {DEMO_JOB}=%(demo)s"
-JOB_DATE = "COALESCE(status_changed_at, posted_at, found_at)"
-JOB_ORDER = f"""
-    CASE WHEN %(sort)s='newest' THEN COALESCE(posted_at, found_at) END DESC NULLS LAST,
-    hq_preference DESC, preference DESC,
-    CASE %(queue)s WHEN 'applications' THEN status_changed_at
-                   WHEN 'review' THEN found_at END DESC NULLS LAST,
-    {JOB_DATE} DESC NULLS LAST, id
+APPLICATIONS = "j.status NOT IN ('Not applied yet','Decided not to apply')"
+SKIPPED = "j.status='Decided not to apply'"
+QUEUE_FILTERS = {"review": TO_REVIEW, "applications": APPLICATIONS, "screened_out": SCREENED_OUT,
+                 "skipped": SKIPPED, "all": VISIBLE}
+JOB_ORDER = """
+    newest_at DESC NULLS LAST, hq_preference DESC, preference DESC,
+    queue_date DESC NULLS LAST, job_date DESC NULLS LAST, id
 """
 PUBLISHED = "COALESCE(j.posting#>>'{raw,publishedAt}',j.posting#>>'{raw,first_published}')"
-JOB_COLUMNS = f"""
+STATUS_CHANGED = """(SELECT e.recorded_at FROM application_events e WHERE e.job_id=j.id AND e.status=j.status
+                     ORDER BY e.id DESC LIMIT 1)"""
+POSTED = f"CASE WHEN pg_input_is_valid({PUBLISHED}, 'timestamptz') THEN {PUBLISHED}::timestamptz END"
+FOUND = """(SELECT min((SELECT r.created_at FROM runs r WHERE r.id=seen.run_id))
+            FROM assessments seen WHERE seen.job_id=j.id AND seen.run_id IS NOT NULL)"""
+JOB_DATE = f"COALESCE({STATUS_CHANGED}, {POSTED}, {FOUND})"
+JOB_DATES = f"""
+       {STATUS_CHANGED} AS status_changed_at, {POSTED} AS posted_at, {FOUND} AS found_at
+"""
+SALARY = "j.posting->>'salary'"
+JOB_CARD_COLUMNS = f"""
        j.id,j.title,j.company,j.url,j.posting->>'location' AS location,
-       j.posting->>'salary' AS salary,j.status,j.next_action,
+       {SALARY} AS salary,j.status,j.next_action,
        j.posting->>'application_url' AS application_url,
-       (SELECT e.recorded_at FROM application_events e WHERE e.job_id=j.id AND e.status=j.status
-        ORDER BY e.id DESC LIMIT 1) AS status_changed_at,
-       CASE WHEN pg_input_is_valid({PUBLISHED}, 'timestamptz') THEN {PUBLISHED}::timestamptz END AS posted_at,
-       (SELECT min(r.created_at) FROM assessments seen JOIN runs r ON r.id=seen.run_id
-        WHERE seen.job_id=j.id) AS found_at,
        CASE WHEN a.state IN ('queued','running','error') THEN a.state
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
        COALESCE(a.result->>'reason', a.error, CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
@@ -163,11 +180,16 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
                 sort: Literal["recommended", "newest"] = "recommended",
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
-                days: Literal["7", "30"] | None = None):
+                days: Literal["7", "30"] | None = None, include_first_detail: bool = False):
     if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out", "Deferred") for value in status):
         raise HTTPException(422, "Unknown job status")
     params = {"demo": workspace == "demo", "status": status, "title": title, "place": place,
               "limit": limit, "offset": offset, "days": days, "queue": queue, "q": q.strip(), "pay": pay, "sort": sort, "eligibility": eligibility}
+    # Date filtering changes the facet population. Otherwise dates are only needed to rank the filtered jobs.
+    entry_date = f", {JOB_DATE} AS job_date" if days else ""
+    date_filter = "WHERE job_date >= now() - make_interval(days => %(days)s::int)" if days else ""
+    filtered_date = ", job_date" if days else ""
+    sort_date = "f.job_date" if days else JOB_DATE
     with db() as conn:
         scores = {}
         recommended = workspace == "real" and queue == "review" and sort == "recommended"
@@ -182,9 +204,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
         params["residence"] = criteria.get("residence", "")
         rows = conn.execute(f"""
         WITH entries AS (
-            SELECT {JOB_COLUMNS},
-                COALESCE(%(prefer_abroad)s AND COALESCE(a.result->>'employer_hq_country', j.posting->>'employer_hq_country') <> %(residence)s, false) AS hq_preference,
-                COALESCE((%(preferences)s::jsonb ->> j.title)::float, 0) AS preference,
+            SELECT j.id, j.title,
                 CASE WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
                      WHEN %(queue)s='screened_out' THEN CASE WHEN a.result->>'outcome'='deferred' THEN 'Deferred' ELSE 'Screened out' END
                      WHEN {NEEDS_REVIEW} THEN 'Needs review'
@@ -192,29 +212,33 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                 ARRAY(SELECT DISTINCT btrim(value) FROM regexp_split_to_table(
                     COALESCE(NULLIF(btrim(j.posting->>'location'), ''), 'Not disclosed'), '[|;]'
                 ) AS value WHERE btrim(value) <> '') AS places
-            {JOBS} WHERE {IN_WORKSPACE} AND (CASE WHEN %(queue)s='screened_out' THEN ({SCREENED_OUT}) ELSE ({VISIBLE}) END)
+                {entry_date}
+            {JOBS} WHERE {IN_WORKSPACE} AND ({QUEUE_FILTERS[queue]})
               AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
                    CASE {LOCATION_SCOPE} WHEN 'brazil' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
-              AND CASE %(queue)s
-                    WHEN 'review' THEN j.status='Not applied yet'
-                    WHEN 'skipped' THEN j.status='Decided not to apply'
-                    WHEN 'applications' THEN j.status NOT IN ('Not applied yet','Decided not to apply')
-                    ELSE true
-                  END
+              AND strpos(lower(j.title || ' ' || j.company), lower(%(q)s)) > 0
+              AND (%(pay)s::text IS NULL OR (lower(trim(coalesce({SALARY},''))) NOT IN ('','not disclosed','undisclosed')) = (%(pay)s='published'))
         ), choices AS (
             SELECT *,
                 (cardinality(%(title)s::text[]) = 0 OR title = ANY(%(title)s)) AS title_ok,
                 (cardinality(%(place)s::text[]) = 0 OR places && %(place)s) AS place_ok,
                 (cardinality(%(status)s::text[]) = 0 OR display_status = ANY(%(status)s)) AS status_ok
-            FROM entries
-            WHERE (%(days)s::int IS NULL OR {JOB_DATE} >= now() - make_interval(days => %(days)s::int))
-              AND strpos(lower(title || ' ' || company), lower(%(q)s)) > 0
-              AND (%(pay)s::text IS NULL OR (lower(trim(coalesce(salary,''))) NOT IN ('','not disclosed','undisclosed')) = (%(pay)s='published'))
+            FROM entries {date_filter}
         ), filtered AS (
-            SELECT * FROM choices WHERE title_ok AND place_ok AND status_ok
+            SELECT id{filtered_date} FROM choices WHERE title_ok AND place_ok AND status_ok
+        ), ranked AS (
+            SELECT j.id, {sort_date} AS job_date,
+                CASE WHEN %(sort)s='newest' THEN COALESCE({POSTED}, {FOUND}) END AS newest_at,
+                CASE %(queue)s WHEN 'applications' THEN {STATUS_CHANGED} WHEN 'review' THEN {FOUND} END AS queue_date,
+                COALESCE(%(prefer_abroad)s AND COALESCE(a.result->>'employer_hq_country', j.posting->>'employer_hq_country') <> %(residence)s, false) AS hq_preference,
+                COALESCE((%(preferences)s::jsonb ->> j.title)::float, 0) AS preference
+            {JOBS} JOIN filtered f ON f.id=j.id
         ), page AS (
-            SELECT * FROM filtered
+            SELECT * FROM ranked
             ORDER BY {JOB_ORDER} LIMIT %(limit)s OFFSET %(offset)s
+        ), cards AS (
+            SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, hq_preference, preference, queue_date, job_date
+            {JOBS} JOIN page p ON p.id=j.id
         ), counts AS (
             -- Each facet counts the jobs that pass the other two filters.
             SELECT facet, value, count(*) FILTER (WHERE compatible) AS count
@@ -227,21 +251,23 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
         )
         SELECT (SELECT jsonb_build_object(
                    'review', count(*) FILTER (WHERE {TO_REVIEW}),
-                   'applications', count(*) FILTER (WHERE j.status NOT IN ('Not applied yet','Decided not to apply')),
+                   'applications', count(*) FILTER (WHERE {APPLICATIONS}),
                    'screened_out', count(*) FILTER (WHERE {SCREENED_OUT}),
-                   'skipped', count(*) FILTER (WHERE j.status='Decided not to apply'))
+                   'skipped', count(*) FILTER (WHERE {SKIPPED}))
                 {JOBS} WHERE {IN_WORKSPACE}) AS totals,
                (SELECT count(*) FROM filtered) AS total,
-               (SELECT COALESCE(jsonb_agg(to_jsonb(page) - ARRAY[
-                       'places','display_status','hq_preference','title_ok','place_ok','status_ok','preference'
-                   ] ORDER BY {JOB_ORDER}), '[]'::jsonb) FROM page) AS jobs,
+               (SELECT COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','hq_preference','preference','queue_date','job_date']
+                   ORDER BY {JOB_ORDER}), '[]'::jsonb) FROM cards) AS jobs,
                (SELECT COALESCE(jsonb_agg(counts ORDER BY count DESC, lower(value), value), '[]'::jsonb)
                 FROM counts) AS facets
         """, params).fetchone()
+        if include_first_detail:
+            first = rows["jobs"][0]["id"] if rows["jobs"] else None
+            rows["first_detail"] = job_detail(conn, first, workspace) if first else None
     facets = {name: [] for name in ("title", "place", "status")}
-    for option in rows["facets"]:
+    for option in rows.pop("facets"):
         facets[option.pop("facet")].append(option)
-    return {"jobs": rows["jobs"], "total": rows["total"], "totals": rows["totals"], "facets": facets}
+    return {**rows, "facets": facets}
 
 
 def screening_evidence(result, location_scope, location_evidence):
@@ -258,16 +284,25 @@ def screening_evidence(result, location_scope, location_evidence):
 @app.get("/api/jobs/{job_id}")
 def detail(job_id: str, workspace: Workspace = "real"):
     with db() as conn:
-        job = conn.execute(
-            f"""SELECT {JOB_COLUMNS}, j.posting->>'description' AS description, COALESCE(a.result#>>'{{employer_evidence,quote}}', j.posting->>'employer_hq_evidence') AS hq_evidence, a.result#>>'{{employer_evidence,source_url}}' AS hq_source, j.restore_override AS restored_screening,
-                       EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS has_live_source,
-                       (a.version IS NOT NULL) AS has_current_assessment,
-                       {LOCATION_SCOPE} AS location_scope, a.result#>>'{{remote_evidence,source_url}}' AS location_source,
-                       COALESCE(a.result#>>'{{remote_evidence,quote}}', j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
-                       COALESCE(a.result, '{{}}') AS result {JOBS} WHERE j.id=%(id)s AND {IN_WORKSPACE}""",
-            {"id": job_id, "demo": workspace == "demo"}).fetchone()
+        job = job_detail(conn, job_id, workspace)
     if not job:
         raise HTTPException(404, "Job not found")
+    return job
+
+
+def job_detail(conn, job_id, workspace):
+    job = conn.execute(
+        f"""SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, j.posting->>'description' AS description,
+                   COALESCE(a.result#>>'{{employer_evidence,quote}}', j.posting->>'employer_hq_evidence') AS hq_evidence,
+                   a.result#>>'{{employer_evidence,source_url}}' AS hq_source, j.restore_override AS restored_screening,
+                   EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS has_live_source,
+                   (a.version IS NOT NULL) AS has_current_assessment,
+                   {LOCATION_SCOPE} AS location_scope, a.result#>>'{{remote_evidence,source_url}}' AS location_source,
+                   COALESCE(a.result#>>'{{remote_evidence,quote}}', j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
+                   COALESCE(a.result, '{{}}') AS result {JOBS} WHERE j.id=%(id)s AND {IN_WORKSPACE}""",
+        {"id": job_id, "demo": workspace == "demo"}).fetchone()
+    if not job:
+        return None
     result = job.pop("result")
     evidence = screening_evidence(result, job["location_scope"], job["location_evidence"])
     return {**job, "evidence": evidence, "profile_facts": result.get("profile_facts", []),
@@ -416,12 +451,41 @@ def run(request: RunRequest):
         return {"id": existing["id"] if existing else enqueue_run(conn, request.kind)}
 
 
+RECENT_RUNS = "FROM runs WHERE (kind='demo')=%s ORDER BY created_at DESC, id DESC"
+RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
+RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(failure), '[]') FROM (
+    SELECT jsonb_build_object('name',x->>'name','error',x->>'error') AS failure
+    FROM jsonb_array_elements(r.sources) x WHERE x->>'state'='error'
+    UNION SELECT jsonb_build_object('name',COALESCE(board->>'name','Exa page verification'),'error',error)
+    FROM discovery_leads WHERE run_id=r.id AND state='board_unavailable'
+) failures)"""
+
+
+@app.get("/api/runs/latest")
+def latest_run(workspace: Workspace = "real"):
+    demo = workspace == "demo"
+    with db() as conn:
+        row = conn.execute(f"""
+            SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase,
+                   jsonb_array_length({RUN_SOURCE_FAILURES}) AS source_failure_count,
+                   EXISTS (
+                        SELECT FROM (SELECT id,state {RECENT_RUNS} LIMIT 50) recent
+                        WHERE recent.state IN ('queued','running','screening') OR EXISTS (
+                            SELECT FROM assessments a WHERE a.run_id=recent.id AND a.state IN ('queued','running')
+                        )
+                   ) AS watching
+            FROM (SELECT id,created_at,finished_at,state,sources {RECENT_RUNS} LIMIT 1) r
+        """, (demo, demo)).fetchone()
+    watching = row.pop("watching") if row else False
+    return {"latest": row, "watching": watching}
+
+
 @app.get("/api/runs")
 def runs(workspace: Workspace = "real"):
     with db() as conn:
         return conn.execute(f"""
             SELECT r.id,r.kind,r.created_at,r.finished_at,r.seen,r.new_versions,r.error,
-                   CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END AS phase,
+                   {RUN_PHASE} AS phase,
                    m.pending AS pending_assessments, m.review AS waiting_for_review,
                    m.errors AS failed_assessments, m.matches,
                    jsonb_array_length(r.sources) AS source_checks,
@@ -437,13 +501,8 @@ def runs(workspace: Workspace = "real"):
                    (SELECT jsonb_build_object('title',j.title,'company',j.company)
                     FROM assessments a JOIN jobs j ON j.id=a.job_id
                     WHERE a.run_id=r.id AND a.state='running' LIMIT 1) AS current_assessment,
-                   (SELECT COALESCE(jsonb_agg(failure), '[]') FROM (
-                      SELECT jsonb_build_object('name',x->>'name','error',x->>'error') AS failure
-                      FROM jsonb_array_elements(r.sources) x WHERE x->>'state'='error'
-                      UNION SELECT jsonb_build_object('name',COALESCE(board->>'name','Exa page verification'),'error',error)
-                      FROM discovery_leads WHERE run_id=r.id AND state='board_unavailable'
-                   ) failures) AS source_failures
-            FROM (SELECT * FROM runs WHERE (kind='demo')=%s ORDER BY created_at DESC LIMIT 50) r
+                   {RUN_SOURCE_FAILURES} AS source_failures
+            FROM (SELECT * {RECENT_RUNS} LIMIT 50) r
             CROSS JOIN LATERAL (
               SELECT count(*) FILTER (WHERE state IN ('queued','running')) AS pending,
                      count(*) FILTER (WHERE state='review') AS review,
@@ -451,7 +510,7 @@ def runs(workspace: Workspace = "real"):
                      count(*) FILTER (WHERE {MATCH}) AS matches
               FROM assessments a WHERE a.run_id=r.id
             ) m
-            ORDER BY r.created_at DESC
+            ORDER BY r.created_at DESC, r.id DESC
         """, (workspace == "demo",)).fetchall()
 
 

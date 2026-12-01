@@ -4,13 +4,9 @@ from bisect import bisect_left, bisect_right
 import math
 import re
 from collections import Counter
+from functools import lru_cache
 
-from .queues import DECISION_CASE, REAL_JOB
-
-
-def decisions(conn):
-    return conn.execute(f"""SELECT j.company,j.title,{DECISION_CASE} AS label
-        FROM jobs j WHERE {REAL_JOB} AND ({DECISION_CASE}) IS NOT NULL""").fetchall()
+from .queues import APPLIED_STATUS_SQL, DECISION_CASE, REAL_JOB
 
 
 def features(title):
@@ -21,19 +17,26 @@ def features(title):
 
 def fit(rows):
     """Smoothed class-conditional title term frequencies. Unknown terms contribute zero."""
+    counts = Counter((row["title"], row["label"]) for row in rows)
+    return _fit_title_counts(tuple((title, label, count) for (title, label), count in sorted(counts.items())))
+
+
+@lru_cache(maxsize=32)
+def _fit_title_counts(samples):
     counts = {"consider": Counter(), "skip": Counter()}
     totals = Counter()
-    for row in rows:
-        label = row["label"]
-        counts[label].update(features(row["title"]))
-        totals[label] += 1
+    for title, label, count in samples:
+        for term in features(title):
+            counts[label][term] += count
+        totals[label] += count
     if min(totals["consider"], totals["skip"]) < 5:
         return {}
+    total = totals.total()
     weights = {}
     for term, support in (counts["consider"] + counts["skip"]).items():
         if support < 3:
             continue
-        prior = support / len(rows)
+        prior = support / total
         applied_rate = (counts["consider"][term] + 10 * prior) / (totals["consider"] + 10)
         skipped_rate = (counts["skip"][term] + 10 * prior) / (totals["skip"] + 10)
         weights[term] = math.log(applied_rate / skipped_rate) * support / (support + 10)
@@ -93,5 +96,9 @@ def validate(rows):
 
 
 def review_scores(conn, titles):
-    weights = fit(decisions(conn))
+    # Grouped model inputs capture title edits and deduplication as well as status changes.
+    rows = conn.execute(f"""SELECT j.title,{DECISION_CASE} AS label,count(*) AS count
+        FROM jobs j WHERE {REAL_JOB} AND j.status IN ({APPLIED_STATUS_SQL},'Decided not to apply')
+        GROUP BY j.title, label ORDER BY j.title, label""").fetchall()
+    weights = _fit_title_counts(tuple((row["title"], row["label"], row["count"]) for row in rows))
     return {title: score(title, weights) for title in titles} if weights else {}
