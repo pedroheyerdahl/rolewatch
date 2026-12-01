@@ -85,6 +85,7 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await expect(skipReason.getByRole('option')).toHaveText([
     'No reason', "Can't work from my country", 'Job is not remote', 'Wrong job location',
     'Employer is in my country', 'Pay below my minimum', "Work isn't a fit", 'Missing required skills',
+    'Job is a duplicate',
   ]);
   await skipReason.selectOption({ label: "Can't work from my country" });
   await skipDialog.getByRole('button', { name: 'Skip role' }).click();
@@ -93,7 +94,7 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await expect(harbor).toBeVisible();
   await harbor.click();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
-  await skipReason.selectOption({ label: 'Job is not remote' });
+  await skipReason.selectOption({ label: 'Job is a duplicate' });
   await skipDialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(harbor).toHaveCount(0);
   await nav.getByRole('link', { name: 'Skipped' }).click();
@@ -125,7 +126,7 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await expect(detail.getByText('Build billing and account settings', { exact: true })).toBeVisible();
 
   await nav.getByRole('link', { name: 'Screening feedback' }).click();
-  await expect(page.getByText('Skipped · Job is not remote', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Skipped · Job is a duplicate', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('I changed my mind').first()).toBeVisible();
   await expect(page.getByText('The work is relevant to me')).toHaveCount(0);
   await expect(page.getByText(/Decision evidence:/).first()).toBeVisible();

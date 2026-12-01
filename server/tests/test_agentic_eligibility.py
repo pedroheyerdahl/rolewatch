@@ -116,3 +116,25 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
         assert output["result"]["uncertainties"] == ["The hiring employer’s home country is unconfirmed."]
     assert output["result"]["remote_evidence"]["quote"] == remote
     assert output["model_calls"] == 2
+
+
+def test_inter_headquarters_research_uses_verified_domain_for_board_aliases(monkeypatch):
+    from rolewatch import employer
+
+    posting = {"key": "greenhouse:inter:4738998005", "company": "Inter Carreiras",
+               "url": "https://job-boards.greenhouse.io/inter/jobs/4738998005"}
+    official = "https://inter.co/en/privacy-policy/privacy/"
+
+    def search(endpoint, payload):
+        assert endpoint == "search"
+        assert payload.get("includeDomains") == ["inter.co"]
+        return {"results": [
+            {"url": official, "text": "Banco Inter S.A. is headquartered in Belo Horizonte, Brazil."},
+            {"url": "https://unrelated-inter.example.com", "text": "Founded in France."},
+        ]}
+
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    monkeypatch.setattr(employer.exa_client, "post", search)
+    sources = employer.research(posting, "Brazil", need_remote=False, need_employer=True,
+                                employer_name="Banco Inter")
+    assert [source["url"] for source in sources] == [official]

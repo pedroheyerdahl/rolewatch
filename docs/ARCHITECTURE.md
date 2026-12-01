@@ -28,6 +28,8 @@ Local Compose exposes web, API, and database ports on loopback. In hosted mode, 
 
 ## Hosted deployment
 
+Open deployable pull requests against `main`. When a stacked pull request targets a feature branch, track the change in a follow-up pull request until it merges into `main`. After merge, check that Railway reports a successful production deployment for a commit that contains the change. For screening changes, refresh the affected listings and confirm their placement in the inbox.
+
 Expose the web service over HTTPS. Keep FastAPI and Postgres on the private network. Railway returns 503 when WorkOS mode is disabled.
 
 | Services | Settings |

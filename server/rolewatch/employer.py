@@ -10,6 +10,7 @@ from .collector import ats_lead
 from .web_postings import domain_matches_employer, employer_brand, public_url, registrable_domain
 
 LOG = logging.getLogger(__name__)
+_OFFICIAL_BOARD_DOMAINS = {"https://boards-api.greenhouse.io/v1/boards/inter/jobs": "inter.co"}
 
 
 def linked_employer(text, board_url):
@@ -59,7 +60,10 @@ def research(posting, residence_country, *, need_remote, need_employer, employer
     if not url or not company:
         return ()
     # The web verifier binds custom URLs to the employer domain. ATS domains belong to the board provider.
-    official = registrable_domain(url) if posting["key"].startswith("web:") and not board else None
+    if board:
+        official = _OFFICIAL_BOARD_DOMAINS.get(board[0]["url"])
+    else:
+        official = registrable_domain(url) if posting["key"].startswith("web:") else None
     if not (official or board):
         return ()
     questions = []
