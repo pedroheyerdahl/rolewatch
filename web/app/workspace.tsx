@@ -3,9 +3,9 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { ComponentProps, FormEvent } from 'react';
 import { api, displayDate, send } from './api-client';
-import { STATUSES, type Criteria, type JobBrowse, type JobDetail, type JobFacetName, type Run } from './types';
+import { STATUSES, type Criteria, type JobBrowse, type JobDetail, type JobFacetName, type Run, type RunSummary } from './types';
 import { JobCard, JobFacet, JobPanel, RunProgress, ScreeningFeedback } from './jobs-workflow';
 import { CriteriaEditor } from './criteria-workflow';
 import { ProfileEditor } from './profile-workflow';
@@ -21,6 +21,14 @@ const JOB_VIEWS = [
   { id: 'skipped', label: 'Skipped' },
 ] as const;
 const terms = (values: string[]) => values.map((value) => value.trim()).filter(Boolean);
+
+function WorkspaceLink({ href, onNavigate, ...props }: ComponentProps<'a'> & { href: string; onNavigate?: () => void }) {
+  return <Link {...props} href={href} prefetch={false} onNavigate={event => {
+    event.preventDefault();
+    onNavigate?.();
+    window.history.pushState(null, '', href);
+  }} />;
+}
 
 export default function Workspace({ signOutAction }: { signOutAction?: () => Promise<void> }) {
   const searchParams = useSearchParams();
@@ -54,7 +62,9 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   const listKey = `${section}:${jobsQuery}`;
   const [pagination, setPagination] = useState({ listKey, index: 0 });
   const page = pagination.listKey === listKey ? pagination.index : 0;
+  const runView = section === 'runs' ? 'history' : section === 'jobs' && queue === 'review' ? 'summary' : null;
   const [runs, setRuns] = useState<Run[] | null>(null);
+  const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
   const [listing, setListing] = useState<({ listKey: string; page: number } & JobBrowse) | null>(null);
   const jobs = listing?.listKey === listKey && listing.page === page ? listing.jobs : null;
   const pageCount = listing?.listKey === listKey ? Math.ceil(listing.total / JOBS_PER_PAGE) : 0;
@@ -64,13 +74,16 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   useEffect(() => { if (section === 'profile') setVisitedProfile(true); }, [section]);
   const [criteria, setCriteria] = useState<Criteria | null>(null);
   const refreshRequest = useRef(0);
+  const runRequest = useRef(0);
   const detailRequest = useRef(0);
   const detailRefresh = useRef(0);
   const jobList = useRef<HTMLElement>(null);
   const jobDetail = useRef<HTMLElement>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const watching = runs?.some((run) => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0) ?? false;
+  const watching = (runView === 'history'
+    ? runs?.some(run => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0)
+    : runView === 'summary' && runSummary?.watching) ?? false;
   const [notice, setNotice] = useState<{ text: string; undo?: { id: string; version: string; decision_id: number } } | null>(null);
 
   const failed = useCallback((fallback: string) => (reason: unknown) =>
@@ -82,20 +95,27 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     try { await action(); } catch (reason) { failed(fallback)(reason); } finally { setPending(false); }
   }
 
-  const refresh = useCallback(async () => {
+  const refreshJobs = useCallback(async (includeFirstDetail = false) => {
+    if (section !== 'jobs') return;
     const request = ++refreshRequest.current;
-    const [nextListing, nextRuns] = await Promise.all([
-      section === 'jobs' ? api<JobBrowse>(`jobs/browse?${jobsQuery}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`) : null,
-      api<Run[]>('runs'),
-    ]);
+    const query = `${jobsQuery}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`;
+    const nextListing = await api<JobBrowse>(`jobs/browse?${query}${includeFirstDetail ? '&include_first_detail=true' : ''}`);
     if (request !== refreshRequest.current) return;
-    setRuns(nextRuns);
-    if (nextListing) {
-      setListing({ listKey, page, ...nextListing });
-      const lastPage = Math.max(0, Math.ceil(nextListing.total / JOBS_PER_PAGE) - 1);
-      if (page > lastPage) setPagination({ listKey, index: lastPage });
-    }
+    setListing({ listKey, page, ...nextListing });
+    const lastPage = Math.max(0, Math.ceil(nextListing.total / JOBS_PER_PAGE) - 1);
+    if (page > lastPage) setPagination({ listKey, index: lastPage });
   }, [jobsQuery, listKey, page, section]);
+
+  const refreshRuns = useCallback(async () => {
+    const request = ++runRequest.current;
+    if (runView === 'history') {
+      const history = await api<Run[]>('runs');
+      if (request === runRequest.current) setRuns(history);
+    } else if (runView === 'summary') {
+      const summary = await api<RunSummary>('runs/latest');
+      if (request === runRequest.current) setRunSummary(summary);
+    }
+  }, [runView]);
 
   const showJob = useCallback(async (id: string) => {
     const request = ++detailRefresh.current;
@@ -104,14 +124,23 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     setSelection((current) => current?.job.id === id && current.listKey === listKey ? { listKey, job } : current);
   }, [listKey]);
 
-  useEffect(() => { void refresh().catch(failed('Could not load Rolewatch')); }, [failed, refresh]);
-
-  const selectedId = selected?.id;
-  const refreshView = useCallback(() => Promise.all([refresh(), selectedId ? showJob(selectedId) : undefined]),
-    [refresh, selectedId, showJob]);
+  useEffect(() => {
+    void refreshJobs(window.matchMedia('(min-width: 761px)').matches).catch(failed('Could not load jobs'));
+    return () => { refreshRequest.current += 1; };
+  }, [failed, refreshJobs]);
 
   useEffect(() => {
-    if (section !== 'jobs') return;
+    void refreshRuns().catch(failed('Could not load search runs'));
+    return () => { runRequest.current += 1; };
+  }, [failed, refreshRuns]);
+
+  const selectedId = selected?.id;
+  const refreshView = useCallback(() => Promise.all([
+    refreshJobs(), refreshRuns(), selectedId ? showJob(selectedId) : undefined,
+  ]), [refreshJobs, refreshRuns, selectedId, showJob]);
+
+  useEffect(() => {
+    if (section !== 'jobs' && section !== 'runs') return;
     const onFocus = () => void refreshView().catch(failed('Could not refresh status'));
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
@@ -121,11 +150,11 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     if (!watching && section !== 'runs') return;
     let refreshing = false;
     const timer = window.setInterval(() => {
-      if (refreshing) return;
+      if (refreshing || document.hidden) return;
       refreshing = true;
       void refreshView()
         .catch(failed('Could not refresh status')).finally(() => { refreshing = false; });
-    }, watching ? 1800 : 30_000);
+    }, watching ? 3500 : 30_000);
     return () => window.clearInterval(timer);
   }, [watching, section, failed, refreshView]);
 
@@ -134,9 +163,9 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     void api<Criteria>('criteria').then(setCriteria).catch(failed('Could not load search criteria'));
   }, [section, criteria, failed]);
 
-  const openJob = useCallback(async (id: string) => {
+  const openJob = useCallback(async (id: string, prefetched?: JobDetail | null) => {
     const request = ++detailRequest.current;
-    const job = await api<JobDetail>(`jobs/${id}`);
+    const job = prefetched?.id === id ? prefetched : await api<JobDetail>(`jobs/${id}`);
     if (request !== detailRequest.current) return;
     setSelection({ listKey, job });
     setError('');
@@ -147,24 +176,25 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   }, [listKey]);
 
   const firstId = jobs?.[0]?.id;
+  const firstDetail = firstId ? listing?.first_detail : null;
   useEffect(() => {
     if (firstId && !selectedId && window.matchMedia('(min-width: 761px)').matches) {
-      void openJob(firstId).catch(failed('Could not open this role'));
+      void openJob(firstId, firstDetail).catch(failed('Could not open this role'));
     }
-    return () => { detailRequest.current += 1; };
-  }, [firstId, selectedId, openJob, failed]);
+  }, [firstId, firstDetail, selectedId, openJob, failed]);
+  useEffect(() => () => { detailRequest.current += 1; }, [listKey, page]);
 
   const runSearch = () => attempt('Could not start run', async () => {
     await send('runs', 'POST', { kind: 'search' });
     setNotice({ text: 'Search queued' });
-    await refresh();
+    await refreshView();
   });
 
   const keepJob = () => attempt('Could not save review', async () => {
     if (!selected) return;
     await send(`jobs/${selected.id}/review`, 'POST', { decision: 'accept', version: selected.version, note: '' });
     setNotice({ text: 'Job kept' });
-    await Promise.all([showJob(selected.id), refresh()]);
+    await Promise.all([showJob(selected.id), refreshJobs()]);
   });
 
   const updateApplication = (status: string) => attempt('Could not update status', async () => {
@@ -172,11 +202,11 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     try {
       await send(`jobs/${selected.id}/application`, 'PUT', { status, expected_status: selected.status });
     } catch (reason) {
-      await Promise.allSettled([showJob(selected.id), refresh()]);
+      await Promise.allSettled([showJob(selected.id), refreshJobs()]);
       throw reason;
     }
     setNotice({ text: status === 'Submitted' ? 'Application marked submitted' : 'Application status updated' });
-    await Promise.all([showJob(selected.id), refresh()]);
+    await Promise.all([showJob(selected.id), refreshJobs()]);
   });
 
   const decide = (action: 'skip' | 'restore', reason: string, id: string, version: string, expected_status?: string) =>
@@ -186,10 +216,10 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
         setNotice({ text: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
           undo: decision_id ? { id, version, decision_id } : undefined });
       } catch (error) {
-        await Promise.allSettled([showJob(id), refresh()]);
+        await Promise.allSettled([showJob(id), refreshJobs()]);
         throw error;
       }
-      await refresh();
+      await refreshJobs();
       clearSelection();
     });
 
@@ -198,7 +228,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     const { id, version, decision_id } = notice.undo;
     await send(`jobs/${id}/undo`, 'POST', { version, decision_id });
     setNotice({ text: 'Decision undone.' });
-    await refreshView();
+    await Promise.all([showJob(id), refreshJobs()]);
   });
 
   const saveCriteria = (event: FormEvent<HTMLFormElement>) => {
@@ -235,36 +265,37 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
 
   const otherFilters = filters.title.length + filters.place.length + Number(!!pay) + Number(!!eligibility) + Number(!!days);
   const filtered = !!(otherFilters || filters.status.length || q);
-  const latest = runs?.[0];
-  const monitorLabel = !runs ? 'Search runs' : !latest ? 'No searches yet' : latest.phase === 'error' ? 'Search failed' :
-    latest.source_failures.length ? `${latest.source_failures.length} source${latest.source_failures.length === 1 ? '' : 's'} unavailable` :
+  const latest = runSummary?.latest;
+  const sourceFailures = latest?.source_failure_count ?? 0;
+  const monitorLabel = !runSummary ? 'Search runs' : !latest ? 'No searches yet' : latest.phase === 'error' ? 'Search failed' :
+    sourceFailures ? `${sourceFailures} source${sourceFailures === 1 ? '' : 's'} unavailable` :
     latest.phase === 'partial' ? 'Partial results' : watching ? 'Search in progress' : 'Up to date';
-  const monitorWarning = latest && (latest.phase === 'partial' || latest.phase === 'error' || latest.source_failures.length > 0);
+  const monitorWarning = latest && (latest.phase === 'partial' || latest.phase === 'error' || sourceFailures > 0);
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
     <div className="app-sidebar">
-      <Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">◎</span>Rolewatch</Link>
+      <WorkspaceLink className="brand" href="/"><span className="brand-mark" aria-hidden="true">◎</span>Rolewatch</WorkspaceLink>
       <nav className="app-nav" aria-label="Workspace">
-        {JOB_VIEWS.map(({ id, label }) => <Link key={id} href={id === 'review' ? '/' : `/?queue=${id}`}
-          onClick={clearSelection} aria-current={section === 'jobs' && queue === id ? 'page' : undefined}>{label}{listing && <span className="nav-count">{listing.totals[id]}</span>}</Link>)}
-        <hr/><Link href="/?view=runs" onClick={clearSelection} aria-current={section === 'runs' ? 'page' : undefined}>Search runs</Link>
-        <Link href="/?view=criteria" onClick={clearSelection} aria-current={setup ? 'page' : undefined}>Search setup</Link>
-        <Link href="/?view=feedback" onClick={clearSelection} aria-current={section === 'feedback' ? 'page' : undefined}>Screening feedback</Link>
+        {JOB_VIEWS.map(({ id, label }) => <WorkspaceLink key={id} href={id === 'review' ? '/' : `/?queue=${id}`}
+          onNavigate={clearSelection} aria-current={section === 'jobs' && queue === id ? 'page' : undefined}>{label}{listing && <span className="nav-count">{listing.totals[id]}</span>}</WorkspaceLink>)}
+        <hr/><WorkspaceLink href="/?view=runs" onNavigate={clearSelection} aria-current={section === 'runs' ? 'page' : undefined}>Search runs</WorkspaceLink>
+        <WorkspaceLink href="/?view=criteria" onNavigate={clearSelection} aria-current={setup ? 'page' : undefined}>Search setup</WorkspaceLink>
+        <WorkspaceLink href="/?view=feedback" onNavigate={clearSelection} aria-current={section === 'feedback' ? 'page' : undefined}>Screening feedback</WorkspaceLink>
       </nav>
       {signOutAction && <form className="sign-out" action={signOutAction}><button type="submit" className="quiet">Sign out</button></form>}
     </div>
     <main id="main-content" className="app-main" tabIndex={-1}>
     <header className="app-toolbar"><div><h1>{title}</h1></div>
       {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
-        {section === 'jobs' && <Link className={`monitor ${monitorWarning ? 'warning' : ''}`} href="/?view=runs">
-          <strong>{monitorLabel}</strong>{latest && <small>{displayDate(latest.finished_at || latest.created_at)}</small>}</Link>}
+        {section === 'jobs' && <WorkspaceLink className={`monitor ${monitorWarning ? 'warning' : ''}`} href="/?view=runs">
+          <strong>{monitorLabel}</strong>{latest && <small>{displayDate(latest.finished_at || latest.created_at)}</small>}</WorkspaceLink>}
         <button disabled={busy || watching} onClick={() => void runSearch()}>Run search</button>
       </div>}
     </header>
     {setup && <nav className="setup-tabs" aria-label="Search setup">{Object.entries(SETUP).map(([id, label]) =>
-      <Link key={id} href={`/?view=${id}`} aria-current={section === id ? 'page' : undefined}>{label}</Link>)}</nav>}
+      <WorkspaceLink key={id} href={`/?view=${id}`} aria-current={section === id ? 'page' : undefined}>{label}</WorkspaceLink>)}</nav>}
 
-    {error && <div className="error" role="alert"><span>{error}</span><button className="quiet" onClick={() => { setError(''); void refresh().catch(failed('Could not load Rolewatch')); }}>Retry</button></div>}
+    {error && <div className="error" role="alert"><span>{error}</span><button className="quiet" onClick={() => { setError(''); void refreshView().catch(failed('Could not load Rolewatch')); }}>Retry</button></div>}
     {notice && <div className="notice" role="status">{notice.text}{notice.undo && <button className="quiet" disabled={busy} onClick={() => void undo()}>Undo</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button></div>}
 
     {section === 'jobs' && <>
@@ -293,12 +324,12 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
           <option value="30">Last 30 days</option>
         </select>
         </div></details>
-        {filtered && <Link href={`/?queue=${queue}`} onClick={clearSelection}>Clear filters</Link>}
+        {filtered && <WorkspaceLink href={`/?queue=${queue}`} onNavigate={clearSelection}>Clear filters</WorkspaceLink>}
       </div>
       <div className="list-heading"><span>{listing?.listKey === listKey ? `${listing.total} roles` : 'Loading roles…'}</span>
         {queue === 'review' && <div><label>Sort by <select value={sort} onChange={e=>changeFilter('sort', [e.target.value])}>
           <option value="recommended">Recommended</option><option value="newest">Newest posting</option></select></label>
-          <Link href="/?view=baseline">Ranking history</Link></div>}</div>
+          <WorkspaceLink href="/?view=baseline">Ranking history</WorkspaceLink></div>}</div>
       <div className="workspace">
         <section ref={jobList} className="jobs-list" aria-label={jobView.label}>
           {jobs === null ? <p className="empty-inline" role="status">Loading jobs…</p> :
@@ -306,7 +337,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
             <div className="empty"><h2>{filtered ? 'No jobs match these filters' :
               queue === 'review' ? 'No jobs to review' : queue === 'applications' ? 'No applications yet' :
                 queue === 'screened_out' ? 'No screened-out jobs' : 'No jobs yet'}</h2>
-              {runs?.length === 0 && <p>Select Run search to check for new openings.</p>}
+              {queue === 'review' && runSummary && !latest && <p>Select Run search to check for new openings.</p>}
             </div>}
           {pageCount > 1 && <nav className="pagination" aria-label="Job pages">
             <button className="quiet" disabled={page === 0} onClick={() => changePage(page - 1)}>Previous</button>

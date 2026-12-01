@@ -1,14 +1,17 @@
 import { expect, test } from '@playwright/test';
 
+const origin = process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3139';
+
 test('applications, skip and restore decisions, feedback, and undo', async ({ page }) => {
-  const origin = process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3139';
+  const requested = [];
   // Keep every request in the demo workspace while exercising the real API and worker.
   await page.context().route('**/api/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    requested.push(url);
     if (url.pathname === '/api/runs' && request.method() === 'POST') {
       await route.continue({ postData: JSON.stringify({ kind: 'demo' }) });
-    } else if (url.pathname === '/api/runs' || url.pathname.startsWith('/api/jobs/') || url.pathname === '/api/screening-feedback') {
+    } else if (url.pathname.startsWith('/api/runs') || url.pathname.startsWith('/api/jobs/') || url.pathname === '/api/screening-feedback') {
       url.searchParams.set('workspace', 'demo');
       await route.continue({ url: url.href });
     } else {
@@ -27,6 +30,16 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   // Preserve the existing application path and the refresh of an externally changed status.
   const atlas = page.getByRole('button', { name: /Atlas Data.*Staff Data Platform Engineer/ });
   await expect(atlas).toBeVisible();
+  const firstPageResponse = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/jobs/browse' && url.searchParams.has('include_first_detail');
+  });
+  requested.length = 0;
+  await page.reload();
+  const firstPage = await (await firstPageResponse).json();
+  expect(firstPage.first_detail?.id).toBe(firstPage.jobs[0].id);
+  await expect(detail.getByRole('heading', { name: firstPage.first_detail.title })).toBeVisible();
+  expect(requested.some(url => url.pathname === `/api/jobs/${firstPage.first_detail.id}`)).toBe(false);
   await atlas.click();
   await expect(detail.getByRole('link', { name: 'View job description' })).toHaveAttribute('href', 'https://demo.rolewatch.test/jobs/data');
   await detail.getByRole('button', { name: 'Mark applied' }).click();
@@ -134,6 +147,47 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await expect(page.getByRole('alert').filter({ hasText: 'This job has changed' })).toBeVisible();
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
   await secondTab.close();
+});
+
+test('workspace navigation only loads data shown in the destination', async ({ page }) => {
+  const requested = [];
+  page.on('request', request => requested.push(new URL(request.url())));
+  const load = (path) => page.waitForResponse(response => new URL(response.url()).pathname === path);
+
+  const summary = load('/api/runs/latest');
+  await page.goto(origin);
+  await summary;
+  expect(requested.some(url => url.pathname === '/api/runs')).toBe(false);
+  const nav = page.getByRole('navigation', { name: 'Workspace' });
+  requested.length = 0;
+  for (const [link, name, path] of [
+    [nav, 'Search setup', '/api/criteria'],
+    [page, 'Résumé & skills', '/api/profile'],
+    [nav, 'Screening feedback', '/api/screening-feedback'],
+  ]) {
+    const start = requested.length;
+    const response = load(path);
+    await link.getByRole('link', { name, exact: true }).click();
+    expect((await response).ok()).toBe(true);
+    expect(requested.slice(start).some(url => url.pathname.startsWith('/api/runs'))).toBe(false);
+  }
+  await page.goBack();
+  await expect(page).toHaveURL(/view=profile/);
+  await page.goForward();
+  await expect(page).toHaveURL(/view=feedback/);
+  const returnSummary = load('/api/runs/latest');
+  await nav.getByRole('link', { name: 'Job inbox' }).click();
+  await returnSummary;
+  const start = requested.length;
+  const ranking = load('/api/baseline');
+  await page.getByRole('link', { name: 'Ranking history' }).click();
+  expect((await ranking).ok()).toBe(true);
+  expect(requested.slice(start).some(url => url.pathname.startsWith('/api/runs'))).toBe(false);
+
+  const history = load('/api/runs');
+  await nav.getByRole('link', { name: 'Search runs', exact: true }).click();
+  expect((await history).ok()).toBe(true);
+  expect(requested.some(url => url.searchParams.has('_rsc'))).toBe(false);
 });
 
 test('Search runs picks up a scheduled search while the page is open', async ({ page }) => {

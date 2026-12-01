@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS runs (
     seen integer NOT NULL DEFAULT 0,
     new_versions integer NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS runs_recent ON runs ((kind='demo'), created_at DESC, id DESC);
 CREATE TABLE IF NOT EXISTS jobs (
     id text PRIMARY KEY,
     title text NOT NULL,
@@ -38,6 +39,7 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS duplicate_of text REFERENCES jobs(id);
 CREATE INDEX IF NOT EXISTS jobs_copy_content ON jobs (lower(company), lower(title), md5(posting->>'description'))
     WHERE duplicate_of IS NULL;
 CREATE INDEX IF NOT EXISTS jobs_identity_keys ON jobs USING gin (identity_keys) WHERE duplicate_of IS NULL;
+CREATE INDEX IF NOT EXISTS jobs_status ON jobs (status) WHERE duplicate_of IS NULL;
 CREATE TABLE IF NOT EXISTS discovery_leads (
     run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     url text NOT NULL,
@@ -65,6 +67,7 @@ CREATE TABLE IF NOT EXISTS assessments (
     error text
 );
 CREATE INDEX IF NOT EXISTS assessments_run ON assessments (run_id);
+CREATE INDEX IF NOT EXISTS assessments_pending_run ON assessments (run_id) WHERE state IN ('queued','running');
 CREATE INDEX IF NOT EXISTS assessments_job ON assessments (job_id);
 CREATE TABLE IF NOT EXISTS run_postings (
     run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -86,6 +89,7 @@ CREATE TABLE IF NOT EXISTS application_events (
     status text NOT NULL,
     recorded_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS application_events_job ON application_events (job_id, id) INCLUDE (status, recorded_at);
 -- One embedded row per distinct fact text and embedding provider.
 CREATE TABLE IF NOT EXISTS experience (
     provider text NOT NULL,
@@ -99,6 +103,7 @@ CREATE TABLE IF NOT EXISTS experience (
 -- Upgrade a database created by the first release. Every statement is a no-op afterwards.
 ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_kind_check;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS collection_started_at timestamptz;
+CREATE INDEX IF NOT EXISTS runs_schedule ON runs (kind, (COALESCE(collection_started_at, created_at)));
 ALTER TABLE runs DROP COLUMN IF EXISTS lease_until;
 ALTER TABLE assessments DROP COLUMN IF EXISTS lease_until;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS next_action text;
@@ -124,5 +129,6 @@ CREATE TABLE IF NOT EXISTS decision_feedback (
     event_id bigint,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS decision_feedback_job ON decision_feedback (job_id, id);
 
 ALTER TABLE profile ADD COLUMN IF NOT EXISTS search_times text[];

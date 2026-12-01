@@ -14,6 +14,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
 from .collector import _salary, ats_lead, posting_key, posting_location, validate_source
 from .criteria import criteria_from, migrate_work_criteria
@@ -35,6 +36,7 @@ STARTER_SOURCES = (
 )
 
 _workspace = ContextVar[UUID | None]("rolewatch_workspace", default=None)
+_pool = ContextVar[ConnectionPool | None]("rolewatch_pool", default=None)
 
 
 class WorkspaceNotFound(LookupError):
@@ -49,29 +51,59 @@ def _workspace_schema(workspace_id: UUID) -> str:
     return f"rw_{workspace_id.hex}"
 
 
+def _workspace_path(workspace_id: UUID) -> str:
+    return f"{_workspace_schema(workspace_id)},rolewatch_extensions"
+
+
 def database_url() -> str:
     url = _configured_database_url()
     workspace_id = _workspace.get()
     if workspace_id is None:
         return url
     options = conninfo_to_dict(url).get("options", "")
-    options = f"{options} -csearch_path={_workspace_schema(workspace_id)},rolewatch_extensions".strip()
+    options = f"{options} -csearch_path={_workspace_path(workspace_id)}".strip()
     return make_conninfo(url, options=options)
 
 
+def connection_pool():
+    return ConnectionPool(_configured_database_url(), kwargs={"row_factory": dict_row},
+                          min_size=1, max_size=8, timeout=5, open=False)
+
+
+@contextmanager
+def bind_connection_pool(pool: ConnectionPool | None):
+    token = _pool.set(pool)
+    try:
+        yield
+    finally:
+        _pool.reset(token)
+
+
+@contextmanager
 def db():
-    return psycopg.connect(database_url(), row_factory=dict_row)
+    pool = _pool.get()
+    if pool is None:
+        with psycopg.connect(database_url(), row_factory=dict_row) as conn:
+            yield conn
+        return
+    with pool.connection() as conn:
+        if (workspace_id := _workspace.get()) is not None:
+            # A transaction-local path is discarded before another request can check out this connection.
+            conn.execute("SELECT set_config('search_path', %s, true)", (_workspace_path(workspace_id),))
+        yield conn
 
 
 def workspace_id_for_subject(auth_subject: str) -> UUID | None:
-    with psycopg.connect(_configured_database_url()) as conn:
+    with db() as conn:
         row = conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE auth_subject=%s",
                            (auth_subject,)).fetchone()
         if row is None:
             return None
-        if conn.execute("SELECT to_regnamespace(%s)", (_workspace_schema(row[0]),)).fetchone()[0] is None:
+        workspace_id = row["id"]
+        schema = conn.execute("SELECT to_regnamespace(%s) AS name", (_workspace_schema(workspace_id),)).fetchone()
+        if schema["name"] is None:
             raise WorkspaceNotFound("No workspace is registered for this account")
-        return row[0]
+        return workspace_id
 
 
 @contextmanager

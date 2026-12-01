@@ -28,13 +28,20 @@ export type Run = {
   current_assessment: { title: string; company: string } | null;
   phase: 'queued' | 'collecting' | 'screening' | 'ready' | 'partial' | 'error';
 };
+export type RunSummary = {
+  latest: (Pick<Run, 'created_at' | 'finished_at' | 'phase'> & { source_failure_count: number }) | null;
+  watching: boolean;
+};
 export type Profile = { facts: Fact[]; languages: string[]; resume?: { filename: string; imported_at: string; count: number } };
 export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; salary_reference: number; salary_preferred: number; salary_minimum: number; salary_target: number; residence: string; authorized: string[]; employer_preference: "any" | "abroad" | "exclude-local"; pay_period: "annual" | "monthly" };
 export type ResumeCandidate = { id: string; source: string; text: string; existing: boolean; retire_on_deselect: string | null; selected: boolean };
 export type ResumePreview = { filename: string; skills: string[]; candidates: ResumeCandidate[]; retired: { text: string; preserved: boolean }[] };
 export type JobFacetName = 'title' | 'place' | 'status';
 export type JobFacetOption = { value: string; count: number };
-export type JobBrowse = { jobs: JobRow[]; total: number; totals: Record<string, number>; facets: Record<JobFacetName, JobFacetOption[]> };
+export type JobBrowse = {
+  jobs: JobRow[]; total: number; totals: Record<string, number>;
+  facets: Record<JobFacetName, JobFacetOption[]>; first_detail?: JobDetail | null;
+};
 export const STATUSES = ['Not applied yet', 'Incomplete', 'Submitted', 'Interviewing', 'Offer', 'Rejected', 'Unknown', 'Decided not to apply'];
 
 export type FeedbackEntry = { id: number; job_id: string; title: string; company: string; action: 'skip' | 'restore'; source: string; reason: string; evidence: { reason?: string; evidence?: Evidence[] }; created_at: string };

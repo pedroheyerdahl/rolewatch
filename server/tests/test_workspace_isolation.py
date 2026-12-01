@@ -64,6 +64,23 @@ def test_workspace_search_path_has_no_public_fallback(pilot_database):
         store.initialize()
 
 
+def test_api_pool_reuses_connections_without_leaking_workspace(pilot_database):
+    alice = new_workspace('user_alice')
+    bob = new_workspace('user_bob')
+    with store.connection_pool() as pool, store.bind_connection_pool(pool):
+        pool.wait()
+        with store.bind_workspace(alice):
+            insert_job('alice-job')
+            with store.db() as conn:
+                backend = conn.info.backend_pid
+        with store.bind_workspace(bob), store.db() as conn:
+            assert conn.info.backend_pid == backend
+            assert not conn.execute('SELECT id FROM jobs').fetchall()
+        with store.db() as conn:
+            assert conn.info.backend_pid == backend
+            assert conn.execute("SELECT to_regclass('jobs') AS table").fetchone()['table'] is None
+
+
 def test_workspace_provisioning_is_atomic_on_retry(pilot_database):
     invite = ('user_same', 'same@example.test')
     store.allow_workspace_email(invite[1])
