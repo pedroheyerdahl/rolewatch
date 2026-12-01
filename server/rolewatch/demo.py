@@ -26,7 +26,7 @@ def demo_postings(source: dict) -> list[dict]:
         raise ValueError("Unknown demo source")
     jobs = []
     for key, title, company, location, description, countries, scope, salary in _ROWS:
-        jobs.append({"key": key, "title": title, "company": company, "url": f"https://demo.rolewatch.test/jobs/{key}", "location": location, "description": description, "salary": f"${salary // 1000}k/year" if salary else "Not disclosed", "countries": countries, "location_scope": scope, "required_languages": ["german"] if key == "german" else [], "salary_usd_max": salary, "raw": {"demo": True}})
+        jobs.append({"key": key, "title": title, "company": company, "url": f"https://demo.rolewatch.test/jobs/{key}", "location": location, "description": description, "salary": f"${salary // 1000}k/year" if salary else "Not disclosed", "countries": countries, "location_scope": scope, "salary_usd_max": salary, "raw": {"demo": True}})
     jobs.insert(7, {**jobs[0], "key": "agent-mirror", "url": "https://demo.rolewatch.test/jobs/agent-mirror", "title": jobs[0]["title"]})
     return jobs
 
@@ -36,11 +36,11 @@ def _assessment(outcome, reason, quote, facts=(), uncertainties=()):
     return {"outcome": outcome, "reason": reason, "evidence": [{"quote": quote, "fact_ids": list(facts)}], "uncertainties": list(uncertainties)}
 
 FIXTURE_ASSESSMENTS = {
-    "agent": [_assessment("strong", "Core production agent systems match.", "Build and own production agent orchestration", ["agents"]), _assessment("strong", "Independent review confirms central agent work.", "evaluation systems", ["agents"])],
-    "data": [_assessment("strong", "Owns staff level data platform architecture.", "Own architecture and implementation of the data platform", ["data"]), _assessment("strong", "Independent review confirms platform ownership.", "ingestion pipelines", ["data"])],
-    "ambiguous": [_assessment("plausible", "Core AI platform duties match, location is unclear.", "MCP integrations and agent evaluation infrastructure", ["context", "agents"], ["Brazil hiring eligibility unknown"]), _assessment("needs_review", "Role fits but location remains unresolved.", "Brazil eligibility is not specified", (), ["Brazil hiring eligibility unknown"])],
-    "incidental": [_assessment("excluded", "Main work is generic product engineering.", "Build billing and account settings", ())],
-    "modest": [_assessment("plausible", "Core data platform work matches; salary is modestly below reference.", "Own production data platform architecture", ["data"], ["Salary is slightly below reference"]) , _assessment("plausible", "Independent review confirms with compensation gap visible.", "critical ingestion systems", ["data"], ["Salary below reference"])],
-    "context": [_assessment("plausible", "Retrieval and knowledge systems align, and the role explicitly accepts Brazil.", "retrieval, ontology and knowledge graph services", ["context"]) , _assessment("plausible", "Independent review confirms the same role and location evidence.", "Brazil is eligible", ["context"])],
-    "agent-mirror": [_assessment("strong", "Core production agent systems match.", "Build and own production agent orchestration", ["agents"]), _assessment("strong", "Independent review confirms central agent work.", "evaluation systems", ["agents"])],
+    "agent": _assessment("strong", "Core production agent systems match.", "Build and own production agent orchestration", ["agents"]),
+    "data": _assessment("strong", "Owns staff level data platform architecture.", "Own architecture and implementation of the data platform", ["data"]),
+    "ambiguous": _assessment("needs_review", "Role fits but location remains unresolved.", "MCP integrations and agent evaluation infrastructure", ["context"], ["Brazil eligibility unknown"]),
+    "incidental": _assessment("excluded", "Main work is generic product engineering.", "Build billing and account settings"),
+    "modest": _assessment("plausible", "Core data platform work matches; salary is modestly below reference.", "Own production data platform architecture", ["data"], ["Salary is slightly below reference"]),
+    "context": _assessment("plausible", "Retrieval and knowledge systems align, and the role explicitly accepts Brazil.", "retrieval, ontology and knowledge graph services", ["context"]),
 }
+FIXTURE_ASSESSMENTS["agent-mirror"] = FIXTURE_ASSESSMENTS["agent"]

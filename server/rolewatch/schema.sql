@@ -19,8 +19,7 @@ CREATE TABLE IF NOT EXISTS runs (
     error text,
     sources jsonb NOT NULL DEFAULT '[]',
     seen integer NOT NULL DEFAULT 0,
-    new_versions integer NOT NULL DEFAULT 0,
-    search_plan jsonb
+    new_versions integer NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS jobs (
     id text PRIMARY KEY,
@@ -36,6 +35,8 @@ CREATE TABLE IF NOT EXISTS employer_exclusions (name text PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS known_jobs (id text PRIMARY KEY);
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS identity_keys text[];
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS duplicate_of text REFERENCES jobs(id);
+CREATE INDEX IF NOT EXISTS jobs_copy_content ON jobs (lower(company), lower(title), md5(posting->>'description'))
+    WHERE duplicate_of IS NULL;
 CREATE INDEX IF NOT EXISTS jobs_identity_keys ON jobs USING gin (identity_keys) WHERE duplicate_of IS NULL;
 CREATE TABLE IF NOT EXISTS discovery_leads (
     run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -97,7 +98,6 @@ CREATE TABLE IF NOT EXISTS experience (
 
 -- Upgrade a database created by the first release. Every statement is a no-op afterwards.
 ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_kind_check;
-ALTER TABLE runs ADD COLUMN IF NOT EXISTS search_plan jsonb;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS collection_started_at timestamptz;
 ALTER TABLE runs DROP COLUMN IF EXISTS lease_until;
 ALTER TABLE assessments DROP COLUMN IF EXISTS lease_until;

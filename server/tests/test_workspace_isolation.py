@@ -230,11 +230,16 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(pil
 def test_adopt_legacy_owner_preserves_history_and_schedule(pilot_database):
     store.initialize()
     insert_job('owner-opening')
+    criteria = {
+        'titles': ['Senior Data Scientist'],
+        'skills': ['senior hands-on data product engineering, including production pipelines and predictive models'],
+    }
     with store.db() as conn:
         database_name = conn.info.dbname
         conn.execute('CREATE TABLE baseline_samples (id int PRIMARY KEY)')
         conn.execute('INSERT INTO baseline_samples VALUES (1)')
-        store.save_profile(conn, {'facts': [{'id': 'legacy', 'text': 'Existing profile'}], 'languages': ['pt']})
+        store.save_profile(conn, {'facts': [{'id': 'legacy', 'text': 'Existing profile'}], 'languages': ['pt'],
+                                  'criteria': criteria})
         store.record_status(conn, 'owner-opening', 'Submitted')
     config = {'configurable': {'thread_id': 'owner-screening', 'checkpoint_ns': ''}}
     with PostgresSaver.from_conn_string(store.database_url()) as saver:
@@ -247,9 +252,12 @@ def test_adopt_legacy_owner_preserves_history_and_schedule(pilot_database):
         store.adopt_legacy_workspace('user_owner', expected_database='wrong-database')
     workspace_id = store.adopt_legacy_workspace('user_owner', expected_database=database_name)
     assert store.workspace_id_for_subject('user_owner') == workspace_id
+    with workspace_scope('user_owner'):
+        store.initialize()
     with workspace_scope('user_owner'), store.db() as conn:
         assert store.search_times(conn) == ['08:00', '19:00']
         assert store.profile_data(conn)['facts'][0]['text'] == 'Existing profile'
+        assert store.profile_data(conn)['criteria'] == criteria
         assert conn.execute("SELECT status FROM application_events").fetchone()['status'] == 'Submitted'
         assert store.record_status(conn, 'owner-opening', 'Interviewing')
         assert conn.execute('SELECT count(*) FROM application_events').fetchone()['count'] == 2

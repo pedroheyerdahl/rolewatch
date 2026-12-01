@@ -16,7 +16,7 @@ from .baseline import router as baseline_router
 from .calibration import review_scores
 from .collector import SOURCE_KINDS
 from .criteria import SearchCriteria, criteria_from
-from .queues import MATCH, NEEDS_REVIEW, SCREENED_OUT, TO_REVIEW, VISIBLE
+from .queues import LOCATION_SCOPE, MATCH, NEEDS_REVIEW, SCREENED_OUT, TO_REVIEW, VISIBLE
 from .store import search_times, STATUSES, add_source, db, enqueue_run, initialize, initialize_pilot, profile_data, record_status, save_profile
 
 
@@ -146,11 +146,11 @@ JOB_COLUMNS = f"""
         WHERE seen.job_id=j.id) AS found_at,
        CASE WHEN a.state IN ('queued','running','error') THEN a.state
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
-       COALESCE(a.result->>'reason', a.error, CASE WHEN j.posting->>'location_scope'='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
+       COALESCE(a.result->>'reason', a.error, CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
        COALESCE(a.state='review', false) AS review_pending,
        COALESCE(({SCREENED_OUT}), false) AS screened_out,
        (j.restore_override IS NOT NULL) AS restored, j.current_version AS version,
-       CASE WHEN j.posting->>'location_scope'='excluded' THEN 'geography'
+       CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'geography'
             ELSE a.result->>'screening_stage' END AS screening_stage
 """
 
@@ -183,7 +183,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
         rows = conn.execute(f"""
         WITH entries AS (
             SELECT {JOB_COLUMNS},
-                COALESCE(%(prefer_abroad)s AND j.posting->>'employer_hq_country' <> %(residence)s, false) AS hq_preference,
+                COALESCE(%(prefer_abroad)s AND COALESCE(a.result->>'employer_hq_country', j.posting->>'employer_hq_country') <> %(residence)s, false) AS hq_preference,
                 COALESCE((%(preferences)s::jsonb ->> j.title)::float, 0) AS preference,
                 CASE WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
                      WHEN %(queue)s='screened_out' THEN CASE WHEN a.result->>'outcome'='deferred' THEN 'Deferred' ELSE 'Screened out' END
@@ -194,7 +194,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                 ) AS value WHERE btrim(value) <> '') AS places
             {JOBS} WHERE {IN_WORKSPACE} AND (CASE WHEN %(queue)s='screened_out' THEN ({SCREENED_OUT}) ELSE ({VISIBLE}) END)
               AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
-                   CASE j.posting->>'location_scope' WHEN 'brazil' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
+                   CASE {LOCATION_SCOPE} WHEN 'brazil' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
               AND CASE %(queue)s
                     WHEN 'review' THEN j.status='Not applied yet'
                     WHEN 'skipped' THEN j.status='Decided not to apply'
@@ -259,11 +259,11 @@ def screening_evidence(result, location_scope, location_evidence):
 def detail(job_id: str, workspace: Workspace = "real"):
     with db() as conn:
         job = conn.execute(
-            f"""SELECT {JOB_COLUMNS}, j.posting->>'description' AS description, j.posting->>'employer_hq_evidence' AS hq_evidence, j.restore_override AS restored_screening,
+            f"""SELECT {JOB_COLUMNS}, j.posting->>'description' AS description, COALESCE(a.result#>>'{{employer_evidence,quote}}', j.posting->>'employer_hq_evidence') AS hq_evidence, a.result#>>'{{employer_evidence,source_url}}' AS hq_source, j.restore_override AS restored_screening,
                        EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS has_live_source,
                        (a.version IS NOT NULL) AS has_current_assessment,
-                       j.posting->>'location_scope' AS location_scope,
-                       COALESCE(j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
+                       {LOCATION_SCOPE} AS location_scope, a.result#>>'{{remote_evidence,source_url}}' AS location_source,
+                       COALESCE(a.result#>>'{{remote_evidence,quote}}', j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
                        COALESCE(a.result, '{{}}') AS result {JOBS} WHERE j.id=%(id)s AND {IN_WORKSPACE}""",
             {"id": job_id, "demo": workspace == "demo"}).fetchone()
     if not job:
@@ -286,8 +286,8 @@ def record_decision(conn, job_id, version, action, source, reason, evidence):
 def skip(job_id: str, request: DecisionRequest, workspace: Workspace = "real"):
     with db() as conn:
         job = conn.execute(
-            f"""SELECT j.current_version, j.status, a.result, j.posting->>'location_scope' AS location_scope,
-                       COALESCE(j.posting->>'location_evidence', j.posting->>'location') AS location
+            f"""SELECT j.current_version, j.status, a.result, {LOCATION_SCOPE} AS location_scope,
+                       COALESCE(a.result#>>'{{remote_evidence,quote}}', j.posting->>'location_evidence', j.posting->>'location') AS location
                 {JOBS} WHERE j.id=%(id)s AND {IN_WORKSPACE} FOR UPDATE OF j""",
             {"id": job_id, "demo": workspace == "demo"}).fetchone()
         if not job:
@@ -319,8 +319,8 @@ def restore(job_id: str, request: DecisionRequest, workspace: Workspace = "real"
     with db() as conn:
         job = conn.execute(
             f"""SELECT j.current_version, j.status, j.restore_override, ({SCREENED_OUT}) AS eligible,
-                       j.posting->>'location_scope' AS location_scope,
-                       COALESCE(j.posting->>'location_evidence', j.posting->>'location') AS location, a.result
+                       {LOCATION_SCOPE} AS location_scope,
+                       COALESCE(a.result#>>'{{remote_evidence,quote}}', j.posting->>'location_evidence', j.posting->>'location') AS location, a.result
                 {JOBS} WHERE j.id=%(id)s AND {IN_WORKSPACE} FOR UPDATE OF j""", params).fetchone()
         if not job:
             raise HTTPException(404, "Job not found")

@@ -13,7 +13,7 @@ def test_collects_only_listed_employer_openings_and_preserves_description(monkey
     assert opening['title'] == 'Senior Data Platform Engineer'
     assert opening['url'] == codelitt.BOARD + '/703dfbc6-7a71-4e39-9ffb-83d156a45fe0'
     assert 'Remote position from LATAM.' in opening['description']
-    assert opening['location_scope'] == 'unknown'
+    assert opening['workplace'] is None
     assert opening['location'] == 'Remote'
     assert opening['key'] == 'codelitt:hirelitt.codelitt.dev:careers:703dfbc6-7a71-4e39-9ffb-83d156a45fe0'
     assert opening['application_url'] == opening['url'] + '/apply'

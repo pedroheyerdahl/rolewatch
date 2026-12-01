@@ -1,5 +1,3 @@
-from copy import deepcopy
-
 import pytest
 
 from rolewatch.demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
@@ -24,15 +22,6 @@ def test_missing_eligibility_and_pay_preserve_candidate(postings):
     assert facts_gate(postings["modest"], DEMO_PROFILE) is None
 
 
-def test_language_only_fails_with_literal_requirement_and_verified_profile(postings):
-    posting = deepcopy(postings["german"])
-    posting["location_scope"] = "unknown"
-    posting["location"] = "Remote"
-    assert facts_gate(posting, DEMO_PROFILE)["outcome"] == "excluded"
-    assert facts_gate(posting, {**DEMO_PROFILE, "languages": []})["outcome"] == "needs_review"
-    assert facts_gate(posting, {**DEMO_PROFILE, "languages": ["german"]}) is None
-
-
 def test_fabricated_quote_and_profile_anchor_are_rejected():
     good = dict(outcome="strong", reason="Central production retrieval ownership.",
                 evidence=[{"quote": "Own production retrieval", "fact_ids": ["context"]}], uncertainties=[])
@@ -47,6 +36,12 @@ def test_key_free_embeddings_are_reproducible_and_distinct():
     assert local_embedding("RAG and evaluation") == local_embedding("rag and evaluation")
     assert local_embedding("finance") != local_embedding("agent evaluation")
     assert len(local_embedding("RAG")) == 256
+
+
+UNKNOWN_ELIGIBILITY = {
+    "remote": {"status": "unknown", "quote": None, "source": None},
+    "employer": {"country": None, "quote": None, "source": None},
+}
 
 
 def model_reply(parsed):
@@ -65,15 +60,16 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
     sent, reviewer = model_reply(dict(
         outcome="strong", reason="Central production agent ownership.", uncertainties=[],
         evidence=[{"quote": quote, "fact_ids": ["agents"]}],
-        primary_work="target", central_duty=quote, review_question=None))
+        primary_work="target", central_duty=quote, review_question=None, eligibility=UNKNOWN_ELIGIBILITY))
     monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     monkeypatch.setattr(graph, "reviewer", reviewer)
     wanted = SearchCriteria(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"])
     profile = {**DEMO_PROFILE, "criteria": wanted.model_dump()}
     state = {"input": {"mode": "model", "posting": postings["agent"], "profile": profile},
              "profile_facts": DEMO_PROFILE["facts"]}
-    card, usage = graph.evaluate(state, 0)
-    assert card["outcome"] == "strong" and usage == {"model_calls": 1, "input_tokens": 6, "output_tokens": 2}
+    output = graph.evaluate(state)
+    assert output["assessment"]["outcome"] == "strong"
+    assert (output["model_calls"], output["input_tokens"], output["output_tokens"]) == (1, 6, 2)
     (system, prompt), (_, payload) = sent[0]
     assert json.loads(payload)["search_criteria"] == wanted.model_dump()
     # The instructions stay generic. Any role named in them would override the criteria.
@@ -84,9 +80,9 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
 def test_ungrounded_model_output_raises_so_the_worker_retries(monkeypatch, postings):
     monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     monkeypatch.setattr(graph, "reviewer", model_reply(None)[1])
-    state = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}}
+    state = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}, "profile_facts": []}
     with pytest.raises(ValueError):
-        graph.evaluate(state, 0)
+        graph.evaluate(state)
 
 
 def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evidence():
@@ -94,7 +90,7 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
     adjacent = "Lead adoption of agentic tooling."
     model = dict(outcome="plausible", reason="There is overlap with agent tooling.",
                  evidence=[{"quote": adjacent, "fact_ids": ["context"]}], uncertainties=[],
-                 primary_work="target", central_duty=primary, review_question=None)
+                 primary_work="target", central_duty=primary, review_question=None, eligibility=UNKNOWN_ELIGIBILITY)
     assess = lambda **updates: graph.grounded_model_result(model | updates, primary + "\n" + adjacent, DEMO_PROFILE["facts"])
 
     assert assess()["outcome"] == "plausible"
@@ -117,38 +113,39 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
         assess(evidence=[{"quote": adjacent, "fact_ids": []}])
 
 
-def test_first_pass_review_goes_to_verifier_before_human(monkeypatch, postings):
-    from contextlib import nullcontext
-    from langgraph.checkpoint.memory import InMemorySaver
+@pytest.mark.parametrize(("published", "quote", "excluded"), [
+    ("The salary range is $4,500 – $6,000 per month (Gross in USD).", None, True),
+    ("Base salary is USD 80k to 105k annually.", None, True),
+    ("Base salary is 105,000 US dollars per year.", None, True),
+    ("Salary of $8,000 to $9,000 USD per month.", None, False),
+    ("The total compensation range is $90,000 - $105,000, plus equity.", None, False),
+    ("Salary starts at USD 4,500 per month.", None, False),
+    ("Base salary is USD 5,000+ monthly.", None, False),
+    ("Base salary is more than USD 5,000 per month.", None, False),
+    ("Base salary is up to US$8,000 monthly.", None, True),
+    ("Salary range is $5,000 USD–$12,000 per month.", "$5,000 USD", False),
+    ("Salary range is $5,000–$12,000 USD per month.", "$5,000–$6,000 USD per month", False),
+])
+def test_grounded_prose_salary_is_compared_in_annual_usd(monkeypatch, postings, published, quote, excluded):
+    import json
 
-    question = "Can you travel weekly?"
-    first = graph.result("needs_review", question) | {"review_question": question}
-    monkeypatch.setattr(graph, "db", nullcontext)
-    monkeypatch.setattr(graph, "retrieve", lambda *_: DEMO_PROFILE["facts"][:1])
-    calls = []
-
-    def evaluate(state, stage):
-        if stage == 1:
-            assert state["profile_facts"] == DEMO_PROFILE["facts"]
-        calls.append(stage)
-        return (first if stage == 0 else second), {}
-
-    monkeypatch.setattr(graph, "evaluate", evaluate)
-    workflow = graph.build_graph(InMemorySaver())
-    initial = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}}
-    second = graph.result("plausible", "The central work fits.")
-    reviewed = workflow.invoke(initial, {"configurable": {"thread_id": "agrees"}})
-    assert calls == [0, 1]
-    assert reviewed["result"]["outcome"] == "plausible"
-    assert "__interrupt__" not in reviewed
-
-    second = first
-    reviewed = workflow.invoke(initial, {"configurable": {"thread_id": "needs-review"}})
-    assert calls == [0, 1, 0, 1]
-    assert reviewed["__interrupt__"][0].value["question"] == question
-
-    second = graph.result("excluded", "Independent reader found unrelated central work.")
-    held = workflow.invoke(initial, {"configurable": {"thread_id": "disagrees"}})
-    assert calls == [0, 1, 0, 1, 0, 1]
-    assert held["result"]["outcome"] == "deferred"
-    assert "__interrupt__" not in held
+    duty = "Build and own production agent orchestration"
+    location = "Location: São Paulo, Brazil (remote)."
+    posting = {**postings["agent"], "location": "São Paulo, Brazil", "workplace": "remote",
+               "description": f"{location}\n{duty}.\n{published}", "salary": "Not disclosed", "salary_usd_max": None}
+    seen, reviewer = model_reply(dict(
+        outcome="strong", reason="Central production agent ownership.", uncertainties=[],
+        evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", central_duty=duty,
+        review_question=None, eligibility={**UNKNOWN_ELIGIBILITY, "remote": {
+            "status": "eligible", "quote": location, "source": 0}},
+        pay_quote=quote or published))
+    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
+    monkeypatch.setattr(graph, "reviewer", reviewer)
+    state = {"input": {"mode": "model", "posting": posting, "profile": DEMO_PROFILE},
+             "profile_facts": DEMO_PROFILE["facts"]}
+    output = graph.evaluate(state)
+    assert output["assessment"]["outcome"] == ("excluded" if excluded else "strong")
+    if excluded:
+        assert output["assessment"]["evidence"][0]["quote"] == published
+    context = json.loads(seen[0][1][1])
+    assert context["workplace"] == "remote" and context["advertised_location"] == "São Paulo, Brazil"

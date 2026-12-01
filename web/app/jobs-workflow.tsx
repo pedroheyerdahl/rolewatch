@@ -127,7 +127,7 @@ function ScreeningDecision({ title, reason, stage, evidence }: {
     <h3>{title}</h3>
     {stage && <small>{stages[stage] ?? stage}</small>}
     {reason && <p>{reason}</p>}
-    {evidence.map((item, index) => <blockquote key={index}>{item.quote}</blockquote>)}
+    {evidence.map((item, index) => <blockquote key={index}>{item.quote}{item.source_url && <> <a href={item.source_url} target="_blank" rel="noreferrer">Source</a></>}</blockquote>)}
   </section>;
 }
 
@@ -181,7 +181,7 @@ export function ScreeningFeedback() {
       <strong>{entry.title} · {entry.company}</strong>
       <p>{entry.action === 'skip' ? 'Skipped' : entry.source === 'screened' ? 'Restored screened role' : 'Restored skipped role'} · {reasonLabels[entry.reason] || entry.reason}</p>
       {entry.evidence.reason && <p>Decision evidence: {entry.evidence.reason}</p>}
-      {entry.evidence.evidence?.map((item, index) => <blockquote key={index}>{item.quote}</blockquote>)}
+      {entry.evidence.evidence?.map((item, index) => <blockquote key={index}>{item.quote}{item.source_url && <> <a href={item.source_url} target="_blank" rel="noreferrer">Source</a></>}</blockquote>)}
     </section>)}
   </div>;
 }
@@ -257,9 +257,9 @@ export function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onAppl
       <p>“{item.quote}”</p><small>{item.fact_ids.map((id) => factNames.get(id)).filter(Boolean).join(' · ')}</small>
     </blockquote>)}</details>}
     <details className="posting" open><summary>Location and compensation</summary>
-      <dl className="posting-facts"><dt>Work location</dt><dd>{job.location_evidence || job.location || 'Not disclosed'}</dd>
+      <dl className="posting-facts"><dt>Work location</dt><dd>{job.location_evidence || job.location || 'Not disclosed'}{job.location_source && <> <a href={job.location_source} target="_blank" rel="noreferrer">Source</a></>}</dd>
         <dt>Published compensation</dt><dd>{job.salary || 'Not disclosed'}</dd>
-        {job.hq_evidence && <><dt>Employer headquarters</dt><dd>{job.hq_evidence}</dd></>}
+        {job.hq_evidence && <><dt>Employer headquarters</dt><dd>{job.hq_evidence}{job.hq_source && <> <a href={job.hq_source} target="_blank" rel="noreferrer">Source</a></>}</dd></>}
       </dl>
     </details>
     {job.description && <details className="posting"><summary>Full job description</summary><p className="description">{job.description}</p></details>}

@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from rolewatch.collector import _description, _languages, _location, _normalize, _salary, collect, validate_source
+from rolewatch.collector import _description, _normalize, posting_location, _salary, collect, validate_source
 
 
 class CollectorTests(unittest.TestCase):
@@ -74,51 +74,12 @@ class CollectorTests(unittest.TestCase):
         self.assertIn("Requirements", lever)
         self.assertIn("Unique additional note", lever)
 
-    def test_scope_is_remote_and_open_to_brazil_or_excluded_for_an_office_or_another_place(self):
-        def ashby(location, workplace=None, country=None, secondary=()):
-            address = lambda name: {"postalAddress": {"addressCountry": name}} if name else None
-            return _location("ashby", {"location": location, "workplaceType": workplace, "address": address(country),
-                                       "secondaryLocations": [{"location": place, "address": address(nation)} for place, nation in secondary]})[1]
-
-        greenhouse = lambda name: _location("greenhouse", {"location": {"name": name}})[1]
-        lever = lambda places, workplace: _location("lever", {"categories": {"allLocations": places}, "workplaceType": workplace, "country": "AR"})[1]
-        # Remote and open to Brazil, by country or by a region that contains it.
-        self.assertEqual(ashby("São Paulo", "Remote", "Brazil"), "brazil")
-        self.assertEqual(ashby("Remote, Global"), "brazil")
-        self.assertEqual(ashby("Remote, AMER", "Remote"), "brazil")
-        self.assertEqual(ashby("United States", "Remote", "United States", [("Buenos Aires", "Argentina"), ("Rio de Janeiro", "Brazil")]), "brazil")
-        self.assertEqual(greenhouse("Latin America - Remote"), "brazil")
-        self.assertEqual(greenhouse("Brazil (Remote)"), "brazil")
-        self.assertEqual(greenhouse("Remote - Anywhere in the world"), "brazil")
-        self.assertEqual(greenhouse("Remote - International"), "brazil")
-        self.assertEqual(greenhouse("Distributed"), "unknown")
-        self.assertEqual(lever(["Anywhere in Latin America"], "remote"), "brazil")
-        self.assertEqual(lever(["Buenos Aires", "Belo Horizonte"], "remote"), "brazil")
-        # An office role is excluded wherever the office is.
-        self.assertEqual(ashby("São Paulo", "Hybrid", "Brazil"), "excluded")
-        self.assertEqual(ashby("Brazil", "Hybrid", "Brazil"), "excluded")
-        self.assertEqual(ashby("New York", "OnSite", "United States"), "excluded")
-        self.assertEqual(lever(["Miami, Florida"], "hybrid"), "excluded")
-        # A role based somewhere that leaves Brazil out is excluded, remote or not.
-        self.assertEqual(ashby("Remote", "Remote", None, [("United States", "United States"), ("Canada", "Canada")]), "excluded")
-        self.assertEqual(ashby("Argentina", "Remote", "Argentina"), "excluded")
-        self.assertEqual(ashby("Remote, EMEA"), "excluded")
-        self.assertEqual(greenhouse("Mexico City / CMX / Mexico"), "excluded")
-        self.assertEqual(greenhouse("Bogota, Colombia / Argentina (Remote Friendly)"), "excluded")
-        self.assertEqual(greenhouse("Remote - US"), "excluded")
-        self.assertEqual(lever(["Anywhere in Europe"], "remote"), "excluded")
-        # The fields settle nothing: the model reads the posting.
-        self.assertEqual(greenhouse("Remote"), "unknown")
-        self.assertEqual(greenhouse("Campinas, São Paulo, Brazil"), "unknown")
-        self.assertEqual(_location("greenhouse", {})[1], "unknown")
-        # An address beside a bare "Remote" may be the employer's, so it does not place the role.
-        self.assertEqual(ashby("Remote", "Remote", "United States"), "unknown")
-        workable = {"telecommuting": True, "locations": [{"city": "Paris", "region": "Île-de-France", "country": "France"}]}
-        self.assertEqual(_location("workable", workable)[:2], (["Paris, Île-de-France, France"], "excluded"))
-        self.assertEqual(_location("workable", {"telecommuting": True, "locations": [{"country": "Brazil"}]})[1], "brazil")
-        labels, scope, evidence = _location("ashby", {"location": "São Paulo", "workplaceType": "Hybrid",
-                                                             "address": {"postalAddress": {"addressCountry": "Brazil"}}})
-        self.assertEqual((labels, scope, evidence), (["São Paulo, Brazil"], "excluded", "São Paulo, Brazil | Hybrid"))
+    def test_explicit_work_mode_and_alternate_locations_are_kept(self):
+        labels, workplace, evidence = posting_location("ashby", {
+            "location": "New York", "workplaceType": "Remote",
+            "screening_locations": ["Canada", "Brazil"],
+        })
+        self.assertEqual((labels, workplace, evidence), (["New York"], "remote", "Canada | Brazil"))
 
     def test_board_mix_does_not_determine_employer_origin(self):
         source = {"id": "x", "name": "Acme", "kind": "greenhouse", "url": "https://boards-api.greenhouse.io/v1/boards/acme/jobs"}
@@ -127,19 +88,7 @@ class CollectorTests(unittest.TestCase):
         local = [job(number, "Campinas, São Paulo, Brazil") for number in range(5)]
         with patch("rolewatch.collector._fetch_json", return_value={"jobs": [*local, job(9, "Worldwide Remote")]}):
             postings = collect(source)
-        self.assertEqual([posting["location_scope"] for posting in postings], ["unknown"] * 5 + ["brazil"])
-
-    def test_explicit_brazil_exceptions_override_broad_regions(self):
-        for label in ("Remote LATAM (excluding Brazil)", "Worldwide remote except Brazil",
-                      "Remote Latin America - Brazil excluded", "Remote global, not available in Brazil",
-                      "Remote worldwide, not open to Brazil", "Global remote - Brazil is not eligible",
-                      "LATAM except Brazil", "LATAM exceto Brasil", "Remote outside Brazil",
-                      "LATAM except for residents of Brazil"):
-            with self.subTest(label=label):
-                self.assertEqual(_location("greenhouse", {"location": {"name": label}})[1], "excluded")
-        for label in ("Remote LATAM including Brazil", "Worldwide remote except Canada", "Brazil remote", "Remoto no Brasil"):
-            with self.subTest(label=label):
-                self.assertEqual(_location("greenhouse", {"location": {"name": label}})[1], "brazil")
+        self.assertEqual([posting["location"] for posting in postings], ["Campinas, São Paulo, Brazil"] * 5 + ["Worldwide Remote"])
 
     def test_workable_board_is_read_and_keyed_by_shortcode(self):
         source = {"id": "x", "name": "Acme", "kind": "workable", "url": "https://apply.workable.com/api/v1/widget/accounts/acme"}
@@ -150,7 +99,7 @@ class CollectorTests(unittest.TestCase):
             posting, = collect(source)
             fetch.assert_called_once_with(source["url"] + "?details=true")
         self.assertEqual(posting["key"], "workable:apply.workable.com:acme:81b46579fe")
-        self.assertEqual((posting["location_scope"], posting["description"]), ("brazil", "Build agents."))
+        self.assertEqual((posting["location"], posting["description"]), ("Brazil", "Build agents."))
 
     def test_workable_city_rows_preserve_all_locations_in_one_posting(self):
         source = {"name": "Acme", "kind": "workable", "url": "https://apply.workable.com/api/v1/widget/accounts/acme"}
@@ -163,8 +112,9 @@ class CollectorTests(unittest.TestCase):
             with patch("rolewatch.collector._fetch_json", return_value={"jobs": alternated}):
                 posting, = collect(source)
             self.assertEqual(posting["location"], "Brazil | Chile")
-            self.assertEqual(posting["location_evidence"], "Brazil | Chile | Remote")
-            self.assertEqual(posting["location_scope"], "brazil")
+            self.assertEqual(posting["location_evidence"], "Brazil | Chile")
+            self.assertEqual(posting["workplace"], "remote")
+            self.assertEqual(posting["workplace"], "remote")
 
     def test_nested_greenhouse_markup_is_decoded_without_splashing_text_into_location(self):
         from html import escape
@@ -177,10 +127,6 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(posting["location"], "Latin America - Remote")
         self.assertEqual(posting["description"], duty + "\nWork from anywhere.")
         self.assertEqual(posting["location_evidence"], "Latin America - Remote")
-
-    def test_languages_require_mandatory_wording(self):
-        self.assertEqual(_languages("Fluent German required. Spanish is a plus; English preferred."), ["german"])
-        self.assertEqual(_languages("Professional level in Portuguese is required; French fluency is required. Must be fluent in German."), ["portuguese", "french", "german"])
 
     def test_salary_is_comparable_only_as_structured_annual_usd_that_applies_to_the_role(self):
         part = lambda **fields: {"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "USD", "minValue": 150000, "maxValue": 190000, **fields}
@@ -209,13 +155,3 @@ class CollectorTests(unittest.TestCase):
 
         handler = next(item for item in OPENER.handlers if isinstance(item, _NoRedirect))
         self.assertIsNone(handler.redirect_request(None, None, 302, "Found", {}, "https://evil.example/"))
-
-
-def test_explicit_office_location_in_job_description():
-    from rolewatch.collector import office_location_line
-
-    line = '📍 São Paulo / Porto Alegre - Hybrid'
-    assert office_location_line('Join our team\n' + line) == line
-    assert office_location_line('Our teams build hybrid retrieval systems') is None
-    assert office_location_line('Location: Remote in Brazil or São Paulo - Hybrid') is None
-    assert office_location_line(line + '\nLocation: Brazil - Remote') is None

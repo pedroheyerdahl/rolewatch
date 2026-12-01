@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from .calibration import validate
 from .collector import ats_lead
 from .queues import DECISION_CASE, REAL_JOB
-from .store import db
+from .store import db, profile_data
 
 router = APIRouter(prefix="/api/baseline")
 
@@ -62,7 +62,7 @@ def get_baseline():
         return {"history": history_summary(conn), "ranking": validation_report(conn)}
 
 
-def replay(rows):
+def replay(rows, *, profile=None):
     """Full graph replay; model and embedding providers may incur charges."""
     import os
     from langgraph.checkpoint.memory import MemorySaver
@@ -85,7 +85,7 @@ def replay(rows):
             else:
                 posting = envelope["posting"]
                 item["input_source"] = "saved normalized posting"
-            output = graph.invoke({"input": {"posting": posting, "profile": envelope["profile"], "mode": "model"}},
+            output = graph.invoke({"input": {"posting": posting, "profile": profile if profile is not None else envelope["profile"], "mode": "model"}},
                                   {"configurable": {"thread_id": row["version"]}})
             results.append({**item, "current": output.get("result", {}).get("outcome", "unavailable")})
         except Exception as exc:
@@ -131,15 +131,20 @@ def main():
     parser = argparse.ArgumentParser(description="Compare matching with your recorded job decisions")
     parser.add_argument("--replay-model", action="store_true",
                         help="Run the configured model and embeddings on comparable cases. May incur provider charges.")
+    parser.add_argument("--current-brief", action="store_true",
+                        help="Replay using the current profile and Search Brief rather than the historical version.")
     args = parser.parse_args()
+    if args.current_brief and not args.replay_model:
+        parser.error("--current-brief requires --replay-model")
     with db() as conn:
+        profile = profile_data(conn) if args.current_brief else None
         summary = {"history": history_summary(conn), "ranking": validation_report(conn)}
         rows = history_replay_rows(conn) if args.replay_model else []
     if args.replay_model:
         if not rows:
             parser.error("No labeled decisions have a comparable screening.")
         try:
-            results = replay(rows)
+            results = replay(rows, profile=profile)
         except ValueError as exc:
             parser.error(str(exc))
         summary.update(summary=replay_summary(results), items=results)
