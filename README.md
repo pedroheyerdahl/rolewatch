@@ -73,7 +73,7 @@ Choose a chat model that supports structured output. Broader job-board and open-
 
 In **Search runs → Search schedule**, enter daily search times or clear the field to pause. Before the first saved schedule, the worker uses `ROLEWATCH_SEARCH_TIMES` from `.env`. Times are in America/Sao_Paulo. Each slot checks watched employer boards. The first search of the day also checks new Hacker News Jobs posts for supported employer posting links and runs broader discovery when Exa and a chat model are configured. A collection that starts during the slot satisfies it. When an earlier search is still screening, the next collection runs between batches. Rolewatch starts with the next slot after the worker starts. Keep Docker and the Mac running for scheduled searches.
 
-Search and inspection receipts let a restarted worker continue from completed steps. Openings must be verified against a live employer posting before screening.
+Broader discovery also searches Jobgether's public API using the saved role titles and work location. Exa resolves those leads to employer postings for verification. Search and inspection receipts let a restarted worker continue from completed steps. Openings must be verified against a live employer posting before screening.
 
 To verify specific employer posting links without running a broad search, queue them directly in the worker. Links outside supported job boards require Exa and the configured chat model to verify the employer page. Each link’s outcome and any verification error appear under **Search runs → Run details**.
 
