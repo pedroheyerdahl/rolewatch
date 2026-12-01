@@ -2,22 +2,26 @@
 import logging
 import time
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from contextvars import copy_context
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, time as search_time
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
 from psycopg.types.json import Jsonb
 
+from .auth import pilot_enabled
 from .criteria import criteria_from
 from .collector import DETAIL_BOARDS, ats_lead, collect, posting_key
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .exa import discovery_run, verify_leads
 from .graph import build_graph
-from .store import (APPLIED_STATUSES, assessment_mode, database_url, db, enqueue_run, ingest_posting, initialize, posting_id,
-                    search_times, profile_data, record_presence, record_status, settle_run, watch_board)
+from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
+                    initialize, initialize_pilot, posting_id, search_times, profile_data, record_presence, record_status,
+                    settle_run, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
@@ -201,6 +205,8 @@ def assess(task, graph):
 def assess_batch(pool, tasks, graph):
     # Assessment threads need their own copy of the selected workspace context.
     pending = [pool.submit(copy_context().run, assess, task, graph) for task in tasks]
+    # Recovery must wait for outstanding tasks in this batch to stop writing.
+    wait(pending)
     for future in pending:
         future.result()
 
@@ -224,64 +230,125 @@ def scheduled_run(now, started_at, times):
             enqueue_run(conn, "live" if due["searched_today"] else "search")
 
 
+def recover_work(conn):
+    conn.execute("UPDATE runs SET state='queued' WHERE state='running'")
+    conn.execute("UPDATE assessments SET state='queued' WHERE state='running'")
+    # Employers the candidate applied to demonstrably post wanted roles.
+    for job in conn.execute("""SELECT id,url,company,status FROM jobs
+        WHERE duplicate_of IS NULL AND status<>'Not applied yet'""").fetchall():
+        lead = ats_lead(job["url"])
+        if not lead:
+            continue
+        board, req = lead
+        if board["kind"] in DETAIL_BOARDS:
+            native_id = posting_id({"key": posting_key(board["kind"], board["url"], req)})
+            if native_id != job["id"]:
+                conn.execute("INSERT INTO known_jobs(id) VALUES (%s) ON CONFLICT DO NOTHING", (native_id,))
+        if job["status"] in APPLIED_STATUSES:
+            watch_board(conn, **{**board, "name": job["company"]})
+    for lead in conn.execute("""SELECT DISTINCT l.board FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
+                                 WHERE l.board IS NOT NULL AND j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
+        watch_board(conn, **lead["board"])
+
+
+@dataclass
+class WorkerState:
+    started_at: datetime
+    times: list[search_time] | None = None
+    next_check: float = 0
+    retry_at: float = 0
+    ready: bool = False
+
+
+def check_schedule(state: WorkerState, now: datetime, tick: float):
+    if tick < state.next_check:
+        return
+    with db() as conn:
+        times = [datetime.strptime(value, "%H:%M").time() for value in search_times(conn)]
+    if state.times is not None and times != state.times:
+        state.started_at = now
+    state.times = times
+    scheduled_run(now, state.started_at, times)
+    state.next_check = tick + 30
+
+
+def work_once(pool, graph=None):
+    with db() as conn:
+        run, tasks = claim_work(conn)
+    if tasks:
+        if graph is None:
+            with PostgresSaver.from_conn_string(database_url()) as saver:
+                assess_batch(pool, tasks, build_graph(saver))
+        else:
+            assess_batch(pool, tasks, graph)
+    elif run:
+        try:
+            process_run(run)
+        except Exception:
+            LOG.exception("Run failed for %s", run["id"])
+            with db() as conn:
+                conn.execute("UPDATE runs SET state='error', error='Run could not finish', finished_at=now() "
+                             "WHERE id=%s", (run["id"],))
+    return bool(run or tasks)
+
+
+def pilot_pass(pool, states: dict[UUID, WorkerState], started_at: datetime, now: datetime, tick: float):
+    with db() as conn:
+        workspace_ids = [row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces ORDER BY id")]
+    for workspace_id in states.keys() - set(workspace_ids):
+        states.pop(workspace_id)
+
+    did_work = False
+    for workspace_id in workspace_ids:
+        state = states.setdefault(workspace_id, WorkerState(started_at))
+        if tick < state.retry_at:
+            continue
+        try:
+            with bind_workspace(workspace_id):
+                if not state.ready:
+                    initialize()
+                    with db() as conn:
+                        recover_work(conn)
+                    with PostgresSaver.from_conn_string(database_url()) as saver:
+                        saver.setup()
+                    state.ready = True
+                check_schedule(state, now, tick)
+                if work_once(pool):
+                    did_work = True
+        except Exception:
+            LOG.exception("Workspace worker pass failed for %s", workspace_id)
+            state.ready = False
+            state.retry_at = tick + 30
+    return did_work
+
+
 def main():
     logging.basicConfig(level=logging.INFO)
     timezone = ZoneInfo("America/Sao_Paulo")
     started_at = datetime.now(timezone)
-    initialize()
-    with db() as ownership, PostgresSaver.from_conn_string(database_url()) as saver:
+    with db() as ownership, ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS) as pool:
+        # The session lock outlives commits and dies with this process.
         if not ownership.execute("SELECT pg_try_advisory_lock(111918) AS acquired").fetchone()["acquired"]:
             raise RuntimeError("Another Rolewatch worker owns this database")
-        # The session lock outlives commits and dies with this process, so anything
-        # still marked running was abandoned by a previous worker.
-        ownership.execute("UPDATE runs SET state='queued' WHERE state='running'")
-        ownership.execute("UPDATE assessments SET state='queued' WHERE state='running'")
-        # Employers the candidate applied to demonstrably post wanted roles.
-        for job in ownership.execute("""SELECT id,url,company,status FROM jobs
-            WHERE duplicate_of IS NULL AND status<>'Not applied yet'""").fetchall():
-            lead = ats_lead(job["url"])
-            if not lead:
-                continue
-            board, req = lead
-            if board["kind"] in DETAIL_BOARDS:
-                native_id = posting_id({"key": posting_key(board["kind"], board["url"], req)})
-                if native_id != job["id"]:
-                    ownership.execute("INSERT INTO known_jobs(id) VALUES (%s) ON CONFLICT DO NOTHING", (native_id,))
-            if job["status"] in APPLIED_STATUSES:
-                watch_board(ownership, **{**board, "name": job["company"]})
-        for lead in ownership.execute("""SELECT DISTINCT l.board FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
-                                         WHERE l.board IS NOT NULL AND j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
-            watch_board(ownership, **lead["board"])
         ownership.commit()
-        saver.setup()
-        graph = build_graph(saver)
-        pool = ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS)
-        times = None
-        next_schedule_check = 0
-        while True:
-            if time.monotonic() >= next_schedule_check:
-                with db() as conn:
-                    current = [datetime.strptime(value, "%H:%M").time() for value in search_times(conn)]
-                now = datetime.now(timezone)
-                if times is not None and current != times:
-                    started_at = now
-                times = current
-                scheduled_run(now, started_at, times)
-                next_schedule_check = time.monotonic() + 30
-            with db() as conn:
-                run, tasks = claim_work(conn)
-            if tasks:
-                assess_batch(pool, tasks, graph)
-            elif run:
-                try:
-                    process_run(run)
-                except Exception:
-                    LOG.exception("Run failed for %s", run["id"])
-                    with db() as conn:
-                        conn.execute("UPDATE runs SET state='error', error='Run could not finish', finished_at=now() "
-                                     "WHERE id=%s", (run["id"],))
-            else:
-                time.sleep(1)
+        if pilot_enabled():
+            initialize_pilot()
+            states = {}
+            while True:
+                if not pilot_pass(pool, states, started_at, datetime.now(timezone), time.monotonic()):
+                    time.sleep(1)
+        else:
+            initialize()
+            recover_work(ownership)
+            ownership.commit()
+            with PostgresSaver.from_conn_string(database_url()) as saver:
+                saver.setup()
+                graph = build_graph(saver)
+                state = WorkerState(started_at)
+                while True:
+                    check_schedule(state, datetime.now(timezone), time.monotonic())
+                    if not work_once(pool, graph):
+                        time.sleep(1)
 
 
 if __name__ == "__main__":

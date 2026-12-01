@@ -64,43 +64,82 @@ def db():
     return psycopg.connect(database_url(), row_factory=dict_row)
 
 
-@contextmanager
-def workspace_scope(auth_subject: str):
-    """Bind existing queries and checkpoint connections to a verified account's workspace."""
+def workspace_id_for_subject(auth_subject: str) -> UUID | None:
     with psycopg.connect(_configured_database_url()) as conn:
         row = conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE auth_subject=%s",
                            (auth_subject,)).fetchone()
-        if row is None or conn.execute("SELECT to_regnamespace(%s)",
-                                       (_workspace_schema(row[0]),)).fetchone()[0] is None:
+        if row is None:
+            return None
+        if conn.execute("SELECT to_regnamespace(%s)", (_workspace_schema(row[0]),)).fetchone()[0] is None:
             raise WorkspaceNotFound("No workspace is registered for this account")
-    token = _workspace.set(row[0])
+        return row[0]
+
+
+@contextmanager
+def workspace_scope(auth_subject: str):
+    """Bind existing queries and checkpoint connections to a verified account's workspace."""
+    workspace_id = workspace_id_for_subject(auth_subject)
+    if workspace_id is None:
+        raise WorkspaceNotFound("No workspace is registered for this account")
+    with bind_workspace(workspace_id):
+        yield workspace_id
+
+
+@contextmanager
+def bind_workspace(workspace_id: UUID):
+    token = _workspace.set(workspace_id)
     try:
-        yield row[0]
+        yield
     finally:
         _workspace.reset(token)
 
 
-def provision_workspace(auth_subject: str) -> UUID:
+def _initialize_pilot(conn):
+    conn.execute("SELECT pg_advisory_xact_lock(111916)")
+    if conn.execute("SELECT to_regclass('public.profile') AS relation").fetchone()["relation"]:
+        raise RuntimeError("Use a dedicated database for pilot workspaces")
+    conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_extensions")
+    conn.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA rolewatch_extensions")
+    extension = conn.execute("SELECT extnamespace::regnamespace::text AS namespace FROM pg_extension "
+                             "WHERE extname='vector'").fetchone()
+    if extension["namespace"] != "rolewatch_extensions":
+        raise RuntimeError("Use a dedicated database with pgvector in rolewatch_extensions")
+    conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_control")
+    conn.execute("CREATE TABLE IF NOT EXISTS rolewatch_control.workspaces "
+                 "(id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS rolewatch_control.invitations (
+        email text PRIMARY KEY, accepted_by text REFERENCES rolewatch_control.workspaces(auth_subject))""")
+
+
+def initialize_pilot():
+    with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
+        _initialize_pilot(conn)
+
+
+def allow_workspace_email(email: str):
+    email = email.strip().casefold()
+    if email.count("@") != 1 or not all(email.split("@")) or any(char.isspace() for char in email):
+        raise ValueError("An email address is required")
+    with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
+        _initialize_pilot(conn)
+        conn.execute("INSERT INTO rolewatch_control.invitations(email) VALUES (%s) ON CONFLICT DO NOTHING", (email,))
+
+
+def provision_workspace(auth_subject: str, *, invited_email: str | None = None) -> UUID:
     """Create an empty workspace for an invited account in the pilot database."""
     if not auth_subject.strip():
         raise ValueError("An authenticated subject is required")
     with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
-        conn.execute("SELECT pg_advisory_xact_lock(111916)")
-        if conn.execute("SELECT to_regclass('public.profile') AS relation").fetchone()["relation"]:
-            raise RuntimeError("Use a dedicated database for pilot workspaces")
-        conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_extensions")
-        conn.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA rolewatch_extensions")
-        extension = conn.execute("SELECT extnamespace::regnamespace::text AS namespace FROM pg_extension "
-                                 "WHERE extname='vector'").fetchone()
-        if extension["namespace"] != "rolewatch_extensions":
-            raise RuntimeError("Use a dedicated database with pgvector in rolewatch_extensions")
-        conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_control")
-        conn.execute("CREATE TABLE IF NOT EXISTS rolewatch_control.workspaces "
-                     "(id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)")
+        _initialize_pilot(conn)
         existing = conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE auth_subject=%s",
                                 (auth_subject,)).fetchone()
         if existing:
             return existing["id"]
+        if invited_email is not None and not conn.execute(
+            "SELECT 1 FROM rolewatch_control.invitations WHERE email=%s AND accepted_by IS NULL",
+            (invited_email,),
+        ).fetchone():
+            raise WorkspaceNotFound("No invitation is available for this account")
 
         workspace_id = uuid4()
         schema = _workspace_schema(workspace_id)
@@ -108,6 +147,50 @@ def provision_workspace(auth_subject: str) -> UUID:
         conn.execute("SELECT set_config('search_path', %s, true)", (f"{schema},rolewatch_extensions",))
         _initialize_workspace(conn, search_schedule=[])
         conn.execute("INSERT INTO rolewatch_control.workspaces(id,auth_subject) VALUES (%s,%s)",
+                     (workspace_id, auth_subject))
+        if invited_email is not None:
+            conn.execute("UPDATE rolewatch_control.invitations SET accepted_by=%s WHERE email=%s",
+                         (auth_subject, invited_email))
+        return workspace_id
+
+
+def adopt_legacy_workspace(auth_subject: str, *, expected_database: str) -> UUID:
+    """Move a restored single-user database into the owner workspace, atomically."""
+    if not auth_subject.startswith("user_") or len(auth_subject) <= len("user_"):
+        raise ValueError("Provide the owner's WorkOS user ID")
+    required = {
+        "profile", "sources", "runs", "jobs", "employer_exclusions", "known_jobs", "discovery_leads",
+        "assessments", "run_postings", "job_sources", "application_events", "experience", "decision_feedback",
+    }
+    optional = {"checkpoints", "checkpoint_migrations", "checkpoint_blobs", "checkpoint_writes",
+                "baseline_items", "baseline_samples"}
+    with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
+        if conn.info.dbname != expected_database:
+            raise RuntimeError(f"Expected database {expected_database!r}; connected to {conn.info.dbname!r}")
+        if not conn.execute("SELECT pg_try_advisory_xact_lock(111918) AS idle").fetchone()["idle"]:
+            raise RuntimeError("Stop the legacy worker before migrating its database")
+        conn.execute("SELECT pg_advisory_xact_lock(111916)")
+        if conn.execute("SELECT to_regnamespace('rolewatch_control') AS namespace").fetchone()["namespace"]:
+            raise RuntimeError("The target database already contains pilot workspaces")
+        relations = {row["relname"] for row in conn.execute("""SELECT relname FROM pg_class
+            WHERE relnamespace='public'::regnamespace AND relkind IN ('r','p','v','m','f')""")}
+        extras = relations - required - optional
+        if extras:
+            raise RuntimeError(f"Unexpected relations in the legacy database: {', '.join(sorted(extras))}")
+        if not required <= relations or conn.execute("SELECT count(*) AS n FROM public.profile").fetchone()["n"] != 1:
+            raise RuntimeError("The target database is missing the restored single-user workspace")
+
+        conn.execute("SET LOCAL search_path TO public")
+        conn.execute("UPDATE public.profile SET search_times=%s WHERE search_times IS NULL", (search_times(conn),))
+        conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_extensions")
+        conn.execute("ALTER EXTENSION vector SET SCHEMA rolewatch_extensions")
+        workspace_id = uuid4()
+        schema = sql.Identifier(_workspace_schema(workspace_id))
+        conn.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+        for table in sorted(relations):
+            conn.execute(sql.SQL("ALTER TABLE {} SET SCHEMA {}").format(sql.Identifier("public", table), schema))
+        _initialize_pilot(conn)
+        conn.execute("INSERT INTO rolewatch_control.workspaces(id, auth_subject) VALUES (%s,%s)",
                      (workspace_id, auth_subject))
         return workspace_id
 

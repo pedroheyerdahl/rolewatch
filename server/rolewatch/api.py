@@ -5,27 +5,32 @@ from datetime import datetime, timezone
 from typing import Literal
 from urllib.parse import unquote
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, field_validator
 
 from . import resume
+from .auth import authenticated_workspace, pilot_enabled, workos_config
 from .baseline import router as baseline_router
 from .calibration import review_scores
 from .collector import SOURCE_KINDS
 from .criteria import SearchCriteria, criteria_from
 from .queues import MATCH, NEEDS_REVIEW, SCREENED_OUT, TO_REVIEW, VISIBLE
-from .store import search_times, STATUSES, add_source, db, enqueue_run, initialize, profile_data, record_status, save_profile
+from .store import search_times, STATUSES, add_source, db, enqueue_run, initialize, initialize_pilot, profile_data, record_status, save_profile
 
 
 @asynccontextmanager
 async def lifespan(_app):
-    initialize()
+    if pilot_enabled():
+        workos_config()
+        initialize_pilot()
+    else:
+        initialize()
     yield
 
 
-app = FastAPI(title="Rolewatch", lifespan=lifespan)
+app = FastAPI(title="Rolewatch", lifespan=lifespan, dependencies=[Depends(authenticated_workspace)])
 app.include_router(baseline_router)
 Workspace = Literal["real", "demo"]
 
@@ -108,6 +113,13 @@ def set_schedule(schedule: SearchSchedule):
 def health():
     with db() as conn:
         conn.execute("SELECT 1")
+    return {"ok": True}
+
+
+@app.get("/api/session")
+def session():
+    if not pilot_enabled():
+        raise HTTPException(404)
     return {"ok": True}
 
 

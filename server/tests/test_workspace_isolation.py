@@ -139,3 +139,155 @@ def test_assessment_threads_read_the_selected_workspace(pilot_database, monkeypa
         with store.workspace_scope('user_bob'):
             worker.assess_batch(pool, ['b1', 'b2'], None)
     assert languages == [['pt'], ['pt'], [], []]
+
+
+def test_pilot_api_validates_workos_tokens_and_consumes_invites(pilot_database, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    issuer = 'https://api.workos.com/user_management/client_test'
+    monkeypatch.setenv('ROLEWATCH_AUTH_MODE', 'workos')
+    monkeypatch.setenv('WORKOS_ISSUER', issuer)
+    monkeypatch.setenv('WORKOS_JWKS_URL', 'https://api.workos.com/test-rolewatch-jwks')
+    signing_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public = jwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key(), as_dict=True)
+    monkeypatch.setattr(jwt.PyJWKClient, 'fetch_data', lambda _: {'keys': [{**public, 'kid': 'rolewatch-test-key'}]})
+
+    def token(subject='user_alice', email='alice@example.test', key=signing_key, **changes):
+        now = datetime.now(timezone.utc)
+        claims = {'iss': issuer, 'aud': 'rolewatch-api', 'sub': subject, 'sid': f'session_{subject}', 'auth_time': int(now.timestamp()),
+                  'iat': now, 'exp': now + timedelta(minutes=5), 'email': email, 'email_verified': True}
+        return {'Authorization': 'Bearer ' + jwt.encode({**claims, **changes}, key, algorithm='RS256',
+                                                         headers={'kid': 'rolewatch-test-key'})}
+
+    with TestClient(api.app) as client:
+        assert client.get('/api/health').status_code == 200
+        assert client.get('/api/profile').status_code == 401
+        assert client.get('/api/profile', headers={'X-WorkOS-User': 'user_alice'}).status_code == 401
+        assert client.get('/api/profile', headers=token()).status_code == 403
+        store.allow_workspace_email('ALICE@example.test')
+        for bad in [token(aud='elsewhere'), token(iss='https://other.example'), token(key=other_key), token(sub_type='agent'),
+                    token(exp=datetime.now(timezone.utc) - timedelta(minutes=2))]:
+            assert client.get('/api/profile', headers=bad).status_code == 401
+        assert client.get('/api/profile', headers=token(email_verified=False)).status_code == 403
+        assert client.get('/api/profile', headers=token()).status_code == 200
+        assert client.put('/api/profile', headers=token(), json={'facts': [], 'languages': ['pt']}).status_code == 200
+        assert client.get('/api/profile', headers=token('user_impostor')).status_code == 403
+        assert client.get('/api/profile', headers=token(email='changed@example.test')).json()['languages'] == ['pt']
+        store.allow_workspace_email('bob@example.test')
+        bob = token('user_bob', 'bob@example.test')
+        assert client.get('/api/profile', headers=bob).json()['languages'] == []
+        assert client.get('/api/schedule', headers=bob).json() == {'times': []}
+        assert client.get('/api/profile').status_code == 401
+
+
+def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(pilot_database, monkeypatch):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    alice_id = store.provision_workspace('user_alice')
+    bob_id = store.provision_workspace('user_bob')
+    for subject, language, schedule in [('user_alice', 'pt', 'bad'), ('user_bob', 'en', '08:30')]:
+        with store.workspace_scope(subject), store.db() as conn:
+            store.save_profile(conn, {'facts': [], 'languages': [language]})
+            conn.execute('UPDATE profile SET search_times=%s', ([schedule],))
+
+    seen = []
+
+    def process_run(run):
+        with store.db() as conn:
+            seen.append((store.profile_data(conn)['languages'], run['kind']))
+            conn.execute("UPDATE runs SET state='complete', collection_started_at=%s WHERE id=%s", (now, run['id']))
+
+    monkeypatch.setattr(worker, 'process_run', process_run)
+    now = datetime.now(ZoneInfo('America/Sao_Paulo')).replace(hour=9, minute=0, second=0, microsecond=0)
+    started_at = now - timedelta(hours=2)
+    states = {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert worker.pilot_pass(pool, states, started_at, now, tick=0)
+        assert seen == [(['en'], 'search')]
+        assert set(states) == {alice_id, bob_id}
+        with store.workspace_scope('user_alice'), store.db() as conn:
+            assert conn.execute('SELECT count(*) FROM runs').fetchone()['count'] == 0
+            conn.execute("UPDATE profile SET search_times=ARRAY['08:00']")
+        assert worker.pilot_pass(pool, states, started_at, now, tick=31)
+        assert seen == [(['en'], 'search'), (['pt'], 'search')]
+
+
+def test_adopt_legacy_owner_preserves_history_and_schedule(pilot_database):
+    store.initialize()
+    insert_job('owner-opening')
+    with store.db() as conn:
+        database_name = conn.info.dbname
+        conn.execute('CREATE TABLE baseline_samples (id int PRIMARY KEY)')
+        conn.execute('INSERT INTO baseline_samples VALUES (1)')
+        store.save_profile(conn, {'facts': [{'id': 'legacy', 'text': 'Existing profile'}], 'languages': ['pt']})
+        store.record_status(conn, 'owner-opening', 'Submitted')
+    config = {'configurable': {'thread_id': 'owner-screening', 'checkpoint_ns': ''}}
+    with PostgresSaver.from_conn_string(store.database_url()) as saver:
+        saver.setup()
+        checkpoint = empty_checkpoint()
+        checkpoint['channel_values']['private'] = 'saved'
+        saver.put(config, checkpoint, {'source': 'input', 'step': -1, 'parents': {}}, {})
+
+    with pytest.raises(RuntimeError, match='Expected database'):
+        store.adopt_legacy_workspace('user_owner', expected_database='wrong-database')
+    workspace_id = store.adopt_legacy_workspace('user_owner', expected_database=database_name)
+    assert store.workspace_id_for_subject('user_owner') == workspace_id
+    with store.workspace_scope('user_owner'), store.db() as conn:
+        assert store.search_times(conn) == ['08:00', '19:00']
+        assert store.profile_data(conn)['facts'][0]['text'] == 'Existing profile'
+        assert conn.execute("SELECT status FROM application_events").fetchone()['status'] == 'Submitted'
+        assert store.record_status(conn, 'owner-opening', 'Interviewing')
+        assert conn.execute('SELECT count(*) FROM application_events').fetchone()['count'] == 2
+        assert conn.execute('SELECT count(*) FROM baseline_samples').fetchone()['count'] == 1
+        with PostgresSaver.from_conn_string(store.database_url()) as saver:
+            assert saver.get(config)['channel_values']['private'] == 'saved'
+
+    with store.db() as conn:
+        assert conn.execute("SELECT to_regclass('public.jobs') AS relation").fetchone() == {'relation': None}
+    store.provision_workspace('user_new')
+    with store.workspace_scope('user_new'), store.db() as conn:
+        assert store.search_times(conn) == []
+        assert not conn.execute("SELECT 1 FROM jobs").fetchone()
+
+
+def test_adopt_refuses_an_unrelated_table_without_moving_data(pilot_database):
+    store.initialize()
+    with store.db() as conn:
+        database_name = conn.info.dbname
+        conn.execute('CREATE TABLE public.other_app (id int)')
+    with pytest.raises(RuntimeError, match='Unexpected relations'):
+        store.adopt_legacy_workspace('user_owner', expected_database=database_name)
+    with store.db() as conn:
+        assert conn.execute('SELECT count(*) FROM public.profile').fetchone()['count'] == 1
+        assert conn.execute("SELECT to_regnamespace('rolewatch_control') AS namespace").fetchone() == {'namespace': None}
+
+
+def test_pilot_worker_requeues_claims_after_an_unexpected_failure(pilot_database, monkeypatch):
+    from datetime import datetime, timezone
+
+    store.provision_workspace('user_alice')
+    with store.workspace_scope('user_alice'), store.db() as conn:
+        run_id = store.enqueue_run(conn, 'demo')
+
+    def fail_after_claim(pool):
+        with store.db() as conn:
+            claimed, _ = worker.claim_work(conn)
+            assert claimed['id'] == run_id
+        raise RuntimeError('Temporary checkpoint failure')
+
+    real_work = worker.work_once
+    now = datetime.now(timezone.utc)
+    states = {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        monkeypatch.setattr(worker, 'work_once', fail_after_claim)
+        assert not worker.pilot_pass(pool, states, now, now, tick=0)
+        monkeypatch.setattr(worker, 'work_once', real_work)
+        monkeypatch.setattr(worker, 'process_run', lambda run: finished.append(run['id']))
+        finished = []
+        assert worker.pilot_pass(pool, states, now, now, tick=31)
+        assert finished == [run_id]

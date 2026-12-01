@@ -21,6 +21,9 @@ services:
     build: ./server
     environment:
       DATABASE_URL: postgresql://rolewatch:rolewatch@db:5432/rolewatch
+      ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
+      WORKOS_ISSUER: ${WORKOS_ISSUER:-}
+      WORKOS_JWKS_URL: ${WORKOS_JWKS_URL:-}
       ROLEWATCH_MODEL: ${ROLEWATCH_MODEL:-}
       ROLEWATCH_VERIFY_MODEL: ${ROLEWATCH_VERIFY_MODEL:-}
       ROLEWATCH_EMBEDDING_MODEL: ${ROLEWATCH_EMBEDDING_MODEL:-}
@@ -42,6 +45,7 @@ services:
     command: ["python", "-m", "rolewatch.worker"]
     environment:
       DATABASE_URL: postgresql://rolewatch:rolewatch@db:5432/rolewatch
+      ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       EXA_API_KEY: ${EXA_API_KEY:-}
       ROLEWATCH_MODEL: ${ROLEWATCH_MODEL:-}
@@ -56,6 +60,12 @@ services:
     restart: unless-stopped
     environment:
       API_ORIGIN: http://api:8000
+      ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
+      ROLEWATCH_AUTH_CALLBACK_URL: ${ROLEWATCH_AUTH_CALLBACK_URL:-}
+      WORKOS_CLIENT_ID: ${WORKOS_CLIENT_ID:-}
+      WORKOS_API_KEY: ${WORKOS_API_KEY:-}
+      WORKOS_COOKIE_PASSWORD: ${WORKOS_COOKIE_PASSWORD:-}
+      WORKOS_ISSUER: ${WORKOS_ISSUER:-}
     ports:
       - "127.0.0.1:${ROLEWATCH_WEB_PORT:-3039}:3000"
     depends_on:

@@ -30,6 +30,10 @@ input,textarea { min-width:0; } textarea { resize:vertical; }
 .app-main { width:100%; max-width:1600px; min-width:0; padding:clamp(22px,3vw,48px); }
 .app-toolbar,.top,.list-heading,.list-heading>div,.jobtop,.detailhead,.run-progress-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .app-toolbar { margin:0 0 26px; }
+.sign-in { width:min(100% - 48px, 420px); margin:clamp(48px, 15vh, 150px) auto; }
+.sign-in p { margin:12px 0 18px; color:var(--muted); }
+.sign-in .button-link { min-height:44px; }
+.sign-out { margin:14px 0 0; }
 .monitor { border-radius:8px; background:#e1eedf; color:#245b3c; border:1px solid #c0d3bb; padding:7px 12px; text-decoration:none; }
 .monitor small { display:block; }.monitor.warning,.uncertain { background:#faf1d9; color:#72551e; border-color:#e3cc93; }
 .notice,.error { display:flex; gap:12px; align-items:center; margin:12px 0; border-radius:8px; padding:9px 12px; background:var(--sage); }
