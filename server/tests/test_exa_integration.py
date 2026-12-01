@@ -626,26 +626,45 @@ def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, mon
     assert urls == {earlier, *later[:9]}
 
 
-def test_exact_ats_absence_keeps_an_open_repost_on_the_same_board(search_stack, monkeypatch):
+@pytest.mark.parametrize("tracked", [False, True])
+def test_exact_ats_absence_keeps_an_open_repost_on_the_same_board(search_stack, monkeypatch, tracked):
     from rolewatch.collector import _normalize
 
-    first = "https://jobs.lever.co/exactcopyfixture/first"
-    copy = "https://jobs.lever.co/exactcopyfixture/copy"
+    client, _ = search_stack
+    board = "exactcopytracked" if tracked else "exactcopyfixture"
+    first = f"https://jobs.lever.co/{board}/first"
+    copy = f"https://jobs.lever.co/{board}/copy"
     urls = {"first": first, "copy": copy}
 
+    changed = False
     def postings(source):
         return [_normalize(source, {"id": key, "text": "Data Engineer", "hostedUrl": url,
+                                    "applyUrl": url + "/apply",
                                     "categories": {"location": "Remote Brazil"},
-                                    "descriptionPlain": "Build reliable pipelines for the data platform. " * 10})
+                                    "descriptionPlain": ("Lead agent systems. " if changed else "Build reliable pipelines for the data platform. ") * 20})
                 for key, url in urls.items()]
 
     monkeypatch.setattr(exa, "collect", postings)
-    initial = run_exact_links(first, copy)
+    initial = run_exact_links(first)
+    repost = run_exact_links(copy)
     with db() as conn:
-        job_ids = {r["job_id"] for r in conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (initial,))}
+        job_ids = {r["job_id"] for r in conn.execute("SELECT job_id FROM discovery_leads WHERE run_id IN (%s,%s)", (initial, repost))}
         assert len(job_ids) == 1
         job = job_ids.pop()
+        if tracked:
+            record_status(conn, job, "Submitted")
     del urls["first"]
     run_exact_links(first)
     with db() as conn:
         assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job,)).fetchone()["on_board"]
+        row = conn.execute("SELECT url, posting->>'url' AS identity_url FROM jobs WHERE id=%s", (job,)).fetchone()
+        assert row["url"] == (first if tracked else copy)
+        assert row["identity_url"] == first
+    assert client.get(f"/api/jobs/{job}").json()["application_url"] == (first + "/apply" if tracked else copy)
+    changed = True
+    divergence = run_exact_links(copy)
+    with db() as conn:
+        alternate = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (divergence,)).fetchone()["job_id"]
+        assert alternate != job
+        assert conn.execute("SELECT status FROM jobs WHERE id=%s", (job,)).fetchone()["status"] == ("Submitted" if tracked else "Not applied yet")
+        assert conn.execute("SELECT url FROM jobs WHERE id=%s", (job,)).fetchone()["url"] == first

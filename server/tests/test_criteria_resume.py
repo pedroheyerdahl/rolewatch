@@ -371,3 +371,59 @@ def test_screening_upgrade_migrates_and_queues_existing_open_jobs_once(monkeypat
             conn.execute("DELETE FROM jobs WHERE id=%s", (job_id,))
             conn.execute("DELETE FROM runs WHERE id=ANY(%s)", ([run_id, *(row["run_id"] for row in upgraded_runs)],))
             conn.execute("UPDATE profile SET data=%s,screening_policy=%s", (Jsonb(previous["data"]), previous["screening_policy"]))
+
+
+def test_migration_preserves_explicit_custom_targets_and_exclusions():
+    from rolewatch.criteria import migrate_work_criteria, OFF_TARGET_WORK
+
+    custom = {"titles": ["Senior Data Scientist"], "skills": ["Computer vision research"], "avoid": []}
+    migrated = migrate_work_criteria(custom)
+    assert migrated["titles"] == custom["titles"]
+    assert migrated["skills"] == custom["skills"]
+    assert migrated["avoid"] == []
+    custom["avoid"] = ["External consulting"]
+    assert migrate_work_criteria(custom)["avoid"] == custom["avoid"]
+    custom["avoid"].append("General product engineering where AI is incidental")
+    assert migrate_work_criteria(custom)["avoid"] == ["External consulting", OFF_TARGET_WORK]
+
+
+@pytest.mark.skipif(not os.getenv("ROLEWATCH_TEST_DB_URL"), reason="requires a disposable Postgres database")
+@pytest.mark.parametrize("repost", [False, True])
+def test_unchanged_employer_deferrals_retry_once_due_with_a_fresh_checkpoint(monkeypatch, repost):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    from langgraph.checkpoint.memory import InMemorySaver
+    from rolewatch import graph, worker
+    from rolewatch.store import db, enqueue_run, ingest_posting, initialize, posting_id, version_posting
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    initialize()
+    verifier = Mock(side_effect=[None, ("US", "Headquarters: United States", "https://example.com/about")])
+    monkeypatch.setattr(graph, "verify_employer", verifier)
+    workflow = graph.build_graph(InMemorySaver())
+    profile = {"criteria": {"employer_preference": "exclude-local"}, "languages": [], "facts": []}
+    posting = {"key": "employer-retry:regression", "title": "Data Engineer", "company": "Example",
+               "url": "https://job-boards.greenhouse.io/example/jobs/1001", "location": "Remote Brazil",
+               "description": "Own production data pipelines. " * 10, "salary": "Not disclosed", "required_languages": []}
+    with db() as conn:
+        monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+        job_id = posting_id(posting)
+        first = enqueue_run(conn, "live")
+        assert ingest_posting(conn, posting, profile, "model", first)[1]
+        latest = lambda: conn.execute("SELECT * FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
+        worker.process_assessment(latest(), workflow)
+        assert latest()["result"]["employer_retry"]
+        repeat = enqueue_run(conn, "live")
+        assert not version_posting(conn, posting, profile, "model", repeat)
+        conn.execute("UPDATE assessments SET retry_after=now() - interval '1 second' WHERE job_id=%s", (job_id,))
+        if repost:
+            refreshed = {**posting, "url": posting["url"].removesuffix("1001") + "1002", "key": "employer-retry:copy"}
+        else:
+            refreshed = {**posting, "url": posting["url"] + "?updated"}
+        assert ingest_posting(conn, refreshed, profile, "model", repeat)[1]
+        assert not ingest_posting(conn, refreshed, profile, "model", repeat)[1]
+        worker.process_assessment(latest(), workflow)
+        assert verifier.call_count == 2
+        assert "Add verified experience" in latest()["result"]["reason"]
+        assert not version_posting(conn, posting, profile, "model", enqueue_run(conn, "live"))
+        conn.rollback()

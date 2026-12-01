@@ -116,6 +116,11 @@ def test_existing_reposts_preserve_tracked_history_and_presence(monkeypatch):
         assert ingest_posting(conn, second, profile, 'manual', run) == (first_id, False, 'tracked')
         events = conn.execute('SELECT status FROM application_events WHERE job_id=%s ORDER BY id', (first_id,)).fetchall()
         assert [event['status'] for event in events] == ['Submitted', 'Incomplete', 'Not applied yet']
+        changed = {**second, 'title': 'Principal Agent Engineer',
+                   'description': 'Lead agent architecture and develop autonomous systems. ' * 10}
+        assert ingest_posting(conn, changed, profile, 'manual', run)[:2] == (second_id, True)
+        assert conn.execute('SELECT duplicate_of FROM jobs WHERE id=%s', (second_id,)).fetchone()['duplicate_of'] is None
+        assert conn.execute('SELECT status FROM application_events WHERE job_id=%s ORDER BY id', (first_id,)).fetchall() == events
         conn.rollback()
 
 
@@ -180,3 +185,36 @@ def test_global_remote_reposts_override_office_labels_only_with_matching_eligibi
     assert set(identity_keys(first)).isdisjoint(identity_keys({**second, 'location_scope': 'excluded'}))
     ordinary = {**first, 'description': 'Remote work available for the right candidate. ' * 10}
     assert set(identity_keys(ordinary)).isdisjoint(identity_keys({**ordinary, 'location': 'Amsterdam', 'url': second['url']}))
+
+
+def test_repost_can_diverge_after_copy_match_and_backfill(monkeypatch):
+    import os
+    import pytest
+    from rolewatch.store import (backfill_job_identities, db, enqueue_run, ingest_posting,
+                                 initialize, posting_id, record_status)
+    test_db = os.getenv('ROLEWATCH_TEST_DB_URL')
+    if not test_db:
+        pytest.skip('requires a disposable Postgres database')
+    monkeypatch.setenv('DATABASE_URL', test_db)
+    initialize()
+    first = {'key': 'repost-first', 'company': 'Acme', 'title': 'Data Engineer', 'location': 'Remote Brazil',
+             'url': 'https://job-boards.greenhouse.io/acme/jobs/9101',
+             'description': 'Build and operate reliable data pipelines. ' * 10}
+    second = {**first, 'key': 'repost-second', 'url': 'https://job-boards.greenhouse.io/acme/jobs/9102'}
+    changed = {**second, 'title': 'Principal Agent Engineer',
+               'description': 'Lead agent architecture and develop autonomous systems. ' * 10}
+    profile = {'facts': [], 'languages': []}
+    with db() as conn:
+        run = enqueue_run(conn, 'live')
+        canonical, queued, _ = ingest_posting(conn, first, profile, 'manual', run)
+        assert queued
+        assert ingest_posting(conn, second, profile, 'manual', run)[:2] == (canonical, False)
+        assert conn.execute('SELECT count(*) AS n FROM assessments WHERE job_id=%s', (canonical,)).fetchone()['n'] == 1
+        record_status(conn, canonical, 'Submitted')
+        backfill_job_identities(conn)
+        backfill_job_identities(conn)
+        alternate, queued, _ = ingest_posting(conn, changed, profile, 'manual', run)
+        assert alternate == posting_id(second) and queued
+        assert conn.execute('SELECT status FROM jobs WHERE id=%s', (canonical,)).fetchone()['status'] == 'Submitted'
+        assert conn.execute('SELECT title FROM jobs WHERE id=%s AND duplicate_of IS NULL', (alternate,)).fetchone()['title'] == changed['title']
+        conn.rollback()

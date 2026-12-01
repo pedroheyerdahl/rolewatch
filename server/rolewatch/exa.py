@@ -11,7 +11,7 @@ from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, _BOARDS, _fetch_json,
 from .criteria import configured_queries, criteria_from, open_web_queries
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
 from .web_postings import page_closed, public_url, verify_page
-from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
+from .store import (assessment_mode, copy_identities, db, digest, enqueue_run, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence)
 
 # Exa caps a single search at 100 results; take the most we can so discovery misses fewer open postings.
@@ -247,9 +247,16 @@ def verify_leads(run_id, stop_error=None):
             public = ats_lead(posting["url"])
             if public and public[0]["url"] == board_url:
                 posted[public[1]] = posting
-        available = ["ats:" + posting_key(board["kind"], board_url, req).casefold() for req in posted]
         missing = ["ats:" + posting_key(board["kind"], board_url, lead["requisition"]).casefold()
                    for lead in leads if lead["requisition"] not in posted]
+        available = ["ats:" + posting_key(board["kind"], board_url, req).casefold() for req in posted]
+        survivors = {}
+        if missing:
+            residence = criteria_from(profile)["residence"]
+            for available_posting in postings:
+                for copy in copy_identities(available_posting, residence):
+                    survivors.setdefault(copy, available_posting["url"])
+            available.extend(survivors)
         with db() as conn:
             count = 0
             for lead in leads:
@@ -272,6 +279,15 @@ def verify_leads(run_id, stop_error=None):
                         ))""", (board["id"], available, board["kind"] in DETAIL_BOARDS,
                                  "ats:" + key.casefold().rsplit(":", 1)[0] + ":", missing,
                                  posting_id({"key": key}), "ats:" + key.casefold(), board_url, requisition))
+                    if survivors:
+                        copy_keys = list(survivors)
+                        conn.execute("""UPDATE jobs j SET url=(
+                                SELECT live.url FROM unnest(%s::text[],%s::text[]) AS live(key,url)
+                                WHERE live.key = ANY(j.identity_keys) LIMIT 1)
+                            WHERE j.url=%s AND j.status='Not applied yet' AND j.duplicate_of IS NULL
+                            AND j.identity_keys && %s::text[] AND EXISTS (
+                                SELECT FROM job_sources s WHERE s.job_id=j.id AND s.source_id=%s AND s.on_board)
+                            """, (copy_keys, list(survivors.values()), lead["url"], copy_keys, board["id"]))
                     error = "The opening was not listed on the employer board."
                 count += _record_result(conn, run_id, profile, lead, posting, board["id"], "not_listed", error=error)
             conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (count, run_id))

@@ -38,6 +38,8 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS identity_keys text[];
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS duplicate_of text REFERENCES jobs(id);
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS identity_version smallint NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS jobs_identity_keys ON jobs USING gin (identity_keys) WHERE duplicate_of IS NULL;
+CREATE INDEX IF NOT EXISTS jobs_fallback_url ON jobs(url)
+    WHERE duplicate_of IS NULL AND posting->>'url' IS DISTINCT FROM url;
 CREATE TABLE IF NOT EXISTS discovery_leads (
     run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     url text NOT NULL,
@@ -66,6 +68,8 @@ CREATE TABLE IF NOT EXISTS assessments (
 );
 CREATE INDEX IF NOT EXISTS assessments_run ON assessments (run_id);
 CREATE INDEX IF NOT EXISTS assessments_job ON assessments (job_id);
+ALTER TABLE assessments ADD COLUMN IF NOT EXISTS retry_after timestamptz;
+ALTER TABLE assessments ADD COLUMN IF NOT EXISTS retry_generation integer NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS run_postings (
     run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     job_id text NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,

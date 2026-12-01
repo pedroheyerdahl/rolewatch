@@ -45,10 +45,13 @@ def page_closed(markdown):
         r"(?:[.!](?=\s|$)|[.!* \t]*$)", markdown, re.I | re.M))
 
 
+def registrable_domain(url):
+    return _SUFFIXES.privatesuffix(urlsplit(url).hostname) or ''
+
+
 def domain_matches_employer(url, company):
     company_token = re.sub(r'[^a-z0-9]', '', company.casefold())
-    domain = _SUFFIXES.privatesuffix(urlsplit(url).hostname) or ''
-    host_token = domain.partition('.')[0].replace('-', '')
+    host_token = registrable_domain(url).partition('.')[0].replace('-', '')
     return len(company_token) >= 3 and company_token == host_token
 
 

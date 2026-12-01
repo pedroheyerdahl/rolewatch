@@ -69,7 +69,7 @@ Choose chat models that support structured output. The verification model is opt
 
 1. Create or edit the repo's `.env`. Add `EXA_API_KEY=your-key` while keeping the settings above if you want AI screening as well. Discovery works with manual review when you leave the OpenAI settings blank.
 2. Run `docker compose up --build -d --wait` and open [Rolewatch](http://localhost:3039). Set your targets in **Search setup → Search brief** and import a résumé and add languages under **Résumé & skills** before running model screening.
-3. In **Job inbox**, select **Run search**. Supported boards and Exa feed the same opening identity and screening queue. Exa builds its board and open-web queries from your saved titles and work targets. When you require an employer abroad, Rolewatch needs evidence of the hiring employer’s country and your ability to work from your residence. A matching employer site or company profile can supply missing headquarters evidence. Listings with unmet or unconfirmed requirements go to **Screened out**. Rolewatch reuses assessments for unchanged openings.
+3. In **Job inbox**, select **Run search**. Supported boards and Exa feed the same opening identity and screening queue. Exa builds its board and open-web queries from your saved titles and work targets. When you require an employer abroad, Rolewatch needs evidence of the hiring employer’s country and your ability to work from your residence. A company site or profile linked to the posting or its board can supply missing headquarters evidence. Listings with unmet or unconfirmed requirements go to **Screened out**. A later search can retry unconfirmed employer evidence after a day.
 
 ### Schedule searches
 

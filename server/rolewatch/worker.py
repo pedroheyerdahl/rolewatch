@@ -136,7 +136,10 @@ def screening_stage(output):
 
 
 def process_assessment(task, graph):
-    config = {"configurable": {"thread_id": task["version"]}}
+    thread_id = task["version"]
+    if generation := task["retry_generation"]:
+        thread_id = f"{thread_id}:{generation}"
+    config = {"configurable": {"thread_id": thread_id}}
     snapshot = graph.get_state(config)
     paused = any(item.interrupts for item in snapshot.tasks)
     if paused:
@@ -158,8 +161,9 @@ def process_assessment(task, graph):
     if paused:
         data["review_question"] = output["review_question"]
     with db() as conn:
-        conn.execute("UPDATE assessments SET state=%s,result=%s,error=NULL WHERE version=%s",
-                     ("review" if paused else "complete", Jsonb(data), task["version"]))
+        conn.execute("""UPDATE assessments SET state=%s,result=%s,error=NULL,
+            retry_after=CASE WHEN %s THEN now()+interval '1 day' END WHERE version=%s""",
+                     ("review" if paused else "complete", Jsonb(data), data.get("employer_retry", False), task["version"]))
         if not paused and task["review"] and task["review"]["decision"] == "decline":
             current = conn.execute(
                 "SELECT current_version,status FROM jobs WHERE id=%s FOR UPDATE", (task["job_id"],),

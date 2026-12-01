@@ -9,9 +9,9 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
-from .collector import employer_headquarters, location_for, portuguese_signal
+from .collector import anonymous_employer, employer_headquarters, location_for, portuguese_signal
 from .criteria import criteria_from
-from .employer import verify_employer
+from .employer import employer_binding, verify_employer
 from .retrieval import retrieve
 from .store import db
 
@@ -119,7 +119,9 @@ def facts_gate(posting: dict, profile: dict, *, verify_country=False) -> dict | 
         description = posting.get("description", "")
         hq, quote = employer_headquarters(description, posting.get("employer_name", posting.get("company", "")))
         source_url = None
-        if not hq and scope == "eligible" and verify_country and (verified := verify_employer(posting)):
+        can_verify = (scope == "eligible" and verify_country and not anonymous_employer(description)
+                      and employer_binding(posting) is not None)
+        if not hq and can_verify and (verified := verify_employer(posting)):
             hq, quote, source_url = verified
         if hq == criteria["residence"]:
             proof = dict(quote=quote, fact_ids=[])
@@ -128,10 +130,12 @@ def facts_gate(posting: dict, profile: dict, *, verify_country=False) -> dict | 
             return result("excluded", "The employer is based in your country of residence.", [proof])
         if not hq:
             portuguese = portuguese_signal(description)
-            if portuguese:
-                return result("deferred", "The posting uses Portuguese and the hiring employer’s country is unconfirmed.",
-                              [dict(quote=portuguese, fact_ids=[])])
-            return result("deferred", "The hiring employer’s country is unconfirmed.")
+            reason = ("The posting uses Portuguese and the hiring employer’s country is unconfirmed." if portuguese
+                      else "The hiring employer’s country is unconfirmed.")
+            decision = result("deferred", reason, [dict(quote=portuguese, fact_ids=[])] if portuguese else None)
+            if can_verify:
+                decision["employer_retry"] = True
+            return decision
         if scope == "unknown":
             return result("deferred", "The posting does not confirm that you can work from your country of residence.",
                           [dict(quote=evidence, fact_ids=[])] if evidence else None)

@@ -88,9 +88,10 @@ def criteria_from(profile: dict) -> dict:
 def migrate_work_criteria(saved: dict) -> dict:
     """Replace the previous built-in work terms in the active brief; keep custom terms."""
     criteria = SearchCriteria(**saved).model_dump()
+    old_predictive_target = "senior hands-on data product engineering, including production pipelines and predictive models"
     previous_data = {
         "data platform architecture", "technical data platform ownership",
-        "senior hands-on data product engineering, including production pipelines and predictive models",
+        old_predictive_target,
         "production data architecture, including substantive domain modeling and database schema design",
     }
     previous_agent = {
@@ -98,7 +99,8 @@ def migrate_work_criteria(saved: dict) -> dict:
         "knowledge graphs", "rag", "mcp infrastructure", "llm and agent evaluation", "ai product infrastructure",
     }
     old_skills = {term.casefold() for term in criteria["skills"]}
-    if "titles" in saved:
+    default_titles = set(SearchCriteria.model_fields["titles"].default) - {"Analytics Engineer"}
+    if old_predictive_target in old_skills or default_titles <= set(criteria["titles"]):
         criteria["titles"] = [title for title in criteria["titles"] if title.casefold() != "senior data scientist"]
     criteria["skills"] = [
         *([DATA_WORK] if old_skills & previous_data else []),
@@ -107,8 +109,6 @@ def migrate_work_criteria(saved: dict) -> dict:
     ]
     criteria["avoid"] = [OFF_TARGET_WORK if term.casefold() == "general product engineering where ai is incidental"
                          else term for term in criteria["avoid"]]
-    if OFF_TARGET_WORK not in criteria["avoid"] and len(criteria["avoid"]) < 12:
-        criteria["avoid"].append(OFF_TARGET_WORK)
     return SearchCriteria(**criteria).model_dump()
 
 

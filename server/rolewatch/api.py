@@ -127,7 +127,8 @@ PUBLISHED = "COALESCE(j.posting#>>'{raw,publishedAt}',j.posting#>>'{raw,first_pu
 JOB_COLUMNS = f"""
        j.id,j.title,j.company,j.url,j.posting->>'location' AS location,
        j.posting->>'salary' AS salary,j.status,j.next_action,
-       j.posting->>'application_url' AS application_url,
+       CASE WHEN j.posting ? 'url' AND j.url IS DISTINCT FROM j.posting->>'url'
+            THEN j.url ELSE j.posting->>'application_url' END AS application_url,
        (SELECT e.recorded_at FROM application_events e WHERE e.job_id=j.id AND e.status=j.status
         ORDER BY e.id DESC LIMIT 1) AS status_changed_at,
        CASE WHEN pg_input_is_valid({PUBLISHED}, 'timestamptz') THEN {PUBLISHED}::timestamptz END AS posted_at,

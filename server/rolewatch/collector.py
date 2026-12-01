@@ -770,7 +770,7 @@ def employer_headquarters(description, company=""):
         prefix += rf"|(?:{name})(?: is| é)"
     patterns = (
         rf"(?:^|(?<=[.!?\n]))[ \t]*(?:[-*#]+[ \t]*)?(?:(?:{prefix})\s+(?:a\s+)?)?"
-        r"(?:headquartered in|headquarters (?:is |are )?(?:located |based )?in|"
+        r"(?:headquartered in|(?:our )?headquarters (?:is |are )?(?:located |based )?in|"
         r"headquarters(?:[ \t]*:|\n)|head office (?:is |located |based )?in|"
         r"(?:temos|empresa com) sede (?:em|no|na))\s+[^.\n;]{1,120}",
         rf"\b(?:{prefix})\s+(?:an?\s+)?([A-Za-z][A-Za-z .-]{{0,25}}?)[ -](?:headquartered|based)\b",
@@ -778,7 +778,8 @@ def employer_headquarters(description, company=""):
     matches = []
     for pattern in patterns:
         for match in re.finditer(pattern, description, re.I | re.M):
-            quote = re.split(r",?\s+(?:(?:with|and)\s+(?:offices|teams|operations|locations|is)|e\s+(?:escritórios|equipes))\b",
+            quote = re.split(r",?\s+(?:with|while|where|and\s+(?:is|has|serves|operates)|"
+                             r"com\s+(?:escritórios|equipes|clientes)|e\s+(?:escritórios|equipes))\b",
                              match[0].strip(" #-*\t"), maxsplit=1, flags=re.I)[0].rstrip(", ")
             if company:
                 quote = re.split(rf",\s+{re.escape(company)}\s+(?:also\s+)?(?:has|operates)\b", quote,
@@ -792,11 +793,8 @@ def employer_headquarters(description, company=""):
             for code, alias in (("US", r"united states|u\.?s\.?a?\.?"), ("GB", r"united kingdom|u\.?k\.?"), ("BR", "brasil|brazilian")):
                 if re.search(r"\b(?:" + alias + r")\b", text):
                     countries.add(code)
-            # A postal state after a city is meaningful in an explicit headquarters clause.
-            if re.search(r",\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|"
-                         r"MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|"
-                         r"TN|TX|UT|VT|VA|WA|WV|WI|WY)(?:\s+\d{5})?(?:$|[,.])", place):
-                countries.add("US")
+            if not countries and _BRAZIL.search(text):
+                countries.add("BR")
             if len(countries) == 1:
                 matches.append((next(iter(countries)), quote))
     return matches[0] if len({country for country, _ in matches}) == 1 else (None, None)
@@ -847,7 +845,7 @@ def location_for(evidence, residence):
     # Remove exception clauses before deciding which places are included.
     included = re.sub(r"\b(?:except(?: for)?|excluding|not (?:available|eligible|hiring) in|not open to)\s+[^.;|]+", "", text, flags=re.I)
     countries, regions = covered(included)
-    worldwide = bool(re.search(r"\b(?:worldwide|world|global|international|anywhere(?!\s+in\b))\b", included, flags=re.I))
+    worldwide = bool(re.search(r"\b(?:worldwide|world|global(?:ly)?|international|anywhere(?!\s+in\b))\b", included, flags=re.I))
     if worldwide or residence in countries:
         return "eligible" if _REMOTE.search(included.casefold()) or worldwide or regions else "unknown"
     if regions or countries:
@@ -869,13 +867,53 @@ def office_location_line(description):
             return lines[0].strip()
 
 
-def remote_location_line(description, residence):
-    """Find an explicit remote hiring area when structured location is incomplete."""
-    for match in re.finditer(r"\b(?:this (?:role|position) is )?(?:fully |100% )?remote "
-                             r"(?:in|from|within|across)\s+[^.\n;]{1,120}", description, re.I):
-        quote = match[0]
-        if location_for(quote, residence) != "unknown":
-            return quote
+_ROLE = r"(?:this|the)\s+(?:role|position|job|opening)"
+_REMOTE_HIRING = re.compile(
+    rf"^(?:{_ROLE}\s+(?:is\s+|can be (?:performed|worked)\s+)|"
+    r"(?:candidates|you)\s+(?:can|may)\s+(?:also\s+)?(?:work\s+)?|(?:location|workplace):\s*)?"
+    r"(?:fully\s+|100%\s+)?remote(?:\s+work)?\s+(?:(?:in|from|within|across)\s+\S|worldwide\b|globally\b)", re.I,
+)
+_HIRING_RESTRICTIONS = re.compile(
+    rf"^(?:{_ROLE}\s+(?:(?:cannot|can['’]t|may not|must not|is not)\s+(?:be (?:performed|worked)\s+)?"
+    r"remote\s+(?:in|from|within|across)\s+(?P<remote>.+)|"
+    r"(?:is|requires)\s+(?:(?:strictly|fully|\d+\s+days?)\s+)?(?:hybrid|on[ -]?site|in[ -]office)\b)|"
+    r"(?:candidates|applicants)\s+(?:based\s+)?in\s+(?P<candidates>.+?)\s+"
+    r"(?:are (?:ineligible|not eligible|not accepted)|(?:cannot|can['’]t|may not) apply)\b)", re.I,
+)
+_AREA_EXCEPTION = re.compile(r"\b(?:excluding|except(?: for)?|not (?:available|eligible|hiring) in|not open to)\s+(.+)", re.I)
+
+
+def posting_location(description, residence, scope):
+    """Use only role-specific restrictions and use all advertised remote alternatives."""
+    eligible = excluded = None
+    for sentence in re.split(r"(?<=[.!?])\s+|[\n;]+", description):
+        quote = sentence.strip().lstrip("#*-• ").strip()
+        if match := _HIRING_RESTRICTIONS.match(quote):
+            area = match["remote"] or match["candidates"]
+            if area is None or location_for(f"Remote from {area}", residence) == "eligible":
+                return quote, "excluded"
+        if not _REMOTE_HIRING.match(quote) or quote.endswith("?"):
+            continue
+        if exception := _AREA_EXCEPTION.search(quote):
+            if location_for(f"Remote from {exception[1]}", residence) == "eligible":
+                return quote, "excluded"
+        if residence == "BR" and _BRAZIL_EXCEPTION.search(quote.casefold()):
+            return quote, "excluded"
+        if scope == "unknown":
+            outcome = location_for(quote, residence)
+            if outcome == "eligible":
+                eligible = eligible or quote
+            elif outcome == "excluded":
+                excluded = excluded or quote
+    if scope == "unknown":
+        office = office_location_line(description)
+        if office:
+            return office, "excluded"
+    if eligible:
+        return eligible, "eligible"
+    if excluded:
+        return excluded, "excluded"
+    return None, scope
 
 
 def _location(kind, raw):

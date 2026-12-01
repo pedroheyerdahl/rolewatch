@@ -200,7 +200,7 @@ def test_remote_hiring_evidence_and_linked_employer_site_can_confirm_a_role(monk
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     monkeypatch.setattr(exa_client, "post", lambda *_: {"results": [
         {"url": "https://other.example.org/companies/examplerobotics", "text": "Headquarters: Portugal"},
-        {"url": "https://examplerobotics.com/about", "text": "Headquarters: Chicago, IL."},
+        {"url": "https://examplerobotics.com/about", "text": "Headquarters: Chicago, Illinois, United States.\n[Careers](https://job-boards.greenhouse.io/examplerobotics/jobs/1)"},
     ]})
     assert graph.gate({"input": {"mode": "model", "posting": p, "profile": profile}}) == {}
 
@@ -216,7 +216,67 @@ def test_employer_proof_accepts_matching_company_profile_only(monkeypatch):
     monkeypatch.setattr(exa_client, "post", lambda *_: {"results": [
         {"url": "https://www.linkedin.com/posts/exampletechnologies_hiring", "text": "Headquarters: Brazil"},
         {"url": "https://www.linkedin.com/company/example-services", "text": "Headquarters: Brazil"},
-        {"url": "https://www.linkedin.com/company/example-technologies", "text": "# Example Technologies\n- Headquarters: Austin, Texas, United States."},
+        {"url": "https://www.linkedin.com/company/example-technologies", "text": "# Example Technologies\n- Headquarters: Austin, Texas, United States.\nWebsite: https://exampletechnologies.com/"},
     ]})
-    assert verify_employer({"company": "Example Technologies"}) == (
+    assert verify_employer({"company": "Example Technologies", "url": "https://exampletechnologies.com/careers/data"}) == (
         "US", "Headquarters: Austin, Texas, United States", "https://www.linkedin.com/company/example-technologies")
+
+
+@pytest.mark.parametrize(("description", "ats_location", "expected"), [
+    ("This job cannot be performed remote from Brazil.", "Remote", "excluded"),
+    ("Our support team works remote in Brazil.", "Remote", "unknown"),
+    ("This role is remote from the United States. Candidates may also work remote from Brazil.", "Remote", "brazil"),
+    ("This role is fully remote across Latin America. Candidates based in Brazil are ineligible.", "Remote LATAM", "excluded"),
+    ("This role is remote across Latin America, excluding Brazil.", "Remote LATAM", "excluded"),
+    ("This job is onsite. Our support team works remote in Brazil.", "Remote LATAM", "excluded"),
+    ("This role is remote from Brazil.", "Remote LATAM excluding Brazil", "excluded"),
+])
+def test_hiring_area_evidence_belongs_to_this_opening(description, ats_location, expected):
+    from rolewatch.store import screening_posting
+    assert screening_posting({"location": ats_location, "description": description}, "BR")["location_scope"] == expected
+
+
+@pytest.mark.parametrize(("description", "country"), [
+    ("Our headquarters are in the United States.", "US"),
+    ("Headquartered in São Paulo, with customers in the United States.", "BR"),
+    ("Headquartered in an undisclosed location, with customers in the United States.", None),
+    ("Headquarters: Toronto, CA.", None),
+])
+def test_headquarters_uses_the_address_in_the_employer_statement(description, country):
+    from rolewatch.collector import employer_headquarters
+    assert employer_headquarters(description, "Example")[0] == country
+
+
+def test_an_unrelated_same_name_domain_cannot_verify_an_employer(monkeypatch):
+    from rolewatch import exa_client
+    from rolewatch.employer import verify_employer
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    monkeypatch.setattr(exa_client, "post", lambda *_: {"results": [
+        {"url": "https://examplebound.co.uk/about", "text": "Headquarters: United Kingdom."},
+    ]})
+    assert verify_employer({"company": "Examplebound", "url": "https://examplebound.com.br/jobs/data"}) is None
+
+
+def test_an_employer_lookup_miss_expires_and_provider_errors_defer(monkeypatch):
+    from rolewatch import employer, exa_client
+    from unittest.mock import Mock
+    from rolewatch.store import screening_posting
+
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    clock = Mock(return_value=0)
+    monkeypatch.setattr(employer, "time", clock, raising=False)
+    response = Mock(side_effect=[exa_client.ExaError("Exa returned HTTP 429.", stop=True), {"results": [
+        {"url": "https://exampleevidence.com/about", "text": "Our headquarters are in the United States."},
+    ]}])
+    monkeypatch.setattr(exa_client, "post", response)
+    posting = screening_posting({"company": "Exampleevidence", "url": "https://exampleevidence.com/jobs/data",
+                                 "description": "Build data pipelines.", "location": "Remote Brazil",
+                                 "salary": "Not disclosed", "required_languages": []}, "BR")
+    profile = {"criteria": {"employer_preference": "exclude-local"}, "languages": []}
+    state = {"input": {"mode": "model", "posting": posting, "profile": profile}}
+    first = graph.gate(state)["result"]
+    assert first["outcome"] == "deferred" and first["employer_retry"]
+    assert graph.gate(state)["result"]["outcome"] == "deferred"
+    assert response.call_count == 1
+    clock.return_value = 86401
+    assert graph.gate(state) == {}
