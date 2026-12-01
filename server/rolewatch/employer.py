@@ -73,6 +73,8 @@ def _lookup(company, domain, board, _day):
 
 def employer_binding(posting):
     """Identify the publication or board that any external proof must belong to."""
+    if anonymous_employer(posting.get("description", "")):
+        return None
     company = posting.get("employer_name", posting.get("company", "")).strip()
     company = re.sub(r"(?:\.(?:com|net|io)|[ ,]+(?:inc|llc|ltd)\.?)$", "", company, flags=re.I)
     url = public_url(posting.get("url"))
@@ -86,7 +88,5 @@ def employer_binding(posting):
 
 
 def verify_employer(posting):
-    if not os.getenv("EXA_API_KEY", "").strip() or anonymous_employer(posting.get("description", "")):
-        return None
-    if binding := employer_binding(posting):
+    if os.getenv("EXA_API_KEY", "").strip() and (binding := employer_binding(posting)):
         return _lookup(*binding, int(time()) // 86400)

@@ -810,7 +810,10 @@ def portuguese_signal(description):
     return None
 
 
-def location_for(evidence, residence):
+_AREA_EXCEPTION = re.compile(r"\b(?:excluding|except(?: for)?|not (?:available|eligible|hiring) in|not open to)\s+([^.;|]+)", re.I)
+
+
+def location_for(evidence, residence, *, restrictions_only=False):
     """Evaluate location labels conservatively, preserving unsupported wording as unknown."""
     text = evidence
     aliases = {"BR": "brazil", "US": "united states", "GB": "united kingdom"}
@@ -833,17 +836,18 @@ def location_for(evidence, residence):
 
     if residence == "BR" and _BRAZIL_EXCEPTION.search(text.casefold()):
         return "excluded"
-    if _OFFICE.search(text.casefold()):
+    if not restrictions_only and _OFFICE.search(text.casefold()):
         return "excluded"
     # An exception applies to every named country or region in its list.
-    excluded_parts = re.findall(r"\b(?:except(?: for)?|excluding|not (?:available|eligible|hiring) in|not open to)\s+([^.;|]+)", text, flags=re.I)
-    if any(residence in covered(part)[0] for part in excluded_parts):
+    if any(residence in covered(part)[0] for part in _AREA_EXCEPTION.findall(text)):
         return "excluded"
     country = aliases.get(residence, _COUNTRIES["names"].get(residence, "").casefold())
     if country and re.search(r"\b" + re.escape(country) + r"\s+(?:is )?(?:excluded|ineligible)", text, flags=re.I):
         return "excluded"
+    if restrictions_only:
+        return "unknown"
     # Remove exception clauses before deciding which places are included.
-    included = re.sub(r"\b(?:except(?: for)?|excluding|not (?:available|eligible|hiring) in|not open to)\s+[^.;|]+", "", text, flags=re.I)
+    included = _AREA_EXCEPTION.sub("", text)
     countries, regions = covered(included)
     worldwide = bool(re.search(r"\b(?:worldwide|world|global(?:ly)?|international|anywhere(?!\s+in\b))\b", included, flags=re.I))
     if worldwide or residence in countries:
@@ -880,9 +884,6 @@ _HIRING_RESTRICTIONS = re.compile(
     r"(?:candidates|applicants)\s+(?:based\s+)?in\s+(?P<candidates>.+?)\s+"
     r"(?:are (?:ineligible|not eligible|not accepted)|(?:cannot|can['’]t|may not) apply)\b)", re.I,
 )
-_AREA_EXCEPTION = re.compile(r"\b(?:excluding|except(?: for)?|not (?:available|eligible|hiring) in|not open to)\s+(.+)", re.I)
-
-
 def posting_location(description, residence, scope):
     """Use only role-specific restrictions and use all advertised remote alternatives."""
     eligible = excluded = None
@@ -894,10 +895,7 @@ def posting_location(description, residence, scope):
                 return quote, "excluded"
         if not _REMOTE_HIRING.match(quote) or quote.endswith("?"):
             continue
-        if exception := _AREA_EXCEPTION.search(quote):
-            if location_for(f"Remote from {exception[1]}", residence) == "eligible":
-                return quote, "excluded"
-        if residence == "BR" and _BRAZIL_EXCEPTION.search(quote.casefold()):
+        if location_for(quote, residence, restrictions_only=True) == "excluded":
             return quote, "excluded"
         if scope == "unknown":
             outcome = location_for(quote, residence)

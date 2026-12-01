@@ -11,7 +11,8 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .collector import ats_lead, posting_key, validate_source
+from .collector import (_location, _salary, ats_lead, employer_headquarters, location_for,
+                        posting_key, posting_location, validate_source)
 from .criteria import criteria_from, migrate_work_criteria
 from .employer import employer_binding
 from .retrieval import embedding_mode
@@ -19,7 +20,7 @@ from .retrieval import embedding_mode
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when the screening rules change so every open posting is assessed again.
 POLICY = "2026-12-v2"
-IDENTITY_VERSION = 1
+IDENTITY_VERSION = 2
 STATUSES = (
     "Not applied yet", "Decided not to apply", "Submitted", "Interviewing",
     "Offer", "Rejected", "Incomplete", "Unknown",
@@ -51,8 +52,9 @@ def posting_id(posting: dict) -> str:
 
 
 def copy_identity(posting):
-    """Match identical descriptions and advertised terms on the same ATS board."""
-    if (posting.get("raw") or {}).get("demo"):
+    """Fingerprint advertised terms independently of a candidate's screening result."""
+    raw = posting.get("raw") or {}
+    if raw.get("demo"):
         return None
     lead = ats_lead(posting.get("url") or "")
     normalize = lambda value: " ".join(str(value or "").casefold().split())
@@ -62,24 +64,22 @@ def copy_identity(posting):
     company = normalize(posting.get("company"))
     if not (lead and lead[1] and company and title and location and len(description) >= 250):
         return None
-    evidence = normalize(posting.get("location_evidence") or location)
+    kind = lead[0]["kind"]
+    _, scope, evidence = _location(kind, raw)
+    if evidence == "Not disclosed":
+        evidence = posting.get("location_evidence") or posting["location"]
+        scope = ("excluded" if posting.get("location_scope") == "excluded"
+                 else location_for(evidence, "BR"))
+    salary, maximum = _salary(kind, raw) if raw and kind == "ashby" else (posting.get("salary"), posting.get("salary_usd_max"))
+    evidence = normalize(evidence or location)
     # Some global remote ads use an office city as the board label, not the work location.
-    if ("remote" in description and "global offices" in description
-            and "local equivalent" in description):
-        evidence = " | ".join(part for part in evidence.split(" | ") if part != location)
+    if ("remote" in description and "global offices" in description and "local equivalent" in description
+            and not re.search(r"\b(?:remote|hybrid|on[ -]?site|only|must)\b", location)):
+        office_labels = set(location.split(" | "))
+        evidence = " | ".join(part for part in evidence.split(" | ") if part not in office_labels)
         location = ""
-    return "copy:" + digest([lead[0]["url"], company, title, description, location,
-                              evidence,
-                              normalize(posting.get("salary")), normalize(posting.get("salary_usd_max")),
-                              normalize(posting.get("location_scope"))])
-
-
-def copy_identities(posting, residence):
-    source_copy = copy_identity(posting)
-    if not source_copy:
-        return set()
-    screened_copy = copy_identity(screening_posting(posting, residence))
-    return {key for key in (source_copy, screened_copy) if key}
+    terms = [lead[0]["url"], company, title, description, location, evidence, salary, maximum, scope]
+    return "copy:" + digest([normalize(term) for term in terms])
 
 
 def identity_keys(posting):
@@ -142,11 +142,12 @@ def remember_identities(conn, job_id, keys):
         WHERE id=%s AND (identity_keys IS NULL OR NOT identity_keys @> %s::text[])""", (keys, job_id, keys))
 
 
-def replace_copy_identity(conn, job_id, keys):
-    copies = [key for key in keys if key.startswith("copy:")]
+def index_posting(conn, job_id, keys):
     conn.execute("""UPDATE jobs SET identity_keys=ARRAY(
-        SELECT key FROM unnest(COALESCE(identity_keys,'{}')) key WHERE key NOT LIKE 'copy:%%') || %s::text[],
-        identity_version=%s WHERE id=%s""", (copies, IDENTITY_VERSION, job_id))
+        SELECT DISTINCT unnest(ARRAY(
+            SELECT key FROM unnest(COALESCE(identity_keys,'{}')) key WHERE key NOT LIKE 'copy:%%'
+        ) || %s::text[])), identity_version=%s
+        WHERE id=%s""", (keys, IDENTITY_VERSION, job_id))
 
 
 def merge_job_identity(conn, duplicate, canonical, keys):
@@ -163,7 +164,7 @@ def merge_job_identity(conn, duplicate, canonical, keys):
 def backfill_job_identities(conn):
     """Index existing rows in application-first order and retain duplicate rows for history."""
     conn.execute("SELECT pg_advisory_xact_lock(111919)")
-    rows = conn.execute("""SELECT j.id,j.url,j.company,j.title,j.posting FROM jobs j
+    rows = conn.execute("""SELECT j.id,j.company,j.title,j.posting FROM jobs j
         LEFT JOIN assessments a ON a.version=j.current_version
         WHERE j.identity_keys IS NULL ORDER BY (j.status<>ALL(%s)), (j.status='Not applied yet'),
         (SELECT max(e.recorded_at) FROM application_events e WHERE e.job_id=j.id) DESC NULLS LAST,
@@ -177,18 +178,17 @@ def backfill_job_identities(conn):
         remember_identities(conn, row["id"], keys)
 
     # Preserve separately tracked records rather than discarding either action.
-    rows = conn.execute("""SELECT j.id,j.url,j.company,j.title,j.posting,j.status,j.next_action
+    rows = conn.execute("""SELECT j.id,j.company,j.title,j.posting,j.status,j.next_action
         FROM jobs j WHERE j.duplicate_of IS NULL AND j.identity_version<>%s
         ORDER BY (j.status<>ALL(%s)), (j.status='Not applied yet' AND j.next_action IS NULL), j.id""",
         (IDENTITY_VERSION, list(APPLIED_STATUSES))).fetchall()
     for row in rows:
         posting = {**row["posting"], **{key: row[key] for key in ("company", "title")}}
-        keys = identity_keys(posting)
-        copies = [key for key in keys if key.startswith("copy:")]
-        replace_copy_identity(conn, row["id"], copies)
+        copies = [copy] if (copy := copy_identity(posting)) else []
+        index_posting(conn, row["id"], copies)
         match = find_job_identity(conn, copies)
         if match and match["id"] != row["id"] and row["status"] == "Not applied yet" and not row["next_action"]:
-            merge_job_identity(conn, row["id"], match["id"], keys)
+            merge_job_identity(conn, row["id"], match["id"], copies)
 
 
 def search_times(conn):
@@ -304,7 +304,6 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 
 def screening_posting(posting: dict, residence: str) -> dict:
     """Prepare the same screening facts for new assessments and historical replay."""
-    from .collector import _location, _salary, employer_headquarters, location_for, posting_location
     raw = posting.get("raw")
     name = raw.get("company_name") if isinstance(raw, dict) else None
     if isinstance(name, str) and name.strip():
@@ -439,16 +438,12 @@ def ingest_posting(conn, posting, profile, mode, run_id):
     if incoming_lead:
         fallbacks = conn.execute("""SELECT id,posting,identity_keys FROM jobs WHERE url=%s
             AND posting->>'url' IS DISTINCT FROM url AND duplicate_of IS NULL""", (posting["url"],)).fetchall()
-    copies = copy_identities(posting, criteria_from(profile)["residence"]) if fallbacks or not match else set()
+    copies = [key for key in keys if key.startswith("copy:")]
     for row in fallbacks:
         original = ats_lead(row["posting"].get("url") or "")
         if (original and original[0]["url"] == incoming_lead[0]["url"]
-                and original[1] != incoming_lead[1] and copies.isdisjoint(row["identity_keys"] or [])):
+                and original[1] != incoming_lead[1] and set(copies).isdisjoint(row["identity_keys"] or [])):
             conn.execute("UPDATE jobs SET url=posting->>'url' WHERE id=%s", (row["id"],))
-    copy_match = False
-    if not match:
-        match = find_job_identity(conn, sorted(copies))
-        copy_match = bool(match and match["id"] != native)
     # Older indexed records predate UUID aliases. Search only matching employer/title rows.
     uuid_keys = [key for key in keys if key.startswith("uuid:")]
     if uuid_keys and posting["key"].startswith("web:") and (not match or match["id"] == native):
@@ -464,6 +459,11 @@ def ingest_posting(conn, posting, profile, mode, run_id):
         if candidates:
             match = min(candidates, key=lambda row: (row["status"] not in APPLIED_STATUSES,
                         row["status"] == "Not applied yet", row["key"].startswith("web:"), row["id"]))
+    if not match and (copy := find_job_identity(conn, copies)) and copy["id"] != native:
+        job_id = copy["id"]
+        if copy["status"] != "Not applied yet":
+            return job_id, False, "tracked"
+        return job_id, reuse_assessment(conn, copy["current_version"], job_id, run_id), "verified"
     # A web sighting must not replace a still-active native board representation,
     # including when the canonical ID was originally created from the web page.
     active_board = match and posting["key"].startswith("web:") and conn.execute(
@@ -471,26 +471,21 @@ def ingest_posting(conn, posting, profile, mode, run_id):
         (match["id"],)).fetchone()
     if match and (active_board or match["id"] != native):
         job_id = match["id"]
-        if copy_match:
-            if match["status"] != "Not applied yet":
-                return job_id, False, "tracked"
-            queued = reuse_assessment(conn, match["current_version"], job_id, run_id)
-            return job_id, queued, "verified"
-        remember_identities(conn, job_id, keys)
         if match["status"] != "Not applied yet":
+            remember_identities(conn, job_id, [key for key in keys if key not in copies])
             return job_id, False, "tracked"
         if active_board or suppression == "known":
+            remember_identities(conn, job_id, [key for key in keys if key not in copies])
             record_run_posting(conn, run_id, job_id, "reused")
             return job_id, False, "verified"
         queued = version_posting(conn, {**posting, "key": match["key"]}, profile, mode, run_id)
-        replace_copy_identity(conn, job_id, keys)
+        index_posting(conn, job_id, keys)
         return job_id, queued, "verified"
     if suppression == "known":
         return None, False, suppression
     conn.execute("UPDATE jobs SET duplicate_of=NULL WHERE id=%s AND duplicate_of IS NOT NULL", (native,))
     queued = version_posting(conn, posting, profile, mode, run_id)
-    remember_identities(conn, native, keys)
-    replace_copy_identity(conn, native, keys)
+    index_posting(conn, native, keys)
     return native, queued, suppression or "verified"
 
 

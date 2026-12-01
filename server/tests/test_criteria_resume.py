@@ -336,6 +336,8 @@ def test_migrating_the_old_brief_removes_off_target_work_and_preserves_custom_ch
 
 @pytest.mark.skipif(not os.getenv("ROLEWATCH_TEST_DB_URL"), reason="requires a disposable Postgres database")
 def test_screening_upgrade_migrates_and_queues_existing_open_jobs_once(monkeypatch):
+    from contextlib import nullcontext
+    from rolewatch import store
     from rolewatch.store import POLICY, db, enqueue_run, initialize, posting_id, record_presence, version_posting
     from psycopg.types.json import Jsonb
 
@@ -350,27 +352,19 @@ def test_screening_upgrade_migrates_and_queues_existing_open_jobs_once(monkeypat
                "description": "Build data platforms.", "required_languages": [], "salary": "Not disclosed"}
     job_id = posting_id(posting)
     with db() as conn:
-        previous = conn.execute("SELECT data,screening_policy FROM profile").fetchone()
+        monkeypatch.setattr(store, "db", lambda: nullcontext(conn))
         conn.execute("UPDATE profile SET data=%s,screening_policy=NULL", (Jsonb(old),))
         run_id = enqueue_run(conn, "live")
         assert version_posting(conn, posting, old, "manual", run_id)
         record_presence(conn, "migration-test", [job_id])
-    try:
         initialize()
         initialize()
-        with db() as conn:
-            profile = conn.execute("SELECT data,screening_policy FROM profile").fetchone()
-            assert profile["screening_policy"] == POLICY
-            assert profile["data"]["criteria"]["titles"] == ["Senior Data Engineer"]
-            assert [row["state"] for row in conn.execute("SELECT state FROM assessments WHERE job_id=%s AND run_id<>%s", (job_id, run_id))] == ["queued"]
-    finally:
-        with db() as conn:
-            upgraded_runs = conn.execute("SELECT DISTINCT run_id FROM assessments WHERE job_id=%s AND run_id<>%s", (job_id, run_id)).fetchall()
-            for table in ("assessments", "job_sources"):
-                conn.execute(f"DELETE FROM {table} WHERE job_id=%s", (job_id,))
-            conn.execute("DELETE FROM jobs WHERE id=%s", (job_id,))
-            conn.execute("DELETE FROM runs WHERE id=ANY(%s)", ([run_id, *(row["run_id"] for row in upgraded_runs)],))
-            conn.execute("UPDATE profile SET data=%s,screening_policy=%s", (Jsonb(previous["data"]), previous["screening_policy"]))
+        profile = conn.execute("SELECT data,screening_policy FROM profile").fetchone()
+        assert profile["screening_policy"] == POLICY
+        assert profile["data"]["criteria"]["titles"] == ["Senior Data Engineer"]
+        assert conn.execute("SELECT state FROM assessments WHERE job_id=%s AND run_id<>%s",
+                            (job_id, run_id)).fetchall() == [{"state": "queued"}]
+        conn.rollback()
 
 
 def test_migration_preserves_explicit_custom_targets_and_exclusions():

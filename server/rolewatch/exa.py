@@ -11,7 +11,7 @@ from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, _BOARDS, _fetch_json,
 from .criteria import configured_queries, criteria_from, open_web_queries
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
 from .web_postings import page_closed, public_url, verify_page
-from .store import (assessment_mode, copy_identities, db, digest, enqueue_run, ingest_posting, lead_suppression,
+from .store import (assessment_mode, copy_identity, db, digest, enqueue_run, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence)
 
 # Exa caps a single search at 100 results; take the most we can so discovery misses fewer open postings.
@@ -252,9 +252,8 @@ def verify_leads(run_id, stop_error=None):
         available = ["ats:" + posting_key(board["kind"], board_url, req).casefold() for req in posted]
         survivors = {}
         if missing:
-            residence = criteria_from(profile)["residence"]
             for available_posting in postings:
-                for copy in copy_identities(available_posting, residence):
+                if copy := copy_identity(available_posting):
                     survivors.setdefault(copy, available_posting["url"])
             available.extend(survivors)
         with db() as conn:

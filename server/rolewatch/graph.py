@@ -9,7 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
-from .collector import anonymous_employer, employer_headquarters, location_for, portuguese_signal
+from .collector import location_for, portuguese_signal
 from .criteria import criteria_from
 from .employer import employer_binding, verify_employer
 from .retrieval import retrieve
@@ -117,10 +117,10 @@ def facts_gate(posting: dict, profile: dict, *, verify_country=False) -> dict | 
                       [dict(quote=posting["salary"], fact_ids=[])])
     if criteria["employer_preference"] == "exclude-local":
         description = posting.get("description", "")
-        hq, quote = employer_headquarters(description, posting.get("employer_name", posting.get("company", "")))
+        quote = posting.get("employer_hq_evidence")
+        hq = posting.get("employer_hq_country") if quote and quote in description else None
         source_url = None
-        can_verify = (scope == "eligible" and verify_country and not anonymous_employer(description)
-                      and employer_binding(posting) is not None)
+        can_verify = scope == "eligible" and verify_country and employer_binding(posting) is not None
         if not hq and can_verify and (verified := verify_employer(posting)):
             hq, quote, source_url = verified
         if hq == criteria["residence"]:

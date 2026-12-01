@@ -157,22 +157,26 @@ def test_first_pass_review_goes_to_verifier_before_human(monkeypatch, postings):
     assert "__interrupt__" not in held
 
 
-def test_screening_defers_unknown_employers_and_unconfirmed_brazil_eligibility():
-    strict = {"facts": [], "languages": ["english", "portuguese"],
-              "criteria": {"employer_preference": "exclude-local"}}
-    base = {"company": "Example Robotics", "location": "LATAM Remote",
-            "description": "Example Robotics is a US-headquartered engineering company.",
-            "required_languages": [], "salary": "Not disclosed"}
-    assert facts_gate(base, strict) is None
-    assert facts_gate({**base, "location": "Remote"}, strict)["outcome"] == "deferred"
-    assert facts_gate({**base, "description": "We build a data platform."}, strict)["outcome"] == "deferred"
-    assert facts_gate({**base, "description": "This position is listed on behalf of a partner company. " + base["description"]},
-                      strict)["outcome"] == "deferred"
-    assert facts_gate({**base, "description": "Temos sede no Brasil. Você vai trabalhar com engenharia de dados."},
-                      strict)["outcome"] == "excluded"
-    portuguese = "Você vai desenvolver pipelines de dados. Nossos benefícios incluem horário flexível. A vaga é remota."
-    assert facts_gate({**base, "description": portuguese}, strict)["outcome"] == "deferred"
-    assert facts_gate({**base, "description": base["description"] + "\n" + portuguese}, strict) is None
+@pytest.mark.parametrize(("description", "location", "expected"), [
+    ("Example Robotics is a US-headquartered engineering company.", "LATAM Remote", None),
+    ("Example Robotics is a US-headquartered engineering company.", "Remote", "deferred"),
+    ("We build a data platform.", "LATAM Remote", "deferred"),
+    ("This position is listed on behalf of a partner company. Example Robotics is a US-headquartered engineering company.",
+     "LATAM Remote", "deferred"),
+    ("Temos sede no Brasil. Você vai trabalhar com engenharia de dados.", "LATAM Remote", "excluded"),
+    ("Você vai desenvolver pipelines de dados. Nossos benefícios incluem horário flexível. A vaga é remota.",
+     "LATAM Remote", "deferred"),
+    ("Example Robotics is a US-headquartered engineering company. Você vai trabalhar com engenharia de dados.",
+     "LATAM Remote", None),
+])
+def test_strict_employer_eligibility(description, location, expected):
+    from rolewatch.store import screening_posting
+
+    profile = {"languages": ["english", "portuguese"], "criteria": {"employer_preference": "exclude-local"}}
+    posting = screening_posting({"company": "Example Robotics", "location": location,
+                                 "description": description, "required_languages": [], "salary": "Not disclosed"}, "BR")
+    decision = facts_gate(posting, profile)
+    assert (decision or {}).get("outcome") == expected
 
 
 def test_portuguese_signal_is_attached_to_unverified_employer():
