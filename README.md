@@ -16,7 +16,7 @@ The API docs are at [localhost:8039/docs](http://localhost:8039/docs). To stop t
 
 ### Host Rolewatch
 
-Expose the Next.js web service over HTTPS and keep FastAPI and Postgres private. Set `API_ORIGIN` on web to the private FastAPI address and `DATABASE_URL` on the API and worker to the same pgvector database. For single-user hosting, set `ROLEWATCH_WEB_PASSWORD` on web and sign in as `rolewatch`. On Railway with WorkOS mode off, the web service returns 503 until you set a password.
+Hosted Rolewatch uses invite-only WorkOS sign-in. Expose the Next.js web service over HTTPS and keep FastAPI and Postgres private. Set `API_ORIGIN` on web to the private FastAPI address and `DATABASE_URL` on the API and worker to the same pgvector database. Railway returns 503 when WorkOS mode is disabled.
 
 For an invite-only pilot, use a separate instance and a dedicated database. Set `ROLEWATCH_AUTH_MODE=workos` on web, API, and worker. Register the web service's HTTPS `/auth/callback` URL in WorkOS and set `ROLEWATCH_AUTH_CALLBACK_URL` to that URL. Set `WORKOS_CLIENT_ID` and `WORKOS_ISSUER` on web and API, `WORKOS_JWKS_URL` on the API, and a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters on web. The WorkOS JWT template must include `email` and `email_verified` for invitation acceptance. See [the environment example](.env.example) for the issuer and JWKS discovery URL.
 

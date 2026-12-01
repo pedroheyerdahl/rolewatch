@@ -45,16 +45,24 @@ jobs:
           npx playwright install --with-deps chromium
           npx playwright test tests/jobs.spec.mjs
 
-      - name: Hosted login test
+      - name: WorkOS browser tests
         env:
-          ROLEWATCH_BROWSER_URL: http://localhost:3140
-          ROLEWATCH_TEST_WEB_PASSWORD: rolewatch-ci
+          ROLEWATCH_TEST_PILOT_URL: http://localhost:3140
+          ROLEWATCH_TEST_UNCONFIGURED_URL: http://localhost:3141
         run: |
-          docker compose run -d --no-deps -e ROLEWATCH_WEB_PASSWORD="$ROLEWATCH_TEST_WEB_PASSWORD" -p 127.0.0.1:3140:3000 web
+          docker compose run -d --no-deps -p 127.0.0.1:3140:3000 \
+            -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE=workos \
+            -e ROLEWATCH_AUTH_CALLBACK_URL="$ROLEWATCH_TEST_PILOT_URL/auth/callback" \
+            -e WORKOS_CLIENT_ID=client_test -e WORKOS_ISSUER=https://api.workos.com/ \
+            -e WORKOS_COOKIE_PASSWORD=rolewatch-ci-fixture-cookie-password web
+          # Railway must stay locked when a stale password is present.
+          docker compose run -d --no-deps -p 127.0.0.1:3141:3000 \
+            -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE= \
+            -e ROLEWATCH_WEB_PASSWORD=rolewatch-ci-obsolete web
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
-            --user "rolewatch:$ROLEWATCH_TEST_WEB_PASSWORD" "$ROLEWATCH_BROWSER_URL/api/health"
+            "$ROLEWATCH_TEST_PILOT_URL/sign-in" --output /dev/null
           cd web
-          npx playwright test tests/access.spec.mjs
+          npx playwright test tests/pilot-auth.spec.mjs
 
       - name: App logs on failure
         if: failure()

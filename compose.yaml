@@ -59,7 +59,6 @@ services:
     restart: unless-stopped
     environment:
       API_ORIGIN: http://api:8000
-      ROLEWATCH_WEB_PASSWORD: ${ROLEWATCH_WEB_PASSWORD:-}
       ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
       ROLEWATCH_AUTH_CALLBACK_URL: ${ROLEWATCH_AUTH_CALLBACK_URL:-}
       WORKOS_CLIENT_ID: ${WORKOS_CLIENT_ID:-}
