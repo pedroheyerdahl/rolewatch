@@ -191,6 +191,10 @@ def test_posting_language_requires_confident_portuguese_body(postings, descripti
       ("Would you prefer employment or to work as a contractor?", False)], False),
     ([("Qual sua expectativa salarial - CLT?", True),
       ("Preferred contract type?", True, "CLT", "PJ")], False),
+    ([("Qual sua expectativa salarial - CLT?", True),
+      ("Have you previously worked as a contractor?", True)], True),
+    ([("Qual sua expectativa salarial - CLT?", True),
+      ("What was your previous contract type?", True, "CLT", "PJ")], True),
     ([("Você já trabalhou em regime CLT?", True)], False),
     (None, False),
 ])

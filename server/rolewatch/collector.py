@@ -282,10 +282,10 @@ def greenhouse_questions(url):
     for question in data["questions"]:
         if not isinstance(question, dict):
             continue
-        labels.append((_plain(question.get("label")), question.get("required") is True))
-        labels.extend((_plain(option.get("label")), False)
-                      for field in question.get("fields") or () if isinstance(field, dict)
-                      for option in field.get("values") or () if isinstance(option, dict))
+        options = [_plain(option.get("label"))
+                   for field in question.get("fields") or () if isinstance(field, dict)
+                   for option in field.get("values") or () if isinstance(option, dict)]
+        labels.append((_plain(question.get("label")), question.get("required") is True, options))
     return labels
 
 

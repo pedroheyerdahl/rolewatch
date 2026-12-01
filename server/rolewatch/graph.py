@@ -211,6 +211,10 @@ def portuguese_evidence(description):
 
 _CLT = re.compile(r"\bCLT\b", re.I)
 _SALARY_EXPECTATION = re.compile(r"expectativa salarial|pretens[aã]o salarial|salary expectations?|desired salary", re.I)
+_CONTRACT_CHOICE = re.compile(
+    r"^(?:contract type|employment type|tipo de contrato)\b|"
+    r"\b(?:prefer(?:red|e|ência)?|open to|willing to|qual tipo de (?:contrato|contrata[cç][aã]o))\b", re.I
+)
 _CONTRACT_ALTERNATIVE = re.compile(r"\b(?:PJ|B2B|pessoa jur[ií]dica|contractor|prestador(?:a)? de servi[cç]os)\b", re.I)
 
 
@@ -230,9 +234,11 @@ def clt_evidence(posting, assessment):
     except (OSError, ValueError) as exc:
         LOG.warning("Greenhouse application terms unavailable for %s (%s)", posting["key"], type(exc).__name__)
         return None
-    if any(_CONTRACT_ALTERNATIVE.search(label) for label, _ in questions):
-        return None
-    return next((label for label, required in questions
+    for label, _, options in questions:
+        if (_SALARY_EXPECTATION.search(label) or _CONTRACT_CHOICE.search(label)) and any(
+                _CONTRACT_ALTERNATIVE.search(text) for text in (label, *options)):
+            return None
+    return next((label for label, required, _ in questions
                  if required and _SALARY_EXPECTATION.search(label) and _CLT.search(label)), None)
 
 
