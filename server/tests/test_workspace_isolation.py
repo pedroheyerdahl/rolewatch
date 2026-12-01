@@ -205,15 +205,15 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(pil
     monkeypatch.setattr(worker, 'process_run', process_run)
     now = datetime.now(ZoneInfo('America/Sao_Paulo')).replace(hour=9, minute=0, second=0, microsecond=0)
     started_at = now - timedelta(hours=2)
-    states = {}
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        assert worker.pilot_pass(pool, states, started_at, now, tick=0)
+    with ThreadPoolExecutor(max_workers=2) as pool, ThreadPoolExecutor(max_workers=2) as workspaces:
+        dispatcher = worker.PilotDispatcher(pool, workspaces, started_at)
+        assert any([turn.result(timeout=8) for turn in dispatcher.dispatch(now, tick=0)])
         assert seen == [(['en'], 'search')]
-        assert set(states) == {alice_id, bob_id}
+        assert set(dispatcher.states) == {alice_id, bob_id}
         with store.workspace_scope('user_alice'), store.db() as conn:
             assert conn.execute('SELECT count(*) FROM runs').fetchone()['count'] == 0
             conn.execute("UPDATE profile SET search_times=ARRAY['08:00']")
-        assert worker.pilot_pass(pool, states, started_at, now, tick=31)
+        assert any([turn.result(timeout=8) for turn in dispatcher.dispatch(now, tick=31)])
         assert seen == [(['en'], 'search'), (['pt'], 'search')]
 
 
@@ -282,12 +282,57 @@ def test_pilot_worker_requeues_claims_after_an_unexpected_failure(pilot_database
 
     real_work = worker.work_once
     now = datetime.now(timezone.utc)
-    states = {}
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool, ThreadPoolExecutor(max_workers=2) as workspaces:
+        dispatcher = worker.PilotDispatcher(pool, workspaces, now)
         monkeypatch.setattr(worker, 'work_once', fail_after_claim)
-        assert not worker.pilot_pass(pool, states, now, now, tick=0)
+        (turn,) = dispatcher.dispatch(now, tick=0)
+        assert not turn.result(timeout=8)
+        assert not dispatcher.dispatch(now, tick=29)
         monkeypatch.setattr(worker, 'work_once', real_work)
         monkeypatch.setattr(worker, 'process_run', lambda run: finished.append(run['id']))
         finished = []
-        assert worker.pilot_pass(pool, states, now, now, tick=31)
+        (turn,) = dispatcher.dispatch(now, tick=31)
+        assert turn.result(timeout=8)
         assert finished == [run_id]
+
+
+def test_a_blocked_search_does_not_hold_up_the_next_workspace(pilot_database, monkeypatch):
+    from datetime import datetime, timezone
+    from threading import Event
+
+    subjects = {store.provision_workspace(subject): subject for subject in ('user_alice', 'user_bob', 'user_carol')}
+    first, second, third = [subjects[key] for key in sorted(subjects)]
+    with store.workspace_scope(first), store.db() as conn:
+        slow_run = store.enqueue_run(conn, 'demo')
+    with store.workspace_scope(second), store.db() as conn:
+        second_run = store.enqueue_run(conn, 'demo')
+    with store.workspace_scope(third), store.db() as conn:
+        third_run = store.enqueue_run(conn, 'demo')
+
+    blocked, release = Event(), Event()
+    completed = []
+
+    def process_run(run):
+        if run['id'] == slow_run:
+            blocked.set()
+            assert release.wait(15)
+        else:
+            completed.append(run['id'])
+
+    monkeypatch.setattr(worker, 'process_run', process_run)
+    now = datetime.now(timezone.utc)
+    with ThreadPoolExecutor(max_workers=4) as assessments, ThreadPoolExecutor(max_workers=2) as workspaces:
+        dispatcher = worker.PilotDispatcher(assessments, workspaces, now)
+        slow_turn, second_turn = dispatcher.dispatch(now, tick=0)
+        try:
+            assert blocked.wait(4)
+            assert second_turn.result(timeout=4)
+            assert completed == [second_run]
+            active_turn, third_turn = dispatcher.dispatch(now, tick=1)
+            assert active_turn is slow_turn
+            assert third_turn.result(timeout=4)
+            assert completed == [second_run, third_run]
+            assert not slow_turn.done()
+        finally:
+            release.set()
+            slow_turn.result(timeout=4)

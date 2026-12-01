@@ -2,7 +2,7 @@
 import logging
 import time
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed, wait
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
 from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import datetime, time as search_time
@@ -27,6 +27,7 @@ LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
 # Assessments wait on the model, so a few run at once.
 CONCURRENT_ASSESSMENTS = 4
+CONCURRENT_WORKSPACES = 2
 
 
 def claim(conn, table: str):
@@ -292,34 +293,58 @@ def work_once(pool, graph=None):
     return bool(run or tasks)
 
 
-def pilot_pass(pool, states: dict[UUID, WorkerState], started_at: datetime, now: datetime, tick: float):
-    with db() as conn:
-        workspace_ids = [row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces ORDER BY id")]
-    for workspace_id in states.keys() - set(workspace_ids):
-        states.pop(workspace_id)
+def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, tick: float) -> bool:
+    try:
+        with bind_workspace(workspace_id):
+            if not state.ready:
+                initialize()
+                with db() as conn:
+                    recover_work(conn)
+                with PostgresSaver.from_conn_string(database_url()) as saver:
+                    saver.setup()
+                state.ready = True
+            check_schedule(state, now, tick)
+            return work_once(pool)
+    except Exception:
+        LOG.exception("Workspace worker pass failed for %s", workspace_id)
+        state.ready = False
+        state.retry_at = tick + 30
+        return False
 
-    did_work = False
-    for workspace_id in workspace_ids:
-        state = states.setdefault(workspace_id, WorkerState(started_at))
-        if tick < state.retry_at:
-            continue
-        try:
-            with bind_workspace(workspace_id):
-                if not state.ready:
-                    initialize()
-                    with db() as conn:
-                        recover_work(conn)
-                    with PostgresSaver.from_conn_string(database_url()) as saver:
-                        saver.setup()
-                    state.ready = True
-                check_schedule(state, now, tick)
-                if work_once(pool):
-                    did_work = True
-        except Exception:
-            LOG.exception("Workspace worker pass failed for %s", workspace_id)
-            state.ready = False
-            state.retry_at = tick + 30
-    return did_work
+
+class PilotDispatcher:
+    def __init__(self, assessments: ThreadPoolExecutor, workspaces: ThreadPoolExecutor, started_at: datetime):
+        self.assessments = assessments
+        self.workspaces = workspaces
+        self.started_at = started_at
+        self.states: dict[UUID, WorkerState] = {}
+        self.active: dict[UUID, Future[bool]] = {}
+        self.last: UUID | None = None
+
+    def dispatch(self, now: datetime, tick: float) -> tuple[Future[bool], ...]:
+        for workspace_id, future in list(self.active.items()):
+            if future.done():
+                future.result()
+                self.active.pop(workspace_id)
+
+        with db() as conn:
+            workspace_ids = {row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces")}
+        for workspace_id in self.states.keys() - workspace_ids - self.active.keys():
+            self.states.pop(workspace_id)
+
+        # Resume after the last workspace served so a busy queue can't monopolize a slot.
+        for workspace_id in sorted(workspace_ids, key=lambda item: (self.last is not None and item <= self.last, item)):
+            if len(self.active) >= CONCURRENT_WORKSPACES:
+                break
+            if workspace_id in self.active:
+                continue
+            state = self.states.setdefault(workspace_id, WorkerState(self.started_at))
+            if tick >= state.retry_at:
+                self.active[workspace_id] = self.workspaces.submit(
+                    workspace_turn, workspace_id, state, self.assessments, now, tick,
+                )
+                self.last = workspace_id
+        return tuple(self.active.values())
 
 
 def main():
@@ -333,9 +358,10 @@ def main():
         ownership.commit()
         if pilot_enabled():
             initialize_pilot()
-            states = {}
-            while True:
-                if not pilot_pass(pool, states, started_at, datetime.now(timezone), time.monotonic()):
+            with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces:
+                dispatcher = PilotDispatcher(pool, workspaces, started_at)
+                while True:
+                    dispatcher.dispatch(datetime.now(timezone), time.monotonic())
                     time.sleep(1)
         else:
             initialize()

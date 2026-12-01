@@ -14,7 +14,7 @@
 
 - [x] Implement workspace provisioning and connection scoping in `server/rolewatch/store.py`. Test concurrent provisioning, same job ID with distinct outcomes, access to an unrelated job, profile and schedule separation, and compatibility with the existing SQL.
 - [x] Wire the verified AuthKit subject through the Next.js proxy to a FastAPI request boundary that fails closed. Invitees receive a scoped session only after provisioning. Test direct requests without credentials and sessions from two accounts, including sign-out and expiry.
-- [x] Route scheduled and queued work and LangGraph checkpoints by workspace. Carry the workspace into assessment threads and cap worker concurrency. Test simultaneous work with different profiles, one poisoned queue, and tenant-specific checkpoints.
+- [x] Route scheduled and queued work and LangGraph checkpoints by workspace. Allow two workspaces to progress concurrently and share a pool capped at four assessments. Test different profiles, recovery from a bad queue, tenant-specific checkpoints, and progress while another search is blocked.
 - [x] Rehearse the owner migration on a disposable copy of the Mac rollback database and verify the profile, schedule, records, and empty invitee workspace.
 - [ ] Configure the WorkOS staging environment and verify the real Google invite, return sign-in, and sign-out on mobile. Review the production cutover separately.
 
@@ -61,4 +61,4 @@ A separate local Compose project can start with a fresh database and distinct po
 - Tested signed API tokens, rejection of uninvited or invalid sessions, workspace ownership, provisioning under concurrency, and isolated LangGraph checkpoints.
 - Tested the hosted AuthKit SDK callback and sign-out with a synthetic identity provider in two separate mobile Chromium sessions. One user’s profile update was invisible to the other. A third, uninvited user was denied. Real WorkOS and Google verification is pending staging access.
 - Rehearsed the migration from a read-only copy of the Mac rollback volume. Matched the owner profile checksum, schedule, and record counts for jobs, application events, runs, sources, saved checkpoints, and both historical baseline tables. The new invitee had an empty workspace and no scheduled searches.
-- The backend suite passed 184 tests and 25 subtests against a fresh pgvector database. The pilot browser checks, the legacy application browser suite, and the production web build passed.
+- The backend suite passed 185 tests and 25 subtests against a fresh pgvector database. The pilot browser checks, the legacy application and password-gate browser checks, and the production web build passed.
