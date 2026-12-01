@@ -14,6 +14,14 @@ Open [Rolewatch](http://localhost:3039) and select **Run search** to scan watche
 
 The API docs are at [localhost:8039/docs](http://localhost:8039/docs). To stop the app and keep your data, use `docker compose down`. Postgres data lives in the Compose volume. Ports can be changed in a local `.env` using [the example](.env.example).
 
+### Host Rolewatch
+
+Expose the Next.js web service over HTTPS and keep FastAPI and Postgres private. Set `API_ORIGIN` on web to the private FastAPI address and `DATABASE_URL` on the API and worker to the same pgvector database. For single-user hosting, set `ROLEWATCH_WEB_PASSWORD` on web and sign in as `rolewatch`. On Railway with WorkOS mode off, the web service returns 503 until you set a password.
+
+For an invite-only pilot, use a separate instance and a dedicated database. Set `ROLEWATCH_AUTH_MODE=workos` on web, API, and worker. Register the web service's HTTPS `/auth/callback` URL in WorkOS and set `ROLEWATCH_AUTH_CALLBACK_URL` to that URL. Set `WORKOS_CLIENT_ID` and `WORKOS_ISSUER` on web and API, `WORKOS_JWKS_URL` on the API, and a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters on web. The WorkOS JWT template must include `email` and `email_verified` for invitation acceptance. See [the environment example](.env.example) for the issuer and JWKS discovery URL.
+
+To invite someone, run `python -m rolewatch.pilot allow person@example.com` in the server environment with `DATABASE_URL` pointing to the pilot database. To move an existing single-user workspace into its owner's WorkOS account, first restore a backup to a separate database. Point `DATABASE_URL` at that copy and run `python -m rolewatch.pilot adopt-owner --expect-database restored_db --subject user_…` before starting the pilot. Use the owner's WorkOS user ID for `--subject`.
+
 ## Use it for your search
 
 1. Open **Search setup → Search brief**. Set your country of residence, additional work authorizations, employer headquarters preference, minimum and target compensation, role titles, desired work, and work to avoid. Titles guide discovery; desired work guides assessment. Unclear eligibility and undisclosed or incomparable pay remain visible for review.

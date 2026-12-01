@@ -338,7 +338,7 @@ def _exact_routes(source, urls, *, strict):
             if strict:
                 raise
             continue
-        path = re.sub(r"/(?:apply|application)$", "", parts.path.rstrip("/"))
+        path = _opening_path(parts)
         lead = detail_board_lead(parts, path)
         if not lead or lead[0]["url"].casefold() != source["url"].casefold():
             if strict:
