@@ -16,7 +16,7 @@ from .baseline import router as baseline_router
 from .calibration import review_scores
 from .collector import SOURCE_KINDS
 from .criteria import SearchCriteria, criteria_from
-from .queues import LOCATION_SCOPE, MATCH, NEEDS_REVIEW, SCREENED_OUT, TO_REVIEW, VISIBLE
+from .queues import DEMO_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, OPEN, REAL_JOB, SCREENED_OUT, TO_REVIEW, VISIBLE
 from .store import search_times, STATUSES, add_source, db, enqueue_run, initialize, initialize_pilot, profile_data, record_status, save_profile
 
 
@@ -125,7 +125,7 @@ def session():
 
 # Which jobs the inbox shows. Demo postings live in their own workspace.
 JOBS = "FROM jobs j LEFT JOIN assessments a ON a.version=j.current_version"
-IN_WORKSPACE = "j.duplicate_of IS NULL AND COALESCE((j.posting->'raw'->>'demo')::boolean,false)=%(demo)s"
+IN_WORKSPACE = f"j.duplicate_of IS NULL AND {DEMO_JOB}=%(demo)s"
 JOB_DATE = "COALESCE(status_changed_at, posted_at, found_at)"
 JOB_ORDER = f"""
     CASE WHEN %(sort)s='newest' THEN COALESCE(posted_at, found_at) END DESC NULLS LAST,
@@ -507,9 +507,7 @@ def update_criteria(criteria: SearchCriteria):
         updated = {**old, "criteria": criteria.model_dump()}
         save_profile(conn, updated)
         if criteria_from(old) != criteria.model_dump():
-            jobs = conn.execute("""SELECT posting FROM jobs j WHERE status='Not applied yet'
-                AND duplicate_of IS NULL AND NOT COALESCE((posting->'raw'->>'demo')::boolean,false)
-                AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)""").fetchall()
+            jobs = conn.execute(f"SELECT j.posting FROM jobs j WHERE {REAL_JOB} AND ({OPEN})").fetchall()
             if jobs:
                 run_id = enqueue_run(conn, "live")
                 conn.execute("UPDATE runs SET state='screening',collection_started_at=now(),sources=%s WHERE id=%s", (Jsonb([{"id": "criteria", "state": "ok"}]), run_id))

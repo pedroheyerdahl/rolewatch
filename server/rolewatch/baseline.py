@@ -5,7 +5,7 @@ from fastapi import APIRouter
 
 from .calibration import validate
 from .collector import ats_lead
-from .queues import DECISION_CASE, REAL_JOB
+from .queues import APPLIED_STATUS_SQL, DECISION_CASE, REAL_JOB
 from .store import db, profile_data
 
 router = APIRouter(prefix="/api/baseline")
@@ -17,7 +17,7 @@ HISTORY = f"""
 WITH decisions AS (
  SELECT j.id, {DECISION_CASE} AS label,
         (SELECT min(e.recorded_at) FROM application_events e WHERE e.job_id=j.id
-         AND e.status IN ('Submitted','Interviewing','Offer','Rejected','Decided not to apply')) AS decided_at
+         AND e.status IN ({APPLIED_STATUS_SQL},'Decided not to apply')) AS decided_at
  FROM jobs j WHERE {REAL_JOB} AND ({DECISION_CASE}) IS NOT NULL
 ), history AS (
  SELECT d.*, screening.version, screening.stratum FROM decisions d

@@ -22,11 +22,10 @@ from .retrieval import embedding_mode
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when the screening rules change so every open posting is assessed again.
 POLICY = "2026-12-agentic-v3"
-STATUSES = (
-    "Not applied yet", "Decided not to apply", "Submitted", "Interviewing",
-    "Offer", "Rejected", "Incomplete", "Unknown",
-)
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
+STATUSES = (
+    "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, "Incomplete", "Unknown",
+)
 STARTER_SOURCES = (
     ("CaptivateIQ", "lever", "https://api.lever.co/v0/postings/captivateiq"),
     ("Sourcegraph", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/sourcegraph91/jobs"),
