@@ -3,11 +3,15 @@ import hashlib
 import json
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from uuid import uuid4
 from urllib.parse import parse_qsl, urlsplit
+from uuid import UUID, uuid4
 
 import psycopg
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -31,13 +35,81 @@ STARTER_SOURCES = (
     ("Genesys", "workday", "https://genesys.wd1.myworkdayjobs.com/wday/cxs/genesys/Genesys/jobs"),
 )
 
+_workspace = ContextVar[UUID | None]("rolewatch_workspace", default=None)
+
+
+class WorkspaceNotFound(LookupError):
+    """The authenticated account has no usable workspace."""
+
+
+def _configured_database_url() -> str:
+    return os.environ.get("DATABASE_URL", DEFAULT_DB_URL)
+
+
+def _workspace_schema(workspace_id: UUID) -> str:
+    return f"rw_{workspace_id.hex}"
+
 
 def database_url() -> str:
-    return os.environ.get("DATABASE_URL", DEFAULT_DB_URL)
+    url = _configured_database_url()
+    workspace_id = _workspace.get()
+    if workspace_id is None:
+        return url
+    options = conninfo_to_dict(url).get("options", "")
+    options = f"{options} -csearch_path={_workspace_schema(workspace_id)},rolewatch_extensions".strip()
+    return make_conninfo(url, options=options)
 
 
 def db():
     return psycopg.connect(database_url(), row_factory=dict_row)
+
+
+@contextmanager
+def workspace_scope(auth_subject: str):
+    """Bind existing queries and checkpoint connections to a verified account's workspace."""
+    with psycopg.connect(_configured_database_url()) as conn:
+        row = conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE auth_subject=%s",
+                           (auth_subject,)).fetchone()
+        if row is None or conn.execute("SELECT to_regnamespace(%s)",
+                                       (_workspace_schema(row[0]),)).fetchone()[0] is None:
+            raise WorkspaceNotFound("No workspace is registered for this account")
+    token = _workspace.set(row[0])
+    try:
+        yield row[0]
+    finally:
+        _workspace.reset(token)
+
+
+def provision_workspace(auth_subject: str) -> UUID:
+    """Create an empty workspace for an invited account in the pilot database."""
+    if not auth_subject.strip():
+        raise ValueError("An authenticated subject is required")
+    with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(111916)")
+        if conn.execute("SELECT to_regclass('public.profile') AS relation").fetchone()["relation"]:
+            raise RuntimeError("Use a dedicated database for pilot workspaces")
+        conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_extensions")
+        conn.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA rolewatch_extensions")
+        extension = conn.execute("SELECT extnamespace::regnamespace::text AS namespace FROM pg_extension "
+                                 "WHERE extname='vector'").fetchone()
+        if extension["namespace"] != "rolewatch_extensions":
+            raise RuntimeError("Use a dedicated database with pgvector in rolewatch_extensions")
+        conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_control")
+        conn.execute("CREATE TABLE IF NOT EXISTS rolewatch_control.workspaces "
+                     "(id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)")
+        existing = conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE auth_subject=%s",
+                                (auth_subject,)).fetchone()
+        if existing:
+            return existing["id"]
+
+        workspace_id = uuid4()
+        schema = _workspace_schema(workspace_id)
+        conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        conn.execute("SELECT set_config('search_path', %s, true)", (f"{schema},rolewatch_extensions",))
+        _initialize_workspace(conn, search_schedule=[])
+        conn.execute("INSERT INTO rolewatch_control.workspaces(id,auth_subject) VALUES (%s,%s)",
+                     (workspace_id, auth_subject))
+        return workspace_id
 
 
 def digest(data) -> str:
@@ -188,13 +260,23 @@ def lead_suppression(conn, url: str, employer: str = "") -> str | None:
 def initialize():
     with db() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(111916)")
-        conn.execute(Path(__file__).with_name("schema.sql").read_text())
-        conn.execute("INSERT INTO profile(data) VALUES (%s) ON CONFLICT DO NOTHING",
-                     (Jsonb({"facts": [], "languages": []}),))
-        backfill_job_identities(conn)
-        if not conn.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
-            for source in STARTER_SOURCES:
-                add_source(conn, *source)
+        workspace_id = _workspace.get()
+        if workspace_id is None:
+            if conn.execute("SELECT to_regnamespace('rolewatch_control') AS namespace").fetchone()["namespace"]:
+                raise RuntimeError("Pilot database initialization requires a workspace")
+        elif conn.execute("SELECT current_schema() AS schema").fetchone()["schema"] != _workspace_schema(workspace_id):
+            raise WorkspaceNotFound("No workspace is registered for this account")
+        _initialize_workspace(conn, search_schedule=[] if workspace_id else None)
+
+
+def _initialize_workspace(conn, *, search_schedule):
+    conn.execute(Path(__file__).with_name("schema.sql").read_text())
+    conn.execute("INSERT INTO profile(data,search_times) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                 (Jsonb({"facts": [], "languages": []}), search_schedule))
+    backfill_job_identities(conn)
+    if not conn.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
+        for source in STARTER_SOURCES:
+            add_source(conn, *source)
 
 
 def assessment_mode(kind: str) -> str:

@@ -3,6 +3,7 @@ import logging
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -197,6 +198,13 @@ def assess(task, graph):
                 settle_run(conn, task["run_id"])
 
 
+def assess_batch(pool, tasks, graph):
+    # Assessment threads need their own copy of the selected workspace context.
+    pending = [pool.submit(copy_context().run, assess, task, graph) for task in tasks]
+    for future in pending:
+        future.result()
+
+
 def scheduled_run(now, started_at, times):
     """Queue a search for the latest daily slot that has passed since the worker started."""
     slot = max((datetime.combine(now.date(), at, tzinfo=now.tzinfo) for at in times if at <= now.time()), default=None)
@@ -263,7 +271,7 @@ def main():
             with db() as conn:
                 run, tasks = claim_work(conn)
             if tasks:
-                list(pool.map(lambda task: assess(task, graph), tasks))
+                assess_batch(pool, tasks, graph)
             elif run:
                 try:
                     process_run(run)
