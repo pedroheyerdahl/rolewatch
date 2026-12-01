@@ -1,5 +1,6 @@
 """Grounded job assessment, conditional evidence research and durable human review."""
 import json
+import logging
 import os
 from functools import lru_cache
 from typing import Literal, TypedDict
@@ -7,6 +8,7 @@ from typing import Literal, TypedDict
 from langchain.chat_models import init_chat_model
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+from openai import APIError
 from pydantic import BaseModel, Field
 
 from .collector import _COUNTRIES
@@ -14,6 +16,8 @@ from .criteria import criteria_from
 from .employer import research
 from .retrieval import retrieve
 from .store import db
+
+LOG = logging.getLogger(__name__)
 
 
 class Evidence(BaseModel):
@@ -61,7 +65,7 @@ class State(TypedDict, total=False):
     eligibility: dict
     employer_name: str | None
     result: dict
-    review_question: str
+    review_question: str | None
     model_calls: int
     input_tokens: int
     output_tokens: int
@@ -101,7 +105,9 @@ from the job description and cite only supplied profile fact IDs. Strong and pla
 need at least one relevant profile fact and an exact job-description quote. An
 exclusion needs a quoted duty, level, or mandatory requirement conflict. Missing
 retrieval evidence does not prove a missing skill. Check explicit requirements
-against the candidate languages and work authorization. Never infer a restriction
+against the candidate languages and work authorization. Record remote scope and employer
+origin in eligibility. Missing information about either leaves the fit outcome intact.
+Never infer a restriction
 from undisclosed compensation or a currency/rate that cannot be compared.
 
 Use needs_review with a short review_question only when a plausible fit hinges on
@@ -181,6 +187,11 @@ def citation(finding, sources):
     return {"quote": quote, "fact_ids": [], "source_url": source["url"]}
 
 
+def eligibility_gaps(eligibility: Eligibility, criteria: dict) -> tuple[bool, bool]:
+    return (eligibility.remote.status == "unknown",
+            criteria["employer_preference"] == "exclude-local" and eligibility.employer.country is None)
+
+
 def eligibility_result(card, eligibility, criteria, sources):
     remote = eligibility.remote.status
     country = eligibility.employer.country
@@ -202,14 +213,13 @@ def eligibility_result(card, eligibility, criteria, sources):
     if employer_required and country == criteria["residence"]:
         return {**data, "outcome": "excluded", "reason": "The hiring employer is based in your country of residence.",
                 "evidence": [employer_proof]}
-    missing = []
-    if remote == "unknown":
-        missing.append("Remote eligibility from your country of residence is unconfirmed.")
-    if employer_required and not country:
-        missing.append("The hiring employer’s home country is unconfirmed.")
-    if missing:
-        return {**data, "outcome": "deferred", "reason": " ".join(missing)}
-    return data
+    need_remote, need_employer = eligibility_gaps(eligibility, criteria)
+    uncertainties = list(data["uncertainties"])
+    if need_remote:
+        uncertainties.append("Remote eligibility from your country of residence is unconfirmed.")
+    if need_employer:
+        uncertainties.append("The hiring employer’s home country is unconfirmed.")
+    return {**data, "uncertainties": list(dict.fromkeys(uncertainties))}
 
 
 def posting_sources(posting):
@@ -277,8 +287,11 @@ def assess(state: State):
 
 
 def needs_research(state):
-    return (state.get("assessment", {}).get("outcome") in ("strong", "plausible", "needs_review")
-            and state["result"]["outcome"] == "deferred" and bool(os.getenv("EXA_API_KEY", "").strip()))
+    if ("eligibility" not in state or state["result"]["outcome"] not in ("strong", "plausible", "needs_review")
+            or not os.getenv("EXA_API_KEY", "").strip()):
+        return False
+    return any(eligibility_gaps(Eligibility.model_validate(state["eligibility"]),
+                                criteria_from(state["input"]["profile"])))
 
 
 def check_eligibility(state: State):
@@ -286,23 +299,30 @@ def check_eligibility(state: State):
     criteria = criteria_from(state["input"]["profile"])
     country = _COUNTRIES["names"][criteria["residence"]]
     initial = Eligibility.model_validate(state["eligibility"])
-    need_remote = initial.remote.status == "unknown"
-    need_employer = criteria["employer_preference"] == "exclude-local" and initial.employer.country is None
+    need_remote, need_employer = eligibility_gaps(initial, criteria)
     external = research(posting, country, need_remote=need_remote, need_employer=need_employer,
                         employer_name=state.get("employer_name"))
     if not external:
         return {}
     sources = [*posting_sources(posting), *external]
-    parsed, usage = invoke(reviewer(os.environ["ROLEWATCH_MODEL"], Eligibility), ELIGIBILITY_PROMPT,
-                           {"title": posting["title"], "company": posting["company"],
-                            "residence_country": country, "sources": sources})
-    followup = Eligibility.model_validate(parsed)
-    eligibility = Eligibility(remote=followup.remote if need_remote else initial.remote,
-                              employer=followup.employer if need_employer else initial.employer)
-    card = state["assessment"]
-    decision = eligibility_result(card, eligibility, criteria, sources)
-    return {"result": decision, **{key: count + state.get(key, 0) for key, count in usage.items()},
-            **({"review_question": card["review_question"]} if decision["outcome"] == "needs_review" else {})}
+    try:
+        parsed, usage = invoke(reviewer(os.environ["ROLEWATCH_MODEL"], Eligibility), ELIGIBILITY_PROMPT,
+                               {"title": posting["title"], "company": posting["company"],
+                                "residence_country": country, "sources": sources})
+    except APIError as exc:
+        LOG.warning("Eligibility follow-up unavailable for %s (%s)", posting["key"], type(exc).__name__)
+        return {}
+    total_usage = {key: count + state.get(key, 0) for key, count in usage.items()}
+    try:
+        followup = Eligibility.model_validate(parsed)
+        eligibility = Eligibility(remote=followup.remote if need_remote else initial.remote,
+                                  employer=followup.employer if need_employer else initial.employer)
+        decision = eligibility_result(state["assessment"], eligibility, criteria, sources)
+    except ValueError as exc:
+        LOG.warning("Eligibility follow-up had invalid evidence for %s (%s)", posting["key"], type(exc).__name__)
+        return total_usage
+    question = decision.get("review_question") if decision["outcome"] == "needs_review" else None
+    return {"result": decision, "review_question": question, **total_usage}
 
 
 def human_review(state: State):
