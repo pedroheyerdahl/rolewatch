@@ -2,6 +2,7 @@ import { devices, expect, test } from '@playwright/test';
 
 const origin = process.env.ROLEWATCH_TEST_PILOT_URL;
 test.skip(!origin, 'Requires the WorkOS pilot fixture');
+test.use(devices['Pixel 7']);
 
 test('pilot protects private pages and APIs before any browser session', async ({ request }) => {
   const home = await request.get(origin, { maxRedirects: 0 });
@@ -18,17 +19,11 @@ test('pilot protects private pages and APIs before any browser session', async (
   expect(logout.status()).toBe(403);
 });
 
-test('the invite sign-in and bad callback screens fit mobile Chrome', async ({ browser }) => {
-  const context = await browser.newContext(devices['Pixel 7']);
-  const page = await context.newPage();
-  try {
-    await page.goto(origin);
-    await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Continue to sign in' })).toHaveAttribute('href', '/auth/start');
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.goto(`${origin}/auth/callback?code=untrusted&state=untrusted`);
-    await expect(page.getByRole('alert').filter({ hasText: 'couldn’t sign you in' })).toBeVisible();
-  } finally {
-    await context.close();
-  }
+test('the invite sign-in and bad callback screens fit mobile Chrome', async ({ page }) => {
+  await page.goto(origin);
+  await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Continue to sign in' })).toHaveAttribute('href', '/auth/start');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.goto(`${origin}/auth/callback?code=untrusted&state=untrusted`);
+  await expect(page.getByRole('alert').filter({ hasText: 'couldn’t sign you in' })).toBeVisible();
 });

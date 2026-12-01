@@ -88,17 +88,19 @@ def _initialize_pilot(conn):
     conn.execute("SELECT pg_advisory_xact_lock(111916)")
     if conn.execute("SELECT to_regclass('public.profile') AS relation").fetchone()["relation"]:
         raise RuntimeError("Use a dedicated database for pilot workspaces")
-    conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_extensions")
-    conn.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA rolewatch_extensions")
+    conn.execute("""
+        CREATE SCHEMA IF NOT EXISTS rolewatch_extensions;
+        CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA rolewatch_extensions;
+        CREATE SCHEMA IF NOT EXISTS rolewatch_control;
+        CREATE TABLE IF NOT EXISTS rolewatch_control.workspaces (
+            id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE);
+        CREATE TABLE IF NOT EXISTS rolewatch_control.invitations (
+            email text PRIMARY KEY, accepted_by text REFERENCES rolewatch_control.workspaces(auth_subject));
+    """)
     extension = conn.execute("SELECT extnamespace::regnamespace::text AS namespace FROM pg_extension "
                              "WHERE extname='vector'").fetchone()
     if extension["namespace"] != "rolewatch_extensions":
         raise RuntimeError("Use a dedicated database with pgvector in rolewatch_extensions")
-    conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_control")
-    conn.execute("CREATE TABLE IF NOT EXISTS rolewatch_control.workspaces "
-                 "(id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)")
-    conn.execute("""CREATE TABLE IF NOT EXISTS rolewatch_control.invitations (
-        email text PRIMARY KEY, accepted_by text REFERENCES rolewatch_control.workspaces(auth_subject))""")
 
 
 def initialize_pilot():
@@ -115,32 +117,27 @@ def allow_workspace_email(email: str):
         conn.execute("INSERT INTO rolewatch_control.invitations(email) VALUES (%s) ON CONFLICT DO NOTHING", (email,))
 
 
-def provision_workspace(auth_subject: str, *, invited_email: str | None = None) -> UUID:
+def provision_workspace(auth_subject: str, invited_email: str) -> UUID:
     """Create an empty workspace for an invited account in the pilot database."""
     if not auth_subject.strip():
         raise ValueError("An authenticated subject is required")
     with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
-        _initialize_pilot(conn)
+        conn.execute("SELECT pg_advisory_xact_lock(111916)")
         existing = conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE auth_subject=%s",
                                 (auth_subject,)).fetchone()
         if existing:
             return existing["id"]
-        if invited_email is not None and not conn.execute(
-            "SELECT 1 FROM rolewatch_control.invitations WHERE email=%s AND accepted_by IS NULL",
-            (invited_email,),
-        ).fetchone():
-            raise WorkspaceNotFound("No invitation is available for this account")
-
         workspace_id = uuid4()
+        conn.execute("INSERT INTO rolewatch_control.workspaces(id,auth_subject) VALUES (%s,%s)",
+                     (workspace_id, auth_subject))
+        invite = conn.execute("""UPDATE rolewatch_control.invitations SET accepted_by=%s
+            WHERE email=%s AND accepted_by IS NULL RETURNING email""", (auth_subject, invited_email)).fetchone()
+        if not invite:
+            raise WorkspaceNotFound("No invitation is available for this account")
         schema = _workspace_schema(workspace_id)
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         conn.execute("SELECT set_config('search_path', %s, true)", (f"{schema},rolewatch_extensions",))
         _initialize_workspace(conn, legacy=False)
-        conn.execute("INSERT INTO rolewatch_control.workspaces(id,auth_subject) VALUES (%s,%s)",
-                     (workspace_id, auth_subject))
-        if invited_email is not None:
-            conn.execute("UPDATE rolewatch_control.invitations SET accepted_by=%s WHERE email=%s",
-                         (auth_subject, invited_email))
         return workspace_id
 
 

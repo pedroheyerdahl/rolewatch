@@ -272,6 +272,13 @@ def check_schedule(state: WorkerState, now: datetime, tick: float):
     state.next_check = tick + 30
 
 
+def prepare_workspace(saver):
+    initialize()
+    with db() as conn:
+        recover_work(conn)
+    saver.setup()
+
+
 def work_once(pool, graph=None):
     with db() as conn:
         run, tasks = claim_work(conn)
@@ -296,11 +303,8 @@ def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, 
     try:
         with bind_workspace(workspace_id):
             if not state.ready:
-                initialize()
-                with db() as conn:
-                    recover_work(conn)
                 with PostgresSaver.from_conn_string(database_url()) as saver:
-                    saver.setup()
+                    prepare_workspace(saver)
                 state.ready = True
             check_schedule(state, now, tick)
             return work_once(pool)
@@ -363,11 +367,8 @@ def main():
                     dispatcher.dispatch(datetime.now(timezone), time.monotonic())
                     time.sleep(1)
         else:
-            initialize()
-            recover_work(ownership)
-            ownership.commit()
             with PostgresSaver.from_conn_string(database_url()) as saver:
-                saver.setup()
+                prepare_workspace(saver)
                 graph = build_graph(saver)
                 state = WorkerState(started_at)
                 while True:
