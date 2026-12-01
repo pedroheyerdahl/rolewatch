@@ -56,17 +56,14 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
             ],
             "costDollars": {"total": 0.007},
         }).encode()
-        leads, cost, _ = exa.search("Hands-on applied AI roles remote from Brazil", "2026-11-18T00:00:00Z")
+        leads, cost, _ = exa.search("Hands-on applied AI roles remote from Brazil")
         sent = request.call_args.args[0]
         body = json.loads(sent.data)
-        assert body["numResults"] == exa.RESULTS_PER_QUERY and body["type"] == "auto" and body["userLocation"] == "BR"
-        assert body["startPublishedDate"] == "2026-11-18T00:00:00Z"
+        assert body["numResults"] == 25 and body["type"] == "auto" and body["userLocation"] == "BR"
         assert set(body["includeDomains"]) == {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co", "apply.workable.com",
                                                "job-boards.greenhouse.io", "boards.greenhouse.io", "myworkdayjobs.com",
                                                "breezy.hr", "jobs.smartrecruiters.com", "teamtailor.com", "careers.flylance.com", "www.onstrider.com", "hirelitt.codelitt.dev"}
         assert sent.full_url == "https://api.exa.ai/search"
-        exa.search("First search")
-        assert "startPublishedDate" not in json.loads(request.call_args.args[0].data)
     assert [lead["url"] for lead in leads] == ["https://jobs.lever.co/acme/abc", "https://job-boards.greenhouse.io/acme/jobs/42"]
     assert leads[0]["highlight"] == "Own context retrieval."
     assert cost == 0.007

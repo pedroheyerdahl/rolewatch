@@ -29,9 +29,13 @@ def test_replay_applies_current_rules_to_frozen_ats_fields(monkeypatch):
                 "profile": {"facts": [], "languages": []}}
     monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(graph, "evaluate", lambda *args: (_ for _ in ()).throw(AssertionError("Expected a location gate")))
-    result = replay([{"stratum": "inbox", "label": "consider", "version": "sample",
-                      "input": envelope}])
-    assert result[0]["current"] == "excluded"
+    frozen, saved = replay([
+        {"stratum": "inbox", "label": "consider", "version": "sample", "input": envelope},
+        {"stratum": "inbox", "label": "consider", "version": "snapshot",
+         "input": {"posting": previous, "profile": envelope["profile"]}},
+    ])
+    assert (frozen["current"], frozen["input_source"]) == ("excluded", "frozen ATS fields")
+    assert (saved["current"], saved["input_source"]) == ("deferred", "saved normalized posting")
     assert previous["location_scope"] == "brazil"
 
 

@@ -96,10 +96,11 @@ def copy_identity(posting):
         return None
     board, _ = lead
     raw = posting.get("raw") or {}
-    labels, workplace, _ = posting_location(board["kind"], raw)
-    # An explicit hiring-area field takes precedence over the offices used as display labels.
-    places = raw.get("screening_locations", labels or [posting.get("location", "")])
-    return (board["url"], description, workplace, tuple(sorted(set(places))), posting.get("salary"))
+    _, workplace, evidence = posting_location(board["kind"], raw)
+    if evidence == "Not disclosed":
+        evidence = posting.get("location") or evidence
+    places = tuple(sorted({place.strip() for place in evidence.split("|")}))
+    return (board["url"], description, workplace, places, posting.get("salary"))
 
 
 def matching_copy(conn, posting):

@@ -140,9 +140,6 @@ def process_assessment(task, graph):
     paused = any(item.interrupts for item in snapshot.tasks)
     if paused:
         output = graph.invoke(Command(resume=task["review"]), config) if task["review"] else snapshot.values
-    elif snapshot.next == ("verify",):
-        # Restart work saved before the old blind-verification node was removed.
-        output = graph.invoke({"input": task["input"]}, config)
     elif snapshot.next:
         # Resume from the checkpoint before the node that was interrupted or failed.
         output = graph.invoke(None, config)

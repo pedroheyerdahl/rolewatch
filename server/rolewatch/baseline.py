@@ -66,7 +66,7 @@ def replay(rows, *, profile=None):
     """Full graph replay; model and embedding providers may incur charges."""
     import os
     from langgraph.checkpoint.memory import MemorySaver
-    from .collector import _normalize, posting_location
+    from .collector import _normalize
     from .graph import build_graph
 
     if not os.getenv("ROLEWATCH_MODEL"):
@@ -84,9 +84,6 @@ def replay(rows, *, profile=None):
                 item["input_source"] = "frozen ATS fields"
             else:
                 posting = envelope["posting"]
-            if isinstance(raw, dict) and not source:
-                _, workplace, location = posting_location(posting["key"].split(":", 1)[0], raw)
-                posting = {**posting, "workplace": workplace, "location_evidence": location}
                 item["input_source"] = "saved normalized posting"
             output = graph.invoke({"input": {"posting": posting, "profile": profile if profile is not None else envelope["profile"], "mode": "model"}},
                                   {"configurable": {"thread_id": row["version"]}})

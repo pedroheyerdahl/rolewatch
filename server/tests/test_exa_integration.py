@@ -624,6 +624,10 @@ def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, mon
     with db() as conn:
         conn.execute("UPDATE runs SET created_at=now()-interval '30 days',state='complete' WHERE id=%s", (older_run,))
         conn.execute("UPDATE runs SET created_at=now()-interval '8 days',state='complete' WHERE id=%s", (newer_run,))
+        sighting = enqueue_run(conn, "search")
+        conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
+                       VALUES (%s,%s,'Data Engineer','','agent:step:00','known')""", (sighting, earlier))
+        conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (sighting,))
     monkeypatch.setattr(exa, "search", lambda *args, **kwargs: ([], 0, {}))
     run = start_search(client)
     worker.process_run(run)
@@ -633,8 +637,34 @@ def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, mon
     assert urls == {earlier, *later[:9]}
 
 
-def test_exact_reposts_share_the_existing_history_and_distinct_hiring_areas_do_not(search_stack):
-    from rolewatch.store import ingest_posting, profile_data
+def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch):
+    client, _ = search_stack
+    url = "https://reopenfixture.com/jobs/engineer"
+    page = ("# Data Engineer\nCompany: ReopenFixture\nLocation: Remote, Brazil\n"
+            "## Responsibilities\nBuild pipelines.\n[Apply now](/apply)", "Data Engineer | ReopenFixture")
+    monkeypatch.setattr(exa, "get_live_pages", lambda urls: dict.fromkeys(urls, page))
+    original = run_exact_links(url)
+    with db() as conn:
+        job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (original,)).fetchone()["job_id"]
+    monkeypatch.setattr(exa, "get_live_pages", lambda urls: dict.fromkeys(urls, ("This position is closed.", "")))
+    run_exact_links(url)
+    with db() as conn:
+        assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone()["on_board"]
+
+    lead = {"url": url, "title": "Data Engineer", "highlight": "Updated posting"}
+    monkeypatch.setattr(exa, "search", lambda *_a, **_k: ([lead], 0, {}))
+    updated = (page[0].replace("Build pipelines.", "Build and operate warehouse pipelines."), page[1])
+    monkeypatch.setattr(exa, "get_live_pages", lambda urls: dict.fromkeys(urls, updated))
+    run = start_search(client)
+    worker.process_run(run)
+    with db() as conn:
+        assert conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s AND url=%s",
+                            (run["id"], url)).fetchone() == {"state": "verified", "job_id": job_id}
+        assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone()["on_board"]
+        assert conn.execute("SELECT count(*) AS n FROM assessments WHERE job_id=%s", (job_id,)).fetchone()["n"] == 2
+
+
+def repost_fixture():
 
     posting = {
         **POSTING, "company": "Repostfixture", "title": "Data Engineer",
@@ -644,6 +674,13 @@ def test_exact_reposts_share_the_existing_history_and_distinct_hiring_areas_do_n
         "location": "Remote Brazil",
         "raw": {"screening_locations": ["Brazil"], "workplaceType": "Remote"},
     }
+    return posting
+
+
+def test_exact_reposts_share_the_existing_history_and_distinct_hiring_areas_do_not(search_stack):
+    from rolewatch.store import ingest_posting, profile_data
+
+    posting = repost_fixture()
     main = {**posting, "key": "repost-first", "url": "https://job-boards.greenhouse.io/repostfixture/jobs/81231"}
     duplicate = {**posting, "key": "repost-copy", "url": "https://job-boards.greenhouse.io/repostfixture/jobs/81232"}
     with db() as conn:
@@ -659,6 +696,56 @@ def test_exact_reposts_share_the_existing_history_and_distinct_hiring_areas_do_n
         assert other != job_id and queued
         assert conn.execute("SELECT status FROM jobs WHERE id=%s", (job_id,)).fetchone()["status"] == "Submitted"
         conn.rollback()
+
+
+def test_teamtailor_reposts_with_different_locations_stay_separate(search_stack):
+    from rolewatch.store import ingest_posting, profile_data
+
+    with db() as conn:
+        run = enqueue_run(conn, "live")
+        jobs = []
+        for req, location in [(81231, "New York, United States"), (81232, "São Paulo, Brazil")]:
+            posting = {**repost_fixture(), "key": f"teamtailor:regionalfixture:{req}", "location": location,
+                       "url": f"https://regionalfixture.teamtailor.com/jobs/{req}-data-engineer",
+                       "raw": {"screening_locations": [], "place_labels": [location], "workplaceType": "Remote"}}
+            jobs.append(ingest_posting(conn, posting, profile_data(conn), "manual", run)[0])
+        assert len(set(jobs)) == 2
+        conn.rollback()
+
+
+def test_expired_repost_link_does_not_hide_live_replacement(search_stack, monkeypatch):
+    from rolewatch.collector import _normalize
+    from rolewatch.store import add_source
+
+    with db() as conn:
+        board = add_source(conn, "Replacement Fixture", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/replacementfixture/jobs")
+    original, replacement = [
+        _normalize(board, {"id": req, "title": "Data Engineer", "content": repost_fixture()["description"],
+                           "absolute_url": f"https://job-boards.greenhouse.io/replacementfixture/jobs/{req}",
+                           "location": {"name": "Remote Brazil"}})
+        for req in (82411, 82412)
+    ]
+    monkeypatch.setattr(exa, "collect", lambda _board: [original])
+    first_run = run_exact_links(original["url"])
+    with db() as conn:
+        job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (first_run,)).fetchone()["job_id"]
+        refresh = enqueue_run(conn, "live")
+        run = conn.execute("SELECT * FROM runs WHERE id=%s", (refresh,)).fetchone()
+    monkeypatch.setattr(worker, "collect", lambda source: [replacement] if source["id"] == board["id"] else [])
+    worker.process_run(run)
+
+    monkeypatch.setattr(exa, "collect", lambda _board: [replacement])
+    run_exact_links(original["url"])
+    with db() as conn:
+        assert conn.execute("""SELECT j.url,s.on_board FROM jobs j JOIN job_sources s ON s.job_id=j.id
+                               WHERE j.id=%s AND s.source_id=%s""", (job_id, board["id"])).fetchone() == {
+            "url": replacement["url"], "on_board": True,
+        }
+    monkeypatch.setattr(exa, "collect", lambda _board: [])
+    run_exact_links(replacement["url"])
+    with db() as conn:
+        assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
+                                (job_id, board["id"])).fetchone()["on_board"]
 
 
 def test_upgrade_reuses_archived_negatives_until_the_posting_changes(search_stack):

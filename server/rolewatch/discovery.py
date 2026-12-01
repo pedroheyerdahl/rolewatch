@@ -108,10 +108,10 @@ def run_search_agent(run_id, receipts):
         leads = []
         if query_info:
             query, domains = query_info
-            receipt.update(query=query, domains=domains, name=query, result_limit=25)
+            receipt.update(query=query, domains=domains, name=query, result_limit=exa.RESULTS_PER_QUERY)
             searches += 1
             try:
-                leads, cost, counts = exa.search(query, open_web=not domains, result_limit=25)
+                leads, cost, counts = exa.search(query, open_web=not domains)
                 receipt.update(seen=len(leads), cost_usd=cost, **counts)
             except exa.SearchError as exc:
                 receipt.update(state="error", error=str(exc), stop=exc.stop)

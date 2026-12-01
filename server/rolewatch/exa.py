@@ -13,9 +13,7 @@ from .web_postings import page_closed, public_url, verify_pages
 from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence)
 
-# Exa caps a single search at 100 results; take the most we can so discovery misses fewer open postings.
-RESULTS_PER_QUERY = 100
-WEB_RESULTS_PER_QUERY = 25
+RESULTS_PER_QUERY = 25
 _SEARCH_DOMAINS = [*_BOARDS, *PUBLIC_JOB_DOMAINS]
 _HN_API = "https://hacker-news.firebaseio.com/v0"
 
@@ -25,14 +23,12 @@ def _canonical_ats_url(parts):
     return greenhouse_embed_url(parts) or urlunsplit(("https", host, _opening_path(parts), "", ""))
 
 
-def search(query: str, since: str | None = None, *, open_web=False, result_limit=None) -> tuple[list[dict], float | None, dict]:
+def search(query: str, *, open_web=False) -> tuple[list[dict], float | None, dict]:
     """Run a board-scoped or employer-blind Exa search."""
-    payload = {"query": query, "type": "auto", "numResults": result_limit or (WEB_RESULTS_PER_QUERY if open_web else RESULTS_PER_QUERY),
+    payload = {"query": query, "type": "auto", "numResults": RESULTS_PER_QUERY,
                "contents": {"highlights": True}}
     if not open_web:
         payload.update(includeDomains=_SEARCH_DOMAINS, userLocation="BR")
-    if since:
-        payload["startPublishedDate"] = since
     result = post("search", payload)
     leads = {}
     rejected = duplicates = 0
@@ -84,8 +80,11 @@ def _save_discovery(conn, run_id, receipts, receipt, leads, *, candidates=False)
         state = "excluded" if suppressed else "pending"
         if candidates and not suppressed:
             native = "ats:" + posting_key(board["kind"], board["url"], requisition).casefold() if board else None
-            known = conn.execute("""SELECT 1 FROM jobs WHERE url=%s OR identity_keys @> ARRAY[%s]::text[]
-                UNION ALL SELECT 1 FROM discovery_leads WHERE url=%s AND job_id IS NOT NULL
+            known = conn.execute("""SELECT 1 FROM jobs j WHERE j.duplicate_of IS NULL
+                AND (j.url=%s OR j.identity_keys @> ARRAY[%s]::text[] OR EXISTS (
+                    SELECT FROM discovery_leads prior WHERE prior.url=%s AND prior.job_id=j.id))
+                AND (j.status<>'Not applied yet' OR EXISTS (
+                    SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board))
                 UNION ALL SELECT 1 FROM known_jobs WHERE id=%s LIMIT 1""",
                 (lead["url"], native, lead["url"],
                  posting_id({"key": native[4:]}) if native else None)).fetchone()
@@ -162,7 +161,8 @@ def discovery_run(run):
                             LEFT JOIN jobs j ON l.board IS NULL AND j.id=l.job_id
                               AND j.status='Not applied yet' AND j.duplicate_of IS NULL AND EXISTS
                                 (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.source_id LIKE 'web:%%' AND s.on_board)
-                            WHERE NOT EXISTS (SELECT FROM discovery_leads current
+                            WHERE l.state IN ('verified','not_listed','unverified','board_unavailable')
+                            AND NOT EXISTS (SELECT FROM discovery_leads current
                                 WHERE current.run_id=%s AND current.query='Open web recheck')
                             GROUP BY l.url
                             HAVING count(j.id)>0 AND max(attempt.created_at)<=now()-interval '7 days'
@@ -218,26 +218,44 @@ def verify_leads(run_id, stop_error=None, *, urls=None):
             if public and public[0]["url"] == board_url:
                 posted[public[1]] = posting
         with db() as conn:
+            missing = {lead["requisition"] for lead in leads} - posted.keys()
+            if missing:
+                _record_board_absences(conn, board, missing)
             count = 0
             for lead in leads:
                 requisition = lead["requisition"]
                 posting = posted.get(requisition)
                 error = None
                 if posting is None:
-                    # An earlier sighting may have matched a job under another identity.
-                    key = posting_key(board["kind"], board_url, requisition)
-                    conn.execute("""UPDATE job_sources s SET on_board=false FROM jobs j
-                        WHERE s.job_id=j.id AND s.source_id=%s AND s.on_board
-                        AND (j.id=%s OR j.identity_keys @> ARRAY[%s]::text[] OR EXISTS (
-                            SELECT FROM discovery_leads prior WHERE prior.job_id=j.id
-                            AND prior.board->>'url'=%s AND prior.requisition=%s AND j.url=prior.url
-                        ))""", (board["id"], posting_id({"key": key}), "ats:" + key.casefold(),
-                                 board_url, requisition))
                     error = "The opening was not listed on the employer board."
                 count += _record_result(conn, run_id, profile, lead, posting, board["id"], "not_listed", error=error)
             conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (count, run_id))
 
     return stopped
+
+
+def _record_board_absences(conn, board, missing):
+    keys = [posting_key(board["kind"], board["url"], req) for req in missing]
+    rows = conn.execute("""SELECT j.id,j.url,
+        (j.id=ANY(%s) OR j.identity_keys && %s OR EXISTS (
+            SELECT FROM discovery_leads prior WHERE prior.job_id=j.id
+            AND prior.board->>'url'=%s AND prior.requisition=ANY(%s))) AS linked
+        FROM job_sources s JOIN jobs j ON s.job_id=j.id WHERE s.source_id=%s AND s.on_board""",
+        ([posting_id({"key": key}) for key in keys], ["ats:" + key.casefold() for key in keys],
+         board["url"], list(missing), board["id"]))
+    absent = []
+    for job in rows:
+        # The current link wins when a live repost replaced the original requisition.
+        current = ats_lead(job["url"])
+        if current and current[0]["url"] == board["url"]:
+            if current[1] in missing:
+                absent.append(job["id"])
+        elif job["linked"]:
+            absent.append(job["id"])
+    if absent:
+        conn.execute("UPDATE job_sources SET on_board=false WHERE source_id=%s AND job_id=ANY(%s)",
+                     (board["id"], absent))
+
 
 def _record_result(conn, run_id, profile, lead, posting, source_id, state, *, error=None):
     """Persist a verified lead and its presence in the same transaction."""
