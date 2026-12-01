@@ -62,7 +62,8 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   const listKey = `${section}:${jobsQuery}`;
   const [pagination, setPagination] = useState({ listKey, index: 0 });
   const page = pagination.listKey === listKey ? pagination.index : 0;
-  const runView = section === 'runs' ? 'history' : section === 'jobs' && queue === 'review' ? 'summary' : null;
+  const runView = section === 'runs' ? 'history'
+    : section === 'jobs' && (queue === 'review' || queue === 'screened_out') ? queue : null;
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
   const [listing, setListing] = useState<({ listKey: string; page: number } & JobBrowse) | null>(null);
@@ -83,7 +84,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   const [busy, setBusy] = useState(false);
   const watching = (runView === 'history'
     ? runs?.some(run => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0)
-    : runView === 'summary' && runSummary?.watching) ?? false;
+    : runView !== null && runSummary?.watching) ?? false;
   const [notice, setNotice] = useState<{ text: string; undo?: { id: string; version: string; decision_id: number } } | null>(null);
 
   const failed = useCallback((fallback: string) => (reason: unknown) =>
@@ -111,7 +112,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     if (runView === 'history') {
       const history = await api<Run[]>('runs');
       if (request === runRequest.current) setRuns(history);
-    } else if (runView === 'summary') {
+    } else if (runView) {
       const summary = await api<RunSummary>('runs/latest');
       if (request === runRequest.current) setRunSummary(summary);
     }
@@ -194,7 +195,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     if (!selected) return;
     await send(`jobs/${selected.id}/review`, 'POST', { decision: 'accept', version: selected.version, note: '' });
     setNotice({ text: 'Job kept' });
-    await Promise.all([showJob(selected.id), refreshJobs()]);
+    await refreshView();
   });
 
   const updateApplication = (status: string) => attempt('Could not update status', async () => {

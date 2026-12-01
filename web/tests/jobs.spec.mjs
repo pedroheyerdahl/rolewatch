@@ -190,6 +190,71 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   expect(requested.some(url => url.searchParams.has('_rsc'))).toBe(false);
 });
 
+const pollingJob = {
+  id: 'polling-fixture', version: 'a'.repeat(64), title: 'Data Engineer', company: 'Example',
+  status: 'Not applied yet', evidence: [], profile_facts: [], uncertainties: [],
+};
+
+const browseResponse = jobs => ({
+  jobs, total: jobs.length, first_detail: jobs[0], totals: {}, facets: { title: [], place: [], status: [] },
+});
+
+const runSummary = watching => ({
+  watching,
+  latest: { phase: 'ready', created_at: '2026-11-24T12:00:00Z', finished_at: null, source_failure_count: 0 },
+});
+
+test('keeping a job starts polling for its reassessment', async ({ page }) => {
+  await page.clock.install();
+  let state = 'review';
+  const review = { ...pollingJob, review_pending: true, review_question: 'Confirm the fit?' };
+  const match = { ...pollingJob, outcome: 'plausible', reason: 'Reassessment complete' };
+  await page.route('**/api/runs/latest', route => route.fulfill({ json: runSummary(state === 'queued') }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({
+    json: browseResponse(state === 'review' ? [review] : state === 'complete' ? [match] : []),
+  }));
+  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({
+    json: state === 'complete' ? match : { ...pollingJob, outcome: state },
+  }));
+  await page.route(`**/api/jobs/${pollingJob.id}/review`, route => {
+    state = 'queued';
+    return route.fulfill({ json: { queued: true } });
+  });
+
+  await page.goto(origin);
+  await expect(page.getByText('Up to date', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Keep job' }).click();
+  await expect(page.getByRole('heading', { name: 'No jobs to review' })).toBeVisible();
+  await expect(page.getByText('Search in progress', { exact: true })).toBeVisible();
+
+  state = 'complete';
+  await page.clock.fastForward(4000);
+  await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await expect(detail.getByText('Reassessment complete', { exact: true })).toBeVisible();
+});
+
+test('Screened out receives new results during an active search', async ({ page }) => {
+  await page.clock.install();
+  let watching = false;
+  let screened = false;
+  await page.route('**/api/runs/latest', route => route.fulfill({ json: runSummary(watching) }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({
+    json: browseResponse(screened ? [{ ...pollingJob, screened_out: true, outcome: 'excluded' }] : []),
+  }));
+
+  await page.goto(origin);
+  await expect(page.getByText('Up to date', { exact: true })).toBeVisible();
+  watching = true;
+  const summary = page.waitForResponse('**/api/runs/latest', { timeout: 5000 });
+  await page.getByRole('link', { name: 'Screened out' }).click();
+  await expect(page.getByRole('heading', { name: 'No screened-out jobs' })).toBeVisible();
+  await (await summary).finished();
+  screened = true;
+  await page.clock.runFor(4000);
+  await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
+});
+
 test('Search runs picks up a scheduled search while the page is open', async ({ page }) => {
   await page.clock.install();
   let runs = [];
