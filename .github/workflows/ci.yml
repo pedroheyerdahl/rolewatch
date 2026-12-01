@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -12,13 +16,6 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [host, image]
-        sample: [1, 2]
-    env:
-      PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.65.1-noble
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,26 +42,12 @@ jobs:
 
       - name: Install browser test packages
         working-directory: web
-        run: npm ci
+        run: |
+          npm ci
+          playwright_version=$(node -p "require('@playwright/test/package.json').version")
+          echo "PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v${playwright_version}-noble" >> "$GITHUB_ENV"
 
-      - name: Install Playwright on runner
-        if: matrix.browser == 'host'
-        working-directory: web
-        run: npx playwright install --with-deps chromium
-
-      - name: Pull official Playwright image
-        if: matrix.browser == 'image'
-        run: docker pull "$PLAYWRIGHT_IMAGE"
-
-      - name: Browser tests on runner
-        if: matrix.browser == 'host'
-        working-directory: web
-        env:
-          ROLEWATCH_BROWSER_URL: http://localhost:3039
-        run: npx playwright test tests/jobs.spec.mjs
-
-      - name: Browser tests in Playwright image
-        if: matrix.browser == 'image'
+      - name: Browser tests
         env:
           ROLEWATCH_BROWSER_URL: http://localhost:3039
         run: |
@@ -73,7 +56,7 @@ jobs:
             --env ROLEWATCH_BROWSER_URL "$PLAYWRIGHT_IMAGE" \
             npx playwright test tests/jobs.spec.mjs
 
-      - name: Start WorkOS test variants
+      - name: WorkOS browser tests
         env:
           ROLEWATCH_TEST_PILOT_URL: http://localhost:3140
           ROLEWATCH_TEST_UNCONFIGURED_URL: http://localhost:3141
@@ -90,20 +73,6 @@ jobs:
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
             "$ROLEWATCH_TEST_PILOT_URL/sign-in" --output /dev/null
 
-      - name: WorkOS browser tests on runner
-        if: matrix.browser == 'host'
-        working-directory: web
-        env:
-          ROLEWATCH_TEST_PILOT_URL: http://localhost:3140
-          ROLEWATCH_TEST_UNCONFIGURED_URL: http://localhost:3141
-        run: npx playwright test tests/pilot-auth.spec.mjs
-
-      - name: WorkOS browser tests in Playwright image
-        if: matrix.browser == 'image'
-        env:
-          ROLEWATCH_TEST_PILOT_URL: http://localhost:3140
-          ROLEWATCH_TEST_UNCONFIGURED_URL: http://localhost:3141
-        run: |
           docker run --rm --init --network host --ipc=host \
             --user "$(id -u):$(id -g)" --volume "$PWD/web:/work" --workdir /work \
             --env ROLEWATCH_TEST_PILOT_URL --env ROLEWATCH_TEST_UNCONFIGURED_URL \
