@@ -209,6 +209,8 @@ def verify_leads(run_id, stop_error=None, *, urls=None):
                 )
             continue
         posted = {}
+        # A verified copy supplies working links when the original is missing from this fetch.
+        listed_urls = {posting["url"] for posting in postings}
         for posting in postings:
             # Use both the documented raw requisition ID and its public ATS URL.
             raw_id = posting["raw"].get("id") or posting["raw"].get("shortcode")
@@ -228,7 +230,8 @@ def verify_leads(run_id, stop_error=None, *, urls=None):
                 error = None
                 if posting is None:
                     error = "The opening was not listed on the employer board."
-                count += _record_result(conn, run_id, profile, lead, posting, board["id"], "not_listed", error=error)
+                count += _record_result(conn, run_id, profile, lead, posting, board["id"], "not_listed",
+                                        error=error, listed_urls=listed_urls)
             conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (count, run_id))
 
     return stopped
@@ -257,11 +260,12 @@ def _record_board_absences(conn, board, missing):
                      (board["id"], absent))
 
 
-def _record_result(conn, run_id, profile, lead, posting, source_id, state, *, error=None):
+def _record_result(conn, run_id, profile, lead, posting, source_id, state, *, error=None, listed_urls=None):
     """Persist a verified lead and its presence in the same transaction."""
     job_id, queued = None, False
     if posting:
-        job_id, queued, state = ingest_posting(conn, posting, profile, assessment_mode("live"), run_id)
+        job_id, queued, state = ingest_posting(conn, posting, profile, assessment_mode("live"), run_id,
+                                               listed_urls=listed_urls)
         if job_id:
             record_presence(conn, source_id, [job_id])
         if state == "tracked":

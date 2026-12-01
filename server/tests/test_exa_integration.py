@@ -713,35 +713,49 @@ def test_teamtailor_reposts_with_different_locations_stay_separate(search_stack)
         conn.rollback()
 
 
-def test_expired_repost_link_does_not_hide_live_replacement(search_stack, monkeypatch):
+@pytest.mark.parametrize(("kind", "refresh_path"), [("greenhouse", "watch"), ("greenhouse", "verify"), ("teamtailor", "verify")])
+def test_expired_repost_link_does_not_hide_live_replacement(search_stack, monkeypatch, kind, refresh_path):
     from rolewatch.collector import _normalize
     from rolewatch.store import add_source
 
+    tenant = f"replacement{kind}{refresh_path}"
+    if kind == "greenhouse":
+        board_url = f"https://boards-api.greenhouse.io/v1/boards/{tenant}/jobs"
+        posting_urls = [f"https://job-boards.greenhouse.io/{tenant}/jobs/{req}" for req in (82411, 82412)]
+    else:
+        board_url = f"https://{tenant}.teamtailor.com/jobs"
+        posting_urls = [f"{board_url}/{req}-data-engineer" for req in (82411, 82412)]
     with db() as conn:
-        board = add_source(conn, "Replacement Fixture", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/replacementfixture/jobs")
+        board = add_source(conn, "Replacement Fixture", kind, board_url)
     original, replacement = [
         _normalize(board, {"id": req, "title": "Data Engineer", "content": repost_fixture()["description"],
-                           "absolute_url": f"https://job-boards.greenhouse.io/replacementfixture/jobs/{req}",
-                           "location": {"name": "Remote Brazil"}})
-        for req in (82411, 82412)
+                           "absolute_url": url, "applyUrl": url + "/apply",
+                           "location": {"name": "Remote Brazil"}, "place_labels": ["Remote Brazil"]})
+        for req, url in zip((82411, 82412), posting_urls, strict=True)
     ]
-    monkeypatch.setattr(exa, "collect", lambda _board: [original])
+    monkeypatch.setattr(exa, "collect", lambda _board, **_kwargs: [original])
     first_run = run_exact_links(original["url"])
     with db() as conn:
         job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (first_run,)).fetchone()["job_id"]
-        refresh = enqueue_run(conn, "live")
-        run = conn.execute("SELECT * FROM runs WHERE id=%s", (refresh,)).fetchone()
-    monkeypatch.setattr(worker, "collect", lambda source: [replacement] if source["id"] == board["id"] else [])
-    worker.process_run(run)
+    monkeypatch.setattr(exa, "collect", lambda _board, **kwargs: [replacement] if
+                        not kwargs.get("exact_urls") or replacement["url"] in kwargs["exact_urls"] else [])
+    if refresh_path == "verify":
+        run_exact_links(replacement["url"])
+    else:
+        with db() as conn:
+            refresh = enqueue_run(conn, "live")
+            run = conn.execute("SELECT * FROM runs WHERE id=%s", (refresh,)).fetchone()
+        monkeypatch.setattr(worker, "collect", lambda source: [replacement] if source["id"] == board["id"] else [])
+        worker.process_run(run)
 
-    monkeypatch.setattr(exa, "collect", lambda _board: [replacement])
     run_exact_links(original["url"])
     with db() as conn:
-        assert conn.execute("""SELECT j.url,s.on_board FROM jobs j JOIN job_sources s ON s.job_id=j.id
+        assert conn.execute("""SELECT j.url,j.posting->>'application_url' AS apply_url,s.on_board
+                               FROM jobs j JOIN job_sources s ON s.job_id=j.id
                                WHERE j.id=%s AND s.source_id=%s""", (job_id, board["id"])).fetchone() == {
-            "url": replacement["url"], "on_board": True,
+            "url": replacement["url"], "apply_url": replacement["application_url"], "on_board": True,
         }
-    monkeypatch.setattr(exa, "collect", lambda _board: [])
+    monkeypatch.setattr(exa, "collect", lambda _board, **_kwargs: [])
     run_exact_links(replacement["url"])
     with db() as conn:
         assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
