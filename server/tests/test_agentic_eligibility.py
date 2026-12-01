@@ -24,8 +24,9 @@ def test_unknown_employer_is_kept_and_portuguese_alone_does_not_exclude():
     local_sources = [{**sources[0], "text": sources[0]["text"].replace("Canada", "Brazil")}]
     assert eligibility_result(card, local, criteria, local_sources)["outcome"] == "excluded"
     invented = assessment(country="BR", country_quote="This company is based in Brazil.")
-    with pytest.raises(ValueError, match="evidence"):
-        eligibility_result(card, invented, criteria, sources)
+    unsupported = eligibility_result(card, invented, criteria, sources)
+    assert unsupported["outcome"] == "strong" and "employer_hq_country" not in unsupported
+    assert unsupported["uncertainties"] == kept["uncertainties"]
 
 
 def test_unknown_remote_scope_is_kept_and_confirmed_conflict_is_excluded():
@@ -38,6 +39,8 @@ def test_unknown_remote_scope_is_kept_and_confirmed_conflict_is_excluded():
     assert kept["outcome"] == "plausible" and kept["location_scope"] == "unknown"
     assert kept["uncertainties"] == ["Remote eligibility from your country of residence is unconfirmed."]
     assert eligibility_result(card, denied, criteria, sources)["outcome"] == "excluded"
+    unsupported = denied.model_copy(update={"remote": denied.remote.model_copy(update={"quote": "Invented"})})
+    assert eligibility_result(card, unsupported, criteria, sources) == kept
 
 
 def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeypatch):
