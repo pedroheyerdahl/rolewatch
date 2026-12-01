@@ -7,9 +7,8 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(len({j['key'] for j in jobs}),len(jobs))
         self.assertIn('BR',next(j for j in jobs if j['key']=='agent')['countries'])
         self.assertEqual(next(j for j in jobs if j['key']=='ambiguous')['location_scope'],'unknown')
-        for key, assessments in FIXTURE_ASSESSMENTS.items():
+        for key, assessment in FIXTURE_ASSESSMENTS.items():
             job=next(j for j in jobs if j['key']==key)
-            for a in assessments:
-                for ev in a['evidence']: self.assertIn(ev['quote'],job['description'])
+            for ev in assessment['evidence']: self.assertIn(ev['quote'],job['description'])
         self.assertIn('english',DEMO_PROFILE['languages'])
         self.assertEqual(DEMO_LABELS['german'],'excluded')

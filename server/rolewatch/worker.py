@@ -96,8 +96,9 @@ def source_run(run):
                     with db() as conn:
                         new = 0
                         seen_ids = []
+                        listed_urls = {posting["url"] for posting in postings}
                         for posting in postings:
-                            job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"])
+                            job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"], listed_urls=listed_urls)
                             new += queued
                             if job_id:
                                 seen_ids.append(job_id)
@@ -128,9 +129,7 @@ def process_run(run):
 
 
 def screening_stage(output):
-    if "verification" in output:
-        return "verification"
-    if "first" in output:
+    if "assessment" in output:
         return "assessment"
     return "eligibility"
 
@@ -141,6 +140,9 @@ def process_assessment(task, graph):
     paused = any(item.interrupts for item in snapshot.tasks)
     if paused:
         output = graph.invoke(Command(resume=task["review"]), config) if task["review"] else snapshot.values
+    elif snapshot.next == ("verify",):
+        # Restart work saved before the old blind-verification node was removed.
+        output = graph.invoke({"input": task["input"]}, config)
     elif snapshot.next:
         # Resume from the checkpoint before the node that was interrupted or failed.
         output = graph.invoke(None, config)

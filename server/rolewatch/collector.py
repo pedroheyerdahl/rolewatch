@@ -18,7 +18,6 @@ _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
 # shortcut: a city listed without its country is recognized only if named here, extend when a board needs it.
 _BRAZIL = re.compile(r"\b(?:bra[sz]il|s[aã]o paulo|rio de janeiro|belo horizonte|bras[ií]lia|porto alegre"
                      r"|curitiba|campinas|florian[oó]polis|recife|fortaleza)\b")
-_REGION = re.compile(r"\b(?:latin america|latam|south america|americas|amer|worldwide|world|global|international|anywhere(?! in\b))\b")
 _REMOTE = re.compile(r"\b(?:remot[eoa]|distributed|anywhere|work from home)\b")
 _OFFICE = re.compile(r"\b(?:hybrid|h[ií]brid[oa]|partially remote|on[ -]?site|in[ -]office|presencial)\b")
 _UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
@@ -382,15 +381,13 @@ def _workday_detail(source, path):
         primary = f"{primary}, {country_name}"
     locations = [primary, *(info.get("additionalLocations") or [])]
     places = [_plain(value) for value in locations if isinstance(value, str) and value.strip()]
-    remote_options = [place for place in places if (_REMOTE.search(place.casefold()) and not _OFFICE.search(place.casefold()))
-                      or _BRAZIL_EXCEPTION.search(place.casefold())]
     workplace = {"partially remote": "Hybrid", "hybrid": "Hybrid", "on-site": "OnSite", "onsite": "OnSite",
                  "remote": "Remote", "fully remote": "Remote"}.get(str(info.get("remoteType", "")).casefold())
     return {"id": str(job_id), "title": info["title"], "url": public_url,
             "company": data.get("hiringOrganization"),
             "applyUrl": public_url + "/apply", "description": description,
-            "place_labels": places, "screening_locations": remote_options or places,
-            "workplaceType": None if any(place in remote_options for place in places[1:]) else workplace,
+            "place_labels": places, "screening_locations": places,
+            "workplaceType": workplace if len(places) <= 1 else None,
             "first_published": info.get("startDate")}
 
 
@@ -550,14 +547,6 @@ def _structured_job(source, url, job):
         requirements = [requirements]
     places = [item.get("name") for item in requirements if isinstance(item, dict) and item.get("name")]
     screening = list(places)
-    # Teamtailor can put the client location in metadata even when the employer
-    # explicitly names other eligible locations in its remote-work terms.
-    if kind == "teamtailor":
-        explicit_remote = re.findall(
-            r"(?im)(?:^|(?<=[.!?]) )[ \t]*((?:(?:fully )?remote from |(?:type|location):[ \t]*remote[ \t]*\|[ \t]*)[^.!?\n]{2,200})(?=[.!?\n]|$)",
-            _plain(job["description"]),
-        )
-        screening.extend(explicit_remote)
     locations = job.get("jobLocation") or []
     if isinstance(locations, dict):
         locations = [locations]
@@ -677,7 +666,7 @@ def _normalize(source: dict, raw: dict) -> dict:
     except ValueError:
         application_url = None
     description = _description(kind, raw)
-    labels, scope, evidence = _location(kind, raw)
+    labels, workplace, evidence = posting_location(kind, raw)
     salary, salary_max = _salary(kind, raw)
     # Workable identifies an opening by its shortcode. Public links vary its case.
     stable_id = str(raw.get("id") or raw.get("shortcode") or "").strip().lower() or url
@@ -685,8 +674,7 @@ def _normalize(source: dict, raw: dict) -> dict:
         "key": posting_key(kind, source["url"], stable_id), "title": title, "company": source.get("company") or source["name"],
         "url": url, "application_url": application_url, "location": " | ".join(labels) or "Not disclosed",
         "location_evidence": evidence, "description": description,
-        "salary": salary, "salary_usd_max": salary_max, "location_scope": scope,
-        "required_languages": _languages(description), "raw": raw,
+        "salary": salary, "salary_usd_max": salary_max, "workplace": workplace, "raw": raw,
     }
 
 
@@ -751,20 +739,6 @@ def _places(kind, raw):
 _COUNTRIES = json.loads(Path(__file__).with_name("countries.json").read_text())
 
 
-def employer_headquarters(description):
-    """Extract only a country expressly attached to a headquarters statement."""
-    for match in re.finditer(r"\b(?:headquartered in|headquarters (?:is |are )?(?:located |based )?in|head office (?:is |located |based )?in)\s+[^.\n;]{1,120}", description, re.I):
-        quote = re.split(r",?\s+(?:with|and)\s+(?:offices|teams|operations|locations)\b", match.group(0), maxsplit=1, flags=re.I)[0].strip().rstrip(", ")
-        text = quote.casefold()
-        found = {code for code, name in _COUNTRIES["names"].items() if len(name) > 3 and re.search(r"\b" + re.escape(name.casefold()) + r"\b", text)}
-        for code, alias in (("US", r"united states|u\.?s\.?a?\.?"), ("GB", r"united kingdom|u\.?k\.?")):
-            if re.search(r"\b(?:" + alias + r")\b", text):
-                found.add(code)
-        if len(found) == 1:
-            return found.pop(), quote
-    return None, None
-
-
 def location_for(evidence, residence):
     """Evaluate location labels conservatively, preserving unsupported wording as unknown."""
     text = evidence
@@ -812,43 +786,14 @@ def location_for(evidence, residence):
     return "unknown"
 
 
-def office_location_line(description):
-    """Use a posting's explicit location line, never general mentions of hybrid work."""
-    lines = re.findall(r"^[ \t]*(?:📍|(?:location|localizaç[ãa]o)[ \t]*:)[^\n]{1,150}$",
-                       description, flags=re.I | re.M)
-    if len(lines) == 1:
-        text = lines[0].strip().casefold()
-        if not _REMOTE.search(text) and re.search(r"(?:[-–—:(]|📍)\s*" + _OFFICE.pattern + r"\s*[).]?$", text):
-            return lines[0].strip()
-
-
-def _location(kind, raw):
-    """Return the ATS location labels, Brazil eligibility and supporting evidence.
-
-    scope is brazil for a remote role open to Brazil, excluded for an office role or one based
-    elsewhere, and unknown when the fields settle neither. Reading the posting text is the model's job.
-    """
+def posting_location(kind, raw):
+    """Keep structured workplace and hiring areas separate from display locations."""
     labels = _places(kind, raw)
-    screening = raw.get("screening_locations") or labels
-    text = [label.casefold() for label in screening]
-    named = [label for label in text if not _UNPLACED.fullmatch(label)]
-    open_to_brazil = any(_BRAZIL.search(label) or _REGION.search(label) for label in named)
     stated = re.sub(r"[\s_-]", "", str(raw.get("workplaceType") or "")).casefold()
-    office = stated in ("hybrid", "onsite") or any(_OFFICE.search(label) for label in text)
-    remote = (stated == "remote" or raw.get("telecommuting") is True
-              or any(_REMOTE.search(label) or _REGION.search(label) for label in text))
-    brazil_excluded = any(_BRAZIL_EXCEPTION.search(label) for label in text)
-    if office or brazil_excluded or (named and not open_to_brazil and (remote or kind not in DETAIL_BOARDS)):
-        scope = "excluded"
-    else:
-        scope = "brazil" if remote and open_to_brazil else "unknown"
-    arrangement = raw["workplaceType"] if stated in ("hybrid", "onsite", "remote") else None
-    if not arrangement and raw.get("telecommuting") is True:
-        arrangement = "Remote"
-    evidence = " | ".join(dict.fromkeys(filter(None, [*screening, arrangement]))) or "Not disclosed"
-    if scope == "unknown" and location_for(evidence, "BR") == "excluded":
-        scope = "excluded"
-    return labels, scope, evidence
+    workplace = (stated if stated in ("onsite", "hybrid", "remote")
+                 else "remote" if raw.get("telecommuting") is True else None)
+    evidence = " | ".join(raw.get("screening_locations") or labels) or "Not disclosed"
+    return labels, workplace, evidence
 
 
 def _structured_salary(salary):
@@ -917,14 +862,3 @@ def _salary(kind, raw, residence="BR"):
             if len(text) > 300:
                 text = ""
     return text or "Not disclosed", top
-
-
-def _languages(description):
-    languages = r"Portuguese|English|Spanish|German|French|Japanese"
-    patterns = [rf"\b(?:fluent|proficient|native|professional level)\s+(?:in\s+)?({languages})\s+(?:is\s+)?required\b",
-                rf"\b({languages})\s+(?:fluency|proficiency)(?:\s+is)?\s+required\b",
-                rf"\b({languages})\s+is\s+(?:a\s+)?required\b",
-                rf"\bmust be\s+(?:fluent|proficient)\s+in\s+({languages})\b",
-                rf"\bfluency\s+in\s+({languages})\s+is\s+required\b"]
-    found = [m.group(1) for pattern in patterns for m in re.finditer(pattern, description, re.I)]
-    return list(dict.fromkeys(value.lower() for value in found))

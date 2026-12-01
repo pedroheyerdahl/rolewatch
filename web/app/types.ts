@@ -5,10 +5,10 @@ export type JobRow = {
   screened_out: boolean; restored: boolean; screening_stage: string | null;
   posted_at: string | null; found_at: string | null; next_action: string | null;
 };
-export type Evidence = { quote: string; fact_ids: string[] };
+export type Evidence = { quote: string; fact_ids: string[]; source_url?: string };
 export type Fact = { id: string; text: string };
 export type JobDetail = JobRow & {
-  version: string; description: string; location_scope: string | null; location_evidence: string | null; hq_evidence: string | null;
+  version: string; description: string; location_scope: string | null; location_evidence: string | null; hq_evidence: string | null; hq_source: string | null; location_source: string | null;
   has_live_source: boolean; has_current_assessment: boolean; evidence: Evidence[]; profile_facts: Fact[];
   uncertainties: string[]; review_question: string | null;
   restored_screening: { restored_from?: 'skipped'; version: string; outcome: string; reason: string; evidence: Evidence[]; screening_stage: string | null } | null;

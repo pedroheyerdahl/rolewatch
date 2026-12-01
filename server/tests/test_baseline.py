@@ -20,11 +20,11 @@ def test_replay_applies_current_rules_to_frozen_ats_fields(monkeypatch):
     from rolewatch.baseline import replay
     from rolewatch import collector, graph
 
-    source = {"kind": "greenhouse", "name": "Employer", "url": "https://boards-api.greenhouse.io/v1/boards/example/jobs"}
-    raw = {"id": 1, "title": "Engineer", "content": "Build data pipelines.",
-           "absolute_url": "https://job-boards.greenhouse.io/example/jobs/1",
-           "location": {"name": "Remote LATAM (excluding Brazil)"}}
-    previous = {**collector._normalize(source, raw), "location_scope": "brazil"}
+    source = {"kind": "ashby", "name": "Employer", "url": "https://api.ashbyhq.com/posting-api/job-board/example"}
+    raw = {"id": 1, "title": "Engineer", "descriptionPlain": "Build data pipelines.",
+           "jobUrl": "https://jobs.ashbyhq.com/example/1",
+           "location": "Toronto", "workplaceType": "OnSite"}
+    previous = {**collector._normalize(source, raw), "workplace": "remote", "location_scope": "brazil"}
     envelope = {"baseline_source": source, "baseline_raw": raw, "posting": previous,
                 "profile": {"facts": [], "languages": []}}
     monkeypatch.setenv("ROLEWATCH_MODEL", "mock")

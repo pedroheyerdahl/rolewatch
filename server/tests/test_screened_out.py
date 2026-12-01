@@ -28,19 +28,7 @@ def test_screening_stage_follows_the_last_completed_step():
     from rolewatch.worker import screening_stage
 
     assert screening_stage({"result": {"outcome": "excluded"}}) == "eligibility"
-    assert screening_stage({"first": {}, "result": {"outcome": "excluded"}}) == "assessment"
-    assert screening_stage({"first": {}, "verification": {}, "result": {"outcome": "deferred"}}) == "verification"
-
-
-def test_disagreement_evidence_comes_from_the_verifier(monkeypatch):
-    from rolewatch import graph
-
-    first = graph.result("strong", "Good match", [{"quote": "Build data pipelines", "fact_ids": ["f"]}])
-    second = graph.result("excluded", "Requires office attendance", [{"quote": "Five days in office", "fact_ids": []}])
-    monkeypatch.setattr(graph, "evaluate", lambda *args: (second, {"model_calls": 0, "input_tokens": 0, "output_tokens": 0}))
-    result = graph.verify({"first": first, "input": {"mode": "fixture"}, "profile_facts": []})["result"]
-    assert result["outcome"] == "deferred"
-    assert result["evidence"] == [{"quote": "Five days in office", "fact_ids": []}]
+    assert screening_stage({"assessment": {}, "result": {"outcome": "excluded"}}) == "assessment"
 
 
 def test_restore_database_contract(monkeypatch):
