@@ -44,6 +44,7 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   await nav.getByRole('link', { name: 'Job inbox' }).click();
   const indexWorks = page.getByRole('button', { name: /Index Works.*Senior Knowledge Systems Engineer/ });
   await indexWorks.click();
+  await expect(detail.getByRole('heading', { name: 'Senior Knowledge Systems Engineer' })).toBeVisible();
   const response = await page.request.get(origin + '/api/jobs/browse?workspace=demo&queue=review');
   const job = (await response.json()).jobs.find(({ company }) => company === 'Index Works');
   expect(job).toBeTruthy();
