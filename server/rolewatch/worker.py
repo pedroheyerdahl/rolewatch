@@ -93,11 +93,12 @@ def source_run(run):
                 try:
                     postings = future.result()
                     receipt["seen"] = len(postings)
+                    board_urls = {posting["url"] for posting in postings}
                     with db() as conn:
                         new = 0
                         seen_ids = []
                         for posting in postings:
-                            job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"])
+                            job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"], board_urls=board_urls)
                             new += queued
                             if job_id:
                                 seen_ids.append(job_id)

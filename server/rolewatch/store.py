@@ -127,7 +127,7 @@ def find_job_identity(conn, keys):
     if not keys:
         return None
     rows = conn.execute(
-        """SELECT id, status, next_action, current_version, posting->>'key' AS key, identity_keys, posting, url FROM jobs
+        """SELECT id, status, next_action, posting->>'key' AS key, identity_keys, posting, url FROM jobs
            WHERE duplicate_of IS NULL AND identity_keys && %s""", (keys,),
     ).fetchall()
     if not rows:
@@ -417,7 +417,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id, *, di
     return bool(inserted)
 
 
-def ingest_posting(conn, posting, profile, mode, run_id):
+def ingest_posting(conn, posting, profile, mode, run_id, *, board_urls=None):
     """Resolve a job once for both discovery and watched boards before queuing screening."""
     native = posting_id(posting)
     suppression = None if mode == "fixture" else employer_suppression(conn, posting)
@@ -463,7 +463,11 @@ def ingest_posting(conn, posting, profile, mode, run_id):
         job_id = copy["id"]
         if copy["status"] != "Not applied yet":
             return job_id, False, "tracked"
-        return job_id, reuse_assessment(conn, copy["current_version"], job_id, run_id), "verified"
+        display_url = copy["url"]
+        if board_urls is not None and display_url not in board_urls and copy["posting"]["url"] not in board_urls:
+            display_url = posting["url"]
+        queued = version_posting(conn, copy["posting"], profile, mode, run_id, display_url=display_url)
+        return job_id, queued, "verified"
     # A web sighting must not replace a still-active native board representation,
     # including when the canonical ID was originally created from the web page.
     active_board = match and posting["key"].startswith("web:") and conn.execute(

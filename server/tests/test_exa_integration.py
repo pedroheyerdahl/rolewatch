@@ -668,3 +668,59 @@ def test_exact_ats_absence_keeps_an_open_repost_on_the_same_board(search_stack, 
         assert alternate != job
         assert conn.execute("SELECT status FROM jobs WHERE id=%s", (job,)).fetchone()["status"] == ("Submitted" if tracked else "Not applied yet")
         assert conn.execute("SELECT url FROM jobs WHERE id=%s", (job,)).fetchone()["url"] == first
+
+
+@pytest.mark.parametrize("brief_changed", [False, True])
+def test_watched_board_repost_refreshes_url_and_screening_context(search_stack, monkeypatch, brief_changed):
+    from rolewatch.collector import _normalize
+    from rolewatch.store import posting_id, watch_board
+
+    client, _ = search_stack
+    name = f"watched-repost-{int(brief_changed)}"
+    source = f"https://api.lever.co/v0/postings/{name}"
+    first, copy = (f"https://jobs.lever.co/{name}/{req}" for req in ("first", "copy"))
+    urls = [first]
+
+    def collect(board):
+        if board["url"] != source:
+            return []
+        return [_normalize(board, {"id": url.rsplit("/", 1)[1], "text": "Data Engineer",
+                                   "hostedUrl": url, "applyUrl": url + "/apply",
+                                   "categories": {"location": "Remote Brazil"},
+                                   "descriptionPlain": "Build and operate production data pipelines. " * 10})
+                for url in urls]
+
+    def refresh():
+        with db() as conn:
+            run_id = enqueue_run(conn, "live")
+            run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
+        worker.source_run(run)
+        with db() as conn:
+            return conn.execute("SELECT new_versions FROM runs WHERE id=%s", (run_id,)).fetchone()["new_versions"]
+
+    board = {"kind": "lever", "url": source, "name": name}
+    monkeypatch.setattr(worker, "collect", collect)
+    with db() as conn:
+        watch_board(conn, **board)
+    job_id = posting_id(collect(board)[0])
+    assert refresh() == 1
+    with db() as conn:
+        original = conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()["current_version"]
+        conn.execute("UPDATE assessments SET state='complete',result='{\"outcome\":\"excluded\"}' WHERE version=%s", (original,))
+    urls[:] = [copy, first]
+    assert refresh() == 0
+    assert client.get(f"/api/jobs/{job_id}").json()["url"] == first
+
+    urls.clear()
+    refresh()
+    if brief_changed:
+        brief = client.get("/api/criteria").json()
+        brief["titles"] = ["New matching target"]
+        assert client.put("/api/criteria", json=brief).status_code == 200
+
+    urls.append(copy)
+    assert refresh() == int(brief_changed)
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["url"] == job["application_url"] == copy
+    assert job["has_live_source"]
+    assert (job["version"] != original) == brief_changed

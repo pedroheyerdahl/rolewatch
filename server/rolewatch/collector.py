@@ -778,7 +778,7 @@ def employer_headquarters(description, company=""):
     matches = []
     for pattern in patterns:
         for match in re.finditer(pattern, description, re.I | re.M):
-            quote = re.split(r",?\s+(?:with|while|where|and\s+(?:is|has|serves|operates)|"
+            quote = re.split(r",?\s+(?:with|while|where|and\s+(?:is|has|serves|operates|offices|teams|operations|locations)|"
                              r"com\s+(?:escritórios|equipes|clientes)|e\s+(?:escritórios|equipes))\b",
                              match[0].strip(" #-*\t"), maxsplit=1, flags=re.I)[0].rstrip(", ")
             if company:

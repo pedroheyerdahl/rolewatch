@@ -242,6 +242,7 @@ def test_hiring_area_evidence_belongs_to_this_opening(description, ats_location,
 
 @pytest.mark.parametrize(("description", "country"), [
     ("Our headquarters are in the United States.", "US"),
+    ("Our headquarters are in San Francisco and offices in Brazil.", None),
     ("Headquartered in São Paulo, with customers in the United States.", "BR"),
     ("Headquartered in an undisclosed location, with customers in the United States.", None),
     ("Headquarters: Toronto, CA.", None),
