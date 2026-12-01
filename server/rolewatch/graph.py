@@ -8,12 +8,14 @@ from functools import lru_cache
 from typing import Literal, TypedDict
 
 from langchain.chat_models import init_chat_model
+from langdetect import DetectorFactory, LangDetectException
+from langdetect.detector_factory import PROFILES_DIRECTORY
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from openai import APIError
 from pydantic import BaseModel, Field
 
-from .collector import _COUNTRIES
+from .collector import _BRAZIL, _COUNTRIES, greenhouse_questions
 from .criteria import criteria_from
 from .employer import research
 from .retrieval import retrieve
@@ -59,6 +61,8 @@ class ModelAssessment(Assessment):
     eligibility: Eligibility
     employer_name: str | None = Field(default=None, max_length=100)
     pay_quote: str | None = Field(default=None, max_length=800)
+    clt_only_quote: str | None = Field(default=None, max_length=800)
+    non_clt_alternative_quote: str | None = Field(default=None, max_length=800)
 
 
 class State(TypedDict, total=False):
@@ -122,6 +126,10 @@ both endpoints for a range, an explicit US dollar denomination and the monthly o
 annual pay period. Use null for missing pay, ambiguous currency or period, lower-only
 amounts, or a range limited to a different market. A bare dollar sign is ambiguous.
 Assess fit independently of compensation. The app compares grounded pay to the minimum.
+For clt_only_quote, copy an exact quote if this opening explicitly hires in Brazil under
+CLT as its sole stated arrangement. For non_clt_alternative_quote, quote an explicit
+non-CLT arrangement available to a candidate in Brazil for this opening. Use null when
+terms are unclear. Location, language, benefits and candidate history cannot establish CLT.
 
 Use needs_review with a short review_question only when a plausible fit hinges on
 a quoted mandatory requirement only the applicant can settle. Do not ask the
@@ -178,14 +186,67 @@ def quoted_annual_usd_maximum(quote, description):
     return values[-1] * (12 if monthly else 1)
 
 
+@lru_cache(maxsize=1)
+def description_language_detector():
+    factory = DetectorFactory()
+    factory.set_seed(0)
+    factory.load_profile(PROFILES_DIRECTORY)
+    return factory
+
+
+def portuguese_evidence(description):
+    sample = description[:4000].strip()
+    if len(sample.split()) < 20:
+        return None
+    detector = description_language_detector().create()
+    detector.append(sample)
+    try:
+        languages = detector.get_probabilities()
+    except LangDetectException:
+        return None
+    if languages and languages[0].lang == "pt" and languages[0].prob >= 0.90:
+        return sample[:500].rstrip()
+    return None
+
+
+_CLT = re.compile(r"\bCLT\b", re.I)
+_SALARY_EXPECTATION = re.compile(r"expectativa salarial|pretens[aã]o salarial|salary expectations?|desired salary", re.I)
+_CONTRACT_ALTERNATIVE = re.compile(r"\b(?:PJ|B2B|pessoa jur[ií]dica|contractor|prestador(?:a)? de servi[cç]os)\b", re.I)
+
+
+def clt_evidence(posting, assessment):
+    description = posting["description"]
+    alternative = assessment.non_clt_alternative_quote
+    if alternative and alternative in description:
+        return None
+    quote = assessment.clt_only_quote
+    if quote and quote in description and _CLT.search(quote) and not _CONTRACT_ALTERNATIVE.search(quote):
+        return quote
+    location = posting.get("location_evidence") or posting.get("location") or ""
+    if not _BRAZIL.search(location.casefold()):
+        return None
+    try:
+        questions = greenhouse_questions(posting["url"])
+    except (OSError, ValueError) as exc:
+        LOG.warning("Greenhouse application terms unavailable for %s (%s)", posting["key"], type(exc).__name__)
+        return None
+    if any(_CONTRACT_ALTERNATIVE.search(label) for label, _ in questions):
+        return None
+    return next((label for label, required in questions
+                 if required and _SALARY_EXPECTATION.search(label) and _CLT.search(label)), None)
+
+
 def facts_gate(posting: dict, profile: dict) -> dict | None:
-    """Apply only directly comparable compensation and explicit structured work mode."""
+    """Screen clear conflicts before asking the model to assess fit."""
     if posting.get("workplace") in ("onsite", "hybrid") or (
             (posting.get("raw") or {}).get("demo") and posting.get("location_scope") == "excluded"):
         proof = posting.get("workplace") or posting.get("location_evidence") or posting.get("location", "")
         evidence = dict(quote=proof, fact_ids=[], source_url=posting.get("url"))
         return {**result("excluded", "The employer lists this opening as office-based or hybrid.", [evidence]),
                 "location_scope": "excluded", "remote_evidence": evidence}
+    if quote := portuguese_evidence(posting.get("description") or ""):
+        return result("excluded", "The job description is in Portuguese.",
+                      [dict(quote=quote, fact_ids=[], source_url=posting.get("url"))])
     return below_minimum(posting.get("salary_usd_max"), criteria_from(profile)["salary_minimum"],
                          posting.get("salary"), posting.get("url"))
 
@@ -310,6 +371,10 @@ def evaluate(state: State):
         maximum = quoted_annual_usd_maximum(assessment.pay_quote, posting["description"])
         pay_gate = below_minimum(maximum, criteria["salary_minimum"], assessment.pay_quote, posting["url"])
     card = pay_gate or grounded_model_result(assessment, posting["description"], facts)
+    if criteria["residence"] == "BR" and card["outcome"] in ("strong", "plausible", "needs_review"):
+        if quote := clt_evidence(posting, assessment):
+            card = result("excluded", "The advertised hiring arrangement is Brazilian CLT.",
+                          [dict(quote=quote, fact_ids=[], source_url=posting["url"])])
     employer_name = assessment.employer_name
     if employer_name and employer_name not in posting["description"] and employer_name != posting["company"]:
         employer_name = None

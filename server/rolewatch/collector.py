@@ -269,6 +269,26 @@ def _fetch_json(url: str, payload=None, *, timeout=25):
     return json.loads(_fetch(url, "application/json", payload, timeout=timeout))
 
 
+def greenhouse_questions(url):
+    """Read application labels from a recognized Greenhouse requisition."""
+    lead = ats_lead(url)
+    if not lead or lead[0]["kind"] != "greenhouse":
+        return []
+    board, requisition = lead
+    data = _fetch_json(f"{board['url']}/{requisition}?questions=true", timeout=8)
+    if not isinstance(data, dict) or str(data.get("id")) != requisition or not isinstance(data.get("questions"), list):
+        raise ValueError("Invalid Greenhouse application response")
+    labels = []
+    for question in data["questions"]:
+        if not isinstance(question, dict):
+            continue
+        labels.append((_plain(question.get("label")), question.get("required") is True))
+        labels.extend((_plain(option.get("label")), False)
+                      for field in question.get("fields") or () if isinstance(field, dict)
+                      for option in field.get("values") or () if isinstance(option, dict))
+    return labels
+
+
 def collect(source: dict, *, exact_urls=(), known_urls=(), residence="BR") -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized."""
     kind = source.get("kind")

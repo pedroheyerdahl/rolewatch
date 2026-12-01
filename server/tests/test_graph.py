@@ -149,3 +149,101 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(monkeypatch, postings, 
         assert output["assessment"]["evidence"][0]["quote"] == published
     context = json.loads(seen[0][1][1])
     assert context["workplace"] == "remote" and context["advertised_location"] == "São Paulo, Brazil"
+
+
+def test_portuguese_description_is_excluded_before_model_screening(monkeypatch, postings):
+    description = (
+        "Você vai desenvolver e manter pipelines de dados para apoiar as áreas de negócio. "
+        "Buscamos uma pessoa com experiência na construção de soluções escaláveis e na definição "
+        "de boas práticas de engenharia. Participe das decisões de arquitetura e colabore com outras equipes."
+    )
+    posting = {**postings["data"], "description": description, "title": "Senior Data Engineer"}
+    monkeypatch.setattr(graph, "evaluate", lambda *_: pytest.fail("Portuguese postings must bypass fit assessment"))
+    output = graph.build_graph(None).invoke({
+        "input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"},
+    })
+    assert output["result"]["outcome"] == "excluded"
+    assert output["result"]["reason"] == "The job description is in Portuguese."
+    assert output["result"]["evidence"][0]["quote"] in description
+
+
+@pytest.mark.parametrize("description", [
+    "Design and maintain our data platform. You will build reliable pipelines, review "
+    "architecture proposals, and work with international teams. Portuguese fluency is a plus.",
+    "Desarrollarás y mantendrás sistemas de datos fiables. Colaborarás con el equipo de ingeniería "
+    "para definir la arquitectura, mejorar el rendimiento y resolver problemas de producción.",
+    "Engenharia de dados",
+    "",
+])
+def test_posting_language_requires_confident_portuguese_body(postings, description):
+    posting = {**postings["data"], "description": description, "title": "Engenheiro de Dados"}
+    assert facts_gate(posting, DEMO_PROFILE) is None
+
+
+@pytest.mark.parametrize(("questions", "excluded"), [
+    ([("Qual sua expectativa salarial - CLT?", True)], True),
+    ([("What is your salary expectation under CLT?", True)], True),
+    ([("Qual sua expectativa salarial - CLT?", False)], False),
+    ([("Qual sua expectativa salarial - CLT ou PJ?", True)], False),
+    ([("Qual sua expectativa salarial - CLT?", True),
+      ("Qual sua expectativa salarial - PJ?", False)], False),
+    ([("Qual sua expectativa salarial - CLT?", True),
+      ("Would you prefer employment or to work as a contractor?", False)], False),
+    ([("Qual sua expectativa salarial - CLT?", True),
+      ("Preferred contract type?", True, "CLT", "PJ")], False),
+    ([("Você já trabalhou em regime CLT?", True)], False),
+    (None, False),
+])
+def test_brazil_greenhouse_fit_checks_the_required_application_terms(monkeypatch, postings, questions, excluded):
+    from rolewatch import collector
+
+    duty = "Build and own production agent orchestration"
+    url = "https://job-boards.greenhouse.io/capco/jobs/8179972"
+    posting = {**postings["agent"], "url": url, "location": "Brazil - Sao Paulo",
+               "location_evidence": "Brazil - Sao Paulo", "description": duty}
+    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
+    monkeypatch.setattr(graph, "reviewer", model_reply(dict(
+        outcome="strong", reason="Central production agent ownership.", uncertainties=[],
+        evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", central_duty=duty,
+        review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
+    ))[1])
+    fetched = []
+
+    def fetch(endpoint, **kwargs):
+        fetched.append(endpoint)
+        if questions is None:
+            raise TimeoutError("Application form unavailable")
+        return {"id": 8179972, "questions": [
+            {"label": label, "required": required,
+             "fields": [{"values": [{"label": option} for option in options]}]}
+            for label, required, *options in questions
+        ]}
+
+    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    output = graph.evaluate({"input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"},
+                             "profile_facts": DEMO_PROFILE["facts"]})
+    card = output["assessment"]
+    assert card["outcome"] == ("excluded" if excluded else "strong")
+    assert fetched == ["https://boards-api.greenhouse.io/v1/boards/capco/jobs/8179972?questions=true"]
+    if excluded:
+        assert card["evidence"] == [{"quote": questions[0][0], "fact_ids": [], "source_url": url}]
+
+
+@pytest.mark.parametrize(("provided_quote", "excluded"), [
+    ("Employment type: Brazilian CLT only.", True),
+    ("Employment type: Brazilian CLT only.", False),
+    ("Employment type: Flexible.", False),
+])
+def test_clt_only_contract_requires_a_quote_from_the_posting(monkeypatch, postings, provided_quote, excluded):
+    duty = "Build and own production agent orchestration"
+    terms = "Employment type: Brazilian CLT only." if excluded else "Employment type: Flexible."
+    posting = {**postings["agent"], "description": duty + "\n" + terms}
+    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
+    monkeypatch.setattr(graph, "reviewer", model_reply(dict(
+        outcome="strong", reason="Central production agent ownership.", uncertainties=[],
+        evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", central_duty=duty,
+        review_question=None, eligibility=UNKNOWN_ELIGIBILITY, clt_only_quote=provided_quote,
+    ))[1])
+    output = graph.evaluate({"input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"},
+                             "profile_facts": DEMO_PROFILE["facts"]})
+    assert output["assessment"]["outcome"] == ("excluded" if excluded else "strong")
