@@ -111,3 +111,41 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
         assess(outcome="excluded", evidence=[])
     with pytest.raises(ValueError, match="cited profile fact"):
         assess(evidence=[{"quote": adjacent, "fact_ids": []}])
+
+
+@pytest.mark.parametrize(("published", "quote", "excluded"), [
+    ("The salary range is $4,500 – $6,000 per month (Gross in USD).", None, True),
+    ("Base salary is USD 80k to 105k annually.", None, True),
+    ("Base salary is 105,000 US dollars per year.", None, True),
+    ("Salary of $8,000 to $9,000 USD per month.", None, False),
+    ("The total compensation range is $90,000 - $105,000, plus equity.", None, False),
+    ("Salary starts at USD 4,500 per month.", None, False),
+    ("Base salary is USD 5,000+ monthly.", None, False),
+    ("Base salary is more than USD 5,000 per month.", None, False),
+    ("Base salary is up to US$8,000 monthly.", None, True),
+    ("Salary range is $5,000 USD–$12,000 per month.", "$5,000 USD", False),
+    ("Salary range is $5,000–$12,000 USD per month.", "$5,000–$6,000 USD per month", False),
+])
+def test_grounded_prose_salary_is_compared_in_annual_usd(monkeypatch, postings, published, quote, excluded):
+    import json
+
+    duty = "Build and own production agent orchestration"
+    location = "Location: São Paulo, Brazil (remote)."
+    posting = {**postings["agent"], "location": "São Paulo, Brazil", "workplace": "remote",
+               "description": f"{location}\n{duty}.\n{published}", "salary": "Not disclosed", "salary_usd_max": None}
+    seen, reviewer = model_reply(dict(
+        outcome="strong", reason="Central production agent ownership.", uncertainties=[],
+        evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", central_duty=duty,
+        review_question=None, eligibility={**UNKNOWN_ELIGIBILITY, "remote": {
+            "status": "eligible", "quote": location, "source": 0}},
+        pay_quote=quote or published))
+    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
+    monkeypatch.setattr(graph, "reviewer", reviewer)
+    state = {"input": {"mode": "model", "posting": posting, "profile": DEMO_PROFILE},
+             "profile_facts": DEMO_PROFILE["facts"]}
+    output = graph.evaluate(state)
+    assert output["assessment"]["outcome"] == ("excluded" if excluded else "strong")
+    if excluded:
+        assert output["assessment"]["evidence"][0]["quote"] == published
+    context = json.loads(seen[0][1][1])
+    assert context["workplace"] == "remote" and context["advertised_location"] == "São Paulo, Brazil"

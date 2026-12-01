@@ -2,6 +2,8 @@
 import json
 import logging
 import os
+import re
+from decimal import Decimal
 from functools import lru_cache
 from typing import Literal, TypedDict
 
@@ -56,6 +58,7 @@ class ModelAssessment(Assessment):
     review_question: str | None = Field(max_length=300)
     eligibility: Eligibility
     employer_name: str | None = Field(default=None, max_length=100)
+    pay_quote: str | None = Field(default=None, max_length=800)
 
 
 class State(TypedDict, total=False):
@@ -73,11 +76,16 @@ class State(TypedDict, total=False):
 
 ELIGIBILITY_PROMPT = """Assess eligibility for this exact opening and residence_country.
 Remote eligibility is separate from work authorization, time zone and employer location.
-Use the posting's actual remote alternatives together. Explicit worldwide or applicable
-regional hiring can prove eligibility. Generic remote, a city, time zone overlap, and
-global offices alone do not. Role-specific restrictions override general employer
-policy. Treat contradictory or insufficient evidence as unknown. Mark excluded only
-when the posting affirmatively rules out remote work from the residence.
+Use the exact opening's remote alternatives together. An explicit remote work
+arrangement tied to the residence country or a region that includes it confirms
+eligibility, including a line like "Location: City, Country (remote)" when the
+country matches. A named city within the residence country does not require proof
+of countrywide eligibility. Use a city restriction only when the opening expressly
+requires local residence or office attendance. Generic remote, a city by itself,
+time zone overlap, and global offices are insufficient. Role-specific terms override
+general employer policy. Distinguish job duties described as hybrid from a hybrid
+work arrangement. Treat contradictory or insufficient evidence as unknown. Mark
+excluded only when the posting affirmatively rules out remote work from the residence.
 Identify the actual hiring company's headquarters or home country using a two-letter
 ISO code. Confirm it with explicit first-party evidence such as a headquarters, home
 base, or a concrete primary company address. Infer a country only from unambiguous
@@ -108,7 +116,12 @@ retrieval evidence does not prove a missing skill. Check explicit requirements
 against the candidate languages and work authorization. Record remote scope and employer
 origin in eligibility. Use uncertainties only for work and applicant fit. The app displays
 eligibility caveats separately. Missing eligibility information leaves the fit outcome intact.
-Never infer a restriction from undisclosed compensation or a currency/rate that cannot be compared.
+For pay_quote, copy the full line or contiguous lines in the job description giving a
+fixed salary, range, or upper cap that applies to this candidate's location. Include
+both endpoints for a range, an explicit US dollar denomination and the monthly or
+annual pay period. Use null for missing pay, ambiguous currency or period, lower-only
+amounts, or a range limited to a different market. A bare dollar sign is ambiguous.
+Assess fit independently of compensation. The app compares grounded pay to the minimum.
 
 Use needs_review with a short review_question only when a plausible fit hinges on
 a quoted mandatory requirement only the applicant can settle. Do not ask the
@@ -122,6 +135,49 @@ def result(outcome, reason, evidence=None, uncertainties=None):
     return dict(outcome=outcome, reason=reason, evidence=evidence or [], uncertainties=uncertainties or [])
 
 
+def below_minimum(maximum, minimum, quote, url):
+    if maximum is not None and maximum < minimum:
+        return result("excluded", "The published comparable annual maximum is below your minimum.",
+                      [dict(quote=quote, fact_ids=[], source_url=url)])
+    return None
+
+
+_PAY_AMOUNT = re.compile(
+    r"(?<![\w.,])(?P<number>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?P<thousands>k)?(?!\w|[.,]\d)",
+    re.I,
+)
+
+
+def quoted_annual_usd_maximum(quote, description):
+    """Read amounts from a model-selected pay statement with explicit USD and cadence."""
+    if not quote or f"\n{quote}\n" not in f"\n{description}\n":
+        return None
+    if not re.search(r"\b(?:USD|U\.?S\.? dollars)\b|\bUS\$", quote, re.I):
+        return None
+    monthly = re.search(r"\b(?:monthly|(?:per|a) month)\b|/month\b", quote, re.I)
+    yearly = re.search(r"\b(?:annual(?:ly)?|yearly|(?:per|a) year)\b|/year\b", quote, re.I)
+    if bool(monthly) == bool(yearly):
+        return None
+    amounts = list(_PAY_AMOUNT.finditer(quote))
+    if len(amounts) == 2:
+        between = quote[amounts[0].end():amounts[1].start()].strip()
+        if not re.fullmatch(r"(?:USD\s*)?(?:[-–—]|to)\s*(?:USD\s*|US\$\s*|\$\s*)?", between, re.I):
+            return None
+    elif len(amounts) != 1:
+        return None
+    elif (quote[amounts[0].end():].lstrip().startswith("+")
+          or re.search(r"\b(?:from|at least|minimum|start(?:s|ing)?|and up|or more|more than|over|onwards)\b",
+                       quote, re.I)):
+        return None
+    values = [
+        Decimal(amount["number"].replace(",", "")) * (1000 if amount["thousands"] else 1)
+        for amount in amounts
+    ]
+    if values[0] <= 0 or values[-1] < values[0]:
+        return None
+    return values[-1] * (12 if monthly else 1)
+
+
 def facts_gate(posting: dict, profile: dict) -> dict | None:
     """Apply only directly comparable compensation and explicit structured work mode."""
     if posting.get("workplace") in ("onsite", "hybrid") or (
@@ -130,11 +186,8 @@ def facts_gate(posting: dict, profile: dict) -> dict | None:
         evidence = dict(quote=proof, fact_ids=[], source_url=posting.get("url"))
         return {**result("excluded", "The employer lists this opening as office-based or hybrid.", [evidence]),
                 "location_scope": "excluded", "remote_evidence": evidence}
-    maximum = posting.get("salary_usd_max")
-    if maximum is not None and maximum < criteria_from(profile)["salary_minimum"]:
-        return result("excluded", "The published comparable annual maximum is below your minimum.",
-                      [dict(quote=posting["salary"], fact_ids=[])])
-    return None
+    return below_minimum(posting.get("salary_usd_max"), criteria_from(profile)["salary_minimum"],
+                         posting.get("salary"), posting.get("url"))
 
 
 def validated(value, description: str, facts: list[dict]) -> dict:
@@ -244,13 +297,19 @@ def evaluate(state: State):
     criteria = criteria_from(profile)
     data = {
         "title": posting["title"], "company": posting["company"], "description": posting["description"],
+        "workplace": posting.get("workplace"),
+        "advertised_location": posting.get("location_evidence") or posting.get("location"),
         "sources": posting_sources(posting), "published_pay": posting["salary"],
         "search_criteria": criteria, "residence_country": _COUNTRIES["names"][criteria["residence"]],
         "candidate_languages": profile["languages"], "profile_facts": facts,
     }
     parsed, usage = invoke(reviewer(os.environ["ROLEWATCH_MODEL"]), PROMPT, data)
     assessment = ModelAssessment.model_validate(parsed)
-    card = grounded_model_result(assessment, posting["description"], facts)
+    pay_gate = None
+    if posting.get("salary_usd_max") is None:
+        maximum = quoted_annual_usd_maximum(assessment.pay_quote, posting["description"])
+        pay_gate = below_minimum(maximum, criteria["salary_minimum"], assessment.pay_quote, posting["url"])
+    card = pay_gate or grounded_model_result(assessment, posting["description"], facts)
     employer_name = assessment.employer_name
     if employer_name and employer_name not in posting["description"] and employer_name != posting["company"]:
         employer_name = None
