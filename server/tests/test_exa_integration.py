@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from rolewatch import exa, worker
+from rolewatch import collector, exa, worker
 from rolewatch.api import app
 from rolewatch.store import db, digest, enqueue_run, initialize, record_presence, record_status, settle_run, version_posting
 from rolewatch.worker import claim
@@ -371,6 +371,10 @@ def search_stack(monkeypatch):
                         SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=decide)))
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read_pages))
     monkeypatch.setattr(exa, "hacker_news", lambda _previous: ([], 0, []))
+    fetch = collector._fetch_json
+    monkeypatch.setattr(collector, "_fetch_json", lambda url, *args, **kwargs:
+                        {"jobs": [], "pagination": {"hasMore": False}} if url.startswith(
+                            "https://jobgether.com/api/v1/jobs?") else fetch(url, *args, **kwargs))
     monkeypatch.setattr(exa, "search", search)
     monkeypatch.setattr(exa, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
     monkeypatch.setattr(worker, "collect", lambda _source: [])
@@ -386,6 +390,59 @@ def start_search(client):
         run = claim(conn, "runs")
     assert str(run["id"]) == run_id
     return run
+
+
+def test_jobgether_search_verifies_original_requisition(search_stack, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    client, calls = search_stack
+    offer = {"title": "Staff AI Engineer", "company": "Discovery Fixture", "location": "Anywhere",
+             "url": "https://jobgether.com/offer/abc-staff-ai-engineer"}
+    direct = "https://jobs.ashbyhq.com/discovery-fixture/req1"
+    queries = []
+
+    def jobgether_api(url, **_kwargs):
+        query = parse_qs(urlsplit(url).query)
+        queries.append(query)
+        return {"jobs": [offer] if query["keyword"] == ["AI Engineer"] else [],
+                "pagination": {"hasMore": False}}
+
+    def search(query, **_kwargs):
+        calls["searches"].append(query)
+        if query.startswith("Staff AI Engineer"):
+            return [
+                {"title": "Staff AI Engineer at Discovery Fixture", "url": "https://jobs.lever.co/jobgether/repost"},
+                {"title": "Staff AI Engineer at Other Company", "url": "https://jobs.ashbyhq.com/other-company/req"},
+                {"title": "Data Engineer at Discovery Fixture", "url": "https://jobs.ashbyhq.com/discovery-fixture/req2"},
+                {"title": "Staff AI Engineer at Discovery Fixture", "url": direct, "highlight": ""},
+            ], 0.005, {}
+        return [], 0, {}
+
+    posting = {**POSTING, "key": "ashby:api.ashbyhq.com:discovery-fixture:req1",
+               "url": direct, "title": offer["title"], "company": offer["company"], "raw": {"id": "req1"}}
+    monkeypatch.setattr(exa, "profile_data", lambda _conn: {
+        "criteria": {"titles": ["Senior Applied AI Engineer"], "residence": "BR"},
+        "facts": [], "languages": [],
+    })
+    monkeypatch.setattr(collector, "_fetch_json", jobgether_api)
+    monkeypatch.setattr(exa, "search", search)
+    monkeypatch.setattr(exa, "collect", lambda board: calls["boards"].append(board["url"]) or [posting])
+
+    run = start_search(client)
+    worker.process_run(run)
+    assert {q["locations"][0] for q in queries if q["keyword"] == ["AI Engineer"]} == {"brazil", "south-america"}
+    assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/discovery-fixture"]
+    assert sum(q.startswith("Staff AI Engineer") for q in calls["searches"]) == 1
+    with db() as conn:
+        saved = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
+        lead = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s AND query='Jobgether'",
+                            (run["id"],)).fetchone()
+        assert lead == {"url": direct, "state": "verified"}
+        assert any(r["id"] == "jobgether:jobs" and r["linked"] == 1 for r in saved["sources"])
+        assert conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s AND state='queued'",
+                            (run["id"],)).rowcount == 1
+    worker.process_run(saved)
+    assert sum(q.startswith("Staff AI Engineer") for q in calls["searches"]) == 1
 
 
 def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_history(search_stack, monkeypatch):

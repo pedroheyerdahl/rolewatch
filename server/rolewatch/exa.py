@@ -2,18 +2,22 @@
 import os
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
 from urllib.parse import urlsplit, urlunsplit
 
 from psycopg.types.json import Jsonb
 
+from . import jobgether
 from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, _BOARDS, _fetch_json, _opening_path,
                         _parts, ats_lead, collect, greenhouse_embed_url, posting_key)
+from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
-from .web_postings import page_closed, public_url, verify_pages
+from .web_postings import domain_matches_employer, page_closed, public_url, verify_pages
 from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence)
 
 RESULTS_PER_QUERY = 25
+JOBGETHER_LOOKUPS = 24
 _SEARCH_DOMAINS = [*_BOARDS, *PUBLIC_JOB_DOMAINS]
 _HN_API = "https://hacker-news.firebaseio.com/v0"
 
@@ -23,9 +27,9 @@ def _canonical_ats_url(parts):
     return greenhouse_embed_url(parts) or urlunsplit(("https", host, _opening_path(parts), "", ""))
 
 
-def search(query: str, *, open_web=False) -> tuple[list[dict], float | None, dict]:
+def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY) -> tuple[list[dict], float | None, dict]:
     """Run a board-scoped or employer-blind Exa search."""
-    payload = {"query": query, "type": "auto", "numResults": RESULTS_PER_QUERY,
+    payload = {"query": query, "type": "auto", "numResults": limit,
                "contents": {"highlights": True}}
     if not open_web:
         payload.update(includeDomains=_SEARCH_DOMAINS, userLocation="BR")
@@ -72,6 +76,56 @@ def hacker_news(previous_ids):
     return ids, len(fresh), leads
 
 
+def _jobgether_employer_link(offer, leads):
+    for lead in leads:
+        url = lead["url"]
+        if not jobgether.contains_phrase(lead["title"], offer["title"]):
+            continue
+        native = ats_lead(url)
+        if native:
+            board, _ = native
+            if board["name"].casefold() == "jobgether":
+                continue
+            same_brand = (jobgether.words(board["name"]).replace(" ", "")
+                          == jobgether.words(offer["company"]).replace(" ", ""))
+            if same_brand or jobgether.contains_phrase(lead["title"], offer["company"]):
+                return lead
+        elif domain_matches_employer(url, offer["company"]) and jobgether.words(offer["company"]) != "jobgether":
+            return lead
+    return None
+
+
+def _jobgether_discovery(run_id, receipts):
+    with db() as conn:
+        brief = criteria_from(profile_data(conn))
+    offers, errors = jobgether.candidates(brief)
+    receipt = {"id": "jobgether:jobs", "name": "Jobgether", "state": "ok",
+               "seen": len(offers), "inspected": 0, "linked": 0, "cost_usd": 0, "error": None}
+    leads = {}
+    deadline = monotonic() + 75
+    for offer in offers[:JOBGETHER_LOOKUPS]:
+        if monotonic() >= deadline:
+            break
+        receipt["inspected"] += 1
+        try:
+            hits, cost, _ = search(f'{offer["title"]} at {offer["company"]} exact employer job posting',
+                                   open_web=True, limit=6)
+        except SearchError as error:
+            errors.append(str(error))
+            if error.stop:
+                receipt["stop"] = True
+                break
+            continue
+        receipt["cost_usd"] += cost or 0
+        if lead := _jobgether_employer_link(offer, hits):
+            leads.setdefault(lead["url"], lead)
+    receipt["linked"] = len(leads)
+    if errors:
+        receipt.update(state="error", error="; ".join(dict.fromkeys(errors))[:250])
+    with db() as conn:
+        _save_discovery(conn, run_id, receipts, receipt, leads.values())
+
+
 def _save_discovery(conn, run_id, receipts, receipt, leads, *, candidates=False):
     receipts.append(receipt)
     for lead in leads:
@@ -98,7 +152,8 @@ def _save_discovery(conn, run_id, receipts, receipt, leads, *, candidates=False)
     conn.execute(
         """UPDATE runs SET sources=%s,
            seen=(SELECT COALESCE(sum((x->>'seen')::int),0) FROM jsonb_array_elements(%s::jsonb) x
-                 WHERE x->>'id' NOT LIKE 'agent:%%' AND x->>'id' NOT LIKE 'exa:%%' AND x->>'id' NOT IN ('hn:jobs','links:manual'))+
+                 WHERE x->>'id' NOT LIKE 'agent:%%' AND x->>'id' NOT LIKE 'exa:%%'
+                   AND x->>'id' NOT IN ('hn:jobs','jobgether:jobs','links:manual'))+
                 (SELECT count(*) FROM discovery_leads WHERE run_id=%s)
            WHERE id=%s""",
         (Jsonb(receipts), Jsonb(receipts), run_id, run_id),
@@ -150,6 +205,8 @@ def discovery_run(run):
         with db() as conn:
             _save_discovery(conn, run["id"], receipts, receipt, leads)
     use_exa = bool(os.getenv("EXA_API_KEY", "").strip())
+    if use_exa and "jobgether:jobs" not in finished:
+        _jobgether_discovery(run["id"], receipts)
     with db() as conn:
         if use_exa:
             # Recheck previously verified pages even when their search rank drops.
