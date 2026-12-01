@@ -326,11 +326,11 @@ class PilotDispatcher:
             if future.done():
                 future.result()
                 self.active.pop(workspace_id)
+        if len(self.active) >= CONCURRENT_WORKSPACES:
+            return tuple(self.active.values())
 
         with db() as conn:
             workspace_ids = {row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces")}
-        for workspace_id in self.states.keys() - workspace_ids - self.active.keys():
-            self.states.pop(workspace_id)
 
         # Resume after the last workspace served so a busy queue can't monopolize a slot.
         for workspace_id in sorted(workspace_ids, key=lambda item: (self.last is not None and item <= self.last, item)):

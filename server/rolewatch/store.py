@@ -76,16 +76,6 @@ def workspace_id_for_subject(auth_subject: str) -> UUID | None:
 
 
 @contextmanager
-def workspace_scope(auth_subject: str):
-    """Bind existing queries and checkpoint connections to a verified account's workspace."""
-    workspace_id = workspace_id_for_subject(auth_subject)
-    if workspace_id is None:
-        raise WorkspaceNotFound("No workspace is registered for this account")
-    with bind_workspace(workspace_id):
-        yield workspace_id
-
-
-@contextmanager
 def bind_workspace(workspace_id: UUID):
     token = _workspace.set(workspace_id)
     try:

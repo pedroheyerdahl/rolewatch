@@ -10,18 +10,16 @@ function digest(value: string) {
 export async function proxy(request: NextRequest) {
   if (pilotEnabled()) {
     const path = request.nextUrl.pathname;
-    if (path.startsWith('/_next/static/') || path === '/_next/image') return NextResponse.next();
+    if (path.startsWith('/_next/static/')) return NextResponse.next();
     const callback = pilotCallback();
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && request.headers.get('origin') !== callback.origin) {
       return new NextResponse('Cross-origin writes are forbidden.', { status: 403, headers: { 'Cache-Control': 'no-store' } });
     }
     if (path === '/auth/callback') return NextResponse.next();
     const { session, headers } = await authkit(request, { redirectUri: callback.href });
-    const publicPage = path === '/sign-in' || path === '/auth/start';
-    if (!session.user && path.startsWith('/api/')) {
-      return NextResponse.json({ detail: 'Sign in to Rolewatch' }, { status: 401, headers: { 'Cache-Control': 'no-store' } });
-    }
-    const response = handleAuthkitProxy(request, headers, !session.user && !publicPage
+    // API routes return their own 401 and use the verified session forwarded here.
+    const pageNeedsSignIn = !path.startsWith('/api/') && path !== '/sign-in' && path !== '/auth/start';
+    const response = handleAuthkitProxy(request, headers, !session.user && pageNeedsSignIn
       ? { redirect: new URL('/sign-in', callback) } : undefined);
     response.headers.set('Cache-Control', 'private, no-store');
     return response;

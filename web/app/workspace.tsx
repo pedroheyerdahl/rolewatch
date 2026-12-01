@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, displayDate, send } from './api-client';
 import { STATUSES, type Criteria, type JobBrowse, type JobDetail, type JobFacetName, type Run } from './types';
@@ -10,7 +10,6 @@ import { JobCard, JobFacet, JobPanel, RunProgress, ScreeningFeedback } from './j
 import { CriteriaEditor } from './criteria-workflow';
 import { ProfileEditor } from './profile-workflow';
 import RankingHistory from './ranking-history';
-import { signOutPilot } from './auth/actions';
 
 const SETUP = { criteria: 'Search brief', profile: 'Résumé & skills' } as const;
 const JOBS_PER_PAGE = 10;
@@ -23,13 +22,7 @@ const JOB_VIEWS = [
 ] as const;
 const terms = (values: string[]) => values.map((value) => value.trim()).filter(Boolean);
 
-export default function WorkspaceApp({ pilot }: { pilot: boolean }) {
-  return <Suspense fallback={<main className="shell-loading">Loading Rolewatch…</main>}>
-    <Workspace pilot={pilot} />
-  </Suspense>;
-}
-
-function Workspace({ pilot }: { pilot: boolean }) {
+export default function Workspace({ signOutAction }: { signOutAction?: () => Promise<void> }) {
   const searchParams = useSearchParams();
   const view = searchParams.get('view');
   const setup = view !== null && Object.hasOwn(SETUP, view);
@@ -258,7 +251,7 @@ function Workspace({ pilot }: { pilot: boolean }) {
         <Link href="/?view=criteria" onClick={clearSelection} aria-current={setup ? 'page' : undefined}>Search setup</Link>
         <Link href="/?view=feedback" onClick={clearSelection} aria-current={section === 'feedback' ? 'page' : undefined}>Screening feedback</Link>
       </nav>
-      {pilot && <form className="sign-out" action={signOutPilot}><button type="submit" className="quiet">Sign out</button></form>}
+      {signOutAction && <form className="sign-out" action={signOutAction}><button type="submit" className="quiet">Sign out</button></form>}
     </div>
     <main id="main-content" className="app-main" tabIndex={-1}>
     <header className="app-toolbar"><div><h1>{title}</h1></div>
