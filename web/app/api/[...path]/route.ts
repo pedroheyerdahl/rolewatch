@@ -1,4 +1,7 @@
+import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { NextRequest } from 'next/server';
+import { apiOrigin } from '../../../api-upstream';
+import { pilotEnabled } from '../../../auth-mode';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -7,9 +10,15 @@ type RouteContext = { params: Promise<{ path: string[] }> };
 
 async function proxy(request: NextRequest, context: RouteContext) {
   const { path } = await context.params;
-  const origin = (process.env.API_ORIGIN || 'http://127.0.0.1:8000').replace(/\/$/, '');
-  const destination = `${origin}/api/${path.map(encodeURIComponent).join('/')}${request.nextUrl.search}`;
+  const destination = `${apiOrigin()}/api/${path.map(encodeURIComponent).join('/')}${request.nextUrl.search}`;
   const headers = new Headers();
+  if (pilotEnabled()) {
+    const session = await withAuth();
+    if (!session.user) {
+      return Response.json({ detail: 'Sign in to Rolewatch' }, { status: 401, headers: { 'cache-control': 'no-store' } });
+    }
+    headers.set('authorization', `Bearer ${session.accessToken}`);
+  }
   const contentType = request.headers.get('content-type');
   const accept = request.headers.get('accept');
   const resumeName = request.headers.get('x-resume-name');

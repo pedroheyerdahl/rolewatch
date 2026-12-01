@@ -1,11 +1,30 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { authkit, handleAuthkitProxy } from '@workos-inc/authkit-nextjs';
 import { type NextRequest, NextResponse } from 'next/server';
+import { pilotCallback, pilotEnabled } from './auth-mode';
 
 function digest(value: string) {
   return createHash('sha256').update(value).digest();
 }
 
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
+  if (pilotEnabled()) {
+    const path = request.nextUrl.pathname;
+    if (path.startsWith('/_next/static/')) return NextResponse.next();
+    const callback = pilotCallback();
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && request.headers.get('origin') !== callback.origin) {
+      return new NextResponse('Cross-origin writes are forbidden.', { status: 403, headers: { 'Cache-Control': 'no-store' } });
+    }
+    if (path === '/auth/callback') return NextResponse.next();
+    const { session, headers } = await authkit(request, { redirectUri: callback.href });
+    // API routes return their own 401 and use the verified session forwarded here.
+    const pageNeedsSignIn = !path.startsWith('/api/') && path !== '/sign-in' && path !== '/auth/start';
+    const response = handleAuthkitProxy(request, headers, !session.user && pageNeedsSignIn
+      ? { redirect: new URL('/sign-in', callback) } : undefined);
+    response.headers.set('Cache-Control', 'private, no-store');
+    return response;
+  }
+
   const password = process.env.ROLEWATCH_WEB_PASSWORD;
   const onRailway = Boolean(process.env.RAILWAY_ENVIRONMENT_ID);
   if (!password) {
