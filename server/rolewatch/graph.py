@@ -478,17 +478,7 @@ def gate(state: State):
 
 
 def assess(state: State):
-    envelope = state["input"]
-    posting, profile, mode = (envelope[name] for name in ("posting", "profile", "mode"))
-    if mode == "manual":
-        question = "Model assessment is disabled. Review the original posting."
-        return {"result": result("needs_review", question), "review_question": question}
-    if mode == "fixture":
-        from .demo import FIXTURE_ASSESSMENTS
-
-        card = validated(FIXTURE_ASSESSMENTS[posting["key"]], posting["description"], profile["facts"])
-        return {"assessment": card, "result": card, "profile_facts": profile["facts"],
-                **({"review_question": card["reason"]} if card["outcome"] == "needs_review" else {})}
+    posting, profile = (state["input"][name] for name in ("posting", "profile"))
     facts = profile_facts(profile)
     if not facts and not profile.get("languages"):
         return {"result": result("needs_review", "There is no saved profile experience to assess.",

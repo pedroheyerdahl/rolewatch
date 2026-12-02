@@ -128,25 +128,6 @@ test('a run that finishes between idle polls refreshes the inbox, counts, and op
   await expect(detail.getByText('Assessment updated', { exact: true })).toBeVisible();
 });
 
-test('Search runs shows the outcome of each imported posting link', async ({ page }) => {
-  const verified = 'https://jobs.lever.co/acme/imported';
-  const unavailable = 'https://example.org/jobs/unavailable';
-  await page.route('**/api/runs', route => route.fulfill({ json: [{
-    id: 'import', kind: 'links', phase: 'partial', created_at: '2026-11-26T12:00:00Z', source_failures: [],
-    matches: 0, waiting_for_review: 0, pending_assessments: 0, source_checks: 1, new_versions: 0,
-    link_results: [
-      { url: verified, state: 'verified', error: null },
-      { url: unavailable, state: 'unverified', error: 'Fresh page content was unavailable.' },
-    ],
-  }] }));
-  await page.route('**/api/schedule', route => route.fulfill({ json: { mode: 'daily', times: [], timezone: null } }));
-  await page.goto('/?view=runs');
-  await page.getByText('Run details', { exact: true }).click();
-  const links = page.getByRole('list', { name: 'Posting links' });
-  await expect(links.getByRole('link', { name: verified })).toHaveAttribute('href', verified);
-  await expect(links.getByText('Fresh page content was unavailable.')).toBeVisible();
-});
-
 test('a failed search shows a temporary link to its history even with jobs in the inbox', async ({ page }) => {
   await page.clock.install();
   const run = { id: 'failed', kind: 'search', phase: 'error', created_at: '2026-11-26T12:00:00Z', source_failures: [],

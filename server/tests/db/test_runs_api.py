@@ -5,26 +5,43 @@ import pytest
 from rolewatch import collector, exa, worker
 from rolewatch.store import add_source, digest, enqueue_run, record_presence, record_status, version_posting
 
-from tests.search_fixtures import POSTING, run_exact_links
+from tests.search_fixtures import POSTING, queue_discovery_leads, verify_discovery_leads
 
 
-def test_synthetic_run_requires_replay_to_be_enabled(api_client, monkeypatch):
-    monkeypatch.delenv("ROLEWATCH_ENABLE_REPLAY", raising=False)
-    assert api_client.post("/api/runs", json={"kind": "demo"}).status_code == 403
+def test_search_requires_model_credentials_and_rejects_retired_run_types(api_client, conn, monkeypatch):
+    assert api_client.post("/api/runs", json={"kind": "demo"}).status_code == 422
+    assert api_client.post("/api/runs", json={"kind": "links"}).status_code == 422
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert api_client.put("/api/criteria", json={
+        "residence": "BR", "salary_minimum": 90000, "skills": ["Build production AI systems"],
+    }).status_code == 200
+    assert api_client.post("/api/runs", json={"kind": "search"}).status_code == 503
+    assert conn.execute("SELECT count(*) AS total FROM runs").fetchone()["total"] == 0
+
+
+def test_personal_import_routes_and_workspace_query_are_absent(api_client):
+    paths = api_client.get("/openapi.json").json()["paths"]
+    assert "/api/sources" not in paths
+    assert all(
+        param["name"] != "workspace"
+        for methods in paths.values()
+        for operation in methods.values()
+        for param in operation.get("parameters", [])
+    )
 
 
 @pytest.fixture
 def preset_jobs(conn, profile):
     from psycopg.types.json import Jsonb
 
-    run_id = enqueue_run(conn, "demo")
+    run_id = enqueue_run(conn, "live")
     locations = {"open": "Remote anywhere", "review": "Remote · Location unclear",
                  "submitted": "Remote · São Paulo / Rio de Janeiro", "skipped": "Remote · Latin America"}
     for name, status in (("open", "Not applied yet"), ("review", "Not applied yet"),
                          ("submitted", "Submitted"), ("skipped", "Decided not to apply")):
         posting = {**POSTING, "key": f"fixture:preset:{name}", "company": "Preset test",
-                   "raw": {"demo": True}, "location": "US" if name == "open" else "Mexico", "workplace": "remote"}
-        result = {"outcome": "plausible"}
+                   "location": "US" if name == "open" else "Mexico", "workplace": "remote"}
+        result = {"outcome": "plausible", "location_scope": "eligible"}
         if name == "submitted":
             result["work_location"] = {"arrangement": "remote", "places": ["São Paulo", "Rio de Janeiro"],
                                        "evidence": {"quote": "Remote from São Paulo or Rio de Janeiro",
@@ -36,7 +53,7 @@ def preset_jobs(conn, profile):
             result["remote_evidence"] = {"quote": "Remote", "source_url": "https://example.test/remote-policy"}
         else:
             result["work_location"] = {"arrangement": "remote", "places": ["Anywhere"]}
-        assert version_posting(conn, posting, profile, "fixture", run_id)
+        assert version_posting(conn, posting, profile, run_id)
         job_id = digest(posting["key"])[:24]
         record_presence(conn, "preset-fixture", [job_id])
         state = "review" if name == "review" else "complete"
@@ -48,7 +65,7 @@ def preset_jobs(conn, profile):
 
 def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(api_client, preset_jobs):
     def total(queue, **filters):
-        browse = api_client.get("/api/jobs/browse", params={"workspace": "demo", "queue": queue, **filters})
+        browse = api_client.get("/api/jobs/browse", params={"queue": queue, **filters})
         assert browse.status_code == 200, browse.text
         assert browse.json().keys() == {"jobs", "total"}
         return browse.json()["total"]
@@ -61,10 +78,10 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert total("review", pay="published") == 0
     assert total("review", eligibility="eligible") == 2
     assert total("review", eligibility="unknown") == 0
-    applications = api_client.get("/api/jobs/metadata", params={"workspace": "demo", "queue": "applications"}).json()
+    applications = api_client.get("/api/jobs/metadata", params={"queue": "applications"}).json()
     assert applications["facets"]["status"] == [{"value": "Submitted", "count": 1}]
     filtered = api_client.get("/api/jobs/metadata", params={
-        "workspace": "demo", "queue": "review", "status": "Needs review",
+        "queue": "review", "status": "Needs review",
     }).json()
     assert filtered["totals"] == {"review": 2, "applications": 1, "screened_out": 0, "skipped": 1}
     assert filtered["facets"]["status"] == [
@@ -74,7 +91,7 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
         {"value": "Remote · Location unclear", "count": 1}, {"value": "Remote anywhere", "count": 0},
     ]
     submitted = digest("fixture:preset:submitted")[:24]
-    path = f"/api/jobs/{submitted}/application?workspace=demo"
+    path = f"/api/jobs/{submitted}/application"
     stale = api_client.put(path, json={"status": "Decided not to apply", "expected_status": "Not applied yet"})
     assert stale.status_code == 409
     assert total("applications") == 1
@@ -84,7 +101,7 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
 
 def test_application_undo_requires_the_latest_submission_event(api_client, preset_jobs):
     job_id = digest("fixture:preset:open")[:24]
-    path = f"/api/jobs/{job_id}/application?workspace=demo"
+    path = f"/api/jobs/{job_id}/application"
     submit = {"status": "Submitted", "expected_status": "Not applied yet"}
     first = api_client.put(path, json=submit).json()["event_id"]
     repeated = api_client.put(path, json=submit)
@@ -96,20 +113,20 @@ def test_application_undo_requires_the_latest_submission_event(api_client, prese
     undo = {"status": "Not applied yet", "expected_status": "Submitted"}
     assert api_client.put(path, json={**undo, "expected_event_id": first}).status_code == 409
     assert api_client.put(path, json={**undo, "expected_event_id": latest}).status_code == 200
-    assert api_client.get(f"/api/jobs/{job_id}?workspace=demo").json()["status"] == "Not applied yet"
+    assert api_client.get(f"/api/jobs/{job_id}").json()["status"] == "Not applied yet"
 
 
 def test_browse_and_detail_show_the_saved_work_location(api_client, preset_jobs):
     for name, location in preset_jobs.items():
         job_id = digest(f"fixture:preset:{name}")[:24]
-        detail = api_client.get(f"/api/jobs/{job_id}?workspace=demo").json()
+        detail = api_client.get(f"/api/jobs/{job_id}").json()
         assert detail["location"] == location
         if name == "review":
             assert detail["location_source"] is None
         if name == "submitted":
             assert detail["location_source"] == "https://example.test/remote-cities"
         place = "Remote · Rio de Janeiro" if name == "submitted" else location
-        browse = api_client.get("/api/jobs/browse", params={"workspace": "demo", "place": place}).json()
+        browse = api_client.get("/api/jobs/browse", params={"place": place}).json()
         assert {job["id"]: job["location"] for job in browse["jobs"]} == {job_id: location}
 
 
@@ -122,7 +139,7 @@ def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch
     first = {**POSTING, "key": "fixture:removed", "url": job_url}
     second = {**POSTING, "key": "fixture:both", "url": "https://jobs.lever.co/fixture/second"}
     for posting in (first, second):
-        assert version_posting(conn, posting, profile, "manual", run_id)
+        assert version_posting(conn, posting, profile, run_id)
     first_id, second_id = (digest(posting["key"])[:24] for posting in (first, second))
     record_presence(conn, board["id"], [first_id, second_id])
     record_presence(conn, other["id"], [second_id])
@@ -153,8 +170,8 @@ def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch
     assert api_client.get(f"/api/jobs/{first_id}").json()["has_live_source"]
 
 
-@pytest.mark.parametrize("kind", ["live", "links"])
-def test_board_fetch_cannot_publish_after_removal(api_client, search_connections, conn, monkeypatch, kind):
+@pytest.mark.parametrize("discovered", [False, True])
+def test_board_fetch_cannot_publish_after_removal(api_client, search_connections, conn, monkeypatch, discovered):
     url = "https://jobs.lever.co/fixture/first"
     board = add_source(conn, "Fixture", "lever", "https://api.lever.co/v0/postings/fixture")
     reads = []
@@ -164,14 +181,14 @@ def test_board_fetch_cannot_publish_after_removal(api_client, search_connections
         assert api_client.delete(f"/api/sources/{board['id']}").status_code == 200
         return [collector._normalize(source, {"id": "first", "text": "Data Engineer", "hostedUrl": url})]
 
-    monkeypatch.setattr(exa if kind == "links" else worker, "collect", collect)
+    monkeypatch.setattr(exa if discovered else worker, "collect", collect)
     for _ in range(2):
-        if kind == "links":
-            run_id = run_exact_links(conn, url)
+        if discovered:
+            run_id = verify_discovery_leads(conn, url)
             lead = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchone()
             assert lead == {"state": "unverified", "job_id": None}
         else:
-            run_id = enqueue_run(conn, kind)
+            run_id = enqueue_run(conn, "live")
             worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
             assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 0
     assert reads == [board["id"]]
@@ -188,42 +205,14 @@ def test_job_detail_returns_an_explicit_posting_url(api_client, conn, profile, a
     url = "https://example.test/posting/apply" if expected else application_url
     posting = {**POSTING, "url": url, "application_url": application_url, "tracker_import": expected is None}
     run_id = enqueue_run(conn, "live")
-    assert version_posting(conn, posting, profile, "manual", run_id)
+    assert version_posting(conn, posting, profile, run_id)
     row = api_client.get(f"/api/jobs/{digest(posting['key'])[:24]}").json()
     assert row["posting_url"] == expected
 
 
-def test_exact_links_use_normal_verification_without_running_a_broad_search(search_stack, monkeypatch, conn):
-    _, calls = search_stack
-    url = "https://www.phdata.io/jobs?gh_jid=8084122&utm_source=example"
-    canonical = "https://job-boards.greenhouse.io/phdata/jobs/8084122"
-    from rolewatch.collector import _normalize
-
-    monkeypatch.setattr(exa, "collect", lambda source: [_normalize(source, {
-        "id": 8084122, "title": "Machine Learning Solutions Architect", "absolute_url": canonical,
-        "location": {"name": "LATAM - Remote"}, "content": "Build production AI systems.",
-    })])
-    for ordinal in range(2):
-        run_id = exa.enqueue_link_run(conn, [url, canonical])
-        run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
-        worker.process_run(run)
-        lead = conn.execute("SELECT url,job_id,state FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchone()
-        assert lead["url"] == canonical
-        assert conn.execute("SELECT url FROM jobs WHERE id=%s", (lead["job_id"],)).fetchone()["url"] == canonical
-        assert conn.execute("SELECT count(*) AS n FROM assessments WHERE job_id=%s", (lead["job_id"],)).fetchone()["n"] == 1
-        assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 1
-        if ordinal == 0:
-            assert lead["state"] == "verified"
-            record_status(conn, lead["job_id"], "Submitted")
-        else:
-            assert lead["state"] == "known"
-            assert conn.execute("SELECT status FROM jobs WHERE id=%s", (lead["job_id"],)).fetchone()["status"] == "Submitted"
-    assert not calls["searches"]
-
-
 def test_a_board_read_failure_only_marks_the_requested_leads(search_stack, monkeypatch, conn):
     first, second = (f"https://jobs.lever.co/partial-verification/job-{index}" for index in (1, 2))
-    run_id = exa.enqueue_link_run(conn, [first, second])
+    run_id = queue_discovery_leads(conn, first, second)
 
     def unavailable(_):
         raise TimeoutError("Temporary connection failure")
@@ -253,10 +242,10 @@ def test_a_timed_out_requisition_keeps_other_results_and_existing_presence(
                                    "jobDescription": description}}
 
     monkeypatch.setattr(collector, "_fetch_json", fetch)
-    initial = run_exact_links(conn, second)
+    initial = verify_discovery_leads(conn, second)
     job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (initial,)).fetchone()["job_id"]
     timeout = True
-    run_id = run_exact_links(conn, first, second)
+    run_id = verify_discovery_leads(conn, first, second)
     rows = conn.execute("SELECT url,state,failure_category FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()
     assert {row["url"]: (row["state"], row["failure_category"]) for row in rows} == {
         first: ("verified", None), second: ("board_unavailable", "temporarily_unavailable"),
@@ -274,7 +263,7 @@ def test_exact_ats_absence_clears_only_the_confirmed_source(search_stack, monkey
         _normalize(source, {"id": req, "text": title, "hostedUrl": url})
         for req, title, url in [("first", "Data Engineer", first), ("sibling", "Support Engineer", sibling)]
     ])
-    initial = run_exact_links(conn, first, sibling)
+    initial = verify_discovery_leads(conn, first, sibling)
     job = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s AND url=%s", (initial, first)).fetchone()["job_id"]
     record_presence(conn, "other-source", [job])
 
@@ -282,11 +271,11 @@ def test_exact_ats_absence_clears_only_the_confirmed_source(search_stack, monkey
         raise OSError("Temporary board outage")
 
     monkeypatch.setattr(exa, "collect", unavailable)
-    run_exact_links(conn, first)
+    verify_discovery_leads(conn, first)
     assert all(r["on_board"] for r in conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job,)))
 
     monkeypatch.setattr(exa, "collect", lambda _: [])
-    removed = run_exact_links(conn, first)
+    removed = verify_discovery_leads(conn, first)
     assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s", (removed,)).fetchone()["state"] == "not_listed"
     presences = conn.execute("""SELECT j.url,s.source_id,s.on_board FROM job_sources s JOIN jobs j ON j.id=s.job_id
         WHERE j.url IN (%s,%s)""", (first, sibling)).fetchall()
@@ -295,7 +284,7 @@ def test_exact_ats_absence_clears_only_the_confirmed_source(search_stack, monkey
     assert next(r["on_board"] for r in presences if r["source_id"] == "other-source")
 
 
-def test_exact_link_run_exposes_unverified_and_missing_results(search_stack, monkeypatch, conn):
+def test_discovery_exposes_rate_limits_without_showing_raw_errors(search_stack, monkeypatch, conn):
     client, _ = search_stack
     web = "https://resultfixture.com/jobs/engineer"
     ats = "https://jobs.lever.co/resultfixture/removed"
@@ -308,11 +297,12 @@ def test_exact_link_run_exposes_unverified_and_missing_results(search_stack, mon
 
     monkeypatch.setattr(exa, "get_live_pages", lambda _: {})
     monkeypatch.setattr(exa, "collect", collect)
-    run_id = run_exact_links(conn, web, ats, workday)
+    run_id = verify_discovery_leads(conn, web, ats, workday)
     result = next(row for row in client.get("/api/runs").json() if row["id"] == str(run_id))
     assert result["phase"] == "partial"
-    assert result["link_results"] == [
-        {"url": workday, "state": "board_unavailable", "error": None},
-        {"url": ats, "state": "not_listed", "error": "The opening was not listed on the employer board."},
-        {"url": web, "state": "unverified", "error": "Fresh page content was unavailable."},
-    ]
+    assert result["source_failures"] == [{"name": "abb", "category": "rate_limited", "error": None}]
+    assert "link_results" not in result
+    rows = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()
+    assert {row["url"]: row["state"] for row in rows} == {
+        web: "unverified", ats: "not_listed", workday: "board_unavailable",
+    }

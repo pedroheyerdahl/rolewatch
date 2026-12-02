@@ -54,6 +54,8 @@ jobs:
           node-version: '22'
 
       - name: Build and start the app
+        env:
+          OPENAI_API_KEY: browser-test-placeholder
         run: |
           docker compose up -d --build --wait
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 http://localhost:3039/api/health

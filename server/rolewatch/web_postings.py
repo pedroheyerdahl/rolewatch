@@ -8,7 +8,7 @@ from langchain.chat_models import init_chat_model
 from publicsuffixlist import PublicSuffixList
 from pydantic import BaseModel, Field
 
-from .config import SEARCH_MODEL, TRUSTED_EMPLOYER_DOMAINS, search_ai_enabled
+from .config import SEARCH_MODEL, TRUSTED_EMPLOYER_DOMAINS
 
 
 _SUFFIXES = PublicSuffixList()
@@ -80,7 +80,7 @@ def page_links(url, text):
 
 def verify_pages(pages):
     """Verify openings and cited closure statements from fresh, untrusted page content."""
-    if not pages or not search_ai_enabled():
+    if not pages:
         return {}, {}
     data = [{"url": url, "text": text, "title": title, "links": page_links(url, text)[:100]}
             for url, (text, title) in pages.items()]

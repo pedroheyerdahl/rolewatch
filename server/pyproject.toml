@@ -29,6 +29,6 @@ module-root = ""
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "../scripts"]
+pythonpath = ["."]
 markers = ["db: requires a disposable Postgres database"]
 addopts = "--strict-markers"

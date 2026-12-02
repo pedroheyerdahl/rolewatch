@@ -113,7 +113,7 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
                'location_scope': 'excluded', 'description': 'Build systems', 'salary': 'Not disclosed',
                'salary_usd_max': None, 'raw': {'employmentType': 'PART_TIME'}}
     run = enqueue_run(conn, 'live')
-    assert version_posting(conn, posting, profile, 'manual', run)
+    assert version_posting(conn, posting, profile, run)
     job_id = digest(posting['key'])[:24]
     record_presence(conn, 'criteria-fixture', [job_id])
     conn.execute('UPDATE profile SET data=%s', (__import__('psycopg').types.json.Jsonb(profile),))
@@ -141,7 +141,7 @@ def test_pay_display_and_target_changes_do_not_requeue_screening(conn, api_clien
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
     run_id = store.enqueue_run(conn, "live")
-    assert store.version_posting(conn, POSTING, profile, "manual", run_id)
+    assert store.version_posting(conn, POSTING, profile, run_id)
     job_id = store.posting_id(POSTING)
     store.record_presence(conn, "criteria-fixture", [job_id])
     conn.execute("UPDATE assessments SET state=%s WHERE job_id=%s", (state, job_id))
@@ -150,7 +150,7 @@ def test_pay_display_and_target_changes_do_not_requeue_screening(conn, api_clien
     assert api_client.put("/api/criteria", json=settings).json() == settings
     assert conn.execute("SELECT count(*) AS count FROM runs").fetchone()["count"] == 1
     refreshed = store.enqueue_run(conn, "live")
-    assert not store.version_posting(conn, POSTING, store.profile_data(conn), "manual", refreshed)
+    assert not store.version_posting(conn, POSTING, store.profile_data(conn), refreshed)
     assert conn.execute("SELECT state FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == [{"state": state}]
 
 
@@ -161,7 +161,7 @@ def test_screening_settings_change_preserves_submitted_job(conn, api_client):
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
-    assert store.version_posting(conn, POSTING, profile, "manual", store.enqueue_run(conn, "live"))
+    assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
     job_id = store.posting_id(POSTING)
     store.record_presence(conn, "criteria-fixture", [job_id])
     store.record_status(conn, job_id, "Submitted")
@@ -180,15 +180,15 @@ def test_returning_posting_reuses_its_assessment_after_pay_display_change(conn, 
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
-    assert store.version_posting(conn, POSTING, profile, "manual", store.enqueue_run(conn, "live"))
+    assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
     first_version = conn.execute("SELECT version FROM assessments").fetchone()["version"]
     conn.execute("UPDATE assessments SET state='complete'")
     changed = {**POSTING, "description": "Build a new data platform."}
-    assert store.version_posting(conn, changed, profile, "manual", store.enqueue_run(conn, "live"))
+    assert store.version_posting(conn, changed, profile, store.enqueue_run(conn, "live"))
     conn.execute("UPDATE assessments SET state='complete'")
 
     assert api_client.put("/api/criteria", json={**criteria, "pay_period": "monthly"}).status_code == 200
-    assert not store.version_posting(conn, POSTING, store.profile_data(conn), "manual", store.enqueue_run(conn, "live"))
+    assert not store.version_posting(conn, POSTING, store.profile_data(conn), store.enqueue_run(conn, "live"))
     assert conn.execute("SELECT current_version FROM jobs").fetchone()["current_version"] == first_version
 
 

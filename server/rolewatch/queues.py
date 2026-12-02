@@ -7,10 +7,9 @@ AUTOMATED = """j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_u
                AND COALESCE(a.review->>'decision', '') <> 'decline'"""
 LOCATION_SCOPE = "COALESCE(a.result->>'location_scope', j.posting->>'location_scope')"
 MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
-DEMO_JOB = "COALESCE((j.posting->'raw'->>'demo')::boolean,false)"
-NOT_BLOCKED = f"""({DEMO_JOB} OR NOT EXISTS (
+NOT_BLOCKED = f"""NOT EXISTS (
     SELECT FROM employer_exclusions e WHERE e.name={COMPANY_NAME_KEY_SQL.format('j.company')}
-))"""
+)"""
 UNACTED = f"""j.status='Not applied yet'
              AND {NOT_BLOCKED}
              AND (({OPEN}) OR j.restore_override->>'restored_from'='skipped')
@@ -22,4 +21,4 @@ SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""
 VISIBLE = f"(j.status <> 'Not applied yet' OR ({TO_REVIEW}))"
 
-REAL_JOB = f"j.duplicate_of IS NULL AND NOT {DEMO_JOB}"
+CANONICAL_JOB = "j.duplicate_of IS NULL"

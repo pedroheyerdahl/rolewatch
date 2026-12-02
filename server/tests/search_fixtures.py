@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rolewatch import collector, discovery, exa, web_postings, worker
+from rolewatch import collector, discovery, exa, store, web_postings, worker
 from rolewatch.discovery import DiscoveryQuery, DiscoveryStep
 from rolewatch.worker import claim
 
@@ -35,7 +35,6 @@ def search_stack(api_client, monkeypatch, search_connections):
         "residence": "BR", "salary_minimum": 90000, "skills": ["Build production AI systems"],
     }).status_code == 200
     monkeypatch.setenv("EXA_API_KEY", "stub")
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     calls = {"searches": [], "boards": [], "steps": []}
     queries = ["Remote Brazil query one", "Remote Brazil query two"]
@@ -86,8 +85,16 @@ def start_search(client, conn):
     return run
 
 
-def run_exact_links(conn, *urls):
-    run_id = exa.enqueue_link_run(conn, urls)
-    run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
-    worker.process_run(run)
+def queue_discovery_leads(conn, *urls):
+    run_id = store.enqueue_run(conn, "live")
+    receipt = {"id": "exa:test", "name": "Fixture search", "state": "ok", "seen": len(urls)}
+    exa._save_discovery(conn, run_id, [], receipt,
+                        [{"url": url, "title": url, "highlight": ""} for url in urls])
+    return run_id
+
+
+def verify_discovery_leads(conn, *urls):
+    run_id = queue_discovery_leads(conn, *urls)
+    exa.verify_leads(run_id)
+    store.settle_run(conn, run_id, collected=True)
     return run_id

@@ -8,7 +8,7 @@ from rolewatch import exa, worker
 from rolewatch.store import digest, enqueue_run, posting_id, record_presence, record_status, settle_run, version_posting
 from rolewatch.worker import claim
 
-from tests.search_fixtures import POSTING, run_exact_links
+from tests.search_fixtures import POSTING, verify_discovery_leads
 
 
 @pytest.mark.parametrize(("headers", "delay"), [
@@ -19,7 +19,7 @@ from tests.search_fixtures import POSTING, run_exact_links
 ])
 def test_rate_limited_assessment_allows_other_work_until_retry_is_due(monkeypatch, conn, profile, headers, delay):
     run_id = enqueue_run(conn, "live")
-    assert version_posting(conn, POSTING, profile, "manual", run_id)
+    assert version_posting(conn, POSTING, profile, run_id)
     record_presence(conn, "retry-test", [posting_id(POSTING)])
     first = claim(conn, "assessments")
     assert first["actionable"]
@@ -33,7 +33,7 @@ def test_rate_limited_assessment_allows_other_work_until_retry_is_due(monkeypatc
     worker.assess(first, None)
 
     other = {**POSTING, "key": "fixture:unrelated", "title": "Data Engineer", "url": "https://example.test/another-posting"}
-    assert version_posting(conn, other, profile, "manual", run_id)
+    assert version_posting(conn, other, profile, run_id)
     assert claim(conn, "assessments")["job_id"] == posting_id(other)
     assert claim(conn, "assessments") is None
     saved = conn.execute("SELECT extract(epoch FROM retry_at-now()) AS delay FROM assessments WHERE version=%s",
@@ -58,17 +58,32 @@ def test_cross_source_opening_preserves_existing_application(conn, api_client, p
     distinct = _normalize(board, {"id": 6123401004, "title": "Data Engineer",
                                   "absolute_url": "https://job-boards.greenhouse.io/turing/jobs/6123401004"})
     run = enqueue_run(conn, "live")
-    assert ingest_posting(conn, direct, profile, "manual", run)[:2] == (posting_id(direct), True)
+    assert ingest_posting(conn, direct, profile, run)[:2] == (posting_id(direct), True)
     record_status(conn, posting_id(direct), "Submitted")
     conn.execute("UPDATE jobs SET next_action='Await reply' WHERE id=%s", (posting_id(direct),))
-    job_id, queued, disposition = ingest_posting(conn, ats, profile, "manual", run)
+    job_id, queued, disposition = ingest_posting(conn, ats, profile, run)
     assert (job_id, queued, disposition) == (posting_id(direct), False, "tracked")
-    assert ingest_posting(conn, distinct, profile, "manual", run)[:2] == (posting_id(distinct), True)
+    assert ingest_posting(conn, distinct, profile, run)[:2] == (posting_id(distinct), True)
     jobs = api_client.get("/api/jobs/browse?title=Data+Engineer").json()["jobs"]
     turing = [job for job in jobs if job["company"] == "Turing"]
     assert [(job["id"], job["status"], job["next_action"]) for job in turing] == [
         (posting_id(direct), "Submitted", "Await reply"),
     ]
+
+
+def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, profile):
+    from psycopg.types.json import Jsonb
+    from rolewatch.store import ingest_posting, posting_id
+
+    job_id = posting_id(POSTING)
+    snapshot = {**POSTING, "title": "Original role title", "salary": "$120k", "tracker_import": True}
+    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
+                    VALUES (%s,%s,%s,%s,'saved',%s,'Submitted')""",
+                 (job_id, snapshot["title"], snapshot["company"], snapshot["url"], Jsonb(snapshot)))
+    assert ingest_posting(conn, POSTING, profile, enqueue_run(conn, "live")) == (job_id, False, "tracked")
+    assert conn.execute("SELECT title,posting FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
+        "title": "Original role title", "posting": snapshot,
+    }
 
 
 def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(conn, profile):
@@ -82,9 +97,9 @@ def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(con
               "url": "https://job-boards.greenhouse.io/survivor/jobs/900001",
               "description": "Own the ingestion platform and on-call rotation."}
     run = enqueue_run(conn, "live")
-    canonical, queued, _ = ingest_posting(conn, first, profile, "manual", run)
+    canonical, queued, _ = ingest_posting(conn, first, profile, run)
     assert queued and canonical == posting_id(first)
-    job_id, requeued, disposition = ingest_posting(conn, second, profile, "manual", run)
+    job_id, requeued, disposition = ingest_posting(conn, second, profile, run)
     # Same record, but the changed content from the surviving source re-screens it.
     assert (job_id, requeued, disposition) == (canonical, True, "verified")
     stored = conn.execute("SELECT url,posting->>'description' AS description FROM jobs WHERE id=%s",
@@ -101,7 +116,7 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
                "raw": {"place_labels": labels, "screening_locations": [labels[1]]}}
     profile = {"criteria": {"residence": "US"}, "languages": [], "facts": []}
     run = enqueue_run(conn, "live")
-    assert version_posting(conn, posting, profile, "manual", run)
+    assert version_posting(conn, posting, profile, run)
     saved = conn.execute("SELECT input->'posting' AS posting FROM assessments WHERE run_id=%s", (run,)).fetchone()["posting"]
     assert saved["location"] == posting["location"]
     assert saved["location_evidence"] == "Remote, Brazil"
@@ -115,14 +130,14 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
                "countries": ["BR"], "location_scope": "eligible"}
     run_id = enqueue_run(conn, "live")
     profile = conn.execute("SELECT data FROM profile").fetchone()["data"]
-    assert version_posting(conn, posting, profile, "manual", run_id)
+    assert version_posting(conn, posting, profile, run_id)
     job_id = digest(posting["key"])[:24]
     conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (job_id,))
     visible = {**posting, "location": "Remote | Brazil | Brazil", "countries": ["AR", "BR"]}
-    assert not version_posting(conn, visible, profile, "manual", run_id)
+    assert not version_posting(conn, visible, profile, run_id)
     assert conn.execute("SELECT posting->>'location' AS name FROM jobs WHERE id=%s",
                         (job_id,)).fetchone()["name"] == visible["location"]
-    assert version_posting(conn, {**visible, "location": "Remote", "location_scope": "unknown"}, profile, "manual", run_id)
+    assert version_posting(conn, {**visible, "location": "Remote", "location_scope": "unknown"}, profile, run_id)
 
 
 def test_policy_change_reassesses_an_unchanged_screened_out_opening(monkeypatch, conn, profile):
@@ -131,13 +146,13 @@ def test_policy_change_reassesses_an_unchanged_screened_out_opening(monkeypatch,
     run = enqueue_run(conn, "live")
     with monkeypatch.context() as previous:
         previous.setattr(store, "POLICY", "previous-screening-policy")
-        assert version_posting(conn, POSTING, profile, "manual", run)
+        assert version_posting(conn, POSTING, profile, run)
     conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}'
                     WHERE run_id=%s""", (run,))
 
     refresh = enqueue_run(conn, "live")
-    assert version_posting(conn, POSTING, profile, "manual", refresh)
-    assert not version_posting(conn, POSTING, profile, "manual", refresh)
+    assert version_posting(conn, POSTING, profile, refresh)
+    assert not version_posting(conn, POSTING, profile, refresh)
 
 
 def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
@@ -147,15 +162,15 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     new = {**old, "key": "fixture:incremental-new", "url": "https://example.test/new"}
     old_id, new_id = (digest(p["key"])[:24] for p in (old, new))
     profile = {"facts": [], "languages": [], "criteria": {"skills": ["RAG", "Evaluation"]}}
-    first, repeat = (enqueue_run(conn, "demo") for _ in range(2))
-    assert version_posting(conn, old, profile, "manual", first)
+    first, repeat = (enqueue_run(conn, "live") for _ in range(2))
+    assert version_posting(conn, old, profile, first)
     conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (old_id,))
     cosmetic = {**old, "url": old["url"] + "?utm_source=board",
                 "application_url": "https://example.test/work/apply-temporary"}
     reordered = {**profile, "criteria": {"skills": ["Evaluation", "RAG"]}}
-    assert not version_posting(conn, cosmetic, reordered, "manual", repeat)
+    assert not version_posting(conn, cosmetic, reordered, repeat)
     assert conn.execute("SELECT url FROM jobs WHERE id=%s", (old_id,)).fetchone()["url"] == cosmetic["url"]
-    assert not version_posting(conn, old, profile, "manual", repeat)
+    assert not version_posting(conn, old, profile, repeat)
     restored = conn.execute("SELECT url,posting->>'application_url' AS apply FROM jobs WHERE id=%s",
                             (old_id,)).fetchone()
     assert restored == {"url": old["url"], "apply": None}
@@ -163,9 +178,9 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
         {"disposition": "reused"},
     ]
     changed = {**profile, "criteria": {"skills": ["Agent runtimes"]}}
-    assert version_posting(conn, old, changed, "manual", repeat)
-    assert version_posting(conn, new, changed, "manual", repeat)
-    assert not version_posting(conn, new, changed, "manual", repeat)
+    assert version_posting(conn, old, changed, repeat)
+    assert version_posting(conn, new, changed, repeat)
+    assert not version_posting(conn, new, changed, repeat)
     assert conn.execute("""SELECT disposition FROM run_postings WHERE run_id=%s
         ORDER BY disposition""", (repeat,)).fetchall() == [{"disposition": "new"}, {"disposition": "updated"}]
     assert claim(conn, "assessments")["job_id"] == new_id
@@ -180,7 +195,6 @@ def test_worker_screens_with_saved_residence_and_pay(api_client, search_connecti
     from langgraph.checkpoint.memory import InMemorySaver
     from rolewatch import graph, store
 
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     assert api_client.put("/api/criteria", json={
@@ -189,7 +203,7 @@ def test_worker_screens_with_saved_residence_and_pay(api_client, search_connecti
     assert api_client.put("/api/profile", json={
         "facts": [{"id": "agents", "text": "Built production agent systems."}], "languages": [],
     }).status_code == 200
-    assert version_posting(conn, POSTING, store.profile_data(conn), "model", enqueue_run(conn, "live"))
+    assert version_posting(conn, POSTING, store.profile_data(conn), enqueue_run(conn, "live"))
     job_id = posting_id(POSTING)
     record_presence(conn, "worker-fixture", [job_id])
     duty = POSTING["description"]
@@ -218,13 +232,13 @@ def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch
     changed = {**old, "description": "Updated agent runtime work."}
     morning = enqueue_run(conn, "live")
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (morning,))
-    assert version_posting(conn, old, profile, "manual", morning)
+    assert version_posting(conn, old, profile, morning)
     job_id = digest(old["key"])[:24]
     record_presence(conn, "overlap-test", [job_id])
     evening = enqueue_run(conn, "live")
     run, tasks = worker.claim_work(conn)
     assert run["id"] == evening and run["collection_started_at"] and tasks == []
-    assert version_posting(conn, changed, profile, "manual", evening)
+    assert version_posting(conn, changed, profile, evening)
     first = claim(conn, "assessments")
     second = claim(conn, "assessments")
     obsolete = first if first["run_id"] == morning else second
@@ -234,7 +248,7 @@ def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch
     worker.assess(obsolete, None)
     assert conn.execute("SELECT state FROM assessments WHERE version=%s",
                         (obsolete["version"],)).fetchone()["state"] == "superseded"
-    assert version_posting(conn, old, profile, "manual", evening)
+    assert version_posting(conn, old, profile, evening)
     assert claim(conn, "assessments")["version"] == obsolete["version"]
 
 
@@ -260,13 +274,13 @@ def test_exact_reposts_share_the_existing_history_and_distinct_hiring_areas_do_n
     duplicate = {**posting, "key": "repost-copy", "url": "https://job-boards.greenhouse.io/repostfixture/jobs/81232"}
     run = enqueue_run(conn, "search")
     profile = profile_data(conn)
-    job_id, queued, _ = ingest_posting(conn, main, profile, "manual", run)
+    job_id, queued, _ = ingest_posting(conn, main, profile, run)
     assert queued
     record_status(conn, job_id, status)
-    assert ingest_posting(conn, duplicate, profile, "manual", run) == (job_id, False, "tracked")
+    assert ingest_posting(conn, duplicate, profile, run) == (job_id, False, "tracked")
     changed = {**duplicate, "location": "Remote Canada",
                "raw": {**posting["raw"], "screening_locations": ["Canada"]}}
-    other, queued, _ = ingest_posting(conn, changed, profile, "manual", run)
+    other, queued, _ = ingest_posting(conn, changed, profile, run)
     assert other != job_id and queued
     assert conn.execute("SELECT status FROM jobs WHERE id=%s", (job_id,)).fetchone()["status"] == status
 
@@ -280,7 +294,7 @@ def test_teamtailor_reposts_with_different_locations_stay_separate(search_stack,
         posting = {**repost_fixture(), "key": f"teamtailor:regionalfixture:{req}", "location": location,
                    "url": f"https://regionalfixture.teamtailor.com/jobs/{req}-data-engineer",
                    "raw": {"screening_locations": [], "place_labels": [location], "workplaceType": "Remote"}}
-        jobs.append(ingest_posting(conn, posting, profile_data(conn), "manual", run)[0])
+        jobs.append(ingest_posting(conn, posting, profile_data(conn), run)[0])
     assert len(set(jobs)) == 2
 
 
@@ -304,26 +318,26 @@ def test_expired_repost_link_does_not_hide_live_replacement(search_stack, monkey
         for req, url in zip((82411, 82412), posting_urls, strict=True)
     ]
     monkeypatch.setattr(exa, "collect", lambda _board, **_kwargs: [original])
-    first_run = run_exact_links(conn, original["url"])
+    first_run = verify_discovery_leads(conn, original["url"])
     job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (first_run,)).fetchone()["job_id"]
     monkeypatch.setattr(exa, "collect", lambda _board, **kwargs: [replacement] if
                         not kwargs.get("exact_urls") or replacement["url"] in kwargs["exact_urls"] else [])
     if refresh_path == "verify":
-        run_exact_links(conn, replacement["url"])
+        verify_discovery_leads(conn, replacement["url"])
     else:
         refresh = enqueue_run(conn, "live")
         run = conn.execute("SELECT * FROM runs WHERE id=%s", (refresh,)).fetchone()
         monkeypatch.setattr(worker, "collect", lambda source: [replacement] if source["id"] == board["id"] else [])
         worker.process_run(run)
 
-    run_exact_links(conn, original["url"])
+    verify_discovery_leads(conn, original["url"])
     assert conn.execute("""SELECT j.url,j.posting->>'application_url' AS apply_url,s.on_board
                            FROM jobs j JOIN job_sources s ON s.job_id=j.id
                            WHERE j.id=%s AND s.source_id=%s""", (job_id, board["id"])).fetchone() == {
         "url": replacement["url"], "apply_url": replacement["application_url"], "on_board": True,
     }
     monkeypatch.setattr(exa, "collect", lambda _board, **_kwargs: [])
-    run_exact_links(conn, replacement["url"])
+    verify_discovery_leads(conn, replacement["url"])
     assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
                             (job_id, board["id"])).fetchone()["on_board"]
 
@@ -335,13 +349,13 @@ def test_web_duplicate_keeps_active_native_and_tracked_status(conn):
            'url': 'https://jobs.ashbyhq.com/trm-labs/' + uid, 'description': 'Native content'}
     web = {**ats, 'key': 'web:example', 'url': 'https://trmlabs.com/careers/' + uid, 'description': 'Web content'}
     run = enqueue_run(conn, 'live')
-    assert ingest_posting(conn, ats, {'facts': [], 'languages': []}, 'manual', run)[1]
+    assert ingest_posting(conn, ats, {'facts': [], 'languages': []}, run)[1]
     record_presence(conn, 'native-board', [posting_id(ats)])
-    resolved, queued, _ = ingest_posting(conn, web, {'facts': [], 'languages': []}, 'manual', run)
+    resolved, queued, _ = ingest_posting(conn, web, {'facts': [], 'languages': []}, run)
     assert resolved == posting_id(ats) and not queued
     assert conn.execute('SELECT posting FROM jobs WHERE id=%s', (resolved,)).fetchone()['posting']['description'] == 'Native content'
     conn.execute("UPDATE jobs SET status='Submitted' WHERE id=%s", (resolved,))
-    assert ingest_posting(conn, web, {'facts': [], 'languages': []}, 'manual', run) == (resolved, False, 'tracked')
+    assert ingest_posting(conn, web, {'facts': [], 'languages': []}, run) == (resolved, False, 'tracked')
 
 
 def test_web_first_then_active_board_does_not_thrash(conn, profile):
@@ -352,10 +366,10 @@ def test_web_first_then_active_board_does_not_thrash(conn, profile):
     ats = {**web, 'key': 'ashby:test:' + uid, 'url': 'https://jobs.ashbyhq.com/example/' + uid,
            'description': 'Native content'}
     run = enqueue_run(conn, 'live')
-    canonical, _, _ = ingest_posting(conn, web, profile, 'manual', run)
-    assert ingest_posting(conn, ats, profile, 'manual', run)[0] == canonical
+    canonical, _, _ = ingest_posting(conn, web, profile, run)
+    assert ingest_posting(conn, ats, profile, run)[0] == canonical
     record_presence(conn, 'native-board', [canonical])
-    assert ingest_posting(conn, web, profile, 'manual', run)[:2] == (canonical, False)
+    assert ingest_posting(conn, web, profile, run)[:2] == (canonical, False)
     assert conn.execute('SELECT posting FROM jobs WHERE id=%s', (canonical,)).fetchone()['posting']['description'] == 'Native content'
 
 
@@ -389,14 +403,14 @@ def test_settle_run_waits_for_assessments_and_reports_collection_failures(
     conn.execute("UPDATE runs SET state=%s,sources=%s WHERE id=%s",
                  (state, Jsonb([{"state": state} for state in source_states]), run_id))
     if pending:
-        assert version_posting(conn, POSTING, profile, "manual", run_id)
+        assert version_posting(conn, POSTING, profile, run_id)
     settle_run(conn, run_id)
     row = conn.execute("SELECT state,finished_at FROM runs WHERE id=%s", (run_id,)).fetchone()
     assert row["state"] == expected
     assert (row["finished_at"] is not None) == (expected in ("complete", "partial"))
 
 
-def test_known_jobs_and_exact_employer_or_domain_exclusions_suppress_without_blocking_tracked_refresh(conn):
+def test_exact_employer_or_domain_exclusions_suppress_without_blocking_tracked_refresh(conn):
     from rolewatch.store import employer_suppression, lead_suppression, posting_id
 
     posting = {"key": "feed:role", "company": "Acme", "url": "https://jobs.example.org/role"}
@@ -408,10 +422,6 @@ def test_known_jobs_and_exact_employer_or_domain_exclusions_suppress_without_blo
     conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
                     VALUES (%s,'Engineer','Acme',%s,'v1','{}','Submitted')""", (job_id, posting["url"]))
     assert employer_suppression(conn, posting) == "tracked"
-    conn.execute("INSERT INTO known_jobs(id) VALUES (%s)", (job_id,))
-    assert employer_suppression(conn, posting) == "known"
-    conn.execute("DELETE FROM jobs WHERE id=%s", (job_id,))
-    assert employer_suppression(conn, posting) == "known"
 
 
 def test_worker_recovery_requeues_interrupted_work_only(conn):
@@ -451,7 +461,7 @@ def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, 
     old_url = "https://partial.wd1.myworkdayjobs.com/Careers/job/Engineer_JR2"
     old = {**POSTING, "key": "workday:partial:jr2", "url": old_url}
     prior = enqueue_run(conn, "live")
-    assert version_posting(conn, old, profile_data(conn), "manual", prior)
+    assert version_posting(conn, old, profile_data(conn), prior)
     old_id = digest(old["key"])[:24]
     record_presence(conn, board["id"], [old_id])
     conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
@@ -504,7 +514,7 @@ def test_partial_board_does_not_replace_an_unseen_matching_posting(search_stack,
     replacement = {**old, "key": "teamtailor:repostfixture:81232",
                    "url": "https://repostfixture.teamtailor.com/jobs/81232-data-engineer"}
     prior = enqueue_run(conn, "live")
-    version_posting(conn, old, profile_data(conn), "manual", prior)
+    version_posting(conn, old, profile_data(conn), prior)
     old_id = digest(old["key"])[:24]
     record_presence(conn, board["id"], [old_id])
     conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))

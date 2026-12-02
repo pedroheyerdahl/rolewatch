@@ -10,13 +10,13 @@ Rolewatch is a job-search inbox for finding work abroad. It verifies employer po
 
 ## Run locally
 
-Copy `.env.example` to `.env` and fill in the provider settings for [AI search and screening](#enable-model-assessment-and-discovery). Then start the app.
+Copy `.env.example` to `.env` and set `OPENAI_API_KEY`. Add `EXA_API_KEY` for broader web discovery. Then start the app.
 
 ```sh
 docker compose up --build -d --wait
 ```
 
-Open [Rolewatch](http://localhost:3039). Docker Compose v2 runs the web app, API, worker, and Postgres on your machine. Without model credentials, Rolewatch can refresh watched boards and queue jobs for manual review. `docker compose down` stops the app and keeps the database volume.
+Open [Rolewatch](http://localhost:3039). Docker Compose v2 runs the web app, API, worker, and Postgres on your machine. `docker compose down` stops the app and keeps the database volume.
 
 For hosted WorkOS setup and pilot invites, see [the operations guide](docs/OPERATIONS.md).
 
@@ -28,33 +28,13 @@ For hosted WorkOS setup and pilot invites, see [the operations guide](docs/OPERA
 
 Use **Settings → Schedule** to pick daily times or weekly days in your time zone. Select **Paused** to stop automatic searches. Open **Search runs** from the sidebar to see results and source issues. The first full search of the day checks public discovery sources, and later scheduled refreshes scan watched boards.
 
-### Enable model assessment and discovery
+### Model assessment and discovery
 
-With the default Compose setup, set `OPENAI_API_KEY` for résumé import. Set `ROLEWATCH_ENABLE_SEARCH_AI=1` to enable search suggestions and automatic screening. With search AI enabled, set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. Models and discovery budgets are set in [Rolewatch config](server/rolewatch/config.py). Apply changes with `docker compose up -d --wait`.
+Rolewatch requires `OPENAI_API_KEY` for résumé import, search suggestions, and screening. Set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. The models and discovery budgets are set in [Rolewatch config](server/rolewatch/config.py). Apply changes with `docker compose up -d --wait`.
 
 Custom web postings need both quoted evidence and a trusted employer host. Add independently verified hostnames and employer aliases to `TRUSTED_EMPLOYER_DOMAINS` in [Rolewatch config](server/rolewatch/config.py). Use lowercase hostnames without `www.` and employer names with lowercase letters and digits only. Supported job boards use their own verification paths. Unknown custom hosts remain unverified.
 
 When you click **Autofill profile**, Rolewatch sends the résumé’s extracted text, including any contact details, to the configured AI service to draft your profile. You can compare rewritten experience with original excerpts and edit the draft before saving it for job matching. AI screening sends the posting and your saved profile to the service. Search target suggestions send any instructions you enter and relevant profile details. Provider calls can incur charges.
-
-## Bring your own sources and history
-
-Import watched boards from an array or a `{"feeds": [...]}` object with `name`, `kind`, and `url` for each board. Supported sources include Ashby, Greenhouse, Lever, Workable, Workday, Breezy HR, SmartRecruiters, Teamtailor, Strider, Codelitt, AgileEngine, and Howdy.
-
-```sh
-python3 scripts/import_sources.py /path/to/sources.json
-```
-
-To check individual employer postings, pass their URLs to the worker. Open-web links need Exa and a chat model for verification. If you stopped watching a board, watch it again before checking links from that board. **Search runs → Run details** shows each link's outcome.
-
-```sh
-docker compose exec -T worker python -m rolewatch.import_links 'https://jobs.lever.co/employer/requisition'
-```
-
-To import application history, export the **Jobs** sheet as an XLSX workbook outside the repository. Preview the import, then repeat without `--dry-run` to save. Reimports preserve decisions you edited in Rolewatch. Run the command with `--help` for the optional source catalog and employer exclusions.
-
-```sh
-uv run --locked --project server python scripts/import_tracker.py /path/to/tracker.xlsx --dry-run
-```
 
 ## Replay saved assessments
 
@@ -83,12 +63,6 @@ npx playwright install chromium
 ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test
 ```
 
-To exercise screening and review recovery across a worker restart, run the synthetic replay from the repo root against a disposable Compose project.
-
-```sh
-ROLEWATCH_ENABLE_REPLAY=1 ROLEWATCH_API_PORT=8139 ROLEWATCH_DB_PORT=55439 \
-  docker compose --env-file /dev/null -p rolewatch-test up --build -d --wait api worker
-uv run --locked --python 3.12 --directory server python ../scripts/replay.py --restart-worker --project rolewatch-test --api http://127.0.0.1:8139
-```
+The database suite includes a synthetic worker replay that verifies saved review recovery and application history. Run it on its own with `python -m pytest tests/db/test_worker_replay.py` from `server/` in the uv environment.
 
 For production logs and worker health checks, see [Observability](docs/OBSERVABILITY.md).

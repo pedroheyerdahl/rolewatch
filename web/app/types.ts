@@ -22,7 +22,7 @@ export type JobDetail = JobRow & {
 };
 export type Run = {
   id: string;
-  kind: 'search' | 'demo' | 'live' | 'links';
+  kind: 'search' | 'live';
   created_at: string;
   finished_at: string | null;
   new_versions: number;
@@ -33,7 +33,6 @@ export type Run = {
   source_checks: number;
   postings: Partial<Record<'new' | 'updated' | 'reused', number>> | null;
   source_failures: { name: string; error: string | null; category: 'rate_limited' | 'blocked' | 'unavailable' | 'temporarily_unavailable' | 'failed' }[];
-  link_results?: { url: string; state: string; error: string | null }[] | null;
   current_assessment: { title: string; company: string } | null;
   phase: 'queued' | 'collecting' | 'screening' | 'ready' | 'partial' | 'error';
 };
@@ -67,6 +66,6 @@ export type JobBrowse = { jobs: JobRow[]; total: number };
 export type JobMetadata = {
   totals: Record<string, number>; facets: Record<JobFacetName, JobFacetOption[]>;
 };
-export const STATUSES = ['Not applied yet', 'Incomplete', 'Submitted', 'Interviewing', 'Offer', 'Rejected', 'Unknown', 'Decided not to apply'];
+export const STATUSES = ['Not applied yet', 'Submitted', 'Interviewing', 'Offer', 'Rejected', 'Decided not to apply'];
 
 export type FeedbackEntry = { id: number; title: string; company: string; action: 'skip' | 'restore'; source: string; reason: string; evidence: { reason?: string; evidence?: Evidence[] } };

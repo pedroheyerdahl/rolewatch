@@ -192,7 +192,7 @@ def test_current_workspace_upgrade_preserves_screening_history_and_search_checkp
         assert search['searches'] == [{'query': 'Remote engineering', 'domains': [], 'seen': 0}]
         assert search['jobgether_lookups'] == {'1': {'error': 'Timeout', 'category': 'failed'}, '2': None}
     with store.bind_workspace(workspace):
-        assert api.undo('opening', api.UndoRequest(version=version, decision_id=screened_restore), 'real') == {'undone': True}
+        assert api.undo('opening', api.UndoRequest(version=version, decision_id=screened_restore)) == {'undone': True}
 
 
 def test_workspace_upgrade_blocks_retired_region_writes_during_rollout(disposable_database, monkeypatch):
@@ -278,14 +278,14 @@ def test_current_workspace_upgrade_keeps_tracked_posting_identity(disposable_dat
         workspace = new_workspace('user_tracked')
         with store.bind_workspace(workspace), store.db() as conn:
             run = store.enqueue_run(conn, 'live')
-            job_id, _, _ = store.ingest_posting(conn, native, store.profile_data(conn), 'manual', run)
+            job_id, _, _ = store.ingest_posting(conn, native, store.profile_data(conn), run)
             store.record_status(conn, job_id, 'Submitted')
             conn.execute("UPDATE jobs SET identity_keys=array_remove(identity_keys, %s) WHERE id=%s",
                          (next(key for key in store.identity_keys(native) if key.startswith('uuid:')), job_id))
     assert store.migrate_hosted() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         discovery = store.enqueue_run(conn, 'search')
-        assert store.ingest_posting(conn, web, store.profile_data(conn), 'manual', discovery) == (job_id, False, 'tracked')
+        assert store.ingest_posting(conn, web, store.profile_data(conn), discovery) == (job_id, False, 'tracked')
         assert conn.execute("SELECT status FROM application_events WHERE job_id=%s", (job_id,)).fetchall() == [
             {'status': 'Submitted'},
         ]
@@ -609,19 +609,17 @@ def test_onboarding_uses_saved_profile_and_discovery_history(disposable_database
         for state, sources in [('queued', []), ('error', [checked]), ('partial', [failed, *bookkeeping])]:
             add_run('search', state, sources)
             assert not overview()['onboarding']['search_completed']
-        for kind in ['demo', 'live', 'links']:
-            add_run(kind, 'complete', [checked])
+        add_run('live', 'complete', [checked])
         assert not overview()['onboarding']['search_completed']
         add_run('search', finished_state, [checked, *bookkeeping])
         add_run('search', 'error')
         for _ in range(51):
-            add_run('links', 'complete')
+            add_run('live', 'complete')
         summary = overview()
         assert summary['latest']['phase'] == 'ready'
         assert summary['latest_search']['phase'] == 'error'
         assert summary['onboarding']['search_completed']
         assert summary['onboarding']['hidden']
-        assert 'onboarding' not in api.latest_run(workspace='demo', include_onboarding=True)
         api.update_profile(api.Profile(facts=[], languages=[]))
         assert overview()['onboarding']['hidden']
 
@@ -660,7 +658,7 @@ def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_dat
 
     new_workspace('user_alice')
     with workspace_scope('user_alice'), store.db() as conn:
-        run_id = store.enqueue_run(conn, 'demo')
+        run_id = store.enqueue_run(conn, 'live')
 
     def fail_after_claim(pool):
         with store.db() as conn:
@@ -692,7 +690,7 @@ def test_a_blocked_search_does_not_hold_up_the_next_workspace(disposable_databas
     runs = []
     for workspace in workspaces:
         with store.bind_workspace(workspace), store.db() as conn:
-            runs.append(store.enqueue_run(conn, 'demo'))
+            runs.append(store.enqueue_run(conn, 'live'))
     slow_run, second_run, third_run = runs
 
     blocked, release = Event(), Event()
@@ -722,3 +720,79 @@ def test_a_blocked_search_does_not_hold_up_the_next_workspace(disposable_databas
         finally:
             release.set()
             slow_turn.result(timeout=4)
+
+
+def test_v6_removes_demo_data_and_keeps_imported_history(disposable_database, monkeypatch):
+    from tests.search_fixtures import POSTING
+
+    pending_id = store.posting_id(POSTING)
+
+    with monkeypatch.context() as previous:
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:-1])
+        store.initialize()
+    with PostgresSaver.from_conn_string(store.database_url()) as saver:
+        saver.setup()
+
+    with store.db() as conn:
+        links_run = store.enqueue_run(conn, "links")
+        demo_run = store.enqueue_run(conn, "demo")
+        search_run = store.enqueue_run(conn, "search")
+        conn.execute("UPDATE runs SET state='complete',finished_at=now() WHERE id=%s", (search_run,))
+        profile = store.profile_data(conn)
+        store.version_posting(conn, POSTING, profile, search_run)
+        pending = conn.execute("SELECT version,input FROM assessments WHERE job_id=%s", (pending_id,)).fetchone()
+        model_version = pending["version"]
+        envelope = pending["input"]
+        manual_version = store.digest([envelope["posting"], envelope["profile"], envelope["policy"], "manual", ""])
+        conn.execute("UPDATE jobs SET current_version=%s WHERE id=%s", (manual_version, pending_id))
+        conn.execute("""UPDATE assessments SET version=%s,input=%s,state='review' WHERE version=%s""",
+                     (manual_version, Jsonb({**envelope, "mode": "manual"}), model_version))
+        conn.execute("INSERT INTO checkpoint_blobs VALUES (%s,'','result','old','empty',NULL)", (manual_version,))
+        history_version, demo_version = "a" * 64, "b" * 64
+        for job_id, version, run, posting, mode in (
+            ("imported", history_version, links_run, {"tracker_import": True}, "model"),
+            ("fixture", demo_version, demo_run, {"raw": {"demo": True}}, "fixture"),
+        ):
+            conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,next_action)
+                VALUES (%s,'Engineer','Example','https://example.test/job',%s,%s,'Follow up')""",
+                         (job_id, version, Jsonb(posting)))
+            conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
+                VALUES (%s,%s,%s,'review',%s,'{"outcome":"needs_review"}')""",
+                         (version, job_id, run, Jsonb({"mode": mode})))
+            conn.execute("INSERT INTO checkpoint_blobs VALUES (%s,'','result','old','empty',NULL)", (version,))
+        store.record_status(conn, "imported", "Incomplete")
+        store.record_status(conn, "fixture", "Submitted")
+        store.record_presence(conn, "fixture-board", ["fixture"])
+        conn.execute("INSERT INTO run_postings VALUES (%s,'fixture','new')", (demo_run,))
+        conn.execute("""INSERT INTO decision_feedback(job_id,version,action,source)
+                        VALUES ('fixture',%s,'skip','review')""", (demo_version,))
+        conn.execute("INSERT INTO known_jobs VALUES ('imported')")
+
+    store.initialize()
+    with store.db() as conn:
+        assert conn.execute("SELECT to_regclass('known_jobs') AS table_name").fetchone()["table_name"] is None
+        assert {row["id"] for row in conn.execute("SELECT id FROM jobs")} == {"imported", pending_id}
+        assert conn.execute("SELECT status FROM application_events").fetchall() == [{"status": "Incomplete"}]
+        assert conn.execute("SELECT thread_id FROM checkpoint_blobs").fetchall() == [{"thread_id": history_version}]
+        current = conn.execute("""SELECT a.version,a.state FROM assessments a
+            JOIN jobs j ON j.current_version=a.version WHERE j.id=%s""", (pending_id,)).fetchone()
+        assert current == {"version": model_version, "state": "queued"}
+        assert conn.execute("SELECT run_id FROM assessments WHERE version=%s", (history_version,)).fetchone() == {
+            "run_id": links_run,
+        }
+        assert conn.execute("SELECT kind,state FROM runs ORDER BY kind").fetchall() == [
+            {"kind": "links", "state": "partial"}, {"kind": "search", "state": "screening"},
+        ]
+        conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"plausible","reviewed_by_user":true}'
+                        WHERE version=%s""", (model_version,))
+        refresh = store.enqueue_run(conn, "live")
+        assert not store.version_posting(conn, POSTING, profile, refresh)
+
+    with TestClient(api.app) as client:
+        assert {run["kind"] for run in client.get("/api/runs").json()} == {"search", "live"}
+        assert client.get("/api/jobs/fixture").status_code == 404
+        saved, = client.get("/api/jobs/browse", params={"queue": "applications", "status": "Incomplete"}).json()["jobs"]
+        assert saved["id"] == "imported" and saved["next_action"] == "Follow up"
+        path = "/api/jobs/imported/application"
+        assert client.put(path, json={"status": "Unknown"}).status_code == 422
+        assert client.put(path, json={"status": "Submitted", "expected_status": "Incomplete"}).status_code == 200

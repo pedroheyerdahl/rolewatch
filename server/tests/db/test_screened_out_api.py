@@ -15,9 +15,9 @@ def version_for(job_id):
 
 @pytest.fixture
 def screened_jobs(conn):
-    def add(job_id, *, scope="eligible", result=None, state="complete", review=None, demo=False, on_board=True):
+    def add(job_id, *, scope="eligible", result=None, state="complete", review=None, on_board=True):
         posting = {"location": "US only", "location_evidence": "Must live in the US", "location_scope": scope,
-                   "raw": {"demo": demo}}
+                   "raw": {}}
         conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting) VALUES (%s,'Restore regression role','Test','https://example.test',%s,%s)",
                      (job_id, version_for(job_id), Jsonb(posting)))
         conn.execute("INSERT INTO assessments(version,job_id,state,input,result,review) VALUES (%s,%s,%s,'{}',%s,%s)",
@@ -27,7 +27,6 @@ def screened_jobs(conn):
     add("geo", scope="excluded", state="queued")
     add("declined", result={"outcome": "excluded", "reviewed_by_user": True}, review={"decision": "decline"})
     add("offboard", result={"outcome": "excluded"}, on_board=False)
-    add("demo", result={"outcome": "excluded", "reason": "No match"}, demo=True)
     add("uncertain", result={"outcome": "needs_review", "reason": "Check the requirements.", "evidence": []})
 
     add("remote-unknown", scope="unknown", result={"outcome": "strong", "location_scope": "unknown",
@@ -47,8 +46,6 @@ def test_screened_queue_only_lists_restorable_jobs(api_client, screened_jobs):
     assert uncertain["location_scope"] == "eligible"
     assert api_client.post("/api/jobs/declined/restore", json={"version": version_for("declined")}).status_code == 409
     assert api_client.post("/api/jobs/offboard/restore", json={"version": version_for("offboard")}).status_code == 409
-    assert api_client.post("/api/jobs/demo/restore", json={"version": version_for("demo")}).status_code == 404
-    assert api_client.post("/api/jobs/demo/restore?workspace=demo", json={"version": version_for("demo")}).status_code == 200
     assert api_client.post("/api/jobs/uncertain/restore", json={"version": version_for("uncertain")}).status_code == 409
     inbox = api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]
     assert {row["id"] for row in inbox} == {"uncertain", "remote-unknown"}

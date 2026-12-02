@@ -2,7 +2,7 @@ import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
 from rolewatch import graph
-from rolewatch.demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
+from tests.screening_cases import DEMO_PROFILE, screening_postings
 from rolewatch.graph import Eligibility, eligibility_result, result
 
 
@@ -130,7 +130,7 @@ def test_employer_location_picker_uses_geographic_groups():
 
 def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeypatch):
     question = "Can you attend quarterly onsite meetings?"
-    posting = demo_postings(DEMO_SOURCES[0])[0]
+    posting = screening_postings()[0]
     proof = assessment(remote_quote=posting["location"])
     card = result("needs_review", question) | {"review_question": question}
     monkeypatch.setattr(graph, "evaluate", lambda _: {
@@ -147,7 +147,7 @@ def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeyp
 @pytest.mark.parametrize("proof", ["posting", "research", "missing"])
 def test_inbox_keeps_a_strong_fit_when_remote_eligibility_is_unknown(monkeypatch, proof):
     quote = "For this opening, you can do the job from your home in Pelotas."
-    posting = {**demo_postings(DEMO_SOURCES[0])[0], "location": "Bengaluru",
+    posting = {**screening_postings()[0], "location": "Bengaluru",
                "description": quote if proof == "posting" else "Build production agents."}
     source = {"url": "https://northstarai.com/careers/remote-terms", "text": quote}
     initial = assessment(remote_quote=quote) if proof == "posting" else assessment("unknown", None)
@@ -179,7 +179,7 @@ def test_inbox_keeps_a_strong_fit_when_remote_eligibility_is_unknown(monkeypatch
 @pytest.mark.parametrize(("employer_country", "usable"), [("CA", True), ("BR", True), (None, True), ("BR", False)])
 def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, employer_country, usable):
     monkeypatch.setenv("EXA_API_KEY", "stub")
-    posting = demo_postings(DEMO_SOURCES[0])[0]
+    posting = screening_postings()[0]
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "employer_locations": ["CA"]}}
     remote = "Worldwide remote"
     address = "Our headquarters are in Brazil." if employer_country == "BR" else "Our headquarters are in Canada."

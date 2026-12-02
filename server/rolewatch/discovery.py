@@ -14,8 +14,7 @@ from .telemetry import failure_reason, source_failure_category, stage
 from . import exa, jobgether
 from .collector import PUBLIC_JOB_DOMAINS, _COUNTRIES
 from .config import (DISCOVERY_MAX_INSPECTIONS, DISCOVERY_MAX_JOBGETHER_LOOKUPS, DISCOVERY_MAX_SEARCHES,
-                     DISCOVERY_MAX_SECONDS, DISCOVERY_MAX_STEPS, DISCOVERY_SEARCHES_PER_STEP, SEARCH_MODEL,
-                     search_ai_enabled)
+                     DISCOVERY_MAX_SECONDS, DISCOVERY_MAX_STEPS, DISCOVERY_SEARCHES_PER_STEP, SEARCH_MODEL)
 from .criteria import EMPLOYER_LOCATION_NAMES, Term, criteria_from
 from .graph import reviewer
 from .store import db, profile_data
@@ -164,7 +163,7 @@ def discovery_run(run):
         with db() as conn:
             exa._save_discovery(conn, run["id"], receipts, receipt, leads)
     use_exa = bool(os.getenv("EXA_API_KEY", "").strip())
-    if use_exa and search_ai_enabled() and "jobgether:jobs" not in finished:
+    if use_exa and "jobgether:jobs" not in finished:
         _jobgether_discovery(run["id"], receipts)
     if use_exa:
         with db() as conn:
@@ -221,14 +220,6 @@ def _record_failures(receipt, failures):
 
 
 def run_search_agent(run_id, receipts):
-    if not search_ai_enabled():
-        with db() as conn:
-            exa._save_discovery(conn, run_id, receipts, {
-                "id": "agent:done", "name": "Discovery agent", "state": "error", "seen": 0,
-                "error": "Set ROLEWATCH_ENABLE_SEARCH_AI=1 and OPENAI_API_KEY to enable AI discovery.",
-            }, ())
-        return
-
     deadline = monotonic() + DISCOVERY_MAX_SECONDS
     with db() as conn:
         brief = criteria_from(profile_data(conn))
