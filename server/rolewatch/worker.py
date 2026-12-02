@@ -12,7 +12,6 @@ from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
-from openai import APIError
 from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
@@ -387,35 +386,21 @@ class PilotDispatcher:
         return tuple(self.active.values())
 
 
-def backfill_work_locations(*, dry_run=False):
+def backfill_work_locations():
     """Extract missing geography for saved assessments currently in the inbox."""
-    candidates = f"""FROM jobs j JOIN assessments a ON a.version=j.current_version
-        WHERE {REAL_JOB} AND ({TO_REVIEW}) AND a.state IN ('complete','review')
-          AND a.result IS NOT NULL AND NOT (a.result ? 'work_location')"""
     with db() as conn:
-        if dry_run:
-            return conn.execute(f"SELECT count(*) AS candidates {candidates}").fetchone()
-        jobs = conn.execute(f"SELECT a.version, j.posting {candidates} ORDER BY a.version").fetchall()
-    counts = {"candidates": len(jobs), "updated": 0, "unresolved": 0, "failed": 0, "skipped": 0}
+        jobs = conn.execute(f"""SELECT a.version, j.posting FROM jobs j JOIN assessments a ON a.version=j.current_version
+            WHERE {REAL_JOB} AND ({TO_REVIEW}) AND a.state IN ('complete','review')
+              AND a.result IS NOT NULL AND NOT (a.result ? 'work_location') ORDER BY a.version""").fetchall()
+    updated = 0
     for job in jobs:
-        try:
-            location = infer_work_location(job["posting"])
-        except (APIError, ValueError) as exc:
-            LOG.error("Location extraction failed for assessment %s (%s)", job["version"], type(exc).__name__)
-            counts["failed"] += 1
-            continue
+        location = infer_work_location(job["posting"])
         with db() as conn:
-            saved = conn.execute("""UPDATE assessments a SET result=a.result || %s
+            updated += conn.execute("""UPDATE assessments a SET result=a.result || %s
                 FROM jobs j WHERE j.id=a.job_id AND j.current_version=a.version AND a.version=%s
                   AND a.state IN ('complete','review') AND NOT (a.result ? 'work_location')""",
                 (Jsonb({"work_location": location}), job["version"])).rowcount
-        if not saved:
-            counts["skipped"] += 1
-        elif location and location["places"]:
-            counts["updated"] += 1
-        else:
-            counts["unresolved"] += 1
-    return counts
+    return updated
 
 
 def main():
@@ -448,17 +433,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--backfill-work-locations", action="store_true", help="Extract geography for saved inbox jobs once")
     parser.add_argument("--workspace", type=UUID, help="Workspace ID on a WorkOS deployment")
-    parser.add_argument("--dry-run", action="store_true", help="Count candidates without calling the model")
     args = parser.parse_args()
     if args.backfill_work_locations:
         if pilot_enabled() and args.workspace is None:
             parser.error("--workspace is required on a WorkOS deployment")
         with bind_workspace(args.workspace) if args.workspace else nullcontext():
-            counts = backfill_work_locations(dry_run=args.dry_run)
-        print(", ".join(f"{key}: {value}" for key, value in counts.items()))
-        if counts.get("failed"):
-            raise SystemExit(1)
+            print(f"Processed {backfill_work_locations()} saved inbox locations")
     else:
-        if args.dry_run or args.workspace:
-            parser.error("--dry-run and --workspace require --backfill-work-locations")
         main()

@@ -450,8 +450,13 @@ def _workspace_schema_version(conn) -> int:
 
 
 def require_workspace_schema(conn):
-    if _workspace_schema_version(conn) < len(WORKSPACE_MIGRATIONS):
-        raise RuntimeError("Workspace schema needs an upgrade. Run python -m rolewatch.pilot migrate.")
+    required = len(WORKSPACE_MIGRATIONS)
+    if _workspace_schema_version(conn) >= required:
+        return
+    # The old provisioner creates the version 1 schema without the ledger.
+    if required == 1 and conn.execute("SELECT to_regclass('profile') AS profile").fetchone()["profile"]:
+        return
+    raise RuntimeError("Workspace schema needs an upgrade. Run python -m rolewatch.pilot migrate.")
 
 
 def _hosted_workspaces(conn) -> list[UUID]:

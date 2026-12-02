@@ -58,28 +58,17 @@ signed-in workspace, and the worker. For local WorkOS development, run
 `python -m rolewatch.pilot migrate` before starting the API. Plain local Compose
 initializes its own database.
 
-`schema.sql` is workspace migration 1. Append each future SQL file to
-`WORKSPACE_MIGRATIONS` in `store.py`. Keep applied files intact. CI should
-upgrade a populated workspace from the prior release and check the affected
-product flow. Make upgrades compatible with the API and worker versions that
-can still be running during deployment. Deploy readers and writers that can use
-both schemas before removing old columns or values in a later release.
+Migration 1 records the existing `schema.sql`. During this rollout, the old
+API can still provision a compatible workspace. The next migration run records
+its version. Append future SQL files to `WORKSPACE_MIGRATIONS` in `store.py`
+and keep applied files intact. Test upgrades with saved data and workspace
+creation from both versions during deployment. Deploy readers and writers
+compatible with both schemas before removing existing columns or values.
 
-Run a one-time backfill from the deployed worker using a personal Railway SSH
-key. Confirm the production environment and workspace first. For saved hiring
-locations, preview the candidates and then repeat the command without
-`--dry-run`.
-
-```sh
-railway ssh -p ROLEWATCH_PROJECT -e production -s worker -- \
-  python -m rolewatch.worker --backfill-work-locations --workspace WORKSPACE_ID --dry-run
-```
-
-The command reports updated, unresolved, failed, and skipped rows. Rerun to
-retry provider failures. If evidence cannot establish a location, the result
-remains unresolved. Verify a representative inbox card and the totals before
-closing the operation. For releases that read a new stored field, document how
-existing records work and when any required backfill runs.
+Run data backfills from the deployed worker over personal Railway SSH. Confirm
+the environment and workspace, preview the scope, and verify the outcome.
+Keep progress safe to resume. For releases that depend on new stored data,
+document how existing records work and when any required backfill runs.
 
 ### Backups and recovery
 
@@ -100,8 +89,12 @@ Run the operator commands from the server environment. To approve an email, poin
 python -m rolewatch.pilot allow person@example.com
 ```
 
-To move an existing single-user workspace, restore a backup to a separate database. Point `DATABASE_URL` to the restored copy and run the migration before starting the hosted instance. Use the owner's immutable WorkOS user ID for `--subject`.
+To move an existing single-user workspace, restore a backup to a separate
+database. Point `DATABASE_URL` to the restored copy and run the following
+commands before starting the hosted instance. Use the owner's immutable
+WorkOS user ID for `--subject`.
 
 ```sh
 python -m rolewatch.pilot adopt-owner --expect-database restored_db --subject user_REPLACE_ME
+python -m rolewatch.pilot migrate
 ```

@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi.testclient import TestClient
 from psycopg.errors import DivisionByZero
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -87,6 +88,21 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
     with workspace_scope('user_same'), store.db() as conn:
         assert conn.execute('SELECT count(*) FROM profile').fetchone()['count'] == 1
         assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == len(store.STARTER_SOURCES)
+
+
+def test_first_rollout_accepts_a_workspace_created_after_predeploy(token):
+    store.migrate_hosted()
+    workspace = new_workspace('user_late')
+    with store.bind_workspace(workspace), store.db() as conn:
+        # The old API creates the same workspace tables without the migration ledger.
+        conn.execute('DROP TABLE schema_migrations')
+
+    with TestClient(api.app) as client:
+        assert client.get('/api/profile', headers=token('user_late', 'late@example.test')).status_code == 200
+    with store.bind_workspace(workspace):
+        with PostgresSaver.from_conn_string(store.database_url()) as saver:
+            worker.prepare_workspace(saver, hosted=True)
+    assert store.migrate_hosted() == 1
 
 
 def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(disposable_database, monkeypatch, tmp_path):
