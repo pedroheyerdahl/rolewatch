@@ -310,10 +310,10 @@ def check_schedule(state: WorkerState, now: datetime, tick: float):
         rule = search_rule(conn)
         times = [] if rule else [datetime.strptime(value, "%H:%M").time() for value in search_times(conn)]
         prune_completed_checkpoints(conn)
-        backlog = conn.execute("""SELECT
-            (SELECT count(*) FROM runs WHERE state='queued') AS queued_runs,
+        backlog = conn.execute("""SELECT count(*) AS queued_runs,
             (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,
-            (SELECT EXTRACT(EPOCH FROM now()-min(created_at))*1000 FROM runs WHERE state='queued') AS oldest_run_ms
+            EXTRACT(EPOCH FROM now()-min(created_at))*1000 AS oldest_run_ms
+            FROM runs WHERE state='queued'
         """).fetchone()
         event("worker_heartbeat", queued_runs=backlog["queued_runs"], queued_assessments=backlog["queued_assessments"],
               queue_age_ms=round(backlog["oldest_run_ms"]) if backlog["oldest_run_ms"] is not None else None)
