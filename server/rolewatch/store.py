@@ -496,23 +496,19 @@ def require_hosted_schema():
 
 
 def migrate_hosted() -> int:
-    """Publish the target before taking inventory, then commit each workspace separately."""
-    with db() as conn:
-        with conn.transaction():
-            conn.execute("SET LOCAL lock_timeout = '5s'")
-            _initialize_pilot(conn)
-            conn.execute("INSERT INTO rolewatch_control.migration_targets (version) VALUES (%s) ON CONFLICT DO NOTHING",
-                         (len(WORKSPACE_MIGRATIONS),))
-            workspaces = _hosted_workspaces(conn)
-
+    """Commit the target with the first workspace, then commit each remaining workspace separately."""
+    with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
+        conn.execute("SET lock_timeout = '5s'")
+        conn.execute("SET statement_timeout = '60s'")
+        _initialize_pilot(conn)
+        conn.execute("INSERT INTO rolewatch_control.migration_targets (version) VALUES (%s) ON CONFLICT DO NOTHING",
+                     (len(WORKSPACE_MIGRATIONS),))
         upgraded = 0
-        for workspace_id in workspaces:
-            with conn.transaction():
-                conn.execute("SET LOCAL lock_timeout = '5s'")
-                conn.execute("SET LOCAL statement_timeout = '60s'")
-                conn.execute(WORKSPACE_SCHEMA_LOCK)
-                _select_workspace(conn, workspace_id)
-                upgraded += _migrate_workspace(conn)
+        for workspace_id in _hosted_workspaces(conn):
+            conn.execute(WORKSPACE_SCHEMA_LOCK)
+            _select_workspace(conn, workspace_id)
+            upgraded += _migrate_workspace(conn)
+            conn.commit()
         return upgraded
 
 

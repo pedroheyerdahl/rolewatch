@@ -67,9 +67,10 @@ compatible with both schemas before removing existing columns or values.
 
 Starting with version 1, an API defers new workspace setup when the migration
 target is newer than it supports. Existing workspaces can still sign in.
-The migration records the target before upgrading any workspace and commits
-each workspace separately. If an upgrade fails, rerun the command to resume
-from the versions already recorded.
+The migration commits the target with the first workspace upgrade and commits
+each later workspace separately. If the first upgrade fails, the previous API
+can still accept invitations. If a later upgrade fails, rerun the command to
+resume from the versions already recorded.
 
 Run data backfills from the deployed worker over personal Railway SSH. Confirm
 the environment and workspace, preview the scope, and verify the outcome.

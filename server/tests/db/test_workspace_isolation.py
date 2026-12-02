@@ -185,19 +185,27 @@ def test_hosted_migration_releases_identity_lock_between_workspaces(disposable_d
     assert store.migrate_hosted() == 2
 
 
-def test_failed_hosted_migration_does_not_record_a_partial_upgrade(disposable_database, monkeypatch, tmp_path):
+def test_failed_first_workspace_migration_keeps_previous_release_usable(token, monkeypatch, tmp_path):
     workspace = new_workspace('user_failed_migration')
+    store.allow_workspace_email('pending@example.test')
+    assert store.migrate_hosted() == 0
     change = tmp_path / 'failed.sql'
     change.write_text('ALTER TABLE jobs ADD COLUMN migration_column int; SELECT 1 / 0')
-    monkeypatch.setattr(store, 'WORKSPACE_MIGRATIONS', (*store.WORKSPACE_MIGRATIONS, change))
 
-    with pytest.raises(DivisionByZero):
-        store.migrate_hosted()
+    with monkeypatch.context() as candidate:
+        candidate.setattr(store, 'WORKSPACE_MIGRATIONS', (*store.WORKSPACE_MIGRATIONS, change))
+        with pytest.raises(DivisionByZero):
+            store.migrate_hosted()
     with store.bind_workspace(workspace), store.db() as conn:
         assert conn.execute('SELECT version FROM schema_migrations').fetchall() == [{'version': 1}]
         assert conn.execute(
             "SELECT 1 FROM pg_attribute WHERE attrelid='jobs'::regclass AND attname='migration_column'"
         ).fetchone() is None
+
+    assert store.migrate_hosted() == 0
+    with TestClient(api.app) as previous_api:
+        invitation = token('user_pending', 'pending@example.test')
+        assert previous_api.get('/api/session', headers=invitation).status_code == 200
 
 
 def test_assessment_threads_isolate_equal_checkpoint_ids(disposable_database, monkeypatch):
