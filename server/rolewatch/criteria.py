@@ -39,16 +39,9 @@ OFF_TARGET_WORK = "General backend or product work, predictive modeling, and com
 
 
 class SearchCriteria(BaseModel):
-    titles: list[Term] = Field(max_length=12, default=[
-        "Senior Applied AI Engineer", "Senior Agent Systems Engineer", "Forward Deployed AI Engineer",
-        "Hands-on AI Architect", "Staff Data Engineer", "Principal Data Engineer", "Technical Head of Data",
-        "Senior Data Engineer", "Senior Data Platform Engineer", "Data Architect", "Analytics Engineer",
-    ])
-    skills: list[WorkStatement] = Field(max_length=24, default=[DATA_WORK, AGENT_WORK])
-    avoid: list[Term] = Field(max_length=12, default=[
-        "Site reliability, on-call and incident operations", "Presales and solutions selling",
-        OFF_TARGET_WORK,
-    ])
+    titles: list[Term] = Field(default_factory=list, max_length=12)
+    skills: list[WorkStatement] = Field(default_factory=list, max_length=24)
+    avoid: list[Term] = Field(default_factory=list, max_length=12)
     residence: str = Field(default="BR", pattern=r"^[A-Z]{2}$")
     authorized: list[str] = Field(default_factory=list)
     employer_location_mode: Literal["any", "include", "exclude", "prefer-outside"] = "any"
@@ -66,10 +59,9 @@ class SearchCriteria(BaseModel):
     @classmethod
     def migrate_preferences(cls, value):
         value = dict(value)
-        if "employer_location_mode" not in value:
-            old_location = legacy_employer_location(value)
-            if old_location:
-                value["employer_location_mode"], value["employer_locations"] = old_location
+        legacy_mode = {"exclude-local": "exclude", "abroad": "prefer-outside"}.get(value.get("employer_preference"))
+        if "employer_location_mode" not in value and legacy_mode:
+            value.update(employer_location_mode=legacy_mode, employer_locations=[value.get("residence", "BR")])
         if ("salary_minimum" not in value and "salary_target" not in value
                 and value.get("salary_preferred", 185000) < value.get("salary_reference", 144000)):
             raise ValueError("Preferred salary must be at least the reference.")
@@ -123,26 +115,14 @@ class SearchCriteria(BaseModel):
         return self
 
 
-def legacy_employer_location(criteria):
-    mode = {"exclude-local": "exclude", "abroad": "prefer-outside"}.get(criteria.get("employer_preference"))
-    if mode:
-        return mode, [criteria.get("residence", "BR")]
-    return None
-
-
 def employer_location_rule(criteria):
-    mode = criteria.get("employer_location_mode")
-    locations = criteria.get("employer_locations", [])
-    if mode is None and (legacy := legacy_employer_location(criteria)):
-        mode, locations = legacy
-    countries = {code for location in locations for code in _COUNTRIES["regions"].get(location, (location,))}
-    return mode or "any", countries
+    countries = {code for location in criteria.get("employer_locations", [])
+                 for code in _COUNTRIES["regions"].get(location, (location,))}
+    return criteria.get("employer_location_mode", "any"), countries
 
 
 def criteria_from(profile: dict) -> dict:
-    if "criteria" in profile:
-        return SearchCriteria(**profile["criteria"]).model_dump()
-    return SearchCriteria(titles=[], skills=[], avoid=[]).model_dump()
+    return SearchCriteria(**profile.get("criteria", {})).model_dump()
 
 
 

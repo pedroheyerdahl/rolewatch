@@ -36,7 +36,8 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   };
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const queue = jobView.id;
-  const title = section === 'profile' ? 'Profile' : section === 'runs' ? 'Search runs' : setup ? 'Settings' : section === 'feedback' ? 'Screening feedback' : section === 'baseline' ? 'Ranking history' : jobView.label;
+  const title = setup ? SETUP[section as keyof typeof SETUP] : section === 'runs' ? 'Search runs' :
+    section === 'feedback' ? 'Screening feedback' : section === 'baseline' ? 'Ranking history' : jobView.label;
   const q = searchParams.get('q') || '';
   const sort = searchParams.get('sort') === 'newest' ? 'newest' : 'recommended';
   const requestedPay = searchParams.get('pay');
@@ -373,11 +374,8 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     </>}
 
     {section === 'baseline' && <RankingHistory />}
-    {(visitedProfile || section === 'profile') && <div hidden={section !== 'profile'}>
-      <div id="experience" className="profile-builder page-section">
-        <p className="section-intro">Start with your résumé and fill in anything missing.</p>
-        <ProfileEditor guidedSetup={guidedSetup} />
-      </div>
+    {(visitedProfile || section === 'profile') && <div id="experience" hidden={section !== 'profile'}>
+      <ProfileEditor guidedSetup={guidedSetup} />
     </div>}
     {section === 'criteria' && <>
       <CriteriaEditor criteria={criteria} busy={busy} onSave={saveCriteria} onChange={setCriteria}

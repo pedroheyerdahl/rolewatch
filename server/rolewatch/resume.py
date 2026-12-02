@@ -362,9 +362,11 @@ def structured_sections(text):
             if section == "education" and previous and len(fields) == 1 and not previous["organization"]:
                 if SCHOOL.search(previous["name"]) and DEGREE.search(fields[0]):
                     previous["organization"], previous["name"] = previous["name"], fields[0][:200]
-                    continue
-                if DEGREE.search(previous["name"]) and SCHOOL.search(fields[0]):
+                elif DEGREE.search(previous["name"]) and SCHOOL.search(fields[0]):
                     previous["organization"] = fields[0][:200]
+                else:
+                    previous = None
+                if previous:
                     if period and not previous["period"]:
                         previous["period"] = period[:100]
                     continue

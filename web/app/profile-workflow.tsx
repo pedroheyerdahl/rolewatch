@@ -8,7 +8,6 @@ import type { Fact, ParsedResume, Profile } from './types';
 
 export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }) {
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [languages, setLanguages] = useState<string[]>([]);
   const [language, setLanguage] = useState('');
   const [skill, setSkill] = useState('');
   const [missingSkill, setMissingSkill] = useState('');
@@ -18,7 +17,7 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
   const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
-    api<Profile>('profile').then((data) => { setProfile(data); setLanguages(data.languages); })
+    api<Profile>('profile').then(setProfile)
       .catch((reason) => setError(reason instanceof Error ? reason.message : 'Could not load profile.'));
   }, []);
 
@@ -29,13 +28,13 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
   }
   async function save(facts: Fact[], missingSkills = profile?.missing_skills ?? []) {
     const saved = await send<Profile>('profile', 'PUT', {
-      facts: facts.filter(fact => !fact.id.startsWith('work-')), languages, missing_skills: missingSkills,
+      facts: facts.filter(fact => !fact.id.startsWith('work-')), languages: profile?.languages, missing_skills: missingSkills,
       work_history: profile?.work_history?.map(role => ({
         ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
       })),
       education: profile?.education, certifications: profile?.certifications,
     });
-    setProfile(saved); setLanguages(saved.languages); setDirty(false);
+    setProfile(saved); setDirty(false);
     setMessage('Profile saved.');
   }
   async function importFile(file: File) {
@@ -54,15 +53,13 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
       candidates: (unassigned_candidates ?? []).map(({ source, text }) => ({ source, text })),
     });
     setProfile(saved);
-    setLanguages(saved.languages);
     setMessage('Résumé imported. Review your work history, skills, education, and other imported profile fields.');
   }
   function addLanguage() {
     const value = language.trim().toLowerCase();
-    if (!value || languages.includes(value)) return;
-    setLanguages([...languages, value]);
+    if (!value || !profile || profile.languages.includes(value)) return;
+    editProfile({ languages: [...profile.languages, value] });
     setLanguage('');
-    setDirty(true);
   }
   if (!profile) return <section className="page-section"><p>{error || 'Loading profile…'}</p></section>;
   const skills = profile.facts.filter((fact) => fact.id.startsWith('skill-'));
@@ -118,17 +115,16 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
       </li>)}</ul>}
     </section>
     <form onSubmit={(event) => { event.preventDefault(); void action(() => save(profile.facts)); }}>
-      <WorkHistory roles={profile.work_history ?? []} onChange={work_history => editProfile({ work_history })} busy={busy} />
+      <fieldset className="form-controls" disabled={busy}>
+      <WorkHistory roles={profile.work_history ?? []} onChange={work_history => editProfile({ work_history })} />
       <ProfileCredentials type="education" records={profile.education ?? []}
-        onChange={education => editProfile({ education })} busy={busy} />
+        onChange={education => editProfile({ education })} />
       <ProfileCredentials type="certifications" records={profile.certifications ?? []}
-        onChange={certifications => editProfile({ certifications })} busy={busy} />
+        onChange={certifications => editProfile({ certifications })} />
       <h3>Languages</h3>
-      <div className="brief-chips">{languages.map(value => <span className="brief-chip" key={value}>{value}
-        <button type="button" aria-label={`Remove language ${value}`} onClick={() => {
-          setLanguages(languages.filter(item => item !== value));
-          setDirty(true);
-        }}>×</button>
+      <div className="brief-chips">{profile.languages.map(value => <span className="brief-chip" key={value}>{value}
+        <button type="button" aria-label={`Remove language ${value}`}
+          onClick={() => editProfile({ languages: profile.languages.filter(item => item !== value) })}>×</button>
       </span>)}</div>
       <div className="brief-add">
         <input aria-label="Add a language" value={language} maxLength={100} onChange={event => setLanguage(event.target.value)}
@@ -136,11 +132,12 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
         <button type="button" className="quiet" onClick={addLanguage}>Add language</button>
       </div>
       <details className="manual-facts"><summary>Other experience ({experience.length})</summary>
-        <button type="button" className="quiet" onClick={() => { setProfile({ ...profile, facts: [...profile.facts, { id: `manual-${crypto.randomUUID()}`, text: '' }] }); setDirty(true); }}>Add experience</button>
+        <button type="button" className="quiet" onClick={() => editProfile({ facts: [...profile.facts, { id: `manual-${crypto.randomUUID()}`, text: '' }] })}>Add experience</button>
         <div className="fact-editor">{experience.map((fact, index) => <div className="fact-edit-row" key={fact.id}>
-          <label>Fact text<input value={fact.text} required minLength={5} onChange={(event) => { setProfile({ ...profile, facts: profile.facts.map((row) => row.id === fact.id ? { ...row, text: event.target.value } : row) }); setDirty(true); }} /></label>
-          <button className="icon" type="button" aria-label={`Remove fact ${index + 1}`} onClick={() => { setProfile({ ...profile, facts: profile.facts.filter((row) => row.id !== fact.id) }); setDirty(true); }}>×</button>
-        </div>)}</div></details><button disabled={busy} type="submit">Save profile</button>
+          <label>Fact text<input value={fact.text} required minLength={5} onChange={(event) => editProfile({ facts: profile.facts.map((row) => row.id === fact.id ? { ...row, text: event.target.value } : row) })} /></label>
+          <button className="icon" type="button" aria-label={`Remove fact ${index + 1}`} onClick={() => editProfile({ facts: profile.facts.filter((row) => row.id !== fact.id) })}>×</button>
+        </div>)}</div></details><button type="submit">Save profile</button>
+      </fieldset>
     </form>
   </section>;
 }

@@ -1,9 +1,8 @@
 import type { Credential, WorkRole } from './types';
 
-export function WorkHistory({ roles, onChange, busy }: {
+export function WorkHistory({ roles, onChange }: {
   roles: WorkRole[];
   onChange: (roles: WorkRole[]) => void;
-  busy: boolean;
 }) {
   function edit(id: string, change: Partial<WorkRole>) {
     onChange(roles.map(row => row.id === id ? { ...row, ...change } : row));
@@ -11,7 +10,7 @@ export function WorkHistory({ roles, onChange, busy }: {
   return <section className="profile-records" aria-labelledby="work-history-heading">
     <h2 id="work-history-heading">Work history</h2>
     {roles.length === 0 && <p>No roles added yet.</p>}
-    {roles.map((role, index) => <fieldset className="profile-record" key={role.id} disabled={busy}>
+    {roles.map((role, index) => <fieldset className="profile-record" key={role.id}>
       <legend>{role.title || `Role ${index + 1}`}</legend>
       <div className="profile-record-fields">
         <label>Role title<input value={role.title} required maxLength={100}
@@ -28,17 +27,16 @@ export function WorkHistory({ roles, onChange, busy }: {
       <button type="button" className="quiet" aria-label={`Remove role ${role.title || index + 1}`}
         onClick={() => onChange(roles.filter(row => row.id !== role.id))}>Remove role</button>
     </fieldset>)}
-    <button type="button" className="quiet" disabled={busy} onClick={() => onChange([
+    <button type="button" className="quiet" onClick={() => onChange([
       ...roles, { id: crypto.randomUUID(), title: '', company: '', location: '', period: '', responsibilities: [] },
     ])}>Add role</button>
   </section>;
 }
 
-export function ProfileCredentials({ type, records, onChange, busy }: {
+export function ProfileCredentials({ type, records, onChange }: {
   type: 'education' | 'certifications';
   records: Credential[];
   onChange: (records: Credential[]) => void;
-  busy: boolean;
 }) {
   const education = type === 'education';
   const nameLabel = education ? 'Degree or program' : 'Certification';
@@ -48,7 +46,7 @@ export function ProfileCredentials({ type, records, onChange, busy }: {
   }
   return <section className="profile-records" aria-labelledby={`${type}-heading`}>
     <h2 id={`${type}-heading`}>{education ? 'Education' : 'Certifications'}</h2>
-    {records.map((record, index) => <fieldset className="profile-record" key={record.id} disabled={busy}>
+    {records.map((record, index) => <fieldset className="profile-record" key={record.id}>
       <legend>{record.name || `${nameLabel} ${index + 1}`}</legend>
       <div className="profile-record-fields">
         <label>{nameLabel}<input value={record.name} required maxLength={200}
@@ -61,7 +59,7 @@ export function ProfileCredentials({ type, records, onChange, busy }: {
       <button type="button" className="quiet" aria-label={`Remove ${record.name || `${nameLabel} ${index + 1}`}`}
         onClick={() => onChange(records.filter(row => row.id !== record.id))}>Remove</button>
     </fieldset>)}
-    <button type="button" className="quiet" disabled={busy} onClick={() => onChange([
+    <button type="button" className="quiet" onClick={() => onChange([
       ...records, { id: crypto.randomUUID(), name: '', organization: '', period: '' },
     ])}>{education ? 'Add education' : 'Add certification'}</button>
   </section>;

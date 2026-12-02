@@ -14,7 +14,7 @@ def test_unknown_employer_is_kept_and_portuguese_alone_does_not_exclude():
     card = result("strong", "Owns the production data platform.")
     sources = [{"url": "https://jobs.example.com/a",
                 "text": "Remote within Brazil\nConstrua pipelines. Our headquarters are in Canada."}]
-    criteria = {"residence": "BR", "employer_preference": "exclude-local"}
+    criteria = {"residence": "BR", "employer_location_mode": "exclude", "employer_locations": ["BR"]}
     kept = eligibility_result(card, assessment(), criteria, sources)
     assert kept["outcome"] == "strong" and kept["reason"] == card["reason"]
     assert kept["uncertainties"] == ["The hiring employer’s home country is unconfirmed."]
@@ -31,7 +31,7 @@ def test_unknown_employer_is_kept_and_portuguese_alone_does_not_exclude():
 
 def test_unknown_remote_scope_is_kept_and_confirmed_conflict_is_excluded():
     card = result("plausible", "Owns the production data platform.")
-    criteria = {"residence": "BR", "employer_preference": "any"}
+    criteria = {"residence": "BR"}
     sources = [{"url": "https://jobs.example.com/a", "text": "U.S. only"}]
     unknown = assessment(remote="unknown", remote_quote=None)
     denied = assessment(remote="excluded", remote_quote="U.S. only")

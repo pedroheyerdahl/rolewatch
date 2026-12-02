@@ -216,6 +216,7 @@ test('Settings keeps the schedule in one place and works on mobile with a keyboa
   await expect(page.getByRole('button', { name: 'Save schedule' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Manage schedule' }).click();
   await expect(page).toHaveURL(/view=schedule/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Schedule' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Settings', exact: true })).toHaveAttribute('aria-current', 'page');
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   await expect(tabs.getByRole('link', { name: 'Schedule' })).toHaveAttribute('aria-current', 'page');
@@ -331,9 +332,15 @@ test('the inbox guides a first search through a failure and a successful empty r
   await expect(page.getByRole('button', { name: 'Remove language english' })).toBeVisible();
   await expect(workHistory.getByRole('checkbox')).toHaveCount(0);
   await staffRole.getByLabel('Company').fill('Example Co Ltd');
+  await page.getByLabel('Add a language').fill('French');
+  await page.getByRole('button', { name: 'Add language', exact: true }).click();
+  await page.getByRole('button', { name: 'Remove language english' }).click();
   await page.getByRole('button', { name: 'Save profile' }).click();
   await expect(page.getByText('Profile saved.')).toBeVisible();
-  expect((await (await page.request.get(origin + '/api/profile')).json()).work_history[0].company).toBe('Example Co Ltd');
+  const profile = await (await page.request.get(origin + '/api/profile')).json();
+  expect(profile.work_history[0].company).toBe('Example Co Ltd');
+  expect(profile.languages).toContain('french');
+  expect(profile.languages).not.toContain('english');
   await page.route('**/api/profile/work-suggestions', route => {
     expect(route.request().method()).toBe('POST');
     expect(route.request().postDataJSON()).toEqual({ prompt: 'Data platforms' });

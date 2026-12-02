@@ -23,7 +23,7 @@ PROFILE = {"facts": [{"id": "manual", "text": "Led a data modeling project."}], 
 
 
 def test_saved_criteria_replace_the_defaults():
-    assert criteria_from(PROFILE) == {**SearchCriteria().model_dump(), 'titles': [], 'skills': [], 'avoid': []}
+    assert criteria_from(PROFILE) == SearchCriteria().model_dump()
     desired = SearchCriteria(titles=[" Staff Data Engineer ", "staff data engineer", "AI Architect"],
                              skills=["MCP", "Agent evaluation"], avoid=[], salary_reference=150000, salary_preferred=185000)
     data = {**PROFILE, "criteria": desired.model_dump()}
@@ -224,7 +224,7 @@ def test_criteria_change_reversions_existing_location_for_new_residence(monkeypa
         conn.execute('UPDATE profile SET data=%s', (__import__('psycopg').types.json.Jsonb(profile),))
         before = conn.execute('SELECT current_version FROM jobs WHERE id=%s', (job_id,)).fetchone()['current_version']
         response = TestClient(api.app).put('/api/criteria', json={
-            **profile['criteria'], 'residence': 'PT', 'employment_types': ['full-time'],
+            **profile['criteria'], 'residence': 'PT', 'employment_types': ['full-time'], 'skills': ['Build systems'],
         })
         assert response.status_code == 200, response.text
         job = conn.execute("SELECT current_version, posting->>'location_scope' AS scope FROM jobs WHERE id=%s", (job_id,)).fetchone()
@@ -377,6 +377,13 @@ def test_pdf_ligatures_do_not_hide_section_headings():
     result = preview(PROFILE, "Education\nExample University\nBSc Computer Science\nCertiﬁcations\nAWS Solutions Architect", "resume.pdf")
     assert [record["name"] for record in result["education"]] == ["BSc Computer Science"]
     assert [record["name"] for record in result["certifications"]] == ["AWS Solutions Architect"]
+
+
+def test_school_before_degree_keeps_degree_date_range():
+    result = preview(PROFILE, 'Education\nExample University\nBSc Computer Science | 2015 - 2019', 'cv.txt')
+    assert [(row['name'], row['organization'], row['period']) for row in result['education']] == [
+        ('BSc Computer Science', 'Example University', '2015 - 2019')
+    ]
 
 
 def test_resume_parses_company_location_and_complete_date_ranges():

@@ -102,8 +102,6 @@ export function CriteriaEditor({ criteria, busy, onSave, onChange, continueOnSav
   }
 
   return <section className="page-section criteria-page">
-    <h2>Search preferences</h2>
-    <p className="section-intro">Choose the work you want next, where you can work, and what it should pay.</p>
     <form className="criteria-form" onSubmit={event => void onSave(event)}>
       <section className="criteria-group">
         <h3>Search targets</h3>

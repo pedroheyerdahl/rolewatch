@@ -108,7 +108,7 @@ blockquote { border-left:2px solid #abc2ab; padding-left:10px; margin:10px 0; fo
 .onboarding ol { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px 32px; padding-left:20px; margin:16px 0 0; }
 .onboarding p { margin:6px 0; }
 .onboarding li small { margin-left:6px; color:var(--muted); }
-.profile-builder [id] { scroll-margin-top:16px; }
+.form-controls { min-width:0; margin:0; padding:0; border:0; }
 .profile-records { border-bottom:1px solid var(--line); margin-bottom:18px; padding-bottom:18px; }
 .profile-record { min-width:0; padding:12px; margin:12px 0; border:1px solid var(--line); border-radius:8px; }
 .profile-record legend { font-weight:650; padding:0 4px; max-width:100%; overflow-wrap:anywhere; }
@@ -121,7 +121,7 @@ blockquote { border-left:2px solid #abc2ab; padding-left:10px; margin:10px 0; fo
 .schedule-days legend { font-weight:650; margin-bottom:6px; }
 .schedule .schedule-days label { display:inline-flex; align-items:center; gap:5px; margin:2px 12px 2px 0; }
 .schedule-time,.schedule-actions { display:flex; align-items:end; flex-wrap:wrap; gap:8px; margin-top:12px; }
-.schedule form > .quiet { margin-top:8px; }
+.schedule .form-controls > .quiet { margin-top:8px; }
 .pay-range { height:32px; position:relative; margin:8px 0; }
 .pay-range::before { content:''; position:absolute; inset:13px 8px auto; height:6px; border-radius:4px; background:var(--line); }
 .pay-range input { appearance:none; pointer-events:none; position:absolute; inset:0; width:100%; margin:0; padding:0; background:transparent; border:0; }
