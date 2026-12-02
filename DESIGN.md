@@ -30,7 +30,8 @@ compare type, density, borders, corner radii, and icons using the same inbox
 content. Preview each direction on a predominantly white light canvas and a
 predominantly black dark canvas. Give primary and secondary accents consistent
 roles across modes. Record the agreed direction here and set its values in CSS.
-See the [inbox redesign plan](docs/INBOX_REDESIGN.md) for the first comparison.
+See the [UI improvement plan](docs/INBOX_REDESIGN.md) for the inbox comparison
+and follow-on work.
 
 Review the changed flow at desktop and phone widths with representative fixture
 data. Check its primary action and the loading, empty, or error states affected
