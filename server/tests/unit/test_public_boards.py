@@ -26,10 +26,10 @@ def workday_http(monkeypatch):
 
     def open_request(request, *, timeout):
         calls.append((request.host, request.get_method(), now[0]))
-        headers = responses.popleft()
-        if headers is not None:
-            raise HTTPError(request.full_url, 429, "Too Many Requests", headers, BytesIO())
-        return BytesIO(b"{}")
+        response = responses.popleft()
+        if isinstance(response, dict):
+            raise HTTPError(request.full_url, 429, "Too Many Requests", response, BytesIO())
+        return BytesIO(response if response is not None else b"{}")
 
     monkeypatch.setattr(collector.OPENER, "open", open_request)
     monkeypatch.setattr(collector, "monotonic", lambda: now[0])
@@ -81,21 +81,38 @@ def test_workday_cooldown_pauses_other_tenants_only(workday_http, rate_limits, r
     assert calls[-1] == ("other.wd3.myworkdayjobs.com", "GET", request_times[-1] + cooldown)
 
 
+def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday_http):
+    responses, calls, _ = workday_http
+    cooldown = {"Retry-After": "60"}
+    opening = b'{"jobPostingInfo":{"jobReqId":"JR1","title":"Engineer","jobDescription":"Build pipelines."}}'
+    responses.extend([cooldown, b"[]", opening, opening, opening, cooldown])
+    checks = []
+    for index in range(4):
+        url = f"https://fixture{index}.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
+        checks.append((source(url)[0], {"exact_urls": [url]}))
+    # A different provider starts in the next batch.
+    checks.append((source("https://jobs.lever.co/fixture/engineer")[0], {}))
+
+    results = list(collector.collect_boards(checks, collector.collect))
+
+    assert calls[1] == ("api.lever.co", "GET", 100.0)
+    assert calls[2][2] == 160.0
+    assert calls[-1][0] == calls[0][0]
+    assert sum(len(postings) for _, _, postings, _ in results) == 3
+    failures = [failure for _, _, _, failure in results if failure is not None]
+    assert len(failures) == 1 and isinstance(failures[0], collector.WorkdayRateLimited)
+
+
 def test_throttled_board_keeps_verified_openings_if_retry_is_incomplete():
-    source = {"kind": "workday"}
-    verified = {"key": "verified"}
-    recovered = {"key": "recovered"}
-    outcomes = iter([verified, recovered])
+    postings = [{"key": "first-pass"}, {"key": "retry"}]
+    outcomes = iter(postings)
 
     def collect_board(_):
-        posting = next(outcomes)
-        try:
-            raise collector.WorkdayRateLimited(_WORKDAY_LIST, 60, attempted=True)
-        except collector.WorkdayRateLimited as error:
-            raise collector.PartialBoardRead([posting], error) from error
+        error = collector.WorkdayRateLimited(_WORKDAY_LIST, 60, attempted=True)
+        raise collector.PartialBoardRead([next(outcomes)], error) from error
 
-    (_, _, postings, failure), = collector.collect_boards([(source, {})], collect_board)
-    assert postings == [verified, recovered]
+    (_, _, saved, failure), = collector.collect_boards([({"kind": "workday"}, {})], collect_board)
+    assert saved == postings
     assert isinstance(failure, collector.PartialBoardRead)
 
 

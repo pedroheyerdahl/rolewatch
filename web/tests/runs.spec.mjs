@@ -32,10 +32,8 @@ test('runs explain partial results and group source failures with expandable det
     '3 sources temporarily unavailable', '1 source failed']) {
     await expect(page.getByText(label, { exact: true })).toBeVisible();
   }
-  const raw = page.getByText('HTTPError: HTTP Error 429: Too Many Requests', { exact: false });
-  await expect(raw).toBeHidden();
   await page.getByText('Technical source details', { exact: true }).click();
-  await expect(raw).toHaveCount(0);
+  await expect(page.getByText(/HTTPError: HTTP Error 429: Too Many Requests/)).toHaveCount(0);
   await expect(page.getByText('B: Forbidden')).toBeVisible();
 });
 
