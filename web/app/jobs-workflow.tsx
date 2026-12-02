@@ -59,23 +59,23 @@ function StatusBadge({ job }: { job: JobRow }) {
   return <span className={`tag ${label.toLowerCase().replaceAll(' ', '-')}`}>{label}</span>;
 }
 
+const unclearVerdict = 'Unclear';
 const fitLabels = {
-  role: { target: 'Matches brief', other: 'Outside brief', unclear: 'Unclear' },
-  requirements: { met: 'Met', gaps: 'Some gaps', unknown: 'Unconfirmed', conflict: 'Conflict' },
-  location: { eligible: 'Eligible', excluded: 'Ineligible', unknown: 'Unconfirmed' },
-  pay: { at_or_above_minimum: 'Cap meets minimum', below_minimum: 'Below minimum', unknown: 'Unconfirmed' },
+  role: { target: 'Matches brief', other: 'Outside brief', unclear: unclearVerdict },
+  requirements: { met: 'Met', gaps: 'Some gaps', unknown: unclearVerdict, conflict: 'Conflict' },
+  location: { eligible: 'Eligible', excluded: 'Ineligible', unknown: unclearVerdict },
+  pay: { at_or_above_minimum: 'Cap meets minimum', below_minimum: 'Below minimum', unknown: unclearVerdict },
 };
 
 function JobFit({ job }: { job: JobRow }) {
-  const { fit, outcome } = job;
-  if (!fit) return null;
+  const { role = 'unclear', requirements = 'unknown', location = 'unknown', pay = 'unknown' } = job.fit ?? {};
   return <div className="job-fit">
-    {outcome === 'strong' && <strong>Strong fit</strong>}
-    {outcome === 'plausible' && <strong>Plausible fit</strong>}
-    <span>Role · {fitLabels.role[fit.role]}</span>
-    <span>Requirements · {fitLabels.requirements[fit.requirements]}</span>
-    <span>Location · {fitLabels.location[fit.location]}</span>
-    <span>Pay · {fitLabels.pay[fit.pay]}</span>
+    {job.outcome === 'strong' && <strong>Strong fit</strong>}
+    {job.outcome === 'plausible' && <strong>Plausible fit</strong>}
+    <span>Role · {fitLabels.role[role]}</span>
+    <span>Requirements · {fitLabels.requirements[requirements]}</span>
+    <span>Location · {fitLabels.location[location]}</span>
+    <span>Pay · {fitLabels.pay[pay]}</span>
   </div>;
 }
 
@@ -85,7 +85,7 @@ export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: bool
   return <button className={`job ${selected ? 'chosen' : ''}`} aria-pressed={selected} onClick={onOpen}>
     <div className="jobtop"><span>{job.company}</span><StatusBadge job={job} /></div>
     <h3>{job.title}</h3><div className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></div>
-    {unacted && <JobFit job={job} />}
+    <JobFit job={job} />
     {unacted && !needsReview && job.reason && <p>{job.reason}</p>}
     {!unacted && job.next_action && <small className="job-activity">Next action · {job.next_action}</small>}
   </button>;

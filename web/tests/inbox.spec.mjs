@@ -17,6 +17,7 @@ async function mockJobWithVerdicts(page) {
 test('the inbox card and details show the screening verdicts', async ({ page }) => {
   await mockJobWithVerdicts(page);
   await page.goto('/');
+  await expect(page.getByRole('combobox', { name: 'Sort by' })).toHaveAccessibleDescription(/Recommended sorts by overall fit/);
   const card = page.getByRole('button', { name: /Example.*Data Engineer/ });
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await expect(card).toHaveAttribute('aria-pressed', 'true');
@@ -26,7 +27,7 @@ test('the inbox card and details show the screening verdicts', async ({ page }) 
     await expect(panel.getByText('Role · Matches brief', { exact: true })).toBeVisible();
     await expect(panel.getByText('Requirements · Some gaps', { exact: true })).toBeVisible();
     await expect(panel.getByText('Location · Eligible', { exact: true })).toBeVisible();
-    await expect(panel.getByText('Pay · Unconfirmed', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Pay · Unclear', { exact: true })).toBeVisible();
   }
 });
 
@@ -40,7 +41,7 @@ test('the phone inbox opens and closes details with screening verdicts @mobile',
   await expect(detail).toBeHidden();
   await card.focus();
   await card.press('Enter');
-  await expect(detail.getByText('Pay · Unconfirmed', { exact: true })).toBeVisible();
+  await expect(detail.getByText('Pay · Unclear', { exact: true })).toBeVisible();
   await expect(card).toBeHidden();
   await expect(detail).toBeFocused();
   await page.keyboard.press('Tab');
