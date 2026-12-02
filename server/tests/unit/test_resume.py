@@ -82,7 +82,9 @@ def test_model_resume_preview_rewrites_grounded_portuguese_experience_for_search
     ({"experience": [], "skills": [""]}, "skill_length_count"),
     ({"experience": [], "skills": ["A" * 101]}, "skill_length_count"),
 ])
-def test_resume_preview_keeps_grounded_suggestions_when_some_are_unsupported(monkeypatch, caplog, finding, reason):
+def test_resume_preview_keeps_grounded_suggestions_when_some_are_unsupported(monkeypatch, finding, reason):
+    from unittest.mock import Mock
+
     from rolewatch import resume
 
     source = "Liderei migração usando ClickHouse para relatórios."
@@ -95,12 +97,12 @@ def test_resume_preview_keeps_grounded_suggestions_when_some_are_unsupported(mon
 
     monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
-    monkeypatch.setattr(resume.LOG, "propagate", True)
+    warning = Mock()
+    monkeypatch.setattr(resume.LOG, "warning", warning)
     proposed = preview(PROFILE, "Experiência\n" + source, "cv.txt")
     assert [(item["source"], item["text"]) for item in proposed["unassigned_candidates"]] == [(source, rewrite)]
     assert proposed["skills"] == ["ClickHouse"]
-    assert caplog.messages == ["resume_suggestions_rejected"]
-    assert getattr(caplog.records[0], reason) == 1
+    warning.assert_called_once_with("resume_suggestions_rejected", extra={reason: 1})
 
 
 def test_resume_preview_reports_model_failure(monkeypatch):
