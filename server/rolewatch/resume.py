@@ -566,13 +566,15 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
         if len(source) < 15 or len(text) < 5:
             raise ValueError("An experience statement is blank or too short.")
         matched = existing_fact(list(facts.values()), source)
-        if matched and text in (source, matched["text"]):
+        same_import = matched and matched["id"] == key and key in old_entries
+        if matched and not same_import and text in (source, matched["text"]):
             evidence.append({"id": matched["id"], "source": source, "owned": False})
         else:
             facts[key] = {"id": key, "text": text}
             entry = {"id": key, "source": source, "owned": True}
-            if row.suggested_text and row.suggested_text != source:
-                entry["suggested_text"] = row.suggested_text
+            baseline = row.suggested_text or (suggested_text(old_entries[key]) if key in old_entries else source)
+            if baseline != source:
+                entry["suggested_text"] = baseline
             evidence.append(entry)
     if requested.skills is not None:
         for key in list(facts):

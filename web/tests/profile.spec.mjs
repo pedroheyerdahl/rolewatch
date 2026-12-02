@@ -46,9 +46,14 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
     id: 'work_history-rewrite-test', title: 'Data Engineer', company: 'Example Co',
     location: '', period: '2020–2022', responsibilities: [rewrite],
   };
+  const candidate = {
+    source: 'Mantive os modelos de relatórios em dbt.',
+    text: 'Maintained the dbt reporting models.',
+    suggested_text: 'Maintained the dbt reporting models.',
+  };
   await page.route('**/api/profile/resume/preview', route => route.fulfill({ json: {
     filename: 'resume.txt', skills: [], languages: [], education: [], certifications: [],
-    work_history: [role], work_source_quotes: { [role.id]: [original] }, unassigned_candidates: [],
+    work_history: [role], work_source_quotes: { [role.id]: [original] }, unassigned_candidates: [candidate],
   } }));
   await page.route('**/api/profile/resume', route => route.fulfill({ json: { facts: [], languages: [] } }));
   await page.goto('/?view=profile');
@@ -60,10 +65,12 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
   await review.getByText('Original résumé wording').click();
   await expect(review.getByText(original)).toBeVisible();
   await review.getByLabel('Responsibilities').fill(edited);
+  await page.getByRole('textbox', { name: 'Experience', exact: true }).fill('Maintained our reporting models in dbt.');
   const save = page.waitForRequest(request => new URL(request.url()).pathname === '/api/profile/resume');
   await page.getByRole('button', { name: 'Import résumé' }).click();
   const payload = (await save).postDataJSON();
   expect(payload.work_history[0].responsibilities).toEqual([edited]);
   expect(payload.work_sources).toEqual([original]);
+  expect(payload.candidates).toEqual([{ ...candidate, text: 'Maintained our reporting models in dbt.' }]);
   await expect(page.getByText('Résumé imported.')).toBeVisible();
 });

@@ -183,13 +183,18 @@ def test_model_resume_rewrites_a_complete_sentence_within_a_longer_responsibilit
 
 
 @pytest.mark.parametrize("edited", [False, True])
-def test_regrouping_a_previous_resume_rewrite_preserves_only_user_edits(edited):
+@pytest.mark.parametrize("repeated", [False, True])
+def test_regrouping_a_previous_resume_rewrite_preserves_only_user_edits(edited, repeated):
     source = "Liderei a migração para ClickHouse com replicação."
     first_rewrite = "Led a replicated ClickHouse migration."
     approved = "Led ClickHouse replication through the migration." if edited else first_rewrite
     original = merge(PROFILE, ResumeImport(candidates=[
         {"source": source, "text": approved, "suggested_text": first_rewrite},
     ]), "yesterday")
+    if repeated:
+        original = merge(original, ResumeImport(work_history=[], candidates=[
+            {"source": source, "text": approved, "suggested_text": first_rewrite},
+        ]), "yesterday")
     second_rewrite = "Led the migration to a replicated ClickHouse deployment."
     role = {"id": "work_history-test", "title": "Data Engineer", "responsibilities": [second_rewrite]}
     saved = merge(original, ResumeImport(candidates=[], work_sources=[source], work_history=[role]), "today")
