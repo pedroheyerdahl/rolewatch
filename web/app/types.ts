@@ -47,7 +47,7 @@ export type Credential = { id: string; name: string; organization: string; perio
 export type Profile = { facts: Fact[]; languages: string[]; missing_skills?: string[];
   work_history?: WorkRole[]; education?: Credential[]; certifications?: Credential[];
   resume?: { filename: string; imported_at: string; count: number } };
-export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; salary_reference: number; salary_preferred: number; salary_minimum: number; salary_target: number; residence: string; authorized: string[]; employer_location_mode: 'any' | 'include' | 'exclude' | 'prefer-outside'; employer_locations: string[]; employment_types: string[]; excluded_posting_languages: string[]; exclude_local_payroll: boolean; pay_period: "annual" | "monthly" };
+export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; salary_reference: number; salary_preferred: number; salary_minimum: number; salary_target: number; residence: string; authorized: string[]; employer_locations: string[]; employment_types: string[]; excluded_posting_languages: string[]; exclude_local_payroll: boolean; pay_period: "annual" | "monthly" };
 export type ParsedResume = {
   filename: string; skills: string[]; languages: string[];
   work_history: WorkRole[]; education: Credential[]; certifications: Credential[];

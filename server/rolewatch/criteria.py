@@ -41,7 +41,6 @@ class SearchCriteria(BaseModel):
     avoid: list[Term] = Field(default_factory=list, max_length=12)
     residence: str = Field(default="BR", pattern=r"^[A-Z]{2}$")
     authorized: list[str] = Field(default_factory=list)
-    employer_location_mode: Literal["any", "include", "exclude", "prefer-outside"] = "any"
     employer_locations: list[str] = Field(default_factory=list)
     employment_types: list[EmploymentType] = Field(default_factory=list)
     excluded_posting_languages: list[Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]] = Field(default_factory=list)
@@ -56,9 +55,8 @@ class SearchCriteria(BaseModel):
     @classmethod
     def migrate_preferences(cls, value):
         value = dict(value)
-        legacy_mode = {"exclude-local": "exclude", "abroad": "prefer-outside"}.get(value.get("employer_preference"))
-        if "employer_location_mode" not in value and legacy_mode:
-            value.update(employer_location_mode=legacy_mode, employer_locations=[value.get("residence", "BR")])
+        if value.get("employer_location_mode", "include") != "include":
+            value.pop("employer_locations", None)
         if ("salary_minimum" not in value and "salary_target" not in value
                 and value.get("salary_preferred", 185000) < value.get("salary_reference", 144000)):
             raise ValueError("Preferred salary must be at least the reference.")
@@ -106,16 +104,17 @@ class SearchCriteria(BaseModel):
     def consistent(self):
         if self.salary_target < self.salary_minimum:
             raise ValueError("Target salary must be at least the minimum.")
-        if self.employer_location_mode == "any" or not self.employer_locations:
-            self.employer_location_mode = "any"
-            self.employer_locations = []
         return self
 
 
-def employer_location_rule(criteria):
-    countries = {code for location in criteria.get("employer_locations", [])
-                 for code in _COUNTRIES["regions"].get(location, (location,))}
-    return criteria.get("employer_location_mode", "any"), countries
+def employer_countries(locations):
+    return {code for location in locations for code in _COUNTRIES["regions"].get(location, (location,))}
+
+
+def has_retired_employer_exclusions(criteria: dict) -> bool:
+    if "employer_location_mode" in criteria:
+        return criteria["employer_location_mode"] == "exclude" and bool(criteria.get("employer_locations"))
+    return criteria.get("employer_preference") == "exclude-local"
 
 
 def criteria_from(profile: dict) -> dict:

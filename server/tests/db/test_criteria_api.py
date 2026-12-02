@@ -1,3 +1,5 @@
+import pytest
+
 from rolewatch.criteria import SearchCriteria
 
 TEXT = """Skills
@@ -22,7 +24,8 @@ def test_api_keeps_criteria_and_experience_separate_and_retrieval_embeds_each_fa
     initial = api_client.get("/api/profile").json()
     assert "criteria" not in initial
     criteria = api_client.get("/api/criteria").json()
-    criteria.update(titles=["AI Architect"], skills=["Knowledge graphs"], avoid=["Presales"], salary_reference=146000)
+    criteria.update(titles=["AI Architect"], skills=["Knowledge graphs"], avoid=["Presales"],
+                    salary_reference=146000, employer_locations=["EUROPE", "CA"])
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
     drafted = api_client.post("/api/profile/resume/preview", json={"text": TEXT}).json()
     assert api_client.get("/api/profile").json()["facts"] == initial["facts"]
@@ -94,39 +97,41 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
     assert facts_gate(queued['input']['posting'], queued['input']['profile'])['evidence'][0]['quote'] == 'PART_TIME'
 
 
-def test_prefer_abroad_orders_known_foreign_headquarters_first(conn, api_client):
+@pytest.mark.parametrize('trigger', ['save', 'collect'])
+@pytest.mark.parametrize(('reason', 'state'), [
+    (None, 'complete'),
+    ('The hiring employer’s headquarters is outside your location preferences.', 'queued'),
+    ('The published comparable annual maximum is below your minimum.', 'complete'),
+])
+def test_reuses_open_decisions_except_retired_hq_exclusions(conn, api_client, monkeypatch, trigger, reason, state):
     from psycopg.types.json import Jsonb
-    from rolewatch.store import digest, enqueue_run, record_presence, version_posting
-    profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(employer_preference='abroad').model_dump()}
+    from rolewatch import store
+    from tests.search_fixtures import POSTING
+
+    saved = {'skills': ['Build systems'], 'salary_reference': 144000, 'salary_preferred': 185000}
+    if reason:
+        saved.update(employer_location_mode='exclude', employer_locations=['BR'])
+    profile = {'facts': [], 'languages': [], 'criteria': saved}
     conn.execute('UPDATE profile SET data=%s', (Jsonb(profile),))
-    run = enqueue_run(conn, 'live')
-    for name, description in [('foreign', 'We are headquartered in Portugal.'), ('unknown', 'Remote team.'), ('local', 'We are headquartered in Brazil.')]:
-        posting = {'key': 'fixture:hq:' + name, 'company': 'HQ regression', 'title': 'HQ ranking fixture',
-                   'url': 'https://example.test/' + name, 'location': 'Remote worldwide', 'location_scope': 'brazil',
-                   'description': description, 'salary': 'Not disclosed', 'salary_usd_max': None, 'required_languages': [], 'raw': {}}
-        assert version_posting(conn, posting, profile, 'manual', run)
-        job_id = digest(posting['key'])[:24]
-        record_presence(conn, 'hq-fixture', [job_id])
-        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb({'outcome': 'plausible', 'location_scope': 'brazil', 'employer_hq_country': {'foreign': 'PT', 'local': 'BR'}.get(name)}), job_id))
-    response = api_client.get('/api/jobs/browse', params={'queue': 'review', 'title': 'HQ ranking fixture'})
-    assert response.status_code == 200, response.text
-    assert response.json()['jobs'][0]['id'] == digest('fixture:hq:foreign')[:24]
-    assert len(response.json()['jobs']) == 3
-
-
-def test_unchanged_brazil_posting_without_hq_does_not_requeue(conn):
-    from rolewatch.store import enqueue_run, version_posting
-    profile = {'facts': [], 'languages': [], 'criteria': {'salary_reference': 144000, 'salary_preferred': 185000}}
-    posting = {'key': 'fixture:unchanged-no-hq', 'company': 'Example', 'title': 'Engineer',
-               'url': 'https://example.test/no-hq', 'location': 'Brazil remote', 'location_scope': 'brazil',
-               'description': 'Build systems.', 'salary': 'Not disclosed', 'salary_usd_max': None,
-               'required_languages': [], 'raw': {}}
-    run = enqueue_run(conn, 'live')
-    assert version_posting(conn, posting, profile, 'manual', run)
-    assessment = conn.execute("SELECT version,input FROM assessments WHERE input->'posting'->>'key'=%s", (posting['key'],)).fetchone()
-    assert 'employer_hq_country' not in assessment['input']['posting']
-    conn.execute("UPDATE assessments SET state='complete' WHERE version=%s", (assessment['version'],))
-    assert not version_posting(conn, posting, profile, 'manual', run)
+    job_id = store.posting_id(POSTING)
+    with monkeypatch.context() as before_change:
+        before_change.setattr(store, 'has_retired_employer_exclusions', lambda _: False)
+        assert store.version_posting(conn, POSTING, profile, 'manual', store.enqueue_run(conn, 'live'))
+    result = {'outcome': 'excluded', 'reason': reason, 'employer_hq_country': 'BR'} if reason else None
+    conn.execute("UPDATE assessments SET state='complete', result=%s WHERE job_id=%s", (Jsonb(result), job_id))
+    store.record_presence(conn, 'hq-fixture', [job_id])
+    criteria = api_client.get('/api/criteria').json()
+    assert criteria['employer_locations'] == []
+    if trigger == 'save':
+        assert api_client.put('/api/criteria', json=criteria).json() == criteria
+    else:
+        store.version_posting(conn, POSTING, profile, 'manual', store.enqueue_run(conn, 'live'))
+    current = conn.execute("""SELECT a.state, a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
+                              WHERE j.id=%s""", (job_id,)).fetchone()
+    assert current['state'] == state
+    assert 'employer_hq_country' not in current['input']['posting']
+    if state == 'queued':
+        assert current['input']['profile']['criteria'] == criteria
 
 
 def test_workspace_startup_preserves_saved_search_preferences(disposable_database, profile):
