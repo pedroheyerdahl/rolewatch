@@ -41,6 +41,58 @@ Expose the web service over HTTPS. Keep FastAPI and Postgres on the private netw
 
 Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `ROLEWATCH_AUTH_CALLBACK_URL`. Include `email` and `email_verified` in the WorkOS JWT template. [.env.example](../.env.example) points to the issuer and JWKS discovery URL.
 
+### Schema upgrades and backfills
+
+The Railway API service owns hosted schema upgrades. Set its config file path to
+`/server/railway-api.toml` and its pre-deploy timeout to 120 seconds. The command
+uses the same dedicated database as the API and worker. The API checks the
+version of each existing workspace before serving traffic. A worker that starts
+ahead of the upgrade retries the workspace before claiming work.
+
+For the first rollout, set the config file path and deploy the commit that
+introduces the migration command. If Railway tried to deploy that commit before
+the config was set, redeploy the same commit with the config in place. Confirm
+the API's pre-deploy log records the upgrade, then check API health, an existing
+signed-in workspace, and the worker. For local WorkOS development, run
+`python -m rolewatch.pilot migrate` before starting the API. Plain local Compose
+initializes its own database.
+
+`schema.sql` is workspace migration 1. Append each future SQL file to
+`WORKSPACE_MIGRATIONS` in `store.py`. Keep applied files intact. CI should
+upgrade a populated workspace from the prior release and check the affected
+product flow. Make upgrades compatible with the API and worker versions that
+can still be running during deployment. Deploy readers and writers that can use
+both schemas before removing old columns or values in a later release.
+
+Run a one-time backfill from the deployed worker using a personal Railway SSH
+key. Confirm the production environment and workspace first. For saved hiring
+locations, preview the candidates and then repeat the command without
+`--dry-run`.
+
+```sh
+railway ssh -p ROLEWATCH_PROJECT -e production -s worker -- \
+  python -m rolewatch.worker --backfill-work-locations --workspace WORKSPACE_ID --dry-run
+```
+
+The command reports updated, unresolved, failed, and skipped rows. Rerun to
+retry provider failures. If evidence cannot establish a location, the result
+remains unresolved. Verify a representative inbox card and the totals before
+closing the operation. For releases that read a new stored field, document how
+existing records work and when any required backfill runs.
+
+### Backups and recovery
+
+The Railway backup service uploads a rotating daily PostgreSQL archive. Before
+an upgrade that may change or remove important data, check the latest upload
+and restore it into a disposable pgvector database, separate from production.
+Use `pg_restore --exit-on-error --no-owner --no-privileges` against that database.
+Verify the workspace, a known posting, and its application history. Remove the
+disposable copy when the drill is done. Record the archive date and outcome.
+Use a forward migration to correct the schema. For recovery from a backup,
+account for writes after the backup before replacing a live database.
+
+### Workspaces
+
 Run the operator commands from the server environment. To approve an email, point `DATABASE_URL` to the pilot database and run the following command.
 
 ```sh

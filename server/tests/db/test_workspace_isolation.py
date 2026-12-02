@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from psycopg.errors import DivisionByZero
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import sql
@@ -86,6 +87,58 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
     with workspace_scope('user_same'), store.db() as conn:
         assert conn.execute('SELECT count(*) FROM profile').fetchone()['count'] == 1
         assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == len(store.STARTER_SOURCES)
+
+
+def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(disposable_database, monkeypatch, tmp_path):
+    alice = new_workspace('user_before_migrations')
+    bob = new_workspace('user_second_workspace')
+    with store.bind_workspace(alice):
+        insert_job('existing')
+        with store.db() as conn:
+            store.record_status(conn, 'existing', 'Submitted')
+            conn.execute('DROP TABLE IF EXISTS schema_migrations')
+
+    change = tmp_path / 'add_reviewed_at.sql'
+    change.write_text('ALTER TABLE jobs ADD COLUMN reviewed_at timestamptz')
+    monkeypatch.setattr(store, 'WORKSPACE_MIGRATIONS', (*store.WORKSPACE_MIGRATIONS, change))
+
+    with pytest.raises(RuntimeError, match='pilot migrate'):
+        store.require_hosted_schema()
+    from rolewatch import pilot
+
+    monkeypatch.setenv('ROLEWATCH_AUTH_MODE', 'workos')
+    monkeypatch.setattr('sys.argv', ['rolewatch.pilot', 'migrate'])
+    pilot.main()
+    store.require_hosted_schema()
+    assert store.migrate_hosted() == 0
+
+    charlie = new_workspace('user_after_migrations')
+    for workspace in (alice, bob, charlie):
+        with store.bind_workspace(workspace), store.db() as conn:
+            assert conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall() == [
+                {'version': 1}, {'version': 2},
+            ]
+            assert conn.execute('SELECT reviewed_at FROM jobs').fetchall() == (
+                [{'reviewed_at': None}] if workspace == alice else []
+            )
+            assert conn.execute('SELECT status FROM application_events').fetchall() == (
+                [{'status': 'Submitted'}] if workspace == alice else []
+            )
+
+
+def test_failed_hosted_migration_does_not_record_a_partial_upgrade(disposable_database, monkeypatch, tmp_path):
+    workspace = new_workspace('user_failed_migration')
+    change = tmp_path / 'failed.sql'
+    change.write_text('ALTER TABLE jobs ADD COLUMN migration_column int; SELECT 1 / 0')
+    monkeypatch.setattr(store, 'WORKSPACE_MIGRATIONS', (*store.WORKSPACE_MIGRATIONS, change))
+
+    with pytest.raises(DivisionByZero):
+        store.migrate_hosted()
+    with store.bind_workspace(workspace), store.db() as conn:
+        assert conn.execute('SELECT version FROM schema_migrations').fetchall() == [{'version': 1}]
+        assert conn.execute(
+            "SELECT 1 FROM pg_attribute WHERE attrelid='jobs'::regclass AND attname='migration_column'"
+        ).fetchone() is None
 
 
 def test_assessment_threads_isolate_equal_checkpoint_ids(disposable_database, monkeypatch):
@@ -406,7 +459,7 @@ def test_adopt_legacy_owner_preserves_history_and_schedule(legacy_owner):
 def test_adopt_refuses_an_unrelated_table_without_moving_data(disposable_database):
     store.initialize()
     with pytest.raises(RuntimeError, match='Use a dedicated database'):
-        store.initialize_pilot()
+        store.migrate_hosted()
     with store.db() as conn:
         database_name = conn.info.dbname
         conn.execute('CREATE TABLE public.other_app (id int)')

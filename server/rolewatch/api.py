@@ -25,14 +25,14 @@ from .discovery import suggest_search_targets
 from .queues import DEMO_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, OPEN, REAL_JOB, SCREENED_OUT, TO_REVIEW, VISIBLE
 from .schedule import SEARCH_ZONE, SearchSchedule, public_schedule
 from .store import (COMPANY_NAME_KEY_SQL, STATUSES, add_source, bind_connection_pool, connection_pool, db, enqueue_run, inbox_onboarding,
-                    initialize, initialize_pilot, profile_data, record_status, save_profile, search_rule, search_times)
+                    initialize, profile_data, record_status, require_hosted_schema, save_profile, search_rule, search_times)
 
 
 @asynccontextmanager
 async def lifespan(app):
     if pilot_enabled():
         workos_config()
-        initialize_pilot()
+        require_hosted_schema()
     else:
         initialize()
     with connection_pool() as pool:

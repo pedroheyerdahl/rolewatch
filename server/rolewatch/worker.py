@@ -12,6 +12,7 @@ from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
+from openai import APIError
 from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
@@ -23,8 +24,8 @@ from .graph import build_graph, infer_work_location
 from .queues import REAL_JOB, TO_REVIEW
 from .schedule import SEARCH_ZONE, due_slot
 from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
-                    initialize, initialize_pilot, posting_id, profile_data, record_presence, record_status, search_rule,
-                    search_times, settle_run, watch_board)
+                    initialize, posting_id, profile_data, record_presence, record_status, require_workspace_schema,
+                    search_rule, search_times, settle_run, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
@@ -303,9 +304,12 @@ def check_schedule(state: WorkerState, now: datetime, tick: float):
     state.next_check = tick + 30
 
 
-def prepare_workspace(saver):
-    initialize()
+def prepare_workspace(saver, *, hosted=False):
+    if not hosted:
+        initialize()
     with db() as conn:
+        if hosted:
+            require_workspace_schema(conn)
         recover_work(conn)
     saver.setup()
 
@@ -335,7 +339,7 @@ def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, 
         with bind_workspace(workspace_id):
             if not state.ready:
                 with PostgresSaver.from_conn_string(database_url()) as saver:
-                    prepare_workspace(saver)
+                    prepare_workspace(saver, hosted=True)
                 state.ready = True
             check_schedule(state, now, tick)
             return work_once(pool)
@@ -364,6 +368,8 @@ class PilotDispatcher:
             return tuple(self.active.values())
 
         with db() as conn:
+            if not conn.execute("SELECT to_regclass('rolewatch_control.workspaces') AS registry").fetchone()["registry"]:
+                return tuple(self.active.values())
             workspace_ids = {row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces")}
 
         # Resume after the last workspace served so a busy queue can't monopolize a slot.
@@ -381,21 +387,35 @@ class PilotDispatcher:
         return tuple(self.active.values())
 
 
-def backfill_work_locations():
+def backfill_work_locations(*, dry_run=False):
     """Extract missing geography for saved assessments currently in the inbox."""
+    candidates = f"""FROM jobs j JOIN assessments a ON a.version=j.current_version
+        WHERE {REAL_JOB} AND ({TO_REVIEW}) AND a.state IN ('complete','review')
+          AND a.result IS NOT NULL AND NOT (a.result ? 'work_location')"""
     with db() as conn:
-        jobs = conn.execute(f"""SELECT a.version, j.posting FROM jobs j JOIN assessments a ON a.version=j.current_version
-            WHERE {REAL_JOB} AND ({TO_REVIEW}) AND a.state IN ('complete','review')
-              AND a.result IS NOT NULL AND NOT (a.result ? 'work_location') ORDER BY a.version""").fetchall()
-    updated = 0
+        if dry_run:
+            return conn.execute(f"SELECT count(*) AS candidates {candidates}").fetchone()
+        jobs = conn.execute(f"SELECT a.version, j.posting {candidates} ORDER BY a.version").fetchall()
+    counts = {"candidates": len(jobs), "updated": 0, "unresolved": 0, "failed": 0, "skipped": 0}
     for job in jobs:
-        location = infer_work_location(job["posting"])
+        try:
+            location = infer_work_location(job["posting"])
+        except (APIError, ValueError) as exc:
+            LOG.error("Location extraction failed for assessment %s (%s)", job["version"], type(exc).__name__)
+            counts["failed"] += 1
+            continue
         with db() as conn:
-            updated += conn.execute("""UPDATE assessments a SET result=a.result || %s
+            saved = conn.execute("""UPDATE assessments a SET result=a.result || %s
                 FROM jobs j WHERE j.id=a.job_id AND j.current_version=a.version AND a.version=%s
                   AND a.state IN ('complete','review') AND NOT (a.result ? 'work_location')""",
                 (Jsonb({"work_location": location}), job["version"])).rowcount
-    return updated
+        if not saved:
+            counts["skipped"] += 1
+        elif location and location["places"]:
+            counts["updated"] += 1
+        else:
+            counts["unresolved"] += 1
+    return counts
 
 
 def main():
@@ -408,7 +428,6 @@ def main():
             raise RuntimeError("Another Rolewatch worker owns this database")
         ownership.commit()
         if pilot_enabled():
-            initialize_pilot()
             with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces:
                 dispatcher = PilotDispatcher(pool, workspaces, started_at)
                 while True:
@@ -429,11 +448,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--backfill-work-locations", action="store_true", help="Extract geography for saved inbox jobs once")
     parser.add_argument("--workspace", type=UUID, help="Workspace ID on a WorkOS deployment")
+    parser.add_argument("--dry-run", action="store_true", help="Count candidates without calling the model")
     args = parser.parse_args()
     if args.backfill_work_locations:
         if pilot_enabled() and args.workspace is None:
             parser.error("--workspace is required on a WorkOS deployment")
         with bind_workspace(args.workspace) if args.workspace else nullcontext():
-            print(f"Processed {backfill_work_locations()} saved inbox locations")
+            counts = backfill_work_locations(dry_run=args.dry_run)
+        print(", ".join(f"{key}: {value}" for key, value in counts.items()))
+        if counts.get("failed"):
+            raise SystemExit(1)
     else:
+        if args.dry_run or args.workspace:
+            parser.error("--dry-run and --workspace require --backfill-work-locations")
         main()

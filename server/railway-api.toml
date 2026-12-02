@@ -1,0 +1,4 @@
+[deploy]
+preDeployCommand = ["python -m rolewatch.pilot migrate"]
+healthcheckPath = "/api/health"
+healthcheckTimeout = 120

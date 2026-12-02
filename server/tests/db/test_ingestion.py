@@ -385,13 +385,25 @@ def test_location_backfill_preserves_the_saved_screening(monkeypatch, conn, api_
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(original), job_id))
     location = {"arrangement": "remote", "places": ["Latin America"],
                 "evidence": {"quote": posting["description"], "source_url": posting["url"], "fact_ids": []}}
+    assert api_client.get(f"/api/jobs/{job_id}").json()["location"] == "Remote · Location unclear"
+
+    def unavailable(_posting):
+        raise ValueError("Provider output failed validation")
+
+    with monkeypatch.context() as outage:
+        outage.setattr(worker, "infer_work_location", unavailable)
+        assert worker.backfill_work_locations(dry_run=True) == {'candidates': 1}
+        assert worker.backfill_work_locations() == {
+            'candidates': 1, 'updated': 0, 'unresolved': 0, 'failed': 1, 'skipped': 0,
+        }
+    assert api_client.get(f"/api/jobs/{job_id}").json()["location"] == "Remote · Location unclear"
+
     monkeypatch.setattr(graph, "reviewer", lambda *_: object())
     monkeypatch.setattr(graph, "invoke", lambda _model, _prompt, payload: ({"work_location": {
         "arrangement": "remote", "places": ["Latin America"], "quote": posting["description"], "source": 0,
     } if payload["sources"][0]["url"] == posting["url"] else None}, {}))
-    assert api_client.get(f"/api/jobs/{job_id}").json()["location"] == "Remote · Location unclear"
-    assert worker.backfill_work_locations() == 1
-    assert worker.backfill_work_locations() == 0
+    assert worker.backfill_work_locations() == {'candidates': 1, 'updated': 1, 'unresolved': 0, 'failed': 0, 'skipped': 0}
+    assert worker.backfill_work_locations() == {'candidates': 0, 'updated': 0, 'unresolved': 0, 'failed': 0, 'skipped': 0}
     saved = conn.execute("SELECT state,result FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
     assert saved == {"state": "complete", "result": {**original, "work_location": location}}
     detail = api_client.get(f"/api/jobs/{job_id}").json()

@@ -24,6 +24,7 @@ DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
 POLICY = "2026-12-grounded-workplace-and-pay"
+WORKSPACE_MIGRATIONS = (Path(__file__).with_name("schema.sql"),)
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, "Incomplete", "Unknown",
@@ -135,11 +136,6 @@ def _initialize_pilot(conn):
         raise RuntimeError("Use a dedicated database with pgvector in rolewatch_extensions")
 
 
-def initialize_pilot():
-    with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
-        _initialize_pilot(conn)
-
-
 def allow_workspace_email(email: str):
     email = email.strip().casefold()
     if email.count("@") != 1 or not all(email.split("@")) or any(char.isspace() for char in email):
@@ -182,7 +178,7 @@ def adopt_legacy_workspace(auth_subject: str, *, expected_database: str) -> UUID
         "assessments", "run_postings", "job_sources", "application_events", "experience", "decision_feedback",
     }
     optional = {"checkpoints", "checkpoint_migrations", "checkpoint_blobs", "checkpoint_writes",
-                "baseline_items", "baseline_samples"}
+                "baseline_items", "baseline_samples", "schema_migrations"}
     with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
         if conn.info.dbname != expected_database:
             raise RuntimeError(f"Expected database {expected_database!r}; connected to {conn.info.dbname!r}")
@@ -447,11 +443,66 @@ def initialize():
         _initialize_workspace(conn, legacy=workspace_id is None)
 
 
+def _workspace_schema_version(conn) -> int:
+    if not conn.execute("SELECT to_regclass('schema_migrations') AS ledger").fetchone()["ledger"]:
+        return 0
+    return conn.execute("SELECT COALESCE(max(version), 0) AS version FROM schema_migrations").fetchone()["version"]
+
+
+def require_workspace_schema(conn):
+    if _workspace_schema_version(conn) < len(WORKSPACE_MIGRATIONS):
+        raise RuntimeError("Workspace schema needs an upgrade. Run python -m rolewatch.pilot migrate.")
+
+
+def _hosted_workspaces(conn) -> list[UUID]:
+    if not conn.execute("SELECT to_regclass('rolewatch_control.workspaces') AS registry").fetchone()["registry"]:
+        raise RuntimeError("Hosted database is uninitialized. Run python -m rolewatch.pilot migrate.")
+    return [row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces ORDER BY id")]
+
+
+def _select_workspace(conn, workspace_id: UUID):
+    conn.execute("SELECT set_config('search_path', %s, true)", (_workspace_path(workspace_id),))
+    if conn.execute("SELECT current_schema() AS schema").fetchone()["schema"] != _workspace_schema(workspace_id):
+        raise WorkspaceNotFound(f"No database schema for workspace {workspace_id}")
+
+
+def require_hosted_schema():
+    with db() as conn:
+        for workspace_id in _hosted_workspaces(conn):
+            _select_workspace(conn, workspace_id)
+            require_workspace_schema(conn)
+
+
+def migrate_hosted() -> int:
+    """Apply pending workspace migrations in one transaction under the provisioning lock."""
+    with db() as conn:
+        conn.execute("SET LOCAL lock_timeout = '5s'")
+        conn.execute("SET LOCAL statement_timeout = '60s'")
+        _initialize_pilot(conn)
+        upgraded = 0
+        for workspace_id in _hosted_workspaces(conn):
+            _select_workspace(conn, workspace_id)
+            upgraded += _migrate_workspace(conn)
+        return upgraded
+
+
+def _migrate_workspace(conn) -> bool:
+    version = _workspace_schema_version(conn)
+    if version >= len(WORKSPACE_MIGRATIONS):
+        return False
+    conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY)")
+    for number, migration in enumerate(WORKSPACE_MIGRATIONS[version:], start=version + 1):
+        conn.execute(migration.read_text())
+        if number == 1:
+            backfill_job_identities(conn)
+        conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (number,))
+    return True
+
+
 def _initialize_workspace(conn, *, legacy: bool):
-    conn.execute(Path(__file__).with_name("schema.sql").read_text())
+    _migrate_workspace(conn)
     created = conn.execute("INSERT INTO profile(data,search_times) VALUES (%s,%s) ON CONFLICT DO NOTHING RETURNING singleton",
                            (Jsonb({"facts": [], "languages": []}), None if legacy else [])).fetchone()
-    backfill_job_identities(conn)
     if created and not conn.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
         for source in STARTER_SOURCES:
             add_source(conn, *source)
