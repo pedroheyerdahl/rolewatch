@@ -396,13 +396,15 @@ def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
     return [_normalize(source, raw) for raw in jobs]
 
 
-def _pages(fetch, rows_key, total_key, identity):
+def _pages(fetch, rows_key, total_key, identity, *, first_page_total=False):
     offset, seen = 0, set()
     while True:
         payload = fetch(offset)
         if not isinstance(payload, dict):
             raise ValueError("Invalid paginated ATS response")
-        rows, total = payload.get(rows_key), payload.get(total_key)
+        rows = payload.get(rows_key)
+        if offset == 0 or not first_page_total:
+            total = payload.get(total_key)
         if not isinstance(rows, list) or not isinstance(total, int) or not all(isinstance(row, dict) for row in rows):
             raise ValueError("Invalid paginated ATS response")
         keys = {identity(row) for row in rows}
@@ -935,9 +937,10 @@ def _workday_targets(source, exact, *, exact_only):
     targets = {"/job/" + path.split("/job/", 1)[1] for path in exact.values()}
     if not exact_only:
         board = source["url"]
+        # Workday reports the board total only on the first page.
         for row in _pages(lambda offset: _fetch_json(board, {"limit": 20, "offset": offset,
                           "searchText": "", "appliedFacets": {}}), "jobPostings", "total",
-                          lambda row: row["externalPath"]):
+                          lambda row: row["externalPath"], first_page_total=True):
             path = row["externalPath"]
             if not isinstance(path, str) or not path.startswith("/job/"):
                 raise ValueError("Invalid Workday listing path")

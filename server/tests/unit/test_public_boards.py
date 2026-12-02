@@ -113,22 +113,25 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     public = "https://test.wd3.myworkdayjobs.com" + path
     board, key = source(public)
     calls = []
+    requisitions = [f"JR{number}" for number in range(1234, 1275)]
 
     def fetch(url, payload=None):
         calls.append((url, payload))
         if payload is not None:
             assert not payload.get("searchText")
-            req = "JR1234" if payload["offset"] == 0 else "JR5678"
-            return {"total": 2, "jobPostings": [{"externalPath": "/job/NY/Agent-Engineer_" + req}]}
+            offset = payload["offset"]
+            return {"total": len(requisitions) if offset == 0 else 0,
+                    "jobPostings": [{"externalPath": "/job/NY/Agent-Engineer_" + req}
+                                    for req in requisitions[offset:offset + payload["limit"]]]}
         return {"jobPostingInfo": {"jobReqId": url.rsplit("_", 1)[-1], "title": "Agent Engineer",
                 "location": "Hybrid, United States", "additionalLocations": ["Remote, Brazil"], "canApply": True,
                 "jobDescription": "<p>Own production agent orchestration.</p>", "startDate": "2026-11-20"}}
 
     monkeypatch.setattr(collector, "_fetch_json", fetch)
     postings = collector.collect(board, known_urls=[public])
-    assert {posting["key"].rsplit(":", 1)[-1] for posting in postings} == {"jr1234", "jr5678"}
-    assert len([call for call in calls if call[1] is not None]) == 2
-    assert len([call for call in calls if call[1] is None]) == 2
+    assert {posting["key"].rsplit(":", 1)[-1] for posting in postings} == {req.lower() for req in requisitions}
+    assert [payload["offset"] for _, payload in calls if payload is not None] == [0, 20, 40]
+    assert len([call for call in calls if call[1] is None]) == len(requisitions)
     calls.clear()
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["key"] == key and opening["description"] == "Own production agent orchestration."
