@@ -43,18 +43,6 @@ def test_unknown_remote_scope_is_kept_and_confirmed_conflict_is_excluded():
     assert eligibility_result(card, unsupported, criteria, sources) == kept
 
 
-def test_model_can_ground_remote_eligibility_in_local_wording():
-    from rolewatch.graph import posting_sources
-
-    quote = "For this opening, you can do the job from your home in Pelotas."
-    posting = {"url": "https://jobs.example.com/a", "location_evidence": "India - Bengaluru", "description": quote}
-    decision = eligibility_result(result("strong", "Owns the production data platform."),
-                                  assessment(remote_quote=quote),
-                                  {"residence": "BR", "employer_preference": "any"}, posting_sources(posting))
-    assert decision["outcome"] == "strong" and decision["location_scope"] == "brazil"
-    assert decision["remote_evidence"] == {"quote": quote, "source_url": posting["url"], "fact_ids": []}
-
-
 def test_employer_countries_and_regions_filter_only_confirmed_headquarters():
     from rolewatch.criteria import SearchCriteria
 
@@ -115,25 +103,27 @@ def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeyp
     assert output["__interrupt__"][0].value["question"] == question
 
 
-@pytest.mark.parametrize("confirmed_after_research", [False, True])
-def test_inbox_requires_remote_evidence_after_research(monkeypatch, confirmed_after_research):
+@pytest.mark.parametrize("proof", ["posting", "research", "missing"])
+def test_inbox_requires_remote_evidence(monkeypatch, proof):
     from contextlib import nullcontext
     from langgraph.checkpoint.memory import MemorySaver
     from rolewatch import graph
     from rolewatch.demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 
-    posting = {**demo_postings(DEMO_SOURCES[0])[0], "location": "Bengaluru"}
     quote = "For this opening, you can do the job from your home in Pelotas."
+    posting = {**demo_postings(DEMO_SOURCES[0])[0], "location": "Bengaluru",
+               "description": quote if proof == "posting" else "Build production agents."}
     source = {"url": "https://northstarai.com/careers/remote-terms", "text": quote}
-    unknown = assessment("unknown", None)
-    remote = {"status": "eligible", "quote": quote, "source": 1}
-    followup = {**unknown.model_dump(), "remote": remote} if confirmed_after_research else unknown.model_dump()
+    initial = assessment(remote_quote=quote) if proof == "posting" else assessment("unknown", None)
+    followup = assessment(remote_quote=quote).model_dump() if proof == "research" else initial.model_dump()
+    if proof == "research":
+        followup["remote"]["source"] = 1
     monkeypatch.setenv("EXA_API_KEY", "stub")
     monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
     monkeypatch.setattr(graph, "db", nullcontext)
     monkeypatch.setattr(graph, "retrieve", lambda *_: [])
     monkeypatch.setattr(graph, "evaluate", lambda _: {
-        "assessment": result("strong", "Owns production agent engineering."), "eligibility": unknown.model_dump(),
+        "assessment": result("strong", "Owns production agent engineering."), "eligibility": initial.model_dump(),
     })
     monkeypatch.setattr(graph, "research", lambda *_args, **_kw: [source])
     monkeypatch.setattr(graph, "reviewer", lambda *_: object())
@@ -142,10 +132,11 @@ def test_inbox_requires_remote_evidence_after_research(monkeypatch, confirmed_af
         {"input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"}},
         {"configurable": {"thread_id": "remote-proof"}},
     )
-    assert output["model_calls"] == 1
-    assert output["result"]["outcome"] == ("strong" if confirmed_after_research else "deferred")
-    if confirmed_after_research:
-        assert output["result"]["remote_evidence"]["quote"] == quote
+    assert output.get("model_calls", 0) == (0 if proof == "posting" else 1)
+    assert output["result"]["outcome"] == ("deferred" if proof == "missing" else "strong")
+    if proof != "missing":
+        url = posting["url"] if proof == "posting" else source["url"]
+        assert output["result"]["remote_evidence"] == {"quote": quote, "source_url": url, "fact_ids": []}
 
 
 @pytest.mark.parametrize(("employer_country", "usable"), [("CA", True), ("BR", True), (None, True), ("BR", False)])

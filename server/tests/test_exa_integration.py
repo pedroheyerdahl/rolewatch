@@ -263,7 +263,7 @@ def test_screening_upgrade_revisits_old_workplace_gate_without_reprocessing_othe
     with db() as conn:
         run_id = enqueue_run(conn, "live")
         with monkeypatch.context() as old_policy:
-            old_policy.setattr(store, "POLICY", store.PREVIOUS_POLICIES[0])
+            old_policy.setattr(store, "POLICY", store.PREVIOUS_POLICY)
             assert version_posting(conn, posting, profile, "manual", run_id)
         conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s",
                      (Jsonb(result), run_id))

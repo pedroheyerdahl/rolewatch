@@ -82,16 +82,13 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
     {preview ? <form className="resume-preview" onSubmit={event => { event.preventDefault(); void action(() => saveImport(preview)); }}>
       <fieldset className="form-controls" disabled={busy}>
         <h2>Review résumé</h2><p>{preview.filename}</p>
-        <h3>Skills</h3>
-        {preview.skills.length ? <ul className="skill-chips">{preview.skills.map(item => <li key={item}>{item}
-          <button type="button" aria-label={`Remove suggested skill ${item}`}
-            onClick={() => setPreview({ ...preview, skills: preview.skills.filter(skill => skill !== item) })}>×</button>
-        </li>)}</ul> : <p>No skills suggested.</p>}
-        <h3>Languages</h3>
-        {preview.languages.length ? <ul className="skill-chips">{preview.languages.map(item => <li key={item}>{item}
-          <button type="button" aria-label={`Remove suggested language ${item}`}
-            onClick={() => setPreview({ ...preview, languages: preview.languages.filter(language => language !== item) })}>×</button>
-        </li>)}</ul> : <p>No languages suggested.</p>}
+        {([['skills', 'Skills', 'skill'], ['languages', 'Languages', 'language']] as const).map(([field, label, term]) =>
+          <div key={field}><h3>{label}</h3>
+            {preview[field].length ? <ul className="skill-chips">{preview[field].map(item => <li key={item}>{item}
+              <button type="button" aria-label={`Remove suggested ${term} ${item}`}
+                onClick={() => setPreview({ ...preview, [field]: preview[field].filter(value => value !== item) })}>×</button>
+            </li>)}</ul> : <p>No {field} suggested.</p>}
+          </div>)}
         <WorkHistory roles={preview.work_history} onChange={work_history => setPreview({ ...preview, work_history })} />
         <ProfileCredentials type="education" records={preview.education} onChange={education => setPreview({ ...preview, education })} />
         <ProfileCredentials type="certifications" records={preview.certifications} onChange={certifications => setPreview({ ...preview, certifications })} />

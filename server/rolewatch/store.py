@@ -23,7 +23,7 @@ from .retrieval import embedding_mode
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change. Preserve unchanged archived assessments on this upgrade.
-PREVIOUS_POLICIES = ("2026-12-agentic-v3", "2026-12-evidence-backed-remote")
+PREVIOUS_POLICY = "2026-12-agentic-v3"
 POLICY = "2026-12-grounded-workplace-and-pay"
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
 STATUSES = (
@@ -581,8 +581,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
                         and not current["restore_override"] and not workplace_gate)
             equivalent = same_input and (
                 digest([old_posting, old_profile, *context[1:]]) == current["current_version"]
-                or archived and any(digest([old_posting, old_profile, policy, *context[2:]]) == current["current_version"]
-                                    for policy in PREVIOUS_POLICIES))
+                or archived and digest([old_posting, old_profile, PREVIOUS_POLICY, *context[2:]]) == current["current_version"])
             # The upgrade rescreens prior recommendations. Unchanged archived negatives remain hidden
             # until the job or profile changes, so the first discovery run does not screen the catalog.
             legacy_hidden = ("workplace" not in old_posting and "workplace" in material
@@ -716,6 +715,17 @@ def settle_run(conn, run_id, *, collected=False):
         "UPDATE runs SET state=%s,finished_at=CASE WHEN %s THEN NULL ELSE now() END,error=%s WHERE id=%s",
         (state, bool(pending), "Some sources or assessments failed." if failures else None, run_id),
     )
+
+
+def queue_rescreen(conn, rows, profile, mode, source):
+    if not rows:
+        return
+    run_id = enqueue_run(conn, "live")
+    count = sum(version_posting(conn, row["posting"], profile, mode, run_id) for row in rows)
+    conn.execute("""UPDATE runs SET state='screening',collection_started_at=now(),sources=%s,
+                    seen=%s,new_versions=%s WHERE id=%s""",
+                 (Jsonb([{**source, "state": "ok"}]), len(rows), count, run_id))
+    settle_run(conn, run_id, collected=True)
 
 
 def record_presence(conn, source_id: str, job_ids: list[str], *, complete=False):

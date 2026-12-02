@@ -21,8 +21,8 @@ from .graph import build_graph
 from .queues import AUTOMATED, LOCATION_SCOPE, MATCH, NOT_BLOCKED, OPEN, REAL_JOB
 from .schedule import SEARCH_ZONE, due_slot
 from .store import (APPLIED_STATUSES, POLICY, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
-                    initialize, initialize_pilot, posting_id, profile_data, record_presence, record_status, search_rule, search_times,
-                    settle_run, version_posting, watch_board)
+                    initialize, initialize_pilot, posting_id, profile_data, queue_rescreen, record_presence, record_status,
+                    search_rule, search_times, settle_run, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
@@ -265,14 +265,7 @@ def rescreen_open_recommendations(conn):
         WHERE {REAL_JOB} AND ({OPEN}) AND ({NOT_BLOCKED}) AND ({AUTOMATED}) AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'
           AND a.input->>'mode'='model' AND a.input->>'policy' IS DISTINCT FROM %s AND a.review IS NULL
           AND (({MATCH}) OR a.state IN ('review','queued','running')) FOR UPDATE OF j""", (POLICY,)).fetchall()
-    if candidates:
-        run_id = enqueue_run(conn, "live")
-        count = sum(version_posting(conn, row["posting"], profile, mode, run_id) for row in candidates)
-        conn.execute("""UPDATE runs SET state='screening',collection_started_at=now(),sources=%s,
-                        seen=%s,new_versions=%s WHERE id=%s""",
-                     (Jsonb([{"id": "geography", "name": "Location recheck", "state": "ok"}]),
-                      len(candidates), count, run_id))
-        settle_run(conn, run_id, collected=True)
+    queue_rescreen(conn, candidates, profile, mode, {"id": "geography", "name": "Location recheck"})
 
 
 @dataclass

@@ -690,19 +690,13 @@ def update_criteria(criteria: SearchCriteria):
     if not criteria.skills:
         raise HTTPException(422, "Add the work you want.")
     with db() as conn:
-        from .store import assessment_mode, version_posting
+        from .store import assessment_mode, queue_rescreen
         old = profile_data(conn, lock=True)
         updated = {**old, "criteria": criteria.model_dump()}
         save_profile(conn, updated)
         if criteria_from(old) != criteria.model_dump():
             jobs = conn.execute(f"SELECT j.posting FROM jobs j WHERE {REAL_JOB} AND ({OPEN})").fetchall()
-            if jobs:
-                run_id = enqueue_run(conn, "live")
-                conn.execute("UPDATE runs SET state='screening',collection_started_at=now(),sources=%s WHERE id=%s", (Jsonb([{"id": "criteria", "state": "ok"}]), run_id))
-                count = sum(version_posting(conn, row["posting"], updated, assessment_mode("live"), run_id) for row in jobs)
-                conn.execute("UPDATE runs SET seen=%s,new_versions=%s WHERE id=%s", (len(jobs), count, run_id))
-                from .store import settle_run
-                settle_run(conn, run_id, collected=True)
+            queue_rescreen(conn, jobs, updated, assessment_mode("live"), {"id": "criteria"})
     return criteria.model_dump()
 
 

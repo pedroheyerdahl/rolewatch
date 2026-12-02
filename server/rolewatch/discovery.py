@@ -1,7 +1,7 @@
 """An adaptive search over observed leads, with Postgres receipts as checkpoints."""
 import json
 import os
-from collections import Counter
+from collections import defaultdict
 from time import monotonic
 from typing import Literal
 
@@ -128,9 +128,10 @@ def run_search_agent(run_id, receipts):
     searches = sum(bool(r.get("query")) for r in step_receipts)
     inspected = sum(r.get("inspected", 0) for r in step_receipts)
     jobgether_offers = next((r.get("offers", []) for r in receipts if r["id"] == "jobgether:jobs"), [])
-    resolved = {offer_id for receipt in step_receipts for offer_id in receipt.get("jobgether_resolved", [])}
-    attempts = Counter(i for receipt in step_receipts for i in receipt.get("jobgether_attempted", []))
-    lookup_errors = {i: error for receipt in step_receipts for i, error in receipt.get("jobgether_errors", {}).items()}
+    lookups = defaultdict(list)
+    for receipt in step_receipts:
+        for offer_id, error in receipt.get("jobgether_lookups", {}).items():
+            lookups[int(offer_id)].append(error)
     for index in range(len(step_receipts), MAX_STEPS):
         if monotonic() >= deadline or any(r.get("stop") for r in receipts):
             break
@@ -142,13 +143,13 @@ def run_search_agent(run_id, receipts):
                 ORDER BY (state<>'candidate'), query DESC, url LIMIT 64""", (run_id,)).fetchall()
             states = conn.execute("""SELECT state,count(*) AS count FROM discovery_leads
                 WHERE run_id=%s AND query LIKE 'agent:step:%%' GROUP BY state""", (run_id,)).fetchall()
-        lookups_left = MAX_JOBGETHER_LOOKUPS - attempts.total()
+        lookups_left = MAX_JOBGETHER_LOOKUPS - sum(map(len, lookups.values()))
         offers = {i: row for i, row in enumerate(jobgether_offers, 1)
-                  if lookups_left and i not in resolved and attempts[i] < 2}
+                  if lookups_left and (not lookups[i] or len(lookups[i]) == 1 and lookups[i][0])}
         data = {"brief": brief, "searches_left": MAX_SEARCHES - searches,
                 "inspections_left": MAX_INSPECTIONS - inspected,
                 "jobgether_lookups_left": lookups_left,
-                "jobgether_offers": [{"id": i, **row, "lookup_failed": bool(attempts[i])} for i, row in offers.items()],
+                "jobgether_offers": [{"id": i, **row, "lookup_failed": bool(lookups[i])} for i, row in offers.items()],
                 "previous_searches": [{"query": r.get("query"), "seen": r["seen"], "error": r.get("error")}
                                       for r in step_receipts if r.get("query")],
                 "lead_states": states, "leads": [
@@ -177,20 +178,17 @@ def run_search_agent(run_id, receipts):
         for offer_id in lookup_ids:
             if monotonic() >= deadline or receipt.get("stop"):
                 break
-            receipt.setdefault("jobgether_attempted", []).append(offer_id)
-            attempts[offer_id] += 1
+            error = None
             try:
                 hits, cost = exa.jobgether_employer_leads(offers[offer_id])
-                receipt.setdefault("jobgether_resolved", []).append(offer_id)
-                resolved.add(offer_id)
                 leads.extend(hits)
                 receipt["cost_usd"] = (receipt.get("cost_usd") or 0) + (cost or 0)
             except exa.SearchError as exc:
-                lookup_errors[str(offer_id)] = str(exc)
+                error = str(exc)
                 if exc.stop:
-                    receipt.update(state="error", error=str(exc), stop=True)
-                else:
-                    receipt.setdefault("jobgether_errors", {})[str(offer_id)] = str(exc)
+                    receipt.update(state="error", error=error, stop=True)
+            receipt.setdefault("jobgether_lookups", {})[str(offer_id)] = error
+            lookups[offer_id].append(error)
         receipt["seen"] = len(leads)
         with db() as conn:
             conn.execute("""UPDATE discovery_leads SET state='pending'
@@ -204,7 +202,7 @@ def run_search_agent(run_id, receipts):
                 break
     done = {"id": "agent:done", "name": "Discovery agent", "state": "ok", "seen": 0}
     if not any(r.get("stop") for r in receipts):
-        errors = [error for i, error in lookup_errors.items() if int(i) not in resolved]
+        errors = [history[-1] for history in lookups.values() if history and history[-1]]
         if errors:
             done.update(state="error", error="; ".join(dict.fromkeys(errors))[:250])
     with db() as conn:

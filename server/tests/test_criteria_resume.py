@@ -80,7 +80,7 @@ def test_model_resume_preview_proposes_grounded_portuguese_experience_and_unlist
     class Model:
         def invoke(self, messages):
             assert messages[1][1] == text
-            return {"experience": [source], "skills": [{"name": "ClickHouse", "source": "ClickHouse"}]}
+            return {"experience": [source], "skills": ["ClickHouse"]}
 
     monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
@@ -92,8 +92,8 @@ def test_model_resume_preview_proposes_grounded_portuguese_experience_and_unlist
 
 @pytest.mark.parametrize("finding", [
     {"experience": ["Fabricated a production platform migration."], "skills": []},
-    {"experience": [], "skills": [{"name": "Kubernetes", "source": "ClickHouse"}]},
-    {"experience": [], "skills": [{"name": "Click", "source": "ClickHouse"}]},
+    {"experience": [], "skills": ["Kubernetes"]},
+    {"experience": [], "skills": ["Click"]},
 ])
 def test_resume_preview_rejects_unsupported_model_suggestions(monkeypatch, finding):
     from rolewatch import resume
@@ -147,7 +147,7 @@ def test_model_resume_preview_preserves_structured_profile_records(monkeypatch):
     class Model:
         def invoke(self, _messages):
             return {"experience": ["Built production data pipelines with ClickHouse for analytics."],
-                    "skills": [{"name": "ClickHouse", "source": "ClickHouse"}]}
+                    "skills": ["ClickHouse"]}
 
     monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
