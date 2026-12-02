@@ -26,6 +26,7 @@ _BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
 _TENANT = r"[a-z0-9][a-z0-9-]{0,62}"
 _WORKDAY_HOST = re.compile(rf"({_TENANT})\.wd[0-9]+\.myworkdayjobs\.com")
 _BREEZY_HOST = re.compile(rf"({_TENANT})\.breezy\.hr")
+_BREEZY_POSTING = r"/p/(?P<req>[0-9a-f]{14})(?:-[A-Za-z0-9-]+)?"
 _TEAMTAILOR_HOST = re.compile(rf"(?:{_TENANT}\.teamtailor\.com|careers\.flylance\.com)")
 _WORKDAY_SITE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
 _WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({_WORKDAY_SITE})(/job/(?:[^/?#]+/)*[^/?#]+)")
@@ -821,8 +822,8 @@ class _BreezyDescription(_VisibleText):
 
 def _breezy_detail(source, row):
     slug = row.get("friendly_id")
-    match = _BREEZY_POSTING.fullmatch(f"/p/{slug}")
-    if not match or match[2] != row.get("id") or not row.get("name"):
+    match = re.fullmatch(_BREEZY_POSTING, f"/p/{slug}")
+    if not match or match["req"] != row.get("id") or not row.get("name"):
         raise ValueError("Invalid Breezy listing identity")
     url = source["url"][:-len("/json")] + match[0]
     parser = _BreezyDescription()
@@ -1015,7 +1016,7 @@ ADAPTERS = {
     ),
     "breezy": Adapter(
         (_BREEZY_HOST, re.compile(r"/(json)/?"), ""),
-        opening=(r"/p/(?P<req>[0-9a-f]{14})(?:-[A-Za-z0-9-]+)?", "https://{host}/json", None),
+        opening=(_BREEZY_POSTING, "https://{host}/json", None),
         detail_targets=_breezy_targets, fetch_detail=_breezy_detail, salary=_breezy_salary, screening=_breezy_screening,
     ),
     "codelitt": Adapter(
