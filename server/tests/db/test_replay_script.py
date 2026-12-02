@@ -7,10 +7,11 @@ from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import InMemorySaver
 
 import replay
-from rolewatch import api, graph, worker
+from rolewatch import api, graph, store, worker
 from rolewatch.demo import DEMO_LABELS
 
-def test_replay_screens_the_demo_and_preserves_applications(test_database, monkeypatch, capsys):
+def test_replay_screens_the_demo_and_preserves_applications(disposable_database, monkeypatch, capsys):
+    store.initialize()
     client = TestClient(api.app)
     screening = graph.build_graph(InMemorySaver())
     monkeypatch.setattr("sys.argv", ["replay"])

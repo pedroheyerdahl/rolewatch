@@ -6,11 +6,9 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   page.on('request', request => requested.push(new URL(request.url())));
   const load = (path) => page.waitForResponse(response => new URL(response.url()).pathname === path);
 
-  await page.goto('/');
-  const nav = page.getByRole('navigation', { name: 'Workspace' });
-  requested.length = 0;
   const profile = load('/api/profile');
-  await nav.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.goto('/?view=profile');
+  const nav = page.getByRole('navigation', { name: 'Workspace' });
   expect((await profile).ok()).toBe(true);
   const preferences = Promise.all([load('/api/criteria'), load('/api/companies')]);
   await page.getByRole('link', { name: 'Search preferences', exact: true }).click();

@@ -1,5 +1,5 @@
 import os
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,52 +17,62 @@ pytest_plugins = ("tests.search_fixtures",)
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(items):
     db_tests = Path(__file__).parent / "db"
+    configured = os.getenv("ROLEWATCH_TEST_DB_URL")
     for item in items:
         if item.path.is_relative_to(db_tests):
             item.add_marker(pytest.mark.db)
+        if not configured and item.get_closest_marker("db"):
+            item.add_marker(pytest.mark.skip(reason="set ROLEWATCH_TEST_DB_URL to a disposable pgvector database"))
 
 
-@pytest.fixture(autouse=True)
-def require_db(request):
-    if request.node.get_closest_marker("db") and not os.getenv("ROLEWATCH_TEST_DB_URL"):
-        pytest.skip("set ROLEWATCH_TEST_DB_URL to a disposable pgvector database")
-
-
-@pytest.fixture
-def disposable_database(monkeypatch):
-    monkeypatch.delenv("ROLEWATCH_AUTH_MODE", raising=False)
-    monkeypatch.setenv("ROLEWATCH_SEARCH_TIMES", "08:00,19:00")
+@contextmanager
+def temporary_database():
     admin_url = os.environ["ROLEWATCH_TEST_DB_URL"]
     database_name = f"rolewatch_test_{uuid4().hex}"
     name = sql.Identifier(database_name)
     with psycopg.connect(admin_url, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(name))
         try:
-            monkeypatch.setenv("DATABASE_URL", make_conninfo(admin_url, dbname=database_name))
-            yield
+            yield make_conninfo(admin_url, dbname=database_name)
         finally:
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(name))
 
 
 @pytest.fixture
-def test_database(disposable_database):
-    store.initialize()
+def database_environment(monkeypatch):
+    monkeypatch.delenv("ROLEWATCH_AUTH_MODE", raising=False)
+    monkeypatch.setenv("ROLEWATCH_SEARCH_TIMES", "08:00,19:00")
 
 
 @pytest.fixture
-def conn(test_database):
-    with store.db() as connection:
-        try:
-            yield connection
-        finally:
-            connection.rollback()
+def disposable_database(database_environment, monkeypatch):
+    """Isolate tests that exercise real commits or multiple connections."""
+    with temporary_database() as url:
+        monkeypatch.setenv("DATABASE_URL", url)
+        yield
+
+
+@pytest.fixture(scope="session")
+def rollback_database():
+    with temporary_database() as url:
+        with pytest.MonkeyPatch.context() as env:
+            env.setenv("DATABASE_URL", url)
+            store.initialize()
+        yield url
+
+
+@pytest.fixture
+def conn(rollback_database, database_environment, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", rollback_database)
+    with store.db() as connection, connection.transaction(force_rollback=True):
+        yield connection
 
 
 @pytest.fixture
 def api_client(monkeypatch, conn):
     for module in (api, baseline):
         monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
-    # test_database has initialized the schema. The app lifespan would start a separate pool.
+    # Entering the app lifespan would open a separate pool.
     return TestClient(api.app)
 
 

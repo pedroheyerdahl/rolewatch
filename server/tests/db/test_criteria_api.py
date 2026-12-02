@@ -1,8 +1,4 @@
-import pytest
-
 from rolewatch.criteria import SearchCriteria
-
-pytestmark = pytest.mark.db
 
 TEXT = """Skills
 • Rust, robotics and machine learning benchmarks
