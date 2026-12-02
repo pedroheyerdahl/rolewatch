@@ -126,7 +126,7 @@ ISO code. Confirm it with explicit first-party evidence such as a headquarters, 
 base, or a concrete primary company address. Infer a country only from unambiguous
 geography in that quote. Cross-check that external pages describe the same business
 as the posting using its brand and business context. An office, customers, a staffing agency,
-the place the job is posted, the language used (including Portuguese), and facts you
+the place the job is posted, the language used, and facts you
 remember about the company are insufficient. For each resolved finding give a literal,
 contiguous quote and its zero-based index in sources. Use null quote and source for unknown.
 """ + WORK_LOCATION_PROMPT
@@ -176,9 +176,9 @@ cap and quote its complete line including the market label.
 Assess fit independently of compensation. The app compares grounded pay to the minimum.
 For a search brief with exclude_local_payroll enabled, use local_payroll_quote only
 if the opening explicitly requires employment on local payroll in residence_country
-and gives no other hiring arrangement available there. A Brazilian opening explicitly
-requiring CLT employment qualifies. Full-time hours, employer location, benefits,
-and a payroll option alongside an available contractor option do not qualify.
+and gives no other hiring arrangement available there. Full-time hours, employer
+location, benefits, and a payroll option alongside an available contractor option
+do not qualify.
 Copy the exact text that establishes this requirement. Otherwise use null.
 
 Use needs_review with a short review_question only when a plausible fit hinges on
@@ -347,7 +347,7 @@ def grounded_work_location(finding, sources):
     if any(not re.search(rf"(?<!\w){re.escape(place)}(?!\w)", quote, re.I) for place in finding.places):
         return None
     aliases = {"latam": "Latin America", "latin-america": "Latin America", "américa latina": "Latin America",
-               "br": "Brazil", "brasil": "Brazil", "us": "United States", "usa": "United States", "u.s.": "United States",
+               "us": "United States", "usa": "United States", "u.s.": "United States",
                **dict.fromkeys(("global", "globally", "worldwide", "anywhere in the world", "anywhere"), "Anywhere")}
     places = list(dict.fromkeys(aliases.get(place.casefold(), _COUNTRIES["names"].get(place, place))
                                 for place in finding.places))

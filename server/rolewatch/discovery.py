@@ -38,9 +38,10 @@ excerpt when available. Lookup results are candidates to inspect. Match the empl
 and opening using the search result and its Jobgether context. Treat aggregator
 pages as leads to the employer's own page. You can retry a failed lookup once.
 Use both scopes when useful. Avoid queries constrained by incidental tools.
-Optimize for real openings accepting remote work from residence_country. Use the
-selected headquarters locations, employment types, and excluded posting languages
-as search hints. A posting's language is never proof of employer location.
+Search for fully remote openings that accept candidates in residence_country, including
+regional and worldwide openings that cover it. Use the selected headquarters locations,
+employment types, and excluded posting languages as search hints. A posting's language
+is never proof of employer location.
 Do not reuse search queries.
 Inspect only observed IDs marked candidate. Return an empty queries list for no
 new broad searches. Stop by returning no queries, inspections, or Jobgether lookups.
