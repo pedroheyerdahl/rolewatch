@@ -43,16 +43,17 @@ Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `R
 
 ### Schema upgrades and backfills
 
-The Railway API service owns hosted schema upgrades. Set its config file path to
-`/server/railway-api.toml` and its pre-deploy timeout to 120 seconds. The command
-uses the same dedicated database as the API and worker. The API checks the
-version of each existing workspace before serving traffic. A worker that starts
-ahead of the upgrade retries the workspace before claiming work.
+The Railway API service owns hosted schema upgrades. In its deploy settings,
+set **Pre-deploy Command** to `python -m rolewatch.pilot migrate` and
+**Pre-deploy Timeout** to 120 seconds. The command uses the same dedicated
+database as the API and worker. The API checks each existing workspace version
+before serving traffic. If the worker arrives first, it waits for each workspace
+to be upgraded before claiming its work.
 
-For the first rollout, set the config file path and deploy the commit that
-introduces the migration command. If Railway tried to deploy that commit before
-the config was set, redeploy the same commit with the config in place. Confirm
-the API's pre-deploy log records the upgrade, then check API health, an existing
+For the first rollout, apply the deploy settings to the API deployment built
+from the commit that introduces the command. If Railway tried that commit
+before the command was configured, redeploy it with the settings in place.
+Confirm the pre-deploy log records the upgrade. Check API health, an existing
 signed-in workspace, and the worker. For local WorkOS development, run
 `python -m rolewatch.pilot migrate` before starting the API. Plain local Compose
 initializes its own database.
