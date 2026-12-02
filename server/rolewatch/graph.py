@@ -27,13 +27,6 @@ class Evidence(BaseModel):
     fact_ids: list[str] = Field(max_length=5)
 
 
-class Assessment(BaseModel):
-    outcome: Literal["strong", "plausible", "excluded", "needs_review"]
-    reason: str = Field(min_length=10, max_length=650)
-    evidence: list[Evidence] = Field(max_length=5)
-    uncertainties: list[str] = Field(max_length=6)
-
-
 class Citation(BaseModel):
     quote: str | None = Field(max_length=800)
     source: int | None
@@ -70,7 +63,11 @@ class PayConfirmation(BaseModel):
     period: Literal["month", "year"] | None
 
 
-class ModelAssessment(Assessment):
+class ModelAssessment(BaseModel):
+    outcome: Literal["strong", "plausible", "excluded", "needs_review"]
+    reason: str = Field(min_length=10, max_length=650)
+    evidence: list[Evidence] = Field(max_length=5)
+    uncertainties: list[str] = Field(max_length=6)
     primary_work: Literal["target", "other", "unclear"]
     requirements_fit: Literal["met", "gaps", "unknown", "conflict"]
     central_duty: str | None = Field(max_length=800)
@@ -268,48 +265,49 @@ def facts_gate(posting: dict, profile: dict) -> dict | None:
                          posting.get("salary"), posting.get("url"))
 
 
-def validated(value, description: str, facts: list[dict]) -> dict:
-    card = Assessment.model_validate(value)
-    known = {fact["id"] for fact in facts}
-    if any(e.quote not in description or not set(e.fact_ids) <= known for e in card.evidence):
-        raise ValueError("Assessment references evidence outside the supplied posting or profile.")
-    if card.outcome in ("strong", "plausible") and not any(e.fact_ids for e in card.evidence):
-        raise ValueError("A fit judgment requires a cited profile fact.")
-    if card.outcome == "excluded" and not card.evidence:
-        raise ValueError("An exclusion requires a literal quote.")
-    return card.model_dump()
-
-
 @lru_cache(maxsize=4)
 def reviewer(name: str, schema=ModelAssessment):
     return init_chat_model(name, timeout=40, max_retries=0).with_structured_output(schema, include_raw=True)
 
 
+def matching_posting_quote(quote: str | None, description: str) -> str | None:
+    quote = (quote or "").strip()
+    if not quote:
+        return None
+    if quote in description:
+        return quote
+    pattern = r"\s+".join(re.escape(word) for word in quote.split())
+    match = re.search(pattern, description, re.IGNORECASE)
+    return match[0] if match else None
+
+
 def grounded_model_result(value, description: str, facts: list[dict]) -> dict:
     assessment = ModelAssessment.model_validate(value)
-    if assessment.primary_work != "unclear" and (not assessment.central_duty
-                                                 or assessment.central_duty not in description):
-        raise ValueError("The quoted primary duty is absent from the posting.")
-    card = assessment.model_dump(include=set(Assessment.model_fields))
-    if assessment.primary_work == "other" and card["outcome"] != "excluded":
+    central_duty = matching_posting_quote(assessment.central_duty, description)
+    primary_work = assessment.primary_work
+    known = {fact["id"] for fact in facts}
+    evidence = [dict(quote=quote, fact_ids=item.fact_ids) for item in assessment.evidence
+                if set(item.fact_ids) <= known and (quote := matching_posting_quote(item.quote, description))]
+    card = result(assessment.outcome, assessment.reason, evidence, assessment.uncertainties)
+    if primary_work != "unclear" and not central_duty:
+        primary_work = "unclear"
+        card.update(outcome="needs_review", reason="The assessment could not verify the quoted main responsibility.")
+    elif primary_work == "other" and card["outcome"] != "excluded":
         card = result("excluded", "The primary responsibility is outside the work the search criteria target.",
-                      [dict(quote=assessment.central_duty, fact_ids=[])])
-    if card["outcome"] == "excluded":
-        known = {fact["id"] for fact in facts}
-        card["evidence"] = [item for item in card["evidence"]
-                            if item["quote"] in description and set(item["fact_ids"]) <= known]
-        if not card["evidence"]:
-            card = result("needs_review", "The posting does not establish a reason to exclude this opening.",
-                          uncertainties=["Confirm that the opening meets your search requirements."])
-    card = validated(card, description, facts)
+                      [dict(quote=central_duty, fact_ids=[])])
+    if card["outcome"] == "excluded" and not card["evidence"]:
+        card = result("needs_review", "The posting does not establish a reason to exclude this opening.",
+                      uncertainties=["Confirm that the opening meets your search requirements."])
     has_profile_evidence = any(e["fact_ids"] for e in card["evidence"])
     question = (assessment.review_question or "").strip()
     if card["outcome"] != "excluded":
-        if assessment.primary_work == "unclear":
+        if card["outcome"] in ("strong", "plausible") and not has_profile_evidence:
+            card.update(outcome="needs_review", reason="The assessment could not verify evidence of fit with your experience.")
+        if primary_work == "unclear":
             card["outcome"] = "needs_review"
             card["uncertainties"] = list(dict.fromkeys(
                 [*card["uncertainties"], "The opening’s primary responsibility is unclear."]))
-        elif card["outcome"] == "needs_review":
+        elif assessment.outcome == "needs_review":
             if has_profile_evidence:
                 if question:
                     card["review_question"] = question
@@ -321,7 +319,7 @@ def grounded_model_result(value, description: str, facts: list[dict]) -> dict:
     if ((requirements in ("met", "gaps") and not has_profile_evidence)
             or (requirements == "conflict" and (assessment.outcome != "excluded" or card["outcome"] != "excluded"))):
         requirements = "unknown"
-    return {**card, "primary_work": assessment.primary_work, "central_duty": assessment.central_duty,
+    return {**card, "primary_work": primary_work, "central_duty": central_duty,
             "requirements_fit": requirements}
 
 
@@ -486,7 +484,7 @@ def assess(state: State):
     if mode == "fixture":
         from .demo import FIXTURE_ASSESSMENTS
 
-        card = validated(FIXTURE_ASSESSMENTS[posting["key"]], posting["description"], profile["facts"])
+        card = FIXTURE_ASSESSMENTS[posting["key"]]
         return {"assessment": card, "result": card, "profile_facts": profile["facts"],
                 **({"review_question": card["reason"]} if card["outcome"] == "needs_review" else {})}
     facts = profile_facts(profile)

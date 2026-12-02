@@ -172,7 +172,13 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert claim(conn, "assessments")["job_id"] == old_id
 
 
-def test_worker_keeps_unknown_remote_eligibility_in_the_inbox(api_client, search_connections, conn, monkeypatch):
+@pytest.mark.parametrize(("central_duty", "outcome", "role_fit"), [
+    (POSTING["description"], "strong", "target"),
+    ("Build billing systems.", "needs_review", "unclear"),
+], ids=["verified-duty", "unverified-duty"])
+def test_worker_keeps_unknown_remote_eligibility_in_the_inbox(
+    api_client, search_connections, conn, monkeypatch, central_duty, outcome, role_fit,
+):
     import json
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -197,7 +203,7 @@ def test_worker_keeps_unknown_remote_eligibility_in_the_inbox(api_client, search
     model = Mock()
     model.invoke.return_value = {"raw": SimpleNamespace(usage_metadata={}), "parsed": {
         "outcome": "strong", "reason": "The work matches.", "uncertainties": [],
-        "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "central_duty": duty,
+        "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "central_duty": central_duty,
         "primary_work": "target", "requirements_fit": "met", "review_question": None,
         "eligibility": {"remote": {"status": "unknown", "quote": None, "source": None},
                         "employer": {"country": None, "quote": None, "source": None}},
@@ -212,10 +218,12 @@ def test_worker_keeps_unknown_remote_eligibility_in_the_inbox(api_client, search
     response = api_client.get("/api/jobs/browse", params={"queue": "review"})
     assert response.status_code == 200
     opening, = response.json()["jobs"]
-    assert (opening["id"], opening["outcome"], opening["fit"]["location"]) == (job_id, "strong", "unknown")
+    assert opening["id"] == job_id
+    assert (opening["outcome"], opening["fit"]["role"]) == (outcome, role_fit)
+    assert opening["fit"]["location"] == "unknown"
     assert opening["screening_stage"] == "assessment"
     detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert detail["uncertainties"] == ["Remote eligibility from your country of residence is unconfirmed."]
+    assert "Remote eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
 def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch, conn, profile):
