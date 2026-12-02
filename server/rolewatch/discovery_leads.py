@@ -71,7 +71,6 @@ def enqueue_link_run(conn, urls):
 
 def verify_leads(run_id, stop_failure=None, *, urls=None, include_boards=True):
     with db() as conn:
-        profile = profile_data(conn)
         pending = conn.execute(
             """SELECT * FROM discovery_leads WHERE run_id=%s AND state='pending'
                 AND (%s::text[] IS NULL OR url=ANY(%s::text[]))""", (run_id, urls, urls),
@@ -84,13 +83,13 @@ def verify_leads(run_id, stop_failure=None, *, urls=None, include_boards=True):
             web_leads.append(lead)
         else:
             by_board[lead["board"]["url"]].append(lead)
-    stopped = _verify_web_leads(run_id, profile, web_leads, stop_failure)
+    stopped = _verify_web_leads(run_id, web_leads, stop_failure)
     if include_boards and by_board:
-        _verify_boards(run_id, profile, sources, by_board)
+        _verify_boards(run_id, sources, by_board)
     return stopped
 
 
-def _verify_boards(run_id, profile, sources, by_board):
+def _verify_boards(run_id, sources, by_board):
     checks = []
     for board_url, leads in by_board.items():
         board = sources.get(board_url) or {**leads[0]["board"], "id": digest(board_url)[:20]}
@@ -103,7 +102,7 @@ def _verify_boards(run_id, profile, sources, by_board):
     for board, _, postings, failure in collect_boards(checks, collect):
         if failure is not None and not isinstance(failure, (PartialBoardRead, ValueError, OSError)):
             raise failure
-        _record_board_results(run_id, profile, board, by_board[board["url"]], postings, failure=failure)
+        _record_board_results(run_id, board, by_board[board["url"]], postings, failure=failure)
 
 
 def _record_removed_board(conn, run_id, leads):
@@ -112,7 +111,7 @@ def _record_removed_board(conn, run_id, leads):
                  (run_id, [lead["url"] for lead in leads]))
 
 
-def _record_board_results(run_id, profile, board, leads, postings, *, failure):
+def _record_board_results(run_id, board, leads, postings, *, failure):
     posted = {}
     # Only a complete read can establish that the original link was missing.
     listed_urls = {posting["url"] for posting in postings} if failure is None else None
@@ -130,6 +129,7 @@ def _record_board_results(run_id, profile, board, leads, postings, *, failure):
         if watched and not watched["watched"]:
             _record_removed_board(conn, run_id, leads)
             return
+        profile = profile_data(conn, lock=True)
         missing = {lead["requisition"] for lead in leads} - posted.keys()
         if missing:
             if failure is None:
@@ -189,7 +189,7 @@ def _record_result(conn, run_id, profile, lead, posting, source_id, state, *, er
     return queued
 
 
-def _verify_web_leads(run_id, profile, leads, stop_failure=None):
+def _verify_web_leads(run_id, leads, stop_failure=None):
     # Commit each batch atomically so a restarted run only revisits pending leads.
     for start in range(0, len(leads), 10):
         batch = leads[start:start + 10]
@@ -205,7 +205,7 @@ def _verify_web_leads(run_id, profile, leads, stop_failure=None):
                         if (url := lead["url"]) in missing:
                             presence = "web:" + digest(url)[:20]
                             record_presence(conn, presence, [], complete=True)
-                            _record_result(conn, run_id, profile, lead, None, presence, "not_listed",
+                            _record_result(conn, run_id, None, lead, None, presence, "not_listed",
                                            error="The posting returned HTTP 404 or 410.")
                 batch = [lead for lead in batch if lead["url"] not in missing]
                 if not batch:
@@ -223,6 +223,7 @@ def _verify_web_leads(run_id, profile, leads, stop_failure=None):
                 return str(exc)[:200]
             continue
         with db() as conn:
+            profile = profile_data(conn, lock=True)
             queued = 0
             for lead in batch:
                 url = lead["url"]
