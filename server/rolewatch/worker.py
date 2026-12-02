@@ -113,7 +113,7 @@ def source_run(run):
     known = defaultdict(list)
     workday_keys = defaultdict(set)
     with db() as conn:
-        profile = profile_data(conn)
+        criteria = screening_profile(profile_data(conn))["criteria"]
         sources = conn.execute("SELECT * FROM sources WHERE watched ORDER BY name").fetchall()
         for row in conn.execute("""SELECT s.id,s.kind,j.url,j.status,j.identity_keys,j.posting->>'key' AS key
             FROM sources s
@@ -131,7 +131,6 @@ def source_run(run):
     receipts = list(run["sources"])
     # Resume finished boards after interruption. Each board commits its receipt and queue together.
     finished = {receipt["id"] for receipt in receipts}
-    criteria = screening_profile(profile)["criteria"]
     brief = {key: criteria[key] for key in ("titles", "skills", "avoid")}
     filters = {}
     checks = []
@@ -170,6 +169,8 @@ def source_run(run):
                 if source["title_triage"] != saved["title_triage"]:
                     conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s",
                                  (Jsonb(source["title_triage"]), source["id"]))
+                # Read the latest profile after the board fetch and hold it through assessment queueing.
+                profile = profile_data(conn, lock=True)
                 new = 0
                 seen_ids = []
                 listed_urls = {posting["url"] for posting in postings} if complete else None

@@ -191,7 +191,7 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     (POSTING["description"], "strong", "target"),
     ("Build billing systems.", "needs_review", "unclear"),
 ], ids=["verified-duty", "unverified-duty"])
-def test_worker_resumes_screening_and_shows_result_in_inbox(
+def test_worker_resumes_screening_and_keeps_unknown_eligibility_in_the_inbox(
     api_client, search_connections, conn, monkeypatch, central_duty, outcome, role_fit,
 ):
     import json
@@ -202,7 +202,6 @@ def test_worker_resumes_screening_and_shows_result_in_inbox(
     from langgraph.checkpoint.memory import InMemorySaver
     from rolewatch import graph, store
 
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     assert api_client.put("/api/criteria", json={
         "residence": "BR", "salary_minimum": 110_000, "skills": ["Build production agent systems"],
@@ -210,12 +209,15 @@ def test_worker_resumes_screening_and_shows_result_in_inbox(
     assert api_client.put("/api/profile", json={
         "facts": [{"id": "agents", "text": "Built production agent systems."}], "languages": [],
     }).status_code == 200
+    posting = {**POSTING, "location": "Remote", "workplace": "remote",
+               "countries": [], "location_scope": "unknown"}
     run = enqueue_run(conn, "live")
-    assert version_posting(conn, POSTING, store.profile_data(conn), run)
+    assert version_posting(conn, posting, store.profile_data(conn), run)
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
-    job_id = posting_id(POSTING)
+    job_id = posting_id(posting)
     record_presence(conn, "worker-fixture", [job_id])
-    duty = POSTING["description"]
+
+    duty = posting["description"]
     model = Mock()
     model.invoke.return_value = {"raw": SimpleNamespace(usage_metadata={}), "parsed": {
         "outcome": "strong", "reason": "The work matches.", "uncertainties": [],
@@ -225,7 +227,6 @@ def test_worker_resumes_screening_and_shows_result_in_inbox(
                         "employer": {"country": None, "quote": None, "source": None}},
     }}
     monkeypatch.setattr(graph, "reviewer", lambda _: model)
-
     monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
     worker.reserve_screening_call()
     screening = graph.build_graph(InMemorySaver())
@@ -247,9 +248,15 @@ def test_worker_resumes_screening_and_shows_result_in_inbox(
     payload = json.loads(model.invoke.call_args.args[0][-1][1])
     assert payload["residence_country"] == "Brazil"
     assert payload["search_criteria"]["salary_minimum"] == 110_000
-    jobs = api_client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
-    opening = next(job for job in jobs if job["id"] == job_id)
-    assert (opening["outcome"], opening["fit"]["role"], opening["screening_stage"]) == (outcome, role_fit, "assessment")
+    response = api_client.get("/api/jobs/browse", params={"queue": "review"})
+    assert response.status_code == 200
+    opening, = response.json()["jobs"]
+    assert opening["id"] == job_id
+    assert (opening["outcome"], opening["fit"]["role"]) == (outcome, role_fit)
+    assert opening["fit"]["location"] == "unknown"
+    assert opening["screening_stage"] == "assessment"
+    detail = api_client.get(f"/api/jobs/{job_id}").json()
+    assert "Remote eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
 def test_profile_edit_reuses_role_exclusion_but_rechecks_qualification_conflict(conn, api_client):

@@ -105,6 +105,51 @@ def test_resume_dismissal_preserves_unreviewed_and_manual_skills(api_client):
     assert {fact["text"] for fact in saved["facts"]} == {"Skill: Rust", "Skill: SQL"}
 
 
+def test_profile_edit_queues_rescreening_during_board_refresh(conn, api_client, search_connections, monkeypatch):
+    from rolewatch import store, worker
+    from tests.search_fixtures import POSTING
+
+    job_id = store.posting_id(POSTING)
+    board = store.add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
+    assert store.version_posting(conn, POSTING, store.profile_data(conn), store.enqueue_run(conn, "live"))
+    store.record_presence(conn, board["id"], [job_id])
+    original = conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"plausible"}'
+                               WHERE job_id=%s RETURNING version""", (job_id,)).fetchone()
+    facts = [{"id": "agents", "text": "Built production agent systems."}]
+
+    def fetch(_board):
+        assert api_client.put("/api/profile", json={"facts": facts, "languages": []}).status_code == 200
+        assert api_client.get(f"/api/jobs/{job_id}").json()["outcome"] == "queued"
+        return [POSTING]
+
+    monkeypatch.setattr(worker, "collect", fetch)
+    run_id = store.enqueue_run(conn, "live")
+    run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
+    worker.process_run(run)
+    assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 1
+
+    task = worker.claim(conn, "assessments")
+    assert task is not None
+    assert task["actionable"] and task["job_id"] == job_id
+    assert task["version"] != original["version"]
+    assert task["input"]["profile"]["facts"] == facts
+
+
+def test_profile_edit_leaves_blocked_employers_out_of_rescreening(conn, api_client):
+    from rolewatch import store
+    from tests.search_fixtures import POSTING
+
+    job_id = store.posting_id(POSTING)
+    assert store.version_posting(conn, POSTING, store.profile_data(conn), store.enqueue_run(conn, "live"))
+    store.record_presence(conn, "profile-fixture", [job_id])
+    conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (job_id,))
+    assert api_client.put("/api/companies/block", json={"name": POSTING["company"], "blocked": True}).status_code == 200
+
+    facts = [{"id": "agents", "text": "Built production agent systems."}]
+    assert api_client.put("/api/profile", json={"facts": facts, "languages": []}).status_code == 200
+    assert conn.execute("SELECT state FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == [{"state": "complete"}]
+
+
 def test_criteria_change_reversions_existing_location_for_new_residence(conn, api_client):
     from rolewatch.store import digest, enqueue_run, record_presence, version_posting
     profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}

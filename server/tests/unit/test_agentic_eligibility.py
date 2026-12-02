@@ -145,7 +145,7 @@ def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeyp
 
 
 @pytest.mark.parametrize("proof", ["posting", "research", "missing"])
-def test_inbox_keeps_a_strong_fit_when_remote_eligibility_is_unknown(monkeypatch, proof):
+def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, proof):
     quote = "For this opening, you can do the job from your home in Pelotas."
     posting = {**screening_postings()[0], "location": "Bengaluru",
                "description": quote if proof == "posting" else "Build production agents."}
