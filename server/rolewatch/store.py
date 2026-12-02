@@ -23,7 +23,7 @@ from .retrieval import embedding_mode
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when the screening rules change. Preserve unchanged archived assessments on this upgrade.
 PREVIOUS_POLICY = "2026-12-agentic-v3"
-POLICY = "2026-12-remote-geography"
+POLICY = "2026-12-evidence-backed-remote"
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, "Incomplete", "Unknown",

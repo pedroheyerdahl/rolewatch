@@ -159,7 +159,7 @@ def test_evening_collection_runs_after_a_morning_search_spans_the_slot(monkeypat
 
 
 def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(monkeypatch):
-    from rolewatch.graph import assess
+    from rolewatch.graph import facts_gate
 
     monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
     initialize()
@@ -167,7 +167,7 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(monkeypat
     posting = {**POSTING, "key": "workday:fixture:mixed", "location": " | ".join(labels),
                "location_evidence": " | ".join(labels), "location_scope": "excluded",
                "raw": {"place_labels": labels, "screening_locations": [labels[1]]}}
-    profile = {"criteria": {"residence": "BR"}, "languages": [], "facts": []}
+    profile = {"criteria": {"residence": "US"}, "languages": [], "facts": []}
     with db() as conn:
         run = enqueue_run(conn, "live")
         assert version_posting(conn, posting, profile, "manual", run)
@@ -175,9 +175,7 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(monkeypat
         assert saved["location"] == posting["location"]
         assert saved["location_evidence"] == "Remote, Brazil"
         assert saved["location_scope"] == "unknown"
-        assert assess({"input": {"posting": saved, "profile": profile, "mode": "manual"}})["result"]["outcome"] == "needs_review"
-        assert assess({"input": {"posting": saved, "profile": {"criteria": {"residence": "US"}},
-                                 "mode": "manual"}})["result"]["location_scope"] == "excluded"
+        assert facts_gate(saved, profile) is None
         conn.rollback()
 
 

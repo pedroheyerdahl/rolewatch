@@ -43,12 +43,15 @@ def test_worker_recovery_screens_saved_foreign_recommendations(monkeypatch):
     if not os.getenv("ROLEWATCH_TEST_DB_URL"):
         pytest.skip("requires a disposable Postgres database")
     monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
-    monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
+    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
     initialize()
     with db() as conn:
         monkeypatch.setattr(api, "db", lambda: nullcontext(conn))
         monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-        profile = {"criteria": {"residence": "BR"}, "facts": [], "languages": []}
+        monkeypatch.setattr(graph, "db", lambda: nullcontext(conn))
+        monkeypatch.setattr(graph, "retrieve", lambda *_: [])
+        profile = {"criteria": {"residence": "BR"}, "facts": [{"id": "one", "text": "Built data pipelines."}], "languages": []}
         save_profile(conn, profile)
         ids = {}
         for name, location, review, restored in (
@@ -58,14 +61,15 @@ def test_worker_recovery_screens_saved_foreign_recommendations(monkeypatch):
             ("restored", "India - Bengaluru", False, {"restored_from": "screened_out"}),
         ):
             posting = {"key": f"fixture:{name}", "title": "Geography recovery", "company": "Test",
-                       "url": "https://example.test/geography", "location": location, "location_scope": "unknown"}
+                       "url": "https://example.test/geography", "location": location, "location_scope": "unknown",
+                       "description": "Build the production data platform.", "salary": "Not disclosed"}
             ids[name] = job_id = posting_id(posting)
             conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,restore_override)
                             VALUES (%s,'Geography recovery','Test',%s,%s,%s,%s)""",
                          (job_id, posting["url"], f"old-{job_id}", Jsonb(posting), Jsonb(restored) if restored else None))
             conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES (%s,%s,%s,%s,%s)",
                          (f"old-{job_id}", job_id, "review" if review else "complete",
-                          Jsonb({"posting": posting, "profile": profile, "mode": "manual"}),
+                          Jsonb({"posting": posting, "profile": profile, "mode": "model"}),
                           Jsonb({"outcome": "needs_review" if review else "strong", "location_scope": "unknown"})))
             conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES (%s,'test')", (job_id,))
 
@@ -73,7 +77,17 @@ def test_worker_recovery_screens_saved_foreign_recommendations(monkeypatch):
         worker.recover_work(conn)
         queued = conn.execute("SELECT * FROM assessments WHERE job_id=ANY(%s) AND state='queued'",
                               (list(ids.values()),)).fetchall()
-        assert {task["job_id"] for task in queued} == {ids["foreign"], ids["pending"]}
+        assert {task["job_id"] for task in queued} == {ids["foreign"], ids["pending"], ids["eligible"]}
+
+        def evaluate(state):
+            location = state["input"]["posting"]["location"]
+            remote = ({"status": "unknown", "quote": None, "source": None} if "Slovakia" in location else
+                      {"status": "eligible" if location == "Remote, Brazil" else "excluded", "quote": location, "source": 0})
+            return {"assessment": graph.result("strong", "Owns the production data platform."), "eligibility": {
+                "remote": remote, "employer": {"country": None, "quote": None, "source": None},
+            }}
+
+        monkeypatch.setattr(graph, "evaluate", evaluate)
         screening = graph.build_graph(InMemorySaver())
         for task in queued:
             worker.process_assessment(task, screening)

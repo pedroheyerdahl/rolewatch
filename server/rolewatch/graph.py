@@ -13,7 +13,7 @@ from langgraph.types import interrupt
 from openai import APIError
 from pydantic import BaseModel, Field
 
-from .collector import _COUNTRIES, _REMOTE, location_for
+from .collector import _COUNTRIES
 from .criteria import criteria_from
 from .employer import research
 from .retrieval import retrieve
@@ -79,17 +79,15 @@ Remote eligibility is separate from work authorization, time zone and employer l
 Use the exact opening's remote alternatives together. An explicit remote work
 arrangement tied to the residence country or a region that includes it confirms
 eligibility, including a line like "Location: City, Country (remote)" when the
-country matches. A named city within the residence country does not require proof
-of countrywide eligibility. Use a city restriction only when the opening expressly
-requires local residence or office attendance. Generic remote, a city by itself,
-time zone overlap, and global offices are insufficient. Treat an advertised hiring
-country or region outside the residence as excluded when the exact opening offers
-no applicable remote option. If the opening explicitly offers another hiring area,
-quote the role's terms that establish it. Generic home working still follows the
-opening's hiring geography. Role-specific terms override general employer policy.
-Distinguish job duties described as hybrid from a hybrid work arrangement. Treat
-contradictory or insufficient evidence as unknown. Mark
-excluded only when the posting affirmatively rules out remote work from the residence.
+country matches. Interpret cities and regions in the context of the posting. A listed
+work location is part of the opening's hiring geography. Mark excluded if the opening
+is based in a different country or region and gives no remote option that includes
+the residence. Working from home can still be restricted to the advertised location.
+An exact opening's explicit remote alternatives take precedence over its default
+location and general employer policies. A general remote label, working hours,
+company offices, and a country's mention outside the hiring terms cannot confirm
+eligibility. Distinguish hybrid work arrangements from descriptions of job duties.
+Use unknown when the hiring geography is unclear or the evidence conflicts.
 Identify the actual hiring company's headquarters or home country using a two-letter
 ISO code. Confirm it with explicit first-party evidence such as a headquarters, home
 base, or a concrete primary company address. Infer a country only from unambiguous
@@ -118,8 +116,8 @@ need at least one relevant profile fact and an exact job-description quote. An
 exclusion needs a quoted duty, level, or mandatory requirement conflict. Missing
 retrieval evidence does not prove a missing skill. Check explicit requirements
 against the candidate languages and work authorization. Record remote scope and employer
-origin in eligibility. Use uncertainties only for work and applicant fit. The app displays
-eligibility caveats separately. Missing eligibility information leaves the fit outcome intact.
+origin in eligibility. Use uncertainties only for work and applicant fit, and assess fit
+independently from remote eligibility. The app handles eligibility separately.
 For pay_quote, copy the full line or contiguous lines in the job description giving a
 fixed salary, range, or upper cap that applies to this candidate's location. Include
 both endpoints for a range, an explicit US dollar denomination and the monthly or
@@ -249,10 +247,6 @@ def eligibility_gaps(decision: dict, criteria: dict) -> tuple[bool, bool]:
             criteria["employer_preference"] == "exclude-local" and not decision.get("employer_hq_country"))
 
 
-def advertised_remote_conflict(location: str | None, residence: str) -> bool:
-    return bool(location and location_for(location, residence) == "excluded")
-
-
 def eligibility_result(card, eligibility, criteria, sources):
     remote = eligibility.remote.status
     country = eligibility.employer.country
@@ -260,15 +254,6 @@ def eligibility_result(card, eligibility, criteria, sources):
     employer_proof = citation(eligibility.employer, sources) if country in _COUNTRIES["names"] else None
     if not remote_proof:
         remote = "unknown"
-    advertised_location = sources[0].get("advertised_location") if sources else None
-    if advertised_remote_conflict(advertised_location, criteria["residence"]):
-        # Only explicit remote terms for this opening can override its advertised hiring area.
-        exact_remote_option = (remote == "eligible" and eligibility.remote.source == 0
-                               and _REMOTE.search(remote_proof["quote"].casefold())
-                               and location_for(remote_proof["quote"], criteria["residence"]) == "eligible")
-        if remote != "excluded" and not exact_remote_option:
-            remote = "excluded"
-            remote_proof = {"quote": advertised_location, "fact_ids": [], "source_url": sources[0]["url"]}
     if not employer_proof:
         country = None
     data = {**card, "location_scope": "brazil" if remote == "eligible" else remote}
@@ -345,13 +330,7 @@ def assess(state: State):
     posting, profile, mode = (envelope[name] for name in ("posting", "profile", "mode"))
     if mode == "manual":
         question = "Model assessment is disabled. Review the original posting."
-        card = result("needs_review", question)
-        unknown = Eligibility(remote=RemoteFinding(status="unknown", source=None, quote=None),
-                              employer=EmployerFinding(country=None, source=None, quote=None))
-        decision = eligibility_result(card, unknown, criteria_from(profile), posting_sources(posting))
-        if decision["outcome"] == "excluded":
-            return {"result": decision}
-        return {"result": card, "review_question": question}
+        return {"result": result("needs_review", question), "review_question": question}
     if mode == "fixture":
         from .demo import FIXTURE_ASSESSMENTS
 
@@ -415,18 +394,28 @@ def human_review(state: State):
                        "reviewed_by_user": True}}
 
 
+def finalize_eligibility(state: State):
+    decision = state["result"]
+    if ("eligibility" in state and decision["location_scope"] == "unknown"
+            and decision["outcome"] in ("strong", "plausible", "needs_review")):
+        return {"result": {**decision, "outcome": "deferred",
+                           "reason": "Remote work from your country of residence could not be confirmed."},
+                "review_question": None}
+    return {}
+
+
 def build_graph(checkpointer):
     graph = StateGraph(State)
-    for fn in (gate, assess, check_eligibility, human_review):
+    for fn in (gate, assess, check_eligibility, finalize_eligibility, human_review):
         graph.add_node(fn.__name__, fn)
     graph.add_edge(START, "gate")
     graph.add_conditional_edges("gate", lambda state: "done" if state.get("result") else "assess",
                                 {"done": END, "assess": "assess"})
     destinations = {"review": "human_review", "done": END}
-    graph.add_conditional_edges("assess", lambda state: "research" if needs_research(state)
-                                else "review" if state.get("review_question") else "done",
-                                {**destinations, "research": "check_eligibility"})
-    graph.add_conditional_edges("check_eligibility", lambda state: "review" if state.get("review_question")
+    graph.add_conditional_edges("assess", lambda state: "research" if needs_research(state) else "finalize",
+                                {"research": "check_eligibility", "finalize": "finalize_eligibility"})
+    graph.add_edge("check_eligibility", "finalize_eligibility")
+    graph.add_conditional_edges("finalize_eligibility", lambda state: "review" if state.get("review_question")
                                 else "done", destinations)
     graph.add_edge("human_review", END)
     return graph.compile(checkpointer=checkpointer)

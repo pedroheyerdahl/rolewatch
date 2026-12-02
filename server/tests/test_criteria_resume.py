@@ -125,14 +125,6 @@ def test_search_brief_migrates_effective_minimum_and_rejects_invalid_target():
         SearchCriteria(salary_minimum=120000, salary_target=100000)
 
 
-def test_location_evaluation_uses_residence_and_preserves_unknown():
-    from rolewatch.collector import location_for
-    assert location_for('Remote - Europe', 'PT') == 'eligible'
-    assert location_for('Remote - Europe', 'BR') == 'excluded'
-    assert location_for('Remote worldwide except Portugal', 'PT') == 'excluded'
-    assert location_for('Remote', 'PT') == 'unknown'
-
-
 def test_resume_skills_are_reviewable_matching_facts_and_refresh_preserves_manual():
     from rolewatch.resume import extract_skills
     assert extract_skills('Python, SQL and Snowflake; javascript and C++') == ['Python', 'SQL', 'JavaScript', 'Snowflake']
@@ -243,15 +235,6 @@ def test_resume_preview_marks_saved_unchanged_experience_removed_if_deselected()
     assert not preview(PROFILE, TEXT, 'cv.pdf')['candidates'][0]['retire_on_deselect']
 
 
-def test_location_exclusions_and_geographic_coverage():
-    from rolewatch.collector import location_for
-    assert location_for('Remote South America', 'MX') == 'excluded'
-    assert location_for('Remote anywhere in Europe', 'BR') == 'excluded'
-    assert location_for('Remote worldwide except Europe', 'PT') == 'excluded'
-    assert location_for('Remote worldwide excluding Brazil, Portugal and Canada', 'PT') == 'excluded'
-    assert location_for('Remote worldwide excluding Europe', 'BR') == 'eligible'
-
-
 def test_unchanged_brazil_posting_without_hq_does_not_requeue(monkeypatch):
     from rolewatch.store import db, enqueue_run, initialize, version_posting
     if not os.getenv('ROLEWATCH_TEST_DB_URL'):
@@ -271,16 +254,6 @@ def test_unchanged_brazil_posting_without_hq_does_not_requeue(monkeypatch):
         conn.execute("UPDATE assessments SET state='complete' WHERE version=%s", (assessment['version'],))
         assert not version_posting(conn, posting, profile, 'manual', run)
         conn.rollback()
-
-
-def test_local_postings_follow_residence_without_needing_a_remote_label():
-    from rolewatch.collector import location_for
-
-    assert location_for('Warsaw, Poland', 'PL') == 'unknown'
-    assert location_for('Warsaw, Poland', 'IN') == 'excluded'
-    assert location_for('Pune, India | Warsaw, Poland', 'BR') == 'excluded'
-    assert location_for('Pune, India | Campinas, Brazil', 'BR') == 'unknown'
-    assert location_for('Pune, India | Unspecified office', 'BR') == 'unknown'
 
 
 def test_matching_migration_preserves_custom_briefs_and_drops_only_shipped_tangent():

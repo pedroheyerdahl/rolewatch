@@ -17,18 +17,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 MAX_RESPONSE_BYTES = 60_000_000
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
 _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
-# Labels that place a role in Brazil, or in a region that contains it.
-# shortcut: a city listed without its country is recognized only if named here, extend when a board needs it.
-_BRAZIL = re.compile(r"\b(?:bra[sz]il|s[aã]o paulo|rio de janeiro|belo horizonte|bras[ií]lia|porto alegre"
-                     r"|curitiba|campinas|florian[oó]polis|recife|fortaleza)\b")
-_REMOTE = re.compile(r"\b(?:remot(?:ely|[eoa])|distributed|anywhere|work from home)\b")
 _OFFICE = re.compile(r"\b(?:hybrid|h[ií]brid[oa]|partially remote|on[ -]?site|in[ -]office|presencial)\b")
 _UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
-_BRAZIL_EXCEPTION = re.compile(
-    r"\b(?:(?:excluding|except(?: for)?|exceto|excluindo|fora (?:do|de)|outside(?: of)?|not (?:available|eligible|hiring) in|not open to)"
-    r"\s+(?:(?:residents of|candidates in)\s+)?bra[sz]il"
-    r"|bra[sz]il\s+(?:is\s+)?(?:excluded|ineligible|not (?:included|eligible|available|supported)))\b"
-)
 _HIDDEN_TAGS = ("script", "style", "noscript", "svg")
 _BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
 _TENANT = r"[a-z0-9][a-z0-9-]{0,62}"
@@ -791,55 +781,6 @@ def _places(kind, raw):
 _COUNTRIES = json.loads(Path(__file__).with_name("countries.json").read_text())
 
 
-def location_for(evidence, residence):
-    """Evaluate location labels conservatively, preserving unsupported wording as unknown."""
-    text = evidence
-    aliases = {"BR": "brazil", "US": "united states", "GB": "united kingdom"}
-    patterns = {"LATAM": r"latin america|latam", "SOUTH_AMERICA": r"south america",
-                "AMERICAS": r"americas|amer", "EUROPE": r"europe", "EMEA": r"emea", "APAC": r"apac|asia.pacific"}
-    south_america = set("AR BO BR CL CO EC FK GF GY PE PY SR UY VE".split())
-
-    def covered(fragment):
-        original = fragment
-        fragment = fragment.casefold()
-        codes = {code for code, country in _COUNTRIES["names"].items() if len(country) > 3 and re.search(r"\b" + re.escape(country.casefold()) + r"\b", fragment)}
-        codes.update(code for code, alias in aliases.items() if re.search(r"\b" + re.escape(alias) + r"\b", fragment))
-        codes.update(code for code, label in (("US", "US"), ("GB", "UK"), ("BR", "BR")) if re.search(r"\b" + label + r"\b", original))
-        if _BRAZIL.search(fragment):
-            codes.add("BR")
-        regions = [code for code, pattern in patterns.items() if re.search(r"\b(?:" + pattern + r")\b", fragment)]
-        for region in regions:
-            codes.update(south_america if region == "SOUTH_AMERICA" else _COUNTRIES["regions"][region])
-        return codes, regions
-
-    if residence == "BR" and _BRAZIL_EXCEPTION.search(text.casefold()):
-        return "excluded"
-    remote_options = [option for option in text.split("|") if not _OFFICE.search(option.casefold())]
-    if not remote_options:
-        return "excluded"
-    text = "|".join(remote_options)
-    # An exception applies to every named country or region in its list.
-    excluded_parts = re.findall(r"\b(?:except(?: for)?|excluding|not (?:available|eligible|hiring) in|not open to)\s+([^.;|]+)", text, flags=re.I)
-    if any(residence in covered(part)[0] for part in excluded_parts):
-        return "excluded"
-    country = aliases.get(residence, _COUNTRIES["names"].get(residence, "").casefold())
-    if country and re.search(r"\b" + re.escape(country) + r"\s+(?:is )?(?:excluded|ineligible)", text, flags=re.I):
-        return "excluded"
-    # Remove exception clauses before deciding which places are included.
-    included = re.sub(r"\b(?:except(?: for)?|excluding|not (?:available|eligible|hiring) in|not open to)\s+[^.;|]+", "", text, flags=re.I)
-    countries, regions = covered(included)
-    worldwide = bool(re.search(r"\b(?:worldwide|world|global|international|anywhere(?!\s+in\b))\b", included, flags=re.I))
-    if worldwide or residence in countries:
-        return "eligible" if _REMOTE.search(included.casefold()) or worldwide or regions else "unknown"
-    if regions or countries:
-        # A foreign country in a job's location field is a restriction even without "remote".
-        # Another unresolved location in a multi-location listing may still be eligible.
-        if regions or _REMOTE.search(included.casefold()) or "|" not in included or all(
-                covered(place)[0] for place in included.split("|")):
-            return "excluded"
-    return "unknown"
-
-
 def posting_location(kind, raw):
     """Keep structured workplace and hiring areas separate from display locations."""
     labels = _places(kind, raw)
@@ -884,15 +825,22 @@ def _structured_salary(salary):
     return " ".join(filter(None, (currency, label, period.lower()))), top
 
 
+def _ashby_pay_market(title, residence):
+    label = title.casefold()
+    region = {"latin america": "LATAM", "asia pacific": "APAC"}.get(label, title.upper())
+    return (label in (residence.casefold(), _COUNTRIES["names"][residence].casefold(), "global", "worldwide")
+            or residence in _COUNTRIES["regions"].get(region, ()))
+
+
 def _salary(kind, raw, residence="BR"):
     """Published pay, and its annual USD maximum when the ATS structures one that applies to this role."""
     text, top = "", None
     if kind == "ashby":
         pay = raw.get("compensation") if isinstance(raw.get("compensation"), dict) else {}
         tiers = [tier for tier in pay.get("compensationTiers") or [] if isinstance(tier, dict)]
-        # A titled tier applies only when its location includes the candidate's residence.
-        tiers = [tier for tier in tiers if (location_for("remote " + title, residence) == "eligible"
-                                            if (title := str(tier.get("title") or "")) else len(tiers) == 1)]
+        # The model can read nuanced market terms in the published summary.
+        tiers = [tier for tier in tiers if (_ashby_pay_market(title, residence)
+                                            if (title := str(tier.get("title") or "").strip()) else len(tiers) == 1)]
         amounts = [part["maxValue"] for tier in tiers for part in tier.get("components") or []
                    if isinstance(part, dict) and part.get("compensationType") == "Salary"
                    and part.get("interval") == "1 YEAR" and part.get("currencyCode") == "USD"
