@@ -3,21 +3,27 @@ import { browseResponse, pollingJob, runSummary } from './responses.mjs';
 
 test('skip and restore dialogs send the chosen reason and offer undo', async ({ page }) => {
   const job = { ...pollingJob, outcome: 'plausible' };
+  let skipped = false;
+  const currentJob = () => ({ ...job, status: skipped ? 'Decided not to apply' : job.status });
   await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
   await page.route('**/api/jobs/browse?*', route => {
-    const skipped = new URL(route.request().url()).searchParams.get('queue') === 'skipped';
-    return route.fulfill({ json: browseResponse([{ ...job, status: skipped ? 'Decided not to apply' : job.status }]) });
+    const viewingSkipped = new URL(route.request().url()).searchParams.get('queue') === 'skipped';
+    return route.fulfill({ json: browseResponse(viewingSkipped === skipped ? [currentJob()] : []) });
   });
+  await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: currentJob() }));
   await page.route(`**/api/jobs/${job.id}/skip`, route => {
     expect(route.request().postDataJSON()).toMatchObject({ version: job.version, reason: 'not-remote' });
+    skipped = true;
     return route.fulfill({ json: { decision_id: 1 } });
   });
   await page.route(`**/api/jobs/${job.id}/restore`, route => {
     expect(route.request().postDataJSON()).toMatchObject({ version: job.version, reason: 'changed-mind' });
+    skipped = false;
     return route.fulfill({ json: { decision_id: 2 } });
   });
   await page.route(`**/api/jobs/${job.id}/undo`, route => {
     expect(route.request().postDataJSON()).toEqual({ version: job.version, decision_id: 2 });
+    skipped = true;
     return route.fulfill({ json: { undone: true } });
   });
   await page.goto('/');
@@ -49,12 +55,15 @@ test('restores a screened job in one click and shows its original evidence', asy
   const inReview = { ...pollingJob, outcome: 'plausible', restored_screening: {
     ...screening, restored_from: 'screened_out',
   } };
+  let job = screened;
   await page.route('**/api/jobs/browse?*', route => {
     const viewingScreened = new URL(route.request().url()).searchParams.get('queue') === 'screened_out';
-    return route.fulfill({ json: browseResponse([viewingScreened ? screened : inReview]) });
+    return route.fulfill({ json: browseResponse(viewingScreened === !!job.screened_out ? [job] : []) });
   });
+  await page.route(`**/api/jobs/${screened.id}`, route => route.fulfill({ json: job }));
   await page.route(`**/api/jobs/${screened.id}/restore`, route => {
     expect(route.request().postDataJSON()).toMatchObject({ version: screened.version, reason: '' });
+    job = inReview;
     return route.fulfill({ json: { decision_id: 1 } });
   });
   await page.goto('/?queue=screened_out');

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
-import { api, send } from './api-client';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiQuery, send } from './api-client';
 
 type Frequency = 'paused' | 'daily' | 'weekly' | 'interval' | 'once' | 'cron';
 type Schedule = {
@@ -25,65 +25,47 @@ function describe(schedule: Schedule) {
 }
 
 export function SearchSchedule() {
-  const [saved, setSaved] = useState<Schedule | null>(null);
-  const [frequency, setFrequency] = useState<Frequency>('paused');
-  const [times, setTimes] = useState(['09:00']);
-  const [weekdays, setWeekdays] = useState<number[]>([]);
-  const [hours, setHours] = useState('2');
-  const [date, setDate] = useState('');
-  const [expression, setExpression] = useState('');
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const queryClient = useQueryClient();
+  const { data: saved, error: loadError } = useQuery(apiQuery<Schedule>('schedule'));
+  const [draft, setDraft] = useState<Omit<Schedule, 'hours'> & { frequency: Frequency; hours: string }>();
+  const form = draft ?? {
+    ...saved,
+    hours: String(saved?.hours ?? 2),
+    frequency: saved?.mode ?? (saved?.times?.length ? 'daily' : 'paused'),
+  };
+  const { frequency, weekdays = [], hours, date = '', expression = '' } = form;
+  const times = form.times?.length ? form.times : ['09:00'];
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
   }).format(new Date());
   const needsDate = frequency === 'once' || frequency === 'interval';
 
-  function apply(schedule: Schedule) {
-    setSaved(schedule);
-    setFrequency(schedule.mode ?? (schedule.times?.length ? 'daily' : 'paused'));
-    setTimes(schedule.times?.length ? schedule.times : ['09:00']);
-    setWeekdays(schedule.weekdays ?? []);
-    setHours(String(schedule.hours ?? 2));
-    setDate(schedule.date ?? '');
-    setExpression(schedule.expression ?? '');
-  }
-
-  useEffect(() => {
-    void api<Schedule>('schedule').then(apply)
-      .catch(reason => setError(reason instanceof Error ? reason.message : 'Could not load schedule.'));
-  }, []);
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setMessage('');
-    setError('');
-    setBusy(true);
-    try {
+  const save = useMutation({
+    mutationFn: () => {
       let request: Schedule;
       if (frequency === 'weekly') request = { mode: frequency, times: [times[0]], weekdays };
       else if (frequency === 'interval') request = { mode: frequency, hours: Number(hours), times: [times[0]], date };
       else if (frequency === 'once') request = { mode: frequency, times: [times[0]], date };
       else if (frequency === 'cron') request = { mode: frequency, expression };
       else request = { times: frequency === 'paused' ? [] : times };
-      apply(await send<Schedule>('schedule', 'PUT', request));
-      setMessage('Schedule saved.');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not save schedule.');
-    } finally {
-      setBusy(false);
-    }
-  }
+      return send<Schedule>('schedule', 'PUT', request);
+    },
+    onSuccess: async (schedule) => {
+      await queryClient.cancelQueries({ queryKey: ['schedule'] });
+      queryClient.setQueryData(['schedule'], schedule);
+      setDraft(undefined);
+    },
+  });
+  const error = save.error ?? loadError;
 
   return <section className="page-section schedule" aria-label="Search schedule">
     <p>Times are in São Paulo.</p>
     {!saved && !error && <p role="status">Loading schedule…</p>}
     {saved && <p role="status">{describe(saved)}</p>}
-    {error && <p role="alert">{error}</p>}
-    {saved && <form onSubmit={save}><fieldset className="form-controls" disabled={busy}>
+    {error && <p role="alert">{error.message}</p>}
+    {saved && <form onSubmit={event => { event.preventDefault(); save.mutate(); }}><fieldset className="form-controls" disabled={save.isPending}>
       <label>Frequency
-        <select value={frequency} onChange={event => setFrequency(event.target.value as Frequency)}>
+        <select value={frequency} onChange={event => setDraft({ ...form, frequency: event.target.value as Frequency })}>
           <option value="paused">Paused</option>
           <option value="daily">Daily</option>
           <option value="weekly">Weekly</option>
@@ -96,31 +78,31 @@ export function SearchSchedule() {
         <legend>Days of the week</legend>
         {days.map((day, index) => <label key={day}>
           <input type="checkbox" checked={weekdays.includes(index)} onChange={event =>
-            setWeekdays(event.target.checked ? [...weekdays, index] : weekdays.filter(value => value !== index))} />
+            setDraft({ ...form, weekdays: event.target.checked ? [...weekdays, index] : weekdays.filter(value => value !== index) })} />
           {day}
         </label>)}
       </fieldset>}
       {frequency === 'interval' && <label>Hours between searches
         <input type="number" min="1" max="24" required value={hours}
-          onChange={event => setHours(event.target.value)} />
+          onChange={event => setDraft({ ...form, hours: event.target.value })} />
       </label>}
       {needsDate && <label>{frequency === 'interval' ? 'First search date' : 'Date'}
         <input type="date" value={date} min={date === saved.date ? undefined : today}
-        required onChange={event => setDate(event.target.value)} /></label>}
+        required onChange={event => setDraft({ ...form, date: event.target.value })} /></label>}
       {(frequency === 'daily' || frequency === 'weekly' || needsDate) &&
         (frequency === 'daily' ? times : times.slice(0, 1)).map((value, index) => <div key={index} className="schedule-time">
           <label>{frequency === 'daily' ? `Time ${index + 1}` : frequency === 'interval' ? 'First search time' : 'Time'}
             <input type="time" value={value} required
-              onChange={event => setTimes(times.map((at, i) => i === index ? event.target.value : at))} />
+              onChange={event => setDraft({ ...form, times: times.map((at, i) => i === index ? event.target.value : at) })} />
           </label>
           {frequency === 'daily' && times.length > 1 && <button type="button" className="quiet"
-            aria-label={`Remove time ${index + 1}`} onClick={() => setTimes(times.filter((_, i) => i !== index))}>Remove</button>}
+            aria-label={`Remove time ${index + 1}`} onClick={() => setDraft({ ...form, times: times.filter((_, i) => i !== index) })}>Remove</button>}
         </div>)}
       {frequency === 'daily' && <button type="button" className="quiet" disabled={times.length >= 24}
-        onClick={() => setTimes([...times, ''])}>Add time</button>}
+        onClick={() => setDraft({ ...form, times: [...times, ''] })}>Add time</button>}
       {frequency === 'cron' && <>
         <label>Cron expression
-          <input value={expression} onChange={event => setExpression(event.target.value)}
+          <input value={expression} onChange={event => setDraft({ ...form, expression: event.target.value })}
             required maxLength={160} spellCheck={false} autoCapitalize="off" aria-describedby="cron-format" />
         </label>
         <p id="cron-format">Enter the minute, hour, day of month, month, and day of week.
@@ -128,7 +110,7 @@ export function SearchSchedule() {
       </>}
       <div className="schedule-actions">
         <button disabled={frequency === 'weekly' && !weekdays.length}>Save schedule</button>
-        {message && <span role="status">{message}</span>}
+        {save.isSuccess && <span role="status">Schedule saved.</span>}
       </div>
     </fieldset></form>}
   </section>;

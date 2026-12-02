@@ -1,21 +1,21 @@
 import { useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, displayDate, send } from './api-client';
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, apiQuery, displayDate, send } from './api-client';
 import { STATUSES, type JobBrowse, type JobDetail, type JobFacetName, type Run, type RunSummary } from './types';
-import { JobCard, JobFacet, JobPanel, RunProgress } from './jobs-workflow';
+import { JobCard, JobFacet, SelectedJob, RunProgress } from './jobs-workflow';
 import { WorkspaceLink } from './workspace-link';
 import type { JOB_VIEWS } from './workspace-sidebar';
 import { OnboardingChecklist } from './onboarding-checklist';
 
 const JOBS_PER_PAGE = 10;
+const POLL_INTERVAL = 3500;
 const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
 
-export function JobWorkspace({ section, jobView, onTotalsChange, revision, onBackgroundChange }: {
+export function JobWorkspace({ section, jobView, onTotalsChange }: {
   section: 'jobs' | 'runs';
   jobView: typeof JOB_VIEWS[number];
   onTotalsChange: (totals: JobBrowse['totals']) => void;
-  revision: number;
-  onBackgroundChange: () => void;
 }) {
   const searchParams = useSearchParams();
   const requestedDays = searchParams.get('days');
@@ -38,201 +38,158 @@ export function JobWorkspace({ section, jobView, onTotalsChange, revision, onBac
   for (const [name, values] of Object.entries(filters)) {
     values.forEach((value) => query.append(name, value));
   }
-  const listKey = query.toString();
-  const [pagination, setPagination] = useState({ listKey, index: 0 });
-  const page = pagination.listKey === listKey ? pagination.index : 0;
-  const runView = section === 'runs' ? 'history'
-    : queue === 'review' || queue === 'screened_out' ? queue : null;
-  const [runs, setRuns] = useState<Run[] | null>(null);
-  const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
-  const [listing, setListing] = useState<({ listKey: string; page: number } & JobBrowse) | null>(null);
-  const jobs = listing?.listKey === listKey && listing.page === page ? listing.jobs : null;
-  const pageCount = listing?.listKey === listKey ? Math.ceil(listing.total / JOBS_PER_PAGE) : 0;
-  const [selection, setSelection] = useState<{ listKey: string; job: JobDetail } | null>(null);
-  const selected = selection?.listKey === listKey ? selection.job : null;
-  const mounted = useRef(false);
-  const lastRevision = useRef(revision);
-  const refreshRequest = useRef(0);
-  const runRequest = useRef(0);
-  const detailRequest = useRef(0);
-  const detailRefresh = useRef(0);
+  const jobsQuery = query.toString();
+  const viewKey = `${section}:${jobsQuery}`;
+  const [pagination, setPagination] = useState({ viewKey, index: 0 });
+  const page = pagination.viewKey === viewKey ? pagination.index : 0;
+  const [selection, setSelection] = useState<{ viewKey: string; id: string; prefetched?: boolean } | null>(null);
+  const activeSelection = selection?.viewKey === viewKey ? selection : null;
+  const selectedId = activeSelection?.id;
   const jobList = useRef<HTMLElement>(null);
-  const jobDetail = useRef<HTMLElement>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const watching = (runView === 'history'
-    ? runs?.some(run => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0)
-    : runSummary?.watching) ?? false;
-  const [notice, setNotice] = useState<{ text: string; undo?: { id: string; version: string; decision_id: number } } | null>(null);
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-
-  const failed = useCallback((fallback: string) => (reason: unknown) =>
-    setError(reason instanceof Error ? reason.message : fallback), []);
-  // Run a user action behind a busy flag, replacing any earlier error with its own.
-  async function attempt(fallback: string, action: () => Promise<void>) {
-    setBusy(true);
-    setError('');
-    try {
-      await action();
-      // A write can finish after navigation. Refresh the new job view without replaying the old feedback.
-      if (!mounted.current) onBackgroundChange();
-    } catch (reason) {
-      failed(fallback)(reason);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const refreshJobs = useCallback(async (includeFirstDetail = false) => {
-    if (!mounted.current || section !== 'jobs') return;
-    const request = ++refreshRequest.current;
-    const query = `${listKey}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`;
-    const nextListing = await api<JobBrowse>(`jobs/browse?${query}${includeFirstDetail ? '&include_first_detail=true' : ''}`);
-    if (request !== refreshRequest.current) return;
-    setListing({ listKey, page, ...nextListing });
-    onTotalsChange(nextListing.totals);
-    const lastPage = Math.max(0, Math.ceil(nextListing.total / JOBS_PER_PAGE) - 1);
-    if (page > lastPage) setPagination({ listKey, index: lastPage });
-  }, [listKey, onTotalsChange, page, section]);
-
-  const refreshRuns = useCallback(async () => {
-    if (!mounted.current) return;
-    const request = ++runRequest.current;
-    if (runView === 'history') {
-      const history = await api<Run[]>('runs');
-      if (request === runRequest.current) setRuns(history);
-    } else if (runView) {
-      const summary = await api<RunSummary>(runView === 'review' ? 'runs/latest?include_onboarding=true' : 'runs/latest');
-      if (request === runRequest.current) setRunSummary(summary);
-    }
-  }, [runView]);
-
-  const showJob = useCallback(async (id: string) => {
-    if (!mounted.current) return;
-    const request = ++detailRefresh.current;
-    const job = await api<JobDetail>(`jobs/${id}`);
-    if (request !== detailRefresh.current) return;
-    setSelection((current) => current?.job.id === id && current.listKey === listKey ? { listKey, job } : current);
-  }, [listKey]);
-
-  useEffect(() => {
-    void refreshJobs(window.matchMedia('(min-width: 761px)').matches).catch(failed('Could not load jobs'));
-    return () => { refreshRequest.current += 1; };
-  }, [failed, refreshJobs]);
-
-  useEffect(() => {
-    void refreshRuns().catch(failed('Could not load search runs'));
-    return () => { runRequest.current += 1; };
-  }, [failed, refreshRuns]);
-
-  const selectedId = selected?.id;
-  const refreshView = useCallback(() => Promise.all([
-    refreshJobs(), refreshRuns(), selectedId ? showJob(selectedId) : undefined,
-  ]), [refreshJobs, refreshRuns, selectedId, showJob]);
-
-  useEffect(() => {
-    const refreshStatus = () => void refreshView().catch(failed('Could not refresh status'));
-    if (revision !== lastRevision.current) {
-      lastRevision.current = revision;
-      refreshStatus();
-    }
-    window.addEventListener('focus', refreshStatus);
-    return () => window.removeEventListener('focus', refreshStatus);
-  }, [failed, refreshView, revision]);
-
-  useEffect(() => {
-    if (!watching && section !== 'runs') return;
-    let refreshing = false;
-    const timer = window.setInterval(() => {
-      if (refreshing || document.hidden) return;
-      refreshing = true;
-      void refreshView()
-        .catch(failed('Could not refresh status')).finally(() => { refreshing = false; });
-    }, watching ? 3500 : 30_000);
-    return () => window.clearInterval(timer);
-  }, [watching, section, failed, refreshView]);
-
-  const openJob = useCallback(async (id: string, prefetched?: JobDetail | null) => {
-    const request = ++detailRequest.current;
-    const job = prefetched?.id === id ? prefetched : await api<JobDetail>(`jobs/${id}`);
-    if (request !== detailRequest.current) return;
-    setSelection({ listKey, job });
-    setError('');
-    jobDetail.current?.scrollTo(0, 0);
-    if (window.matchMedia('(max-width: 760px)').matches) {
-      window.requestAnimationFrame(() => jobDetail.current?.scrollIntoView({ block: 'start' }));
-    }
-  }, [listKey]);
-
+  const queryClient = useQueryClient();
+  const runView = section === 'runs' ? 'history'
+    : section === 'jobs' && (queue === 'review' || queue === 'screened_out') ? queue : null;
+  const historyQuery = useQuery({
+    ...apiQuery<Run[]>('runs'),
+    enabled: runView === 'history',
+    subscribed: runView === 'history',
+    refetchInterval: (query) => runView !== 'history' ? false
+      : query.state.data?.some(run => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0) ? POLL_INTERVAL : 30_000,
+  });
+  const runs = historyQuery.data;
+  const summaryQuery = useQuery({
+    ...(runView === 'review'
+      ? apiQuery<RunSummary>('runs/latest?include_onboarding=true', ['run-latest', 'onboarding'])
+      : apiQuery<RunSummary>('runs/latest', ['run-latest'])),
+    enabled: runView === 'review' || runView === 'screened_out',
+    subscribed: runView === 'review' || runView === 'screened_out',
+    refetchInterval: (query) => query.state.data?.watching ? POLL_INTERVAL : false,
+  });
+  const runSummary = summaryQuery.data;
+  const watching = (runView === 'review' || runView === 'screened_out') && !!runSummary?.watching;
+  const prefetchedListing = useRef<JobBrowse | null>(null);
+  const browseQuery = useQuery({
+    queryKey: ['jobs', jobsQuery, page],
+    enabled: section === 'jobs',
+    subscribed: section === 'jobs',
+    queryFn: async ({ queryKey, signal }) => {
+      const firstLoad = !queryClient.getQueryData(queryKey);
+      const prefetch = firstLoad && window.matchMedia('(min-width: 761px)').matches;
+      const url = `jobs/browse?${jobsQuery}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`;
+      const result = await api<JobBrowse>(prefetch ? `${url}&include_first_detail=true` : url, { signal });
+      signal.throwIfAborted();
+      const first = result.first_detail;
+      if (prefetch && first && first.id === result.jobs[0]?.id && !queryClient.getQueryData(['job', first.id])) {
+        queryClient.setQueryData(['job', first.id], first);
+        prefetchedListing.current = result;
+      }
+      return result;
+    },
+    refetchInterval: watching ? POLL_INTERVAL : false,
+  });
+  const listing = browseQuery.data;
+  const jobs = listing?.jobs ?? null;
+  const pageCount = listing ? Math.ceil(listing.total / JOBS_PER_PAGE) : 0;
+  useEffect(() => { if (listing) onTotalsChange(listing.totals); }, [listing, onTotalsChange]);
   const firstId = jobs?.[0]?.id;
-  const firstDetail = firstId ? listing?.first_detail : null;
-  useEffect(() => {
-    if (firstId && !selectedId && window.matchMedia('(min-width: 761px)').matches) {
-      void openJob(firstId, firstDetail).catch(failed('Could not open this role'));
-    }
-  }, [firstId, firstDetail, selectedId, openJob, failed]);
-  useEffect(() => () => { detailRequest.current += 1; }, [listKey, page]);
 
-  const runSearch = () => attempt('Could not start run', async () => {
+  useEffect(() => {
+    if (!listing) return;
+    const lastPage = Math.max(0, pageCount - 1);
+    if (page > lastPage) setPagination({ viewKey, index: lastPage });
+  }, [listing, page, pageCount, viewKey]);
+
+  useEffect(() => {
+    if (section === 'jobs' && firstId && !selectedId && window.matchMedia('(min-width: 761px)').matches) {
+      setSelection({ viewKey, id: firstId, prefetched: listing === prefetchedListing.current });
+    }
+    // Only the first selection can reuse detail fetched with this browse response.
+    prefetchedListing.current = null;
+  }, [firstId, listing, section, selectedId, viewKey]);
+
+  const lastWatch = useRef({ runView, watching });
+  useEffect(() => {
+    // The summary can finish before the list and detail observers see the final results.
+    if (lastWatch.current.runView === runView && lastWatch.current.watching && !watching) {
+      void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      void queryClient.invalidateQueries({ queryKey: ['job'] });
+    }
+    lastWatch.current = { runView, watching };
+  }, [queryClient, runView, watching]);
+
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState<{ text: string; undo?: { id: string; version: string; decision_id: number } } | null>(null);
+  const clearError = () => setError('');
+  const invalidate = (...keys: string[][]) => Promise.all(keys.map(queryKey => queryClient.invalidateQueries({ queryKey })));
+  const refreshJob = (id: string) => invalidate(['job', id], ['jobs']);
+  const { mutate: runAction, isPending: busy } = useMutation({
+    mutationFn: (action: () => Promise<void>) => action(),
+    onMutate: clearError,
+    onError: error => setError(error.message),
+  });
+
+  const search = () => runAction(async () => {
     await send('runs', 'POST', { kind: 'search' });
     setNotice({ text: 'Search queued' });
-    await refreshView();
+    await invalidate(['runs'], ['run-latest'], ['jobs']);
   });
 
-  const keepJob = () => attempt('Could not save review', async () => {
-    if (!selected) return;
-    await send(`jobs/${selected.id}/review`, 'POST', { decision: 'accept', version: selected.version, note: '' });
+  const keep = (job: JobDetail) => runAction(async () => {
+    await send(`jobs/${job.id}/review`, 'POST', { decision: 'accept', version: job.version, note: '' });
     setNotice({ text: 'Job kept' });
-    await refreshView();
+    await invalidate(['job', job.id], ['jobs'], ['run-latest']);
   });
 
-  const updateApplication = (status: string) => attempt('Could not update status', async () => {
-    if (!selected) return;
+  const application = (job: JobDetail, status: string) => runAction(async () => {
     try {
-      await send(`jobs/${selected.id}/application`, 'PUT', { status, expected_status: selected.status });
-    } catch (reason) {
-      await Promise.allSettled([showJob(selected.id), refreshJobs()]);
-      throw reason;
+      await send(`jobs/${job.id}/application`, 'PUT', { status, expected_status: job.status });
+      setNotice({ text: status === 'Submitted' ? 'Application marked submitted' : 'Application status updated' });
+    } finally {
+      await refreshJob(job.id);
     }
-    setNotice({ text: status === 'Submitted' ? 'Application marked submitted' : 'Application status updated' });
-    await Promise.all([showJob(selected.id), refreshJobs()]);
   });
 
-  const decide = (action: 'skip' | 'restore', reason: string, id: string, version: string, expected_status?: string) =>
-    attempt('Could not save this decision', async () => {
-      try {
-        const { decision_id } = await send<{ decision_id?: number }>(`jobs/${id}/${action}`, 'POST', { version, reason, expected_status });
-        setNotice({ text: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
-          undo: decision_id ? { id, version, decision_id } : undefined });
-      } catch (error) {
-        await Promise.allSettled([showJob(id), refreshJobs()]);
-        throw error;
-      }
-      await refreshJobs();
-      clearSelection();
-    });
+  const decide = (action: 'skip' | 'restore', reason: string, id: string, version: string, expected_status: string) => runAction(async () => {
+    try {
+      const { decision_id } = await send<{ decision_id?: number }>(`jobs/${id}/${action}`, 'POST', { version, reason, expected_status });
+      setNotice({ text: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
+        undo: decision_id ? { id, version, decision_id } : undefined });
+    } catch (error) {
+      await refreshJob(id);
+      throw error;
+    }
+    await invalidate(['jobs'], ['job', id], ['screening-feedback'], ['ranking-history']);
+    setSelection(current => current?.viewKey === viewKey && current.id === id ? null : current);
+  });
 
-  const undo = () => attempt('Could not undo this decision', async () => {
+  const undo = () => {
     if (!notice?.undo) return;
     const { id, version, decision_id } = notice.undo;
-    await send(`jobs/${id}/undo`, 'POST', { version, decision_id });
-    setNotice({ text: 'Decision undone.' });
-    await Promise.all([showJob(id), refreshJobs()]);
+    runAction(async () => {
+      await send(`jobs/${id}/undo`, 'POST', { version, decision_id });
+      setNotice({ text: 'Decision undone.' });
+      await invalidate(['job', id], ['jobs'], ['screening-feedback'], ['ranking-history']);
+    });
+  };
+
+  const dismissChecklist = () => runAction(async () => {
+    await send('onboarding/dismiss', 'POST', {});
+    await invalidate(['run-latest']);
   });
 
+  const visibleQueries = section === 'runs' ? [historyQuery]
+    : runView ? [browseQuery, summaryQuery] : [browseQuery];
+  const queryError = visibleQueries.find(query => query.error)?.error?.message;
+
   function clearSelection() {
-    detailRequest.current += 1;
-    setError('');
+    clearError();
     setSelection(null);
   }
 
   function changePage(index: number) {
     clearSelection();
-    setPagination({ listKey, index });
+    setPagination({ viewKey, index });
     jobList.current?.scrollIntoView({ block: 'start' });
   }
 
@@ -261,20 +218,23 @@ export function JobWorkspace({ section, jobView, onTotalsChange, revision, onBac
   const monitorWarning = latest && (latest.phase === 'partial' || latest.phase === 'error');
   return <>
     <header className="app-toolbar"><div><h1>{section === 'runs' ? 'Search runs' : jobView.label}</h1></div>
-    {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
+      {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
         {section === 'jobs' && <WorkspaceLink className={`monitor ${monitorWarning ? 'warning' : ''}`} href="/?view=runs" aria-label="Search runs">
           <strong>{monitorLabel}</strong>{latest && <small>{displayDate(latest.finished_at || latest.created_at)}</small>}</WorkspaceLink>}
-        {!checklistOwnsSearch && <button id="run-search" disabled={busy || !!activeSearch} onClick={() => void runSearch()}>Run search</button>}
+        {!checklistOwnsSearch && <button id="run-search" disabled={busy || !!activeSearch} onClick={search}>Run search</button>}
       </div>}
     </header>
-    {error && <div className="error" role="alert"><span>{error}</span><button className="quiet" onClick={() => { setError(''); void refreshView().catch(failed('Could not refresh status')); }}>Refresh</button></div>}
-    {notice && <div className="notice" role="status">{notice.text}{notice.undo && <button className="quiet" disabled={busy} onClick={() => void undo()}>Undo</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button></div>}
+    {(error || queryError) && <div className="error" role="alert"><span>{error || queryError}</span>
+      <button className="quiet" onClick={() => {
+        clearError();
+        for (const query of visibleQueries) {
+          if (error || query.error) void query.refetch({ cancelRefetch: false });
+        }
+      }}>Refresh</button></div>}
+    {notice && <div className="notice" role="status">{notice.text}{notice.undo && <button className="quiet" disabled={busy} onClick={undo}>Undo</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button></div>}
 
-    {showChecklist && <OnboardingChecklist status={onboarding} busy={busy} searching={!!activeSearch} onRun={() => void runSearch()}
-      onDismiss={() => void attempt('Could not dismiss the checklist', async () => {
-        await send('onboarding/dismiss', 'POST', {});
-        await refreshRuns();
-      })} />}
+    {showChecklist && <OnboardingChecklist status={onboarding} busy={busy} searching={!!activeSearch} onRun={search}
+      onDismiss={dismissChecklist} />}
 
     {section === 'jobs' && !firstRunEmpty && <>
       <div className="jobs-filters" role="group" aria-label="Filter jobs">
@@ -304,7 +264,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange, revision, onBac
         </div></details>
         {filtered && <WorkspaceLink href={`/?queue=${queue}`} onNavigate={clearSelection}>Clear filters</WorkspaceLink>}
       </div>
-      <div className="list-heading"><span>{listing?.listKey === listKey ? `${listing.total} roles` : 'Loading roles…'}</span>
+      <div className="list-heading"><span>{listing ? `${listing.total} roles` : 'Loading roles…'}</span>
         {queue === 'review' && <div><label>Sort by <select value={sort} onChange={e=>changeFilter('sort', [e.target.value])}>
           <option value="recommended">Recommended</option><option value="newest">Newest posting</option></select></label></div>}
         {(queue === 'screened_out' || queue === 'skipped') && <WorkspaceLink href="/?view=feedback">Screening feedback</WorkspaceLink>}
@@ -313,7 +273,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange, revision, onBac
       <div className="workspace">
         <section ref={jobList} className="jobs-list" aria-label={jobView.label}>
           {jobs === null ? <p className="empty-inline" role="status">Loading jobs…</p> :
-            jobs.length ? jobs.map((job) => <JobCard key={job.id} job={job} selected={selected?.id === job.id} onOpen={() => void openJob(job.id).catch(failed('Could not open this role'))} />) :
+            jobs.length ? jobs.map((job) => <JobCard key={job.id} job={job} selected={selectedId === job.id} onOpen={() => { clearError(); setSelection({ viewKey, id: job.id }); }} />) :
             <div className="empty"><h2>{filtered ? 'No jobs match these filters' :
               queue === 'review' ? 'No jobs to review' : queue === 'applications' ? 'No applications yet' :
                 queue === 'screened_out' ? 'No screened-out jobs' : 'No jobs yet'}</h2>
@@ -331,17 +291,16 @@ export function JobWorkspace({ section, jobView, onTotalsChange, revision, onBac
             <button className="quiet" disabled={page + 1 >= pageCount} onClick={() => changePage(page + 1)}>Next</button>
           </nav>}
         </section>
-        <aside ref={jobDetail} className="jobdetail" aria-label="Job details" tabIndex={selected ? 0 : undefined}>
-          {selected ? <JobPanel key={selected.id} job={selected} busy={busy} onClose={clearSelection}
-            onKeep={keepJob} onSkip={(reason,id,version,status) => decide('skip',reason,id,version,status)} onRestore={(reason,id,version,status) => decide('restore',reason,id,version,status)} onApplication={updateApplication} /> :
-            <div className="asideempty"><h3>Select a job</h3></div>}
-        </aside>
+        {activeSelection ? <SelectedJob key={activeSelection.id} id={activeSelection.id} prefetched={activeSelection.prefetched}
+          pollInterval={watching ? POLL_INTERVAL : false} busy={busy} onClose={clearSelection}
+          onKeep={keep} onApplication={application} onDecide={decide} /> :
+          <aside className="jobdetail" aria-label="Job details"><div className="asideempty"><h3>Select a job</h3></div></aside>}
       </div>
     </>}
 
     {section === 'runs' && <section className="runs-page">
       <div className="run-history-heading"><h2>Recent runs</h2><WorkspaceLink href="/?view=schedule">Manage schedule</WorkspaceLink></div>
-      {runs === null && !error && <p>Loading search runs…</p>}
+      {historyQuery.isPending && !queryError && <p>Loading search runs…</p>}
       {runs?.length === 0 && <p>No searches yet.</p>}
       {runs?.map((run, i) => <RunProgress key={run.id} run={run} earlierPending={i === 0 ? runs.slice(1).reduce((n,r)=>n+r.pending_assessments,0) : 0}/>)}
     </section>}

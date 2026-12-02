@@ -1,3 +1,5 @@
+import { queryOptions } from '@tanstack/react-query';
+
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/${url}`, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) {
@@ -5,6 +7,10 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error(typeof problem.detail === 'string' ? problem.detail : `Request failed (${response.status})`);
   }
   return response.json() as Promise<T>;
+}
+
+export function apiQuery<T>(url: string, queryKey: string[] = [url]) {
+  return queryOptions({ queryKey, queryFn: ({ signal }) => api<T>(url, { signal }) });
 }
 
 export function send<T>(url: string, method: 'POST' | 'PUT', body: unknown) {

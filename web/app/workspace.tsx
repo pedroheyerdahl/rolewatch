@@ -1,7 +1,7 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { JobBrowse } from './types';
 import { JobWorkspace } from './job-workspace';
 import { ScreeningFeedback } from './jobs-workflow';
@@ -30,7 +30,6 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const guidedSetup = searchParams.get('onboarding') === '1';
   const [totals, setTotals] = useState<JobBrowse['totals']>();
-  const [jobRevision, onBackgroundChange] = useReducer((revision: number) => revision + 1, 0);
   const [visitedProfile, setVisitedProfile] = useState(section === 'profile');
   const [visitedCriteria, setVisitedCriteria] = useState(section === 'criteria');
 
@@ -47,7 +46,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     <main id="main-content" className="app-main" tabIndex={-1}>
       {section === 'jobs' || section === 'runs' ? (
         <JobWorkspace key={section === 'jobs' ? jobView.id : section} section={section} jobView={jobView}
-          onTotalsChange={setTotals} revision={jobRevision} onBackgroundChange={onBackgroundChange} />
+          onTotalsChange={setTotals} />
       ) : (
         <header className="app-toolbar"><div><h1>
           {settingsTab?.label ?? (section === 'feedback' ? 'Screening feedback' : 'Ranking history')}
@@ -56,10 +55,10 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
       {settingsTab && <nav className="setup-tabs" aria-label="Settings">{SETTINGS_TABS.map(({ id, label }) =>
         <WorkspaceLink key={id} href={`/?view=${id}`} aria-current={section === id ? 'page' : undefined}>{label}</WorkspaceLink>)}</nav>}
       {(visitedProfile || section === 'profile') && <div id="experience" hidden={section !== 'profile'}>
-        <ProfileEditor guidedSetup={guidedSetup} />
+        <ProfileEditor guidedSetup={guidedSetup} active={section === 'profile'} />
       </div>}
       {(visitedCriteria || section === 'criteria') && <div hidden={section !== 'criteria'}>
-        <CriteriaEditor continueOnSave={guidedSetup} scrollToCompanies={requestedView === 'companies'} />
+        <CriteriaEditor active={section === 'criteria'} continueOnSave={guidedSetup} scrollToCompanies={requestedView === 'companies'} />
         {section === 'criteria' && <div id="companies"><CompanySettings /></div>}
       </div>}
       {section === 'schedule' && <>

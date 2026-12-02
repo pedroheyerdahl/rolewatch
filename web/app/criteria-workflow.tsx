@@ -1,8 +1,9 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent, KeyboardEvent } from 'react';
 import type { Criteria } from './types';
-import { api, send } from './api-client';
+import { api, apiQuery, send } from './api-client';
 import { PayRange } from './pay-range';
 
 const employmentTypes = [
@@ -40,70 +41,83 @@ function Tags({ label, help, values, disabled, onChange }: {
   </div>;
 }
 
-export function CriteriaEditor({ continueOnSave, scrollToCompanies }: {
+export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
+  active: boolean;
   continueOnSave?: boolean;
   scrollToCompanies?: boolean;
 }) {
-  const [criteria, setCriteria] = useState<Criteria | null>(null);
-  const [locationCatalog, setLocationCatalog] = useState<LocationCatalog | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [saveFeedback, setSaveFeedback] = useState<{ text: string; error?: boolean } | null>(null);
-  const [addingCountry, setAddingCountry] = useState(false);
-  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
-  const [suggestionStatus, setSuggestionStatus] = useState('');
-  const [suggestionPrompt, setSuggestionPrompt] = useState('');
-  const [locationSearch, setLocationSearch] = useState('');
-  useEffect(() => {
-    let active = true;
-    setLoadError('');
-    const countries = api<LocationCatalog>('countries?include_regions=true').then(data => {
+  const queryClient = useQueryClient();
+  const criteriaQuery = useQuery({
+    ...apiQuery<Criteria>('criteria'),
+    enabled: active,
+    subscribed: active,
+  });
+  const countries = useQuery({
+    queryKey: ['countries', 'regions'],
+    queryFn: async ({ signal }) => {
+      const data = await api<LocationCatalog>('countries?include_regions=true', { signal });
       if (!data.countries || !Object.keys(data.countries).length) throw new Error('Countries unavailable');
       return data;
-    }).catch(() => { throw new Error('Could not load countries.'); });
-    void Promise.all([api<Criteria>('criteria'), countries])
-      .then(([nextCriteria, nextCatalog]) => {
-        if (!active) return;
-        setCriteria(nextCriteria);
-        setLocationCatalog(nextCatalog);
-      }).catch(reason => {
-        if (active) setLoadError(reason instanceof Error ? reason.message : 'Could not load search preferences.');
+    },
+    enabled: active,
+    subscribed: active,
+  });
+  const [draft, setDraft] = useState<Criteria | null>(null);
+  const criteria = draft ?? criteriaQuery.data;
+  const locationCatalog = countries.data;
+  const [addingCountry, setAddingCountry] = useState(false);
+  const [suggestionPrompt, setSuggestionPrompt] = useState('');
+  const [locationSearch, setLocationSearch] = useState('');
+
+  const save = useMutation({
+    mutationFn: ({ criteria }: { criteria: Criteria; returnAfterSave: boolean; submittedFrom: string }) => send<Criteria>('criteria', 'PUT', {
+      ...criteria, titles: terms(criteria.titles), skills: terms(criteria.skills), avoid: terms(criteria.avoid),
+    }),
+    onSuccess: async (saved, { returnAfterSave, submittedFrom }) => {
+      await queryClient.cancelQueries({ queryKey: ['criteria'] });
+      queryClient.setQueryData(['criteria'], saved);
+      setDraft(null);
+      await Promise.all(['jobs', 'runs', 'run-latest'].map(key => queryClient.invalidateQueries({ queryKey: [key] })));
+      if (returnAfterSave && window.location.search === submittedFrom) window.history.pushState(null, '', '/');
+    },
+  });
+  const suggestions = useMutation({
+    mutationFn: () => send<{ work: string[]; titles: string[] }>('profile/work-suggestions', 'POST', { prompt: suggestionPrompt }),
+    onSuccess: ({ work, titles }) => {
+      setDraft(previous => {
+        const current = previous ?? queryClient.getQueryData<Criteria>(['criteria']);
+        return current ? { ...current, titles, skills: work } : previous;
       });
-    return () => { active = false; };
-  }, [loadAttempt]);
+      save.reset();
+    },
+  });
+  const busy = save.isPending;
+  const loadingSuggestions = suggestions.isPending;
+  const suggestionStatus = suggestions.error?.message
+    ?? (suggestions.isSuccess ? 'Review and edit these suggestions, then save your search preferences.' : '');
+  const ready = !!criteria && !!locationCatalog;
 
-  const ready = criteria !== null && locationCatalog !== null;
   useEffect(() => {
-    if (scrollToCompanies && ready) document.getElementById('companies')?.scrollIntoView();
-  }, [scrollToCompanies, ready]);
+    if (active && scrollToCompanies && ready) document.getElementById('companies')?.scrollIntoView();
+  }, [active, scrollToCompanies, ready]);
 
+  const loadError = criteriaQuery.error?.message ?? (countries.isError ? 'Could not load countries.' : '');
   if (loadError) return <section className="page-section">
-    <p role="alert">{loadError}</p><button type="button" onClick={() => setLoadAttempt(value => value + 1)}>Retry</button>
+    <p role="alert">{loadError}</p><button type="button" onClick={() => {
+      if (criteriaQuery.isError) void criteriaQuery.refetch();
+      if (countries.isError) void countries.refetch();
+    }}>Retry</button>
   </section>;
   if (!criteria || !locationCatalog) return <section className="page-section"><p role="status">Loading search preferences…</p></section>;
 
   function onChange(next: Criteria) {
-    setCriteria(next);
-    setSaveFeedback(null);
+    setDraft(next);
+    if (!busy) save.reset();
   }
-  async function save(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!criteria || busy || loadingSuggestions) return;
-    const submittedFrom = window.location.search;
-    setBusy(true);
-    setSaveFeedback(null);
-    try {
-      const saved = await send<Criteria>('criteria', 'PUT', {
-        ...criteria, titles: terms(criteria.titles), skills: terms(criteria.skills), avoid: terms(criteria.avoid),
-      });
-      setCriteria(saved);
-      setSaveFeedback({ text: 'Search preferences saved.' });
-      if (continueOnSave && window.location.search === submittedFrom) window.history.pushState(null, '', '/');
-    } catch (reason) {
-      setSaveFeedback({ text: reason instanceof Error ? reason.message : 'Could not save search preferences.', error: true });
-    } finally {
-      setBusy(false);
+    if (criteria && !busy && !loadingSuggestions) {
+      save.mutate({ criteria, returnAfterSave: !!continueOnSave, submittedFrom: window.location.search });
     }
   }
 
@@ -124,23 +138,8 @@ export function CriteriaEditor({ continueOnSave, scrollToCompanies }: {
   const selectedLanguages = criteria.excluded_posting_languages || [];
   const languageOptions = languageCodes.map(code => [code, languageNames.of(code) || code] as const)
     .sort((a, b) => a[1].localeCompare(b[1]));
-  async function suggestTargets() {
-    setLoadingSuggestions(true);
-    setSuggestionStatus('');
-    try {
-      const { work, titles } = await send<{ work: string[]; titles: string[] }>('profile/work-suggestions', 'POST', { prompt: suggestionPrompt });
-      setCriteria(current => current && { ...current, titles, skills: work });
-      setSaveFeedback(null);
-      setSuggestionStatus('Review and edit these suggestions, then save your search preferences.');
-    } catch (reason) {
-      setSuggestionStatus(reason instanceof Error ? reason.message : 'Could not generate suggestions.');
-    } finally {
-      setLoadingSuggestions(false);
-    }
-  }
-
   return <section className="page-section criteria-page">
-    <form className="criteria-form" onSubmit={event => void save(event)}>
+    <form className="criteria-form" onSubmit={submit}>
       <section className="criteria-group">
         <h3>Search targets</h3>
         <p>Ask AI to suggest role titles and responsibilities from your profile. Review the draft before saving.</p>
@@ -149,7 +148,7 @@ export function CriteriaEditor({ continueOnSave, scrollToCompanies }: {
             onChange={event => setSuggestionPrompt(event.target.value)} />
         </label>
         <button type="button" className="quiet" disabled={busy || loadingSuggestions}
-          onClick={() => void suggestTargets()}>{loadingSuggestions ? 'Generating…' : 'Suggest search targets'}</button>
+          onClick={() => suggestions.mutate()}>{loadingSuggestions ? 'Generating…' : 'Suggest search targets'}</button>
         {suggestionStatus && <p role="status">{suggestionStatus}</p>}
         <div className="brief-tag-grid">{([
           ['titles', 'Role titles', 'Titles to search for'],
@@ -246,7 +245,8 @@ export function CriteriaEditor({ continueOnSave, scrollToCompanies }: {
       </section>
       <PayRange criteria={criteria} onChange={onChange} />
       <button disabled={busy || loadingSuggestions} type="submit">{continueOnSave ? 'Save and continue' : 'Save search preferences'}</button>
-      {saveFeedback && <p className={saveFeedback.error ? 'error' : 'notice'} role={saveFeedback.error ? 'alert' : 'status'}>{saveFeedback.text}</p>}
+      {save.error && <p className="error" role="alert">{save.error.message}</p>}
+      {save.isSuccess && <p className="notice" role="status">Search preferences saved.</p>}
     </form>
   </section>;
 }
