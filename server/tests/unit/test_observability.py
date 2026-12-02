@@ -20,20 +20,24 @@ def test_request_validation_logs_safe_reason_and_propagates_id(capsys):
     assert event['route'] == '/api/profile/work-suggestions'
 
 
-def test_resume_rejection_log_keeps_only_safe_counts(capsys):
+def test_application_events_and_logger_records_share_one_safe_output(capsys):
     import logging
-    from rolewatch.telemetry import context
+    from rolewatch.telemetry import context, event
 
     with context(request_id='f7e62e72-3141-4f17-9fb8-fc2581331244'):
-        logging.getLogger('rolewatch.resume').warning('resume_suggestions_rejected', extra={
+        event('request_completed', status=200, private='sensitive content')
+        logging.getLogger('rolewatch.events').warning('resume_suggestions_rejected', extra={
             'source_not_found_count': 2, 'skill_length_count': 1, 'private': 'sensitive content',
         })
-    event = json.loads(capsys.readouterr().out)
-    assert event['message'] == 'resume_suggestions_rejected'
-    assert event['source_not_found_count'] == 2
-    assert event['skill_length_count'] == 1
-    assert event['request_id'] == 'f7e62e72-3141-4f17-9fb8-fc2581331244'
-    assert 'private' not in event
+    request, resume = map(json.loads, capsys.readouterr().out.splitlines())
+    assert request['message'] == 'request_completed'
+    assert request['status'] == 200
+    assert resume['message'] == 'resume_suggestions_rejected'
+    assert resume['source_not_found_count'] == 2
+    assert resume['skill_length_count'] == 1
+    for record in (request, resume):
+        assert record['request_id'] == 'f7e62e72-3141-4f17-9fb8-fc2581331244'
+        assert 'private' not in record
 
 
 def test_resume_rejection_reports_reason_without_content(monkeypatch, capsys):

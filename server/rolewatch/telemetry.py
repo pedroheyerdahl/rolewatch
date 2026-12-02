@@ -2,8 +2,6 @@
 import json
 import logging
 import os
-import sys
-import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -12,6 +10,37 @@ from urllib.error import URLError
 from opentelemetry import trace
 from opentelemetry.trace import SpanKind, Status, StatusCode
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+_context = ContextVar('telemetry_context', default={})
+_FIELDS = {'trace_id', 'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'method', 'status',
+           'reason', 'stage', 'outcome', 'duration_ms', 'count', 'seen', 'queued', 'attempt',
+           'kind', 'queue_age_ms', 'recovered_runs', 'recovered_assessments', 'provider',
+           'queued_runs', 'queued_assessments', 'source_length_count', 'source_not_found_count',
+           'rewrite_length_count', 'skill_length_count', 'skill_not_found_count'}
+_LEVELS = {'info': logging.INFO, 'warn': logging.WARNING, 'error': logging.ERROR}
+
+
+class JsonEventHandler(logging.Handler):
+    def emit(self, record):
+        values = {**_context.get(), **{key: record.__dict__[key] for key in _FIELDS if key in record.__dict__}}
+        span_context = trace.get_current_span().get_span_context()
+        if span_context.is_valid:
+            values['trace_id'] = format(span_context.trace_id, '032x')
+        level = 'warn' if record.levelno == logging.WARNING else record.levelname.lower()
+        print(json.dumps({'message': record.getMessage(), 'level': level,
+                          **{key: value for key, value in values.items() if key in _FIELDS and value is not None}},
+                         separators=(',', ':'), default=str), flush=True)
+
+
+_logger = logging.getLogger('rolewatch.events')
+_logger.addHandler(JsonEventHandler())
+_logger.setLevel(logging.INFO)
+_logger.propagate = False
+
+
+def event(message, *, level='info', **fields):
+    _logger.log(_LEVELS[level], message, extra={key: value for key, value in fields.items() if key in _FIELDS})
+
 
 tracer = trace.get_tracer(__name__)
 if os.getenv('OTEL_EXPORTER_OTLP_ENDPOINT'):
@@ -23,30 +52,7 @@ if os.getenv('OTEL_EXPORTER_OTLP_ENDPOINT'):
         provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
         tracer = provider.get_tracer(__name__)
     except Exception:
-        print('{"message":"tracing_setup_failed","level":"error"}', flush=True)
-
-_output_lock = threading.Lock()
-
-_context = ContextVar('telemetry_context', default={})
-_REJECTION_FIELDS = {'source_length_count', 'source_not_found_count', 'rewrite_length_count',
-                     'skill_length_count', 'skill_not_found_count'}
-_FIELDS = {'trace_id', 'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'method', 'status',
-           'reason', 'stage', 'outcome', 'duration_ms', 'count', 'seen', 'queued', 'attempt',
-           'kind', 'queue_age_ms', 'recovered_runs', 'recovered_assessments', 'provider',
-           'queued_runs', 'queued_assessments'} | _REJECTION_FIELDS
-
-
-def event(message, *, level='info', **fields):
-    span_context = trace.get_current_span().get_span_context()
-    values = {**_context.get(), **fields}
-    if span_context.is_valid:
-        values['trace_id'] = format(span_context.trace_id, '032x')
-    line = json.dumps({'message': message, 'level': level,
-                       **{key: value for key, value in values.items() if key in _FIELDS and value is not None}},
-                      separators=(',', ':'), default=str)
-    with _output_lock:
-        sys.stdout.write(line + '\n')
-        sys.stdout.flush()
+        event('tracing_setup_failed', level='error')
 
 
 @contextmanager
@@ -112,16 +118,3 @@ def stage(name, **fields):
         else:
             event('stage_completed', stage=name, outcome='ok',
                   duration_ms=round((time.monotonic() - start) * 1000), **fields)
-
-
-class ResumeRejectionHandler(logging.Handler):
-    def emit(self, record):
-        if record.msg != 'resume_suggestions_rejected':
-            return
-        counts = {name: getattr(record, name) for name in _REJECTION_FIELDS
-                  if type(getattr(record, name, None)) is int and getattr(record, name) >= 0}
-        event('resume_suggestions_rejected', level='warn', **counts)
-
-
-_resume_logger = logging.getLogger('rolewatch.resume')
-_resume_logger.addHandler(ResumeRejectionHandler())
