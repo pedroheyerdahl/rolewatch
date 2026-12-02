@@ -6,12 +6,6 @@ RESUME_REVIEW_MODEL = "openai:gpt-6-luna"
 SEARCH_MODEL = "openai:gpt-6.1-terra"
 DAILY_SCREENING_CALLS = 100
 
-# Exact hostnames and normalized employer names, including verified aliases.
-TRUSTED_EMPLOYER_DOMAINS = {
-    "scale.com": {"scale", "scaleai"},
-    "getdbt.com": {"dbtlabs"},
-}
-
 DISCOVERY_MAX_SEARCHES = 8
 DISCOVERY_SEARCHES_PER_STEP = 2
 DISCOVERY_MAX_INSPECTIONS = 32

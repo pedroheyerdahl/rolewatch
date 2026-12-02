@@ -113,7 +113,8 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
         primary_work="target", requirements_fit="met", central_duty=quote, review_question=None, eligibility=UNKNOWN_ELIGIBILITY))
     monkeypatch.setattr(graph, "reviewer", reviewer)
     wanted = SearchCriteria(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"],
-                            employment_types=["part-time"], salary_minimum=75000, salary_target=150000, pay_period="monthly")
+                            employment_types=["part-time"], salary_minimum=75000, salary_target=150000, pay_period="monthly",
+                            preferred_employers=["Discovery-only Preference"])
     profile = {**DEMO_PROFILE, "criteria": wanted.model_dump()}
     employment = posting_employment({"employmentType": "Full-time"})
     posting = {**postings["agent"], "board_employment": employment}
@@ -124,7 +125,7 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
     (system, prompt), (_, payload) = sent[0]
     assert payload.count(json.dumps(posting["description"])[1:-1]) == 1
     context = json.loads(payload)
-    assert context["search_criteria"] == wanted.model_dump(exclude={"salary_target", "pay_period"})
+    assert context["search_criteria"] == wanted.model_dump(exclude={"salary_target", "pay_period", "preferred_employers"})
     assert context["advertised_employment"] == employment
     # The instructions stay generic. Any role named in them would override the criteria.
     for term in wanted.titles + wanted.skills + SearchCriteria().titles + SearchCriteria().avoid:

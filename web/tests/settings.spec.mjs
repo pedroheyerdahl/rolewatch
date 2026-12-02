@@ -75,6 +75,9 @@ test('search preferences edit and reload authorization and location controls', a
   await subregions.getByRole('checkbox', { name: 'Northern America', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Full-time', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Part-time', exact: true }).check();
+  const preferredEmployer = page.getByLabel('Add Preferred employers');
+  await preferredEmployer.fill('Tulip Software');
+  await preferredEmployer.press('Enter');
   await page.getByLabel('Exclude job postings written in').selectOption('pt');
   await page.getByRole('checkbox', { name: 'Hide jobs requiring local payroll in my country' }).check();
   await page.getByRole('button', { name: 'Save search preferences' }).click();
@@ -84,6 +87,8 @@ test('search preferences edit and reload authorization and location controls', a
   await expect(page.getByRole('button', { name: 'Remove GB authorization' })).toBeVisible();
   await expect(locations).toHaveText('United Kingdom, Europe, Northern America');
   await expect(page.getByRole('checkbox', { name: 'Full-time', exact: true })).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Remove Tulip Software from Preferred employers' })).toBeVisible();
+  expect(saved.preferred_employers).toEqual(['Tulip Software']);
   await expect(page.getByRole('button', { name: 'Remove Portuguese language exclusion' })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: 'Hide jobs requiring local payroll in my country' })).toBeChecked();
   await locations.click();

@@ -104,20 +104,53 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
     assert calls == [True, False, True]
 
 
-@pytest.mark.parametrize("missing", [None, "EXA_API_KEY"])
-def test_hacker_news_checks_only_new_posts_and_keeps_verifiable_links(monkeypatch, missing):
+@pytest.mark.parametrize("publisher", [True, False])
+def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch, publisher):
+    url = "https://careers.fixturehiring.com/jobs/123"
+    domain = "researchfixture.com" if publisher else "fixturehiring.com"
+    official = f"https://{domain}/contact"
+    posting = {"key": f"web:{url}", "company": "Research Fixture", "title": "Engineer", "url": url,
+               "raw": {"publisher": {"homepage": "https://researchfixture.com/"}} if publisher else {}}
+
+    def search(endpoint, payload):
+        assert payload["includeDomains"] == [domain]
+        return {"results": [{"url": official, "text": "Headquarters evidence"}]}
+
+    monkeypatch.setattr(employer.exa_client, "post", search)
+    sources = employer.research(posting, "Brazil", need_remote=False, need_employer=True)
+    assert [source["url"] for source in sources] == [official]
+
+
+@pytest.mark.parametrize(("article", "title", "website"), [
+    ("https://en.wikipedia.org/wiki/Tulip_Software", "Tulip Software (company)", "| Website | tulipsoftware.com |"),
+    ("https://sacra.com/c/tulip/reports/", "Tulip Software Reports | Sacra", " Website \n\n tulipsoftware.com "),
+])
+def test_publisher_lookup_accepts_only_a_matching_company_profile(monkeypatch, exa_transport, article, title, website):
+    monkeypatch.setenv("EXA_API_KEY", "test-fixture-key")
+    exa_transport.body = json.dumps({"results": [
+        {"url": "https://en.wikipedia.org.evil.com/wiki/Tulip_Software", "title": "Tulip Software",
+         "text": "| Website | copied.example.com |"},
+        {"url": "https://en.wikipedia.org/wiki/Tulip_(flower)", "title": "Tulip",
+         "text": "| Website | wrong.example.com |"},
+        {"url": article, "title": title, "text": f"{website}\nNotes mention job-reposts.com."},
+    ]}).encode()
+
+    assert exa.publisher_sources("Tulip Software") == {"tulipsoftware.com": article}
+    assert json.loads(exa_transport.requests[0].data)["includeDomains"] == ["en.wikipedia.org", "sacra.com"]
+
+
+@pytest.mark.parametrize("missing", [None, "EXA_API_KEY", "OPENAI_API_KEY"])
+def test_hacker_news_keeps_public_leads_when_web_verification_is_available(monkeypatch, missing):
     active = "https://jobs.ashbyhq.com/employer/requisition"
-    trusted = "https://www.employer.com/careers/role"
+    new_employer = "https://www.employer.com/careers/role"
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
-    monkeypatch.setitem(config.TRUSTED_EMPLOYER_DOMAINS, "employer.com", {"employer"})
-    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"untrusted.com":"Untrusted"}')
     if missing:
         monkeypatch.delenv(missing)
     responses = {
         "jobstories.json": [11, 12, 13, 14, 15],
         "12.json": {"id": 12, "type": "job", "url": active, "title": "Staff AI Engineer"},
-        "13.json": {"id": 13, "type": "job", "url": trusted},
+        "13.json": {"id": 13, "type": "job", "url": new_employer},
         "14.json": {"id": 14, "type": "job", "url": active, "deleted": True},
         "15.json": {"id": 15, "type": "job", "url": "https://untrusted.com/careers/role"},
     }
@@ -125,7 +158,7 @@ def test_hacker_news_checks_only_new_posts_and_keeps_verifiable_links(monkeypatc
     items, checked, leads = discovery.hacker_news({11})
     assert items == [11, 12, 13, 14, 15]
     assert checked == 4
-    expected = [active] if missing else [active, trusted]
+    expected = [active] if missing else [active, new_employer, responses["15.json"]["url"]]
     assert [lead["url"] for lead in leads] == expected
 
 
@@ -155,3 +188,16 @@ def test_search_resolves_employer_greenhouse_alias(monkeypatch):
         "https://job-boards.greenhouse.io/phdata/jobs/8084122",
         "https://job-boards.greenhouse.io/cookunity/jobs/8019593003",
     ]
+
+
+def test_site_search_filters_on_the_observed_host_and_keeps_custom_openings(monkeypatch, exa_transport):
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    url = "https://www.tulipsoftware.com/careers/engineer"
+    exa_transport.body = json.dumps({"results": [
+        {"url": url + "?utm_source=search"},
+        {"url": "https://tulipsoftware.com.lookalike.net/careers/engineer"},
+        {"url": "https://jobs.ashbyhq.com/other/engineer"},
+    ]}).encode()
+    leads = exa.search("Data Engineer openings", site="tulipsoftware.com")
+    assert json.loads(exa_transport.requests[0].data)["includeDomains"] == ["tulipsoftware.com"]
+    assert [lead["url"] for lead in leads] == [url]

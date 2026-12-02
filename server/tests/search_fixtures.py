@@ -1,6 +1,7 @@
 import json
 from contextlib import nullcontext
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -43,6 +44,12 @@ def search_stack(api_client, monkeypatch, search_connections):
         calls["searches"].append(query)
         return LEADS
 
+    def company_reference(endpoint, payload):
+        assert endpoint == "search" and payload["includeDomains"] == ["en.wikipedia.org", "sacra.com"]
+        company = payload["query"].split('"')[1]
+        return {"results": [{"url": "https://en.wikipedia.org/wiki/" + company.replace(" ", "_"),
+                             "title": company, "text": f"| Website | {web_postings.employer_brand(company)}.com |"}]}
+
     def decide(messages):
         data = json.loads(messages[-1][1])
         calls["steps"].append(data)
@@ -59,10 +66,18 @@ def search_stack(api_client, monkeypatch, search_connections):
                              inspect=[r["id"] for r in data["leads"] if r["state"] == "candidate"][:4])
 
     def read_pages(messages):
-        pages = json.loads(messages[-1][1])
+        pages = json.loads(messages[-1][1])["pages"]
+        homes = {urlsplit(p["url"]).hostname: i for i, p in enumerate(pages) if urlsplit(p["url"]).path == "/"}
+        links = {target: web_postings.PageLink(page=i, link=j)
+                 for i, p in enumerate(pages) if p["url"].endswith("/")
+                 for j, (_, target) in enumerate(p["links"])}
         return web_postings.Openings(openings=[
-            web_postings.Opening(page=i, title="Data Engineer", employer=p["title"].split(" | ")[1],
-                                 duty="Build " + p["text"].split("Build ", 1)[1].split(".")[0], apply="Apply now", application_link=0, location="Remote, Brazil")
+            web_postings.Opening(page=i, title=p["title"].split(" | ")[0],
+                                 employer=(employer := p["title"].split(" | ")[1]),
+                                 duty="Build " + p["text"].split("Build ", 1)[1].split(".")[0],
+                                 apply="Apply now", application_link=0, location="Remote, Brazil",
+                                 publisher_page=homes.get(urlsplit(p["url"]).hostname),
+                                 publisher_quote=employer, career_path=[links[p["url"]]] if p["url"] in links else [])
             for i, p in enumerate(pages) if "Build" in p["text"]
         ], closures=[web_postings.Closure(page=i, quote="This position is closed.")
                      for i, p in enumerate(pages) if "This position is closed." in p["text"]])
@@ -73,8 +88,8 @@ def search_stack(api_client, monkeypatch, search_connections):
     monkeypatch.setattr(discovery, "hacker_news", lambda _previous: ([], 0, []))
     monkeypatch.setattr(source_http, "fetch_json", lambda *_args, **_kwargs: {"jobs": []})
     monkeypatch.setattr(exa, "search", search)
+    monkeypatch.setattr(exa, "post", company_reference)
     monkeypatch.setattr(discovery_leads, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
-
     def read_titles(_model, schema):
         assert schema is graph.TitleTriage
         return SimpleNamespace(invoke=lambda _: {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": []}})
@@ -104,3 +119,12 @@ def verify_discovery_leads(conn, *urls):
     discovery_leads.verify_leads(run_id)
     store.settle_run(conn, run_id, collected=True)
     return run_id
+
+
+def employer_pages(postings):
+    company = next(iter(postings.values()))[1].split(" | ")[1]
+    first_url = next(iter(postings))
+    home = f"https://{web_postings.registrable_domain(first_url)}/"
+    navigation = "\n".join(f"[Open job]({url})" for url in postings)
+    pages = {**postings, home: (f"{company} develops software.\n{navigation}", company)}
+    return lambda urls: {url: web_postings.LivePage(url, *pages[url]) for url in urls if url in pages}

@@ -36,6 +36,7 @@ class SearchCriteria(BaseModel):
     titles: list[Term] = Field(default_factory=list, max_length=12)
     skills: list[WorkStatement] = Field(default_factory=list, max_length=24)
     avoid: list[Term] = Field(default_factory=list, max_length=12)
+    preferred_employers: list[Term] = Field(default_factory=list, max_length=12)
     residence: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     authorized: list[str] = Field(default_factory=list)
     employer_locations: list[str] = Field(default_factory=list)
@@ -71,7 +72,7 @@ class SearchCriteria(BaseModel):
     def unique_filters(cls, values):
         return list(dict.fromkeys(values))
 
-    @field_validator("titles", "skills", "avoid")
+    @field_validator("titles", "skills", "avoid", "preferred_employers")
     @classmethod
     def deduplicate(cls, terms):
         unique = {}
@@ -97,7 +98,7 @@ def criteria_from(profile: dict) -> dict:
 
 def screening_criteria(profile: dict) -> dict:
     return {key: value for key, value in criteria_from(profile).items()
-            if key not in ("pay_period", "salary_target")}
+            if key not in ("pay_period", "salary_target", "preferred_employers")}
 
 
 def quoted_pay_below_minimum(maximum, minimum, quote) -> bool:

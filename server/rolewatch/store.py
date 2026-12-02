@@ -183,13 +183,16 @@ def identity_keys(posting):
     company = " ".join(posting.get("company", "").casefold().split())
     title = " ".join(posting.get("title", "").casefold().split())
     keys = set()
-    for url in (posting.get("url"), posting.get("application_url")):
+    web = posting.get("key", "").startswith("web:")
+    urls = [posting.get("url")]
+    apply = posting.get("application_url")
+    # Employer pages may link every opening to the same application form.
+    if not web or ats_lead(apply):
+        urls.append(apply)
+    for url in urls:
         if not url:
             continue
         lead = ats_lead(url)
-        # Employer pages may link every opening to the same application form.
-        if posting.get("key", "").startswith("web:") and url != posting.get("url") and not lead:
-            continue
         try:
             parts = urlsplit(url)
             path = parts.path.rstrip("/")
@@ -242,13 +245,17 @@ def matching_copy(conn, posting):
         (posting["company"], posting["title"], posting["description"], list(APPLIED_STATUSES)))
     return next((row for row in rows if copy_identity({**row["posting"], "url": row["url"]}) == fingerprint), None)
 
-def find_job_identity(conn, keys):
-    if not keys:
-        return None
+def find_job_identity(conn, keys, *, company=None, redirect_sources=()):
     rows = conn.execute(
         """SELECT id, status, posting->>'key' AS key FROM jobs
            WHERE duplicate_of IS NULL AND identity_keys && %s""", (keys,),
-    ).fetchall()
+    ).fetchall() if keys else []
+    if redirect_sources:
+        rows.extend(conn.execute(f"""SELECT j.id, j.status, j.posting->>'key' AS key
+            FROM jobs j JOIN job_sources s ON s.job_id=j.id
+            WHERE j.duplicate_of IS NULL AND s.source_id=ANY(%s)
+              AND {COMPANY_NAME_KEY_SQL.format('j.company')}={COMPANY_NAME_KEY_SQL.format('%s')}""",
+            (redirect_sources, company)).fetchall())
     if not rows:
         return None
     return min(rows, key=lambda row: (row["status"] not in APPLIED_STATUSES,
@@ -585,16 +592,16 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     return inserted
 
 
-def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True):
+def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_new=True, redirect_sources=()):
     """Resolve a job once for both discovery and watched boards before queuing screening."""
     native = posting_id(posting)
     suppression = employer_suppression(conn, posting)
     if suppression == "excluded":
         return None, False, suppression
     keys = identity_keys(posting)
-    if keys:
+    if keys or redirect_sources:
         conn.execute("SELECT pg_advisory_xact_lock(111919)")
-    match = find_job_identity(conn, keys)
+    match = find_job_identity(conn, keys, company=posting["company"], redirect_sources=redirect_sources)
     copy = matching_copy(conn, posting) if not match else None
     if copy and copy["id"] != native:
         if copy["status"] != "Not applied yet":
