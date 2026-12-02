@@ -16,7 +16,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   });
   await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: currentJob() }));
   await page.route(`**/api/jobs/${job.id}/skip`, route => {
-    expect(route.request().postDataJSON()).toMatchObject({ version: job.version, reason: 'not-remote' });
+    expect(route.request().postDataJSON()).toMatchObject({ version: job.version, reason: 'possible-duplicate' });
     skipped = true;
     return route.fulfill({ json: { decision_id: 1 } });
   });
@@ -38,7 +38,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
-  await dialog.getByRole('combobox', { name: 'Reason' }).selectOption({ label: 'Job is not remote' });
+  await dialog.getByRole('combobox', { name: 'Reason' }).selectOption({ label: 'Possible duplicate' });
   await dialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(page.getByText('Moved to Skipped.')).toBeVisible();
 
@@ -82,11 +82,11 @@ test('restores a screened job in one click and shows its original evidence', asy
 test('screening feedback displays the reason and evidence', async ({ page }) => {
   const evidence = { reason: 'The posting requires local attendance.', evidence: [{ quote: 'Three days in the office.' }] };
   await page.route('**/api/screening-feedback', route => route.fulfill({ json: { entries: [
-    { id: 1, title: 'Data Engineer', company: 'Example', action: 'skip', source: 'review', reason: 'not-remote', evidence },
+    { id: 1, title: 'Data Engineer', company: 'Example', action: 'skip', source: 'review', reason: 'possible-duplicate', evidence },
   ] } }));
   await page.goto('/?queue=skipped');
   await page.getByRole('link', { name: 'Screening feedback' }).click();
-  await expect(page.getByText('Skipped · Job is not remote')).toBeVisible();
+  await expect(page.getByText('Skipped · Possible duplicate')).toBeVisible();
   await expect(page.getByText(`Decision evidence: ${evidence.reason}`)).toBeVisible();
   await expect(page.getByText('Three days in the office.')).toBeVisible();
 });
