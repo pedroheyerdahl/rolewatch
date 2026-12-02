@@ -1,15 +1,13 @@
 """Find public evidence tied to the same employer as the job posting."""
-import logging
 import os
 import re
 from functools import lru_cache
 from time import time
 
+from .telemetry import event
 from . import exa_client
 from .collector import ats_lead
 from .web_postings import employer_brand, public_url, registrable_domain
-
-LOG = logging.getLogger(__name__)
 
 
 def linked_employer(text, board_url):
@@ -28,8 +26,8 @@ def _research(query, official_domain, board_url, company, _day):
             "contents": {"text": {"maxCharacters": 4500}, "highlights": True},
             **({"includeDomains": [official_domain]} if official_domain else {}),
         })
-    except exa_client.ExaError as error:
-        LOG.warning("Employer research unavailable: %s", error)
+    except exa_client.ExaError:
+        event("employer_research_unavailable", level="warn", provider="exa", reason="provider_failed")
         return ()
 
     sources = []

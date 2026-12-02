@@ -1,0 +1,80 @@
+from contextlib import nullcontext
+import json
+from unittest.mock import Mock
+
+from fastapi.testclient import TestClient
+from psycopg import OperationalError
+import pytest
+
+from rolewatch import api, telemetry
+
+REQUEST_ID = "f7e62e72-3141-4f17-9fb8-fc2581331244"
+
+
+def test_api_validation_logs_safe_reason_and_propagates_request_id(capsys):
+    prompt = "Private search preferences." * 100
+    response = TestClient(api.app).post("/api/profile/work-suggestions", json={"prompt": prompt},
+                                        headers={"x-request-id": REQUEST_ID})
+
+    assert response.status_code == 422
+    assert response.headers["x-request-id"] == REQUEST_ID
+    logs = capsys.readouterr().out
+    assert prompt not in logs
+    event = json.loads(logs)
+    assert event["request_id"] == REQUEST_ID
+    assert event["route"] == "/api/profile/work-suggestions"
+    assert event["status"] == 422
+    assert event["reason"] == "validation_error"
+
+
+def test_resume_preview_logs_rejected_suggestion_without_document_text(monkeypatch, capsys):
+    source = "Built a scheduled reporting pipeline in Python."
+    reader = Mock()
+    reader.invoke.return_value = {"experience": [
+        {"source": source, "text": "Developed a scheduled Python reporting pipeline."},
+        {"source": "Led a Kubernetes migration.", "text": "Migrated workloads to Kubernetes."},
+    ], "skills": ["Python"]}
+    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
+    monkeypatch.setattr(api, "db", nullcontext)
+    monkeypatch.setattr(api, "profile_data", lambda _: {"facts": [], "languages": []})
+    monkeypatch.setattr(api.resume, "resume_reader", lambda _: reader)
+
+    response = TestClient(api.app).post("/api/profile/resume/preview", json={"text": source},
+                                        headers={"x-request-id": REQUEST_ID})
+
+    assert response.status_code == 200
+    logs = capsys.readouterr().out
+    rejected, = [record for record in map(json.loads, logs.splitlines())
+                 if record["message"] == "resume_suggestions_rejected"]
+    assert rejected["request_id"] == REQUEST_ID
+    assert rejected["source_not_found_count"] == 1
+    assert source not in logs
+    assert "Kubernetes" not in logs
+
+
+def test_database_failure_logs_reason_and_hides_connection_details(monkeypatch, capsys):
+    details = "private connection details"
+    monkeypatch.setattr(api, "db", Mock(side_effect=OperationalError(details)))
+
+    response = TestClient(api.app).get("/api/health")
+
+    assert response.status_code == 500
+    logs = capsys.readouterr().out
+    assert details not in logs
+    event = json.loads(logs)
+    assert event["reason"] == "database_error"
+    assert event["request_id"] == response.headers["x-request-id"]
+
+
+def test_model_timeout_logs_timed_failure_with_run_id(capsys):
+    with pytest.raises(RuntimeError), telemetry.context(run_id="test-run"), telemetry.stage("model_call"):
+        raise RuntimeError("Model call failed") from TimeoutError("private provider detail")
+
+    logs = capsys.readouterr().out
+    assert "private provider detail" not in logs
+    event = json.loads(logs)
+    assert event["stage"] == "model_call"
+    assert event["run_id"] == "test-run"
+    assert event["outcome"] == "error"
+    assert event["reason"] == "timeout"
+    assert event["duration_ms"] >= 0

@@ -1,6 +1,5 @@
 """Grounded job assessment, conditional evidence research and durable human review."""
 import json
-import logging
 import os
 import re
 from decimal import Decimal
@@ -19,8 +18,7 @@ from .collector import EMPLOYMENT_HOURS, _COUNTRIES
 from .criteria import BELOW_MINIMUM_REASON, criteria_from, employer_countries, quoted_pay_below_minimum
 from .employer import research
 from .resume import profile_facts
-
-LOG = logging.getLogger(__name__)
+from .telemetry import event, stage
 
 
 class Evidence(BaseModel):
@@ -409,7 +407,8 @@ def posting_sources(posting):
 
 
 def invoke(model, prompt, data):
-    response = model.invoke([("system", prompt), ("human", json.dumps(data, ensure_ascii=False))])
+    with stage("model_call", provider="model"):
+        response = model.invoke([("system", prompt), ("human", json.dumps(data, ensure_ascii=False))])
     tokens = response["raw"].usage_metadata or {}
     return response["parsed"], {"model_calls": 1, "input_tokens": tokens.get("input_tokens", 0),
                                 "output_tokens": tokens.get("output_tokens", 0)}
@@ -462,8 +461,8 @@ def evaluate(state: State):
                 confirmed = PayConfirmation.model_validate(proof)
                 if confirmed.maximum == assessment.pay.maximum and confirmed.period == assessment.pay.period:
                     pay_gate = below_minimum(maximum, criteria["salary_minimum"], assessment.pay.quote, posting["url"])
-            except (APIError, ValueError) as exc:
-                LOG.warning("Pay confirmation unavailable for %s (%s)", posting["key"], type(exc).__name__)
+            except (APIError, ValueError):
+                event("pay_confirmation_unavailable", level="warn", reason="model_or_validation_failed")
     payroll_gate = None
     if (criteria["residence"] and criteria["exclude_local_payroll"] and (quote := assessment.local_payroll_quote)
             and len(quote.strip()) >= 5 and quote in posting["description"]):
@@ -543,8 +542,8 @@ def check_eligibility(state: State):
                     and (location["places"] or "work_location" not in decision)):
                 decision["work_location"] = location
         updates = {"result": decision}
-    except (APIError, ValueError) as exc:
-        LOG.warning("Eligibility follow-up unavailable for %s (%s)", posting["key"], type(exc).__name__)
+    except (APIError, ValueError):
+        event("eligibility_followup_unavailable", level="warn", reason="model_or_validation_failed")
     return {**updates, **{key: count + state.get(key, 0) for key, count in usage.items()}}
 
 
