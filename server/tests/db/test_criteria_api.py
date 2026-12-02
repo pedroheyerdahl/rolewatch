@@ -36,6 +36,16 @@ def resume_model(monkeypatch):
     monkeypatch.setattr(resume, "resume_reader", lambda _: SimpleNamespace(invoke=suggest))
 
 
+def test_retired_employer_exclusion_is_rejected(api_client):
+    settings = {"residence": "BR", "salary_minimum": 90000, "skills": ["Build data platforms"]}
+    assert api_client.put("/api/criteria", json=settings).status_code == 200
+    response = api_client.put("/api/criteria", json={
+        **settings, "employer_location_mode": "exclude", "employer_locations": ["BR"],
+    })
+    assert response.status_code == 422
+    assert api_client.get("/api/criteria").json()["employer_locations"] == []
+
+
 def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
     initial = api_client.get("/api/profile").json()
     assert "criteria" not in initial

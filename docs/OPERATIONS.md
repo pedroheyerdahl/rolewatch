@@ -34,7 +34,8 @@ Version 4 is the workspace baseline. Existing workspaces at version 4 or newer
 upgrade in place. For version 5, merge into `main` and let Railway run the
 API's pre-deploy migration after CI. The existing schedule column stays in
 upgraded databases so the running API and worker can finish during rollout.
-The new worker waits for the workspace upgrade. Version 5 pauses retired
+The new worker waits for the workspace upgrade. The database rejects saves
+with retired employer regions during rollout. Version 5 pauses retired
 schedule types. Re-enter any affected pay or employer location preferences
 in Settings.
 

@@ -495,6 +495,11 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
     )
 
 
+def assessment_version(posting, profile, policy, mode):
+    model = SEARCH_MODEL if mode == "model" else ""
+    return digest([posting, profile, policy, mode, model])
+
+
 def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
     raw = posting.get("raw") or {}
@@ -519,8 +524,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     if employment := posting_employment(raw):
         material["board_employment"] = employment
     profile = screening_profile(profile)
-    model = SEARCH_MODEL if mode == "model" else ""
-    version = digest([material, profile, POLICY, mode, model])
+    version = assessment_version(material, profile, POLICY, mode)
     if current and current["current_version"] == version:
         links = {"url": posting["url"], "application_url": posting.get("application_url")}
         if any(current[key] != value for key, value in links.items()):
@@ -541,7 +545,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
                                 (current["current_version"], POLICY)).fetchone()
         if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
-            same_context = digest([old_posting, old_profile, POLICY, mode, model]) == current["current_version"]
+            same_context = assessment_version(old_posting, old_profile, POLICY, mode) == current["current_version"]
             if same_context and old_profile == profile and screening_content(old_posting) == screening_content(material):
                 conn.execute("UPDATE jobs SET url=%s,posting=%s WHERE id=%s AND posting IS DISTINCT FROM %s",
                              (posting["url"], Jsonb(posting), job_id, Jsonb(posting)))

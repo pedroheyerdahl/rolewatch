@@ -17,17 +17,26 @@ UPDATE profile
 SET data = jsonb_set(data, '{search_schedule,timezone}', '"America/Sao_Paulo"')
 WHERE data ? 'search_schedule' AND NULLIF(data#>>'{search_schedule,timezone}', '') IS NULL;
 
+CREATE OR REPLACE FUNCTION pg_temp.rolewatch_v5_criteria(settings jsonb)
+RETURNS jsonb LANGUAGE sql IMMUTABLE STRICT AS $$
+    SELECT CASE WHEN jsonb_typeof(settings) = 'object' THEN (
+        settings - ARRAY['employer_location_mode', 'employer_preference', 'salary_reference', 'salary_preferred']
+    ) || CASE
+        WHEN settings->>'employer_location_mode' = 'exclude'
+             OR settings->'employer_locations' ?| ARRAY['LATAM', 'EMEA', 'APAC', 'NORTH_AMERICA']
+        THEN '{"employer_locations":[]}'::jsonb
+        ELSE '{}'::jsonb
+    END ELSE settings END;
+$$;
+
 UPDATE profile
-SET data = jsonb_set(data, '{criteria}', (
-    (data->'criteria') - ARRAY['employer_location_mode', 'employer_preference', 'salary_reference', 'salary_preferred']
-) || CASE
-    WHEN data#>>'{criteria,employer_location_mode}' = 'exclude'
-         OR data#>'{criteria,employer_locations}' ?| ARRAY['LATAM', 'EMEA', 'APAC', 'NORTH_AMERICA']
-    THEN '{"employer_locations":[]}'::jsonb
-    ELSE '{}'::jsonb
-END)
-WHERE data->'criteria' ?| ARRAY['employer_location_mode', 'employer_preference', 'salary_reference', 'salary_preferred']
-   OR data#>'{criteria,employer_locations}' ?| ARRAY['LATAM', 'EMEA', 'APAC', 'NORTH_AMERICA'];
+SET data = jsonb_set(data, '{criteria}', pg_temp.rolewatch_v5_criteria(data->'criteria'))
+WHERE data->'criteria' IS DISTINCT FROM pg_temp.rolewatch_v5_criteria(data->'criteria');
+
+-- The v4 API can still be serving requests after Railway commits this migration.
+ALTER TABLE profile ADD CONSTRAINT profile_current_employer_locations CHECK (
+    NOT COALESCE(data#>'{criteria,employer_locations}' ?| ARRAY['LATAM', 'EMEA', 'APAC', 'NORTH_AMERICA'], false)
+);
 
 UPDATE jobs SET posting = jsonb_set(posting, '{location_scope}', '"eligible"')
 WHERE posting->>'location_scope' = 'brazil';

@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from openai import OpenAIError
 from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .telemetry import context, event, stage
 from . import resume
@@ -761,8 +761,12 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
         raise HTTPException(502, "Could not suggest search targets. Try again or enter your own titles and responsibilities.") from exc
 
 
+class SearchCriteriaRequest(SearchCriteria):
+    model_config = ConfigDict(extra="forbid")
+
+
 @app.put("/api/criteria")
-def update_criteria(criteria: SearchCriteria):
+def update_criteria(criteria: SearchCriteriaRequest):
     settings = criteria.model_dump()
     if error := search_setup_error(settings):
         raise HTTPException(422, error)

@@ -195,6 +195,79 @@ def test_current_workspace_upgrade_preserves_screening_history_and_search_checkp
         assert api.undo('opening', api.UndoRequest(version=version, decision_id=screened_restore), 'real') == {'undone': True}
 
 
+def test_workspace_upgrade_blocks_retired_region_writes_during_rollout(disposable_database, monkeypatch):
+    from psycopg.errors import CheckViolation
+
+    with monkeypatch.context() as previous:
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:1])
+        workspace = new_workspace("user_old_client")
+    assert store.migrate_hosted() == 1
+    with store.bind_workspace(workspace), store.db() as conn:
+        profile = store.profile_data(conn)
+        with pytest.raises(CheckViolation), conn.transaction():
+            store.save_profile(conn, {**profile, "criteria": {"employer_locations": ["LATAM"]}})
+        store.save_profile(conn, {**profile, "criteria": {"employer_locations": ["BR"]}})
+        assert store.saved_criteria(conn)["employer_locations"] == ["BR"]
+    with store.bind_workspace(workspace):
+        insert_job("opening")
+        with store.db() as conn, pytest.raises(CheckViolation), conn.transaction():
+            conn.execute("INSERT INTO assessments(version,job_id,input) VALUES ('v1','opening',%s)",
+                         (Jsonb({"profile": {"criteria": {"employer_locations": ["LATAM"]}}}),))
+
+
+def test_workspace_upgrade_restarts_affected_screening_and_keeps_history_usable(disposable_database, monkeypatch):
+    from rolewatch import graph, matcher_replay
+
+    posting = {"key": "test:screening-upgrade", "url": "https://example.test/job", "title": "Engineer",
+               "company": "Example", "salary": "Not disclosed", "description": "Build data platforms."}
+    brief = {"facts": [], "languages": [], "criteria": {"residence": "BR", "employer_locations": ["LATAM"]}}
+    with monkeypatch.context() as previous:
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:1])
+        workspace = new_workspace("user_old_assessment")
+        with store.bind_workspace(workspace), store.db() as conn:
+            run = store.enqueue_run(conn, "search")
+            for key, version, state in (("history", "a" * 64, "complete"), ("interrupted", "b" * 64, "running")):
+                conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting) VALUES (%s,%s,%s,%s,%s,%s)",
+                             (key, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)))
+                conn.execute("INSERT INTO assessments(version,job_id,run_id,state,input,result) VALUES (%s,%s,%s,%s,%s,%s)",
+                             (version, key, run, state, Jsonb({"posting": {**posting, "key": key}, "profile": brief,
+                              "policy": store.POLICY, "mode": "manual"}), Jsonb({"outcome": "strong"}) if state == "complete" else None))
+            store.record_status(conn, "history", "Submitted")
+            store.record_presence(conn, "source", ["interrupted"])
+
+    assert store.migrate_hosted() == 1
+    with store.bind_workspace(workspace), store.db() as conn:
+        historical, = conn.execute(matcher_replay.REPLAY_ROWS).fetchall()
+        assert graph.facts_gate(historical["input"]["posting"], historical["input"]["profile"]) is None
+        current = worker.claim(conn, "assessments")
+        assert current["version"] != "b" * 64 and current["job_id"] == "interrupted" and current["actionable"]
+        assert graph.facts_gate(current["input"]["posting"], current["input"]["profile"]) is None
+        assert conn.execute("SELECT state FROM assessments WHERE version=%s", ("b" * 64,)).fetchone()["state"] == "superseded"
+
+
+@pytest.mark.parametrize("has_evidence", [False, True])
+def test_workspace_upgrade_keeps_legacy_resume_fact_on_reimport(disposable_database, monkeypatch, has_evidence):
+    from rolewatch import resume
+
+    source = "Built production retrieval services and shipped a hybrid search API."
+    text = "At Example: " + ("Shipped a hybrid search API." if has_evidence else source)
+    evidence = [{"id": "cv-example", "source": source, "owned": False}] if has_evidence else []
+    with monkeypatch.context() as previous:
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:1])
+        workspace = new_workspace("user_old_resume")
+        with store.bind_workspace(workspace), store.db() as conn:
+            store.save_profile(conn, {"facts": [{"id": "cv-example", "text": text}], "languages": [],
+                "resume_evidence": evidence})
+    assert store.migrate_hosted() == 1
+    with store.bind_workspace(workspace), store.db() as conn:
+        profile = store.profile_data(conn)
+        fact_id = resume.fact_id(source)
+        assert profile["resume_evidence"] == [{**entry, "id": fact_id} for entry in evidence]
+        request = resume.ResumeImport(filename="same.pdf", candidates=[{"source": source, "text": source}])
+        updated = resume.merge(profile, request, "today")
+        assert updated["facts"] == [{"id": fact_id, "text": text}]
+
+
 def test_current_workspace_upgrade_keeps_tracked_posting_identity(disposable_database, monkeypatch):
     requisition = '990a102e-3596-49ac-b527-9addc25771c4'
     native = {'company': 'Straße Labs', 'title': 'Data Engineer', 'key': 'ashby:test:' + requisition,
