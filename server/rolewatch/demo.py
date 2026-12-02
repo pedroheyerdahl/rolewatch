@@ -20,6 +20,8 @@ _ROWS = [
     ("modest", "Principal Data Engineer", "Harbor Analytics", "Latin America remote", "Own production data platform architecture and critical ingestion systems. Brazil eligible. Salary USD 138000 annually.", ["BR"], "brazil", 138000),
     ("context", "Senior Knowledge Systems Engineer", "Index Works", "Global remote", "Build production retrieval, ontology and knowledge graph services for AI products. Brazil is eligible. Compensation undisclosed.", ["BR"], "brazil", None),
 ]
+_PLACES = {"agent": ["Anywhere"], "data": ["Brazil"], "ambiguous": [], "incidental": ["Anywhere"],
+           "german": ["Germany"], "lowpay": ["Brazil"], "modest": ["Latin America"], "context": ["Anywhere"]}
 
 def demo_postings(source: dict) -> list[dict]:
     if source.get("id") != "fixture-board":
@@ -27,6 +29,8 @@ def demo_postings(source: dict) -> list[dict]:
     jobs = []
     for key, title, company, location, description, countries, scope, salary in _ROWS:
         jobs.append({"key": key, "title": title, "company": company, "url": f"https://demo.rolewatch.test/jobs/{key}", "location": location, "description": description, "salary": f"${salary // 1000}k/year" if salary else "Not disclosed", "countries": countries, "location_scope": scope, "salary_usd_max": salary, "raw": {"demo": True}})
+        jobs[-1]["work_location"] = {"arrangement": "remote", "places": _PLACES[key],
+                                     "evidence": {"quote": location, "source_url": jobs[-1]["url"]}}
     jobs.insert(7, {**jobs[0], "key": "agent-mirror", "url": "https://demo.rolewatch.test/jobs/agent-mirror", "title": jobs[0]["title"]})
     return jobs
 

@@ -184,71 +184,22 @@ JOB_DATES = f"""
 """
 SALARY = "j.posting->>'salary'"
 
-# Existing assessments have a quote instead of a structured location finding.
-LEGACY_REGION = r"anywhere in the world|worldwide|global(?:ly)?|anywhere|latin[ -]america|latam|américa latina|brazil|brasil|mexico|united states|europe"
-LEGACY_BODY_LOCATION = (
-    r"(?:^|[.!?\n]\s*|\myou (?:can|may) )(?:location:[[:blank:]]*)?"
-    r"((work remotely (?:from|across|in)|remote (?:work from|within|across)|work from(?= anywhere)|"
-    r"this (?:remote )?(?:role|position) is open to candidates (?:based )?in|"
-    rf"remote(?= (?:{LEGACY_REGION})(?:[.!?\n]|$))) (?:anywhere in (?!the world\M))?({LEGACY_REGION}))"
-    r"(?![[:alnum:]_-]|\s+(?:in|within|except|excluding|and|or)\M|\s*[/,&])"
-)
-LEGACY_QUOTED_AREA = (
-    r"(?:^|[|;]\s*)(?:(?:remote(?:\s*[-:,(·–—]\s*|\s+(?:(?:from|within|across|in)\s+)?)|"
-    r"work remotely (?:from|in|across) |(?:.+, )?you can (?:work|do the job) from your home in )"
-    r"(?:anywhere in (?!the world\M))?([^|;!?]+?)[.)\s]*|([^|;!?]+?)[\s,(·:–—-]+remote\)?)\s*(?=[|;]|$)"
-)
-WORK_LOCATION_JOIN = rf"""
-    CROSS JOIN LATERAL (SELECT a.result->'work_location' AS finding,
-        a.result#>>ARRAY['remote_evidence','quote'] AS quote, j.posting->>'workplace' AS workplace,
-        j.posting->>'location_evidence' AS structured, j.posting->>'location' AS advertised) src
-    LEFT JOIN LATERAL (SELECT regexp_match(j.posting->>'description', '{LEGACY_BODY_LOCATION}', 'i') AS scope
-        WHERE src.finding IS NULL) body ON true
-    CROSS JOIN LATERAL (SELECT COALESCE(src.finding->>'arrangement', CASE
-        WHEN body.scope[2] ~* '\mremote(?:ly)?\M' OR body.scope[2] ILIKE 'work from'
-             OR concat_ws('|',src.structured,src.advertised) ~* '[|;]\s*remote\s*[,:-]' THEN 'remote'
-        WHEN src.workplace IN ('hybrid','onsite') THEN src.workplace
-        WHEN src.workplace='remote' OR concat_ws('|',src.quote,src.structured,src.advertised) ~* '\mremote(?:ly)?\M'
-             OR (a.result->>'location_scope'='brazil' AND src.quote IS NOT NULL) THEN 'remote'
-    END) AS kind) arrangement
-    LEFT JOIN LATERAL (
-        SELECT area, COALESCE(value, area) AS evidence, source_url FROM (VALUES
-            (0, body.scope[1], j.url, body.scope[3]),
-            (1, src.quote, COALESCE(a.result#>>ARRAY['remote_evidence','source_url'], j.url), NULL),
-            (2, src.structured, j.url, NULL), (3, src.advertised, j.url, NULL),
-            (4, NULL, j.url, CASE WHEN arrangement.kind IS DISTINCT FROM 'remote'
-                                 THEN COALESCE(src.structured,src.advertised)
-                                 WHEN src.workplace='remote' THEN src.structured END)
-        ) AS sources(priority, value, source_url, explicit_area)
-        CROSS JOIN LATERAL (SELECT COALESCE(explicit_area, CASE WHEN arrangement.kind='remote'
-          AND (priority=1 OR value ~* '\mremote\M' OR value=src.structured AND src.workplace='remote') THEN COALESCE(
-            (regexp_match(value, '^(?:{LEGACY_REGION}|BR|US|USA|U\.S\.?)$', 'i'))[1],
-            (SELECT string_agg(COALESCE(parts[1],parts[2]), '|' ORDER BY position)
-             FROM regexp_matches(value, '{LEGACY_QUOTED_AREA}', 'gi') WITH ORDINALITY AS matches(parts, position))
-        ) END) AS area) hint
-        WHERE src.finding IS NULL AND lower(btrim(area)) NOT IN ('','not disclosed','work','role','job','only','fully','hybrid','optional')
-        ORDER BY priority LIMIT 1
-    ) legacy ON true
-    CROSS JOIN LATERAL (SELECT ARRAY(SELECT CASE lower(btrim(place))
-        WHEN 'global' THEN 'Anywhere' WHEN 'globally' THEN 'Anywhere' WHEN 'worldwide' THEN 'Anywhere'
-        WHEN 'anywhere' THEN 'Anywhere' WHEN 'anywhere in the world' THEN 'Anywhere'
-        WHEN 'latam' THEN 'Latin America' WHEN 'latin america' THEN 'Latin America' WHEN 'latin-america' THEN 'Latin America'
-        WHEN 'américa latina' THEN 'Latin America'
-        WHEN 'br' THEN 'Brazil' WHEN 'brasil' THEN 'Brazil' WHEN 'brazil' THEN 'Brazil'
-        WHEN 'us' THEN 'United States' WHEN 'usa' THEN 'United States' WHEN 'u.s' THEN 'United States'
-        ELSE btrim(place) END FROM unnest(CASE WHEN src.finding IS NOT NULL
-            THEN ARRAY(SELECT jsonb_array_elements_text(src.finding->'places'))
-            ELSE regexp_split_to_array(legacy.area, '[|;]|[[:blank:]]+(?:or|/)[[:blank:]]+', 'i') END) AS place
-        WHERE lower(btrim(place)) NOT IN ('','not disclosed','remote','onsite','hybrid')) AS names,
-        CASE arrangement.kind WHEN 'remote' THEN 'Remote' WHEN 'onsite' THEN 'On-site' WHEN 'hybrid' THEN 'Hybrid' END AS mode) geo
+WORK_LOCATION_JOIN = f"""
+    CROSS JOIN LATERAL (SELECT COALESCE(a.result->'work_location',
+        CASE WHEN {DEMO_JOB} THEN j.posting->'work_location' END) AS finding) saved
+    CROSS JOIN LATERAL (SELECT ARRAY(SELECT jsonb_array_elements_text(saved.finding->'places')) AS names,
+        CASE COALESCE(saved.finding->>'arrangement',
+            CASE WHEN a.result->>'location_scope'='brazil' AND a.result ? 'remote_evidence' THEN 'remote'
+                 ELSE j.posting->>'workplace' END)
+        WHEN 'remote' THEN 'Remote' WHEN 'hybrid' THEN 'Hybrid' WHEN 'onsite' THEN 'On-site' END AS mode) geo
     CROSS JOIN LATERAL (SELECT
         CASE WHEN geo.mode='Remote' AND geo.names=ARRAY['Anywhere'] THEN 'Remote anywhere'
              ELSE concat(geo.mode || ' · ', COALESCE(NULLIF(array_to_string(geo.names, ' / '),''),'Location unclear')) END AS location,
         CASE WHEN geo.mode='Remote' AND geo.names=ARRAY['Anywhere'] THEN ARRAY['Remote anywhere']
-             ELSE ARRAY(SELECT DISTINCT concat(geo.mode || ' · ', place)
+             ELSE ARRAY(SELECT concat(geo.mode || ' · ', place)
                    FROM unnest(CASE WHEN cardinality(geo.names)=0 THEN ARRAY['Location unclear'] ELSE geo.names END) AS place) END AS places,
-        COALESCE(src.finding#>>ARRAY['evidence','source_url'],legacy.source_url) AS source_url,
-        COALESCE(src.finding#>>ARRAY['evidence','quote'],legacy.evidence) AS evidence) work_location
+        saved.finding#>>ARRAY['evidence','source_url'] AS source_url,
+        saved.finding#>>ARRAY['evidence','quote'] AS evidence) work_location
 """
 JOB_CARD_COLUMNS = f"""
        j.id,j.title,j.company,j.url,work_location.location,
@@ -391,7 +342,7 @@ def job_detail(conn, job_id, workspace):
                    EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS has_live_source,
                    (a.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
-                   work_location.evidence AS location_evidence,
+                   COALESCE(work_location.evidence, j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
                    COALESCE(a.result, '{{}}') AS result {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {IN_WORKSPACE}""",
         {"id": job_id, "demo": workspace == "demo"}).fetchone()
     if not job:
