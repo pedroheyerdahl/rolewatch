@@ -8,8 +8,9 @@ from psycopg.types.json import Jsonb
 
 from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, PartialBoardRead, _fetch_json, _opening_path,
                         _parts, ats_lead, collect, collect_boards, greenhouse_embed_url, posting_key)
+from .config import TRUSTED_EMPLOYER_DOMAINS, search_ai_enabled
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
-from .web_postings import employer_brand, first_party_employers, public_url, verify_pages
+from .web_postings import employer_brand, public_url, verify_pages
 from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence)
 from .telemetry import failure_reason, source_failure_category
@@ -60,8 +61,8 @@ def hacker_news(previous_ids):
     fresh = [item for item in dict.fromkeys(ids) if item not in previous_ids]
     with ThreadPoolExecutor(max_workers=4) as pool:
         stories = list(pool.map(lambda item: _fetch_json(f"{_HN_API}/item/{item}.json"), fresh))
-    web_employers = (first_party_employers() if os.getenv("EXA_API_KEY", "").strip()
-                     and os.getenv("ROLEWATCH_MODEL", "").strip() else {})
+    web_employers = (TRUSTED_EMPLOYER_DOMAINS if os.getenv("EXA_API_KEY", "").strip()
+                     and search_ai_enabled() else {})
     leads = []
     for story in stories:
         if (isinstance(story, dict) and story.get("type") == "job" and not story.get("dead")

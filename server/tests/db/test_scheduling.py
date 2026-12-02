@@ -90,11 +90,12 @@ def test_first_recurring_search_queues_at_the_scheduled_minute(settings, conn):
     assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "search"}]
 
 
-def test_saved_schedule_overrides_the_environment_and_can_pause(api_client, monkeypatch):
-    assert api_client.get("/api/schedule").json() == {"times": ["08:00", "19:00"], "timezone": "America/Sao_Paulo"}
-    assert api_client.put("/api/schedule", json={"times": ["25:30"]}).status_code == 422
-    assert api_client.put("/api/schedule", json={"times": ["19:00", "08:00", "08:00"]}).status_code == 200
+def test_only_a_user_saved_schedule_enables_automatic_search(api_client, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_SEARCH_TIMES", "12:00")
+    assert api_client.get("/api/schedule").json() == {"times": [], "timezone": None}
+    assert api_client.put("/api/schedule", json={"times": ["25:30"]}).status_code == 422
+    assert api_client.put("/api/schedule", json={"times": ["19:00", "08:00", "08:00"],
+                                                "timezone": "America/Sao_Paulo"}).status_code == 200
     assert api_client.get("/api/schedule").json() == {"times": ["08:00", "19:00"], "timezone": "America/Sao_Paulo"}
     assert api_client.put("/api/schedule", json={"times": []}).status_code == 200
     assert api_client.get("/api/schedule").json()["times"] == []

@@ -532,6 +532,8 @@ def legacy_owner(disposable_database):
 
 def test_adopt_legacy_owner_preserves_history_and_schedule(legacy_owner):
     database_name, criteria, config = legacy_owner
+    with store.db() as conn:
+        conn.execute("UPDATE profile SET search_times=ARRAY['08:00', '19:00']")
     with pytest.raises(RuntimeError, match='Expected database'):
         store.adopt_legacy_workspace('user_owner', expected_database='wrong-database')
     workspace_id = store.adopt_legacy_workspace('user_owner', expected_database=database_name)

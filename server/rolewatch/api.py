@@ -21,6 +21,7 @@ from .telemetry import context, event, stage
 from . import resume
 from .auth import authenticated_workspace, pilot_enabled, workos_config
 from .collector import SOURCE_KINDS, watchable_board
+from .config import SEARCH_MODEL, search_ai_enabled
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, LEGACY_EMPLOYER_REGIONS, SearchCriteria, Term,
     has_retired_employer_exclusions, search_setup_error,
@@ -750,8 +751,7 @@ def get_criteria():
 
 @app.post("/api/profile/work-suggestions")
 def work_suggestions(request: SearchTargetPrompt, http_request: Request):
-    model = os.getenv("ROLEWATCH_MODEL", "").strip()
-    if not model:
+    if not search_ai_enabled():
         http_request.state.reason = "model_unconfigured"
         raise HTTPException(503, "AI suggestions are unavailable. You can enter your own titles and responsibilities below.")
     with db() as conn:
@@ -761,7 +761,7 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
         raise HTTPException(422, "Import a résumé or add and save profile experience first.")
     try:
         with stage("search_suggestions", provider="model"):
-            return suggest_search_targets(model, data, request.prompt)
+            return suggest_search_targets(SEARCH_MODEL, data, request.prompt)
     except (OpenAIError, ValueError) as exc:
         http_request.state.reason = "suggestions_failed"
         raise HTTPException(502, "Could not suggest search targets. Try again or enter your own titles and responsibilities.") from exc

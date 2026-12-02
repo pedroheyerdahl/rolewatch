@@ -161,11 +161,10 @@ def test_screening_upgrade_revisits_old_workplace_gate_without_reprocessing_othe
     ("USD 80,000 per year", "USD 75,000 per year", False),
 ])
 def test_retired_embedding_field_does_not_invalidate_a_grounded_structured_pay_exclusion(
-        conn, monkeypatch, salary, quote, reuse):
+        conn, salary, quote, reuse):
     from psycopg.types.json import Jsonb
     from rolewatch import store
 
-    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     profile = {"facts": [], "languages": [], "criteria": {"residence": "US", "salary_minimum": 100000}}
     posting = {"key": "fixture:legacy-pay", "title": "Engineer", "company": "Example",
                "url": "https://example.test/engineer", "location": "Remote",
@@ -175,7 +174,7 @@ def test_retired_embedding_field_does_not_invalidate_a_grounded_structured_pay_e
     original = conn.execute("SELECT version,input FROM assessments WHERE run_id=%s", (run,)).fetchone()
     saved = original["input"]
     legacy_policy = "2026-12-grounded-workplace-and-pay"
-    legacy_version = store.digest([saved["posting"], saved["profile"], legacy_policy, "model", "fixture", ""])
+    legacy_version = store.digest([saved["posting"], saved["profile"], legacy_policy, "model", store.SEARCH_MODEL, ""])
     result = {"outcome": "excluded", "reason": "The published comparable annual maximum is below your minimum.",
               "evidence": [{"quote": quote, "fact_ids": [], "source_url": posting["url"]}]}
     conn.execute("UPDATE jobs SET current_version=%s WHERE current_version=%s", (legacy_version, original["version"]))
@@ -229,7 +228,8 @@ def test_worker_screens_with_saved_residence_and_pay(api_client, search_connecti
     from langgraph.checkpoint.memory import InMemorySaver
     from rolewatch import graph, store
 
-    monkeypatch.setenv("ROLEWATCH_MODEL", "worker-test")
+    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     assert api_client.put("/api/criteria", json={
         "residence": "BR", "salary_minimum": 110_000, "skills": ["Build production agent systems"],
@@ -507,7 +507,6 @@ def test_location_backfill_preserves_the_saved_screening(monkeypatch, conn, api_
     from psycopg.types.json import Jsonb
     from rolewatch import graph
 
-    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     posting = {**POSTING, "key": "fixture:location-backfill", "url": "https://example.test/location-backfill",
                "location": "Mexico", "workplace": "remote", "description": "We hire remotely across Latin America."}
@@ -532,11 +531,10 @@ def test_location_backfill_preserves_the_saved_screening(monkeypatch, conn, api_
     assert (detail["location"], detail["location_source"]) == ("Remote · Latin America", posting["url"])
 
 
-def test_worker_recovery_requeues_interrupted_work_only(monkeypatch, conn):
+def test_worker_recovery_requeues_interrupted_work_only(conn):
     from psycopg.types.json import Jsonb
     from rolewatch.store import posting_id
 
-    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
     posting = {**POSTING, "key": "fixture:recovery", "url": "https://example.test/recovery", "location": "Hong Kong"}
     job_id = posting_id(posting)
     conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)

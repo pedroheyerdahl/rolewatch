@@ -34,7 +34,6 @@ def test_resume_preview_logs_rejected_suggestion_without_document_text(monkeypat
         {"source": source, "text": "Developed a scheduled Python reporting pipeline."},
         {"source": "Led a Kubernetes migration.", "text": "Migrated workloads to Kubernetes."},
     ], "skills": ["Python"]}
-    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(api, "db", nullcontext)
     monkeypatch.setattr(api, "profile_data", lambda _: {"facts": [], "languages": []})
     monkeypatch.setattr(api.resume, "resume_reader", lambda _: reader)
