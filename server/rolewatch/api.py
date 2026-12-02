@@ -14,12 +14,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse
 from openai import OpenAIError
-from opentelemetry.trace import StatusCode
 from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, field_validator
 
-from .telemetry import context, event, http_span, stage
+from .telemetry import context, event, stage
 from . import resume
 from .auth import authenticated_workspace, pilot_enabled, workos_config
 from .baseline import router as baseline_router
@@ -67,29 +66,20 @@ async def observe_request(request: Request, call_next):
     except ValueError:
         request_id = str(uuid4())
     started = time.monotonic()
-    status = 500
-    with context(request_id=request_id), http_span(request.headers) as span:
-        span.set_attribute('rolewatch.request_id', request_id)
+    with context(request_id=request_id):
         try:
-            try:
-                response = await call_next(request)
-            except Exception as exc:
-                request.state.reason = "database_error" if isinstance(exc, DatabaseError) else "unhandled_error"
-                response = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
-            status = response.status_code
-            span.set_attribute('http.response.status_code', status)
-            if status >= 500:
-                span.set_status(StatusCode.ERROR)
-            response.headers["x-request-id"] = request_id
-            return response
-        finally:
-            route = request.scope.get("route")
-            span.set_attribute('http.route', getattr(route, "path", "unmatched"))
-            event("request_completed", level="error" if status >= 500 else "info",
-                  method=request.method if request.method in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} else "OTHER",
-                  route=getattr(route, "path", "unmatched"), status=status,
-                  reason=getattr(request.state, "reason", None),
-                  duration_ms=round((time.monotonic() - started) * 1000))
+            response = await call_next(request)
+        except Exception as exc:
+            request.state.reason = "database_error" if isinstance(exc, DatabaseError) else "unhandled_error"
+            response = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+        status = response.status_code
+        response.headers["x-request-id"] = request_id
+        event("request_completed", level="error" if status >= 500 else "info",
+              method=request.method if request.method in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} else "OTHER",
+              route=getattr(request.scope.get("route"), "path", "unmatched"), status=status,
+              reason=getattr(request.state, "reason", None),
+              duration_ms=round((time.monotonic() - started) * 1000))
+        return response
 
 
 @app.exception_handler(RequestValidationError)
@@ -827,11 +817,7 @@ async def create_resume_preview(request: Request):
         request.state.reason = "resume_dependency_unavailable"
         raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
-        reasons = {
-            "A suggested experience statement is not supported by the résumé.": "resume_experience_unsupported",
-            "A suggested skill is not supported by the résumé.": "resume_skill_unsupported",
-        }
-        request.state.reason = reasons.get(str(exc), "resume_parse_invalid" if phase == "parse" else "resume_invalid")
+        request.state.reason = "resume_parse_invalid" if phase == "parse" else "resume_invalid"
         raise HTTPException(422, str(exc)) from exc
 
 

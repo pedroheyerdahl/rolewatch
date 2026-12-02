@@ -13,12 +13,7 @@
 
 `/api/health` checks database connectivity. Use worker heartbeats for progress and Run details for outcomes, including board failures in completed runs. Keep URLs, payloads, filenames, résumé text, prompts, and exception messages out of telemetry.
 
-## Optional Railway tracing
-
-Enable manual tracing for the web, API, and worker services. The API and worker export spans when Railway supplies `OTEL_EXPORTER_OTLP_ENDPOINT`. The API joins sampled upstream traces. Match separate worker traces to requests by `run_id`.
-
 ## Smoke checks
 
 1. In a disposable Compose project without provider keys, open `/api/health` through the web service and match the web and API request IDs.
 2. Run the [worker restart replay](../README.md#develop-and-verify) and check worker events by run ID.
-3. After enabling tracing, match a sampled API trace to its request log and a demo worker trace to its run log.

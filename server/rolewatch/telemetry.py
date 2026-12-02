@@ -1,19 +1,14 @@
 """Small, content-free operational events for Railway and local logs."""
 import json
 import logging
-import os
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from urllib.error import URLError
 
-from opentelemetry import trace
-from opentelemetry.trace import SpanKind, Status, StatusCode
-from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
-
 _context = ContextVar('telemetry_context', default={})
-_FIELDS = {'trace_id', 'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'method', 'status',
-           'reason', 'stage', 'outcome', 'duration_ms', 'count', 'seen', 'queued', 'attempt',
+_FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'method', 'status',
+           'reason', 'stage', 'outcome', 'duration_ms', 'seen', 'attempt',
            'kind', 'queue_age_ms', 'recovered_runs', 'recovered_assessments', 'provider',
            'queued_runs', 'queued_assessments', 'source_length_count', 'source_not_found_count',
            'rewrite_length_count', 'skill_length_count', 'skill_not_found_count'}
@@ -23,9 +18,6 @@ _LEVELS = {'info': logging.INFO, 'warn': logging.WARNING, 'error': logging.ERROR
 class JsonEventHandler(logging.Handler):
     def emit(self, record):
         values = {**_context.get(), **{key: record.__dict__[key] for key in _FIELDS if key in record.__dict__}}
-        span_context = trace.get_current_span().get_span_context()
-        if span_context.is_valid:
-            values['trace_id'] = format(span_context.trace_id, '032x')
         level = 'warn' if record.levelno == logging.WARNING else record.levelname.lower()
         print(json.dumps({'message': record.getMessage(), 'level': level,
                           **{key: value for key, value in values.items() if key in _FIELDS and value is not None}},
@@ -42,19 +34,6 @@ def event(message, *, level='info', **fields):
     _logger.log(_LEVELS[level], message, extra={key: value for key, value in fields.items() if key in _FIELDS})
 
 
-tracer = trace.get_tracer(__name__)
-if os.getenv('OTEL_EXPORTER_OTLP_ENDPOINT'):
-    try:
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
-        provider = TracerProvider()
-        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
-        tracer = provider.get_tracer(__name__)
-    except Exception:
-        event('tracing_setup_failed', level='error')
-
-
 @contextmanager
 def context(**fields):
     token = _context.set({**_context.get(), **fields})
@@ -62,14 +41,6 @@ def context(**fields):
         yield
     finally:
         _context.reset(token)
-
-
-@contextmanager
-def http_span(headers):
-    parent = TraceContextTextMapPropagator().extract({key: headers[key] for key in ('traceparent', 'tracestate') if key in headers})
-    with tracer.start_as_current_span('http.request', context=parent, kind=SpanKind.SERVER,
-                                      record_exception=False, set_status_on_exception=False) as span:
-        yield span
 
 
 def failure_reason(exc):
@@ -102,19 +73,12 @@ def classify_failure(exc):
 @contextmanager
 def stage(name, **fields):
     start = time.monotonic()
-    with tracer.start_as_current_span(name, record_exception=False, set_status_on_exception=False) as span:
-        for key in ('request_id', 'run_id', 'workspace_id', 'assessment_id'):
-            if value := _context.get().get(key):
-                span.set_attribute('rolewatch.' + key, value)
-        try:
-            yield
-        except Exception as exc:
-            reason = failure_reason(exc)
-            span.set_status(Status(StatusCode.ERROR))
-            span.set_attribute('error.reason', reason)
-            event('stage_completed', level='error', stage=name, outcome='error', reason=reason,
-                  duration_ms=round((time.monotonic() - start) * 1000), **fields)
-            raise
-        else:
-            event('stage_completed', stage=name, outcome='ok',
-                  duration_ms=round((time.monotonic() - start) * 1000), **fields)
+    try:
+        yield
+    except Exception as exc:
+        event('stage_completed', level='error', stage=name, outcome='error', reason=failure_reason(exc),
+              duration_ms=round((time.monotonic() - start) * 1000), **fields)
+        raise
+    else:
+        event('stage_completed', stage=name, outcome='ok',
+              duration_ms=round((time.monotonic() - start) * 1000), **fields)

@@ -22,12 +22,6 @@ async function proxy(request: NextRequest, context: RouteContext) {
     if (path[0] === 'profile' && path[1] === 'work-suggestions') route = 'profile/work-suggestions';
     const destination = `${apiOrigin()}/api/${path.map(encodeURIComponent).join('/')}${request.nextUrl.search}`;
     const headers = new Headers({ 'x-request-id': requestId });
-    const traceparent = request.headers.get('traceparent');
-    if (traceparent && /^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/.test(traceparent)) {
-      headers.set('traceparent', traceparent);
-      const tracestate = request.headers.get('tracestate');
-      if (tracestate && tracestate.length <= 512) headers.set('tracestate', tracestate);
-    }
     if (pilotEnabled()) {
       const session = await withAuth();
       if (!session.user) {
