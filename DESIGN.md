@@ -46,6 +46,24 @@ ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test tests/inbox.spec
 The traces show the same example job in the desktop split view and the phone
 queue and details. Open a trace with `npx playwright show-trace <path-to-trace.zip>`.
 
+### Debug a browser failure
+
+Playwright writes failure traces to `web/test-results/**/trace.zip`. Open the
+failed GitHub Actions run and look under **Summary → Artifacts** for
+`playwright-failure-traces`. CI keeps the artifact for seven days.
+
+From `web/`, replace `RUN_ID` with the number at the end of the run URL:
+
+```sh
+gh run download RUN_ID --name playwright-failure-traces --dir data/ci-traces/RUN_ID
+find data/ci-traces/RUN_ID -name trace.zip
+npx playwright show-trace path/to/trace.zip
+```
+
+Open the archive for the failing test and inspect the failed action, page
+snapshot, console, and network response. If the run has no trace, check the
+browser job logs and reproduce the failing test locally with `--trace on`.
+
 ### Capture the inbox
 
 Use the same capture command on the baseline and each design preview. It opens
