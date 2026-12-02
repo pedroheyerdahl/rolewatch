@@ -139,6 +139,7 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
     assert output["assessment"]["outcome"] == "strong"
     assert (output["model_calls"], output["input_tokens"], output["output_tokens"]) == (1, 6, 2)
     (system, prompt), (_, payload) = sent[0]
+    assert payload.count(json.dumps(postings["agent"]["description"])[1:-1]) == 1
     assert json.loads(payload)["search_criteria"] == wanted.model_dump(exclude={"salary_target", "pay_period"})
     # The instructions stay generic. Any role named in them would override the criteria.
     for term in wanted.titles + wanted.skills + SearchCriteria().titles + SearchCriteria().avoid:

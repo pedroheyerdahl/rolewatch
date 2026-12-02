@@ -145,9 +145,9 @@ Provide employer_name as the actual employer's name, copied from the posting whe
 available. Leave it null when the employer is unnamed. An ATS account, recruiter or
 publisher does not identify the company that employs the candidate.
 
-Use supplied posting and profile facts only. Copy evidence exactly and contiguously
-from the job description and cite only supplied profile fact IDs. Each work-history
-responsibility_fact_ids entry refers to the corresponding text in profile_facts.
+Use supplied posting and profile facts only. Read the job description in the body of sources[0].text.
+Copy evidence exactly and contiguously from the job description and cite only supplied profile fact IDs.
+Each work-history responsibility_fact_ids entry refers to the corresponding text in profile_facts.
 Use strong when the primary work matches and the profile supports the role clearly.
 Use plausible when the work matches and the profile supports a credible fit with
 ordinary gaps or uncertainty. Both need a relevant profile fact and an exact
@@ -440,7 +440,7 @@ def evaluate(state: State):
         for role in profile.get("work_history", [])
     ]
     data = {
-        "title": posting["title"], "company": posting["company"], "description": posting["description"],
+        "title": posting["title"], "company": posting["company"],
         "workplace": posting.get("workplace"),
         "advertised_location": posting.get("location_evidence") or posting.get("location"),
         "sources": posting_sources(posting), "published_pay": posting["salary"],
