@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { api } from './api-client';
 
 type Counts = { total: number; inbox: number; screened_out: number };
@@ -11,26 +11,18 @@ type Response = { history: History; ranking: Ranking };
 const percent = (value: number) => (value * 100).toFixed(1) + '%';
 
 export default function RankingHistory() {
-  const [data, setData] = useState<Response | null>(null);
+  const { data, error, isFetching, isPending, refetch } = useQuery({
+    queryKey: ['ranking-history'],
+    queryFn: ({ signal }) => api<Response>('baseline', { signal }),
+  });
   const history = data?.history;
   const ranking = data?.ranking;
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  async function loadHistory() {
-    setLoading(true);
-    setError('');
-    try { setData(await api<Response>('baseline')); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Could not load ranking history'); }
-    finally { setLoading(false); }
-  }
-
-  useEffect(() => { void loadHistory(); }, []);
 
   return <section className="page-section baseline-page">
     <p className="section-intro">Compare Rolewatch’s screening with the jobs you applied to or explicitly skipped.</p>
-    {error && <p className="error" role="alert">{error}
-      <button className="quiet" disabled={loading} onClick={() => void loadHistory()}>Reload</button></p>}
-    {loading && <p role="status">Loading ranking history…</p>}
+    {error && <p className="error" role="alert">{error.message}
+      <button className="quiet" disabled={isFetching} onClick={() => void refetch()}>Reload</button></p>}
+    {isPending && <p role="status">Loading ranking history…</p>}
     {history && <section className="baseline-posting">
       <h2>Application history</h2>
       <table className="baseline-history">

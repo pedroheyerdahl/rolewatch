@@ -1,8 +1,9 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import type { Dispatch, FormEvent, KeyboardEvent, SetStateAction } from 'react';
 import type { Criteria } from './types';
-import { send } from './api-client';
+import { api, send } from './api-client';
 import { PayRange } from './pay-range';
 
 const employmentTypes = [
@@ -40,33 +41,32 @@ function Tags({ label, help, values, disabled, onChange }: {
 }
 
 export function CriteriaEditor({ criteria, busy, onSave, onChange, continueOnSave }: {
-  criteria: Criteria | null; busy: boolean; onSave: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  criteria: Criteria | null; busy: boolean; onSave: (event: FormEvent<HTMLFormElement>) => void;
   onChange: Dispatch<SetStateAction<Criteria | null>>;
   continueOnSave?: boolean;
 }) {
-  const [locationCatalog, setLocationCatalog] = useState<LocationCatalog | null>(null);
-  const [countryError, setCountryError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const countries = useQuery({
+    queryKey: ['countries', 'regions'],
+    queryFn: async ({ signal }) => {
+      const data = await api<LocationCatalog>('countries?include_regions=true', { signal });
+      if (!data.countries || !Object.keys(data.countries).length) throw new Error('Countries unavailable');
+      return data;
+    },
+  });
+  const locationCatalog = countries.data;
   const [addingCountry, setAddingCountry] = useState(false);
-  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
-  const [suggestionStatus, setSuggestionStatus] = useState('');
   const [suggestionPrompt, setSuggestionPrompt] = useState('');
   const [locationSearch, setLocationSearch] = useState('');
-  useEffect(() => {
-    let active = true;
-    setCountryError(false);
-    fetch('/api/countries?include_regions=true')
-      .then(response => { if (!response.ok) throw new Error('Countries unavailable'); return response.json(); })
-      .then(data => {
-        if (!data.countries || !Object.keys(data.countries).length) throw new Error('Countries unavailable');
-        if (active) setLocationCatalog(data);
-      })
-      .catch(() => { if (active) setCountryError(true); });
-    return () => { active = false; };
-  }, [attempt]);
+  const suggestions = useMutation({
+    mutationFn: () => send<{ work: string[]; titles: string[] }>('profile/work-suggestions', 'POST', { prompt: suggestionPrompt }),
+    onSuccess: ({ work, titles }) => onChange(current => current && { ...current, titles, skills: work }),
+  });
+  const loadingSuggestions = suggestions.isPending;
+  const suggestionStatus = suggestions.error?.message
+    ?? (suggestions.isSuccess ? 'Review and edit these suggestions, then save your search preferences.' : '');
 
-  if (countryError) return <section className="page-section">
-    <p role="alert">Could not load countries.</p><button type="button" onClick={() => setAttempt(value => value + 1)}>Retry</button>
+  if (countries.isError) return <section className="page-section">
+    <p role="alert">Could not load countries.</p><button type="button" onClick={() => void countries.refetch()}>Retry</button>
   </section>;
   if (!criteria || !locationCatalog) return <section className="page-section"><p>Loading search brief…</p></section>;
 
@@ -87,22 +87,8 @@ export function CriteriaEditor({ criteria, busy, onSave, onChange, continueOnSav
   const selectedLanguages = criteria.excluded_posting_languages || [];
   const languageOptions = languageCodes.map(code => [code, languageNames.of(code) || code] as const)
     .sort((a, b) => a[1].localeCompare(b[1]));
-  async function suggestTargets() {
-    setLoadingSuggestions(true);
-    setSuggestionStatus('');
-    try {
-      const { work, titles } = await send<{ work: string[]; titles: string[] }>('profile/work-suggestions', 'POST', { prompt: suggestionPrompt });
-      onChange(current => current && { ...current, titles, skills: work });
-      setSuggestionStatus('Review and edit these suggestions, then save your search preferences.');
-    } catch (reason) {
-      setSuggestionStatus(reason instanceof Error ? reason.message : 'Could not generate suggestions.');
-    } finally {
-      setLoadingSuggestions(false);
-    }
-  }
-
   return <section className="page-section criteria-page">
-    <form className="criteria-form" onSubmit={event => void onSave(event)}>
+    <form className="criteria-form" onSubmit={onSave}>
       <section className="criteria-group">
         <h3>Search targets</h3>
         <p>Ask AI to suggest role titles and responsibilities from your profile. Review the draft before saving.</p>
@@ -111,7 +97,7 @@ export function CriteriaEditor({ criteria, busy, onSave, onChange, continueOnSav
             onChange={event => setSuggestionPrompt(event.target.value)} />
         </label>
         <button type="button" className="quiet" disabled={busy || loadingSuggestions}
-          onClick={() => void suggestTargets()}>{loadingSuggestions ? 'Generating…' : 'Suggest search targets'}</button>
+          onClick={() => suggestions.mutate()}>{loadingSuggestions ? 'Generating…' : 'Suggest search targets'}</button>
         {suggestionStatus && <p role="status">{suggestionStatus}</p>}
         <div className="brief-tag-grid">{([
           ['titles', 'Role titles', 'Titles to search for'],
