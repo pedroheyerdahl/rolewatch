@@ -1,4 +1,5 @@
 """Collect public employer boards into normalized, evidence-preserving postings."""
+from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
@@ -45,21 +46,6 @@ _WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({_WORKDAY_
 _BREEZY_POSTING = re.compile(r"/p/(([0-9a-f]{14})(?:-[A-Za-z0-9-]+)?)")
 _SMART_POSTING = re.compile(rf"/({_WORKDAY_SITE})/(\d+)(?:-[^/]+)?")
 PUBLIC_JOB_DOMAINS = ("myworkdayjobs.com", "breezy.hr", "jobs.smartrecruiters.com", "teamtailor.com", "careers.flylance.com", "www.onstrider.com", "hirelitt.codelitt.dev")
-# kind: (API hosts, board route, query that returns complete postings)
-_ROUTES = {
-    "ashby": (("api.ashbyhq.com",), re.compile(r"^/posting-api/job-board/([^/]+)/?$"), "includeCompensation=true"),
-    "greenhouse": (("boards-api.greenhouse.io",), re.compile(r"^/v1/boards/([^/]+)/jobs/?$"), "content=true"),
-    "lever": (("api.lever.co", "api.eu.lever.co"), re.compile(r"^/v0/postings/([^/]+)/?$"), "mode=json"),
-    "workable": (("apply.workable.com",), re.compile(r"^/api/v1/widget/accounts/([^/]+)/?$"), "details=true"),
-    "workday": (_WORKDAY_HOST, re.compile(rf"/wday/cxs/({_TENANT})/{_WORKDAY_SITE}/jobs/?"), ""),
-    "breezy": (_BREEZY_HOST, re.compile(r"/(json)/?"), ""),
-    "codelitt": (("hirelitt.codelitt.dev",), re.compile(r"/(careers)/?"), ""),
-    "strider": (("www.onstrider.com",), re.compile(r"/(jobs)/?"), ""),
-    "teamtailor": (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?"), ""),
-    "smartrecruiters": (("api.smartrecruiters.com",), re.compile(rf"/v1/companies/({_WORKDAY_SITE})/postings/?"), ""),
-}
-
-
 # Public posting hosts: kind, board API endpoint, path of one opening.
 _OPENING = r"/([^/]+)/([a-zA-Z0-9_-]+)"
 _BOARDS = {
@@ -312,9 +298,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), residence="BR") -> li
     """Fetch one ATS board and return its listed postings, normalized."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
-    if adapter := ADAPTERS.get(kind):
-        return adapter.collect(source, exact_urls=exact_urls, known_urls=known_urls, residence=residence)
-    return _collect_detail_board(source, exact_urls, known_urls, residence)
+    return ADAPTERS[kind].collect(source, exact_urls=exact_urls, known_urls=known_urls, residence=residence)
 
 
 def _pages(fetch, rows_key, total_key, identity):
@@ -447,10 +431,6 @@ def _structured_job(adapter, source, url, job):
             "employmentType": job.get("employmentType")}
 
 
-def _collect_detail_board(source, exact_urls, known_urls, residence):
-    return ADAPTERS[source["kind"]].collect(source, exact_urls=exact_urls, known_urls=known_urls, residence=residence)
-
-
 def _normalize_board_rows(source, rows):
     postings = {}
     for row in rows:
@@ -463,15 +443,16 @@ def _normalize_board_rows(source, rows):
 
 def _normalize(source: dict, raw: dict) -> dict:
     kind = source["kind"]
+    adapter = ADAPTERS[kind]
     title = _plain(raw.get("title") or raw.get("text") or "")
     url = _job_url(raw.get("jobUrl") or raw.get("absolute_url") or raw.get("hostedUrl") or raw.get("url") or "")
     try:
         application_url = _job_url(raw.get("applyUrl") or raw.get("applicationUrl") or raw.get("application_url"))
     except ValueError:
         application_url = None
-    description = _description(kind, raw)
+    description = adapter.description(raw)
     labels, workplace, evidence = posting_location(kind, raw)
-    salary, salary_max = _salary(kind, raw)
+    salary, salary_max = adapter.salary(raw, "BR")
     # Workable identifies an opening by its shortcode. Public links vary its case.
     stable_id = str(raw.get("id") or raw.get("shortcode") or "").strip().lower() or url
     return {
@@ -550,9 +531,7 @@ def _clean_places(places):
 
 
 def _description(kind, raw):
-    if adapter := ADAPTERS.get(kind):
-        return adapter.description(raw)
-    return _extended_description(raw)
+    return adapter.description(raw) if (adapter := ADAPTERS.get(kind)) else _extended_description(raw)
 
 
 def _places(kind, raw):
@@ -662,6 +641,9 @@ def _salary(kind, raw, residence="BR"):
 class Adapter(Protocol):
     kind: str
 
+    @property
+    def route(self) -> tuple[tuple[str, ...] | re.Pattern[str], re.Pattern[str], str]: ...
+
     def lead(self, parts, path: str) -> tuple[dict, str] | None: ...
     def places(self, raw: dict) -> list[str]: ...
     def description(self, raw: dict) -> str: ...
@@ -705,6 +687,7 @@ class _ListAPIAdapter(_PostingFields):
 
 class _AshbyAdapter(_ListAPIAdapter):
     kind = "ashby"
+    route = (("api.ashbyhq.com",), re.compile(r"^/posting-api/job-board/([^/]+)/?$"), "includeCompensation=true")
 
     def description(self, raw):
         fields = [("Role", raw.get("descriptionPlain") or raw.get("descriptionHtml")),
@@ -740,6 +723,7 @@ class _AshbyAdapter(_ListAPIAdapter):
 
 class _GreenhouseAdapter(_ListAPIAdapter):
     kind = "greenhouse"
+    route = (("boards-api.greenhouse.io",), re.compile(r"^/v1/boards/([^/]+)/jobs/?$"), "content=true")
 
     def places(self, raw):
         places = [raw["location"].get("name")] if isinstance(raw.get("location"), dict) else []
@@ -748,6 +732,7 @@ class _GreenhouseAdapter(_ListAPIAdapter):
 
 class _LeverAdapter(_ListAPIAdapter):
     kind = "lever"
+    route = (("api.lever.co", "api.eu.lever.co"), re.compile(r"^/v0/postings/([^/]+)/?$"), "mode=json")
 
     def rows(self, payload):
         return payload
@@ -779,6 +764,7 @@ class _LeverAdapter(_ListAPIAdapter):
 
 class _WorkableAdapter(_ListAPIAdapter):
     kind = "workable"
+    route = (("apply.workable.com",), re.compile(r"^/api/v1/widget/accounts/([^/]+)/?$"), "details=true")
 
     def places(self, raw):
         places = [", ".join(str(item[key]) for key in ("city", "region", "country") if item.get(key))
@@ -806,7 +792,16 @@ class _WorkableAdapter(_ListAPIAdapter):
         yield from unkeyed
 
 
-class _DetailAdapter(_PostingFields):
+class _DetailAdapter(_PostingFields, ABC):
+    @abstractmethod
+    def lead(self, parts, path: str) -> tuple[dict, str] | None: ...
+
+    @abstractmethod
+    def detail_targets(self, source: dict, exact: dict[str, str], residence: str, *, exact_only: bool) -> list: ...
+
+    @abstractmethod
+    def fetch_detail(self, source: dict, target) -> dict | None: ...
+
     def collect(self, source, *, exact_urls=(), known_urls=(), residence="BR"):
         exact_only = bool(exact_urls)
         exact = _exact_routes(source, exact_urls or known_urls, strict=exact_only)
@@ -827,6 +822,7 @@ def _board_search_terms(residence):
 
 class _SmartRecruitersAdapter(_DetailAdapter):
     kind = "smartrecruiters"
+    route = (("api.smartrecruiters.com",), re.compile(rf"/v1/companies/({_WORKDAY_SITE})/postings/?"), "")
 
     def lead(self, parts, path):
         if parts.hostname == "jobs.smartrecruiters.com" and (match := _SMART_POSTING.fullmatch(path)):
@@ -872,6 +868,7 @@ class _SmartRecruitersAdapter(_DetailAdapter):
 
 class _BreezyAdapter(_DetailAdapter):
     kind = "breezy"
+    route = (_BREEZY_HOST, re.compile(r"/(json)/?"), "")
 
     def lead(self, parts, path):
         host = parts.hostname
@@ -934,6 +931,7 @@ class _BreezyAdapter(_DetailAdapter):
 
 class _WorkdayAdapter(_DetailAdapter):
     kind = "workday"
+    route = (_WORKDAY_HOST, re.compile(rf"/wday/cxs/({_TENANT})/{_WORKDAY_SITE}/jobs/?"), "")
 
     def lead(self, parts, path):
         host = parts.hostname
@@ -948,6 +946,7 @@ class _WorkdayAdapter(_DetailAdapter):
             req = re.sub(r"^([A-Za-z]+\d+)-\d+$", r"\1", req)
             board = f"https://{host}/wday/cxs/{tenant[1]}/{site}/jobs"
             return _board_lead(self.kind, tenant[1], board, req)
+        return None
 
     def detail_targets(self, source, exact, residence, *, exact_only):
         targets = {"/job/" + path.split("/job/", 1)[1] for path in exact.values()}
@@ -1021,6 +1020,7 @@ class _StructuredDetailAdapter(_DetailAdapter):
 
 class _TeamtailorAdapter(_StructuredDetailAdapter):
     kind = "teamtailor"
+    route = (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?"), "")
 
     def lead(self, parts, path):
         host = parts.hostname
@@ -1082,6 +1082,7 @@ class _IndexDetailAdapter(_StructuredDetailAdapter):
 
 class _StriderAdapter(_IndexDetailAdapter):
     kind = "strider"
+    route = (("www.onstrider.com",), re.compile(r"/(jobs)/?"), "")
 
     def lead(self, parts, path):
         if parts.hostname == "www.onstrider.com" and (match := _STRIDER_POSTING.fullmatch(path)):
@@ -1140,13 +1141,11 @@ class _HowdyAdapter(_CareerIndexAdapter):
 ADAPTERS: dict[str, Adapter] = {
     adapter.kind: adapter for adapter in (
         _AshbyAdapter(), _GreenhouseAdapter(), _LeverAdapter(), _WorkableAdapter(),
-        _SmartRecruitersAdapter(),
-        _BreezyAdapter(),
-        _WorkdayAdapter(),
-        _TeamtailorAdapter(),
-        codelitt, _StriderAdapter(), _AgileEngineAdapter(), _HowdyAdapter(),
+        _WorkdayAdapter(), _BreezyAdapter(), codelitt, _StriderAdapter(),
+        _TeamtailorAdapter(), _SmartRecruitersAdapter(), _AgileEngineAdapter(), _HowdyAdapter(),
     )
 }
-_ROUTES.update({adapter.kind: adapter.route for adapter in ADAPTERS.values() if isinstance(adapter, _CareerIndexAdapter)})
-SOURCE_KINDS = tuple(_ROUTES)
-DETAIL_BOARDS = frozenset(adapter.kind for adapter in ADAPTERS.values() if isinstance(adapter, _DetailAdapter))
+# kind: (API hosts, board route, query that returns complete postings)
+_ROUTES = {kind: adapter.route for kind, adapter in ADAPTERS.items()}
+SOURCE_KINDS = tuple(ADAPTERS)
+DETAIL_BOARDS = frozenset(kind for kind, adapter in ADAPTERS.items() if isinstance(adapter, _DetailAdapter))
