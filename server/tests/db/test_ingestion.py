@@ -409,7 +409,7 @@ def test_worker_recovery_requeues_interrupted_work_only(monkeypatch, conn):
                     VALUES (%s,%s,%s,%s,'saved-result',%s)""",
                  (job_id, posting["title"], posting["company"], posting["url"], Jsonb(posting)))
     record_presence(conn, "recovery-fixture", [job_id])
-    data = Jsonb({"posting": posting, "profile": {}, "mode": "model", "policy": "old-policy"})
+    data = Jsonb({"posting": posting, "mode": "model", "policy": "old-policy"})
     conn.execute("""INSERT INTO assessments(version,job_id,state,input,result) VALUES
                     ('saved-result',%s,'complete',%s,%s), ('interrupted',%s,'running',%s,NULL)""",
                  (job_id, data, Jsonb({"outcome": "strong"}), job_id, data))
@@ -424,3 +424,24 @@ def test_worker_recovery_requeues_interrupted_work_only(monkeypatch, conn):
         {"version": "interrupted", "state": "queued"},
         {"version": "saved-result", "state": "complete"},
     ]
+
+
+def test_assessments_share_a_profile_snapshot_and_claim_reads_the_original(conn, profile):
+    from rolewatch.store import save_profile, posting_id
+
+    original = {**profile, "criteria": {"residence": "BR"}}
+    run_id = enqueue_run(conn, "live")
+    job_ids = []
+    for suffix in ("first", "second"):
+        posting = {**POSTING, "key": f"fixture:snapshot:{suffix}"}
+        assert version_posting(conn, posting, original, "manual", run_id)
+        job_ids.append(posting_id(posting))
+    record_presence(conn, "snapshot-fixture", job_ids)
+    save_profile(conn, {**profile, "criteria": {"residence": "PT"}})
+
+    stored = conn.execute("""
+        SELECT count(DISTINCT profile_snapshot_id) AS snapshots, bool_or(input ? 'profile') AS inline
+        FROM assessments WHERE run_id=%s
+    """, (run_id,)).fetchone()
+    assert stored == {"snapshots": 1, "inline": False}
+    assert claim(conn, "assessments")["input"]["profile"] == original

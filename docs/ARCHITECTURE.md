@@ -52,3 +52,19 @@ To move an existing single-user workspace, restore a backup to a separate databa
 ```sh
 python -m rolewatch.pilot adopt-owner --expect-database restored_db --subject user_REPLACE_ME
 ```
+
+### Database upgrades
+
+Take a restorable backup and pause the API and worker before applying a storage
+migration. Run the command from the new server release with `DATABASE_URL`
+pointing to the active database. Use its exact database name for
+`--expect-database`. The command migrates every registered workspace in one
+transaction. Restart the API and worker on the new release after it succeeds.
+
+```sh
+python -m rolewatch.migrate 001-assessment-profiles --expect-database rolewatch
+```
+
+This migration makes assessment inputs reference immutable, workspace-local
+profile snapshots. Historical versions, results, reviews, and checkpoint IDs
+are preserved.

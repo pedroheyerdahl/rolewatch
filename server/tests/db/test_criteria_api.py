@@ -87,7 +87,7 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
     assert response.status_code == 200, response.text
     job = conn.execute("SELECT current_version, posting->>'location_scope' AS scope FROM jobs WHERE id=%s", (job_id,)).fetchone()
     assert job['scope'] == 'unknown' and job['current_version'] != before
-    queued = conn.execute('SELECT state,input FROM assessments WHERE version=%s',
+    queued = conn.execute('SELECT a.state,i.input FROM assessments a JOIN assessment_inputs i USING (version) WHERE a.version=%s',
                           (job['current_version'],)).fetchone()
     from rolewatch.graph import facts_gate
     assert queued['state'] == 'queued'

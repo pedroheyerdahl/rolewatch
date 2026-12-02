@@ -45,7 +45,7 @@ def claim(conn, table: str):
     if table != "assessments":
         raise ValueError("Unknown queue")
     return conn.execute("""
-        UPDATE assessments task SET state='running',attempts=task.attempts+1 FROM (
+        WITH claimed AS (UPDATE assessments task SET state='running',attempts=task.attempts+1 FROM (
             SELECT a.version,
                    j.duplicate_of IS NULL AND j.current_version=a.version AND j.status='Not applied yet'
                    AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS actionable
@@ -61,7 +61,8 @@ def claim(conn, table: str):
                      r.created_at,a.version
             LIMIT 1
         ) candidate WHERE task.version=candidate.version
-        RETURNING task.*,candidate.actionable
+        RETURNING task.version,task.job_id,task.run_id,task.review,task.attempts,candidate.actionable)
+        SELECT claimed.*,i.input FROM claimed JOIN assessment_inputs i USING (version)
     """).fetchone()
 
 

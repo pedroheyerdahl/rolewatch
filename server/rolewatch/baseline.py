@@ -114,9 +114,9 @@ def replay_summary(rows):
 
 def history_replay_rows(conn):
     rows = conn.execute(HISTORY + """
-        SELECT h.label,h.stratum,h.version,a.input,
+        SELECT h.label,h.stratum,h.version,i.input,
                CASE WHEN j.current_version=h.version THEN j.posting->'raw' END AS raw
-        FROM history h JOIN assessments a ON a.version=h.version JOIN jobs j ON j.id=h.id
+        FROM history h JOIN assessment_inputs i ON i.version=h.version JOIN jobs j ON j.id=h.id
         ORDER BY h.id""").fetchall()
     for row in rows:
         posting = row["input"]["posting"]

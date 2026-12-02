@@ -56,17 +56,25 @@ CREATE TABLE IF NOT EXISTS discovery_leads (
     PRIMARY KEY (run_id, url)
 );
 ALTER TABLE discovery_leads ADD COLUMN IF NOT EXISTS hn_id bigint;
+CREATE TABLE IF NOT EXISTS assessment_profiles (
+    id bytea PRIMARY KEY,
+    data jsonb NOT NULL
+);
 CREATE TABLE IF NOT EXISTS assessments (
     version text PRIMARY KEY,
     job_id text NOT NULL REFERENCES jobs(id),
     run_id uuid REFERENCES runs(id),
     state text NOT NULL DEFAULT 'queued',
-    input jsonb NOT NULL,
+    input jsonb NOT NULL CONSTRAINT assessment_input_without_profile CHECK (NOT (input ? 'profile')),
     result jsonb,
     review jsonb,
     attempts integer NOT NULL DEFAULT 0,
     error text
 );
+ALTER TABLE assessments ADD COLUMN IF NOT EXISTS profile_snapshot_id bytea REFERENCES assessment_profiles(id);
+CREATE OR REPLACE VIEW assessment_inputs AS
+    SELECT a.version, COALESCE(jsonb_set(a.input, '{profile}', p.data), a.input) AS input
+    FROM assessments a LEFT JOIN assessment_profiles p ON p.id=a.profile_snapshot_id;
 CREATE INDEX IF NOT EXISTS assessments_run ON assessments (run_id);
 CREATE INDEX IF NOT EXISTS assessments_pending_run ON assessments (run_id) WHERE state IN ('queued','running');
 CREATE INDEX IF NOT EXISTS assessments_job ON assessments (job_id);

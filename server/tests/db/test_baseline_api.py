@@ -18,7 +18,7 @@ def test_history_status_and_screening_chronology(conn, api_client):
                      (job, 'Submitted' if job == jobs[0][0] else 'Decided not to apply'))
         for run, version, current_outcome in [(old_run, f'{job}-old', outcome), (new_run, f'{job}-new', 'plausible')]:
             conn.execute("INSERT INTO assessments(version,job_id,run_id,input,state,result) VALUES (%s,%s,%s,%s,'complete',%s)",
-                         (version, job, run, Jsonb({'posting': posting, 'profile': {}, 'mode': 'model'}),
+                         (version, job, run, Jsonb({'posting': posting, 'mode': 'model'}),
                           Jsonb({'outcome': current_outcome})))
     response = api_client.get('/api/baseline')
     assert response.status_code == 200

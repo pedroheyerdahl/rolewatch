@@ -182,7 +182,7 @@ def adopt_legacy_workspace(auth_subject: str, *, expected_database: str) -> UUID
         "assessments", "run_postings", "job_sources", "application_events", "experience", "decision_feedback",
     }
     optional = {"checkpoints", "checkpoint_migrations", "checkpoint_blobs", "checkpoint_writes",
-                "baseline_items", "baseline_samples"}
+                "baseline_items", "baseline_samples", "assessment_profiles", "assessment_inputs"}
     with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
         if conn.info.dbname != expected_database:
             raise RuntimeError(f"Expected database {expected_database!r}; connected to {conn.info.dbname!r}")
@@ -545,7 +545,8 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
             return retry
     if current and current["status"] == "Not applied yet":
-        previous = conn.execute("SELECT input,result FROM assessments WHERE version=%s AND state IN ('complete','review')",
+        previous = conn.execute("""SELECT i.input,a.result FROM assessments a JOIN assessment_inputs i USING (version)
+                                WHERE a.version=%s AND a.state IN ('complete','review')""",
                                 (current["current_version"],)).fetchone()
         if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
@@ -589,10 +590,17 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
         (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)),
     )
     inserted = conn.execute(
-        """INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)
+        """WITH profile AS (
+               SELECT data, sha256(convert_to(data::text, 'UTF8')) AS id
+               FROM (VALUES (%s::jsonb)) AS snapshot(data)
+           ), saved AS (
+               INSERT INTO assessment_profiles(id,data) SELECT id,data FROM profile ON CONFLICT DO NOTHING
+           )
+           INSERT INTO assessments(version,job_id,run_id,input,profile_snapshot_id)
+           SELECT %s,%s,%s,%s,id FROM profile
            ON CONFLICT (version) DO UPDATE SET state='queued',attempts=0,error=NULL,run_id=excluded.run_id
            WHERE assessments.state IN ('error','superseded') RETURNING version""",
-        (version, job_id, run_id, Jsonb({"posting": material, "profile": profile, "mode": mode, "policy": POLICY})),
+        (Jsonb(profile), version, job_id, run_id, Jsonb({"posting": material, "mode": mode, "policy": POLICY})),
     ).fetchone()
     disposition = ("updated" if current else "new") if inserted else "reused"
     record_run_posting(conn, run_id, job_id, disposition)
