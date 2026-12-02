@@ -288,6 +288,62 @@ def test_automatic_board_verification_resumes_from_pending_leads(search_stack, m
                         (run["id"], POSTING["url"])).fetchone()["state"] == "verified"
 
 
+def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(search_stack, monkeypatch, conn):
+    import json
+    from threading import Barrier
+    from types import SimpleNamespace
+
+    client, _ = search_stack
+    run = start_search(client, conn)
+    barrier = Barrier(2, timeout=5)
+    calls = []
+
+    def search(query, *, open_web, **_):
+        calls.append((query, open_web))
+        barrier.wait()
+        if open_web:
+            raise exa.SearchError("Exa search timed out")
+        return LEADS
+
+    def decide(messages):
+        data = json.loads(messages[-1][1])
+        if len(data["previous_searches"]) > 1:
+            raise RuntimeError("Worker interrupted")
+        return discovery.DiscoveryStep(queries=[
+            discovery.DiscoveryQuery(scope="boards", query="Remote data platform roles"),
+            discovery.DiscoveryQuery(scope="web", query="Remote data infrastructure roles"),
+        ], inspect=[])
+
+    def set_agent(decide):
+        monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k:
+                            SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=decide)))
+
+    monkeypatch.setattr(exa, "search", search)
+    set_agent(decide)
+    legacy_receipt = {"id": "agent:step:00", "query": "Older search", "domains": [], "seen": 0, "state": "ok"}
+    with pytest.raises(RuntimeError, match="Worker interrupted"):
+        discovery.run_search_agent(run["id"], [legacy_receipt])
+
+    saved = conn.execute("SELECT sources FROM runs WHERE id=%s", (run["id"],)).fetchone()["sources"]
+    assert sorted(calls) == [("Remote data infrastructure roles", True), ("Remote data platform roles", False)]
+    assert conn.execute("SELECT count(*) AS n FROM discovery_leads WHERE run_id=%s",
+                        (run["id"],)).fetchone()["n"] == 2
+
+    def finish(messages):
+        data = json.loads(messages[-1][1])
+        assert data["searches_left"] == 5
+        assert [(s["query"], s["seen"], s["error"]) for s in data["previous_searches"]] == [
+            ("Older search", 0, None),
+            ("Remote data platform roles", 2, None),
+            ("Remote data infrastructure roles", 0, "Exa search timed out"),
+        ]
+        return discovery.DiscoveryStep(queries=[], inspect=[])
+
+    set_agent(finish)
+    discovery.run_search_agent(run["id"], saved)
+    assert len(calls) == 2
+
+
 def test_open_web_discovery_requires_employer_host_before_screening(search_stack, monkeypatch, conn):
     client, _ = search_stack
     monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"tulipsoftware.com":"Tulip Software"}')
@@ -314,8 +370,8 @@ def test_open_web_discovery_requires_employer_host_before_screening(search_stack
     assert conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND on_board", (job,)).fetchone()
     assert conn.execute("SELECT 1 FROM assessments WHERE job_id=%s", (job,)).fetchone()
     receipt = next(r for r in conn.execute("SELECT sources FROM runs WHERE id=%s", (run["id"],)).fetchone()["sources"]
-                   if r["id"].startswith("agent:step:") and r.get("query"))
-    assert receipt["domains"] == []
+                   if r["id"].startswith("agent:step:") and r.get("searches"))
+    assert receipt["searches"][0]["domains"] == []
     # Absence from future search results cannot close a role. A weekly page
     # recheck can, once the employer explicitly marks the opening closed.
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run["id"],))
