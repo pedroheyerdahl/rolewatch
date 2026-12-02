@@ -2,6 +2,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi.testclient import TestClient
+from psycopg.errors import DivisionByZero
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import sql
@@ -86,6 +88,124 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
     with workspace_scope('user_same'), store.db() as conn:
         assert conn.execute('SELECT count(*) FROM profile').fetchone()['count'] == 1
         assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == len(store.STARTER_SOURCES)
+
+
+def test_first_rollout_accepts_a_workspace_created_after_predeploy(token):
+    store.migrate_hosted()
+    workspace = new_workspace('user_late')
+    with store.bind_workspace(workspace), store.db() as conn:
+        # The old API creates the same workspace tables without the migration ledger.
+        conn.execute('DROP TABLE schema_migrations')
+
+    with TestClient(api.app) as client:
+        assert client.get('/api/profile', headers=token('user_late', 'late@example.test')).status_code == 200
+    with store.bind_workspace(workspace):
+        with PostgresSaver.from_conn_string(store.database_url()) as saver:
+            worker.prepare_workspace(saver, hosted=True)
+    assert store.migrate_hosted() == 1
+
+
+def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(disposable_database, monkeypatch, tmp_path):
+    alice = new_workspace('user_before_migrations')
+    bob = new_workspace('user_second_workspace')
+    with store.bind_workspace(alice):
+        insert_job('existing')
+        with store.db() as conn:
+            store.record_status(conn, 'existing', 'Submitted')
+            conn.execute('DROP TABLE IF EXISTS schema_migrations')
+
+    change = tmp_path / 'add_reviewed_at.sql'
+    change.write_text('ALTER TABLE jobs ADD COLUMN reviewed_at timestamptz')
+    monkeypatch.setattr(store, 'WORKSPACE_MIGRATIONS', (*store.WORKSPACE_MIGRATIONS, change))
+
+    with pytest.raises(RuntimeError, match='pilot migrate'):
+        store.require_hosted_schema()
+    from rolewatch import pilot
+
+    monkeypatch.setenv('ROLEWATCH_AUTH_MODE', 'workos')
+    monkeypatch.setattr('sys.argv', ['rolewatch.pilot', 'migrate'])
+    pilot.main()
+    store.require_hosted_schema()
+    assert store.migrate_hosted() == 0
+
+    charlie = new_workspace('user_after_migrations')
+    for workspace in (alice, bob, charlie):
+        with store.bind_workspace(workspace), store.db() as conn:
+            assert conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall() == [
+                {'version': 1}, {'version': 2},
+            ]
+            assert conn.execute('SELECT reviewed_at FROM jobs').fetchall() == (
+                [{'reviewed_at': None}] if workspace == alice else []
+            )
+            assert conn.execute('SELECT status FROM application_events').fetchall() == (
+                [{'status': 'Submitted'}] if workspace == alice else []
+            )
+
+
+def test_older_api_leaves_pending_invite_for_the_new_schema_release(token, monkeypatch, tmp_path):
+    new_workspace('user_existing')
+    store.allow_workspace_email('late@example.test')
+    change = tmp_path / 'add_reviewed_at.sql'
+    change.write_text('ALTER TABLE jobs ADD COLUMN reviewed_at timestamptz')
+    next_version = (*store.WORKSPACE_MIGRATIONS, change)
+    invitation = token('user_late', 'late@example.test')
+
+    with TestClient(api.app) as old_api:
+        with monkeypatch.context() as release:
+            release.setattr(store, 'WORKSPACE_MIGRATIONS', next_version)
+            assert store.migrate_hosted() == 1
+        assert store.migrate_hosted() == 0  # Redeploying the older code leaves the newer target in place.
+        assert old_api.get('/api/profile', headers=token('user_existing', 'existing@example.test')).status_code == 200
+        assert old_api.get('/api/profile', headers=invitation).status_code == 503
+        assert store.workspace_id_for_subject('user_late') is None
+
+    monkeypatch.setattr(store, 'WORKSPACE_MIGRATIONS', next_version)
+    with TestClient(api.app) as new_api:
+        assert new_api.get('/api/profile', headers=invitation).status_code == 200
+    with workspace_scope('user_late'), store.db() as conn:
+        assert conn.execute('SELECT reviewed_at FROM jobs').fetchall() == []
+
+
+def test_hosted_migration_releases_identity_lock_between_workspaces(disposable_database, monkeypatch):
+    first, second = sorted([new_workspace('user_first'), new_workspace('user_second')])
+    for workspace in (first, second):
+        with store.bind_workspace(workspace), store.db() as conn:
+            conn.execute('DROP TABLE schema_migrations')
+
+    migrate = store._migrate_workspace
+
+    def check_before_next_upgrade(conn):
+        if conn.execute('SELECT current_schema() AS schema').fetchone()['schema'] == store._workspace_schema(second):
+            with store.bind_workspace(first), store.db() as observer:
+                assert observer.execute('SELECT pg_try_advisory_xact_lock(111919) AS released').fetchone()['released']
+                assert observer.execute('SELECT version FROM schema_migrations').fetchone() == {'version': 1}
+        return migrate(conn)
+
+    monkeypatch.setattr(store, '_migrate_workspace', check_before_next_upgrade)
+    assert store.migrate_hosted() == 2
+
+
+def test_failed_first_workspace_migration_keeps_previous_release_usable(token, monkeypatch, tmp_path):
+    workspace = new_workspace('user_failed_migration')
+    store.allow_workspace_email('pending@example.test')
+    assert store.migrate_hosted() == 0
+    change = tmp_path / 'failed.sql'
+    change.write_text('ALTER TABLE jobs ADD COLUMN migration_column int; SELECT 1 / 0')
+
+    with monkeypatch.context() as candidate:
+        candidate.setattr(store, 'WORKSPACE_MIGRATIONS', (*store.WORKSPACE_MIGRATIONS, change))
+        with pytest.raises(DivisionByZero):
+            store.migrate_hosted()
+    with store.bind_workspace(workspace), store.db() as conn:
+        assert conn.execute('SELECT version FROM schema_migrations').fetchall() == [{'version': 1}]
+        assert conn.execute(
+            "SELECT 1 FROM pg_attribute WHERE attrelid='jobs'::regclass AND attname='migration_column'"
+        ).fetchone() is None
+
+    assert store.migrate_hosted() == 0
+    with TestClient(api.app) as previous_api:
+        invitation = token('user_pending', 'pending@example.test')
+        assert previous_api.get('/api/session', headers=invitation).status_code == 200
 
 
 def test_assessment_threads_isolate_equal_checkpoint_ids(disposable_database, monkeypatch):
@@ -406,7 +526,7 @@ def test_adopt_legacy_owner_preserves_history_and_schedule(legacy_owner):
 def test_adopt_refuses_an_unrelated_table_without_moving_data(disposable_database):
     store.initialize()
     with pytest.raises(RuntimeError, match='Use a dedicated database'):
-        store.initialize_pilot()
+        store.migrate_hosted()
     with store.db() as conn:
         database_name = conn.info.dbname
         conn.execute('CREATE TABLE public.other_app (id int)')

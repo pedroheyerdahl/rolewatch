@@ -29,9 +29,10 @@ def test_api_keeps_criteria_and_experience_separate_and_retrieval_embeds_each_fa
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
     drafted = api_client.post("/api/profile/resume/preview", json={"text": TEXT}).json()
     assert api_client.get("/api/profile").json()["facts"] == initial["facts"]
-    request = {"filename": drafted["filename"], "candidates": drafted["candidates"]}
+    request = {"filename": drafted["filename"], "candidates": drafted["unassigned_candidates"],
+               "work_history": drafted["work_history"]}
     first = api_client.put("/api/profile/resume", json=request).json()
-    assert first["resume"]["count"] == 2
+    assert first["resume"]["filename"] == drafted["filename"]
     assert len(first["facts"]) == len(initial["facts"]) + 2
     saved = api_client.put("/api/profile", json={"facts": first["facts"], "languages": [" English", "english"]}).json()
     assert saved["languages"] == ["english"] and saved["resume"] == first["resume"]

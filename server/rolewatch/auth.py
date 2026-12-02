@@ -7,9 +7,8 @@ import jwt
 from fastapi import HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
+from .store import WorkspaceNotFound, WorkspaceSchemaPending, bind_workspace, provision_workspace, workspace_id_for_subject
 from .telemetry import context
-
-from .store import WorkspaceNotFound, bind_workspace, provision_workspace, workspace_id_for_subject
 
 def pilot_enabled() -> bool:
     mode = os.environ.get("ROLEWATCH_AUTH_MODE", "")
@@ -74,5 +73,7 @@ async def authenticated_workspace(request: Request):
         workspace_id = await run_in_threadpool(_resolve_token, request.headers.get("authorization", ""))
     except WorkspaceNotFound:
         raise HTTPException(403, "An invitation is required to use Rolewatch") from None
+    except WorkspaceSchemaPending:
+        raise HTTPException(503, "Rolewatch is updating. Try signing in again shortly.") from None
     with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
         yield

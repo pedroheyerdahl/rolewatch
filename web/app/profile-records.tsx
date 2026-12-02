@@ -1,8 +1,16 @@
 import type { Credential, WorkRole } from './types';
 
-export function WorkHistory({ roles, onChange }: {
+export function ResumeQuotes({ quotes }: { quotes?: string[] }) {
+  if (!quotes?.length) return null;
+  return <details><summary>Original résumé wording</summary>
+    <ul>{quotes.map(quote => <li key={quote}>{quote}</li>)}</ul>
+  </details>;
+}
+
+export function WorkHistory({ roles, onChange, sourceQuotes }: {
   roles: WorkRole[];
   onChange: (roles: WorkRole[]) => void;
+  sourceQuotes?: Record<string, string[]>;
 }) {
   function edit(id: string, change: Partial<WorkRole>) {
     onChange(roles.map(row => row.id === id ? { ...row, ...change } : row));
@@ -24,6 +32,7 @@ export function WorkHistory({ roles, onChange }: {
       </div>
       <label>Responsibilities<textarea value={role.responsibilities.join('\n')} rows={3}
         onChange={event => edit(role.id, { responsibilities: event.target.value.split('\n') })} /></label>
+      <ResumeQuotes quotes={sourceQuotes?.[role.id]} />
       <button type="button" className="quiet" aria-label={`Remove role ${role.title || index + 1}`}
         onClick={() => onChange(roles.filter(row => row.id !== role.id))}>Remove role</button>
     </fieldset>)}
