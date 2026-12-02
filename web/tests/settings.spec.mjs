@@ -59,17 +59,19 @@ test('search preferences edit and reload authorization and location controls', a
     await page.getByRole('button', { name: 'Add country' }).click();
     await country.selectOption(code);
   }
-  await page.locator('.location-picker summary').press('Enter');
+  const locations = page.locator('.location-picker summary');
+  await expect(locations).toHaveText('Any headquarters');
+  await locations.press('Enter');
   const locationSearch = page.getByLabel('Search countries or regions');
   const regions = page.getByRole('group', { name: 'Regions', exact: true });
   const subregions = page.getByRole('group', { name: 'Subregions', exact: true });
-  await locationSearch.fill('Brazil');
-  await page.getByRole('checkbox', { name: 'Brazil', exact: true }).check();
+  await expect(page.getByRole('checkbox', { name: 'Afghanistan', exact: true })).toHaveCount(0);
+  await locationSearch.fill('UK');
+  await page.getByRole('checkbox', { name: 'United Kingdom', exact: true }).check();
   await locationSearch.fill('Europe');
   await regions.getByRole('checkbox', { name: 'Europe', exact: true }).check();
   await locationSearch.fill('Northern America');
   await subregions.getByRole('checkbox', { name: 'Northern America', exact: true }).check();
-  await page.getByLabel('How to use these locations').selectOption('exclude');
   await page.getByRole('checkbox', { name: 'Full-time', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Part-time', exact: true }).check();
   await page.getByLabel('Exclude job postings written in').selectOption('pt');
@@ -79,13 +81,13 @@ test('search preferences edit and reload authorization and location controls', a
   await page.reload();
   await expect(page.getByRole('button', { name: 'Remove CA authorization' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Remove GB authorization' })).toBeVisible();
-  await expect(page.locator('.location-picker summary')).toHaveText('Brazil, Europe, Northern America');
+  await expect(locations).toHaveText('United Kingdom, Europe, Northern America');
   await expect(page.getByRole('checkbox', { name: 'Full-time', exact: true })).toBeChecked();
   await expect(page.getByRole('button', { name: 'Remove Portuguese language exclusion' })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: 'Hide jobs requiring local payroll in my country' })).toBeChecked();
-  await page.locator('.location-picker summary').click();
-  await page.getByRole('button', { name: 'Anywhere', exact: true }).click();
-  await expect(page.locator('.location-picker summary')).toHaveText('Anywhere');
+  await locations.click();
+  await page.getByRole('button', { name: 'Clear locations' }).click();
+  await expect(locations).toHaveText('Any headquarters');
 });
 
 test('profile adds skills and removes a skill gap', async ({ page }) => {

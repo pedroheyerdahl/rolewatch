@@ -17,6 +17,7 @@ const languageCodes = ['af', 'ar', 'bg', 'bn', 'ca', 'cs', 'cy', 'da', 'de', 'el
   'tl', 'tr', 'uk', 'ur', 'vi', 'zh-cn', 'zh-tw'];
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 type LocationCatalog = Record<'countries' | 'regions' | 'subregions' | 'legacy_regions', Record<string, string>>;
+const countryAliases = new Map([['uk', 'united kingdom'], ['us', 'united states'], ['usa', 'united states']]);
 const terms = (values: string[]) => values.map((value) => value.trim()).filter(Boolean);
 
 function Tags({ label, help, values, disabled, onChange }: {
@@ -127,14 +128,16 @@ export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
   const availableCountries = countryOptions.filter(([code]) => code !== criteria.residence && !authorized.includes(code));
   const locations = criteria.employer_locations || [];
   const locationNames = { ...countryNames, ...regions, ...subregions, ...legacyRegions };
+  const query = locationSearch.trim().toLowerCase();
+  const nameQuery = countryAliases.get(query) ?? query;
   const locationGroups = [
     ['Regions', Object.entries(regions)],
-    ['Subregions', Object.entries(subregions)],
-    ['Countries', countryOptions],
+    ['Subregions', query ? Object.entries(subregions) : []],
+    ['Countries', query ? countryOptions : []],
     ['Previously selected', Object.entries(legacyRegions).filter(([code]) => locations.includes(code))],
   ] as const;
-  const locationMatches = ([code, name]: [string, string]) =>
-    `${name} ${code}`.toLowerCase().includes(locationSearch.trim().toLowerCase());
+  const locationResults = locationGroups.map(([label, options]) => ({ label, matches: options.filter(([code, name]) =>
+    code.toLowerCase() === query || name.toLowerCase().includes(nameQuery)) })).filter(({ matches }) => matches.length);
   const selectedLanguages = criteria.excluded_posting_languages || [];
   const languageOptions = languageCodes.map(code => [code, languageNames.of(code) || code] as const)
     .sort((a, b) => a[1].localeCompare(b[1]));
@@ -188,33 +191,24 @@ export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
       </section>
       <section className="criteria-group" aria-labelledby="employer-location-heading">
         <h3 id="employer-location-heading">Employer headquarters</h3>
-        <p>Choose where employers are based. This is separate from where you can work.</p>
+        <p>Choose headquarters locations to include. Jobs with unknown headquarters stay visible.</p>
         <details className="location-picker">
-          <summary>{locations.length ? locations.map(code => locationNames[code] || code).join(', ') : 'Anywhere'}</summary>
+          <summary>{locations.length ? locations.map(code => locationNames[code] || code).join(', ') : 'Any headquarters'}</summary>
           <div className="location-picker-options">
             <label>Search countries or regions
-              <input type="search" value={locationSearch} onChange={event => setLocationSearch(event.target.value)} />
+              <input type="search" value={locationSearch} onChange={event => setLocationSearch(event.target.value)}
+                onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} />
             </label>
-            <button type="button" className="quiet" onClick={() => onChange({ ...criteria, employer_location_mode: 'any', employer_locations: [] })}>Anywhere</button>
-            <div className="location-picker-list">{locationGroups.map(([label, options]) => {
-              const matches = options.filter(locationMatches);
-              return matches.length ? <fieldset key={label}><legend>{label}</legend>{matches.map(([code, name]) =>
-                <label className="check-option" key={code}><input type="checkbox" checked={locations.includes(code)} onChange={event => {
-                  const selected = event.target.checked ? [...locations, code] : locations.filter(item => item !== code);
-                  onChange({ ...criteria, employer_locations: selected,
-                    employer_location_mode: selected.length ? (criteria.employer_location_mode === 'any' ? 'include' : criteria.employer_location_mode) : 'any' });
-                }} />{name}</label>)}</fieldset> : null;
-            })}</div>
+            <button type="button" className="quiet" onClick={() => onChange({ ...criteria, employer_locations: [] })}>Clear locations</button>
+            <div className="location-picker-list">{locationResults.map(({ label, matches }) =>
+              <fieldset key={label}><legend>{label}</legend>{matches.map(([code, name]) =>
+                <label className="check-option" key={code}><input type="checkbox" checked={locations.includes(code)}
+                  onChange={event => onChange({ ...criteria, employer_locations: event.target.checked
+                    ? [...locations, code] : locations.filter(item => item !== code) })} />{name}</label>)}</fieldset>)}
+              {!locationResults.length && <p className="field-help">No matching countries or regions.</p>}
+            </div>
           </div>
         </details>
-        {locations.length > 0 && <label>How to use these locations
-          <select value={criteria.employer_location_mode} onChange={event => onChange({ ...criteria, employer_location_mode: event.target.value as Criteria['employer_location_mode'] })}>
-            <option value="include">Only these locations</option>
-            <option value="exclude">Exclude these locations</option>
-            <option value="prefer-outside">Prefer employers outside these locations</option>
-          </select>
-        </label>}
-        <p className="field-help">Jobs with unknown headquarters stay visible.</p>
       </section>
       <section className="criteria-group">
         <h3>Employment and job postings</h3>
