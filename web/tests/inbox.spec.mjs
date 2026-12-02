@@ -5,14 +5,17 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
 });
 
-test('the inbox card and details show the screening verdicts', async ({ page }) => {
+async function mockJobWithVerdicts(page) {
   const job = { ...pollingJob, outcome: 'strong', fit: {
     role: 'target', requirements: 'gaps', location: 'eligible', pay: 'unknown',
   } };
   await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
   await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([job]) }));
   await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
+}
 
+test('the inbox card and details show the screening verdicts', async ({ page }) => {
+  await mockJobWithVerdicts(page);
   await page.goto('/');
   const card = page.getByRole('button', { name: /Example.*Data Engineer/ });
   const detail = page.getByRole('complementary', { name: 'Job details' });
@@ -25,6 +28,22 @@ test('the inbox card and details show the screening verdicts', async ({ page }) 
     await expect(panel.getByText('Location · Eligible', { exact: true })).toBeVisible();
     await expect(panel.getByText('Pay · Unconfirmed', { exact: true })).toBeVisible();
   }
+});
+
+test('the phone inbox opens and closes details with screening verdicts @mobile', async ({ page }) => {
+  await mockJobWithVerdicts(page);
+  await page.goto('/');
+  const card = page.getByRole('button', { name: /Example.*Data Engineer/ });
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+
+  await expect(card).toBeVisible();
+  await expect(detail).toBeHidden();
+  await card.click();
+  await expect(detail.getByText('Pay · Unconfirmed', { exact: true })).toBeVisible();
+  await expect(card).toBeHidden();
+  await detail.getByRole('button', { name: 'Close details' }).click();
+  await expect(card).toBeVisible();
+  await expect(detail).toBeHidden();
 });
 
 test('workspace navigation only loads data shown in the destination', async ({ page }) => {
