@@ -1,10 +1,8 @@
 """The single local worker: collects runs and assesses queued posting versions."""
-import argparse
 import logging
 import time
 from collections import defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
-from contextlib import nullcontext
 from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -21,8 +19,7 @@ from .collector import DETAIL_BOARDS, PartialBoardRead, ats_lead, collect, posti
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .discovery import discovery_run
 from .exa import verify_leads
-from .graph import build_graph, infer_work_location
-from .queues import REAL_JOB, TO_REVIEW
+from .graph import build_graph
 from .schedule import due_slot, schedule_zone
 from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
                     initialize, posting_id, profile_data, record_presence, record_status, require_workspace_schema,
@@ -263,20 +260,17 @@ def assess_batch(pool, tasks, graph):
 
 
 def scheduled_run(conn, now, rule):
-    """Queue the most recent due search, including a missed one-time search."""
+    """Queue the most recent due search."""
     slot = due_slot(now, rule)
     if slot is None:
         return
     slot = slot.astimezone(timezone.utc)
-    recurring = rule["mode"] != "once"
-    if recurring:
-        cutoff = now.astimezone(timezone.utc) - timedelta(days=1)
-        if rule.get("anchor"):
-            cutoff = max(cutoff, datetime.fromisoformat(rule["anchor"]))
-        if slot < cutoff:
-            return
-    day = slot if recurring else now
-    midnight = day.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
+    cutoff = now.astimezone(timezone.utc) - timedelta(days=1)
+    if rule.get("anchor"):
+        cutoff = max(cutoff, datetime.fromisoformat(rule["anchor"]))
+    if slot < cutoff:
+        return
+    midnight = slot.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
     conn.execute("SELECT pg_advisory_xact_lock(111917)")
     due = conn.execute("""
         SELECT NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
@@ -446,23 +440,6 @@ class PilotDispatcher:
         return tuple(self.active.values())
 
 
-def backfill_work_locations():
-    """Extract missing geography for saved assessments currently in the inbox."""
-    with db() as conn:
-        jobs = conn.execute(f"""SELECT a.version, j.posting FROM jobs j JOIN assessments a ON a.version=j.current_version
-            WHERE {REAL_JOB} AND ({TO_REVIEW}) AND a.state IN ('complete','review')
-              AND a.result IS NOT NULL AND NOT (a.result ? 'work_location') ORDER BY a.version""").fetchall()
-    updated = 0
-    for job in jobs:
-        location = infer_work_location(job["posting"])
-        with db() as conn:
-            updated += conn.execute("""UPDATE assessments a SET result=a.result || %s
-                FROM jobs j WHERE j.id=a.job_id AND j.current_version=a.version AND a.version=%s
-                  AND a.state IN ('complete','review') AND NOT (a.result ? 'work_location')""",
-                (Jsonb({"work_location": location}), job["version"])).rowcount
-    return updated
-
-
 def main():
     logging.basicConfig(level=logging.WARNING)
     with db() as ownership, ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS) as pool:
@@ -488,14 +465,4 @@ def main():
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--backfill-work-locations", action="store_true", help="Extract geography for saved inbox jobs once")
-    parser.add_argument("--workspace", type=UUID, help="Workspace ID on a WorkOS deployment")
-    args = parser.parse_args()
-    if args.backfill_work_locations:
-        if pilot_enabled() and args.workspace is None:
-            parser.error("--workspace is required on a WorkOS deployment")
-        with bind_workspace(args.workspace) if args.workspace else nullcontext():
-            print(f"Processed {backfill_work_locations()} saved inbox locations")
-    else:
-        main()
+    main()

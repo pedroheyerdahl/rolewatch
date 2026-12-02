@@ -12,7 +12,7 @@ def test_hacker_news_lead_retries_after_a_transient_board_failure(search_connect
     url = "https://jobs.ashbyhq.com/retry-fixture/req"
     posting = {"key": "ashby:api.ashbyhq.com:retry-fixture:req", "title": "AI Engineer", "company": "Retry",
                "url": url, "location": "Brazil remote", "description": "Own agent workflows.",
-               "countries": ["BR"], "location_scope": "brazil", "raw": {"id": "req"}}
+               "countries": ["BR"], "location_scope": "eligible", "raw": {"id": "req"}}
     monkeypatch.setattr(exa, "hacker_news",
                         lambda previous: ([55], 1, [] if 55 in previous
                                           else [{"url": url, "title": "AI Engineer", "highlight": "", "hn_id": 55}]))
@@ -320,9 +320,10 @@ def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(sea
 
     monkeypatch.setattr(exa, "search", search)
     set_agent(decide)
-    legacy_receipt = {"id": "agent:step:00", "query": "Older search", "domains": [], "seen": 0, "state": "ok"}
+    previous = {"id": "agent:step:00", "state": "ok",
+                "searches": [{"query": "Previous search", "domains": [], "seen": 0}]}
     with pytest.raises(RuntimeError, match="Worker interrupted"):
-        discovery.run_search_agent(run["id"], [legacy_receipt])
+        discovery.run_search_agent(run["id"], [previous])
 
     saved = conn.execute("SELECT sources FROM runs WHERE id=%s", (run["id"],)).fetchone()["sources"]
     assert sorted(calls) == [("Remote data infrastructure roles", True), ("Remote data platform roles", False)]
@@ -333,7 +334,7 @@ def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(sea
         data = json.loads(messages[-1][1])
         assert data["searches_left"] == 5
         assert [(s["query"], s["seen"], s["error"]) for s in data["previous_searches"]] == [
-            ("Older search", 0, None),
+            ("Previous search", 0, None),
             ("Remote data platform roles", 2, None),
             ("Remote data infrastructure roles", 0, "Exa search timed out"),
         ]

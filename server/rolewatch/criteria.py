@@ -29,11 +29,7 @@ EMPLOYER_SUBREGIONS = {
     "SOUTHERN_ASIA": "Southern Asia", "SOUTHERN_EUROPE": "Southern Europe",
     "WESTERN_AFRICA": "Western Africa", "WESTERN_ASIA": "Western Asia", "WESTERN_EUROPE": "Western Europe",
 }
-LEGACY_EMPLOYER_REGIONS = {
-    "LATAM": "Latin America", "EMEA": "Europe, Middle East and Africa",
-    "APAC": "Asia-Pacific", "NORTH_AMERICA": "North America",
-}
-EMPLOYER_LOCATION_NAMES = _COUNTRIES["names"] | EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS | LEGACY_EMPLOYER_REGIONS
+EMPLOYER_LOCATION_NAMES = _COUNTRIES["names"] | EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS
 
 
 class SearchCriteria(BaseModel):
@@ -49,27 +45,6 @@ class SearchCriteria(BaseModel):
     salary_minimum: int | None = Field(default=None, gt=0, le=10_000_000)
     salary_target: int | None = Field(default=None, gt=0, le=10_000_000)
     pay_period: Literal["annual", "monthly"] = "annual"
-    # Old profiles still use these inputs to recover their saved pay preferences.
-    salary_reference: int | None = Field(default=None, gt=0, le=10_000_000, exclude=True)
-    salary_preferred: int | None = Field(default=None, gt=0, le=10_000_000, exclude=True)
-
-    @model_validator(mode="before")
-    @classmethod
-    def migrate_preferences(cls, value):
-        value = dict(value)
-        if value.get("employer_location_mode", "include") != "include":
-            value.pop("employer_locations", None)
-        reference = value.get("salary_reference")
-        preferred = value.get("salary_preferred")
-        if ("salary_minimum" not in value and "salary_target" not in value
-                and reference is not None and preferred is not None and preferred < reference):
-            raise ValueError("Preferred salary must be at least the reference.")
-        if "salary_minimum" not in value and reference is not None:
-            value["salary_minimum"] = round(reference * 0.75)
-        if "salary_target" not in value and preferred is not None:
-            value["salary_target"] = preferred
-        return value
-
     @field_validator("residence")
     @classmethod
     def valid_residence(cls, country):
@@ -114,12 +89,6 @@ class SearchCriteria(BaseModel):
 
 def employer_countries(locations):
     return {code for location in locations for code in _COUNTRIES["regions"].get(location, (location,))}
-
-
-def has_retired_employer_exclusions(criteria: dict) -> bool:
-    if "employer_location_mode" in criteria:
-        return criteria["employer_location_mode"] == "exclude" and bool(criteria.get("employer_locations"))
-    return criteria.get("employer_preference") == "exclude-local"
 
 
 def criteria_from(profile: dict) -> dict:

@@ -16,7 +16,7 @@ const languageCodes = ['af', 'ar', 'bg', 'bn', 'ca', 'cs', 'cy', 'da', 'de', 'el
   'ne', 'nl', 'no', 'pa', 'pl', 'pt', 'ro', 'ru', 'sk', 'sl', 'so', 'sq', 'sv', 'sw', 'ta', 'te', 'th',
   'tl', 'tr', 'uk', 'ur', 'vi', 'zh-cn', 'zh-tw'];
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
-type LocationCatalog = Record<'countries' | 'regions' | 'subregions' | 'legacy_regions', Record<string, string>>;
+type LocationCatalog = Record<'countries' | 'regions' | 'subregions', Record<string, string>>;
 const countryAliases = new Map([['uk', 'united kingdom'], ['us', 'united states'], ['usa', 'united states']]);
 const terms = (values: string[]) => values.map((value) => value.trim()).filter(Boolean);
 
@@ -116,19 +116,18 @@ export function CriteriaEditor({ active, continueOnSave }: {
     }
   }
 
-  const { countries: countryNames, regions, subregions, legacy_regions: legacyRegions } = locationCatalog;
+  const { countries: countryNames, regions, subregions } = locationCatalog;
   const countryOptions = Object.entries(countryNames).sort((a, b) => a[1].localeCompare(b[1]));
   const authorized = [...new Set(criteria.authorized)];
   const availableCountries = countryOptions.filter(([code]) => code !== criteria.residence && !authorized.includes(code));
   const locations = criteria.employer_locations || [];
-  const locationNames = { ...countryNames, ...regions, ...subregions, ...legacyRegions };
+  const locationNames = { ...countryNames, ...regions, ...subregions };
   const query = locationSearch.trim().toLowerCase();
   const nameQuery = countryAliases.get(query) ?? query;
   const locationGroups = [
     ['Regions', Object.entries(regions)],
     ['Subregions', query ? Object.entries(subregions) : []],
     ['Countries', query ? countryOptions : []],
-    ['Previously selected', Object.entries(legacyRegions).filter(([code]) => locations.includes(code))],
   ] as const;
   const locationResults = locationGroups.map(([label, options]) => ({ label, matches: options.filter(([code, name]) =>
     code.toLowerCase() === query || name.toLowerCase().includes(nameQuery)) })).filter(({ matches }) => matches.length);

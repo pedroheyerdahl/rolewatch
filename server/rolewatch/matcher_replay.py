@@ -30,7 +30,7 @@ JOIN LATERAL (
                  OR a.result->>'outcome'='excluded' THEN 'excluded' ELSE 'inbox' END AS stratum
    FROM assessments a JOIN runs r ON r.id=a.run_id
    WHERE a.job_id=d.id AND r.kind IN ('live','search') AND a.input->>'mode' <> 'fixture'
-     AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded','deferred')
+     AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
      AND a.state IN ('complete','review','superseded') AND a.review IS NULL
      AND COALESCE(a.result->>'reviewed_by_user','false') <> 'true'
      AND (d.decided_at IS NULL OR r.created_at <= d.decided_at)
@@ -68,7 +68,7 @@ def replay(rows, *, profile=None):
 
 def replay_summary(rows):
     hidden = {"excluded"}
-    visible = {"strong", "plausible", "needs_review", "deferred"}
+    visible = {"strong", "plausible", "needs_review"}
     comparable = [row for row in rows if row["current"] in hidden | visible]
     considered = [row for row in comparable if row["label"] == "consider"]
     skipped = [row for row in comparable if row["label"] == "skip"]

@@ -27,7 +27,7 @@ def test_tracker_statuses_and_ats_identity_are_repeat_safe(tmp_path):
     assert public["action"] == "Await response"
     assert declined["status"] == "Decided not to apply"
     assert declined["action"] == ""
-    counts = apply(rows, (), (), (), dry_run=True)
+    counts = apply(rows, (), (), dry_run=True)
     assert (counts["application_records"], counts["skipped"]) == (1, 1)
 
 

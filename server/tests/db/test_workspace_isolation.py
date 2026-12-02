@@ -90,57 +90,132 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
         assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == 0
 
 
-@pytest.mark.parametrize("recorded_version", [False, True])
-def test_version_two_upgrades_a_workspace_and_removes_its_old_cache(disposable_database, token, recorded_version, monkeypatch):
-    monkeypatch.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:2])
-    store.migrate_hosted()
-    workspace = new_workspace('user_late')
+@pytest.mark.parametrize("recorded_version", [0, 1, 2, 3])
+def test_workspace_before_current_baseline_is_rejected_without_modification(disposable_database, recorded_version):
+    workspace = new_workspace('user_old')
     with store.bind_workspace(workspace), store.db() as conn:
         conn.execute("UPDATE profile SET data=jsonb_set(data, '{languages}', '[\"pt\"]')")
-        conn.execute('CREATE TABLE experience (content text)')
         if recorded_version:
-            conn.execute('UPDATE schema_migrations SET version=1')
+            conn.execute('DELETE FROM schema_migrations')
+            conn.execute('INSERT INTO schema_migrations(version) VALUES (%s)', (recorded_version,))
         else:
             conn.execute('DROP TABLE schema_migrations')
+    with pytest.raises(RuntimeError, match='older than the supported baseline'):
+        store.migrate_hosted()
+    with store.bind_workspace(workspace), store.db() as conn:
+        assert store.profile_data(conn)['languages'] == ['pt']
 
-    with pytest.raises(RuntimeError, match='pilot migrate'):
-        store.require_hosted_schema()
+
+@pytest.mark.parametrize("criteria, schedule, expected_criteria, expected_schedule", [
+    ({'employer_location_mode': 'exclude', 'employer_locations': ['US'], 'salary_reference': 100000,
+      'salary_preferred': 120000, 'employer_preference': 'remote', 'residence': 'BR'},
+     {'mode': 'interval', 'minutes': 60}, {'employer_locations': [], 'residence': 'BR'},
+     {'mode': 'daily', 'times': [], 'timezone': 'America/Sao_Paulo'}),
+    ({'employer_locations': ['US', 'LATAM'], 'residence': 'BR'},
+     {'mode': 'cron', 'expression': '0 8 * * *', 'timezone': 'Europe/Lisbon'},
+     {'employer_locations': [], 'residence': 'BR'}, {'mode': 'daily', 'times': [], 'timezone': 'Europe/Lisbon'}),
+    ({'employer_locations': ['US'], 'residence': 'BR'},
+     {'mode': 'daily', 'times': ['08:00'], 'timezone': 'America/Sao_Paulo'},
+     {'employer_locations': ['US'], 'residence': 'BR'},
+     {'mode': 'daily', 'times': ['08:00'], 'timezone': 'America/Sao_Paulo'}),
+    ({}, None, {}, {'mode': 'daily', 'times': ['08:00'], 'timezone': 'America/Sao_Paulo'}),
+    ({}, {'mode': 'weekly', 'times': ['09:30'], 'weekdays': [0]}, {},
+     {'mode': 'weekly', 'times': ['09:30'], 'weekdays': [0], 'timezone': 'America/Sao_Paulo'}),
+])
+def test_current_workspace_upgrade_cleans_obsolete_settings(disposable_database, monkeypatch,
+                                                           criteria, schedule, expected_criteria, expected_schedule):
+    with monkeypatch.context() as previous:
+        previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:1])
+        workspace = new_workspace('user_settings')
+        with store.bind_workspace(workspace), store.db() as conn:
+            conn.execute('ALTER TABLE profile ADD COLUMN search_times text[]')
+            conn.execute('UPDATE profile SET data=%s, search_times=%s',
+                         (Jsonb({'facts': [], 'languages': ['pt'], 'criteria': criteria, 'search_schedule': schedule}),
+                          ['08:00']))
     assert store.migrate_hosted() == 1
     with store.bind_workspace(workspace), store.db() as conn:
-        assert conn.execute("SELECT to_regclass('experience') AS cache").fetchone()['cache'] is None
-        assert store._workspace_schema_version(conn) == 2
-    with TestClient(api.app) as client:
-        assert client.get('/api/profile', headers=token('user_late', 'late@example.test')).json()['languages'] == ['pt']
-    with store.bind_workspace(workspace):
-        with PostgresSaver.from_conn_string(store.database_url()) as saver:
-            worker.prepare_workspace(saver, hosted=True)
-    assert store.migrate_hosted() == 0
+        saved = conn.execute('SELECT data FROM profile').fetchone()['data']
+        assert saved['criteria'] == expected_criteria
+        assert saved.get('search_schedule') == expected_schedule
+        assert saved['languages'] == ['pt']
+        # The deployed v4 API and worker still select this column during rollout.
+        assert conn.execute("SELECT search_times FROM profile").fetchone()['search_times'] == ['08:00']
 
 
-def test_version_three_preserves_existing_watches_and_distinguishes_tracker_application_links(disposable_database, token, monkeypatch):
+def test_current_workspace_upgrade_preserves_screening_history_and_search_checkpoints(disposable_database, monkeypatch):
+    version = 'a' * 64
+    override = {'outcome': 'deferred', 'version': version}
     with monkeypatch.context() as previous:
-        previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:2])
-        store.migrate_hosted()
-        workspace = new_workspace('user_legacy_links')
-        with store.bind_workspace(workspace), store.db() as conn:
-            conn.execute("""INSERT INTO sources(id,name,kind,url)
-                VALUES ('old-source','Old source','lever','https://api.lever.co/v0/postings/old')""")
-            for job_id, url in [('form', 'https://example.test/job/apply/123?source=board'),
-                                ('description', 'https://example.test/job/123')]:
-                conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
-                    VALUES (%s,'Engineer','Example',%s,'v1','{"tracker_import":true}','Submitted')""",
-                    (job_id, url))
+        previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:1])
+        workspace = new_workspace('user_history')
+        with store.bind_workspace(workspace):
+            insert_job('opening')
+            with store.db() as conn:
+                run = store.enqueue_run(conn, 'search')
+                conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb([
+                    {'id': 'board:source', 'state': 'ok'},
+                    {'id': 'agent:step:00', 'state': 'ok', 'query': 'Remote engineering',
+                     'domains': [], 'seen': 0, 'jobgether_lookups': {'1': 'Timeout', '2': ''}},
+                ]), run))
+                conn.execute("""UPDATE jobs SET posting='{"location_scope":"brazil"}',
+                    restore_override=%s,current_version=%s WHERE id='opening'""", (Jsonb(override), version))
+                conn.execute("""INSERT INTO assessments(version,job_id,state,input,result)
+                    VALUES (%s,'opening','complete','{}',%s)""", (version, Jsonb({
+                    'outcome': 'deferred', 'location_scope': 'brazil',
+                    'reason': 'Independent assessment did not establish a shared fit. Missing requirement',
+                    'evidence': [{'quote': 'Positive match'}],
+                })))
+                conn.execute("""INSERT INTO decision_feedback(job_id,version,action,source,reason,evidence)
+                    VALUES ('opening',%s,'restore','skipped','compensation','{"previous_override":{"outcome":"deferred"}}')""",
+                             (version,))
+                screened_restore = conn.execute("""INSERT INTO decision_feedback(job_id,version,action,source,evidence)
+                    VALUES ('opening',%s,'restore','screened',%s) RETURNING id""",
+                                                (version, Jsonb(override))).fetchone()['id']
 
     assert store.migrate_hosted() == 1
-    with TestClient(api.app) as client:
-        headers = token('user_legacy_links', 'legacy_links@example.test')
-        assert client.get('/api/companies', headers=headers).json()['watched'][0]['id'] == 'old-source'
-        form = client.get('/api/jobs/form', headers=headers).json()
-        assert form['application_url'] == 'https://example.test/job/apply/123?source=board'
-        assert form['posting_url'] is None and form['status'] == 'Submitted'
-        description = client.get('/api/jobs/description', headers=headers).json()
-        assert description['posting_url'] == 'https://example.test/job/123'
-    assert store.migrate_hosted() == 0
+    with store.bind_workspace(workspace), store.db() as conn:
+        result = conn.execute("SELECT result FROM assessments WHERE version=%s", (version,)).fetchone()['result']
+        assert result == {
+            'outcome': 'needs_review', 'location_scope': 'eligible',
+            'reason': 'Independent assessment did not establish a shared fit. Missing requirement',
+        }
+        opening = conn.execute("SELECT posting,restore_override FROM jobs WHERE id='opening'").fetchone()
+        assert opening == {
+            'posting': {'location_scope': 'eligible'},
+            'restore_override': {'outcome': 'needs_review', 'version': version},
+        }
+        assert conn.execute("SELECT reason,evidence FROM decision_feedback WHERE source='skipped'").fetchone() == {
+            'reason': 'Compensation did not meet my needs', 'evidence': {'previous_override': {'outcome': 'needs_review'}},
+        }
+        board, search = conn.execute('SELECT sources FROM runs WHERE id=%s', (run,)).fetchone()['sources']
+        assert board == {'id': 'board:source', 'state': 'ok'}
+        assert search['searches'] == [{'query': 'Remote engineering', 'domains': [], 'seen': 0}]
+        assert search['jobgether_lookups'] == {'1': {'error': 'Timeout', 'category': 'failed'}, '2': None}
+    with store.bind_workspace(workspace):
+        assert api.undo('opening', api.UndoRequest(version=version, decision_id=screened_restore), 'real') == {'undone': True}
+
+
+def test_current_workspace_upgrade_keeps_tracked_posting_identity(disposable_database, monkeypatch):
+    requisition = '990a102e-3596-49ac-b527-9addc25771c4'
+    native = {'company': 'Straße Labs', 'title': 'Data Engineer', 'key': 'ashby:test:' + requisition,
+              'url': 'https://jobs.ashbyhq.com/example/' + requisition}
+    web = {**native, 'key': 'web:example', 'url': 'https://example.test/careers/' + requisition}
+    with monkeypatch.context() as previous:
+        previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:1])
+        workspace = new_workspace('user_tracked')
+        with store.bind_workspace(workspace), store.db() as conn:
+            run = store.enqueue_run(conn, 'live')
+            job_id, _, _ = store.ingest_posting(conn, native, store.profile_data(conn), 'manual', run)
+            store.record_status(conn, job_id, 'Submitted')
+            conn.execute("UPDATE jobs SET identity_keys=array_remove(identity_keys, %s) WHERE id=%s",
+                         (next(key for key in store.identity_keys(native) if key.startswith('uuid:')), job_id))
+    assert store.migrate_hosted() == 1
+    with store.bind_workspace(workspace), store.db() as conn:
+        discovery = store.enqueue_run(conn, 'search')
+        assert store.ingest_posting(conn, web, store.profile_data(conn), 'manual', discovery) == (job_id, False, 'tracked')
+        assert conn.execute("SELECT status FROM application_events WHERE job_id=%s", (job_id,)).fetchall() == [
+            {'status': 'Submitted'},
+        ]
 
 
 def test_removing_a_watched_board_only_changes_the_callers_workspace(pilot_client, pilot_accounts):
@@ -167,7 +242,6 @@ def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(dispo
         insert_job('existing')
         with store.db() as conn:
             store.record_status(conn, 'existing', 'Submitted')
-            conn.execute('DROP TABLE IF EXISTS schema_migrations')
 
     change = tmp_path / 'add_reviewed_at.sql'
     change.write_text('ALTER TABLE jobs ADD COLUMN reviewed_at timestamptz')
@@ -187,7 +261,7 @@ def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(dispo
     for workspace in (alice, bob, charlie):
         with store.bind_workspace(workspace), store.db() as conn:
             assert conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall() == [
-                {'version': version} for version in range(2, len(store.WORKSPACE_MIGRATIONS) + 1)
+                {'version': version} for version in range(store.WORKSPACE_BASELINE_VERSION, store.workspace_schema_version() + 1)
             ]
             assert conn.execute('SELECT reviewed_at FROM jobs').fetchall() == (
                 [{'reviewed_at': None}] if workspace == alice else []
@@ -209,8 +283,10 @@ def test_older_api_leaves_pending_invite_for_the_new_schema_release(disposable_d
         with monkeypatch.context() as release:
             release.setattr(store, 'WORKSPACE_MIGRATIONS', next_version)
             assert store.migrate_hosted() == 1
-        assert store.migrate_hosted() == 0  # Redeploying the older code leaves the newer target in place.
-        assert old_api.get('/api/profile', headers=token('user_existing', 'existing@example.test')).status_code == 200
+        with pytest.raises(RuntimeError, match="newer Rolewatch release"):
+            store.migrate_hosted()
+        with pytest.raises(RuntimeError, match="newer Rolewatch release"):
+            store.require_hosted_schema()
         assert old_api.get('/api/profile', headers=invitation).status_code == 503
         assert store.workspace_id_for_subject('user_late') is None
 
@@ -221,19 +297,17 @@ def test_older_api_leaves_pending_invite_for_the_new_schema_release(disposable_d
         assert conn.execute('SELECT reviewed_at FROM jobs').fetchall() == []
 
 
-def test_hosted_migration_releases_identity_lock_between_workspaces(disposable_database, monkeypatch):
+def test_hosted_migration_commits_each_workspace_before_the_next(disposable_database, monkeypatch, tmp_path):
     first, second = sorted([new_workspace('user_first'), new_workspace('user_second')])
-    for workspace in (first, second):
-        with store.bind_workspace(workspace), store.db() as conn:
-            conn.execute('DROP TABLE schema_migrations')
-
+    change = tmp_path / 'new.sql'
+    change.write_text('ALTER TABLE jobs ADD COLUMN reviewed_at timestamptz')
+    monkeypatch.setattr(store, 'WORKSPACE_MIGRATIONS', (*store.WORKSPACE_MIGRATIONS, change))
     migrate = store._migrate_workspace
 
     def check_before_next_upgrade(conn):
         if conn.execute('SELECT current_schema() AS schema').fetchone()['schema'] == store._workspace_schema(second):
             with store.bind_workspace(first), store.db() as observer:
-                assert observer.execute('SELECT pg_try_advisory_xact_lock(111919) AS released').fetchone()['released']
-                assert store._workspace_schema_version(observer) == len(store.WORKSPACE_MIGRATIONS)
+                assert store._workspace_schema_version(observer) == store.workspace_schema_version()
         return migrate(conn)
 
     monkeypatch.setattr(store, '_migrate_workspace', check_before_next_upgrade)
@@ -252,7 +326,7 @@ def test_failed_first_workspace_migration_keeps_previous_release_usable(disposab
         with pytest.raises(DivisionByZero):
             store.migrate_hosted()
     with store.bind_workspace(workspace), store.db() as conn:
-        assert store._workspace_schema_version(conn) == len(store.WORKSPACE_MIGRATIONS)
+        assert store._workspace_schema_version(conn) == store.workspace_schema_version()
         assert conn.execute(
             "SELECT 1 FROM pg_attribute WHERE attrelid='jobs'::regclass AND attname='migration_column'"
         ).fetchone() is None
@@ -404,19 +478,19 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
 
 def test_schedule_crud(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
-    assert pilot_client.put('/api/schedule', headers=alice, json={'times': ['09:00']}).status_code == 200
-    assert pilot_client.get('/api/schedule', headers=alice).json() == {'times': ['09:00'], 'timezone': 'UTC'}
+    assert pilot_client.put('/api/schedule', headers=alice, json={'mode': 'daily', 'times': ['09:00']}).status_code == 200
+    assert pilot_client.get('/api/schedule', headers=alice).json() == {'mode': 'daily', 'times': ['09:00'], 'timezone': 'UTC'}
     weekly = {'mode': 'weekly', 'timezone': 'Europe/Lisbon', 'weekdays': [0, 2], 'times': ['14:45']}
     assert pilot_client.put('/api/schedule', headers=alice, json=weekly).json() == weekly
     assert pilot_client.put('/api/profile', headers=alice, json={'facts': [], 'languages': ['pt']}).status_code == 200
     assert pilot_client.get('/api/schedule', headers=alice).json() == weekly
-    assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': [], 'timezone': None}
+    assert pilot_client.get('/api/schedule', headers=bob).json() == {'mode': 'daily', 'times': [], 'timezone': None}
     with workspace_scope('user_alice'), store.db() as conn:
         anchor = store.search_rule(conn)['anchor']
     assert pilot_client.put('/api/schedule', headers=alice, json=weekly).json() == weekly
     with workspace_scope('user_alice'), store.db() as conn:
         assert store.search_rule(conn)['anchor'] == anchor
-    assert pilot_client.put('/api/schedule', headers=alice, json={'times': []}).json() == {'times': [], 'timezone': 'Europe/Lisbon'}
+    assert pilot_client.put('/api/schedule', headers=alice, json={'mode': 'daily', 'times': []}).json() == {'mode': 'daily', 'times': [], 'timezone': 'Europe/Lisbon'}
     with workspace_scope('user_alice'), store.db() as conn:
         rule = store.search_rule(conn)
         assert rule['mode'] == 'daily' and rule['times'] == []
@@ -485,7 +559,8 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
 
     for subject, schedule in [('user_alice', 'bad'), ('user_bob', '08:30')]:
         with store.bind_workspace(new_workspace(subject)), store.db() as conn:
-            conn.execute('UPDATE profile SET search_times=%s', ([schedule],))
+            conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)",
+                         (Jsonb({'mode': 'daily', 'timezone': 'America/Sao_Paulo', 'times': [schedule]}),))
             store.save_profile(conn, {"facts": [], "languages": [], "criteria": {
                 "residence": "BR", "salary_minimum": 80000, "skills": ["Build data pipelines"],
             }})
@@ -499,76 +574,12 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
             assert conn.execute('SELECT kind FROM runs').fetchall() == [{'kind': 'search'}]
         with workspace_scope('user_alice'), store.db() as conn:
             assert not conn.execute('SELECT 1 FROM runs').fetchone()
-            conn.execute("UPDATE profile SET search_times=ARRAY['08:00']")
+            conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)",
+                         (Jsonb({'mode': 'daily', 'timezone': 'America/Sao_Paulo', 'times': ['08:00']}),))
         for turn in dispatcher.dispatch(now, tick=31):
             turn.result(timeout=8)
         with workspace_scope('user_alice'), store.db() as conn:
             assert conn.execute('SELECT kind FROM runs').fetchall() == [{'kind': 'search'}]
-
-
-@pytest.fixture
-def legacy_owner(disposable_database):
-    store.initialize()
-    insert_job('owner-opening')
-    criteria = {
-        'titles': ['Senior Data Scientist'],
-        'skills': ['senior hands-on data product engineering, including production pipelines and predictive models'],
-    }
-    with store.db() as conn:
-        database_name = conn.info.dbname
-        conn.execute('CREATE TABLE baseline_samples (id int PRIMARY KEY)')
-        conn.execute('INSERT INTO baseline_samples VALUES (1)')
-        store.save_profile(conn, {'facts': [{'id': 'legacy', 'text': 'Existing profile'}], 'languages': ['pt'],
-                                  'criteria': criteria})
-        store.record_status(conn, 'owner-opening', 'Submitted')
-    config = {'configurable': {'thread_id': 'owner-screening', 'checkpoint_ns': ''}}
-    with PostgresSaver.from_conn_string(store.database_url()) as saver:
-        saver.setup()
-        checkpoint = empty_checkpoint()
-        checkpoint['channel_values']['private'] = 'saved'
-        saver.put(config, checkpoint, {'source': 'input', 'step': -1, 'parents': {}}, {})
-    return database_name, criteria, config
-
-
-def test_adopt_legacy_owner_preserves_history_and_schedule(legacy_owner):
-    database_name, criteria, config = legacy_owner
-    with pytest.raises(RuntimeError, match='Expected database'):
-        store.adopt_legacy_workspace('user_owner', expected_database='wrong-database')
-    workspace_id = store.adopt_legacy_workspace('user_owner', expected_database=database_name)
-    assert store.workspace_id_for_subject('user_owner') == workspace_id
-    with workspace_scope('user_owner'):
-        store.initialize()
-    with workspace_scope('user_owner'), store.db() as conn:
-        assert store.search_rule(conn) == {'mode': 'daily', 'times': ['08:00', '19:00'], 'timezone': 'America/Sao_Paulo'}
-        assert store.profile_data(conn)['facts'][0]['text'] == 'Existing profile'
-        assert store.profile_data(conn)['criteria'] == criteria
-        assert conn.execute("SELECT status FROM application_events").fetchone()['status'] == 'Submitted'
-        assert store.record_status(conn, 'owner-opening', 'Interviewing')
-        assert conn.execute('SELECT count(*) FROM application_events').fetchone()['count'] == 2
-        assert conn.execute('SELECT count(*) FROM baseline_samples').fetchone()['count'] == 1
-        with PostgresSaver.from_conn_string(store.database_url()) as saver:
-            assert saver.get(config)['channel_values']['private'] == 'saved'
-
-    with store.db() as conn:
-        assert conn.execute("SELECT to_regclass('public.jobs') AS relation").fetchone() == {'relation': None}
-    new_workspace('user_new')
-    with workspace_scope('user_new'), store.db() as conn:
-        assert store.search_rule(conn) is None
-        assert not conn.execute("SELECT 1 FROM jobs").fetchone()
-
-
-def test_adopt_refuses_an_unrelated_table_without_moving_data(disposable_database):
-    store.initialize()
-    with pytest.raises(RuntimeError, match='Use a dedicated database'):
-        store.migrate_hosted()
-    with store.db() as conn:
-        database_name = conn.info.dbname
-        conn.execute('CREATE TABLE public.other_app (id int)')
-    with pytest.raises(RuntimeError, match='Unexpected relations'):
-        store.adopt_legacy_workspace('user_owner', expected_database=database_name)
-    with store.db() as conn:
-        assert conn.execute('SELECT count(*) FROM public.profile').fetchone()['count'] == 1
-        assert conn.execute("SELECT to_regnamespace('rolewatch_control') AS namespace").fetchone() == {'namespace': None}
 
 
 def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_database, monkeypatch):

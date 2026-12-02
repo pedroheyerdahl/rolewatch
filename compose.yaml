@@ -29,7 +29,6 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ROLEWATCH_MODEL: ${ROLEWATCH_MODEL:-}
       ROLEWATCH_RESUME_MODEL: ${ROLEWATCH_RESUME_MODEL:-}
-      ROLEWATCH_SEARCH_TIMES: ${ROLEWATCH_SEARCH_TIMES:-}
     ports:
       - "127.0.0.1:${ROLEWATCH_API_PORT:-8039}:8000"
     depends_on:
@@ -52,7 +51,6 @@ services:
       EXA_API_KEY: ${EXA_API_KEY:-}
       ROLEWATCH_EMPLOYER_DOMAINS: ${ROLEWATCH_EMPLOYER_DOMAINS:-}
       ROLEWATCH_MODEL: ${ROLEWATCH_MODEL:-}
-      ROLEWATCH_SEARCH_TIMES: ${ROLEWATCH_SEARCH_TIMES:-}
     depends_on:
       api:
         condition: service_healthy

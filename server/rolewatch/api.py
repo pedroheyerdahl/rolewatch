@@ -22,8 +22,7 @@ from . import resume
 from .auth import authenticated_workspace, pilot_enabled, workos_config
 from .collector import SOURCE_KINDS, watchable_board
 from .criteria import (
-    EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, LEGACY_EMPLOYER_REGIONS, SearchCriteria, Term,
-    has_retired_employer_exclusions, search_setup_error,
+    EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, search_setup_error,
 )
 from .discovery import suggest_search_targets
 from .queues import DEMO_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, OPEN, REAL_JOB, SCREENED_OUT, TO_REVIEW, VISIBLE
@@ -160,8 +159,8 @@ class BlockCompanyRequest(BaseModel):
 def get_schedule():
     with db() as conn:
         if rule := search_rule(conn):
-            return public_schedule(rule, now=datetime.now(timezone.utc))
-        return {"times": [], "timezone": None}
+            return public_schedule(rule)
+        return {"mode": "daily", "times": [], "timezone": None}
 
 
 @app.put("/api/schedule")
@@ -174,9 +173,9 @@ def set_schedule(schedule: SearchSchedule):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         if previous != rule:
-            conn.execute("UPDATE profile SET search_times=ARRAY[]::text[], data=jsonb_set(data, '{search_schedule}', %s)",
+            conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)",
                          (Jsonb(rule),))
-        return public_schedule(rule, now=now)
+        return public_schedule(rule)
 
 
 @app.get("/api/health")
@@ -363,10 +362,6 @@ def jobs_metadata(params: dict = Depends(job_filters)):
 
 
 def screening_evidence(result, location_scope, location_evidence):
-    # Older verification disagreements stored the first, positive assessment's citations.
-    if (result.get("outcome") == "deferred" and not result.get("screening_stage")
-            and result.get("reason", "").startswith("Independent assessment did not establish a shared fit.")):
-        return []
     evidence = result.get("evidence") or []
     if not evidence and location_scope == "excluded" and location_evidence:
         return [{"quote": location_evidence, "fact_ids": []}]
@@ -387,7 +382,7 @@ def job_detail(conn, job_id, workspace):
         f"""SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, j.posting->>'description' AS description,
                    CASE WHEN j.posting->>'tracker_import' IS DISTINCT FROM 'true'
                           OR j.url IS DISTINCT FROM j.posting->>'application_url' THEN NULLIF(j.url,'') END AS posting_url,
-                   COALESCE(a.result#>>'{{employer_evidence,quote}}', j.posting->>'employer_hq_evidence') AS hq_evidence,
+                   a.result#>>'{{employer_evidence,quote}}' AS hq_evidence,
                    a.result#>>'{{employer_evidence,source_url}}' AS hq_source, j.restore_override AS restored_screening,
                    EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS has_live_source,
                    (a.version IS NOT NULL) AS has_current_assessment,
@@ -466,7 +461,7 @@ def restore(job_id: str, request: DecisionRequest, workspace: Workspace = "real"
         previous = job["restore_override"]
         if job["status"] == "Decided not to apply":
             source = "skipped"
-            original = previous or (snapshot if geography or result.get("outcome") in ("excluded", "deferred") else {})
+            original = previous or (snapshot if geography or result.get("outcome") == "excluded" else {})
             override = {**original, "restored_from": "skipped"}
             feedback = {"previous_override": previous, "reason": result.get("reason", ""), "evidence": evidence}
             record_status(conn, job_id, "Not applied yet")
@@ -737,8 +732,7 @@ def update_profile(profile: Profile):
 @app.get("/api/countries")
 def countries():
     from .collector import _COUNTRIES
-    return {"countries": _COUNTRIES["names"], "regions": EMPLOYER_REGIONS,
-            "subregions": EMPLOYER_SUBREGIONS, "legacy_regions": LEGACY_EMPLOYER_REGIONS}
+    return {"countries": _COUNTRIES["names"], "regions": EMPLOYER_REGIONS, "subregions": EMPLOYER_SUBREGIONS}
 
 
 @app.get("/api/criteria")
@@ -776,7 +770,7 @@ def update_criteria(criteria: SearchCriteria):
         old = profile_data(conn, lock=True)
         updated = {**old, "criteria": settings}
         save_profile(conn, updated)
-        if screening_profile(old) != screening_profile(updated) or has_retired_employer_exclusions(old.get("criteria", {})):
+        if screening_profile(old) != screening_profile(updated):
             jobs = conn.execute(f"SELECT j.posting FROM jobs j WHERE {REAL_JOB} AND ({OPEN})").fetchall()
             if jobs:
                 run_id = enqueue_run(conn, "live")

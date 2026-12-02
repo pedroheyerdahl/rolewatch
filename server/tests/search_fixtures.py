@@ -19,7 +19,7 @@ POSTING = {
     "key": "ashby:api.ashbyhq.com:fixture:exact", "title": "AI Engineer", "company": "Fixture",
     "url": "https://jobs.ashbyhq.com/fixture/exact", "location": "Brazil remote",
     "description": "Own production agent workflows.", "salary": "Not disclosed", "countries": ["BR"],
-    "location_scope": "brazil", "required_languages": [], "salary_usd_max": None, "raw": {"id": "exact"},
+    "location_scope": "eligible", "salary_usd_max": None, "raw": {"id": "exact"},
 }
 LEADS = [
     {"url": POSTING["url"], "title": "Exact opening", "highlight": "Own production agent workflows."},

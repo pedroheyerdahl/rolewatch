@@ -66,7 +66,7 @@ test('Search runs picks up a scheduled search while the page is open', async ({ 
     await historyReady;
     await route.fulfill({ json: runs });
   });
-  await page.route('**/api/schedule', route => route.fulfill({ json: { times: [] } }));
+  await page.route('**/api/schedule', route => route.fulfill({ json: { mode: 'daily', times: [], timezone: null } }));
   await page.goto('/?view=runs');
   await expect(page.getByRole('heading', { name: 'Search runs' })).toBeVisible();
   await expect(page.getByText('No searches yet.')).toHaveCount(0);
@@ -123,7 +123,7 @@ test('Search runs shows the outcome of each imported posting link', async ({ pag
       { url: unavailable, state: 'unverified', error: 'Fresh page content was unavailable.' },
     ],
   }] }));
-  await page.route('**/api/schedule', route => route.fulfill({ json: { times: [] } }));
+  await page.route('**/api/schedule', route => route.fulfill({ json: { mode: 'daily', times: [], timezone: null } }));
   await page.goto('/?view=runs');
   await page.getByText('Run details', { exact: true }).click();
   const links = page.getByRole('list', { name: 'Posting links' });

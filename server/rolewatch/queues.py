@@ -5,8 +5,7 @@ OPEN = """j.status='Not applied yet' AND EXISTS
           (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)"""
 AUTOMATED = """j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_user', 'false') <> 'true'
                AND COALESCE(a.review->>'decision', '') <> 'decline'"""
-_SAVED_LOCATION_SCOPE = "COALESCE(a.result->>'location_scope', j.posting->>'location_scope')"
-LOCATION_SCOPE = f"CASE {_SAVED_LOCATION_SCOPE} WHEN 'brazil' THEN 'eligible' ELSE {_SAVED_LOCATION_SCOPE} END"
+LOCATION_SCOPE = "COALESCE(a.result->>'location_scope', j.posting->>'location_scope')"
 MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
 DEMO_JOB = "COALESCE((j.posting->'raw'->>'demo')::boolean,false)"
 NOT_BLOCKED = f"""({DEMO_JOB} OR NOT EXISTS (
@@ -18,7 +17,7 @@ UNACTED = f"""j.status='Not applied yet'
              AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"""
 NEEDS_REVIEW = f"{UNACTED} AND a.state='review'"
 TO_REVIEW = f"""{UNACTED} AND (a.state='review' OR j.restore_override IS NOT NULL
-    OR (a.state='complete' AND a.result->>'outcome' IN ('strong','plausible','needs_review','deferred')))"""
+    OR (a.state='complete' AND a.result->>'outcome' IN ('strong','plausible','needs_review')))"""
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""
 VISIBLE = f"(j.status <> 'Not applied yet' OR ({TO_REVIEW}))"

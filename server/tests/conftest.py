@@ -41,7 +41,6 @@ def temporary_database():
 @pytest.fixture
 def database_environment(monkeypatch):
     monkeypatch.delenv("ROLEWATCH_AUTH_MODE", raising=False)
-    monkeypatch.setenv("ROLEWATCH_SEARCH_TIMES", "08:00,19:00")
 
 
 @pytest.fixture

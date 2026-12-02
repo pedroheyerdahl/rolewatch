@@ -102,7 +102,7 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
     posting = {'key': 'fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
                'url': 'https://example.test/job', 'location': 'Remote Portugal',
                'location_scope': 'excluded', 'description': 'Build systems', 'salary': 'Not disclosed',
-               'salary_usd_max': None, 'required_languages': [], 'raw': {'employmentType': 'PART_TIME'}}
+               'salary_usd_max': None, 'raw': {'employmentType': 'PART_TIME'}}
     run = enqueue_run(conn, 'live')
     assert version_posting(conn, posting, profile, 'manual', run)
     job_id = digest(posting['key'])[:24]
@@ -181,44 +181,6 @@ def test_returning_posting_reuses_its_assessment_after_pay_display_change(conn, 
     assert api_client.put("/api/criteria", json={**criteria, "pay_period": "monthly"}).status_code == 200
     assert not store.version_posting(conn, POSTING, store.profile_data(conn), "manual", store.enqueue_run(conn, "live"))
     assert conn.execute("SELECT current_version FROM jobs").fetchone()["current_version"] == first_version
-
-
-@pytest.mark.parametrize('trigger', ['save', 'collect'])
-@pytest.mark.parametrize(('reason', 'state'), [
-    (None, 'complete'),
-    ('The hiring employer’s headquarters is outside your location preferences.', 'queued'),
-    ('The published comparable annual maximum is below your minimum.', 'complete'),
-])
-def test_reuses_open_decisions_except_retired_hq_exclusions(conn, api_client, monkeypatch, trigger, reason, state):
-    from psycopg.types.json import Jsonb
-    from rolewatch import store
-    from tests.search_fixtures import POSTING
-
-    saved = {'skills': ['Build systems'], 'residence': 'BR', 'salary_reference': 144000, 'salary_preferred': 185000}
-    if reason:
-        saved.update(employer_location_mode='exclude', employer_locations=['BR'])
-    profile = {'facts': [], 'languages': [], 'criteria': saved}
-    conn.execute('UPDATE profile SET data=%s', (Jsonb(profile),))
-    job_id = store.posting_id(POSTING)
-    with monkeypatch.context() as before_change:
-        before_change.setattr(store, 'screening_profile', lambda saved: saved)
-        assert store.version_posting(conn, POSTING, profile, 'manual', store.enqueue_run(conn, 'live'))
-    result = {'outcome': 'excluded', 'reason': reason, 'employer_hq_country': 'BR'} if reason else None
-    conn.execute("UPDATE assessments SET state='complete', result=%s WHERE job_id=%s", (Jsonb(result), job_id))
-    store.record_presence(conn, 'hq-fixture', [job_id])
-    criteria = api_client.get('/api/criteria').json()
-    assert criteria['employer_locations'] == []
-    if trigger == 'save':
-        assert api_client.put('/api/criteria', json=criteria).json() == criteria
-    else:
-        store.version_posting(conn, POSTING, profile, 'manual', store.enqueue_run(conn, 'live'))
-    current = conn.execute("""SELECT a.state, a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
-                              WHERE j.id=%s""", (job_id,)).fetchone()
-    assert current['state'] == state
-    assert 'employer_hq_country' not in current['input']['posting']
-    if state == 'queued':
-        assert current['input']['profile']['criteria'] == SearchCriteria(**criteria).model_dump(
-            exclude={"pay_period", "salary_target"})
 
 
 def test_workspace_startup_preserves_saved_search_preferences(disposable_database, profile):

@@ -51,11 +51,8 @@ class WorkLocationFinding(Citation):
     places: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]] = Field(max_length=50)
 
 
-class WorkLocationResult(BaseModel):
+class Eligibility(BaseModel):
     work_location: WorkLocationFinding | None = None
-
-
-class Eligibility(WorkLocationResult):
     remote: RemoteFinding
     employer: EmployerFinding
 
@@ -416,13 +413,6 @@ def invoke(model, prompt, data):
     tokens = response["raw"].usage_metadata or {}
     return response["parsed"], {"model_calls": 1, "input_tokens": tokens.get("input_tokens", 0),
                                 "output_tokens": tokens.get("output_tokens", 0)}
-
-
-def infer_work_location(posting):
-    sources = posting_sources(posting)
-    parsed, _ = invoke(reviewer(os.environ["ROLEWATCH_MODEL"], WorkLocationResult), WORK_LOCATION_PROMPT,
-                       {"title": posting["title"], "company": posting["company"], "sources": sources})
-    return grounded_work_location(WorkLocationResult.model_validate(parsed).work_location, sources)
 
 
 def evaluate(state: State):

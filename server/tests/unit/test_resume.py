@@ -328,11 +328,8 @@ def test_resume_reimport_keeps_corrections_and_manual_facts():
     }
 
 
-@pytest.mark.parametrize("original", [
-    {"id": "manual", "text": EVIDENCE[0]},
-    {"id": "cv-kilo-example", "text": "At Kilo Code: " + EVIDENCE[0]},
-], ids=["manual", "legacy-cv"])
-def test_resume_import_does_not_duplicate_existing_experience(original):
+def test_resume_import_does_not_duplicate_existing_experience():
+    original = {"id": "manual", "text": EVIDENCE[0]}
     profile = {**PROFILE, "facts": [original]}
     row = preview(profile, TEXT, "cv.pdf")["unassigned_candidates"][0]
     saved = merge(profile, ResumeImport(filename="cv.pdf", candidates=[row]), "today")

@@ -31,18 +31,20 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
 
     from psycopg.types.json import Jsonb
     from rolewatch import graph, matcher_replay, store
+    from rolewatch.collector import _normalize
     from tests.search_fixtures import POSTING
 
     profile = {"facts": [], "languages": []}
+    board = {"kind": "ashby", "name": POSTING["company"], "url": "https://api.ashbyhq.com/posting-api/job-board/fixture"}
     raw = {**POSTING["raw"], "title": POSTING["title"], "jobUrl": POSTING["url"],
            "descriptionPlain": POSTING["description"]}
-    posting = {**POSTING, "raw": raw}
+    posting = _normalize(board, raw)
     assert store.version_posting(conn, posting, profile, "manual", store.enqueue_run(conn, "live"))
     job_id = store.posting_id(posting)
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
                  (Jsonb({"outcome": "strong"}), job_id))
     store.record_status(conn, job_id, "Submitted")
-    changed = {**posting, "raw": {**raw, "descriptionPlain": "Build a different platform."}}
+    changed = _normalize(board, {**raw, "descriptionPlain": "Build a different platform."})
     assert not store.version_posting(conn, changed, profile, "manual", store.enqueue_run(conn, "live"))
     current = conn.execute("SELECT posting->>'description' AS description FROM jobs WHERE id=%s", (job_id,)).fetchone()
     assert current["description"] == "Build a different platform."

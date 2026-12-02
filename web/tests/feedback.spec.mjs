@@ -13,7 +13,7 @@ test('suggestion failures are alerts beside the suggestion action', async ({ pag
 test('schedule feedback follows save and clears when the form changes', async ({ page }) => {
   let fail = true;
   await page.route('**/api/schedule', route => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: { times: [] } });
+    if (route.request().method() === 'GET') return route.fulfill({ json: { mode: 'daily', times: [], timezone: null } });
     return fail ? route.fulfill({ status: 422, json: { detail: 'Invalid schedule' } }) : route.fulfill({ json: route.request().postDataJSON() });
   });
   await page.goto('/?view=schedule');
