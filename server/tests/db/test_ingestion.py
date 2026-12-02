@@ -118,6 +118,40 @@ def test_screening_upgrade_revisits_old_workplace_gate_without_reprocessing_othe
     assert version_posting(conn, {**posting, "location": "Remote, Brazil"}, profile, "manual", refresh)
 
 
+@pytest.mark.parametrize(("salary", "quote", "reuse"), [
+    ("USD 80,000 per year", "USD 80,000 per year", True),
+    ("Not disclosed", "Not disclosed", False),
+    ("USD 80,000 per year", "USD 75,000 per year", False),
+])
+def test_retired_embedding_field_does_not_invalidate_a_grounded_structured_pay_exclusion(
+        conn, monkeypatch, salary, quote, reuse):
+    from psycopg.types.json import Jsonb
+    from rolewatch import store
+
+    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
+    profile = {"facts": [], "languages": [], "criteria": {"residence": "US", "salary_minimum": 100000}}
+    posting = {"key": "fixture:legacy-pay", "title": "Engineer", "company": "Example",
+               "url": "https://example.test/engineer", "location": "Remote",
+               "description": "Build production systems.", "salary": salary, "salary_usd_max": 80000}
+    run = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, profile, "model", run)
+    original = conn.execute("SELECT version,input FROM assessments WHERE run_id=%s", (run,)).fetchone()
+    saved = original["input"]
+    legacy_policy = "2026-12-grounded-workplace-and-pay"
+    legacy_version = store.digest([saved["posting"], saved["profile"], legacy_policy, "model", "fixture", ""])
+    result = {"outcome": "excluded", "reason": "The published comparable annual maximum is below your minimum.",
+              "evidence": [{"quote": quote, "fact_ids": [], "source_url": posting["url"]}]}
+    conn.execute("UPDATE jobs SET current_version=%s WHERE current_version=%s", (legacy_version, original["version"]))
+    conn.execute("UPDATE assessments SET version=%s,state='complete',input=%s,result=%s WHERE version=%s",
+                 (legacy_version, Jsonb({**saved, "policy": legacy_policy}), Jsonb(result), original["version"]))
+
+    refresh = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, profile, "model", refresh) is not reuse
+    current = conn.execute("SELECT current_version FROM jobs WHERE id=%s",
+                           (store.posting_id(posting),)).fetchone()["current_version"]
+    assert (current == legacy_version) is reuse
+
+
 def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     old = {"key": "fixture:incremental-existing", "company": "Fixture", "title": "AI Engineer",
            "url": "https://example.test/work", "description": "Build agent runtimes.",
@@ -282,6 +316,27 @@ def test_upgrade_reuses_archived_negatives_until_the_posting_changes(search_stac
                            profile, "model", run)
 
 
+def test_refresh_reassesses_an_exclusion_based_on_a_retired_employment_label(conn):
+    from rolewatch.graph import facts_gate
+
+    posting = {**POSTING, "key": "fixture:old-employment-gate",
+               "description": "Employment type: Full-time. Engaged as an independent contractor."}
+    profile = {"facts": [], "languages": [], "criteria": {"employment_types": ["contract"]}}
+    run = enqueue_run(conn, "search")
+    assert version_posting(conn, posting, profile, "manual", run)
+    job_id = digest(posting["key"])[:24]
+    conn.execute("""UPDATE jobs SET current_version='legacy-employment' WHERE id=%s""", (job_id,))
+    conn.execute("""UPDATE assessments SET version='legacy-employment', state='complete',
+                 result='{"outcome":"excluded","reason":"The advertised employment type is outside your preferences."}',
+                 input=jsonb_set(input, '{posting}', ((input->'posting') - 'workplace') ||
+                     '{"employment":{"types":["full-time"],"quote":"Full-time"}}') WHERE job_id=%s""", (job_id,))
+
+    assert version_posting(conn, posting, profile, "manual", run)
+    current = conn.execute("""SELECT a.input FROM jobs j JOIN assessments a ON j.current_version=a.version
+                              WHERE j.id=%s""", (job_id,)).fetchone()["input"]
+    assert facts_gate(current["posting"], current["profile"]) is None
+
+
 def test_web_duplicate_keeps_active_native_and_tracked_status(conn):
     from rolewatch.store import enqueue_run, ingest_posting, posting_id, record_presence, version_posting
     uid = '990a102e-3596-49ac-b527-9addc25771c4'
@@ -424,3 +479,69 @@ def test_worker_recovery_requeues_interrupted_work_only(monkeypatch, conn):
         {"version": "interrupted", "state": "queued"},
         {"version": "saved-result", "state": "complete"},
     ]
+
+
+def test_partial_board_read_ingests_successes_and_preserves_unseen_presence(search_stack, monkeypatch, conn):
+    from rolewatch import collector
+    from rolewatch.store import add_source, profile_data
+
+    board = add_source(conn, "Partial Fixture", "workday",
+                       "https://partial.wd1.myworkdayjobs.com/wday/cxs/partial/Careers/jobs")
+    old_url = "https://partial.wd1.myworkdayjobs.com/Careers/job/Engineer_JR2"
+    old = {**POSTING, "key": "workday:partial:jr2", "url": old_url}
+    prior = enqueue_run(conn, "live")
+    assert version_posting(conn, old, profile_data(conn), "manual", prior)
+    old_id = digest(old["key"])[:24]
+    record_presence(conn, board["id"], [old_id])
+    conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
+
+    def fetch(url, payload=None):
+        if payload is not None:
+            return {"total": 2, "jobPostings": [{"externalPath": "/job/Engineer_JR1"},
+                                                {"externalPath": "/job/Engineer_JR2"}]}
+        if url.endswith("JR2"):
+            raise TimeoutError("posting timed out")
+        return {"jobPostingInfo": {"jobReqId": "JR1", "title": "Engineer", "canApply": True,
+                                   "jobDescription": "Build systems."}}
+
+    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    monkeypatch.setattr(worker, "collect", collector.collect)
+    run_id = enqueue_run(conn, "live")
+    worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+    run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
+    assert run["seen"] == 1
+    assert run["sources"][0]["state"] == "partial"
+    assert "TimeoutError" in run["sources"][0]["error"]
+    assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
+                        (old_id, board["id"])).fetchone()["on_board"]
+    assert conn.execute("SELECT 1 FROM jobs WHERE url=%s",
+                        ("https://partial.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1",)).fetchone()
+    conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run_id,))
+    settle_run(conn, run_id)
+    assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "partial"
+    result = next(row for row in search_stack[0].get("/api/runs").json() if row["id"] == str(run_id))
+    assert len(result["source_failures"]) == 1
+
+
+def test_partial_board_does_not_replace_an_unseen_matching_posting(search_stack, monkeypatch, conn):
+    from rolewatch.collector import PartialBoardRead
+    from rolewatch.store import add_source, profile_data
+
+    board = add_source(conn, "Repostfixture", "teamtailor", "https://repostfixture.teamtailor.com/jobs")
+    old = {**repost_fixture(), "key": "teamtailor:repostfixture:81231",
+           "url": "https://repostfixture.teamtailor.com/jobs/81231-data-engineer"}
+    replacement = {**old, "key": "teamtailor:repostfixture:81232",
+                   "url": "https://repostfixture.teamtailor.com/jobs/81232-data-engineer"}
+    prior = enqueue_run(conn, "live")
+    version_posting(conn, old, profile_data(conn), "manual", prior)
+    old_id = digest(old["key"])[:24]
+    record_presence(conn, board["id"], [old_id])
+    conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
+
+    def partial(*args, **kwargs):
+        raise PartialBoardRead([replacement], TimeoutError("posting timed out"))
+
+    monkeypatch.setattr(worker, "collect", partial)
+    run_id = enqueue_run(conn, "live")
+    worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+    assert conn.execute("SELECT url FROM jobs WHERE id=%s", (old_id,)).fetchone()["url"] == old["url"]

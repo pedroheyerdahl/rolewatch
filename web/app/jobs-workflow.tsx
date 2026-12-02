@@ -8,10 +8,6 @@ import { useEffect, useRef, useState } from 'react';
 
 const facetLabel = (value: string) => value === 'Decided not to apply' ? 'Skipped' : value;
 
-function screeningLabel(outcome: string) {
-  return outcome === 'deferred' ? 'Deferred' : 'Screened out';
-}
-
 export function JobFacet({ label, options, selected, onChange, searchable = false }: {
   label: string; options?: JobFacetOption[]; selected: string[];
   onChange: (values: string[]) => void; searchable?: boolean;
@@ -58,7 +54,7 @@ function JobDate({ job }: { job: JobRow }) {
 }
 
 function StatusBadge({ job }: { job: JobRow }) {
-  const label = job.screened_out ? screeningLabel(job.outcome) : job.status !== 'Not applied yet' ? facetLabel(job.status) :
+  const label = job.screened_out ? 'Screened out' : job.status !== 'Not applied yet' ? facetLabel(job.status) :
     job.restored ? 'Restored' : job.review_pending ? 'Needs review' : 'Ready to review';
   return <span className={`tag ${label.toLowerCase().replaceAll(' ', '-')}`}>{label}</span>;
 }
@@ -292,12 +288,12 @@ function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication
     <div className="detailhead"><span className="company">{job.company}</span><StatusBadge job={job} /><button className="icon mobile-close" aria-label="Close details" onClick={onClose}>×</button></div>
     <h2>{job.title}</h2>
     <p className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></p>
-    {job.screened_out && <ScreeningDecision title={screeningLabel(job.outcome)} reason={job.reason}
+    {job.screened_out && <ScreeningDecision title="Screened out" reason={job.reason}
       stage={job.screening_stage} evidence={job.evidence} />}
     {original?.restored_from === 'skipped' && !job.has_live_source && <p className="uncertain">Restored from your history. The current availability of this posting is unconfirmed.</p>}
     {original?.restored_from === 'skipped' && !job.has_current_assessment && <p>This posting has no saved assessment.</p>}
     {original?.outcome && <details className="posting"><summary>Original screening before restore</summary>
-      <ScreeningDecision title={screeningLabel(original.outcome)} reason={original.reason}
+      <ScreeningDecision title={original.outcome === 'deferred' ? 'Deferred' : 'Screened out'} reason={original.reason}
         stage={original.screening_stage} evidence={original.evidence} /></details>}
     <div className="application-actions" aria-label="Application actions">
       {(job.screened_out || job.status === 'Decided not to apply') && <><button disabled={busy} onClick={() => void onRestore('', job.id, job.version, job.status)}>Restore to inbox</button>
@@ -315,7 +311,7 @@ function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication
         else void onApplication(event.target.value); }}>
       {STATUSES.map((status) => <option key={status}>{status}</option>)}
     </select></label>
-    {unacted && !needsReview && !job.screened_out && original?.version !== job.version && job.reason && <section className="outcome"><h3>Why this role matched</h3><p>{job.reason}</p></section>}
+    {unacted && !needsReview && !job.screened_out && original?.version !== job.version && job.reason && <section className="outcome"><h3>{['needs_review', 'deferred'].includes(job.outcome) ? 'Screening notes' : 'Why this role matched'}</h3><p>{job.reason}</p></section>}
     {needsReview && job.review_question && <div className="uncertain"><b>Before applying</b><p>{job.review_question}</p>
       <button className="quiet" disabled={busy} onClick={() => void onKeep()}>Keep job</button>
     </div>}

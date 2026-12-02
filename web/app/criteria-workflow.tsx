@@ -165,7 +165,8 @@ export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
         <h3>Where you can work</h3>
         <div className="brief-countries">
           <label>Country of residence
-            <select value={criteria.residence} onChange={event => onChange({ ...criteria, residence: event.target.value })}>
+            <select required value={criteria.residence ?? ''} onChange={event => onChange({ ...criteria, residence: event.target.value || null })}>
+              <option value="">Choose a country</option>
               {countryOptions.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
             </select>
           </label>

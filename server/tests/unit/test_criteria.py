@@ -11,7 +11,9 @@ def test_saved_criteria_replace_the_defaults():
                              skills=["MCP", "Agent evaluation"], avoid=[], salary_reference=150000, salary_preferred=185000)
     data = {**PROFILE, "criteria": desired.model_dump()}
     assert criteria_from(data)["titles"] == ["Staff Data Engineer", "AI Architect"]
-    assert criteria_from(data)["avoid"] == [] and criteria_from(data)["salary_reference"] == 150000
+    assert criteria_from(data)["avoid"] == []
+    assert criteria_from(data)["salary_minimum"] == 112500
+    assert "salary_reference" not in criteria_from(data) and "salary_preferred" not in criteria_from(data)
     # A profile saved before a field existed picks up that field's default.
     assert criteria_from({"criteria": {"titles": ["AI Architect"]}})["avoid"] == SearchCriteria().avoid
     # Criteria saved before wanted work was required still load.
@@ -32,6 +34,6 @@ def test_search_brief_migrates_effective_minimum_and_rejects_invalid_target():
     old = criteria_from({'criteria': {'salary_reference': 160000, 'salary_preferred': 190000}})
     assert old['salary_minimum'] == 120000
     assert old['salary_target'] == 190000
-    assert old['residence'] == 'BR'
+    assert old['residence'] is None
     with pytest.raises(ValueError):
         SearchCriteria(salary_minimum=120000, salary_target=100000)

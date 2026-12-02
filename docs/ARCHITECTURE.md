@@ -14,11 +14,11 @@ flowchart LR
 
 ## Collection and assessment
 
-The worker refreshes watched boards and verifies leads against live employer postings. Full searches also check Hacker News Jobs. With Exa and a chat model, the discovery agent uses the search brief and observed results to choose queries and leads. It can run up to eight board or web searches, look up eight Jobgether offers on employer sites, and inspect up to 32 leads. Supported boards resolve exact requisitions. For other leads, the verifier checks quoted page evidence, employer ownership, and the application link. A confirmed closure requires a quote about the exact opening.
+The worker refreshes watched boards and verifies leads against live employer postings. Full searches also check Hacker News Jobs. With Exa and a chat model, the discovery agent uses the search brief and observed results to choose queries and leads. It can run up to eight board or web searches, look up eight Jobgether offers on employer sites, and inspect up to 32 leads. Supported boards resolve exact requisitions. For custom web leads, Rolewatch checks the claimed employer against a trusted hostname and validates the quoted page evidence and application link. A confirmed closure requires a quote about the exact opening.
 
 Postings from different sources can resolve to the same opening through the ATS requisition or exact application URL. Successful board reads update presence. Failed reads and drops in search ranking preserve the last known state. For an opening awaiting a decision, changes to the posting, profile, policy, or model configuration can queue a new assessment. Application decisions have their own history.
 
-The search brief describes the work the candidate wants. Confirmed résumé facts and manual entries supply experience evidence through full-text and vector retrieval. The model cites posting text and relevant profile facts and interprets conflicting work modes and location-specific pay terms. Code compares grounded pay with the chosen minimum. A second model check confirms a quoted pay cap before it can screen out an opening. LangGraph can look for eligibility evidence or pause for a candidate answer.
+The search brief describes the work the candidate wants. Screening receives the entire saved profile, including structured work history, education, certifications, languages, and manual facts. The model cites posting text and relevant profile facts and interprets conflicting work modes and location-specific pay terms. Code compares grounded pay with the chosen minimum. A second model check confirms a quoted pay cap before it can screen out an opening. LangGraph can look for eligibility evidence or pause for a candidate answer.
 
 ## Recovery and isolation
 
@@ -29,7 +29,7 @@ Local Compose exposes web, API, and database ports on loopback. In hosted mode, 
 ## Hosted deployment
 
 The web service is the public HTTPS entry point. The API, worker, and Postgres
-run on Railway's private network. The API and worker share a dedicated pgvector
+run on Railway's private network. The API and worker share a dedicated PostgreSQL
 database. Hosted web requests return 503 when WorkOS mode is disabled.
 
 The API service owns schema upgrades through its pre-deploy command. The API

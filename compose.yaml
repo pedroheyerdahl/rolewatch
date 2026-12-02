@@ -1,6 +1,6 @@
 services:
   db:
-    image: pgvector/pgvector:0.8.2-pg16
+    image: postgres:16-bookworm
     restart: unless-stopped
     environment:
       POSTGRES_USER: rolewatch
@@ -27,7 +27,6 @@ services:
       WORKOS_JWKS_URL: ${WORKOS_JWKS_URL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ROLEWATCH_MODEL: ${ROLEWATCH_MODEL:-}
-      ROLEWATCH_EMBEDDING_MODEL: ${ROLEWATCH_EMBEDDING_MODEL:-}
       ROLEWATCH_SEARCH_TIMES: ${ROLEWATCH_SEARCH_TIMES:-}
     ports:
       - "127.0.0.1:${ROLEWATCH_API_PORT:-8039}:8000"
@@ -49,8 +48,8 @@ services:
       ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       EXA_API_KEY: ${EXA_API_KEY:-}
+      ROLEWATCH_EMPLOYER_DOMAINS: ${ROLEWATCH_EMPLOYER_DOMAINS:-}
       ROLEWATCH_MODEL: ${ROLEWATCH_MODEL:-}
-      ROLEWATCH_EMBEDDING_MODEL: ${ROLEWATCH_EMBEDDING_MODEL:-}
       ROLEWATCH_SEARCH_TIMES: ${ROLEWATCH_SEARCH_TIMES:-}
     depends_on:
       api:

@@ -63,7 +63,7 @@ input,textarea { min-width:0; } textarea { resize:vertical; }
 .job h3 { font-size:17px; margin:6px 0; letter-spacing:-.02em; }.job>p { font-size:12px; margin:6px 0 0; color:var(--muted); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
 .jobmeta>span+span::before,.jobmeta time::before { content:"·"; margin-right:8px; }.jobtop { font-size:13px; font-weight:600; }.jobmeta,.job-activity { font-size:12px; }.job-activity { display:block; margin-top:5px; }
 .tag { display:inline-flex; align-items:center; gap:5px; border-radius:14px; padding:2px 8px; font-size:11px; font-weight:650; background:#dfecde; color:#325b42; }
-.tag::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; }.tag.incomplete,.tag.needs-review,.tag.deferred { background:#faf0d6; color:#785319; }
+.tag::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; }.tag.incomplete,.tag.needs-review { background:#faf0d6; color:#785319; }
 .tag.screened-out,.tag.rejected { background:#f6e3de; color:#853e35; }.tag.submitted { background:#e2ecf7; color:#295781; }.tag.interviewing { background:#eee6f6; color:#654583; }.tag.skipped,.tag.unknown { background:#e9e9e7; color:#555; }.tag.offer { background:#cfedbf; color:#345616; }.tag.restored { background:#ddf0ed; color:#135f62; }
 .jobdetail { min-width:0; padding:clamp(20px,2.5vw,38px); position:sticky; top:12px; align-self:start; max-height:calc(100dvh - 24px); overflow:auto; }
 .jobdetail h2 { font:400 clamp(30px,3vw,46px)/1.1 var(--serif); margin:10px 0; }.company { font-weight:650; }

@@ -5,9 +5,16 @@ const resumeText = {
   buffer: Buffer.from('Work History\nStaff Engineer | Example Co\n• Built data pipelines in Python for the reporting team.'),
 };
 
+const previewURL = '**/api/profile/resume/preview';
+async function mockResumePreview(page) {
+  await page.route(previewURL, route => route.fulfill({ json: {
+    filename: 'resume.txt', skills: ['Python'], languages: [], work_history: [],
+    work_source_quotes: {}, education: [], certifications: [], unassigned_candidates: [],
+  } }));
+}
+
 test('shows a résumé preview error below the file picker and clears it on retry', async ({ page }) => {
   const message = 'Résumé analysis is unavailable. Try again.';
-  const previewURL = '**/api/profile/resume/preview';
   await page.route(previewURL, route => route.fulfill({ status: 503, json: { detail: message } }));
   await page.goto('/?view=profile');
   const picker = page.getByLabel('Choose résumé');
@@ -17,6 +24,7 @@ test('shows a résumé preview error below the file picker and clears it on retr
   await expect(error).toHaveClass(/\berror\b/);
   await expect(picker).toHaveAccessibleDescription(message);
   await page.unroute(previewURL);
+  await mockResumePreview(page);
   await picker.setInputFiles(resumeText);
   await expect(page.getByRole('heading', { name: 'Review résumé' })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: message })).toHaveCount(0);
@@ -25,6 +33,7 @@ test('shows a résumé preview error below the file picker and clears it on retr
 test('shows a résumé save error below the import button and clears it on cancel', async ({ page }) => {
   const message = 'Keep at most 40 entries in each résumé section.';
   await page.route('**/api/profile/resume', route => route.fulfill({ status: 422, json: { detail: message } }));
+  await mockResumePreview(page);
   await page.goto('/?view=profile');
   await page.getByLabel('Choose résumé').setInputFiles(resumeText);
   const submit = page.getByRole('button', { name: 'Import résumé' });
@@ -46,6 +55,17 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
     expect(reset.ok()).toBe(true);
     await page.goto('/?view=profile&onboarding=1');
     const experience = 'Built production retrieval services and shipped a hybrid search API.';
+    await page.route('**/api/profile/resume/preview', async route => {
+      expect(route.request().postDataBuffer()?.subarray(0, 4).toString()).toBe('%PDF');
+      return route.fulfill({ json: {
+        filename: 'resume.pdf', unassigned_candidates: [],
+        skills: ['Python', 'Qdrant'], languages: ['English'],
+        work_history: [{ id: 'work_history-fixture', title: 'Staff Engineer', company: 'Example Co',
+          location: 'Remote', period: '2020 – Present', responsibilities: [experience] }],
+        education: [{ id: 'education-fixture', name: 'BSc Computer Science', organization: 'Example University', period: '' }],
+        certifications: [{ id: 'certification-fixture', name: 'AWS Solutions Architect', organization: '', period: '' }],
+      } });
+    });
     const document = await page.context().newPage();
     await document.setContent(`<main style="font: 14px sans-serif">${[
       'Work History', 'Staff Engineer', 'Example Co, Remote 2020 – Present', `• ${experience}`,

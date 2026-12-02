@@ -20,6 +20,10 @@ test('opens search preferences from the checklist and returns after saving', asy
   await checklist.getByRole('link', { name: 'Review search preferences' }).click();
   await page.getByLabel('Add Target responsibilities').fill('Build retrieval services');
   await page.getByLabel('Add Target responsibilities').press('Enter');
+  await expect(page.getByLabel('Country of residence')).toHaveValue('');
+  await expect(page.getByLabel('Minimum · USD')).toHaveValue('');
+  await page.getByLabel('Country of residence').selectOption('PT');
+  await page.getByLabel('Minimum · USD').fill('60000');
   await page.getByRole('button', { name: 'Save and continue' }).click();
   await expect(checklist).toBeVisible();
 });

@@ -17,14 +17,16 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .collector import _description, _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
-from .criteria import criteria_from, has_retired_employer_exclusions
-from .retrieval import embedding_mode
+from .criteria import (
+    BELOW_MINIMUM_REASON, criteria_from, has_retired_employer_exclusions, quoted_pay_below_minimum, search_setup_error,
+)
+from .schedule import LEGACY_SEARCH_ZONE
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
-POLICY = "2026-12-grounded-workplace-and-pay"
-WORKSPACE_MIGRATIONS = (Path(__file__).with_name("schema.sql"),)
+POLICY = "2026-12-whole-profile-and-grounded-exclusions"
+WORKSPACE_MIGRATIONS = (Path(__file__).with_name("schema.sql"), Path(__file__).with_name("schema_v2.sql"))
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 # Older assessments recorded the headquarters decision as a fixed reason string.
 RETIRED_HQ_EXCLUSION_REASONS = (
@@ -35,13 +37,6 @@ RETIRED_HQ_EXCLUSION_REASONS = (
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, "Incomplete", "Unknown",
-)
-STARTER_SOURCES = (
-    ("CaptivateIQ", "lever", "https://api.lever.co/v0/postings/captivateiq"),
-    ("Sourcegraph", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/sourcegraph91/jobs"),
-    ("Fireworks AI", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fireworks"),
-    ("TuxCare", "workable", "https://apply.workable.com/api/v1/widget/accounts/tuxcare"),
-    ("Genesys", "workday", "https://genesys.wd1.myworkdayjobs.com/wday/cxs/genesys/Genesys/jobs"),
 )
 
 _workspace = ContextVar[UUID | None]("rolewatch_workspace", default=None)
@@ -64,17 +59,13 @@ def _workspace_schema(workspace_id: UUID) -> str:
     return f"rw_{workspace_id.hex}"
 
 
-def _workspace_path(workspace_id: UUID) -> str:
-    return f"{_workspace_schema(workspace_id)},rolewatch_extensions"
-
-
 def database_url() -> str:
     url = _configured_database_url()
     workspace_id = _workspace.get()
     if workspace_id is None:
         return url
     options = conninfo_to_dict(url).get("options", "")
-    options = f"{options} -csearch_path={_workspace_path(workspace_id)}".strip()
+    options = f"{options} -csearch_path={_workspace_schema(workspace_id)}".strip()
     return make_conninfo(url, options=options)
 
 
@@ -102,7 +93,7 @@ def db():
     with pool.connection() as conn:
         if (workspace_id := _workspace.get()) is not None:
             # A transaction-local path is discarded before another request can check out this connection.
-            conn.execute("SELECT set_config('search_path', %s, true)", (_workspace_path(workspace_id),))
+            conn.execute("SELECT set_config('search_path', %s, true)", (_workspace_schema(workspace_id),))
         yield conn
 
 
@@ -133,8 +124,6 @@ def _initialize_pilot(conn):
     if conn.execute("SELECT to_regclass('public.profile') AS relation").fetchone()["relation"]:
         raise RuntimeError("Use a dedicated database for pilot workspaces")
     conn.execute("""
-        CREATE SCHEMA IF NOT EXISTS rolewatch_extensions;
-        CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA rolewatch_extensions;
         CREATE SCHEMA IF NOT EXISTS rolewatch_control;
         CREATE TABLE IF NOT EXISTS rolewatch_control.workspaces (
             id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE);
@@ -142,10 +131,6 @@ def _initialize_pilot(conn):
             email text PRIMARY KEY, accepted_by text REFERENCES rolewatch_control.workspaces(auth_subject));
         CREATE TABLE IF NOT EXISTS rolewatch_control.migration_targets (version integer PRIMARY KEY);
     """)
-    extension = conn.execute("SELECT extnamespace::regnamespace::text AS namespace FROM pg_extension "
-                             "WHERE extname='vector'").fetchone()
-    if extension["namespace"] != "rolewatch_extensions":
-        raise RuntimeError("Use a dedicated database with pgvector in rolewatch_extensions")
 
 
 def allow_workspace_email(email: str):
@@ -181,7 +166,7 @@ def provision_workspace(auth_subject: str, invited_email: str) -> UUID:
             raise WorkspaceSchemaPending
         schema = _workspace_schema(workspace_id)
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
-        conn.execute("SELECT set_config('search_path', %s, true)", (f"{schema},rolewatch_extensions",))
+        conn.execute("SELECT set_config('search_path', %s, true)", (schema,))
         _initialize_workspace(conn, legacy=False)
         return workspace_id
 
@@ -192,10 +177,10 @@ def adopt_legacy_workspace(auth_subject: str, *, expected_database: str) -> UUID
         raise ValueError("Provide the owner's WorkOS user ID")
     required = {
         "profile", "sources", "runs", "jobs", "employer_exclusions", "known_jobs", "discovery_leads",
-        "assessments", "run_postings", "job_sources", "application_events", "experience", "decision_feedback",
+        "assessments", "run_postings", "job_sources", "application_events", "decision_feedback",
     }
     optional = {"checkpoints", "checkpoint_migrations", "checkpoint_blobs", "checkpoint_writes",
-                "baseline_items", "baseline_samples", "schema_migrations"}
+                "baseline_items", "baseline_samples", "schema_migrations", "experience"}
     with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
         if conn.info.dbname != expected_database:
             raise RuntimeError(f"Expected database {expected_database!r}; connected to {conn.info.dbname!r}")
@@ -213,9 +198,7 @@ def adopt_legacy_workspace(auth_subject: str, *, expected_database: str) -> UUID
             raise RuntimeError("The target database is missing the restored single-user workspace")
 
         conn.execute("SET LOCAL search_path TO public")
-        conn.execute("UPDATE public.profile SET search_times=%s WHERE search_times IS NULL", (search_times(conn),))
-        conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_extensions")
-        conn.execute("ALTER EXTENSION vector SET SCHEMA rolewatch_extensions")
+        conn.execute("UPDATE public.profile SET search_times=%s WHERE search_times IS NULL", (_configured_search_times(),))
         workspace_id = uuid4()
         schema = sql.Identifier(_workspace_schema(workspace_id))
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
@@ -351,32 +334,36 @@ def mark_duplicate(conn, job_id, canonical):
         on_board=job_sources.on_board OR excluded.on_board""", (canonical, job_id))
 
 
-def search_times(conn):
-    times = conn.execute("SELECT search_times FROM profile").fetchone()["search_times"]
-    if times is not None:
-        return times
+def _configured_search_times():
     return [value.strip() for value in os.getenv("ROLEWATCH_SEARCH_TIMES", "").split(",") if value.strip()]
 
 
 def search_rule(conn, *, lock=False):
-    return conn.execute("SELECT data->'search_schedule' AS rule FROM profile" +
-                        (" FOR UPDATE" if lock else "")).fetchone()["rule"]
+    saved = conn.execute("SELECT data->'search_schedule' AS rule, search_times FROM profile" +
+                         (" FOR UPDATE" if lock else "")).fetchone()
+    if saved["rule"]:
+        return saved["rule"]
+    # Legacy daily settings used a column and, for local installs, an environment fallback.
+    times = _configured_search_times() if saved["search_times"] is None else saved["search_times"]
+    return {"mode": "daily", "times": times, "timezone": LEGACY_SEARCH_ZONE.key} if times else None
+
+
+def saved_criteria(conn):
+    saved = conn.execute("SELECT data->'criteria' AS criteria FROM profile").fetchone()["criteria"]
+    return criteria_from({"criteria": saved or {}})
 
 
 def profile_data(conn, *, lock=False) -> dict:
-    from .resume import normalize_imported_fields
-
-    profile = conn.execute(
+    return conn.execute(
         "SELECT data - 'onboarding_hidden' - 'search_schedule' AS data FROM profile" + (" FOR UPDATE" if lock else "")
     ).fetchone()["data"]
-    return normalize_imported_fields(profile)
 
 
 COMPLETED_SEARCH = """EXISTS (
     SELECT FROM runs WHERE kind='search' AND finished_at IS NOT NULL
     AND (state='complete' OR (state='partial' AND EXISTS (
         SELECT FROM jsonb_array_elements(sources) AS receipt
-        WHERE receipt->>'state'='ok' AND (
+        WHERE receipt->>'state' IN ('ok','partial') AND (
             NOT starts_with(receipt->>'id', 'agent:') OR
             (starts_with(receipt->>'id', 'agent:step:') AND NULLIF(receipt->>'query', '') IS NOT NULL)
         )
@@ -386,10 +373,12 @@ COMPLETED_SEARCH = """EXISTS (
 
 def inbox_onboarding(conn):
     status = conn.execute(f"""
-        SELECT data ? 'criteria' AS brief_saved, COALESCE(jsonb_array_length(data->'facts') > 0, false) AS has_evidence,
+        SELECT COALESCE(data->'criteria', '{{}}') AS criteria,
+               COALESCE(jsonb_array_length(data->'facts') > 0, false) AS has_evidence,
                {COMPLETED_SEARCH} AS search_completed, data @> '{{"onboarding_hidden":true}}' AS hidden
         FROM profile
     """).fetchone()
+    status["brief_saved"] = search_setup_error(criteria_from({"criteria": status.pop("criteria")})) is None
     if status["brief_saved"] and status["has_evidence"] and status["search_completed"]:
         status["hidden"] = True
     return status
@@ -470,9 +459,6 @@ def require_workspace_schema(conn):
     required = len(WORKSPACE_MIGRATIONS)
     if _workspace_schema_version(conn) >= required:
         return
-    # The old provisioner creates the version 1 schema without the ledger.
-    if required == 1 and conn.execute("SELECT to_regclass('profile') AS profile").fetchone()["profile"]:
-        return
     raise RuntimeError("Workspace schema needs an upgrade. Run python -m rolewatch.pilot migrate.")
 
 
@@ -483,7 +469,7 @@ def _hosted_workspaces(conn) -> list[UUID]:
 
 
 def _select_workspace(conn, workspace_id: UUID):
-    conn.execute("SELECT set_config('search_path', %s, true)", (_workspace_path(workspace_id),))
+    conn.execute("SELECT set_config('search_path', %s, true)", (_workspace_schema(workspace_id),))
     if conn.execute("SELECT current_schema() AS schema").fetchone()["schema"] != _workspace_schema(workspace_id):
         raise WorkspaceNotFound(f"No database schema for workspace {workspace_id}")
 
@@ -509,6 +495,8 @@ def migrate_hosted() -> int:
             _select_workspace(conn, workspace_id)
             upgraded += _migrate_workspace(conn)
             conn.commit()
+        conn.execute(WORKSPACE_SCHEMA_LOCK)
+        conn.execute("DROP EXTENSION IF EXISTS vector")
         return upgraded
 
 
@@ -517,21 +505,21 @@ def _migrate_workspace(conn) -> bool:
     if version >= len(WORKSPACE_MIGRATIONS):
         return False
     conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY)")
-    for number, migration in enumerate(WORKSPACE_MIGRATIONS[version:], start=version + 1):
+    # Version 2 is the stock PostgreSQL baseline. Version 1 required pgvector.
+    first = max(version + 1, 2)
+    for number, migration in enumerate(WORKSPACE_MIGRATIONS[first - 1:], start=first):
         conn.execute(migration.read_text())
-        if number == 1:
+        if number == 2 and version == 0:
             backfill_job_identities(conn)
         conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (number,))
     return True
 
 
 def _initialize_workspace(conn, *, legacy: bool):
-    _migrate_workspace(conn)
-    created = conn.execute("INSERT INTO profile(data,search_times) VALUES (%s,%s) ON CONFLICT DO NOTHING RETURNING singleton",
-                           (Jsonb({"facts": [], "languages": []}), None if legacy else [])).fetchone()
-    if created and not conn.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
-        for source in STARTER_SOURCES:
-            add_source(conn, *source)
+    if _migrate_workspace(conn) and legacy:
+        conn.execute("DROP EXTENSION IF EXISTS vector")
+    conn.execute("INSERT INTO profile(data,search_times) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                 (Jsonb({"facts": [], "languages": []}), None if legacy else []))
 
 
 def assessment_mode(kind: str) -> str:
@@ -596,10 +584,10 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     job_id = posting_id(posting)
     # Raw ATS representations include display markup and volatile fetch metadata.
     material = {key: value for key, value in posting.items() if key != "raw"}
-    if employment := posting_employment(raw, posting.get("description") or ""):
-        material["employment"] = employment
+    if employment := posting_employment(raw):
+        material["board_employment"] = employment
     model = os.getenv("ROLEWATCH_MODEL", "") if mode == "model" else ""
-    context = [profile, POLICY, mode, model, embedding_mode(mode)]
+    context = [profile, POLICY, mode, model]
     version = digest([material, *context])
     current = conn.execute("""SELECT current_version,status,url,restore_override,posting->>'application_url' AS application_url,
                               jsonb_build_array(posting#>'{raw,workplaceType}',posting#>'{raw,screening_locations}',
@@ -637,12 +625,22 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             workplace_gate = (old_posting.get("workplace") in ("onsite", "hybrid")
                               and (old_result.get("remote_evidence") or {}).get("quote") == old_posting["workplace"]
                               and old_result.get("screening_stage") == "eligibility")
-            archived = (old_result.get("outcome") in ("excluded", "deferred")
-                        and not current["restore_override"] and not workplace_gate)
+            archived = (old_result.get("outcome") == "excluded" and not current["restore_override"]
+                        and not workplace_gate)
             # Keep unchanged archived decisions when their model and screening input still match.
             prior_policy = previous["input"].get("policy") if archived else None
-            equivalent = same_input and (
-                digest([old_posting, old_profile, prior_policy or POLICY, *context[2:]]) == current["current_version"])
+            prior_input = [old_posting, old_profile, prior_policy or POLICY, mode, model]
+            equivalent = same_input and digest(prior_input) == current["current_version"]
+            if (same_input and prior_policy == "2026-12-grounded-workplace-and-pay"
+                    and old_result.get("reason") == BELOW_MINIMUM_REASON
+                    and digest([*prior_input, ""]) == current["current_version"]):
+                # That version included the default embedding setting. The structured pay decision
+                # is independent of retrieval, so reuse it while its quoted cap still applies.
+                quote = material.get("salary")
+                equivalent = (
+                    quoted_pay_below_minimum(material.get("salary_usd_max"), criteria_from(profile)["salary_minimum"], quote)
+                    and any(item.get("quote") == quote for item in old_result.get("evidence", []))
+                )
             legacy_hidden = ("workplace" not in old_posting and "workplace" in material
                              and archived
                              and previous["input"]["mode"] == mode
@@ -759,7 +757,7 @@ def settle_run(conn, run_id, *, collected=False):
     pending = conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),
     ).fetchone()
-    failures = not row["sources"] or any(x.get("state") == "error" for x in row["sources"])
+    failures = not row["sources"] or any(x.get("state") in ("error", "partial") for x in row["sources"])
     failures |= bool(conn.execute(
         """SELECT 1 FROM discovery_leads WHERE run_id=%s
            AND (state='board_unavailable' OR (%s AND state='unverified')) LIMIT 1""",

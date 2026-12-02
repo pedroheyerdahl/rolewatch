@@ -56,7 +56,7 @@ def test_workspace_search_path_has_no_public_fallback(disposable_database):
     outer_url = store.database_url()
     with workspace_scope('user_registered'), store.db() as conn:
         assert conn.execute("SELECT to_regclass('legacy_private_data') AS relation").fetchone() == {'relation': None}
-        assert conn.execute("SELECT 1 FROM pg_extension WHERE extname='vector'").fetchone()
+        assert conn.execute("SELECT 1 FROM pg_extension WHERE extname='vector'").fetchone() is None
     assert store.database_url() == outer_url
     with pytest.raises(RuntimeError, match='requires a workspace'):
         store.initialize()
@@ -87,22 +87,33 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
     assert first == second == store.provision_workspace(*invite)
     with workspace_scope('user_same'), store.db() as conn:
         assert conn.execute('SELECT count(*) FROM profile').fetchone()['count'] == 1
-        assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == len(store.STARTER_SOURCES)
+        assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == 0
 
 
-def test_first_rollout_accepts_a_workspace_created_after_predeploy(token):
+@pytest.mark.parametrize("recorded_version", [False, True])
+def test_version_two_upgrades_a_workspace_and_removes_its_old_cache(token, recorded_version):
     store.migrate_hosted()
     workspace = new_workspace('user_late')
     with store.bind_workspace(workspace), store.db() as conn:
-        # The old API creates the same workspace tables without the migration ledger.
-        conn.execute('DROP TABLE schema_migrations')
+        conn.execute("UPDATE profile SET data=jsonb_set(data, '{languages}', '[\"pt\"]')")
+        conn.execute('CREATE TABLE experience (content text)')
+        if recorded_version:
+            conn.execute('UPDATE schema_migrations SET version=1')
+        else:
+            conn.execute('DROP TABLE schema_migrations')
 
+    with pytest.raises(RuntimeError, match='pilot migrate'):
+        store.require_hosted_schema()
+    assert store.migrate_hosted() == 1
+    with store.bind_workspace(workspace), store.db() as conn:
+        assert conn.execute("SELECT to_regclass('experience') AS cache").fetchone()['cache'] is None
+        assert store._workspace_schema_version(conn) == 2
     with TestClient(api.app) as client:
-        assert client.get('/api/profile', headers=token('user_late', 'late@example.test')).status_code == 200
+        assert client.get('/api/profile', headers=token('user_late', 'late@example.test')).json()['languages'] == ['pt']
     with store.bind_workspace(workspace):
         with PostgresSaver.from_conn_string(store.database_url()) as saver:
             worker.prepare_workspace(saver, hosted=True)
-    assert store.migrate_hosted() == 1
+    assert store.migrate_hosted() == 0
 
 
 def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(disposable_database, monkeypatch, tmp_path):
@@ -132,7 +143,7 @@ def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(dispo
     for workspace in (alice, bob, charlie):
         with store.bind_workspace(workspace), store.db() as conn:
             assert conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall() == [
-                {'version': 1}, {'version': 2},
+                {'version': 2}, {'version': 3},
             ]
             assert conn.execute('SELECT reviewed_at FROM jobs').fetchall() == (
                 [{'reviewed_at': None}] if workspace == alice else []
@@ -178,7 +189,7 @@ def test_hosted_migration_releases_identity_lock_between_workspaces(disposable_d
         if conn.execute('SELECT current_schema() AS schema').fetchone()['schema'] == store._workspace_schema(second):
             with store.bind_workspace(first), store.db() as observer:
                 assert observer.execute('SELECT pg_try_advisory_xact_lock(111919) AS released').fetchone()['released']
-                assert observer.execute('SELECT version FROM schema_migrations').fetchone() == {'version': 1}
+                assert observer.execute('SELECT version FROM schema_migrations').fetchone() == {'version': 2}
         return migrate(conn)
 
     monkeypatch.setattr(store, '_migrate_workspace', check_before_next_upgrade)
@@ -197,7 +208,7 @@ def test_failed_first_workspace_migration_keeps_previous_release_usable(token, m
         with pytest.raises(DivisionByZero):
             store.migrate_hosted()
     with store.bind_workspace(workspace), store.db() as conn:
-        assert conn.execute('SELECT version FROM schema_migrations').fetchall() == [{'version': 1}]
+        assert conn.execute('SELECT version FROM schema_migrations').fetchall() == [{'version': 2}]
         assert conn.execute(
             "SELECT 1 FROM pg_attribute WHERE attrelid='jobs'::regclass AND attname='migration_column'"
         ).fetchone() is None
@@ -363,14 +374,14 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
 def test_schedule_crud(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
     assert pilot_client.put('/api/schedule', headers=alice, json={'times': ['09:00']}).status_code == 200
-    assert pilot_client.get('/api/schedule', headers=alice).json() == {'times': ['09:00']}
-    weekly = {'mode': 'weekly', 'weekdays': [0, 2], 'times': ['14:45']}
+    assert pilot_client.get('/api/schedule', headers=alice).json() == {'times': ['09:00'], 'timezone': 'UTC'}
+    weekly = {'mode': 'weekly', 'timezone': 'Europe/Lisbon', 'weekdays': [0, 2], 'times': ['14:45']}
     assert pilot_client.put('/api/schedule', headers=alice, json=weekly).json() == weekly
     assert pilot_client.put('/api/profile', headers=alice, json={'facts': [], 'languages': ['pt']}).status_code == 200
     assert pilot_client.get('/api/schedule', headers=alice).json() == weekly
-    assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': []}
+    assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': [], 'timezone': None}
     date = (datetime.now(timezone.utc) + timedelta(days=3)).date().isoformat()
-    interval = {'mode': 'interval', 'hours': 3, 'date': date, 'times': ['14:15']}
+    interval = {'mode': 'interval', 'timezone': 'Europe/Lisbon', 'hours': 3, 'date': date, 'times': ['14:15']}
     assert pilot_client.put('/api/schedule', headers=alice, json=interval).json() == interval
     with workspace_scope('user_alice'), store.db() as conn:
         anchor = store.search_rule(conn)['anchor']
@@ -385,10 +396,11 @@ def test_schedule_crud(pilot_client, pilot_accounts):
     saved_cron = pilot_client.put('/api/schedule', headers=alice, json=cron).json()
     assert saved_cron['expression'] == cron['expression'] and saved_cron['next_run']
     assert pilot_client.get('/api/schedule', headers=alice).json()['expression'] == cron['expression']
-    assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': []}
-    assert pilot_client.put('/api/schedule', headers=alice, json={'times': []}).json() == {'times': []}
+    assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': [], 'timezone': None}
+    assert pilot_client.put('/api/schedule', headers=alice, json={'times': []}).json() == {'times': [], 'timezone': 'Europe/Lisbon'}
     with workspace_scope('user_alice'), store.db() as conn:
-        assert store.search_rule(conn) is None
+        rule = store.search_rule(conn)
+        assert rule['mode'] == 'daily' and rule['times'] == []
 
 
 def test_onboarding_reflects_saved_profile_and_search_preferences(disposable_database):
@@ -399,7 +411,7 @@ def test_onboarding_reflects_saved_profile_and_search_preferences(disposable_dat
         assert api.latest_run(include_onboarding=True)['onboarding'] == {
             'brief_saved': False, 'has_evidence': False, 'search_completed': False, 'hidden': False,
         }
-        api.update_criteria(api.SearchCriteria(**{**defaults, 'skills': ['Build production pipelines']}))
+        api.update_criteria(api.SearchCriteria(**{**defaults, 'residence': 'PT', 'salary_minimum': 60000, 'skills': ['Build production pipelines']}))
         assert api.latest_run(include_onboarding=True)['onboarding']['brief_saved']
         api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
         assert api.latest_run(include_onboarding=True)['onboarding']['has_evidence']
@@ -423,7 +435,7 @@ def test_onboarding_uses_saved_profile_and_discovery_history(disposable_database
 
     with store.bind_workspace(workspace_id):
         defaults = api.get_criteria()
-        api.update_criteria(api.SearchCriteria(**{**defaults, 'skills': ['Build production pipelines']}))
+        api.update_criteria(api.SearchCriteria(**{**defaults, 'residence': 'PT', 'salary_minimum': 60000, 'skills': ['Build production pipelines']}))
         api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
         checked = {'id': 'hn:jobs', 'state': 'ok', 'seen': 0}
         failed = {'id': 'hn:jobs', 'state': 'error'}
@@ -455,6 +467,9 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
     for subject, schedule in [('user_alice', 'bad'), ('user_bob', '08:30')]:
         with store.bind_workspace(new_workspace(subject)), store.db() as conn:
             conn.execute('UPDATE profile SET search_times=%s', ([schedule],))
+            store.save_profile(conn, {"facts": [], "languages": [], "criteria": {
+                "residence": "BR", "salary_minimum": 80000, "skills": ["Build data pipelines"],
+            }})
     monkeypatch.setattr(worker, 'work_once', lambda _: False)
     now = datetime(2026, 12, 1, 9, tzinfo=ZoneInfo('America/Sao_Paulo'))
     with ThreadPoolExecutor(max_workers=2) as pool, ThreadPoolExecutor(max_workers=2) as workspaces:
@@ -505,7 +520,7 @@ def test_adopt_legacy_owner_preserves_history_and_schedule(legacy_owner):
     with workspace_scope('user_owner'):
         store.initialize()
     with workspace_scope('user_owner'), store.db() as conn:
-        assert store.search_times(conn) == ['08:00', '19:00']
+        assert store.search_rule(conn) == {'mode': 'daily', 'times': ['08:00', '19:00'], 'timezone': 'America/Sao_Paulo'}
         assert store.profile_data(conn)['facts'][0]['text'] == 'Existing profile'
         assert store.profile_data(conn)['criteria'] == criteria
         assert conn.execute("SELECT status FROM application_events").fetchone()['status'] == 'Submitted'
@@ -519,7 +534,7 @@ def test_adopt_legacy_owner_preserves_history_and_schedule(legacy_owner):
         assert conn.execute("SELECT to_regclass('public.jobs') AS relation").fetchone() == {'relation': None}
     new_workspace('user_new')
     with workspace_scope('user_new'), store.db() as conn:
-        assert store.search_times(conn) == []
+        assert store.search_rule(conn) is None
         assert not conn.execute("SELECT 1 FROM jobs").fetchone()
 
 

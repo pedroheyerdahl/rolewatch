@@ -63,10 +63,10 @@ def get_baseline():
 
 
 def replay(rows, *, profile=None):
-    """Full graph replay; model and embedding providers may incur charges."""
+    """Full graph replay; model calls may incur charges."""
     import os
     from langgraph.checkpoint.memory import MemorySaver
-    from .collector import _normalize
+    from .collector import _normalize, posting_employment
     from .graph import build_graph
 
     if not os.getenv("ROLEWATCH_MODEL"):
@@ -81,6 +81,8 @@ def replay(rows, *, profile=None):
             if source and isinstance(raw, dict):
                 posting = _normalize(source, raw)
                 posting.pop("raw", None)
+                if employment := posting_employment(raw):
+                    posting["board_employment"] = employment
                 item["input_source"] = "frozen ATS fields"
             else:
                 posting = envelope["posting"]
@@ -94,7 +96,7 @@ def replay(rows, *, profile=None):
 
 
 def replay_summary(rows):
-    hidden = {"excluded", "deferred"}
+    hidden = {"excluded"}
     visible = {"strong", "plausible", "needs_review"}
     comparable = [row for row in rows if row["current"] in hidden | visible]
     considered = [row for row in comparable if row["label"] == "consider"]
@@ -130,7 +132,7 @@ def history_replay_rows(conn):
 def main():
     parser = argparse.ArgumentParser(description="Compare matching with your recorded job decisions")
     parser.add_argument("--replay-model", action="store_true",
-                        help="Run the configured model and embeddings on comparable cases. May incur provider charges.")
+                        help="Run the configured model on comparable cases. May incur provider charges.")
     parser.add_argument("--current-brief", action="store_true",
                         help="Replay using the current profile and Search Brief rather than the historical version.")
     args = parser.parse_args()

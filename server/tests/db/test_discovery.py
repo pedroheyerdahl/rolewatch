@@ -180,23 +180,27 @@ def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessm
     conn.execute("DELETE FROM jobs WHERE id=%s", (task["job_id"],))
 
 
-def test_open_web_discovery_keeps_unknown_hosts_and_verifies_before_screening(search_stack, monkeypatch, conn):
+def test_open_web_discovery_requires_employer_host_before_screening(search_stack, monkeypatch, conn):
     client, _ = search_stack
+    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"tulipsoftware.com":"Tulip Software"}')
     url = "https://tulipsoftware.com/careers/engineer"
     index = "https://tulipsoftware.com/careers"
+    copy = "https://tulipsoftware.example.com/careers/engineer"
     pages = {url: ("# Data Engineer\nCompany: Tulip Software\nLocation: Remote, Brazil\n"
                    "## Responsibilities\n- Build and operate data pipelines.\n"
                    "[Apply now](https://tulipsoftware.com/apply/engineer)", "Data Engineer | Tulip Software"),
              index: ("# Careers\nBrowse our open positions.", "Careers | Tulip Software")}
+    pages[copy] = pages[url]
     def search(query, *, open_web, **kwargs):
         assert open_web and "tulip" not in query.lower()
-        return [{"url": u, "title": "Search result", "highlight": ""} for u in pages], 0.01, {"raw_results": 2, "rejected_results": 0, "duplicate_results": 0}
+        return [{"url": u, "title": "Search result", "highlight": ""} for u in pages], 0.01, {"raw_results": 3, "rejected_results": 0, "duplicate_results": 0}
     monkeypatch.setattr(exa, "search", search)
     monkeypatch.setattr(exa, "get_live_pages", lambda urls: {u: pages[u] for u in urls})
     run = start_search(client, conn)
     worker.process_run(run)
     leads = {r["url"]: r for r in conn.execute("SELECT * FROM discovery_leads WHERE run_id=%s", (run["id"],))}
     assert leads[index]["state"] == "unverified" and leads[index]["job_id"] is None
+    assert leads[copy]["state"] == "unverified" and leads[copy]["job_id"] is None
     job = leads[url]["job_id"]
     assert job and leads[url]["state"] == "verified" and leads[url]["board"] is None
     assert conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND on_board", (job,)).fetchone()
@@ -205,7 +209,7 @@ def test_open_web_discovery_keeps_unknown_hosts_and_verifies_before_screening(se
                    if r["id"].startswith("agent:step:") and r.get("query"))
     assert receipt["domains"] == []
     assert receipt["result_limit"] == 25
-    assert receipt["raw_results"] == 2
+    assert receipt["raw_results"] == 3
     assert receipt["rejected_results"] == 0
     # Absence from future search results cannot close a role. A weekly page
     # recheck can, once the employer explicitly marks the opening closed.
@@ -251,6 +255,7 @@ def test_exa_stop_skips_remaining_web_requests_and_still_checks_boards(search_st
 
 def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, monkeypatch, conn):
     client, _ = search_stack
+    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"fairnessfixture.com":"FairnessFixture"}')
     earlier = "https://fairnessfixture.com/jobs/z"
     later = [f"https://fairnessfixture.com/jobs/a{i}" for i in range(10)]
     page = ("# Data Engineer\nCompany: FairnessFixture\nLocation: Remote, Brazil\n"
@@ -274,6 +279,7 @@ def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, mon
 
 def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch, conn):
     client, _ = search_stack
+    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"reopenfixture.com":"ReopenFixture"}')
     url = "https://reopenfixture.com/jobs/engineer"
     page = ("# Data Engineer\nCompany: ReopenFixture\nLocation: Remote, Brazil\n"
             "## Responsibilities\nBuild pipelines.\n[Apply now](/apply)", "Data Engineer | ReopenFixture")

@@ -11,7 +11,7 @@ test('suggested targets remain editable drafts until preferences are saved', asy
     }
     const response = await route.fetch();
     const criteria = await response.json();
-    return route.fulfill({ json: { ...criteria, titles: ['Existing title'], skills: ['Existing work'], avoid: ['Sales'] } });
+    return route.fulfill({ json: { ...criteria, residence: 'BR', salary_minimum: 85000, titles: ['Existing title'], skills: ['Existing work'], avoid: ['Sales'] } });
   });
   let releaseSuggestions;
   const pendingSuggestions = new Promise(resolve => { releaseSuggestions = resolve; });
@@ -50,6 +50,7 @@ test('search preferences edit and reload authorization and location controls', a
     return saved ? route.fulfill({ json: saved }) : route.continue();
   });
   await page.goto('/?view=criteria');
+  await page.getByLabel('Country of residence').selectOption('BR');
   const country = page.getByRole('combobox', { name: 'Choose an authorized country' });
   const minimumPay = page.getByLabel('Minimum · USD');
   const minimumBefore = Number(await minimumPay.inputValue());
@@ -140,6 +141,8 @@ test('search preferences retry their own data and keep feedback and drafts local
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(save).toBeVisible({ timeout: 5000 });
   expect(loads).toBe(failedLoads + 1);
+  await page.getByLabel('Country of residence').selectOption('PT');
+  await page.getByLabel('Minimum · USD').fill('60000');
   await save.click();
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
   await tabs.getByRole('link', { name: 'Profile' }).click();

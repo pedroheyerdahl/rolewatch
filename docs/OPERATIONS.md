@@ -7,8 +7,9 @@ Run hosted operator commands inside the Railway environment.
 | Services | Settings |
 | --- | --- |
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
-| API, worker | `DATABASE_URL` pointing to the same dedicated pgvector database |
+| API, worker | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
 | API, worker | `ROLEWATCH_MODEL` and its provider credentials for model-powered résumé review and job assessment |
+| Worker | Optional `ROLEWATCH_EMPLOYER_DOMAINS` JSON mapping of verified custom hostnames to employer names |
 | Web | `API_ORIGIN` pointing to FastAPI, `ROLEWATCH_AUTH_CALLBACK_URL`, and a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters |
 | Web, API | `WORKOS_CLIENT_ID` and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL` |
@@ -24,11 +25,15 @@ Check the migration log, API health, a signed-in workspace, and the worker.
 Run the same command before starting a local WorkOS API. Plain Compose
 initializes its own database.
 
-Migration 1 uses the existing `schema.sql`. Workspaces created by the old API
-during that rollout are compatible. The next run records their version.
+Version 2 is the baseline for stock PostgreSQL. It upgrades workspaces with
+version 1 or with no migration ledger and removes the retired embedding cache.
+When upgrading from a worker that still uses the cache, stop that worker
+before running the pre-deploy migration and start the updated worker after it
+succeeds.
+
 Append SQL files to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
-intact. Test with saved data and both releases creating workspaces. Deploy
-readers and writers that support both schemas before removing old columns or values.
+intact. Test with saved data and both releases creating workspaces. Coordinate
+reader and writer upgrades before removing old tables, columns, or values.
 
 Starting with version 1, an older API defers new workspace setup when it
 cannot provision the target schema. Existing users can still sign in. The
@@ -46,7 +51,8 @@ existing records behave until then.
 Railway uploads rotating daily PostgreSQL backups. Before changing or removing
 important data, check the latest upload and use
 `pg_restore --exit-on-error --no-owner --no-privileges` to restore it into a
-disposable pgvector database outside production.
+disposable PostgreSQL database outside production. Use a database with
+pgvector when restoring a backup that includes the retired cache.
 Verify a workspace, a known posting, and its application history. Remove the
 test database and record the archive date and outcome.
 

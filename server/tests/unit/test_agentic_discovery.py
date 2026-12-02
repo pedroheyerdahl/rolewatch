@@ -36,6 +36,7 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
     calls = []
     monkeypatch.setattr(api, "db", nullcontext)
     monkeypatch.setattr(api, "profile_data", lambda _: profile)
+    monkeypatch.setattr(api, "saved_criteria", lambda _: {"titles": []})
     monkeypatch.setattr(discovery, "reviewer", lambda *_: SimpleNamespace(
         invoke=lambda messages: calls.append(messages) or {"parsed": wanted}), raising=False)
     monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")

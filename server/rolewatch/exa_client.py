@@ -2,6 +2,7 @@
 import json
 import os
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request
 
 from .collector import OPENER
@@ -70,6 +71,17 @@ def get_live_pages(urls: list[str]) -> dict[str, tuple[str, str]]:
         original = item.get("id") if item.get("id") in urls else item.get("url")
         text, title = item.get("text"), item.get("title")
         if original in urls and original in successes and isinstance(text, str) and text.strip():
+            fetched = item.get("url")
+            if not isinstance(fetched, str):
+                continue
+            try:
+                requested, returned = urlsplit(original), urlsplit(fetched)
+            except ValueError:
+                continue
+            # Exa can associate content from a redirect with the requested page ID.
+            if (returned.scheme != "https" or returned.netloc.casefold().removeprefix("www.")
+                    != requested.netloc.casefold().removeprefix("www.")):
+                continue
             extras = item.get("extras")
             links = extras.get("richLinks") if isinstance(extras, dict) else None
             if isinstance(links, list):

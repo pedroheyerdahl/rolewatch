@@ -1,9 +1,11 @@
+import json
+
 import pytest
 
 from rolewatch.demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from rolewatch import graph
 from rolewatch.graph import facts_gate, validated
-from rolewatch.retrieval import local_embedding
+from rolewatch.collector import posting_employment
 
 
 @pytest.fixture
@@ -20,6 +22,7 @@ def test_missing_eligibility_and_pay_preserve_candidate(postings):
     assert facts_gate(postings["ambiguous"], DEMO_PROFILE) is None
     assert facts_gate(postings["data"], DEMO_PROFILE) is None
     assert facts_gate(postings["modest"], DEMO_PROFILE) is None
+    assert facts_gate({**postings["data"], "salary_usd_max": 85000}, DEMO_PROFILE) is None
 
 
 def test_hybrid_label_does_not_preempt_explicit_remote_alternative():
@@ -65,9 +68,11 @@ def test_posting_language_and_type_filters_are_opt_in(postings):
     assert facts_gate({**posting, "description": "Descrição em português"}, language) is None
 
     full_time = {**DEMO_PROFILE, "criteria": {"employment_types": ["full-time"]}}
-    assert "employment type" in facts_gate(posting, full_time)["reason"]
-    assert facts_gate({**posting, "raw": {}}, full_time) is None
-    assert facts_gate({**posting, "raw": {"employmentType": ["FULL_TIME", "PART_TIME"]}}, full_time) is None
+    structured = posting_employment(posting["raw"])
+    assert "employment type" in facts_gate({**posting, "board_employment": structured}, full_time)["reason"]
+    assert facts_gate(posting, full_time) is None
+    structured = posting_employment({"employmentType": ["FULL_TIME", "PART_TIME"]})
+    assert facts_gate({**posting, "board_employment": structured}, full_time) is None
 
 
 def test_empty_language_probabilities_leave_the_posting_eligible(monkeypatch, postings):
@@ -90,12 +95,6 @@ def test_fabricated_quote_and_profile_anchor_are_rejected():
         validated(good, "Own marketing campaigns", DEMO_PROFILE["facts"])
     with pytest.raises(ValueError, match="outside"):
         validated(good, "Own production retrieval", [{"id": "other"}])
-
-
-def test_key_free_embeddings_are_reproducible_and_distinct():
-    assert local_embedding("RAG and evaluation") == local_embedding("rag and evaluation")
-    assert local_embedding("finance") != local_embedding("agent evaluation")
-    assert len(local_embedding("RAG")) == 256
 
 
 UNKNOWN_ELIGIBILITY = {
@@ -165,7 +164,7 @@ def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings
 
     def assess(exclude):
         return graph.evaluate({
-            "input": {"posting": posting, "profile": {**DEMO_PROFILE, "criteria": {"exclude_local_payroll": exclude}}},
+            "input": {"posting": posting, "profile": {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "exclude_local_payroll": exclude}}},
             "profile_facts": DEMO_PROFILE["facts"],
         })["assessment"]
 
@@ -187,18 +186,19 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
     other = assess(primary_work="other")
     assert other["outcome"] == "excluded"
     assert other["evidence"] == [{"quote": primary, "fact_ids": []}]
-    assert assess(primary_work="unclear")["outcome"] == "deferred"
+    assert assess(primary_work="unclear")["outcome"] == "needs_review"
     assert assess(primary_work="unclear", outcome="excluded")["outcome"] == "excluded"
 
     question = "Can you travel weekly?"
     assert assess(outcome="needs_review", review_question=question)["review_question"] == question
     assert assess(outcome="needs_review")["outcome"] == "plausible"
-    assert assess(outcome="needs_review", review_question=question, evidence=[])["outcome"] == "deferred"
+    assert assess(outcome="needs_review", review_question=question, evidence=[])["outcome"] == "needs_review"
+    assert "review_question" not in assess(outcome="needs_review", review_question=question, evidence=[])
 
     with pytest.raises(ValueError, match="primary duty"):
         assess(central_duty="Own a different output.")
-    with pytest.raises(ValueError, match="literal quote"):
-        assess(outcome="excluded", evidence=[])
+    assert assess(outcome="excluded", evidence=[])["outcome"] == "needs_review"
+    assert assess(outcome="excluded", evidence=[{"quote": "Invented reason", "fact_ids": []}])["outcome"] == "needs_review"
     with pytest.raises(ValueError, match="cited profile fact"):
         assess(evidence=[{"quote": adjacent, "fact_ids": []}])
 
@@ -242,3 +242,48 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(monkeypatch, postings, 
         assert output["assessment"]["evidence"][0]["quote"] == published
     context = json.loads(seen[0][1][1])
     assert context["workplace"] == "remote" and context["advertised_location"] == "São Paulo, Brazil"
+
+
+@pytest.mark.parametrize("metadata", [{"timeType": "Full time"}, {"employmentType": "Temporary"}, {}])
+def test_ambiguous_employment_labels_do_not_exclude_contract_seekers(postings, metadata):
+    profile = {**DEMO_PROFILE, "criteria": {"employment_types": ["contract"]}}
+    posting = {**postings["data"], "description": "Employment type: Full-time\nEngaged as an independent contractor.",
+               "board_employment": posting_employment(metadata)}
+    assert facts_gate(posting, profile) is None
+
+
+def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
+    facts = [{"id": f"skill-{index}", "text": f"Skill {index}"} for index in range(20)]
+    facts.append({"id": "existing-duty", "text": "Built Snowflake pipelines."})
+    role = {"id": "role", "title": "Data Engineer", "company": "Example", "location": "Remote",
+            "period": "2016 – 2025", "responsibilities": ["Built Snowflake pipelines."]}
+    other_role = {"id": "other", "title": "Engineer", "company": "Other", "location": "Brazil",
+                  "period": "2010 – 2015", "responsibilities": ["Built Snowflake pipelines."]}
+    profile = {**DEMO_PROFILE, "facts": facts, "work_history": [role, other_role],
+               "education": [{"id": "degree", "name": "Computer Science", "organization": "Example University"}],
+               "certifications": [{"id": "cert", "name": "Cloud Architecture", "organization": "Example Institute"}]}
+    posting = {**postings["data"], "description": "Own data engineering. Requires eight years of data engineering."}
+    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
+    monkeypatch.setattr(graph, "reviewer", lambda *_: None)
+
+    def invoke(_reviewer, _prompt, data):
+        duty = next(fact for fact in data["profile_facts"] if fact["text"] == "Built Snowflake pipelines.")
+        assert data["work_history"] == [
+            {**{key: value for key, value in item.items() if key != "responsibilities"},
+             "responsibility_fact_ids": [duty["id"]]} for item in (role, other_role)
+        ]
+        assert json.dumps(data).count("Built Snowflake pipelines.") == 1
+        assert data["education"] == profile["education"]
+        assert data["certifications"] == profile["certifications"]
+        assert data["candidate_languages"] == profile["languages"]
+        assert data["profile_facts"][:len(facts)] == facts
+        work_fact = next(fact for fact in data["profile_facts"] if fact["text"].startswith("Work: Data Engineer"))
+        return dict(outcome="strong", reason="The candidate meets the experience requirement.",
+                    evidence=[{"quote": "Requires eight years of data engineering.", "fact_ids": [work_fact["id"]]}],
+                    uncertainties=[], primary_work="target", central_duty="Own data engineering.",
+                    review_question=None, eligibility=UNKNOWN_ELIGIBILITY), {}
+
+    monkeypatch.setattr(graph, "invoke", invoke)
+    output = graph.assess({"input": {"posting": posting, "profile": profile, "mode": "model"}})
+    assert output["result"]["outcome"] == "strong"
+    assert output["profile_facts"][0]["text"] == "Work: Data Engineer · Example · Remote · 2016 – 2025"

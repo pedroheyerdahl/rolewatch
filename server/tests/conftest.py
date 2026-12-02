@@ -22,7 +22,7 @@ def pytest_collection_modifyitems(items):
         if item.path.is_relative_to(db_tests):
             item.add_marker(pytest.mark.db)
         if not configured and item.get_closest_marker("db"):
-            item.add_marker(pytest.mark.skip(reason="set ROLEWATCH_TEST_DB_URL to a disposable pgvector database"))
+            item.add_marker(pytest.mark.skip(reason="set ROLEWATCH_TEST_DB_URL to a disposable PostgreSQL database"))
 
 
 @contextmanager

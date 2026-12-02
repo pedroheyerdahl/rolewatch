@@ -1,6 +1,6 @@
 # Rolewatch
 
-Rolewatch is a job-search inbox for finding work abroad. It verifies employer postings, shows the evidence behind each assessment, and tracks application decisions. The default search brief targets applied AI and data engineering roles from Brazil.
+Rolewatch is a job-search inbox for finding work abroad. It verifies employer postings, shows the evidence behind each assessment, and tracks application decisions.
 
 ## Run locally
 
@@ -8,23 +8,25 @@ Rolewatch is a job-search inbox for finding work abroad. It verifies employer po
 docker compose up --build -d --wait
 ```
 
-Open [Rolewatch](http://localhost:3039). Docker Compose v2 runs the web app, API, worker, and Postgres on your machine. The default setup collects live postings without provider keys and queues unresolved assessments for manual review. `docker compose down` stops the app and keeps the database volume. Use [.env.example](.env.example) to find the port and provider settings.
+Open [Rolewatch](http://localhost:3039). Docker Compose v2 runs the web app, API, worker, and Postgres on your machine. Without model credentials, Rolewatch can refresh watched boards and queue jobs for manual review. `docker compose down` stops the app and keeps the database volume. Use [.env.example](.env.example) to find the port and provider settings.
 
 For hosted WorkOS setup, pilot invites, and owner migration, see [the operations guide](docs/OPERATIONS.md).
 
 ## Search and review jobs
 
-1. Start with **Get started** in the Job inbox or open **Settings → Profile**. Import a PDF with selectable text, DOCX, or TXT file to fill work history, skills, education, certifications, and languages. Edit the populated fields and add anything missing, including specific skills you do not have.
-2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Set where you can work, your pay range, employment types, and any exclusions. Use the company controls on the same page to watch or block employers.
+1. Start with **Get started** in the Job inbox or open **Settings → Profile**. With a search model configured, import a PDF with selectable text, DOCX, or TXT file to fill work history, skills, education, certifications, and languages. Edit the populated fields and add anything missing, including specific skills you do not have.
+2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Save your country of residence, minimum pay, and target responsibilities before your first search. Use the company controls on the same page to watch or block employers.
 3. Run a search from the **Job inbox**. Review each role's evidence, then **Mark applied** or **Skip**. Revisit decisions under **Applications**, **Screened out**, and **Skipped**. Open **Screening feedback** from **Screened out** or **Skipped** to see recorded reasons.
 
-Use **Settings → Schedule** to pick daily times, weekly days, an hourly interval with a first search date and time, a one-time search, or a five-field cron expression. Schedules use `America/Sao_Paulo`. Select **Paused** to stop automatic searches. Open **Search runs** from the inbox status or Schedule to see results and source issues. `ROLEWATCH_SEARCH_TIMES` supplies daily times until you save a schedule. The first full search of the day checks public discovery sources, and later scheduled refreshes scan watched boards.
+Use **Settings → Schedule** to pick daily times, weekly days, an hourly interval with a first search date and time, a one-time search, or a five-field cron expression. Choose the time zone for your schedule. Select **Paused** to stop automatic searches. Open **Search runs** from the inbox status or Schedule to see results and source issues. `ROLEWATCH_SEARCH_TIMES` supplies daily times until you save a schedule. The first full search of the day checks public discovery sources, and later scheduled refreshes scan watched boards.
 
 ### Enable model assessment and discovery
 
-With the default Compose setup, set `OPENAI_API_KEY` and set `ROLEWATCH_MODEL` to an `openai:` chat model that supports structured output. Set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. Set `ROLEWATCH_EMBEDDING_MODEL` for OpenAI embeddings or leave it empty to use local hashed vectors. Apply changes with `docker compose up -d --wait`.
+With the default Compose setup, set `OPENAI_API_KEY` and set `ROLEWATCH_MODEL` to an `openai:` chat model that supports structured output. Set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. Apply changes with `docker compose up -d --wait`.
 
-When a model is configured, résumé import sends résumé text to the model provider. You can review original excerpts and edit the rewritten experience before saving it for job matching. Screening sends relevant postings and saved profile facts. Search target suggestions send your prompt and relevant profile experience. A configured embedding provider also receives text for retrieval. Provider calls can incur charges.
+Custom web postings need both quoted evidence and a trusted employer host. Scale AI and dbt Labs have built-in entries. To verify other custom sites, set `ROLEWATCH_EMPLOYER_DOMAINS` on the worker to a JSON object mapping independently verified hostnames to employer names, for example `{"careers.example.com":"Example Company"}`. Supported job boards use their own verification paths. Unknown custom hosts remain unverified.
+
+When a model is configured, résumé import sends résumé text to the model provider. You can review original excerpts and edit the rewritten experience before saving it for job matching. Screening sends the posting and your saved structured profile. Search target suggestions send your prompt and relevant profile experience. Provider calls can incur charges.
 
 ## Bring your own sources and history
 
@@ -56,7 +58,7 @@ docker compose exec -T worker python -m rolewatch.baseline --replay-model
 
 ## Develop and verify
 
-Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. The unit lane needs no database. To run the database lane, set `ROLEWATCH_TEST_DB_URL` to a pgvector database whose role can create and drop disposable test databases. The local [API docs](http://localhost:8039/docs) are available when Compose is running.
+Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. The unit lane needs no database. To run the database lane, set `ROLEWATCH_TEST_DB_URL` to a PostgreSQL database whose role can create and drop disposable test databases. The local [API docs](http://localhost:8039/docs) are available when Compose is running.
 
 ```sh
 uv run --locked --python 3.12 --directory server python -m pytest tests/unit

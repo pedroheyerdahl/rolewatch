@@ -114,11 +114,13 @@ def run_search_agent(run_id, receipts):
         return
 
     deadline = monotonic() + MAX_SECONDS
-    model = init_chat_model(os.environ["ROLEWATCH_MODEL"], timeout=35, max_retries=0)
-    decide = model.with_structured_output(DiscoveryStep)
     with db() as conn:
         brief = criteria_from(profile_data(conn))
     residence = brief["residence"]
+    if not residence:
+        return
+    model = init_chat_model(os.environ["ROLEWATCH_MODEL"], timeout=35, max_retries=0)
+    decide = model.with_structured_output(DiscoveryStep)
     brief = {k: brief[k] for k in ("titles", "skills", "avoid", "employer_locations", "employment_types",
                                   "excluded_posting_languages", "exclude_local_payroll")}
     brief["employer_locations"] = [EMPLOYER_LOCATION_NAMES[item] for item in brief["employer_locations"]]

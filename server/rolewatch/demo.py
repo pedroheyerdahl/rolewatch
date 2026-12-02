@@ -1,5 +1,6 @@
 """Synthetic roles and transparent labels for the local portfolio demo."""
 DEMO_PROFILE = {
+    "criteria": {"residence": "BR", "salary_minimum": 108_000, "skills": ["Build agent and data systems"]},
     "languages": ["portuguese", "english"],
     "facts": [
         {"id": "context", "text": "Built production context and retrieval systems using RAG, MCP, and knowledge graphs."},
@@ -11,14 +12,14 @@ DEMO_PROFILE = {
 DEMO_SOURCES = [{"id": "fixture-board", "name": "Demo AI and Data Employers", "kind": "demo", "url": "fixture://rolewatch"}]
 
 _ROWS = [
-    ("agent", "Senior Agent Systems Engineer", "Northstar AI", "Worldwide remote", "Build and own production agent orchestration, tool execution, context retrieval and evaluation systems. Senior hands-on role. Brazil explicitly eligible. Annual salary USD 190000.", ["BR"], "brazil", 190000),
-    ("data", "Staff Data Platform Engineer", "Atlas Data", "Brazil remote", "Own architecture and implementation of the data platform, ingestion pipelines, governance and reliability. Staff technical leadership. Brazil eligible. Compensation not disclosed.", ["BR"], "brazil", None),
+    ("agent", "Senior Agent Systems Engineer", "Northstar AI", "Worldwide remote", "Build and own production agent orchestration, tool execution, context retrieval and evaluation systems. Senior hands-on role. Brazil explicitly eligible. Annual salary USD 190000.", ["BR"], "eligible", 190000),
+    ("data", "Staff Data Platform Engineer", "Atlas Data", "Brazil remote", "Own architecture and implementation of the data platform, ingestion pipelines, governance and reliability. Staff technical leadership. Brazil eligible. Compensation not disclosed.", ["BR"], "eligible", None),
     ("ambiguous", "Senior AI Platform Engineer", "Signal Labs", "Remote", "Implement LLM context services, MCP integrations and agent evaluation infrastructure. Brazil eligibility is not specified. Compensation not disclosed.", [], "unknown", None),
-    ("incidental", "Senior Product Engineer", "Bright SaaS", "Remote worldwide", "Build billing and account settings. The product includes an AI assistant. Brazil eligible. Salary USD 180000 annually.", ["BR"], "brazil", 180000),
+    ("incidental", "Senior Product Engineer", "Bright SaaS", "Remote worldwide", "Build billing and account settings. The product includes an AI assistant. Brazil eligible. Salary USD 180000 annually.", ["BR"], "eligible", 180000),
     ("german", "Forward Deployed AI Engineer", "Euro Systems", "Remote Germany", "Build agent workflows and retrieval for enterprise customers. Fluent German required. Salary EUR 150000 annually.", ["DE"], "excluded", None),
-    ("lowpay", "Lead Data Platform Engineer", "Small Data Co", "Brazil remote", "Lead implementation of the central data platform and production pipelines. Brazil eligible. Salary USD 85000 annually.", ["BR"], "brazil", 85000),
-    ("modest", "Principal Data Engineer", "Harbor Analytics", "Latin America remote", "Own production data platform architecture and critical ingestion systems. Brazil eligible. Salary USD 138000 annually.", ["BR"], "brazil", 138000),
-    ("context", "Senior Knowledge Systems Engineer", "Index Works", "Global remote", "Build production retrieval, ontology and knowledge graph services for AI products. Brazil is eligible. Compensation undisclosed.", ["BR"], "brazil", None),
+    ("lowpay", "Lead Data Platform Engineer", "Small Data Co", "Brazil remote", "Lead implementation of the central data platform and production pipelines. Brazil eligible. Salary USD 85000 annually.", ["BR"], "eligible", 85000),
+    ("modest", "Principal Data Engineer", "Harbor Analytics", "Latin America remote", "Own production data platform architecture and critical ingestion systems. Brazil eligible. Salary USD 138000 annually.", ["BR"], "eligible", 138000),
+    ("context", "Senior Knowledge Systems Engineer", "Index Works", "Global remote", "Build production retrieval, ontology and knowledge graph services for AI products. Brazil is eligible. Compensation undisclosed.", ["BR"], "eligible", None),
 ]
 _PLACES = {"agent": ["Anywhere"], "data": ["Brazil"], "ambiguous": [], "incidental": ["Anywhere"],
            "german": ["Germany"], "lowpay": ["Brazil"], "modest": ["Latin America"], "context": ["Anywhere"]}
