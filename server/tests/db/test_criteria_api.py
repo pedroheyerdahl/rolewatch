@@ -25,8 +25,16 @@ def resume_model(monkeypatch):
     from rolewatch import resume
 
     monkeypatch.setenv("ROLEWATCH_MODEL", "test")
-    monkeypatch.setattr(resume, "resume_reader", lambda _: SimpleNamespace(
-        invoke=lambda messages: {"experience": EVIDENCE} if messages[-1][1] == TEXT else {"skills": ["Python", "SQL"]}))
+    def suggest(messages):
+        if messages[-1][1] != TEXT:
+            return {"skills": ["Python", "SQL"]}
+        return {
+            "work_history": [{"title": "Staff Engineer", "company": "Example Company", "responsibilities": [EVIDENCE[0]]}],
+            "experience": [{"source": EVIDENCE[0], "text": "Shipped a hybrid search API with production retrieval services."},
+                           {"source": EVIDENCE[1], "text": "Evaluated deployed agent workflows."}],
+        }
+
+    monkeypatch.setattr(resume, "resume_reader", lambda _: SimpleNamespace(invoke=suggest))
 
 
 def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
@@ -38,11 +46,17 @@ def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
     drafted = api_client.post("/api/profile/resume/preview", json={"text": TEXT}).json()
     assert api_client.get("/api/profile").json()["facts"] == initial["facts"]
-    request = {key: drafted[key] for key in ("filename", "work_history", "education", "certifications", "languages")}
+    request = {key: drafted[key] for key in (
+        "filename", "work_history", "work_source_quotes", "education", "certifications", "languages",
+    )}
     request["candidates"] = drafted["unassigned_candidates"]
     first = api_client.put("/api/profile/resume", json=request).json()
-    assert first["resume"]["count"] == 2
-    assert len(first["facts"]) == len(initial["facts"]) + 2
+    assert first["resume"]["filename"] == drafted["filename"]
+    assert drafted["work_source_quotes"] == {drafted["work_history"][0]["id"]: [EVIDENCE[0]]}
+    assert {fact["text"] for fact in first["facts"]} == {
+        "Work: Staff Engineer · Example Company", "Shipped a hybrid search API with production retrieval services.",
+        "Evaluated deployed agent workflows.",
+    }
     saved = api_client.put("/api/profile", json={"facts": first["facts"], "languages": [" English", "english"]}).json()
     assert saved["languages"] == ["english"] and saved["resume"] == first["resume"]
     assert api_client.get("/api/criteria").json() == criteria

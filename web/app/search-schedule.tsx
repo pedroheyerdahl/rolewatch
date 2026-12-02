@@ -26,7 +26,7 @@ function describe(schedule: Schedule) {
 
 export function SearchSchedule() {
   const queryClient = useQueryClient();
-  const { data: saved, error: loadError } = useQuery(apiQuery<Schedule>('schedule'));
+  const { data: saved, error: loadError, refetch } = useQuery(apiQuery<Schedule>('schedule'));
   const [draft, setDraft] = useState<Omit<Schedule, 'hours'> & { frequency: Frequency; hours: string }>();
   const form = draft ?? {
     ...saved,
@@ -58,13 +58,13 @@ export function SearchSchedule() {
       setDraft(undefined);
     },
   });
-  const error = save.error ?? loadError;
+  const error = loadError;
 
   return <section className="page-section schedule" aria-label="Search schedule">
     {!saved && !error && <p role="status">Loading schedule…</p>}
     {saved && <p role="status">{describe(saved)}</p>}
-    {error && <p role="alert">{error.message}</p>}
-    {saved && <form onSubmit={event => { event.preventDefault(); save.mutate(); }}><fieldset className="form-controls" disabled={save.isPending}>
+    {error && <div className="error" role="alert">{error.message}<button type="button" className="quiet" onClick={() => void refetch()}>Retry</button></div>}
+    {saved && <form onChange={() => save.reset()} onSubmit={event => { event.preventDefault(); save.mutate(); }}><fieldset className="form-controls" disabled={save.isPending}>
       <label>Frequency
         <select value={frequency} onChange={event => setDraft({ ...form, frequency: event.target.value as Frequency })}>
           <option value="paused">Paused</option>
@@ -116,7 +116,8 @@ export function SearchSchedule() {
       </>}
       <div className="schedule-actions">
         <button disabled={frequency === 'weekly' && !weekdays.length}>Save schedule</button>
-        {save.isSuccess && <span role="status">Schedule saved.</span>}
+        {save.error && <span className="error" role="alert">{save.error.message}</span>}
+        {save.isSuccess && <span className="notice" role="status">Schedule saved.</span>}
       </div>
     </fieldset></form>}
   </section>;

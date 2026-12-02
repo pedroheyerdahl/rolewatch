@@ -108,7 +108,7 @@ export function RunProgress({ run, earlierPending }: { run: Run; earlierPending:
       <WorkspaceLink href="/">Open job inbox</WorkspaceLink>
       {run.phase === 'partial' && ' Some checks did not finish. See run details.'}
     </p>}
-    {run.kind === 'search' && run.phase === 'error' && <p className="search-outcomes">
+    {run.kind === 'search' && run.phase === 'error' && <p className="error">
       This search could not finish. <a href="#run-search">Run search again</a>
     </p>}
     {earlierPending > 0 && <p className="search-outcomes">{earlierPending} jobs still screening from earlier searches</p>}
@@ -197,9 +197,9 @@ const reasonLabels: Record<string, string> = {
 };
 
 export function ScreeningFeedback() {
-  const { data, error } = useQuery(apiQuery<{ entries: FeedbackEntry[] }>('screening-feedback'));
+  const { data, error, refetch } = useQuery(apiQuery<{ entries: FeedbackEntry[] }>('screening-feedback'));
   const entries = data?.entries;
-  if (error) return <p role="alert">{error.message}</p>;
+  if (error) return <div className="error" role="alert">{error.message}<button type="button" className="quiet" onClick={() => void refetch()}>Retry</button></div>;
   if (!entries) return <p role="status">Loading feedback…</p>;
   if (!entries.length) return <p>No reasons added yet. Reasons you add when skipping or restoring a role will appear here.</p>;
   return <div className="feedback-summary"><p>{entries.length} recorded {entries.length === 1 ? 'reason' : 'reasons'}.</p>
@@ -216,8 +216,8 @@ function reasonOptions(options: Record<string, string>) {
   return Object.entries(options).map(([value, label]) => <option key={value} value={value}>{label}</option>);
 }
 
-export function SelectedJob({ id, pollInterval, busy, onClose, onKeep, onApplication, onDecide }: {
-  id: string; pollInterval: number | false; busy: boolean; onClose: () => void;
+export function SelectedJob({ id, pollInterval, busy, actionError, onClose, onKeep, onApplication, onDecide }: {
+  id: string; pollInterval: number | false; busy: boolean; actionError: string; onClose: () => void;
   onKeep: (job: JobDetail) => void;
   onApplication: (job: JobDetail, status: string) => void;
   onDecide: (action: 'skip' | 'restore', reason: string, id: string, version: string, status: string) => void;
@@ -227,6 +227,12 @@ export function SelectedJob({ id, pollInterval, busy, onClose, onKeep, onApplica
     ...apiQuery<JobDetail>(`jobs/${id}`, ['job', id]),
     refetchInterval: pollInterval,
   });
+
+  useEffect(() => {
+    if (!actionError) return;
+    detail.current?.scrollTo(0, 0);
+    if (window.matchMedia('(max-width: 760px)').matches) detail.current?.scrollIntoView({ block: 'start' });
+  }, [actionError]);
 
   const loadedId = job?.id;
   useEffect(() => {
@@ -238,6 +244,7 @@ export function SelectedJob({ id, pollInterval, busy, onClose, onKeep, onApplica
   }, [loadedId]);
 
   return <aside ref={detail} className="jobdetail" aria-label="Job details" tabIndex={job ? 0 : undefined}>
+    {actionError && <div className="error" role="alert">{actionError}</div>}
     {error && <div className="error" role="alert"><span>{error.message}</span>
       <button className="quiet" onClick={() => void refetch({ cancelRefetch: false })}>Retry</button></div>}
     {job ? <JobPanel job={job} busy={busy} onClose={onClose}
