@@ -16,7 +16,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .collector import _description, _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
+from .collector import ats_lead, posting_employment, posting_key, posting_location, validate_source
 from .criteria import criteria_from
 from .retrieval import embedding_mode
 
@@ -182,8 +182,7 @@ def adopt_legacy_workspace(auth_subject: str, *, expected_database: str) -> UUID
         "assessments", "run_postings", "job_sources", "application_events", "experience", "decision_feedback",
     }
     optional = {"checkpoints", "checkpoint_migrations", "checkpoint_blobs", "checkpoint_writes",
-                "baseline_items", "baseline_samples", "assessment_profiles", "assessment_inputs",
-                "baseline_ats_inputs", "storage_migrations"}
+                "baseline_items", "baseline_samples", "assessment_profiles", "assessment_inputs"}
     with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
         if conn.info.dbname != expected_database:
             raise RuntimeError(f"Expected database {expected_database!r}; connected to {conn.info.dbname!r}")
@@ -526,10 +525,6 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
                        location_evidence=evidence if evidence != "Not disclosed" else
                        (posting.get("location_evidence") or posting.get("location") or evidence),
                        location_scope="unknown")
-        if kind == "ashby" and raw:
-            posting["salary"], posting["salary_usd_max"] = _salary(kind, raw)
-            if raw.get("descriptionPlain") or raw.get("descriptionHtml"):
-                posting["description"] = _description(kind, raw)
     saved_posting = Jsonb(compact_posting(posting))
     job_id = posting_id(posting)
     # Raw ATS representations include display markup and volatile fetch metadata.
@@ -562,8 +557,8 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
             return retry
     if current and current["status"] == "Not applied yet":
-        previous = conn.execute("""SELECT i.input,a.result FROM assessments a JOIN assessment_inputs i USING (version)
-                                WHERE a.version=%s AND a.state IN ('complete','review')""",
+        previous = conn.execute("""SELECT input,result FROM assessment_inputs
+                                WHERE version=%s AND state IN ('complete','review')""",
                                 (current["current_version"],)).fetchone()
         if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]

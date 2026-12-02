@@ -24,8 +24,8 @@ def test_profile_migration_preserves_old_inputs_and_can_be_retried(disposable_da
                      (job_id, Jsonb(original), job_id, job_id, Jsonb(legacy_float)))
         database = conn.info.dbname
 
-    assert migrate("001-assessment-profiles", database) == 2
-    assert migrate("001-assessment-profiles", database) == 0
+    assert migrate(database) == 1
+    assert migrate(database) == 0
     with store.db() as conn:
         assert conn.execute("SELECT version,input FROM assessment_inputs ORDER BY version").fetchall() == [
             {"version": "v0", "input": {}}, {"version": "v1", "input": original},
@@ -44,7 +44,10 @@ def test_posting_migration_keeps_frozen_ats_inputs_for_existing_baseline_only(di
 
     store.initialize()
     raw = {"id": "exact", "title": "Engineer", "jobUrl": POSTING["url"],
-           "descriptionPlain": POSTING["description"], "workplaceType": "Remote"}
+           "descriptionPlain": POSTING["description"], "workplaceType": "Remote",
+           "compensation": {"compensationTiers": [{"components": [
+               {"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "USD", "maxValue": 190000},
+           ]}]}}
     with store.db() as conn:
         run = store.enqueue_run(conn, "live")
         ids = []
@@ -60,19 +63,21 @@ def test_posting_migration_keeps_frozen_ats_inputs_for_existing_baseline_only(di
         conn.execute("UPDATE assessments SET state='complete',result='{\"outcome\":\"strong\"}'")
         for job_id in (ids[0], ids[2]):
             store.record_status(conn, job_id, "Submitted")
+        conn.execute("ALTER TABLE assessments DROP CONSTRAINT assessment_input_without_profile")
         database = conn.info.dbname
 
-    assert migrate("002-posting-payloads", database) == 3
+    assert migrate(database) == 1
     with store.db() as conn:
         assert conn.execute("""SELECT DISTINCT posting->>'description' AS description,
-                                      posting->'raw' ? 'descriptionPlain' AS has_raw_description
+                                      posting->'raw' ? 'descriptionPlain' AS has_raw_description,
+                                      (posting->>'salary_usd_max')::int AS salary_usd_max
                                FROM jobs""").fetchall() == [
-            {"description": POSTING["description"], "has_raw_description": False},
+            {"description": POSTING["description"], "has_raw_description": False, "salary_usd_max": 190000},
         ]
-        assert conn.execute("SELECT count(*) AS n FROM baseline_ats_inputs").fetchone()["n"] == 1
+        assert conn.execute("SELECT count(baseline_ats_input) AS n FROM assessments").fetchone()["n"] == 1
         store.record_status(conn, ids[1], "Submitted")
 
-    assert migrate("002-posting-payloads", database) == 0
+    assert migrate(database) == 0
     with store.db() as conn:
         replays = [row["input"] for row in baseline.history_replay_rows(conn)]
     assert len(replays) == 3
