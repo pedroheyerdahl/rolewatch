@@ -217,6 +217,27 @@ def ats_lead(url: str):
     return {"name": slug, "kind": kind, "url": board_url}, requisition.lower()
 
 
+def watchable_board(url: str) -> tuple[str, str]:
+    """Resolve a supported careers page, job link, or board endpoint to its public feed."""
+    if lead := ats_lead(url):
+        return lead[0]["kind"], lead[0]["url"]
+    parts = _parts(url)
+    if parts:
+        path = parts.path.rstrip("/")
+        if parts.hostname in _BOARDS and re.fullmatch(r"/[^/]+", path):
+            kind, endpoint, _ = _BOARDS[parts.hostname]
+            return kind, validate_source(kind, endpoint.format(path[1:]))
+        if parts.hostname == "jobs.smartrecruiters.com" and re.fullmatch(rf"/{_WORKDAY_SITE}", path):
+            return "smartrecruiters", validate_source(
+                "smartrecruiters", f"https://api.smartrecruiters.com/v1/companies{path}/postings")
+        for kind in SOURCE_KINDS:
+            try:
+                return kind, validate_source(kind, url)
+            except ValueError:
+                continue
+    raise ValueError("Use a supported company board or a job link from that board, such as Greenhouse, Lever, or Ashby.")
+
+
 class _VisibleText(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -440,7 +461,7 @@ def _workday_detail(source, path):
             "applyUrl": public_url + "/apply", "description": description,
             "place_labels": places, "screening_locations": places,
             "workplaceType": workplace if len(places) <= 1 else None,
-            "first_published": info.get("startDate")}
+            "first_published": info.get("startDate"), "timeType": info.get("timeType")}
 
 
 class _BreezyDescription(_VisibleText):
@@ -612,7 +633,8 @@ def _structured_job(source, url, job):
     return {"id": req, "title": job["title"], "url": url, "description": job["description"],
             "company": job.get("hiringOrganization"), "place_labels": places, "screening_locations": screening,
             "workplaceType": "Remote" if job.get("jobLocationType") == "TELECOMMUTE" else None,
-            "first_published": job.get("datePosted"), "baseSalary": job.get("baseSalary")}
+            "first_published": job.get("datePosted"), "baseSalary": job.get("baseSalary"),
+            "employmentType": job.get("employmentType")}
 
 
 def _teamtailor_feed(source):
@@ -728,6 +750,41 @@ def _normalize(source: dict, raw: dict) -> dict:
         "location_evidence": evidence, "description": description,
         "salary": salary, "salary_usd_max": salary_max, "workplace": workplace, "raw": raw,
     }
+
+
+_TYPES = {
+    "fulltime": "full-time", "parttime": "part-time", "contract": "contract",
+    "contractor": "contract", "independentcontractor": "contract", "freelance": "contract",
+    "temporary": "temporary", "fixedterm": "temporary", "intern": "internship",
+    "internship": "internship", "volunteer": "volunteer", "other": "other",
+}
+_EMPLOYMENT_LABEL = re.compile(
+    r"^[ \t]*(?:employment type|job type|time type|contract type|schedule):[ \t]*(.+)$", re.I | re.M,
+)
+
+
+def posting_employment(raw, description):
+    """Read employment types from board metadata and explicit description labels."""
+    candidates = [raw.get(key) for key in ("employmentType", "typeOfEmployment", "timeType")]
+    if isinstance(categories := raw.get("categories"), dict):
+        candidates.append(categories.get("commitment"))
+    candidates.extend(_EMPLOYMENT_LABEL.findall(description))
+    types, labels = set(), []
+    for value in candidates:
+        if isinstance(value, dict):
+            value = value.get("label") or value.get("id")
+        values = value if isinstance(value, list) else [value]
+        for label in values:
+            if not isinstance(label, str):
+                continue
+            term = re.sub(r"[^a-z]", "", label.casefold())
+            if term in {"fulltimecontract", "parttimecontract"}:
+                types.update((_TYPES[term.removesuffix("contract")], "contract"))
+                labels.append(label)
+            elif term in _TYPES:
+                types.add(_TYPES[term])
+                labels.append(label)
+    return {"types": sorted(types), "quote": ", ".join(dict.fromkeys(labels))} if types else None
 
 
 def _description(kind, raw):

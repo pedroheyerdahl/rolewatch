@@ -3,7 +3,7 @@ import os
 import pytest
 
 from rolewatch.criteria import SearchCriteria, migrate_work_criteria, criteria_from
-from rolewatch.resume import ResumeImport, merge, preview, statements
+from rolewatch.resume import ResumeImport, merge, preview, project_work, statements
 
 TEXT = """Skills
 • Rust, robotics and machine learning benchmarks
@@ -23,7 +23,7 @@ PROFILE = {"facts": [{"id": "manual", "text": "Led a data modeling project."}], 
 
 
 def test_saved_criteria_replace_the_defaults():
-    assert criteria_from(PROFILE) == SearchCriteria().model_dump()
+    assert criteria_from(PROFILE) == {**SearchCriteria().model_dump(), 'titles': [], 'skills': [], 'avoid': []}
     desired = SearchCriteria(titles=[" Staff Data Engineer ", "staff data engineer", "AI Architect"],
                              skills=["MCP", "Agent evaluation"], avoid=[], salary_reference=150000, salary_preferred=185000)
     data = {**PROFILE, "criteria": desired.model_dump()}
@@ -35,6 +35,33 @@ def test_saved_criteria_replace_the_defaults():
     assert criteria_from({"criteria": {"titles": ["AI Architect"], "skills": []}})["skills"] == []
     with pytest.raises(ValueError, match="at least the reference"):
         SearchCriteria(salary_reference=200000, salary_preferred=150000)
+
+
+def test_work_authorizations_allow_every_valid_country():
+    from rolewatch.collector import _COUNTRIES
+
+    countries = list(_COUNTRIES["names"])
+    assert len(countries) > 20
+    assert SearchCriteria(authorized=[*countries, countries[0]]).authorized == countries
+
+
+def test_imported_experience_leaves_search_targets_for_review():
+    request = ResumeImport(filename="resume.txt", candidates=[
+        {"source": EVIDENCE[0], "text": EVIDENCE[0]},
+    ], skills=["Rust"])
+    saved = merge(PROFILE, request, "today")
+    assert criteria_from(saved)["skills"] == []
+    assert criteria_from({**saved, "criteria": {"skills": ["Own data governance"]}})["skills"] == ["Own data governance"]
+
+
+def test_resume_builder_imports_past_roles_and_explicit_languages():
+    proposed = preview(PROFILE, TEXT + "\nLanguages: English (fluent), Portuguese, Python\n", "resume.txt")
+    assert proposed["work_history"][0]["title"] == "Staff Engineer"
+    assert proposed["languages"] == ["English", "Portuguese"]
+    saved = merge(PROFILE, ResumeImport(filename="resume.txt", candidates=[],
+                                        languages=proposed["languages"], skills=[]), "today")
+    assert saved["languages"] == ["english", "portuguese"]
+    assert criteria_from(saved)["titles"] == []
 
 
 def test_resume_preserves_literal_work_statements_and_skips_skills_lists():
@@ -189,18 +216,24 @@ def test_criteria_change_reversions_existing_location_for_new_residence(monkeypa
         posting = {'key': 'fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
                    'url': 'https://example.test/job', 'location': 'Remote Portugal',
                    'location_scope': 'excluded', 'description': 'Build systems', 'salary': 'Not disclosed',
-                   'salary_usd_max': None, 'required_languages': [], 'raw': {}}
+                   'salary_usd_max': None, 'required_languages': [], 'raw': {'employmentType': 'PART_TIME'}}
         run = enqueue_run(conn, 'live')
         assert version_posting(conn, posting, profile, 'manual', run)
         job_id = digest(posting['key'])[:24]
         record_presence(conn, 'criteria-fixture', [job_id])
         conn.execute('UPDATE profile SET data=%s', (__import__('psycopg').types.json.Jsonb(profile),))
         before = conn.execute('SELECT current_version FROM jobs WHERE id=%s', (job_id,)).fetchone()['current_version']
-        response = TestClient(api.app).put('/api/criteria', json={**profile['criteria'], 'residence': 'PT'})
+        response = TestClient(api.app).put('/api/criteria', json={
+            **profile['criteria'], 'residence': 'PT', 'employment_types': ['full-time'],
+        })
         assert response.status_code == 200, response.text
         job = conn.execute("SELECT current_version, posting->>'location_scope' AS scope FROM jobs WHERE id=%s", (job_id,)).fetchone()
         assert job['scope'] == 'unknown' and job['current_version'] != before
-        assert conn.execute('SELECT state FROM assessments WHERE version=%s', (job['current_version'],)).fetchone()['state'] == 'queued'
+        queued = conn.execute('SELECT state,input FROM assessments WHERE version=%s',
+                              (job['current_version'],)).fetchone()
+        from rolewatch.graph import facts_gate
+        assert queued['state'] == 'queued'
+        assert facts_gate(queued['input']['posting'], queued['input']['profile'])['evidence'][0]['quote'] == 'PART_TIME'
         conn.rollback()
 
 
@@ -293,3 +326,106 @@ def test_matching_migration_preserves_custom_briefs_and_drops_only_shipped_tange
     assert "Custom data contracts" in corrected["skills"]
     assert all("predictive" not in work for work in corrected["skills"])
     assert migrate_work_criteria(corrected) == corrected
+
+
+def test_structured_resume_import_projects_and_updates_work():
+    text = '''Skills\nPython, Apache Flink, SQL\nExperience\nStaff Engineer | Example Company | 2020 - 2024\n• Built production retrieval services and\n  shipped a hybrid search API.\nEducation\nBSc Computer Science | Example University | 2015 - 2019\nCertifications\nCloud Certificate | Example Institute | 2020\n'''
+    result = preview(PROFILE, text, 'cv.txt')
+    assert result['work_history'][0]['company'] == 'Example Company'
+    assert result['work_history'][0]['responsibilities'] == [EVIDENCE[0]]
+    assert result['education'][0]['name'] == 'BSc Computer Science'
+    assert result['certifications'][0]['organization'] == 'Example Institute'
+    assert 'Apache Flink' in result['skills']
+    assert result['unassigned_candidates'] == []
+    request = ResumeImport(filename='cv.txt', candidates=[], skills=result['skills'],
+                           work_history=result['work_history'], education=result['education'],
+                           certifications=result['certifications'])
+    saved = merge(PROFILE, request, 'today')
+    assert any(f['id'].startswith('work-') and EVIDENCE[0] in f['text'] for f in saved['facts'])
+    assert criteria_from(saved)['skills'] == []
+    assert criteria_from({**saved, 'criteria': {'skills': ['Custom work']}})['skills'] == ['Custom work']
+    assert merge(saved, request, 'tomorrow')['facts'] == saved['facts']
+
+
+def test_reimport_retains_edited_and_manual_structured_rows():
+    parsed = preview(PROFILE, TEXT, 'cv.txt')
+    request = ResumeImport(filename='cv.txt', candidates=[], skills=[], **{key: parsed[key] for key in ('work_history', 'education', 'certifications')})
+    saved = merge(PROFILE, request, 'today')
+    saved['work_history'][0]['title'] = 'Corrected title'
+    saved['work_history'][0]['responsibilities'] = ['Edited responsibility for the role.']
+    saved['education'] = [{'id': 'manual-ed', 'name': 'Manual degree', 'organization': '', 'period': ''}]
+    saved['certifications'] = [{'id': 'manual-cert', 'name': 'Manual certificate', 'organization': '', 'period': ''}]
+    updated = merge(saved, request, 'tomorrow')
+    assert updated['work_history'][0]['title'] == 'Corrected title'
+    assert saved['education'][0] in updated['education']
+    assert len(updated['education']) == 2
+    assert updated['certifications'] == saved['certifications']
+    assert any(f['text'] == 'Edited responsibility for the role.' for f in updated['facts'])
+    assert all(f['text'] != EVIDENCE[0] for f in updated['facts'])
+    assert len(updated['work_history']) == 1
+
+
+def test_work_projection_rejects_extra_responsibilities_instead_of_ignoring_them():
+    facts = [{"id": f"skill-{index}", "text": f"Skill: Fixture {index}"} for index in range(79)]
+    role = {"id": "example", "responsibilities": ["Built the first service.", "Built the second service."]}
+    assert len(project_work(facts, [{**role, "responsibilities": role["responsibilities"][:1]}])) == 80
+    with pytest.raises(ValueError, match="80 skills and experience"):
+        project_work(facts, [role])
+
+
+def test_pdf_ligatures_do_not_hide_section_headings():
+    result = preview(PROFILE, "Education\nExample University\nBSc Computer Science\nCertiﬁcations\nAWS Solutions Architect", "resume.pdf")
+    assert [record["name"] for record in result["education"]] == ["BSc Computer Science"]
+    assert [record["name"] for record in result["certifications"]] == ["AWS Solutions Architect"]
+
+
+def test_resume_parses_company_location_and_complete_date_ranges():
+    text = '''Experience
+Staff Engineer
+Kilo Code, Remote 2025-12 – Present
+• Built production retrieval services for teams.
+Education
+BSc Forestry
+Institute of Forestry Defense, Brazil 2011-07 – 2020-11
+Languages
+English, Portuguese
+
+Career direction
+Build systems that help teams.
+'''
+    result = preview(PROFILE, text, 'cv.txt')
+    role = result['work_history'][0]
+    assert (role['company'], role['location'], role['period']) == ('Kilo Code', 'Remote', '2025-12 – Present')
+    education = result['education'][0]
+    assert (education['name'], education['organization'], education['period']) == ('BSc Forestry', 'Institute of Forestry Defense, Brazil', '2011-07 – 2020-11')
+    assert result['languages'] == ['English', 'Portuguese']
+    inline = preview(PROFILE, 'Experience\nStaff Engineer | Kilo Code, Remote 2025-12 – Present\nLanguages\nEnglish\ndirection', 'cv.txt')
+    role = inline['work_history'][0]
+    assert (role['company'], role['location'], role['period']) == ('Kilo Code', 'Remote', '2025-12 – Present')
+    city = preview(PROFILE, 'Experience\nStaff Engineer\nExample, Inc., São Paulo, Brazil Jan 2022 – Present', 'cv.txt')
+    role = city['work_history'][0]
+    assert (role['company'], role['location'], role['period']) == ('Example, Inc.', 'São Paulo, Brazil', 'Jan 2022 – Present')
+    assert inline['languages'] == ['English']
+
+
+def test_normalize_old_imports_preserves_ids_and_edited_records():
+    from copy import deepcopy
+    from rolewatch.resume import normalize_imported_fields
+    from rolewatch.store import digest
+    def old_id(section, *fields):
+        return section + '-' + digest('\0'.join(value.casefold() for value in fields))[:24]
+    role = {'title': 'Engineer', 'company': '', 'period': 'Kilo Code, Remote 2025-12 – Present', 'responsibilities': ['Edited responsibility']}
+    role['id'] = old_id('work_history', role['title'], role['company'], role['period'])
+    edited = {**role, 'id': 'manual', 'period': 'Other, Remote 2020 – 2022'}
+    education = {'name': 'BSc Forestry 2011-07', 'organization': 'Institute', 'period': '2020-11'}
+    education['id'] = old_id('education', education['name'], education['organization'], education['period'])
+    original = {'work_history': [role, edited], 'education': [education], 'languages': ['direction', 'english'], 'resume': {'filename': 'cv.txt'}}
+    before = deepcopy(original)
+    result = normalize_imported_fields(original)
+    assert original == before
+    assert result['work_history'][0] == {**role, 'company': 'Kilo Code', 'location': 'Remote', 'period': '2025-12 – Present'}
+    assert result['work_history'][1] == edited
+    assert result['education'][0] == {**education, 'name': 'BSc Forestry', 'period': '2011-07 – 2020-11'}
+    assert result['languages'] == ['english']
+    assert normalize_imported_fields({'languages': ['direction']})['languages'] == ['direction']
+    assert normalize_imported_fields(result) == result

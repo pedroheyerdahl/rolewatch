@@ -1,0 +1,68 @@
+import type { Credential, WorkRole } from './types';
+
+export function WorkHistory({ roles, onChange, busy }: {
+  roles: WorkRole[];
+  onChange: (roles: WorkRole[]) => void;
+  busy: boolean;
+}) {
+  function edit(id: string, change: Partial<WorkRole>) {
+    onChange(roles.map(row => row.id === id ? { ...row, ...change } : row));
+  }
+  return <section className="profile-records" aria-labelledby="work-history-heading">
+    <h2 id="work-history-heading">Work history</h2>
+    {roles.length === 0 && <p>No roles added yet.</p>}
+    {roles.map((role, index) => <fieldset className="profile-record" key={role.id} disabled={busy}>
+      <legend>{role.title || `Role ${index + 1}`}</legend>
+      <div className="profile-record-fields">
+        <label>Role title<input value={role.title} required maxLength={100}
+          onChange={event => edit(role.id, { title: event.target.value })} /></label>
+        <label>Company<input value={role.company} maxLength={160}
+          onChange={event => edit(role.id, { company: event.target.value })} /></label>
+        <label>Location<input value={role.location ?? ''} maxLength={200}
+          onChange={event => edit(role.id, { location: event.target.value })} /></label>
+        <label>Dates<input value={role.period} maxLength={100} placeholder="e.g. Jan 2022 – present"
+          onChange={event => edit(role.id, { period: event.target.value })} /></label>
+      </div>
+      <label>Responsibilities<textarea value={role.responsibilities.join('\n')} rows={3}
+        onChange={event => edit(role.id, { responsibilities: event.target.value.split('\n') })} /></label>
+      <button type="button" className="quiet" aria-label={`Remove role ${role.title || index + 1}`}
+        onClick={() => onChange(roles.filter(row => row.id !== role.id))}>Remove role</button>
+    </fieldset>)}
+    <button type="button" className="quiet" disabled={busy} onClick={() => onChange([
+      ...roles, { id: crypto.randomUUID(), title: '', company: '', location: '', period: '', responsibilities: [] },
+    ])}>Add role</button>
+  </section>;
+}
+
+export function ProfileCredentials({ type, records, onChange, busy }: {
+  type: 'education' | 'certifications';
+  records: Credential[];
+  onChange: (records: Credential[]) => void;
+  busy: boolean;
+}) {
+  const education = type === 'education';
+  const nameLabel = education ? 'Degree or program' : 'Certification';
+  const organizationLabel = education ? 'School' : 'Issuer';
+  function edit(id: string, change: Partial<Credential>) {
+    onChange(records.map(row => row.id === id ? { ...row, ...change } : row));
+  }
+  return <section className="profile-records" aria-labelledby={`${type}-heading`}>
+    <h2 id={`${type}-heading`}>{education ? 'Education' : 'Certifications'}</h2>
+    {records.map((record, index) => <fieldset className="profile-record" key={record.id} disabled={busy}>
+      <legend>{record.name || `${nameLabel} ${index + 1}`}</legend>
+      <div className="profile-record-fields">
+        <label>{nameLabel}<input value={record.name} required maxLength={200}
+          onChange={event => edit(record.id, { name: event.target.value })} /></label>
+        <label>{organizationLabel}<input value={record.organization} maxLength={160}
+          onChange={event => edit(record.id, { organization: event.target.value })} /></label>
+        <label>Dates<input value={record.period} maxLength={100}
+          onChange={event => edit(record.id, { period: event.target.value })} /></label>
+      </div>
+      <button type="button" className="quiet" aria-label={`Remove ${record.name || `${nameLabel} ${index + 1}`}`}
+        onClick={() => onChange(records.filter(row => row.id !== record.id))}>Remove</button>
+    </fieldset>)}
+    <button type="button" className="quiet" disabled={busy} onClick={() => onChange([
+      ...records, { id: crypto.randomUUID(), name: '', organization: '', period: '' },
+    ])}>{education ? 'Add education' : 'Add certification'}</button>
+  </section>;
+}

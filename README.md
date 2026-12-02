@@ -14,17 +14,17 @@ For hosted WorkOS setup, pilot invites, and owner migration, see [the architectu
 
 ## Search and review jobs
 
-1. Open **Setup → Search brief** to set where you can work, your pay range and employer preference, and the work you want to do or avoid. Role titles guide discovery. The work itself drives assessment.
-2. In **Résumé & skills**, add skills and experience manually or import a PDF with selectable text, DOCX, or TXT file. Review the suggested skills and experience before saving. Replacing a résumé preserves manual skills and experience and any imported experience you edited.
-3. Select **Run search** in the **Job inbox**. Review each role's evidence, then **Mark applied** or **Skip**. Revisit decisions under **Applications**, **Screened out**, and **Skipped**. If you record a reason when skipping or restoring a role, it appears in **Screening feedback**.
+1. Start with **Get started** in the Job inbox or open **Settings → Profile**. Import a PDF with selectable text, DOCX, or TXT file to fill work history, skills, education, certifications, and languages. Edit the populated fields and add anything missing, including specific skills you do not have.
+2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Set where you can work, your pay range, employment types, and any exclusions. Use the company controls on the same page to watch or block employers.
+3. Run a search from the **Job inbox**. Review each role's evidence, then **Mark applied** or **Skip**. Revisit decisions under **Applications**, **Screened out**, and **Skipped**. Open **Screening feedback** from **Screened out** or **Skipped** to see recorded reasons.
 
-Use **Setup → Schedule** to set daily times in `America/Sao_Paulo`. **Search runs** also links to the schedule and shows search progress, results, and source issues. Clear the saved schedule to pause. `ROLEWATCH_SEARCH_TIMES` supplies comma-separated times until you save your first schedule. The first full search of the day checks public discovery sources, and later scheduled refreshes scan watched boards.
+Use **Settings → Schedule** to pick daily times, weekly days, an hourly interval with a first search date and time, a one-time search, or a five-field cron expression. Schedules use `America/Sao_Paulo`. Select **Paused** to stop automatic searches. Open **Search runs** from the inbox status or Schedule to see results and source issues. `ROLEWATCH_SEARCH_TIMES` supplies daily times until you save a schedule. The first full search of the day checks public discovery sources, and later scheduled refreshes scan watched boards.
 
 ### Enable model assessment and discovery
 
 With the default Compose setup, set `OPENAI_API_KEY` and set `ROLEWATCH_MODEL` to an `openai:` chat model that supports structured output. Set `EXA_API_KEY` to enable Jobgether lead lookup and, with a chat model, adaptive board and web discovery. Set `ROLEWATCH_EMBEDDING_MODEL` for OpenAI embeddings or leave it empty to use local hashed vectors. Apply changes with `docker compose up -d --wait`.
 
-Model mode sends relevant posting text and approved profile facts to the model provider. A configured embedding provider also receives text for retrieval. Provider calls can incur charges.
+Model screening sends relevant postings and profile facts to the model provider. When you ask for search target suggestions, the model receives the prompt and relevant profile experience. A configured embedding provider also receives text for retrieval. Provider calls can incur charges.
 
 ## Bring your own sources and history
 
@@ -48,7 +48,7 @@ uv run --locked --project server python scripts/import_tracker.py /path/to/track
 
 ## Check search quality
 
-**Ranking history** compares recommendations with first-seen ordering on previously surfaced roles, using applications and explicit skips as labels. It also shows how saved screening decisions compare with those labels. To replay a changed matcher against saved assessments, run the following command. Add `--current-brief` to use your current profile and brief. Model replay can incur provider charges.
+Open `/?view=baseline` to compare recommendations with first-seen ordering on previously surfaced roles, using applications and explicit skips as labels. The page also shows how saved screening decisions compare with those labels. To replay a changed matcher against saved assessments, run the following command. Add `--current-brief` to use your current profile and brief. Model replay can incur provider charges.
 
 ```sh
 docker compose exec -T worker python -m rolewatch.baseline --replay-model

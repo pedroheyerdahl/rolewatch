@@ -45,9 +45,8 @@ export default function RankingHistory() {
       </table>
       <p>Applications include interviews, offers and employer rejections. Jobs with no recorded decision stay out of these totals.</p>
     </section>}
-    {ranking && <section className="baseline-posting">
-      <h2>Review order</h2>
-      <p>Rolewatch uses title patterns from your applications and skips to order eligible jobs. Newer postings come first when scores tie.</p>
+    {ranking && (ranking.pairwise_accuracy !== null || ranking.inbox_accuracy !== null) && <section className="baseline-posting">
+      <h2>Ranking comparison</h2>
       {ranking.pairwise_accuracy !== null && <p>Across {ranking.evaluated} past decisions, the ranking placed an applied role above a skipped role
         {' '}{percent(ranking.pairwise_accuracy)} of the time, with half credit for ties. Each employer was held out of training for its evaluation.</p>}
       {ranking.inbox_accuracy !== null && ranking.recency_accuracy !== null && <p>Among {ranking.inbox_evaluated} previously surfaced jobs,

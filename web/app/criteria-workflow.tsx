@@ -1,10 +1,24 @@
 'use client';
 import { useEffect, useState } from 'react';
-import type { FormEvent, KeyboardEvent } from 'react';
+import type { Dispatch, FormEvent, KeyboardEvent, SetStateAction } from 'react';
 import type { Criteria } from './types';
+import { send } from './api-client';
+import { PayRange } from './pay-range';
 
-function Tags({ label, help, values, onChange }: {
-  label: string; help: string; values: string[]; onChange: (values: string[]) => void;
+const employmentTypes = [
+  ['full-time', 'Full-time'], ['part-time', 'Part-time'], ['contract', 'Contract'],
+  ['temporary', 'Temporary'], ['internship', 'Internship'], ['volunteer', 'Volunteer'], ['other', 'Other'],
+] as const;
+
+const languageCodes = ['af', 'ar', 'bg', 'bn', 'ca', 'cs', 'cy', 'da', 'de', 'el', 'en', 'es', 'et', 'fa',
+  'fi', 'fr', 'gu', 'he', 'hi', 'hr', 'hu', 'id', 'it', 'ja', 'kn', 'ko', 'lt', 'lv', 'mk', 'ml', 'mr',
+  'ne', 'nl', 'no', 'pa', 'pl', 'pt', 'ro', 'ru', 'sk', 'sl', 'so', 'sq', 'sv', 'sw', 'ta', 'te', 'th',
+  'tl', 'tr', 'uk', 'ur', 'vi', 'zh-cn', 'zh-tw'];
+const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
+type LocationCatalog = Record<'countries' | 'regions' | 'subregions' | 'legacy_regions', Record<string, string>>;
+
+function Tags({ label, help, values, disabled, onChange }: {
+  label: string; help: string; values: string[]; disabled: boolean; onChange: (values: string[]) => void;
 }) {
   const [draft, setDraft] = useState('');
   const add = () => {
@@ -15,101 +29,187 @@ function Tags({ label, help, values, onChange }: {
   return <div className="brief-tag-field">
     <h3>{label}</h3><p>{help}</p>
     <div className="brief-chips">{values.map((value, i) => <span className="brief-chip" key={value}>
-      {value}<button type="button" aria-label={`Remove ${value} from ${label}`} onClick={() => onChange(values.filter((_, j) => j !== i))}>×</button>
+      {value}<button type="button" disabled={disabled} aria-label={`Remove ${value} from ${label}`} onClick={() => onChange(values.filter((_, j) => j !== i))}>×</button>
     </span>)}</div>
     <div className="brief-add">
-      <input aria-label={`Add ${label}`} value={draft} onChange={event => setDraft(event.target.value)}
+      <input aria-label={`Add ${label}`} disabled={disabled} value={draft} onChange={event => setDraft(event.target.value)}
         onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => { if (event.key === 'Enter') { event.preventDefault(); add(); } }} />
-      <button type="button" onClick={add}>Add</button>
+      <button type="button" disabled={disabled} onClick={add}>Add</button>
     </div>
   </div>;
 }
 
-export function CriteriaEditor({ criteria, busy, onSave, onChange }: {
+export function CriteriaEditor({ criteria, busy, onSave, onChange, continueOnSave }: {
   criteria: Criteria | null; busy: boolean; onSave: (event: FormEvent<HTMLFormElement>) => Promise<void>;
-  onChange: (criteria: Criteria) => void;
+  onChange: Dispatch<SetStateAction<Criteria | null>>;
+  continueOnSave?: boolean;
 }) {
-  const [countryNames, setCountryNames] = useState<Record<string, string>>({});
+  const [locationCatalog, setLocationCatalog] = useState<LocationCatalog | null>(null);
   const [countryError, setCountryError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [addingCountry, setAddingCountry] = useState(false);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const [suggestionStatus, setSuggestionStatus] = useState('');
+  const [suggestionPrompt, setSuggestionPrompt] = useState('');
+  const [locationSearch, setLocationSearch] = useState('');
   useEffect(() => {
     let active = true;
     setCountryError(false);
-    fetch('/api/countries')
+    fetch('/api/countries?include_regions=true')
       .then(response => { if (!response.ok) throw new Error('Countries unavailable'); return response.json(); })
-      .then(data => { if (!Object.keys(data).length) throw new Error('Countries unavailable'); if (active) setCountryNames(data); })
+      .then(data => {
+        if (!data.countries || !Object.keys(data.countries).length) throw new Error('Countries unavailable');
+        if (active) setLocationCatalog(data);
+      })
       .catch(() => { if (active) setCountryError(true); });
     return () => { active = false; };
   }, [attempt]);
 
-  const countryOptions = Object.entries(countryNames).sort((a, b) => a[1].localeCompare(b[1]));
   if (countryError) return <section className="page-section">
     <p role="alert">Could not load countries.</p><button type="button" onClick={() => setAttempt(value => value + 1)}>Retry</button>
   </section>;
-  if (!criteria || !countryOptions.length) return <section className="page-section"><p>Loading search brief…</p></section>;
+  if (!criteria || !locationCatalog) return <section className="page-section"><p>Loading search brief…</p></section>;
 
+  const { countries: countryNames, regions, subregions, legacy_regions: legacyRegions } = locationCatalog;
+  const countryOptions = Object.entries(countryNames).sort((a, b) => a[1].localeCompare(b[1]));
   const authorized = [...new Set(criteria.authorized)];
-  const period = criteria.pay_period;
-  const divisor = period === 'monthly' ? 12 : 1;
+  const availableCountries = countryOptions.filter(([code]) => code !== criteria.residence && !authorized.includes(code));
+  const locations = criteria.employer_locations || [];
+  const locationNames = { ...countryNames, ...regions, ...subregions, ...legacyRegions };
+  const locationGroups = [
+    ['Regions', Object.entries(regions)],
+    ['Subregions', Object.entries(subregions)],
+    ['Countries', countryOptions],
+    ['Previously selected', Object.entries(legacyRegions).filter(([code]) => locations.includes(code))],
+  ] as const;
+  const locationMatches = ([code, name]: [string, string]) =>
+    `${name} ${code}`.toLowerCase().includes(locationSearch.trim().toLowerCase());
+  const selectedLanguages = criteria.excluded_posting_languages || [];
+  const languageOptions = languageCodes.map(code => [code, languageNames.of(code) || code] as const)
+    .sort((a, b) => a[1].localeCompare(b[1]));
+  async function suggestTargets() {
+    setLoadingSuggestions(true);
+    setSuggestionStatus('');
+    try {
+      const { work, titles } = await send<{ work: string[]; titles: string[] }>('profile/work-suggestions', 'POST', { prompt: suggestionPrompt });
+      onChange(current => current && { ...current, titles, skills: work });
+      setSuggestionStatus('Review and edit these suggestions, then save your search preferences.');
+    } catch (reason) {
+      setSuggestionStatus(reason instanceof Error ? reason.message : 'Could not generate suggestions.');
+    } finally {
+      setLoadingSuggestions(false);
+    }
+  }
+
   return <section className="page-section criteria-page">
-    <p className="section-intro">Set where you can work, your compensation and the work you want.</p>
+    <h2>Search preferences</h2>
+    <p className="section-intro">Choose the work you want next, where you can work, and what it should pay.</p>
     <form className="criteria-form" onSubmit={event => void onSave(event)}>
       <section className="criteria-group">
-        <h2>Where you can work</h2>
+        <h3>Search targets</h3>
+        <p>Ask AI to suggest role titles and responsibilities from your profile. Review the draft before saving.</p>
+        <label>What kind of work would you like? (optional)
+          <textarea maxLength={2000} disabled={loadingSuggestions} value={suggestionPrompt}
+            onChange={event => setSuggestionPrompt(event.target.value)} />
+        </label>
+        <button type="button" className="quiet" disabled={busy || loadingSuggestions}
+          onClick={() => void suggestTargets()}>{loadingSuggestions ? 'Generating…' : 'Suggest search targets'}</button>
+        {suggestionStatus && <p role="status">{suggestionStatus}</p>}
+        <div className="brief-tag-grid">{([
+          ['titles', 'Role titles', 'Titles to search for'],
+          ['skills', 'Target responsibilities', 'Work you want to do in your next role'],
+          ['avoid', 'Work to avoid', 'Exclude when it is the main focus'],
+        ] as const).map(([field, label, help]) => <Tags key={field} label={label} help={help} values={criteria[field]}
+          disabled={loadingSuggestions && field !== 'avoid'}
+          onChange={values => onChange({ ...criteria, [field]: values })} />)}</div>
+      </section>
+      <section className="criteria-group">
+        <h3>Where you can work</h3>
         <div className="brief-countries">
           <label>Country of residence
             <select value={criteria.residence} onChange={event => onChange({ ...criteria, residence: event.target.value })}>
               {countryOptions.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
             </select>
           </label>
-          <label>Additional work authorization
-            <select value="" onChange={event => {
-              if (event.target.value) onChange({ ...criteria, authorized: [...authorized, event.target.value] });
-            }}>
-              <option value="">Add an authorized country</option>
-              {countryOptions.filter(([code]) => code !== criteria.residence && !authorized.includes(code))
-                .map(([code, name]) => <option key={code} value={code}>{name}</option>)}
-            </select>
-          </label>
         </div>
+        <h3>Other countries where you’re authorized to work</h3>
+        {addingCountry ? <div className="brief-add">
+          <select aria-label="Choose an authorized country" autoFocus value="" onChange={event => {
+            if (!event.target.value) return;
+            onChange({ ...criteria, authorized: [...authorized, event.target.value] });
+            setAddingCountry(false);
+          }}>
+            <option value="">Choose a country</option>
+            {availableCountries.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+          </select>
+          <button type="button" className="quiet" onClick={() => setAddingCountry(false)}>Cancel</button>
+        </div> : <button type="button" className="quiet" disabled={!availableCountries.length}
+          onClick={() => setAddingCountry(true)}>Add country</button>}
         <div className="brief-chips">{authorized.map(code => <span className="brief-chip" key={code}>
           {countryNames[code] || code}<button type="button" aria-label={`Remove ${code} authorization`}
             onClick={() => onChange({ ...criteria, authorized: authorized.filter(item => item !== code) })}>×</button>
         </span>)}</div>
         <p className="field-help">Authorization alone does not establish remote eligibility. Unclear locations stay visible for review.</p>
-        <label>Employer headquarters <span>Separate from where you work or have authorization.</span>
-          <select value={criteria.employer_preference} onChange={event => onChange({ ...criteria, employer_preference: event.target.value as Criteria['employer_preference'] })}>
-            <option value="any">Any country</option><option value="abroad">Prefer employers abroad</option>
-            <option value="exclude-local">Exclude employers based in my country</option>
+      </section>
+      <section className="criteria-group" aria-labelledby="employer-location-heading">
+        <h3 id="employer-location-heading">Employer headquarters</h3>
+        <p>Choose where employers are based. This is separate from where you can work.</p>
+        <details className="location-picker">
+          <summary>{locations.length ? locations.map(code => locationNames[code] || code).join(', ') : 'Anywhere'}</summary>
+          <div className="location-picker-options">
+            <label>Search countries or regions
+              <input type="search" value={locationSearch} onChange={event => setLocationSearch(event.target.value)} />
+            </label>
+            <button type="button" className="quiet" onClick={() => onChange({ ...criteria, employer_location_mode: 'any', employer_locations: [] })}>Anywhere</button>
+            <div className="location-picker-list">{locationGroups.map(([label, options]) => {
+              const matches = options.filter(locationMatches);
+              return matches.length ? <fieldset key={label}><legend>{label}</legend>{matches.map(([code, name]) =>
+                <label className="check-option" key={code}><input type="checkbox" checked={locations.includes(code)} onChange={event => {
+                  const selected = event.target.checked ? [...locations, code] : locations.filter(item => item !== code);
+                  onChange({ ...criteria, employer_locations: selected,
+                    employer_location_mode: selected.length ? (criteria.employer_location_mode === 'any' ? 'include' : criteria.employer_location_mode) : 'any' });
+                }} />{name}</label>)}</fieldset> : null;
+            })}</div>
+          </div>
+        </details>
+        {locations.length > 0 && <label>How to use these locations
+          <select value={criteria.employer_location_mode} onChange={event => onChange({ ...criteria, employer_location_mode: event.target.value as Criteria['employer_location_mode'] })}>
+            <option value="include">Only these locations</option>
+            <option value="exclude">Exclude these locations</option>
+            <option value="prefer-outside">Prefer employers outside these locations</option>
+          </select>
+        </label>}
+        <p className="field-help">Jobs with unknown headquarters stay visible.</p>
+      </section>
+      <section className="criteria-group">
+        <h3>Employment and job postings</h3>
+        <fieldset className="criteria-checkboxes"><legend>Employment types</legend>
+          <p>Choose the types you want. Leave all unselected to include every type.</p>
+          {employmentTypes.map(([value, label]) => <label className="check-option" key={value}>
+            <input type="checkbox" checked={(criteria.employment_types || []).includes(value)} onChange={event => onChange({ ...criteria,
+              employment_types: event.target.checked ? [...(criteria.employment_types || []), value]
+                : (criteria.employment_types || []).filter(item => item !== value) })} />{label}
+          </label>)}
+        </fieldset>
+        <label>Exclude job postings written in
+          <select value="" onChange={event => {
+            if (event.target.value) onChange({ ...criteria, excluded_posting_languages: [...selectedLanguages, event.target.value] });
+          }}>
+            <option value="">Add a language</option>
+            {languageOptions.filter(([code]) => !selectedLanguages.includes(code)).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
           </select>
         </label>
-        <p className="field-help">Unknown headquarters stay visible.</p>
+        <div className="brief-chips">{selectedLanguages.map(code => <span className="brief-chip" key={code}>
+          {languageNames.of(code) || code}<button type="button" aria-label={`Remove ${languageNames.of(code) || code} language exclusion`}
+            onClick={() => onChange({ ...criteria, excluded_posting_languages: selectedLanguages.filter(item => item !== code) })}>×</button>
+        </span>)}</div>
+        <label className="check-option"><input type="checkbox" checked={!!criteria.exclude_local_payroll}
+          onChange={event => onChange({ ...criteria, exclude_local_payroll: event.target.checked })} />
+          Hide jobs requiring local payroll in my country</label>
+        {criteria.exclude_local_payroll && <p className="field-help">Requires model screening and an explicit hiring requirement in the posting.</p>}
       </section>
-      <section className="criteria-group">
-        <h2>Compensation</h2><p>Set a minimum and an aspirational target in USD.</p>
-        <div className="criteria-pay">
-          <label>Pay period
-            <select value={period} onChange={event => onChange({ ...criteria, pay_period: event.target.value as Criteria['pay_period'] })}>
-              <option value="annual">Per year</option><option value="monthly">Per month</option>
-            </select>
-          </label>
-          <label>Minimum · USD<input type="number" min="1" step="any" required value={criteria.salary_minimum / divisor}
-            onChange={event => onChange({ ...criteria, salary_minimum: Math.round(Number(event.target.value) * divisor) })} /></label>
-          <label>Target · USD<input type="number" min={criteria.salary_minimum / divisor} step="any" required value={criteria.salary_target / divisor}
-            onChange={event => onChange({ ...criteria, salary_target: Math.round(Number(event.target.value) * divisor) })} /></label>
-        </div>
-        <p className="field-help">A comparable published maximum below your minimum is screened out. Undisclosed or incomparable pay stays visible.</p>
-      </section>
-      <section className="criteria-group">
-        <h2>Work you’re looking for</h2><p>Titles guide discovery. Work descriptions guide assessment.</p>
-        <div className="brief-tag-grid">{([
-          ['titles', 'Role titles', 'Titles to search for'],
-          ['skills', 'Desired work', 'Responsibilities you want'],
-          ['avoid', 'Work to avoid', 'Exclude when it is the main focus'],
-        ] as const).map(([field, label, help]) => <Tags key={field} label={label} help={help} values={criteria[field]}
-          onChange={values => onChange({ ...criteria, [field]: values })} />)}</div>
-      </section>
-      <button disabled={busy} type="submit">Save search brief</button>
+      <PayRange criteria={criteria} onChange={onChange} />
+      <button disabled={busy || loadingSuggestions} type="submit">{continueOnSave ? 'Save and continue' : 'Save search preferences'}</button>
     </form>
   </section>;
 }

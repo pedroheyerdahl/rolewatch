@@ -162,6 +162,21 @@ def test_pilot_api_validates_workos_tokens_and_consumes_invites(pilot_database, 
         store.allow_workspace_email('bob@example.test')
         bob = token('user_bob', 'bob@example.test')
         assert client.get('/api/profile', headers=bob).json()['languages'] == []
+        profile = {'facts': [{'id': 'skill-manual-rust', 'text': 'Skill: Rust'}], 'languages': [],
+                   'missing_skills': ['Python', 'python', 'RUST']}
+        assert client.put('/api/profile', headers=alice, json=profile).json()['missing_skills'] == ['Python']
+        assert not client.get('/api/profile', headers=bob).json().get('missing_skills')
+        watched = client.post('/api/companies/watch', headers=alice,
+                              json={'name': 'Example', 'url': 'https://jobs.lever.co/example'}).json()
+        assert watched['url'] == 'https://api.lever.co/v0/postings/example'
+        assert client.put('/api/companies/block', headers=alice, json={'name': 'Example', 'blocked': True}).status_code == 200
+        assert client.get('/api/companies', headers=alice).json()['blocked'] == ['example']
+        assert all(row['id'] != watched['id'] for row in client.get('/api/companies', headers=bob).json()['watched'])
+        assert client.get('/api/companies', headers=bob).json()['blocked'] == []
+        assert client.delete(f"/api/sources/{watched['id']}", headers=alice).status_code == 200
+        assert all(row['id'] != watched['id'] for row in client.get('/api/companies', headers=alice).json()['watched'])
+        assert client.put('/api/companies/block', headers=alice, json={'name': 'example', 'blocked': False}).status_code == 200
+        assert client.get('/api/companies', headers=alice).json()['blocked'] == []
         assert not client.get('/api/runs/latest?include_onboarding=true', headers=bob).json()['onboarding']['hidden']
         assert client.get('/api/schedule', headers=bob).json() == {'times': []}
         for subject in ('user_alice', 'user_bob'):
@@ -177,6 +192,31 @@ def test_pilot_api_validates_workos_tokens_and_consumes_invites(pilot_database, 
                 assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
         assert client.get('/api/jobs/same-opening', headers=alice).json()['status'] == 'Submitted'
         assert client.get('/api/schedule', headers=alice).json() == {'times': ['09:00']}
+        weekly = {'mode': 'weekly', 'weekdays': [0, 2], 'times': ['14:45']}
+        assert client.put('/api/schedule', headers=alice, json=weekly).json() == weekly
+        assert client.put('/api/profile', headers=alice, json={'facts': [], 'languages': ['pt']}).status_code == 200
+        assert client.get('/api/schedule', headers=alice).json() == weekly
+        assert client.get('/api/schedule', headers=bob).json() == {'times': []}
+        date = (datetime.now(timezone.utc) + timedelta(days=3)).date().isoformat()
+        interval = {'mode': 'interval', 'hours': 3, 'date': date, 'times': ['14:15']}
+        assert client.put('/api/schedule', headers=alice, json=interval).json() == interval
+        with workspace_scope('user_alice'), store.db() as conn:
+            anchor = store.search_rule(conn)['anchor']
+        assert client.put('/api/schedule', headers=alice, json=interval).json() == interval
+        with workspace_scope('user_alice'), store.db() as conn:
+            assert store.search_rule(conn)['anchor'] == anchor
+        invalid_cron = {'mode': 'cron', 'expression': '60 9 * * *'}
+        invalid = client.put('/api/schedule', headers=alice, json=invalid_cron)
+        assert invalid.status_code == 422 and 'five-field cron' in invalid.json()['detail']
+        assert client.get('/api/schedule', headers=alice).json() == interval
+        cron = {'mode': 'cron', 'expression': '0 9 * * MON-FRI'}
+        saved_cron = client.put('/api/schedule', headers=alice, json=cron).json()
+        assert saved_cron['expression'] == cron['expression'] and saved_cron['next_run']
+        assert client.get('/api/schedule', headers=alice).json()['expression'] == cron['expression']
+        assert client.get('/api/schedule', headers=bob).json() == {'times': []}
+        assert client.put('/api/schedule', headers=alice, json={'times': []}).json() == {'times': []}
+        with workspace_scope('user_alice'), store.db() as conn:
+            assert store.search_rule(conn) is None
 
 
 @pytest.mark.parametrize('finished_state', ['complete', 'partial'])
@@ -197,13 +237,12 @@ def test_onboarding_uses_saved_profile_and_discovery_history(pilot_database, fin
 
     with store.bind_workspace(workspace_id):
         defaults = api.get_criteria()
-        assert defaults['titles']
+        assert defaults['titles'] == defaults['skills'] == []
         assert overview()['onboarding'] == {
             'brief_saved': False, 'has_evidence': False, 'search_completed': False, 'hidden': False,
         }
-        api.update_criteria(api.SearchCriteria(**defaults))
+        api.update_criteria(api.SearchCriteria(**{**defaults, 'skills': ['Build production pipelines']}))
         assert overview()['onboarding']['brief_saved']
-        api.update_criteria(api.SearchCriteria(**{**defaults, 'titles': []}))
         api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
         assert overview()['onboarding']['has_evidence']
         checked = {'id': 'hn:jobs', 'state': 'ok', 'seen': 0}

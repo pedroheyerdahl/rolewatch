@@ -158,6 +158,51 @@ def test_evening_collection_runs_after_a_morning_search_spans_the_slot(monkeypat
         ]
 
 
+def test_a_missed_calendar_search_runs_once_after_worker_restart(monkeypatch):
+    from rolewatch.schedule import SearchSchedule
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    zone = ZoneInfo("America/Sao_Paulo")
+    configured = datetime(2026, 11, 19, 8, tzinfo=zone)
+    now = configured.replace(hour=12)
+    rule = SearchSchedule(mode="once", date="2026-11-19", times=["09:00"]).stored(configured)
+    with db() as conn:
+        conn.execute("""CREATE TEMP TABLE runs (
+            id uuid PRIMARY KEY, kind text, state text DEFAULT 'queued',
+            created_at timestamptz DEFAULT '2026-11-19 15:00:00+00', collection_started_at timestamptz
+        )""")
+        monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+        worker.scheduled_run(now, now, [], rule)
+        conn.execute("UPDATE runs SET state='complete'")
+        worker.scheduled_run(now + timedelta(minutes=1), now, [], rule)
+        assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "search"}]
+
+
+@pytest.mark.parametrize("settings", [
+    {"mode": "interval", "date": "2026-11-19", "times": ["09:15"], "hours": 4},
+    {"mode": "cron", "expression": "15 9 * * *"},
+])
+def test_first_recurring_search_queues_at_the_scheduled_minute(monkeypatch, settings):
+    from rolewatch.schedule import SEARCH_ZONE, SearchSchedule
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    saved_at = datetime(2026, 11, 19, 8, tzinfo=SEARCH_ZONE)
+    start = saved_at.replace(hour=9, minute=15)
+    rule = SearchSchedule(**settings).stored(saved_at)
+    with db() as conn:
+        conn.execute("""CREATE TEMP TABLE runs (
+            id uuid PRIMARY KEY, kind text, state text DEFAULT 'queued',
+            created_at timestamptz DEFAULT '2026-11-19 12:15:00+00', collection_started_at timestamptz
+        )""")
+        monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+        worker.scheduled_run(start - timedelta(seconds=1), saved_at, [], rule)
+        assert not conn.execute("SELECT 1 FROM runs").fetchall()
+        worker.scheduled_run(start, saved_at, [], rule)
+        conn.execute("UPDATE runs SET state='complete'")
+        worker.scheduled_run(start + timedelta(seconds=30), saved_at, [], rule)
+        assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "search"}]
+
+
 def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(monkeypatch):
     from rolewatch.graph import facts_gate
 

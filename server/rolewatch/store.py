@@ -16,7 +16,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .collector import _salary, ats_lead, posting_key, posting_location, validate_source
+from .collector import _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
 from .criteria import criteria_from, migrate_work_criteria
 from .retrieval import embedding_mode
 
@@ -358,10 +358,18 @@ def search_times(conn):
     return [value.strip() for value in os.getenv("ROLEWATCH_SEARCH_TIMES", "").split(",") if value.strip()]
 
 
+def search_rule(conn, *, lock=False):
+    return conn.execute("SELECT data->'search_schedule' AS rule FROM profile" +
+                        (" FOR UPDATE" if lock else "")).fetchone()["rule"]
+
+
 def profile_data(conn, *, lock=False) -> dict:
-    return conn.execute(
-        "SELECT data - 'onboarding_hidden' AS data FROM profile" + (" FOR UPDATE" if lock else "")
+    from .resume import normalize_imported_fields
+
+    profile = conn.execute(
+        "SELECT data - 'onboarding_hidden' - 'search_schedule' AS data FROM profile" + (" FOR UPDATE" if lock else "")
     ).fetchone()["data"]
+    return normalize_imported_fields(profile)
 
 
 COMPLETED_SEARCH = """EXISTS (
@@ -395,7 +403,8 @@ def save_profile(conn, data: dict):
               OR (NOT %s AND data ? 'criteria' AND jsonb_array_length(data->'facts') > 0 AND {COMPLETED_SEARCH})
             THEN '{{"onboarding_hidden":true}}'::jsonb
             ELSE '{{}}'::jsonb
-        END
+        END || CASE WHEN data ? 'search_schedule' THEN jsonb_build_object('search_schedule', data->'search_schedule')
+            ELSE '{{}}'::jsonb END
     """, (Jsonb(data), bool(data.get("facts"))))
 
 
@@ -451,8 +460,8 @@ def initialize():
 
 def _initialize_workspace(conn, *, legacy: bool):
     conn.execute(Path(__file__).with_name("schema.sql").read_text())
-    conn.execute("INSERT INTO profile(data,search_times) VALUES (%s,%s) ON CONFLICT DO NOTHING",
-                 (Jsonb({"facts": [], "languages": []}), None if legacy else []))
+    created = conn.execute("INSERT INTO profile(data,search_times) VALUES (%s,%s) ON CONFLICT DO NOTHING RETURNING singleton",
+                           (Jsonb({"facts": [], "languages": []}), None if legacy else [])).fetchone()
     # The legacy default rewrite must not overwrite an adopted profile's saved choices.
     profile = profile_data(conn) if legacy else {}
     if saved := profile.get("criteria"):
@@ -461,7 +470,7 @@ def _initialize_workspace(conn, *, legacy: bool):
             save_profile(conn, {**profile, "criteria": corrected})
     backfill_job_identities(conn)
     backfill_job_copies(conn)
-    if not conn.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
+    if created and not conn.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
         for source in STARTER_SOURCES:
             add_source(conn, *source)
 
@@ -491,7 +500,7 @@ def screening_content(posting: dict, *, ignore=()) -> dict:
 
 def screening_profile(profile: dict) -> dict:
     criteria = criteria_from(profile)
-    for field in ("titles", "skills", "avoid"):
+    for field in ("titles", "skills", "avoid", "employer_locations", "excluded_posting_languages", "employment_types"):
         criteria[field] = sorted(criteria[field], key=str.casefold)
     return {**profile, "criteria": criteria}
 
@@ -523,6 +532,8 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     job_id = posting_id(posting)
     # Raw ATS representations include display markup and volatile fetch metadata.
     material = {key: value for key, value in posting.items() if key != "raw"}
+    if employment := posting_employment(raw, posting.get("description") or ""):
+        material["employment"] = employment
     model = os.getenv("ROLEWATCH_MODEL", "") if mode == "model" else ""
     context = [profile, POLICY, mode, model, embedding_mode(mode)]
     version = digest([material, *context])

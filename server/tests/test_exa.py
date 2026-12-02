@@ -56,10 +56,10 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
             ],
             "costDollars": {"total": 0.007},
         }).encode()
-        leads, cost, _ = exa.search("Hands-on applied AI roles remote from Brazil")
+        leads, cost, _ = exa.search("Hands-on applied AI roles remote from Portugal", residence="PT")
         sent = request.call_args.args[0]
         body = json.loads(sent.data)
-        assert body["numResults"] == 25 and body["type"] == "auto" and body["userLocation"] == "BR"
+        assert body["numResults"] == 25 and body["type"] == "auto" and body["userLocation"] == "PT"
         assert set(body["includeDomains"]) == {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co", "apply.workable.com",
                                                "job-boards.greenhouse.io", "boards.greenhouse.io", "myworkdayjobs.com",
                                                "breezy.hr", "jobs.smartrecruiters.com", "teamtailor.com", "careers.flylance.com", "www.onstrider.com", "hirelitt.codelitt.dev"}
