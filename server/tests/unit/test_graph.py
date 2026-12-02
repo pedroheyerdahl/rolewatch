@@ -20,6 +20,7 @@ def test_missing_eligibility_and_pay_preserve_candidate(postings):
     assert facts_gate(postings["ambiguous"], DEMO_PROFILE) is None
     assert facts_gate(postings["data"], DEMO_PROFILE) is None
     assert facts_gate(postings["modest"], DEMO_PROFILE) is None
+    assert facts_gate({**postings["data"], "salary_usd_max": 85000}, DEMO_PROFILE) is None
 
 
 def test_hybrid_label_does_not_preempt_explicit_remote_alternative():
@@ -241,12 +242,12 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(monkeypatch, postings, 
     assert context["workplace"] == "remote" and context["advertised_location"] == "São Paulo, Brazil"
 
 
-def test_hours_labels_do_not_exclude_contract_seekers(postings):
+@pytest.mark.parametrize("metadata", [{"timeType": "Full time"}, {"employmentType": "Temporary"}, {}])
+def test_ambiguous_employment_labels_do_not_exclude_contract_seekers(postings, metadata):
     profile = {**DEMO_PROFILE, "criteria": {"employment_types": ["contract"]}}
     posting = {**postings["data"], "description": "Employment type: Full-time\nEngaged as an independent contractor.",
-               "board_employment": posting_employment({"timeType": "Full time"})}
+               "board_employment": posting_employment(metadata)}
     assert facts_gate(posting, profile) is None
-    assert facts_gate({**posting, "board_employment": None}, profile) is None
 
 
 def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):

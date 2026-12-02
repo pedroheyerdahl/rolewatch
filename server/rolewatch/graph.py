@@ -15,7 +15,7 @@ from langgraph.types import interrupt
 from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
-from .collector import EMPLOYMENT_ARRANGEMENTS, EMPLOYMENT_HOURS, _COUNTRIES
+from .collector import EMPLOYMENT_HOURS, _COUNTRIES
 from .criteria import criteria_from, employer_countries
 from .employer import research
 from .resume import profile_facts
@@ -197,7 +197,8 @@ def result(outcome, reason, evidence=None, uncertainties=None):
 
 
 def below_minimum(maximum, minimum, quote, url):
-    if maximum is not None and minimum is not None and quote and maximum < minimum:
+    if (maximum is not None and minimum is not None and maximum < minimum
+            and quote and any(character.isdecimal() for character in quote)):
         return result("excluded", "The published comparable annual maximum is below your minimum.",
                       [dict(quote=quote, fact_ids=[], source_url=url)])
     return None
@@ -259,9 +260,8 @@ def facts_gate(posting: dict, profile: dict) -> dict | None:
                 "location_scope": "excluded", "remote_evidence": evidence}
     criteria = criteria_from(profile)
     if (allowed := set(criteria["employment_types"])) and (employment := posting.get("board_employment")):
-        types = set(employment["types"])
-        groups = (EMPLOYMENT_HOURS, EMPLOYMENT_ARRANGEMENTS)
-        if types.isdisjoint(allowed) and all(group & types for group in groups if group & allowed):
+        hours = EMPLOYMENT_HOURS.intersection(employment["types"])
+        if hours and allowed <= EMPLOYMENT_HOURS and hours.isdisjoint(allowed):
             return result("excluded", "The advertised employment type is outside your preferences.",
                           [dict(quote=employment["quote"], fact_ids=[], source_url=posting.get("url"))])
     if excluded_languages := criteria["excluded_posting_languages"]:

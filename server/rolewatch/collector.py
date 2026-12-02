@@ -485,7 +485,6 @@ _TYPES = {
     "internship": "internship", "volunteer": "volunteer", "other": "other",
 }
 EMPLOYMENT_HOURS = {"full-time", "part-time"}
-EMPLOYMENT_ARRANGEMENTS = set(_TYPES.values()) - EMPLOYMENT_HOURS
 
 
 def posting_employment(raw):
@@ -602,7 +601,7 @@ def _structured_salary(salary):
     return " ".join(filter(None, (currency, label, period.lower()))), top
 
 
-def _salary(kind, raw, residence="BR"):
+def _salary(kind, raw):
     """Published pay, and its annual USD maximum when the ATS structures one that applies to this role."""
     adapter = ADAPTERS.get(kind)
     return adapter.salary(raw) if adapter and adapter.salary else ("Not disclosed", None)
