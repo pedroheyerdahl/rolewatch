@@ -43,50 +43,42 @@ Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `R
 
 ### Schema upgrades and backfills
 
-The Railway API service owns hosted schema upgrades. In its deploy settings,
-set **Pre-deploy Command** to `python -m rolewatch.pilot migrate` and
-**Pre-deploy Timeout** to 120 seconds. The command uses the same dedicated
-database as the API and worker. The API checks each existing workspace version
-before serving traffic. If the worker arrives first, it waits for each workspace
-to be upgraded before claiming its work.
-
-For the first rollout, apply the deploy settings to the API deployment built
-from the commit that introduces the command. If Railway tried that commit
-before the command was configured, redeploy it with the settings in place.
-Confirm the pre-deploy log records the upgrade. Check API health, an existing
-signed-in workspace, and the worker. For local WorkOS development, run
-`python -m rolewatch.pilot migrate` before starting the API. Plain local Compose
+On the Railway API service, set **Pre-deploy Command** to
+`python -m rolewatch.pilot migrate` and **Pre-deploy Timeout** to 120 seconds.
+If the first deployment ran without the command, redeploy with it enabled.
+Check the migration log, API health, a signed-in workspace, and the worker.
+Run the same command before starting a local WorkOS API. Plain Compose
 initializes its own database.
 
-Migration 1 records the existing `schema.sql`. During this rollout, the old
-API can still provision a compatible workspace. The next migration run records
-its version. Append future SQL files to `WORKSPACE_MIGRATIONS` in `store.py`
-and keep applied files intact. Test upgrades with saved data and workspace
-creation from both versions during deployment. Deploy readers and writers
-compatible with both schemas before removing existing columns or values.
+Migration 1 uses the existing `schema.sql`. Workspaces created by the old API
+during that rollout are compatible. The next run records their version.
+Append SQL files to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
+intact. Test with saved data and both releases creating workspaces. Deploy
+readers and writers that support both schemas before removing old columns or values.
 
-Starting with version 1, an API defers new workspace setup when the migration
-target is newer than it supports. Existing workspaces can still sign in.
-The migration commits the target with the first workspace upgrade and commits
-each later workspace separately. If the first upgrade fails, the previous API
-can still accept invitations. If a later upgrade fails, rerun the command to
-resume from the versions already recorded.
+The API checks workspace versions at startup, and the worker waits for each
+workspace to be ready. Starting with version 1, an older API defers new
+workspace setup when it cannot provision the target schema. Existing users can
+still sign in. The target commits with the first workspace upgrade, so a failure
+there leaves invitations available. Later workspaces commit separately. Rerun to
+resume a partial upgrade.
 
-Run data backfills from the deployed worker over personal Railway SSH. Confirm
-the environment and workspace, preview the scope, and verify the outcome.
-Keep progress safe to resume. For releases that depend on new stored data,
-document how existing records work and when any required backfill runs.
+Run backfills over personal Railway SSH on the deployed worker. Confirm the
+environment and workspace, preview the scope, and verify the result. Make runs
+resumable. For releases that depend on a backfill, document when it runs and how
+existing records behave until then.
 
 ### Backups and recovery
 
-The Railway backup service uploads a rotating daily PostgreSQL archive. Before
-an upgrade that may change or remove important data, check the latest upload
-and restore it into a disposable pgvector database, separate from production.
-Use `pg_restore --exit-on-error --no-owner --no-privileges` against that database.
-Verify the workspace, a known posting, and its application history. Remove the
-disposable copy when the drill is done. Record the archive date and outcome.
-Use a forward migration to correct the schema. For recovery from a backup,
-account for writes after the backup before replacing a live database.
+Railway uploads rotating daily PostgreSQL backups. Before changing or removing
+important data, check the latest upload and use
+`pg_restore --exit-on-error --no-owner --no-privileges` to restore it into a
+disposable pgvector database outside production.
+Verify a workspace, a known posting, and its application history. Remove the
+test database and record the archive date and outcome.
+
+Fix schema errors with a forward migration. When restoring production, account
+for writes made after the backup.
 
 ### Workspaces
 
