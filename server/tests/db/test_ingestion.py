@@ -172,7 +172,12 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert claim(conn, "assessments")["job_id"] == old_id
 
 
-def test_worker_screens_with_saved_residence_and_pay(api_client, search_connections, conn, monkeypatch):
+@pytest.mark.parametrize(("central_duty", "outcome", "role_fit"), [
+    (POSTING["description"], "strong", "target"),
+    ("Build billing systems.", "needs_review", "unclear"),
+], ids=["verified-duty", "unverified-duty"])
+def test_worker_screens_with_saved_residence_and_pay(api_client, search_connections, conn, monkeypatch,
+                                                    central_duty, outcome, role_fit):
     import json
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -196,7 +201,7 @@ def test_worker_screens_with_saved_residence_and_pay(api_client, search_connecti
     model = Mock()
     model.invoke.return_value = {"raw": SimpleNamespace(usage_metadata={}), "parsed": {
         "outcome": "strong", "reason": "The work matches.", "uncertainties": [],
-        "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "central_duty": duty,
+        "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "central_duty": central_duty,
         "primary_work": "target", "requirements_fit": "met", "review_question": None,
         "eligibility": {"remote": {"status": "unknown", "quote": None, "source": None},
                         "employer": {"country": None, "quote": None, "source": None}},
@@ -209,8 +214,9 @@ def test_worker_screens_with_saved_residence_and_pay(api_client, search_connecti
     payload = json.loads(model.invoke.call_args.args[0][-1][1])
     assert payload["residence_country"] == "Brazil"
     assert payload["search_criteria"]["salary_minimum"] == 110_000
-    opening = api_client.get(f"/api/jobs/{job_id}").json()
-    assert (opening["outcome"], opening["screening_stage"]) == ("strong", "assessment")
+    jobs = api_client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
+    opening = next(job for job in jobs if job["id"] == job_id)
+    assert (opening["outcome"], opening["fit"]["role"], opening["screening_stage"]) == (outcome, role_fit, "assessment")
 
 
 def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch, conn, profile):
