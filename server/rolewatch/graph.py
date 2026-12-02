@@ -134,7 +134,7 @@ origin in eligibility. Use uncertainties only for work and applicant fit, and as
 independently from remote eligibility. The app handles eligibility separately.
 For pay, copy the complete line or contiguous lines giving an applicable fixed base
 salary, range, or upper cap in explicit US dollars. Copy the upper amount exactly
-as written (digits, punctuation, and k suffix, without a currency symbol) into
+as written (digits, punctuation, and scale such as k or thousand, without a currency symbol) into
 maximum. Interpret the quoted cadence as month or year and copy the words or
 abbreviation that establish it into period_quote. Use null for ambiguous currency,
 cadence, or eligibility, a lower amount without a cap, non-base compensation, or a
@@ -171,9 +171,11 @@ def below_minimum(maximum, minimum, quote, url):
 
 
 _PAY_AMOUNT = re.compile(
-    r"(?<![\w.,])(?P<number>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?P<thousands>k)?(?!\w|[.,]\d)",
+    r"(?<![\w.,])(?P<number>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)"
+    r"(?P<scale>[km]|[ \t]+(?:thousand|million))?(?!\w|[.,]\d)",
     re.I,
 )
+_PAY_SCALE = {"k": 1000, "thousand": 1000, "m": 1000000, "million": 1000000}
 
 
 def quoted_annual_usd_maximum(pay, description):
@@ -186,7 +188,7 @@ def quoted_annual_usd_maximum(pay, description):
     if not 1 <= len(amounts) <= 2 or amounts[-1][0] != pay.maximum:
         return None
     values = [
-        Decimal(amount["number"].replace(",", "")) * (1000 if amount["thousands"] else 1)
+        Decimal(amount["number"].replace(",", "")) * _PAY_SCALE.get((amount["scale"] or "").strip().casefold(), 1)
         for amount in amounts
     ]
     if values[0] <= 0 or values[-1] < values[0]:

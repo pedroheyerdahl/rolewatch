@@ -478,6 +478,7 @@ def test_jobgether_search_verifies_original_requisition(search_stack, monkeypatc
         receipt = next(r for r in saved["sources"] if r["id"] == "jobgether:jobs")
         assert (receipt["state"], receipt["seen"], receipt["error"]) == (
             "error", 2, "Senior Applied AI Engineer / brazil: timed out")
+        assert [r["id"] for r in saved["sources"] if r["state"] == "error"] == ["jobgether:jobs"]
         assert conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s AND state='queued'",
                             (run["id"],)).rowcount == 1
     worker.process_run(saved)

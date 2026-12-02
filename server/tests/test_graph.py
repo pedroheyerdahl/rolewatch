@@ -27,6 +27,16 @@ def test_hybrid_label_does_not_preempt_explicit_remote_alternative():
     assert facts_gate(posting, DEMO_PROFILE) is None
 
 
+@pytest.mark.parametrize(("amount", "maximum"), [("160 thousand", 160000), ("0.16 million", 160000), ("160k", 160000)])
+def test_quoted_cap_uses_the_full_numeric_unit(amount, maximum):
+    line = f"Base salary is USD {amount} per year."
+    pay = graph.PayFinding(quote=line, maximum=amount, period="year", period_quote="per year")
+    assert graph.quoted_annual_usd_maximum(pay, line) == maximum
+    incomplete = pay.model_copy(update={"maximum": amount.split()[0]})
+    if incomplete.maximum != amount:
+        assert graph.quoted_annual_usd_maximum(incomplete, line) is None
+
+
 def test_model_selects_the_applicable_ashby_pay_tier(monkeypatch, postings):
     title = "Brazil - Remote: USD 130000 - 160000 per year"
     description = "Build and own production agent orchestration\nLATAM: USD 80000 - 95000 per year\n" + title

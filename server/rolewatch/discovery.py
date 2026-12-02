@@ -90,6 +90,7 @@ def run_search_agent(run_id, receipts):
     jobgether_offers = next((r.get("offers", []) for r in receipts if r["id"] == "jobgether:jobs"), [])
     resolved = {offer_id for receipt in step_receipts for offer_id in receipt.get("jobgether_resolved", [])}
     attempts = Counter(i for receipt in step_receipts for i in receipt.get("jobgether_attempted", []))
+    lookup_errors = {i: error for receipt in step_receipts for i, error in receipt.get("jobgether_errors", {}).items()}
     for index in range(len(step_receipts), MAX_STEPS):
         if monotonic() >= deadline or any(r.get("stop") for r in receipts):
             break
@@ -145,7 +146,11 @@ def run_search_agent(run_id, receipts):
                 leads.extend(hits)
                 receipt["cost_usd"] = (receipt.get("cost_usd") or 0) + (cost or 0)
             except exa.SearchError as exc:
-                receipt.update(state="error", error=str(exc), stop=exc.stop)
+                lookup_errors[str(offer_id)] = str(exc)
+                if exc.stop:
+                    receipt.update(state="error", error=str(exc), stop=True)
+                else:
+                    receipt.setdefault("jobgether_errors", {})[str(offer_id)] = str(exc)
         receipt["seen"] = len(leads)
         with db() as conn:
             conn.execute("""UPDATE discovery_leads SET state='pending'
@@ -157,7 +162,10 @@ def run_search_agent(run_id, receipts):
             stop_error = receipt["error"] if receipt.get("stop") else None
             if exa.verify_leads(run_id, stop_error, urls=urls):
                 break
+    done = {"id": "agent:done", "name": "Discovery agent", "state": "ok", "seen": 0}
+    if not any(r.get("stop") for r in receipts):
+        errors = [error for i, error in lookup_errors.items() if int(i) not in resolved]
+        if errors:
+            done.update(state="error", error="; ".join(dict.fromkeys(errors))[:250])
     with db() as conn:
-        exa._save_discovery(conn, run_id, receipts, {
-            "id": "agent:done", "name": "Discovery agent", "state": "ok", "seen": 0,
-        }, ())
+        exa._save_discovery(conn, run_id, receipts, done, ())
