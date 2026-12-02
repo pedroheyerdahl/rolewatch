@@ -1,0 +1,308 @@
+import { useSearchParams } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, displayDate, send } from './api-client';
+import { STATUSES, type JobBrowse, type JobDetail, type JobFacetName, type Run, type RunSummary } from './types';
+import { JobCard, JobFacet, SelectedJob, RunProgress } from './jobs-workflow';
+import { WorkspaceLink } from './workspace-link';
+import type { JOB_VIEWS } from './workspace-sidebar';
+import { OnboardingChecklist } from './onboarding-checklist';
+
+const JOBS_PER_PAGE = 10;
+const POLL_INTERVAL = 3500;
+const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
+
+export function JobWorkspace({ section, jobView, onTotalsChange }: {
+  section: 'jobs' | 'runs';
+  jobView: typeof JOB_VIEWS[number];
+  onTotalsChange: (totals: JobBrowse['totals']) => void;
+}) {
+  const searchParams = useSearchParams();
+  const requestedDays = searchParams.get('days');
+  const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
+  const filters = {
+    title: searchParams.getAll('title'), place: searchParams.getAll('place'),
+    status: searchParams.getAll('status').filter((value) => STATUSES.includes(value) || ['Needs review', 'Ready to review', 'Restored', 'Screened out', 'Deferred'].includes(value)),
+  };
+  const queue = jobView.id;
+  const q = searchParams.get('q') || '';
+  const sort = searchParams.get('sort') === 'newest' ? 'newest' : 'recommended';
+  const requestedPay = searchParams.get('pay');
+  const pay = requestedPay === 'published' || requestedPay === 'undisclosed' ? requestedPay : '';
+  const eligibility = searchParams.get('eligibility') || '';
+  const query = new URLSearchParams({ queue, sort });
+  if (eligibility) query.set('eligibility', eligibility);
+  if (q) query.set('q', q);
+  if (pay) query.set('pay', pay);
+  if (days) query.set('days', days);
+  for (const [name, values] of Object.entries(filters)) {
+    values.forEach((value) => query.append(name, value));
+  }
+  const jobsQuery = query.toString();
+  const viewKey = `${section}:${jobsQuery}`;
+  const [pagination, setPagination] = useState({ viewKey, index: 0 });
+  const page = pagination.viewKey === viewKey ? pagination.index : 0;
+  const [selection, setSelection] = useState<{ viewKey: string; id: string; prefetched?: boolean } | null>(null);
+  const activeSelection = selection?.viewKey === viewKey ? selection : null;
+  const selectedId = activeSelection?.id;
+  const jobList = useRef<HTMLElement>(null);
+
+  const queryClient = useQueryClient();
+  const runView = section === 'runs' ? 'history'
+    : section === 'jobs' && (queue === 'review' || queue === 'screened_out') ? queue : null;
+  const historyQuery = useQuery({
+    queryKey: ['runs'],
+    queryFn: ({ signal }) => api<Run[]>('runs', { signal }),
+    enabled: runView === 'history',
+    subscribed: runView === 'history',
+    refetchInterval: (query) => runView !== 'history' ? false
+      : query.state.data?.some(run => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0) ? POLL_INTERVAL : 30_000,
+  });
+  const runs = historyQuery.data;
+  const summaryQuery = useQuery({
+    queryKey: runView === 'review' ? ['run-latest', 'onboarding'] : ['run-latest'],
+    queryFn: ({ signal }) => api<RunSummary>(runView === 'review' ? 'runs/latest?include_onboarding=true' : 'runs/latest', { signal }),
+    enabled: runView === 'review' || runView === 'screened_out',
+    subscribed: runView === 'review' || runView === 'screened_out',
+    refetchInterval: (query) => query.state.data?.watching ? POLL_INTERVAL : false,
+  });
+  const runSummary = summaryQuery.data;
+  const watching = (runView === 'review' || runView === 'screened_out') && !!runSummary?.watching;
+  const prefetchedListing = useRef<JobBrowse | null>(null);
+  const browseQuery = useQuery({
+    queryKey: ['jobs', jobsQuery, page],
+    enabled: section === 'jobs',
+    subscribed: section === 'jobs',
+    queryFn: async ({ queryKey, signal }) => {
+      const firstLoad = !queryClient.getQueryData(queryKey);
+      const prefetch = firstLoad && window.matchMedia('(min-width: 761px)').matches;
+      const url = `jobs/browse?${jobsQuery}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`;
+      const result = await api<JobBrowse>(prefetch ? `${url}&include_first_detail=true` : url, { signal });
+      signal.throwIfAborted();
+      const first = result.first_detail;
+      if (prefetch && first && first.id === result.jobs[0]?.id && !queryClient.getQueryData(['job', first.id])) {
+        queryClient.setQueryData(['job', first.id], first);
+        prefetchedListing.current = result;
+      }
+      return result;
+    },
+    refetchInterval: watching ? POLL_INTERVAL : false,
+  });
+  const listing = browseQuery.data;
+  const jobs = listing?.jobs ?? null;
+  const pageCount = listing ? Math.ceil(listing.total / JOBS_PER_PAGE) : 0;
+  useEffect(() => { if (listing) onTotalsChange(listing.totals); }, [listing, onTotalsChange]);
+  const firstId = jobs?.[0]?.id;
+
+  useEffect(() => {
+    if (!listing) return;
+    const lastPage = Math.max(0, pageCount - 1);
+    if (page > lastPage) setPagination({ viewKey, index: lastPage });
+  }, [listing, page, pageCount, viewKey]);
+
+  useEffect(() => {
+    if (section === 'jobs' && firstId && !selectedId && window.matchMedia('(min-width: 761px)').matches) {
+      setSelection({ viewKey, id: firstId, prefetched: listing === prefetchedListing.current });
+    }
+    // Only the first selection can reuse detail fetched with this browse response.
+    prefetchedListing.current = null;
+  }, [firstId, listing, section, selectedId, viewKey]);
+
+  const lastWatch = useRef({ runView, watching });
+  useEffect(() => {
+    // The summary can finish before the list and detail observers see the final results.
+    if (lastWatch.current.runView === runView && lastWatch.current.watching && !watching) {
+      void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      void queryClient.invalidateQueries({ queryKey: ['job'] });
+    }
+    lastWatch.current = { runView, watching };
+  }, [queryClient, runView, watching]);
+
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState<{ text: string; undo?: { id: string; version: string; decision_id: number } } | null>(null);
+  const clearError = () => setError('');
+  const invalidate = (...keys: string[][]) => Promise.all(keys.map(queryKey => queryClient.invalidateQueries({ queryKey })));
+  const refreshJob = (id: string) => invalidate(['job', id], ['jobs']);
+  const { mutate: runAction, isPending: busy } = useMutation({
+    mutationFn: (action: () => Promise<void>) => action(),
+    onMutate: clearError,
+    onError: error => setError(error.message),
+  });
+
+  const search = () => runAction(async () => {
+    await send('runs', 'POST', { kind: 'search' });
+    setNotice({ text: 'Search queued' });
+    await invalidate(['runs'], ['run-latest'], ['jobs']);
+  });
+
+  const keep = (job: JobDetail) => runAction(async () => {
+    await send(`jobs/${job.id}/review`, 'POST', { decision: 'accept', version: job.version, note: '' });
+    setNotice({ text: 'Job kept' });
+    await invalidate(['job', job.id], ['jobs'], ['run-latest']);
+  });
+
+  const application = (job: JobDetail, status: string) => runAction(async () => {
+    try {
+      await send(`jobs/${job.id}/application`, 'PUT', { status, expected_status: job.status });
+      setNotice({ text: status === 'Submitted' ? 'Application marked submitted' : 'Application status updated' });
+    } finally {
+      await refreshJob(job.id);
+    }
+  });
+
+  const decide = (action: 'skip' | 'restore', reason: string, id: string, version: string, expected_status: string) => runAction(async () => {
+    try {
+      const { decision_id } = await send<{ decision_id?: number }>(`jobs/${id}/${action}`, 'POST', { version, reason, expected_status });
+      setNotice({ text: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
+        undo: decision_id ? { id, version, decision_id } : undefined });
+    } catch (error) {
+      await refreshJob(id);
+      throw error;
+    }
+    await invalidate(['jobs'], ['job', id], ['screening-feedback'], ['ranking-history']);
+    setSelection(current => current?.viewKey === viewKey && current.id === id ? null : current);
+  });
+
+  const undo = () => {
+    if (!notice?.undo) return;
+    const { id, version, decision_id } = notice.undo;
+    runAction(async () => {
+      await send(`jobs/${id}/undo`, 'POST', { version, decision_id });
+      setNotice({ text: 'Decision undone.' });
+      await invalidate(['job', id], ['jobs'], ['screening-feedback'], ['ranking-history']);
+    });
+  };
+
+  const dismissChecklist = () => runAction(async () => {
+    await send('onboarding/dismiss', 'POST', {});
+    await invalidate(['run-latest']);
+  });
+
+  const visibleQueries = section === 'runs' ? [historyQuery]
+    : runView ? [browseQuery, summaryQuery] : [browseQuery];
+  const queryError = visibleQueries.find(query => query.error)?.error?.message;
+
+  function clearSelection() {
+    clearError();
+    setSelection(null);
+  }
+
+  function changePage(index: number) {
+    clearSelection();
+    setPagination({ viewKey, index });
+    jobList.current?.scrollIntoView({ block: 'start' });
+  }
+
+  function changeFilter(name: JobFacetName | 'days' | 'q' | 'sort' | 'pay' | 'eligibility', values: string[]) {
+    const query = new URLSearchParams(window.location.search);
+    query.set('queue', queue);
+    query.delete(name);
+    values.forEach((value) => query.append(name, value));
+    clearSelection();
+    window.history.pushState(null, '', `/?${query}`);
+  }
+
+  const otherFilters = filters.title.length + filters.place.length + Number(!!pay) + Number(!!eligibility) + Number(!!days);
+  const filtered = !!(otherFilters || filters.status.length || q);
+  const latest = runSummary?.latest_search === undefined ? runSummary?.latest : runSummary.latest_search;
+  const activeSearch = section === 'runs'
+    ? runs?.some(run => (run.kind === 'search' || run.kind === 'demo') && ACTIVE_PHASES.includes(run.phase))
+    : latest && ACTIVE_PHASES.includes(latest.phase);
+  const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
+  const showChecklist = onboarding && !onboarding.hidden && jobs !== null;
+  const checklistOwnsSearch = showChecklist && jobs?.length === 0 && !filtered && !onboarding.search_completed;
+  const firstRunEmpty = showChecklist && jobs?.length === 0 && !filtered && !latest;
+  const monitorLabel = !runSummary ? 'Search runs' : !latest ? 'No searches yet' : latest.phase === 'error' ? 'Search failed' :
+    activeSearch ? 'Search in progress' : latest.phase === 'partial' ? 'Partial results' :
+    watching ? 'Updates in progress' : 'Up to date';
+  const monitorWarning = latest && (latest.phase === 'partial' || latest.phase === 'error');
+  return <>
+    <header className="app-toolbar"><div><h1>{section === 'runs' ? 'Search runs' : jobView.label}</h1></div>
+      {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
+        {section === 'jobs' && <WorkspaceLink className={`monitor ${monitorWarning ? 'warning' : ''}`} href="/?view=runs" aria-label="Search runs">
+          <strong>{monitorLabel}</strong>{latest && <small>{displayDate(latest.finished_at || latest.created_at)}</small>}</WorkspaceLink>}
+        {!checklistOwnsSearch && <button id="run-search" disabled={busy || !!activeSearch} onClick={search}>Run search</button>}
+      </div>}
+    </header>
+    {(error || queryError) && <div className="error" role="alert"><span>{error || queryError}</span>
+      <button className="quiet" onClick={() => {
+        clearError();
+        for (const query of visibleQueries) {
+          if (error || query.error) void query.refetch({ cancelRefetch: false });
+        }
+      }}>Refresh</button></div>}
+    {notice && <div className="notice" role="status">{notice.text}{notice.undo && <button className="quiet" disabled={busy} onClick={undo}>Undo</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button></div>}
+
+    {showChecklist && <OnboardingChecklist status={onboarding} busy={busy} searching={!!activeSearch} onRun={search}
+      onDismiss={dismissChecklist} />}
+
+    {section === 'jobs' && !firstRunEmpty && <>
+      <div className="jobs-filters" role="group" aria-label="Filter jobs">
+        <form key={queue+q} role="search" onSubmit={event => {
+          event.preventDefault();
+          const term = String(new FormData(event.currentTarget).get('q') || '').trim();
+          changeFilter('q', term ? [term] : []);
+        }}><input type="search" name="q" defaultValue={q} aria-label="Search titles or companies" placeholder="Search titles or companies" onChange={event=>{
+          if (!event.target.value && q) changeFilter('q', []);
+        }}/><button type="submit" aria-label="Search jobs">⌕</button></form>
+        <JobFacet label="Status" options={listing?.facets.status ?? []} selected={filters.status} onChange={(values) => changeFilter('status', values)} />
+        <details className="more-filters"><summary>Filters{otherFilters ? ` (${otherFilters})` : ''}</summary><div className="filter-options">
+        <JobFacet label="Title" options={listing?.facets.title ?? []} selected={filters.title} searchable onChange={(values) => changeFilter('title', values)} />
+        <JobFacet label="Location" options={listing?.facets.place ?? []} selected={filters.place} searchable onChange={(values) => changeFilter('place', values)} />
+        <select aria-label="Work eligibility" value={eligibility} onChange={e => changeFilter('eligibility', e.target.value ? [e.target.value] : [])}>
+          <option value="">Any eligibility</option><option value="eligible">Eligible location</option><option value="unknown">Unclear location</option><option value="excluded">Location excluded</option>
+        </select>
+        <select className="date-filter" aria-label="Pay disclosure" value={pay} onChange={e=>changeFilter('pay', e.target.value ? [e.target.value] : [])}>
+          <option value="">Any pay</option><option value="published">Published pay</option><option value="undisclosed">Undisclosed pay</option>
+        </select>
+        <select className="date-filter" aria-label="Date" value={days}
+          onChange={(event) => changeFilter('days', event.currentTarget.value ? [event.currentTarget.value] : [])}>
+          <option value="">Any date</option>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+        </select>
+        </div></details>
+        {filtered && <WorkspaceLink href={`/?queue=${queue}`} onNavigate={clearSelection}>Clear filters</WorkspaceLink>}
+      </div>
+      <div className="list-heading"><span>{listing ? `${listing.total} roles` : 'Loading roles…'}</span>
+        {queue === 'review' && <div><label>Sort by <select value={sort} onChange={e=>changeFilter('sort', [e.target.value])}>
+          <option value="recommended">Recommended</option><option value="newest">Newest posting</option></select></label></div>}
+        {(queue === 'screened_out' || queue === 'skipped') && <WorkspaceLink href="/?view=feedback">Screening feedback</WorkspaceLink>}
+      </div>
+      {queue === 'review' && jobs && jobs.length > 0 && <p className="inbox-guidance">Open a role to review the evidence behind its assessment.</p>}
+      <div className="workspace">
+        <section ref={jobList} className="jobs-list" aria-label={jobView.label}>
+          {jobs === null ? <p className="empty-inline" role="status">Loading jobs…</p> :
+            jobs.length ? jobs.map((job) => <JobCard key={job.id} job={job} selected={selectedId === job.id} onOpen={() => { clearError(); setSelection({ viewKey, id: job.id }); }} />) :
+            <div className="empty"><h2>{filtered ? 'No jobs match these filters' :
+              queue === 'review' ? 'No jobs to review' : queue === 'applications' ? 'No applications yet' :
+                queue === 'screened_out' ? 'No screened-out jobs' : 'No jobs yet'}</h2>
+              {filtered ? <WorkspaceLink href={`/?queue=${queue}`} onNavigate={clearSelection}>Clear filters</WorkspaceLink> :
+                queue === 'review' && runSummary && <p role="status">{latest?.phase === 'error'
+                  ? 'The latest search failed. Run search again or open Search runs for details.'
+                  : watching ? 'New results will appear here as screening finishes.'
+                  : latest?.phase === 'partial' ? 'The latest search was incomplete. See Search runs for details.'
+                  : latest?.phase === 'ready' ? 'The latest search finished with no roles to review.'
+                  : 'Select Run search to check for new openings.'}</p>}
+            </div>}
+          {pageCount > 1 && <nav className="pagination" aria-label="Job pages">
+            <button className="quiet" disabled={page === 0} onClick={() => changePage(page - 1)}>Previous</button>
+            <span aria-live="polite">Page {page + 1} of {pageCount}</span>
+            <button className="quiet" disabled={page + 1 >= pageCount} onClick={() => changePage(page + 1)}>Next</button>
+          </nav>}
+        </section>
+        {activeSelection ? <SelectedJob key={activeSelection.id} id={activeSelection.id} prefetched={activeSelection.prefetched}
+          pollInterval={watching ? POLL_INTERVAL : false} busy={busy} onClose={clearSelection}
+          onKeep={keep} onApplication={application} onDecide={decide} /> :
+          <aside className="jobdetail" aria-label="Job details"><div className="asideempty"><h3>Select a job</h3></div></aside>}
+      </div>
+    </>}
+
+    {section === 'runs' && <section className="runs-page">
+      <div className="run-history-heading"><h2>Recent runs</h2><WorkspaceLink href="/?view=schedule">Manage schedule</WorkspaceLink></div>
+      {historyQuery.isPending && !queryError && <p>Loading search runs…</p>}
+      {runs?.length === 0 && <p>No searches yet.</p>}
+      {runs?.map((run, i) => <RunProgress key={run.id} run={run} earlierPending={i === 0 ? runs.slice(1).reduce((n,r)=>n+r.pending_assessments,0) : 0}/>)}
+    </section>}
+  </>;
+}
