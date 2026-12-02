@@ -44,14 +44,12 @@ def _research(query, official_domain, board_url, company, _day):
 
 
 def research(posting, residence_country, *, need_remote, need_employer, employer_name=None):
-    url = public_url(posting.get("url"))
+    url = public_url(posting["url"])
     board = ats_lead(url)
-    company = (employer_name or posting.get("company", "")).strip()
-    if not url or not company:
-        return ()
     # The web verifier binds custom URLs to the employer domain. ATS domains belong to the board provider.
     official = registrable_domain(url) if posting["key"].startswith("web:") and not board else None
-    if not (official or board):
+    company = (employer_name or posting["company"]).strip()
+    if not company or not (official or board):
         return ()
     questions = []
     if need_employer:

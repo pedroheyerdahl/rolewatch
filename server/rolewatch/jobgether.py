@@ -2,7 +2,7 @@
 import re
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from itertools import product, zip_longest
+from itertools import zip_longest
 from urllib.parse import urlencode
 
 from . import collector
@@ -56,10 +56,8 @@ def candidates(brief):
     residence = brief["residence"]
     country = unicodedata.normalize("NFKD", collector._COUNTRIES["names"][residence])
     slug = "-".join(re.findall(r"[a-z0-9]+", country.encode("ascii", "ignore").decode().lower()))
-    # Brazil results lean local. South America also surfaces remote-anywhere listings.
-    locations = (slug, "south-america") if residence == "BR" else (slug,)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda args: _search(*args), product(keywords.values(), locations)))
+        results = list(pool.map(lambda keyword: _search(keyword, slug), keywords.values()))
     groups = [matches for matches, _ in results]
     offers = {}
     for batch in zip_longest(*groups):

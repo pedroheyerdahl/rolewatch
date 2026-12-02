@@ -61,7 +61,7 @@ def jobgether_search(search_stack, monkeypatch):
         if query["page"] == ["2"]:
             raise TimeoutError("timed out")
         return {"jobs": [offer, {"title": "Finance Researcher", "company": offer["company"]}],
-                "pagination": {"hasMore": query["locations"] == ["brazil"]}}
+                "pagination": {"hasMore": True}}
 
     def search(query, **_kwargs):
         calls["searches"].append(query)
@@ -94,7 +94,7 @@ def test_jobgether_search_verifies_original_requisition(search_stack, jobgether_
     offer, direct, queries = jobgether_search
     run = start_search(client, conn)
     worker.process_run(run)
-    assert {q["locations"][0] for q in queries if q["keyword"] == ["Senior Applied AI Engineer"]} == {"brazil", "south-america"}
+    assert {tuple(q["locations"]) for q in queries} == {("brazil",)}
     assert {row["title"] for row in calls["steps"][0]["jobgether_offers"]} == {offer["title"], "Finance Researcher"}
     assert calls["steps"][0]["brief"]["residence_country"] == "Brazil"
     assert {"employer_locations", "employment_types", "excluded_posting_languages",
