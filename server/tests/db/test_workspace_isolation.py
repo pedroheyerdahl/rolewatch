@@ -314,7 +314,7 @@ def test_checkpoint_cleanup_preserves_results_and_resumable_threads(disposable_d
 
     monkeypatch.setattr(worker, 'CHECKPOINT_PRUNE_BATCH_SIZE', 1)
     now = datetime.now(timezone.utc)
-    worker_state = worker.WorkerState(now)
+    worker_state = worker.WorkerState()
     with store.bind_workspace(alice):
         for tick, removed in ((0, {'finished-a'}), (30, finished), (60, finished)):
             worker.check_schedule(worker_state, now, tick)
@@ -505,7 +505,7 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
     monkeypatch.setattr(worker, 'work_once', lambda _: False)
     now = datetime(2026, 12, 1, 9, tzinfo=ZoneInfo('America/Sao_Paulo'))
     with ThreadPoolExecutor(max_workers=2) as pool, ThreadPoolExecutor(max_workers=2) as workspaces:
-        dispatcher = worker.PilotDispatcher(pool, workspaces, now - timedelta(hours=2))
+        dispatcher = worker.PilotDispatcher(pool, workspaces)
         for turn in dispatcher.dispatch(now, tick=0):
             turn.result(timeout=8)
         with workspace_scope('user_bob'), store.db() as conn:
@@ -600,7 +600,7 @@ def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_dat
     real_work = worker.work_once
     now = datetime.now(timezone.utc)
     with ThreadPoolExecutor(max_workers=2) as pool, ThreadPoolExecutor(max_workers=2) as workspaces:
-        dispatcher = worker.PilotDispatcher(pool, workspaces, now)
+        dispatcher = worker.PilotDispatcher(pool, workspaces)
         monkeypatch.setattr(worker, 'work_once', fail_after_claim)
         (turn,) = dispatcher.dispatch(now, tick=0)
         assert not turn.result(timeout=8)
@@ -637,7 +637,7 @@ def test_a_blocked_search_does_not_hold_up_the_next_workspace(disposable_databas
     monkeypatch.setattr(worker, 'process_run', process_run)
     now = datetime.now(timezone.utc)
     with ThreadPoolExecutor(max_workers=4) as assessments, ThreadPoolExecutor(max_workers=2) as workspaces:
-        dispatcher = worker.PilotDispatcher(assessments, workspaces, now)
+        dispatcher = worker.PilotDispatcher(assessments, workspaces)
         slow_turn, second_turn = dispatcher.dispatch(now, tick=0)
         try:
             assert blocked.wait(4)

@@ -1,12 +1,49 @@
 from contextlib import nullcontext
 
+import httpx
 import pytest
+from openai import RateLimitError
 
 from rolewatch import exa, worker
-from rolewatch.store import digest, enqueue_run, record_presence, record_status, settle_run, version_posting
+from rolewatch.store import digest, enqueue_run, posting_id, record_presence, record_status, settle_run, version_posting
 from rolewatch.worker import claim
 
 from tests.search_fixtures import POSTING, run_exact_links
+
+
+@pytest.mark.parametrize(("headers", "delay"), [
+    ({"Retry-After": "120"}, 120),
+    ({"Retry-After": "120", "Retry-After-Ms": "30000"}, 30),
+    ({"Retry-After": "120", "Retry-After-Ms": "NaN"}, 120),
+    ({}, 15),
+])
+def test_rate_limited_assessment_allows_other_work_until_retry_is_due(monkeypatch, conn, profile, headers, delay):
+    run_id = enqueue_run(conn, "live")
+    assert version_posting(conn, POSTING, profile, "manual", run_id)
+    record_presence(conn, "retry-test", [posting_id(POSTING)])
+    first = claim(conn, "assessments")
+    assert first["actionable"]
+    response = httpx.Response(429, headers=headers, request=httpx.Request("POST", "https://model.example"))
+
+    def rate_limited(*_):
+        raise RateLimitError("Provider rate limit", response=response, body=None)
+
+    monkeypatch.setattr(worker, "process_assessment", rate_limited)
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    worker.assess(first, None)
+
+    other = {**POSTING, "key": "fixture:unrelated", "title": "Data Engineer", "url": "https://example.test/another-posting"}
+    assert version_posting(conn, other, profile, "manual", run_id)
+    assert claim(conn, "assessments")["job_id"] == posting_id(other)
+    assert claim(conn, "assessments") is None
+    saved = conn.execute("SELECT extract(epoch FROM retry_at-now()) AS delay FROM assessments WHERE version=%s",
+                         (first["version"],)).fetchone()
+    assert saved["delay"] == delay
+    conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (first["version"],))
+    retried = claim(conn, "assessments")
+    assert retried["version"] == first["version"]
+    assert retried["attempts"] == 2
+    assert retried["retry_at"] is None
 
 def test_cross_source_opening_preserves_existing_application(conn, api_client, profile):
     from rolewatch.collector import _normalize
