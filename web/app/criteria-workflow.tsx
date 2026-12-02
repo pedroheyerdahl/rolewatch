@@ -94,8 +94,7 @@ export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
   });
   const busy = save.isPending;
   const loadingSuggestions = suggestions.isPending;
-  const suggestionStatus = suggestions.error?.message
-    ?? (suggestions.isSuccess ? 'Review and edit these suggestions, then save your search preferences.' : '');
+  const suggestionStatus = suggestions.isSuccess ? 'Review and edit these suggestions, then save your search preferences.' : '';
   const ready = !!criteria && !!locationCatalog;
 
   useEffect(() => {
@@ -104,7 +103,7 @@ export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
 
   const loadError = criteriaQuery.error?.message ?? (countries.isError ? 'Could not load countries.' : '');
   if (loadError) return <section className="page-section">
-    <p role="alert">{loadError}</p><button type="button" onClick={() => {
+    <p className="error" role="alert">{loadError}</p><button type="button" onClick={() => {
       if (criteriaQuery.isError) void criteriaQuery.refetch();
       if (countries.isError) void countries.refetch();
     }}>Retry</button>
@@ -152,7 +151,8 @@ export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
         </label>
         <button type="button" className="quiet" disabled={busy || loadingSuggestions}
           onClick={() => suggestions.mutate()}>{loadingSuggestions ? 'Generating…' : 'Suggest search targets'}</button>
-        {suggestionStatus && <p role="status">{suggestionStatus}</p>}
+        {suggestions.error && <p className="error" role="alert">{suggestions.error.message}</p>}
+        {suggestionStatus && <p className="notice" role="status">{suggestionStatus}</p>}
         <div className="brief-tag-grid">{([
           ['titles', 'Role titles', 'Titles to search for'],
           ['skills', 'Target responsibilities', 'Work you want to do in your next role'],

@@ -68,3 +68,19 @@ test('Search runs shows the outcome of each imported posting link', async ({ pag
   await expect(links.getByRole('link', { name: verified })).toHaveAttribute('href', verified);
   await expect(links.getByText('Fresh page content was unavailable.')).toBeVisible();
 });
+
+test('failed searches are visibly distinct in the inbox and run history', async ({ page }) => {
+  const run = { id: 'failed', kind: 'search', phase: 'error', created_at: '2026-11-26T12:00:00Z', source_failures: [],
+    matches: 0, waiting_for_review: 0, pending_assessments: 0, source_checks: 0, new_versions: 0 };
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: { watching: false, latest: run } }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: { jobs: [], total: 0 } }));
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: { totals: {}, facets: { title: [], place: [], status: [] } } }));
+  await page.route('**/api/runs', route => route.fulfill({ json: [run] }));
+  await page.goto('/');
+  await expect(page.getByText('The latest search failed.', { exact: false })).toHaveClass(/\berror\b/);
+  await page.goto('/?view=runs');
+  const failed = page.getByText('This search could not finish.', { exact: false });
+  await expect(failed).toHaveClass(/\berror\b/);
+  await expect(failed.getByRole('link', { name: 'Run search again' })).toBeVisible();
+  await expect(failed).not.toHaveAttribute('role', 'alert');
+});
