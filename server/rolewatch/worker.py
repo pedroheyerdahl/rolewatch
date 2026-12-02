@@ -76,7 +76,6 @@ def source_run(run):
     mode = assessment_mode(kind)
     known = defaultdict(list)
     with db() as conn:
-        profile = DEMO_PROFILE if kind == "demo" else profile_data(conn)
         sources = DEMO_SOURCES if kind == "demo" else conn.execute("SELECT * FROM sources WHERE watched ORDER BY name").fetchall()
         if kind != "demo":
             for row in conn.execute("""SELECT s.id,j.url FROM sources s
@@ -108,6 +107,8 @@ def source_run(run):
                     "SELECT id FROM sources WHERE id=%s AND watched FOR UPDATE", (source["id"],),
                 ).fetchone() is None:
                     continue
+                # Read the profile after the board fetch and hold it through assessment queueing.
+                profile = DEMO_PROFILE if kind == "demo" else profile_data(conn, lock=True)
                 new = 0
                 seen_ids = []
                 listed_urls = ({posting["url"] for posting in postings}

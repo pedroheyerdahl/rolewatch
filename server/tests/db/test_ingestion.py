@@ -172,7 +172,7 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert claim(conn, "assessments")["job_id"] == old_id
 
 
-def test_worker_screens_with_saved_residence_and_pay(api_client, search_connections, conn, monkeypatch):
+def test_worker_keeps_unknown_remote_eligibility_in_the_inbox(api_client, search_connections, conn, monkeypatch):
     import json
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -180,8 +180,6 @@ def test_worker_screens_with_saved_residence_and_pay(api_client, search_connecti
     from langgraph.checkpoint.memory import InMemorySaver
     from rolewatch import graph, store
 
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     assert api_client.put("/api/criteria", json={
         "residence": "BR", "salary_minimum": 110_000, "skills": ["Build production agent systems"],
@@ -189,10 +187,13 @@ def test_worker_screens_with_saved_residence_and_pay(api_client, search_connecti
     assert api_client.put("/api/profile", json={
         "facts": [{"id": "agents", "text": "Built production agent systems."}], "languages": [],
     }).status_code == 200
-    assert version_posting(conn, POSTING, store.profile_data(conn), "model", enqueue_run(conn, "live"))
-    job_id = posting_id(POSTING)
+    posting = {**POSTING, "location": "Remote", "workplace": "remote",
+               "countries": [], "location_scope": "unknown"}
+    assert version_posting(conn, posting, store.profile_data(conn), "model", enqueue_run(conn, "search"))
+    job_id = posting_id(posting)
     record_presence(conn, "worker-fixture", [job_id])
-    duty = POSTING["description"]
+
+    duty = posting["description"]
     model = Mock()
     model.invoke.return_value = {"raw": SimpleNamespace(usage_metadata={}), "parsed": {
         "outcome": "strong", "reason": "The work matches.", "uncertainties": [],
@@ -202,15 +203,19 @@ def test_worker_screens_with_saved_residence_and_pay(api_client, search_connecti
                         "employer": {"country": None, "quote": None, "source": None}},
     }}
     monkeypatch.setattr(graph, "reviewer", lambda _: model)
-
     worker.assess(claim(conn, "assessments"), graph.build_graph(InMemorySaver()))
 
     model.invoke.assert_called_once()
     payload = json.loads(model.invoke.call_args.args[0][-1][1])
     assert payload["residence_country"] == "Brazil"
     assert payload["search_criteria"]["salary_minimum"] == 110_000
-    opening = api_client.get(f"/api/jobs/{job_id}").json()
-    assert (opening["outcome"], opening["screening_stage"]) == ("strong", "assessment")
+    response = api_client.get("/api/jobs/browse", params={"queue": "review"})
+    assert response.status_code == 200
+    opening, = response.json()["jobs"]
+    assert (opening["id"], opening["outcome"], opening["fit"]["location"]) == (job_id, "strong", "unknown")
+    assert opening["screening_stage"] == "assessment"
+    detail = api_client.get(f"/api/jobs/{job_id}").json()
+    assert detail["uncertainties"] == ["Remote eligibility from your country of residence is unconfirmed."]
 
 
 def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch, conn, profile):
