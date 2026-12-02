@@ -350,16 +350,30 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
         monkeypatch.setattr("rolewatch.api.db", lambda: nullcontext(conn))
         client = TestClient(app)
         run_id = enqueue_run(conn, "demo")
+        locations = {"open": "Remote anywhere", "review": "Remote · Brazil",
+                     "submitted": "Remote · São Paulo / Rio de Janeiro", "skipped": "Remote · Latin America"}
         for name, status in (("open", "Not applied yet"), ("review", "Not applied yet"),
                              ("submitted", "Submitted"), ("skipped", "Decided not to apply")):
             posting = {**POSTING, "key": f"fixture:preset:{name}", "company": "Preset test",
-                       "raw": {"demo": True}}
+                       "raw": {"demo": True}, "location": "US" if name == "open" else "Mexico", "workplace": "remote"}
+            result = {"outcome": "plausible"}
+            if name == "submitted":
+                result["work_location"] = {"arrangement": "remote", "places": ["São Paulo", "Rio de Janeiro"],
+                                           "evidence": {"quote": "Remote from São Paulo or Rio de Janeiro",
+                                                        "source_url": "https://example.test/remote-cities"}}
+            elif name == "skipped":
+                posting["description"] = "This role is open to candidates based in LATAM."
+            elif name == "review":
+                posting["location_evidence"] = "Brazil"
+                result["remote_evidence"] = {"quote": "Remote", "source_url": "https://example.test/remote-policy"}
+            else:
+                result["remote_evidence"] = {"quote": "Remote worldwide"}
             assert version_posting(conn, posting, {"facts": [], "languages": []}, "fixture", run_id)
             job_id = digest(posting["key"])[:24]
             record_presence(conn, "preset-fixture", [job_id])
             state = "review" if name == "review" else "complete"
             conn.execute("UPDATE assessments SET state=%s,result=%s WHERE job_id=%s",
-                         (state, Jsonb({"outcome": "plausible"}), job_id))
+                         (state, Jsonb(result), job_id))
             record_status(conn, job_id, status)
 
         # The saved schedule overrides the environment, including an explicit pause.
@@ -375,9 +389,20 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
             return data["total"], [r["value"] for r in data["facets"]["status"]]
 
         assert statuses("review") == (2, ["Needs review", "Ready to review"])
-        assert statuses("review", status="Needs review", title="AI Engineer", place="Brazil remote")[0] == 1
+        assert statuses("review", status="Needs review", title="AI Engineer", place="Remote · Brazil")[0] == 1
         assert statuses("applications") == (1, ["Submitted"])
         assert statuses("all")[0] == 4
+        for name, location in locations.items():
+            job_id = digest(f"fixture:preset:{name}")[:24]
+            detail = client.get(f"/api/jobs/{job_id}?workspace=demo").json()
+            assert detail["location"] == location
+            if name == "review":
+                assert (detail["location_evidence"], detail["location_source"]) == ("Brazil", POSTING["url"])
+            if name == "submitted":
+                assert detail["location_source"] == "https://example.test/remote-cities"
+            place = "Remote · Rio de Janeiro" if name == "submitted" else location
+            browse = client.get("/api/jobs/browse", params={"workspace": "demo", "place": place}).json()
+            assert {job["id"]: job["location"] for job in browse["jobs"]} == {job_id: location}
         assert statuses("skipped", q="Preset test", pay="undisclosed")[0] == 1
         assert statuses("review", pay="published")[0] == 0
         assert statuses("review", eligibility="eligible")[0] == 2

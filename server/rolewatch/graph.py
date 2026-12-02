@@ -5,7 +5,7 @@ import os
 import re
 from decimal import Decimal
 from functools import lru_cache
-from typing import Literal, TypedDict
+from typing import Annotated, Literal, TypedDict
 
 from langchain.chat_models import init_chat_model
 from langdetect import DetectorFactory, LangDetectException
@@ -13,7 +13,7 @@ from langdetect.detector_factory import PROFILES_DIRECTORY
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from openai import APIError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from .collector import _COUNTRIES, posting_employment
 from .criteria import criteria_from, employer_location_rule
@@ -49,9 +49,15 @@ class EmployerFinding(Citation):
     country: str | None = Field(max_length=2)
 
 
+class WorkLocationFinding(Citation):
+    arrangement: Literal["remote", "hybrid", "onsite"]
+    places: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]] = Field(max_length=50)
+
+
 class Eligibility(BaseModel):
     remote: RemoteFinding
     employer: EmployerFinding
+    work_location: WorkLocationFinding | None = None
 
 
 class PayFinding(BaseModel):
@@ -105,6 +111,14 @@ eligibility. Distinguish hybrid work arrangements from descriptions of job dutie
 The employer's advertised workplace label is one piece of evidence. Compare it with
 all remote alternatives in the exact opening before deciding eligibility.
 Use unknown when the hiring geography is unclear or the evidence conflicts.
+For work_location, record where this exact opening can be worked, regardless of
+candidate eligibility. Prefer explicit hiring terms over board markets and offices.
+Copy all permitted remote places from one contiguous quote, preserving city limits
+and naming a region directly when it applies throughout. The quote must establish
+the arrangement or cite the board's structured location with its explicit workplace
+field. Copy a worldwide term only for unrestricted geographic eligibility. Use an
+empty places list for confirmed arrangements with unclear geography and null for
+unconfirmed arrangements.
 Identify the actual hiring company's headquarters or home country using a two-letter
 ISO code. Confirm it with explicit first-party evidence such as a headquarters, home
 base, or a concrete primary company address. Infer a country only from unambiguous
@@ -305,6 +319,29 @@ def eligibility_gaps(decision: dict, criteria: dict) -> tuple[bool, bool]:
             bool(countries) and not decision.get("employer_hq_country"))
 
 
+def grounded_work_location(finding, sources):
+    if not finding or not (proof := citation(finding, sources)):
+        return None
+    source, quote = sources[finding.source], proof["quote"]
+    structured = source.get("workplace") == finding.arrangement and quote.strip() in {
+        place.strip() for place in (source.get("advertised_location") or "").split("|")
+    }
+    terms = {"remote": r"remot(?:e(?:ly)?|[oa](?:mente)?)|telecommut\w*|home office|from (?:your )?home|work(?:ing)? from anywhere|fully distributed",
+             "hybrid": r"hybrid|h[íi]brid[oa]", "onsite": r"on[ -]?site|in[ -]office|in[ -]person|presencial|office[ -]based"}
+    if not structured and not re.search(rf"\b(?:{terms[finding.arrangement]})\b", quote, re.I):
+        return None
+    if any(not re.search(rf"(?<!\w){re.escape(place)}(?!\w)", quote, re.I) for place in finding.places):
+        return None
+    aliases = {"latam": "Latin America", "américa latina": "Latin America", "brasil": "Brazil",
+               **dict.fromkeys(("global", "globally", "worldwide", "anywhere in the world", "anywhere"), "Anywhere")}
+    places = list(dict.fromkeys(aliases.get(place.casefold(), _COUNTRIES["names"].get(place, place))
+                                for place in finding.places))
+    if "Anywhere" in places and (places != ["Anywhere"] or finding.arrangement != "remote"
+                                or re.search(r"\b(?:except|excluding)\b|\banywhere\s+(?:in|within)\s+(?!the world\b)", quote, re.I)):
+        return None
+    return {"arrangement": finding.arrangement, "places": places, "evidence": proof}
+
+
 def eligibility_result(card, eligibility, criteria, sources):
     remote = eligibility.remote.status
     country = eligibility.employer.country
@@ -317,6 +354,8 @@ def eligibility_result(card, eligibility, criteria, sources):
     data = {**card, "location_scope": "brazil" if remote == "eligible" else remote}
     if remote_proof:
         data["remote_evidence"] = remote_proof
+    if work_location := grounded_work_location(eligibility.work_location, sources):
+        data["work_location"] = work_location
     if employer_proof:
         data.update(employer_hq_country=country, employer_evidence=employer_proof)
     if card["outcome"] in ("excluded", "deferred"):
@@ -341,8 +380,9 @@ def eligibility_result(card, eligibility, criteria, sources):
 
 def posting_sources(posting):
     location = posting.get("location_evidence") or posting.get("location")
-    return [{"url": posting["url"], "advertised_location": location, "text": "\n".join(
-        item for item in (location, posting.get("workplace"), posting.get("location"), posting.get("description")) if item)}]
+    workplace = posting.get("workplace")
+    return [{"url": posting["url"], "advertised_location": location, "workplace": workplace,
+             "text": "\n".join(item for item in (location, workplace, posting.get("location"), posting.get("description")) if item)}]
 
 
 def invoke(model, prompt, data):
@@ -452,8 +492,13 @@ def check_eligibility(state: State):
                                 "residence_country": country, "sources": sources})
         followup = Eligibility.model_validate(parsed)
         eligibility = Eligibility(remote=followup.remote if need_remote else initial.remote,
-                                  employer=followup.employer if need_employer else initial.employer)
+                                  employer=followup.employer if need_employer else initial.employer,
+                                  work_location=initial.work_location)
         decision = eligibility_result(state["assessment"], eligibility, criteria, sources)
+        if need_remote or "work_location" not in decision:
+            if ((location := grounded_work_location(followup.work_location, sources))
+                    and (location["places"] or "work_location" not in decision)):
+                decision["work_location"] = location
         question = decision.get("review_question") if decision["outcome"] == "needs_review" else None
         updates = {"result": decision, "review_question": question}
     except (APIError, ValueError) as exc:

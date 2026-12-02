@@ -183,8 +183,75 @@ JOB_DATES = f"""
        {STATUS_CHANGED} AS status_changed_at, {POSTED} AS posted_at, {FOUND} AS found_at
 """
 SALARY = "j.posting->>'salary'"
+
+# Existing assessments have a quote instead of a structured location finding.
+LEGACY_REGION = r"anywhere in the world|worldwide|global(?:ly)?|anywhere|latin[ -]america|latam|américa latina|brazil|brasil|mexico|united states|europe"
+LEGACY_BODY_LOCATION = (
+    r"(?:^|[.!?\n]\s*|\myou (?:can|may) )(?:location:[[:blank:]]*)?"
+    r"((work remotely (?:from|across|in)|remote (?:work from|within|across)|work from(?= anywhere)|"
+    r"this (?:remote )?(?:role|position) is open to candidates (?:based )?in|"
+    rf"remote(?= (?:{LEGACY_REGION})(?:[.!?\n]|$))) (?:anywhere in (?!the world\M))?({LEGACY_REGION}))"
+    r"(?![[:alnum:]_-]|\s+(?:in|within|except|excluding|and|or)\M|\s*[/,&])"
+)
+LEGACY_QUOTED_AREA = (
+    r"(?:^|[|;]\s*)(?:(?:remote(?:\s*[-:,(·–—]\s*|\s+(?:(?:from|within|across|in)\s+)?)|"
+    r"work remotely (?:from|in|across) |(?:.+, )?you can (?:work|do the job) from your home in )"
+    r"(?:anywhere in (?!the world\M))?([^|;!?]+?)[.)\s]*|([^|;!?]+?)[\s,(·:–—-]+remote\)?)\s*(?=[|;]|$)"
+)
+WORK_LOCATION_JOIN = rf"""
+    CROSS JOIN LATERAL (SELECT a.result->'work_location' AS finding,
+        a.result#>>ARRAY['remote_evidence','quote'] AS quote, j.posting->>'workplace' AS workplace,
+        j.posting->>'location_evidence' AS structured, j.posting->>'location' AS advertised) src
+    LEFT JOIN LATERAL (SELECT regexp_match(j.posting->>'description', '{LEGACY_BODY_LOCATION}', 'i') AS scope
+        WHERE src.finding IS NULL) body ON true
+    CROSS JOIN LATERAL (SELECT COALESCE(src.finding->>'arrangement', CASE
+        WHEN body.scope[2] ~* '\mremote(?:ly)?\M' OR body.scope[2] ILIKE 'work from'
+             OR concat_ws('|',src.structured,src.advertised) ~* '[|;]\s*remote\s*[,:-]' THEN 'remote'
+        WHEN src.workplace IN ('hybrid','onsite') THEN src.workplace
+        WHEN src.workplace='remote' OR concat_ws('|',src.quote,src.structured,src.advertised) ~* '\mremote(?:ly)?\M'
+             OR (a.result->>'location_scope'='brazil' AND src.quote IS NOT NULL) THEN 'remote'
+    END) AS kind) arrangement
+    LEFT JOIN LATERAL (
+        SELECT area, COALESCE(value, area) AS evidence, source_url FROM (VALUES
+            (0, body.scope[1], j.url, body.scope[3]),
+            (1, src.quote, COALESCE(a.result#>>ARRAY['remote_evidence','source_url'], j.url), NULL),
+            (2, src.structured, j.url, NULL), (3, src.advertised, j.url, NULL),
+            (4, NULL, j.url, CASE WHEN arrangement.kind IS DISTINCT FROM 'remote'
+                                 THEN COALESCE(src.structured,src.advertised)
+                                 WHEN src.workplace='remote' THEN src.structured END)
+        ) AS sources(priority, value, source_url, explicit_area)
+        CROSS JOIN LATERAL (SELECT COALESCE(explicit_area, CASE WHEN arrangement.kind='remote'
+          AND (priority=1 OR value ~* '\mremote\M' OR value=src.structured AND src.workplace='remote') THEN COALESCE(
+            (regexp_match(value, '^(?:{LEGACY_REGION}|BR|US|USA|U\.S\.?)$', 'i'))[1],
+            (SELECT string_agg(COALESCE(parts[1],parts[2]), '|' ORDER BY position)
+             FROM regexp_matches(value, '{LEGACY_QUOTED_AREA}', 'gi') WITH ORDINALITY AS matches(parts, position))
+        ) END) AS area) hint
+        WHERE src.finding IS NULL AND lower(btrim(area)) NOT IN ('','not disclosed','work','role','job','only','fully','hybrid','optional')
+        ORDER BY priority LIMIT 1
+    ) legacy ON true
+    CROSS JOIN LATERAL (SELECT ARRAY(SELECT CASE lower(btrim(place))
+        WHEN 'global' THEN 'Anywhere' WHEN 'globally' THEN 'Anywhere' WHEN 'worldwide' THEN 'Anywhere'
+        WHEN 'anywhere' THEN 'Anywhere' WHEN 'anywhere in the world' THEN 'Anywhere'
+        WHEN 'latam' THEN 'Latin America' WHEN 'latin america' THEN 'Latin America' WHEN 'latin-america' THEN 'Latin America'
+        WHEN 'américa latina' THEN 'Latin America'
+        WHEN 'br' THEN 'Brazil' WHEN 'brasil' THEN 'Brazil' WHEN 'brazil' THEN 'Brazil'
+        WHEN 'us' THEN 'United States' WHEN 'usa' THEN 'United States' WHEN 'u.s' THEN 'United States'
+        ELSE btrim(place) END FROM unnest(CASE WHEN src.finding IS NOT NULL
+            THEN ARRAY(SELECT jsonb_array_elements_text(src.finding->'places'))
+            ELSE regexp_split_to_array(legacy.area, '[|;]|[[:blank:]]+(?:or|/)[[:blank:]]+', 'i') END) AS place
+        WHERE lower(btrim(place)) NOT IN ('','not disclosed','remote','onsite','hybrid')) AS names,
+        CASE arrangement.kind WHEN 'remote' THEN 'Remote' WHEN 'onsite' THEN 'On-site' WHEN 'hybrid' THEN 'Hybrid' END AS mode) geo
+    CROSS JOIN LATERAL (SELECT
+        CASE WHEN geo.mode='Remote' AND geo.names=ARRAY['Anywhere'] THEN 'Remote anywhere'
+             ELSE concat(geo.mode || ' · ', COALESCE(NULLIF(array_to_string(geo.names, ' / '),''),'Location unclear')) END AS location,
+        CASE WHEN geo.mode='Remote' AND geo.names=ARRAY['Anywhere'] THEN ARRAY['Remote anywhere']
+             ELSE ARRAY(SELECT DISTINCT concat(geo.mode || ' · ', place)
+                   FROM unnest(CASE WHEN cardinality(geo.names)=0 THEN ARRAY['Location unclear'] ELSE geo.names END) AS place) END AS places,
+        COALESCE(src.finding#>>ARRAY['evidence','source_url'],legacy.source_url) AS source_url,
+        COALESCE(src.finding#>>ARRAY['evidence','quote'],legacy.evidence) AS evidence) work_location
+"""
 JOB_CARD_COLUMNS = f"""
-       j.id,j.title,j.company,j.url,j.posting->>'location' AS location,
+       j.id,j.title,j.company,j.url,work_location.location,
        {SALARY} AS salary,j.status,j.next_action,
        j.posting->>'application_url' AS application_url,
        CASE WHEN a.state IN ('queued','running','error') THEN a.state
@@ -236,11 +303,9 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                      WHEN %(queue)s='screened_out' THEN CASE WHEN a.result->>'outcome'='deferred' THEN 'Deferred' ELSE 'Screened out' END
                      WHEN {NEEDS_REVIEW} THEN 'Needs review'
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
-                ARRAY(SELECT DISTINCT btrim(value) FROM regexp_split_to_table(
-                    COALESCE(NULLIF(btrim(j.posting->>'location'), ''), 'Not disclosed'), '[|;]'
-                ) AS value WHERE btrim(value) <> '') AS places
+                work_location.location, work_location.places
                 {entry_date}
-            {JOBS} WHERE {IN_WORKSPACE} AND ({QUEUE_FILTERS[queue]})
+            {JOBS} {WORK_LOCATION_JOIN} WHERE {IN_WORKSPACE} AND ({QUEUE_FILTERS[queue]})
               AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
                    CASE {LOCATION_SCOPE} WHEN 'brazil' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
               AND strpos(lower(j.title || ' ' || j.company), lower(%(q)s)) > 0
@@ -252,9 +317,9 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                 (cardinality(%(status)s::text[]) = 0 OR display_status = ANY(%(status)s)) AS status_ok
             FROM entries {date_filter}
         ), filtered AS (
-            SELECT id{filtered_date} FROM choices WHERE title_ok AND place_ok AND status_ok
+            SELECT id, location{filtered_date} FROM choices WHERE title_ok AND place_ok AND status_ok
         ), ranked AS (
-            SELECT j.id, {sort_date} AS job_date,
+            SELECT j.id, f.location, {sort_date} AS job_date,
                 CASE WHEN %(sort)s='newest' THEN COALESCE({POSTED}, {FOUND}) END AS newest_at,
                 CASE %(queue)s WHEN 'applications' THEN {STATUS_CHANGED} WHEN 'review' THEN {FOUND} END AS queue_date,
                 COALESCE(%(prefer_outside)s AND COALESCE(a.result->>'employer_hq_country', j.posting->>'employer_hq_country')
@@ -266,7 +331,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
             ORDER BY {JOB_ORDER} LIMIT %(limit)s OFFSET %(offset)s
         ), cards AS (
             SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, hq_preference, preference, queue_date, job_date
-            {JOBS} JOIN page p ON p.id=j.id
+            {JOBS} JOIN page work_location ON work_location.id=j.id
         ), counts AS (
             -- Each facet counts the jobs that pass the other two filters.
             SELECT facet, value, count(*) FILTER (WHERE compatible) AS count
@@ -325,14 +390,15 @@ def job_detail(conn, job_id, workspace):
                    a.result#>>'{{employer_evidence,source_url}}' AS hq_source, j.restore_override AS restored_screening,
                    EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS has_live_source,
                    (a.version IS NOT NULL) AS has_current_assessment,
-                   {LOCATION_SCOPE} AS location_scope, a.result#>>'{{remote_evidence,source_url}}' AS location_source,
-                   COALESCE(a.result#>>'{{remote_evidence,quote}}', j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
-                   COALESCE(a.result, '{{}}') AS result {JOBS} WHERE j.id=%(id)s AND {IN_WORKSPACE}""",
+                   {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
+                   work_location.evidence AS location_evidence,
+                   COALESCE(a.result, '{{}}') AS result {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {IN_WORKSPACE}""",
         {"id": job_id, "demo": workspace == "demo"}).fetchone()
     if not job:
         return None
     result = job.pop("result")
-    evidence = screening_evidence(result, job["location_scope"], job["location_evidence"])
+    screening_location = (result.get("remote_evidence") or {}).get("quote") or job["location_evidence"]
+    evidence = screening_evidence(result, job["location_scope"], screening_location)
     return {**job, "evidence": evidence, "profile_facts": result.get("profile_facts", []),
             "uncertainties": result.get("uncertainties", []), "review_question": result.get("review_question")}
 
