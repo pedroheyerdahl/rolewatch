@@ -1,7 +1,7 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 import type { JobBrowse } from './types';
 import { JobWorkspace } from './job-workspace';
 import { ScreeningFeedback } from './jobs-workflow';
@@ -30,10 +30,9 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const guidedSetup = searchParams.get('onboarding') === '1';
   const [totals, setTotals] = useState<JobBrowse['totals']>();
-  const [jobRevision, setJobRevision] = useState(0);
+  const [jobRevision, onBackgroundChange] = useReducer((revision: number) => revision + 1, 0);
   const [visitedProfile, setVisitedProfile] = useState(section === 'profile');
   const [visitedCriteria, setVisitedCriteria] = useState(section === 'criteria');
-  const onBackgroundChange = useCallback(() => setJobRevision(revision => revision + 1), []);
 
   // Keep the editors mounted after their first visit so drafts survive navigation.
   useEffect(() => {

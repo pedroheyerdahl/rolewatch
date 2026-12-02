@@ -38,12 +38,11 @@ export function JobWorkspace({ section, jobView, onTotalsChange, revision, onBac
   for (const [name, values] of Object.entries(filters)) {
     values.forEach((value) => query.append(name, value));
   }
-  const jobsQuery = query.toString();
-  const listKey = `${section}:${jobsQuery}`;
+  const listKey = query.toString();
   const [pagination, setPagination] = useState({ listKey, index: 0 });
   const page = pagination.listKey === listKey ? pagination.index : 0;
   const runView = section === 'runs' ? 'history'
-    : section === 'jobs' && (queue === 'review' || queue === 'screened_out') ? queue : null;
+    : queue === 'review' || queue === 'screened_out' ? queue : null;
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
   const [listing, setListing] = useState<({ listKey: string; page: number } & JobBrowse) | null>(null);
@@ -52,6 +51,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange, revision, onBac
   const [selection, setSelection] = useState<{ listKey: string; job: JobDetail } | null>(null);
   const selected = selection?.listKey === listKey ? selection.job : null;
   const mounted = useRef(false);
+  const lastRevision = useRef(revision);
   const refreshRequest = useRef(0);
   const runRequest = useRef(0);
   const detailRequest = useRef(0);
@@ -62,7 +62,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange, revision, onBac
   const [busy, setBusy] = useState(false);
   const watching = (runView === 'history'
     ? runs?.some(run => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0)
-    : runView !== null && runSummary?.watching) ?? false;
+    : runSummary?.watching) ?? false;
   const [notice, setNotice] = useState<{ text: string; undo?: { id: string; version: string; decision_id: number } } | null>(null);
 
   useEffect(() => {
@@ -90,14 +90,14 @@ export function JobWorkspace({ section, jobView, onTotalsChange, revision, onBac
   const refreshJobs = useCallback(async (includeFirstDetail = false) => {
     if (!mounted.current || section !== 'jobs') return;
     const request = ++refreshRequest.current;
-    const query = `${jobsQuery}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`;
+    const query = `${listKey}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`;
     const nextListing = await api<JobBrowse>(`jobs/browse?${query}${includeFirstDetail ? '&include_first_detail=true' : ''}`);
     if (request !== refreshRequest.current) return;
     setListing({ listKey, page, ...nextListing });
     onTotalsChange(nextListing.totals);
     const lastPage = Math.max(0, Math.ceil(nextListing.total / JOBS_PER_PAGE) - 1);
     if (page > lastPage) setPagination({ listKey, index: lastPage });
-  }, [jobsQuery, listKey, onTotalsChange, page, section]);
+  }, [listKey, onTotalsChange, page, section]);
 
   const refreshRuns = useCallback(async () => {
     if (!mounted.current) return;
@@ -122,12 +122,12 @@ export function JobWorkspace({ section, jobView, onTotalsChange, revision, onBac
   useEffect(() => {
     void refreshJobs(window.matchMedia('(min-width: 761px)').matches).catch(failed('Could not load jobs'));
     return () => { refreshRequest.current += 1; };
-  }, [failed, refreshJobs, revision]);
+  }, [failed, refreshJobs]);
 
   useEffect(() => {
     void refreshRuns().catch(failed('Could not load search runs'));
     return () => { runRequest.current += 1; };
-  }, [failed, refreshRuns, revision]);
+  }, [failed, refreshRuns]);
 
   const selectedId = selected?.id;
   const refreshView = useCallback(() => Promise.all([
@@ -135,10 +135,14 @@ export function JobWorkspace({ section, jobView, onTotalsChange, revision, onBac
   ]), [refreshJobs, refreshRuns, selectedId, showJob]);
 
   useEffect(() => {
-    const onFocus = () => void refreshView().catch(failed('Could not refresh status'));
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [failed, refreshView]);
+    const refreshStatus = () => void refreshView().catch(failed('Could not refresh status'));
+    if (revision !== lastRevision.current) {
+      lastRevision.current = revision;
+      refreshStatus();
+    }
+    window.addEventListener('focus', refreshStatus);
+    return () => window.removeEventListener('focus', refreshStatus);
+  }, [failed, refreshView, revision]);
 
   useEffect(() => {
     if (!watching && section !== 'runs') return;

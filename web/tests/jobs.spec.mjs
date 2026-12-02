@@ -287,6 +287,36 @@ test('search preferences retry their own data and keep feedback and drafts local
   await expect(page.getByRole('button', { name: 'Remove Draft title from Role titles' })).toBeVisible();
 });
 
+test('a pending application update refreshes the job list and open details after navigation', async ({ page }) => {
+  let status = 'Submitted';
+  const updateStarted = Promise.withResolvers();
+  const releaseUpdate = Promise.withResolvers();
+  const job = () => ({ ...pollingJob, status });
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([job()]) }));
+  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: job() }));
+  await page.route(`**/api/jobs/${pollingJob.id}/application`, async route => {
+    updateStarted.resolve();
+    await releaseUpdate.promise;
+    status = route.request().postDataJSON().status;
+    return route.fulfill({ json: {} });
+  });
+  await page.route('**/api/profile', route => route.fulfill({ json: { facts: [], languages: [] } }));
+  await page.goto(origin + '/?queue=applications');
+  const nav = page.getByRole('navigation', { name: 'Workspace' });
+  const statusField = page.getByRole('combobox', { name: 'Job status' });
+  await statusField.selectOption('Interviewing');
+  await updateStarted.promise;
+  try {
+    await nav.getByRole('link', { name: 'Settings' }).click();
+    await nav.getByRole('link', { name: 'Applications' }).click();
+    await expect(statusField).toHaveValue('Submitted');
+  } finally {
+    releaseUpdate.resolve();
+  }
+  await expect(page.getByRole('button', { name: /Data Engineer/ })).toContainText('Interviewing');
+  await expect(statusField).toHaveValue('Interviewing');
+});
+
 test('Settings keeps the schedule in one place and works on mobile with a keyboard', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let schedule = { times: [] };
