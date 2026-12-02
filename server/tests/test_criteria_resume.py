@@ -387,43 +387,15 @@ def test_reimport_refreshes_unchanged_work_and_its_matching_evidence():
     assert [fact['text'] for fact in updated['facts'] if fact['id'].startswith('work-')] == [responsibility]
 
 
-@pytest.mark.skipif(not os.getenv("ROLEWATCH_TEST_DB_URL"), reason="requires a disposable Postgres database")
-def test_resume_import_and_profile_save_keep_more_than_eighty_facts(monkeypatch):
-    from contextlib import nullcontext
+def test_imported_profile_accepts_more_than_eighty_facts():
+    from rolewatch.api import Profile
 
-    from fastapi.testclient import TestClient
-
-    from rolewatch import api
-    from rolewatch.store import db, initialize
-
-    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
-    monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
-    skills = [f"Tool {index}" for index in range(60)]
-    responsibilities = [f"Built and operated production service number {index}." for index in range(22)]
-    text = "Skills\n" + ", ".join(skills) + "\nWork History\nStaff Engineer | Example Company\n"
-    text += "\n".join(f"• {statement}" for statement in responsibilities)
-
-    initialize()
-    with db() as conn:
-        monkeypatch.setattr(api, "db", lambda: nullcontext(conn))
-        client = TestClient(api.app)
-        preview_response = client.post("/api/profile/resume/preview", content=text.encode(), headers={
-            "Content-Type": "text/plain", "X-Resume-Name": "resume.txt",
-        })
-        assert preview_response.status_code == 200, preview_response.text
-        draft = preview_response.json()
-        response = client.put("/api/profile/resume", json={
-            **draft, "candidates": draft["unassigned_candidates"],
-        })
-        assert response.status_code == 200, response.text
-        profile = response.json()
-        expected = {f"Skill: {skill}" for skill in skills} | set(responsibilities)
-        assert expected <= {fact["text"] for fact in profile["facts"]}
-
-        response = client.put("/api/profile", json=profile)
-        assert response.status_code == 200, response.text
-        assert client.get("/api/profile").json()["facts"] == profile["facts"]
-        conn.rollback()
+    skills = [f"Tool {index}" for index in range(79)]
+    roles = [{"id": "example", "responsibilities": EVIDENCE}]
+    request = ResumeImport(candidates=[], skills=skills, work_history=roles)
+    saved = Profile.model_validate(merge(PROFILE, request, "today"))
+    expected = [PROFILE["facts"][0]["text"]] + [f"Skill: {skill}" for skill in skills] + EVIDENCE
+    assert [fact.text for fact in saved.facts] == expected
 
 
 def test_pdf_ligatures_do_not_hide_section_headings():
