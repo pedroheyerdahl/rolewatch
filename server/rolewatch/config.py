@@ -20,5 +20,5 @@ DISCOVERY_MAX_STEPS = 10
 DISCOVERY_MAX_SECONDS = 240
 
 
-def search_ai_enabled():
-    return os.getenv("ROLEWATCH_ENABLE_SEARCH_AI") == "1" and bool(os.getenv("OPENAI_API_KEY", "").strip())
+def model_configured():
+    return bool(os.getenv("OPENAI_API_KEY", "").strip())

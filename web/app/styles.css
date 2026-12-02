@@ -212,7 +212,7 @@ blockquote { border-left:2px solid var(--evidence-line); padding-left:10px; marg
 @media (prefers-reduced-motion:reduce) { .resume-progress::before { animation:none; } }
 .fact-edit-row { display:flex; gap:6px; margin:8px 0; }.fact-edit-row label,.fact-edit-row input,.fact-edit-row textarea { flex:1; min-width:0; }
 .schedule label { max-width:350px; margin-top:10px; }.schedule span { margin-left:10px; }.run-progress-head { gap:9px; }.run-progress-head span,.search-outcomes,.run-details { color:var(--muted); font-size:var(--text-control); }.run-details { margin-top:10px; }.run-details dl { display:flex; flex-wrap:wrap; gap:15px; }.run-details dd { margin:0; color:var(--ink); }.screening-progress { display:grid; margin:8px 0; }
-.run-link-results,.source-details { overflow-wrap:anywhere; }
+.source-details { overflow-wrap:anywhere; }
 .run-history-heading,.onboarding-heading { display:flex; align-items:baseline; flex-wrap:wrap; justify-content:space-between; gap:6px 12px; }
 .onboarding { margin-bottom:16px; }
 .onboarding ol { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px 32px; padding-left:20px; margin:16px 0 0; }

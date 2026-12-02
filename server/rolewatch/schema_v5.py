@@ -21,7 +21,8 @@ def migrate(conn):
 
 
 def migrate_assessments(conn):
-    from .store import assessment_version, settle_run
+    from .config import SEARCH_MODEL
+    from .store import digest, settle_run
 
     # Fence the v4 worker, which can still hold a copy of the old profile in memory.
     conn.execute("LOCK TABLE assessments IN SHARE ROW EXCLUSIVE MODE")
@@ -42,7 +43,9 @@ def migrate_assessments(conn):
             continue
 
         # A new thread ID bypasses the old checkpoint even if the v4 worker is still writing it.
-        version = assessment_version(envelope["posting"], envelope["profile"], envelope["policy"], envelope["mode"])
+        mode = envelope["mode"]
+        version = digest([envelope["posting"], envelope["profile"], envelope["policy"],
+                          mode, SEARCH_MODEL if mode == "model" else ""])
         conn.execute("""INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)
                         ON CONFLICT (version) DO UPDATE SET state='queued',attempts=0,error=NULL,retry_at=NULL,
                             run_id=excluded.run_id WHERE assessments.state IN ('error','superseded')""",

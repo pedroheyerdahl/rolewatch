@@ -3,7 +3,7 @@ from contextvars import ContextVar
 
 import pytest
 
-from rolewatch.demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
+from tests.screening_cases import DEMO_PROFILE, screening_postings
 from rolewatch import graph
 from rolewatch.graph import facts_gate
 from rolewatch.collector import posting_employment
@@ -11,7 +11,7 @@ from rolewatch.collector import posting_employment
 
 @pytest.fixture
 def postings():
-    return {posting["key"]: posting for posting in demo_postings(DEMO_SOURCES[0])}
+    return {posting["key"]: posting for posting in screening_postings()}
 
 
 def test_known_low_annual_pay_is_excluded(postings):

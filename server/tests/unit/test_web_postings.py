@@ -23,7 +23,6 @@ def test_public_url_rejects_unsafe_or_implausible_hosts(url):
     (0, "https://hp.com/apply?id=23"), (1, None), (2, None),
 ], ids=["verified-link", "wrong-link", "out-of-range"])
 def test_page_verification_requires_literal_evidence_and_independent_ownership(monkeypatch, link, apply_url):
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     monkeypatch.setitem(config.TRUSTED_EMPLOYER_DOMAINS, "jobs.hp.co.uk", {"hp"})
     monkeypatch.setitem(config.TRUSTED_EMPLOYER_DOMAINS, "hp.com", {"hp"})
@@ -50,7 +49,6 @@ def test_page_verification_requires_literal_evidence_and_independent_ownership(m
 
 
 def test_model_closure_requires_literal_quote(monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     pages = {"https://acme.com/jobs/42": ("We have filled this position.", "Data Engineer"),
              "https://acme.com/jobs/43": ("Applications remain open.", "AI Engineer")}
@@ -65,7 +63,6 @@ def test_model_closure_requires_literal_quote(monkeypatch):
 
 
 def test_conflicting_closure_and_opening_preserves_existing_presence(monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     url = "https://acme.com/jobs/42"
     text = "Acme Data Engineer. Build data pipelines. Apply now. We have filled this position."
@@ -82,7 +79,6 @@ def test_conflicting_closure_and_opening_preserves_existing_presence(monkeypatch
     ("dbt Labs", "https://www.getdbt.com/careers/42"),
 ])
 def test_first_party_openings_do_not_require_brand_matching_domain(monkeypatch, employer, url):
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     text = f"{employer} needs a Data Engineer. Build data pipelines. Apply now."
     opening = Opening(page=0, title="Data Engineer", employer=employer, duty="Build data pipelines",

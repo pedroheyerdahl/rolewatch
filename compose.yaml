@@ -20,14 +20,12 @@ services:
     restart: unless-stopped
     build: ./server
     environment:
-      ROLEWATCH_ENABLE_REPLAY: ${ROLEWATCH_ENABLE_REPLAY:-}
       DATABASE_URL: postgresql://rolewatch:rolewatch@db:5432/rolewatch
       ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
       WORKOS_CLIENT_ID: ${WORKOS_CLIENT_ID:-}
       WORKOS_ISSUER: ${WORKOS_ISSUER:-}
       WORKOS_JWKS_URL: ${WORKOS_JWKS_URL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      ROLEWATCH_ENABLE_SEARCH_AI: ${ROLEWATCH_ENABLE_SEARCH_AI:-0}
     ports:
       - "127.0.0.1:${ROLEWATCH_API_PORT:-8039}:8000"
     depends_on:
@@ -47,7 +45,6 @@ services:
       DATABASE_URL: postgresql://rolewatch:rolewatch@db:5432/rolewatch
       ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      ROLEWATCH_ENABLE_SEARCH_AI: ${ROLEWATCH_ENABLE_SEARCH_AI:-0}
       EXA_API_KEY: ${EXA_API_KEY:-}
     depends_on:
       api:

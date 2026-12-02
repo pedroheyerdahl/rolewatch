@@ -8,8 +8,7 @@ Run hosted operator commands inside the Railway environment.
 | --- | --- |
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
 | API, worker | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
-| API, worker | `OPENAI_API_KEY` for AI features |
-| API, worker | `ROLEWATCH_ENABLE_SEARCH_AI=1` to enable search suggestions, AI discovery, and automatic screening |
+| API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Web | `API_ORIGIN` pointing to FastAPI, `ROLEWATCH_AUTH_CALLBACK_URL`, and a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters |
 | Web, API | `WORKOS_CLIENT_ID` and `WORKOS_ISSUER` |
@@ -19,7 +18,7 @@ Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `R
 
 Models, trusted employer domains, and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
-Before upgrading an installation that uses `ROLEWATCH_SEARCH_TIMES`, save those times in **Settings → Schedule** for each workspace that should keep running automatically. Workspaces without a saved schedule start paused after the upgrade. To keep using AI search and screening, set `ROLEWATCH_ENABLE_SEARCH_AI=1` on the API and worker when upgrading.
+Before upgrading an installation that uses `ROLEWATCH_SEARCH_TIMES`, save those times in **Settings → Schedule** for each workspace that should keep running automatically. Workspaces without a saved schedule start paused after the upgrade.
 
 ## Schema upgrades and backfills
 
@@ -38,6 +37,10 @@ The new worker waits for the workspace upgrade. The database rejects saves
 with retired employer regions during rollout. Version 5 pauses retired
 schedule types. Re-enter any affected pay or employer location preferences
 in Settings.
+
+For version 7, stop the previous worker before the API migrates the database.
+The migration removes demo fixtures and the importer's known-opening list.
+Verify `OPENAI_API_KEY` is set on both services before restarting the worker.
 
 Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades

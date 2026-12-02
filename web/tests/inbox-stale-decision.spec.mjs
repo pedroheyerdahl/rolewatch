@@ -33,3 +33,25 @@ test('an older tab explains a stale decision and shows the updated application',
   await expect(page.getByRole('alert').filter({ hasText: 'This job has changed' })).toBeVisible();
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
 });
+
+test('an imported application status stays visible until it is updated', async ({ page }) => {
+  let status = 'Incomplete';
+  const job = { ...pollingJob, outcome: 'plausible' };
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([{ ...job, status }]) }));
+  await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: { ...job, status } }));
+  await page.route(`**/api/jobs/${job.id}/application`, route => {
+    expect(route.request().postDataJSON()).toEqual({ status: 'Submitted', expected_status: 'Incomplete' });
+    status = 'Submitted';
+    return route.fulfill({ json: { status } });
+  });
+
+  await page.goto('/?view=applications');
+  const select = page.getByRole('combobox', { name: 'Job status' });
+  await expect(select).toHaveValue('Incomplete');
+  await expect(select.locator('option', { hasText: 'Incomplete' })).toBeDisabled();
+  await expect(select.locator('option', { hasText: 'Unknown' })).toHaveCount(0);
+  await select.selectOption('Submitted');
+  await expect(select).toHaveValue('Submitted');
+  await expect(select.locator('option', { hasText: 'Incomplete' })).toHaveCount(0);
+});
