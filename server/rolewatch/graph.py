@@ -328,9 +328,10 @@ def grounded_work_location(finding, sources):
     if not finding or not (proof := citation(finding, sources)):
         return None
     source, quote = sources[finding.source], proof["quote"]
-    structured = source.get("workplace") == finding.arrangement and quote.strip() in {
-        place.strip() for place in (source.get("advertised_location") or "").split("|")
-    }
+    advertised = (source.get("advertised_location") or "").strip()
+    structured = source.get("workplace") == finding.arrangement and (
+        quote.strip() == advertised or any(quote.strip() == place.strip() for place in advertised.split("|"))
+    )
     terms = {"remote": r"remot(?:e(?:ly)?|[oa](?:mente)?)|telecommut\w*|home office|from (?:your )?home|work(?:ing)? from anywhere|fully distributed",
              "hybrid": r"hybrid|h[íi]brid[oa]", "onsite": r"on[ -]?site|in[ -]office|in[ -]person|presencial|office[ -]based"}
     if not structured and not re.search(rf"\b(?:{terms[finding.arrangement]})\b", quote, re.I):
