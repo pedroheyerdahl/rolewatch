@@ -37,3 +37,40 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
     expect(restored.ok()).toBe(true);
   }
 });
+
+test('reviews résumé source text and saves the edited rewrite for search', async ({ page }) => {
+  const original = 'Liderei a migração da plataforma para ClickHouse.';
+  const rewrite = 'Led the platform migration to ClickHouse.';
+  const edited = 'Led a data platform migration to ClickHouse.';
+  const role = {
+    id: 'work_history-rewrite-test', title: 'Data Engineer', company: 'Example Co',
+    location: '', period: '2020–2022', responsibilities: [rewrite],
+  };
+  const candidate = {
+    source: 'Mantive os modelos de relatórios em dbt.',
+    text: 'Maintained the dbt reporting models.',
+    suggested_text: 'Maintained the dbt reporting models.',
+  };
+  await page.route('**/api/profile/resume/preview', route => route.fulfill({ json: {
+    filename: 'resume.txt', skills: [], languages: [], education: [], certifications: [],
+    work_history: [role], work_source_quotes: { [role.id]: [original] }, unassigned_candidates: [candidate],
+  } }));
+  await page.route('**/api/profile/resume', route => route.fulfill({ json: { facts: [], languages: [] } }));
+  await page.goto('/?view=profile');
+  await page.getByLabel('Choose résumé').setInputFiles({
+    name: 'resume.txt', mimeType: 'text/plain', buffer: Buffer.from(original),
+  });
+  const review = page.getByRole('group', { name: role.title, exact: true });
+  await expect(review.getByLabel('Responsibilities')).toHaveValue(rewrite);
+  await review.getByText('Original résumé wording').click();
+  await expect(review.getByText(original)).toBeVisible();
+  await review.getByLabel('Responsibilities').fill(edited);
+  await page.getByRole('textbox', { name: 'Experience', exact: true }).fill('Maintained our reporting models in dbt.');
+  const save = page.waitForRequest(request => new URL(request.url()).pathname === '/api/profile/resume');
+  await page.getByRole('button', { name: 'Import résumé' }).click();
+  const payload = (await save).postDataJSON();
+  expect(payload.work_history[0].responsibilities).toEqual([edited]);
+  expect(payload.work_source_quotes).toEqual({ [role.id]: [original] });
+  expect(payload.candidates).toEqual([{ ...candidate, text: 'Maintained our reporting models in dbt.' }]);
+  await expect(page.getByText('Résumé imported.')).toBeVisible();
+});
