@@ -42,6 +42,17 @@ def test_cron_reports_next_search_and_matches_the_scheduled_minute():
             SearchSchedule(timezone=ZONE.key, mode="cron", expression=value).stored(current)
 
 
+def test_cron_does_not_select_a_future_slot_during_daylight_saving_rollback():
+    utc = ZoneInfo("UTC")
+    first_slot = datetime(2026, 11, 1, 5, 30, tzinfo=utc)
+    second_slot = first_slot + timedelta(hours=1)
+    rule = SearchSchedule(timezone="America/New_York", mode="cron", expression="30 1 * * *").stored(
+        first_slot - timedelta(hours=1))
+    assert due_slot(first_slot + timedelta(minutes=29, seconds=30), rule).astimezone(utc) == first_slot
+    assert due_slot(second_slot - timedelta(seconds=1), rule).astimezone(utc) == first_slot
+    assert due_slot(second_slot, rule).astimezone(utc) == second_slot
+
+
 def test_calendar_and_legacy_daily_slots():
     once = SearchSchedule(timezone=ZONE.key, mode="once", date="2026-11-30", times=["11:00"]).stored(MONDAY)
     assert due_slot(MONDAY, once) is None

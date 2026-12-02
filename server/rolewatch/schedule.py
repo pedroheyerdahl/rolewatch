@@ -118,8 +118,8 @@ def due_slot(now, rule):
         first = timedelta(0) if "date" in rule else period
         return anchor + elapsed // period * period if elapsed >= first else None
     if rule["mode"] == "cron":
-        next_minute = local_now.replace(second=0, microsecond=0) + timedelta(minutes=1)
-        return croniter(rule["expression"], next_minute).get_prev(datetime)
+        next_minute = instant.replace(second=0, microsecond=0) + timedelta(minutes=1)
+        return croniter(rule["expression"], next_minute.astimezone(zone)).get_prev(datetime)
     at = time.fromisoformat(rule["times"][0])
     if rule["mode"] == "once":
         slot = datetime.combine(calendar_date.fromisoformat(rule["date"]), at, tzinfo=zone)

@@ -17,7 +17,9 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .collector import _description, _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
-from .criteria import criteria_from, has_retired_employer_exclusions, search_setup_error
+from .criteria import (
+    BELOW_MINIMUM_REASON, criteria_from, has_retired_employer_exclusions, quoted_pay_below_minimum, search_setup_error,
+)
 from .schedule import LEGACY_SEARCH_ZONE
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
@@ -360,7 +362,7 @@ COMPLETED_SEARCH = """EXISTS (
     SELECT FROM runs WHERE kind='search' AND finished_at IS NOT NULL
     AND (state='complete' OR (state='partial' AND EXISTS (
         SELECT FROM jsonb_array_elements(sources) AS receipt
-        WHERE receipt->>'state'='ok' AND (
+        WHERE receipt->>'state' IN ('ok','partial') AND (
             NOT starts_with(receipt->>'id', 'agent:') OR
             (starts_with(receipt->>'id', 'agent:step:') AND NULLIF(receipt->>'query', '') IS NOT NULL)
         )
@@ -562,8 +564,18 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
                         and not workplace_gate)
             # Keep unchanged archived decisions when their model and screening input still match.
             prior_policy = previous["input"].get("policy") if archived else None
-            equivalent = same_input and (
-                digest([old_posting, old_profile, prior_policy or POLICY, *context[2:]]) == current["current_version"])
+            prior_input = [old_posting, old_profile, prior_policy or POLICY, mode, model]
+            equivalent = same_input and digest(prior_input) == current["current_version"]
+            if (same_input and prior_policy == "2026-12-grounded-workplace-and-pay"
+                    and old_result.get("reason") == BELOW_MINIMUM_REASON
+                    and digest([*prior_input, ""]) == current["current_version"]):
+                # That version included the default embedding setting. The structured pay decision
+                # is independent of retrieval, so reuse it while its quoted cap still applies.
+                quote = material.get("salary")
+                equivalent = (
+                    quoted_pay_below_minimum(material.get("salary_usd_max"), criteria_from(profile)["salary_minimum"], quote)
+                    and any(item.get("quote") == quote for item in old_result.get("evidence", []))
+                )
             legacy_hidden = ("workplace" not in old_posting and "workplace" in material
                              and archived
                              and previous["input"]["mode"] == mode
@@ -680,7 +692,7 @@ def settle_run(conn, run_id, *, collected=False):
     pending = conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),
     ).fetchone()
-    failures = not row["sources"] or any(x.get("state") == "error" for x in row["sources"])
+    failures = not row["sources"] or any(x.get("state") in ("error", "partial") for x in row["sources"])
     failures |= bool(conn.execute(
         """SELECT 1 FROM discovery_leads WHERE run_id=%s
            AND (state='board_unavailable' OR (%s AND state='unverified')) LIMIT 1""",

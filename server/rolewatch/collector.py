@@ -290,6 +290,13 @@ def _fetch_json(url: str, payload=None, *, timeout=25):
     return json.loads(_fetch(url, "application/json", payload, timeout=timeout))
 
 
+class PartialBoardRead(Exception):
+    def __init__(self, postings, error):
+        self.postings = postings
+        self.error = error
+        super().__init__(f"{type(error).__name__}: {error}")
+
+
 def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized."""
     kind = source.get("kind")
@@ -301,9 +308,24 @@ def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
         exact = _exact_routes(source, exact_urls or known_urls, strict=bool(exact_urls))
         targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls))
                    if adapter.detail_targets else sorted(exact.values()))
+        rows, error = [], None
         with ThreadPoolExecutor(max_workers=3) as pool:
-            rows = [row for row in pool.map(partial(adapter.fetch_detail, source), targets) if row is not None]
-        return _normalize_board_rows(source, rows)
+            futures = [pool.submit(adapter.fetch_detail, source, target) for target in targets]
+            for future in futures:
+                try:
+                    row = future.result()
+                    if row is not None:
+                        rows.append(row)
+                except (OSError, ValueError) as exc:
+                    if exact_urls:
+                        raise
+                    error = error or exc
+        postings = _normalize_board_rows(source, rows)
+        if error:
+            if not postings:
+                raise error
+            raise PartialBoardRead(postings, error) from error
+        return postings
 
     payload = _fetch_json(f"{source['url']}?{_ROUTES[source['kind']][2]}")
     jobs = adapter.list_rows(payload) if adapter.list_rows else payload.get("jobs") if isinstance(payload, dict) else None

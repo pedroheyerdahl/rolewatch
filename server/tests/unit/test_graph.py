@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from rolewatch.demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
@@ -252,9 +254,12 @@ def test_ambiguous_employment_labels_do_not_exclude_contract_seekers(postings, m
 
 def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
     facts = [{"id": f"skill-{index}", "text": f"Skill {index}"} for index in range(20)]
-    role = {"id": "role", "title": "Data Engineer", "company": "Example",
+    facts.append({"id": "existing-duty", "text": "Built Snowflake pipelines."})
+    role = {"id": "role", "title": "Data Engineer", "company": "Example", "location": "Remote",
             "period": "2016 – 2025", "responsibilities": ["Built Snowflake pipelines."]}
-    profile = {**DEMO_PROFILE, "facts": facts, "work_history": [role],
+    other_role = {"id": "other", "title": "Engineer", "company": "Other", "location": "Brazil",
+                  "period": "2010 – 2015", "responsibilities": ["Built Snowflake pipelines."]}
+    profile = {**DEMO_PROFILE, "facts": facts, "work_history": [role, other_role],
                "education": [{"id": "degree", "name": "Computer Science", "organization": "Example University"}],
                "certifications": [{"id": "cert", "name": "Cloud Architecture", "organization": "Example Institute"}]}
     posting = {**postings["data"], "description": "Own data engineering. Requires eight years of data engineering."}
@@ -262,7 +267,12 @@ def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
     monkeypatch.setattr(graph, "reviewer", lambda *_: None)
 
     def invoke(_reviewer, _prompt, data):
-        assert data["work_history"] == [role]
+        duty = next(fact for fact in data["profile_facts"] if fact["text"] == "Built Snowflake pipelines.")
+        assert data["work_history"] == [
+            {**{key: value for key, value in item.items() if key != "responsibilities"},
+             "responsibility_fact_ids": [duty["id"]]} for item in (role, other_role)
+        ]
+        assert json.dumps(data).count("Built Snowflake pipelines.") == 1
         assert data["education"] == profile["education"]
         assert data["certifications"] == profile["certifications"]
         assert data["candidate_languages"] == profile["languages"]
@@ -276,4 +286,4 @@ def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
     monkeypatch.setattr(graph, "invoke", invoke)
     output = graph.assess({"input": {"posting": posting, "profile": profile, "mode": "model"}})
     assert output["result"]["outcome"] == "strong"
-    assert output["profile_facts"][0]["text"] == "Work: Data Engineer · Example · 2016 – 2025"
+    assert output["profile_facts"][0]["text"] == "Work: Data Engineer · Example · Remote · 2016 – 2025"

@@ -326,3 +326,49 @@ def test_public_career_index_and_exact_job_agree(monkeypatch, kind, board_url, j
     assert listings == collector.collect(board, exact_urls=[job_url])
     assert listings[0]["company"] == name
     assert listings[0]["workplace"] == "remote"
+
+
+@pytest.mark.parametrize("kind", ["workday", "smartrecruiters"])
+def test_board_detail_failure_keeps_other_openings_and_exact_reads_stay_strict(monkeypatch, kind):
+    if kind == "workday":
+        public = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
+        urls = [public, public.replace("JR1", "JR2")]
+    else:
+        public = "https://jobs.smartrecruiters.com/Sample/1001-engineer"
+        urls = [public, public.replace("1001", "1002")]
+    board, _ = source(public)
+
+    def fetch(url, payload=None):
+        if payload is not None:
+            return {"total": 2, "jobPostings": [{"externalPath": "/job/Engineer_JR1"},
+                                                {"externalPath": "/job/Engineer_JR2"}]}
+        if "?" in url:
+            return {"totalFound": 2, "content": [{"id": "1001"}, {"id": "1002"}]}
+        if url.endswith(("JR2", "1002")):
+            raise TimeoutError("posting timed out")
+        if kind == "workday":
+            return {"jobPostingInfo": {"jobReqId": "JR1", "title": "Engineer", "canApply": True,
+                                       "jobDescription": "Build systems."}}
+        return {"id": "1001", "name": "Engineer", "postingUrl": public,
+                "jobAd": {"sections": {"description": {"text": "Build systems."}}}}
+
+    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    with pytest.raises(collector.PartialBoardRead) as result:
+        collector.collect(board)
+    assert [row["url"] for row in result.value.postings] == [public]
+    assert isinstance(result.value.error, TimeoutError)
+    with pytest.raises(TimeoutError, match="posting timed out"):
+        collector.collect(board, exact_urls=[urls[1]])
+
+
+def test_workday_detail_failure_without_success_is_an_error(monkeypatch):
+    board, _ = source("https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1")
+
+    def fetch(url, payload=None):
+        if payload is not None:
+            return {"total": 1, "jobPostings": [{"externalPath": "/job/Engineer_JR1"}]}
+        raise TimeoutError("posting timed out")
+
+    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    with pytest.raises(TimeoutError, match="posting timed out"):
+        collector.collect(board)

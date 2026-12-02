@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
 from .criteria import search_setup_error
-from .collector import DETAIL_BOARDS, ats_lead, collect, posting_key
+from .collector import DETAIL_BOARDS, PartialBoardRead, ats_lead, collect, posting_key
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .exa import discovery_run, verify_leads
 from .graph import build_graph, infer_work_location
@@ -100,18 +100,23 @@ def source_run(run):
                 source = fetching[future]
                 receipt = {"id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
                 try:
-                    postings = future.result()
+                    try:
+                        postings = future.result()
+                    except PartialBoardRead as exc:
+                        postings = exc.postings
+                        receipt.update(state="partial", error=str(exc)[:300])
                     receipt["seen"] = len(postings)
                     with db() as conn:
                         new = 0
                         seen_ids = []
-                        listed_urls = {posting["url"] for posting in postings}
+                        listed_urls = ({posting["url"] for posting in postings}
+                                       if receipt["state"] == "ok" else None)
                         for posting in postings:
                             job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"], listed_urls=listed_urls)
                             new += queued
                             if job_id:
                                 seen_ids.append(job_id)
-                        record_presence(conn, source["id"], seen_ids, complete=True)
+                        record_presence(conn, source["id"], seen_ids, complete=receipt["state"] == "ok")
                         conn.execute(
                             "UPDATE runs SET sources=%s, seen=seen+%s, new_versions=new_versions+%s WHERE id=%s",
                             (Jsonb(receipts + [receipt]), len(postings), new, run["id"]),

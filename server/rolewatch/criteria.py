@@ -12,6 +12,7 @@ from .collector import _COUNTRIES
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 WorkStatement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 EmploymentType = Literal["full-time", "part-time", "contract", "temporary", "internship", "volunteer", "other"]
+BELOW_MINIMUM_REASON = "The published comparable annual maximum is below your minimum."
 EMPLOYER_REGIONS = {
     "AFRICA": "Africa", "AMERICAS": "Americas", "ANTARCTICA": "Antarctica",
     "ASIA": "Asia", "EUROPE": "Europe", "OCEANIA": "Oceania",
@@ -123,6 +124,11 @@ def has_retired_employer_exclusions(criteria: dict) -> bool:
 
 def criteria_from(profile: dict) -> dict:
     return SearchCriteria(**profile.get("criteria", {})).model_dump()
+
+
+def quoted_pay_below_minimum(maximum, minimum, quote) -> bool:
+    return (maximum is not None and minimum is not None and maximum < minimum
+            and any(character.isdecimal() for character in quote or ""))
 
 
 def search_setup_error(criteria: dict) -> str | None:

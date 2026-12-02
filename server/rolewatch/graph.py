@@ -16,7 +16,7 @@ from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
 from .collector import EMPLOYMENT_HOURS, _COUNTRIES
-from .criteria import criteria_from, employer_countries
+from .criteria import BELOW_MINIMUM_REASON, criteria_from, employer_countries, quoted_pay_below_minimum
 from .employer import research
 from .resume import profile_facts
 
@@ -146,7 +146,9 @@ available. Leave it null when the employer is unnamed. An ATS account, recruiter
 publisher does not identify the company that employs the candidate.
 
 Use supplied posting and profile facts only. Copy evidence exactly and contiguously
-from the job description and cite only supplied profile fact IDs. Strong and plausible
+from the job description and cite only supplied profile fact IDs. Each work-history
+responsibility_fact_ids entry refers to the corresponding text in profile_facts.
+Strong and plausible
 need at least one relevant profile fact and an exact job-description quote. An
 exclusion needs a quoted duty, level, or mandatory requirement conflict. A missing
 profile detail does not establish a missing qualification. A skill the candidate says they
@@ -197,9 +199,8 @@ def result(outcome, reason, evidence=None, uncertainties=None):
 
 
 def below_minimum(maximum, minimum, quote, url):
-    if (maximum is not None and minimum is not None and maximum < minimum
-            and quote and any(character.isdecimal() for character in quote)):
-        return result("excluded", "The published comparable annual maximum is below your minimum.",
+    if quoted_pay_below_minimum(maximum, minimum, quote):
+        return result("excluded", BELOW_MINIMUM_REASON,
                       [dict(quote=quote, fact_ids=[], source_url=url)])
     return None
 
@@ -426,6 +427,15 @@ def evaluate(state: State):
     posting, profile = envelope["posting"], envelope["profile"]
     facts = state["profile_facts"]
     criteria = criteria_from(profile)
+    fact_ids = {}
+    for fact in facts:
+        fact_ids.setdefault(fact["text"].casefold(), fact["id"])
+    work_history = [
+        {**{key: value for key, value in role.items() if key != "responsibilities"},
+         "responsibility_fact_ids": [fact_ids[text.strip().casefold()] for text in role.get("responsibilities", [])
+                                     if text.strip().casefold() in fact_ids]}
+        for role in profile.get("work_history", [])
+    ]
     data = {
         "title": posting["title"], "company": posting["company"], "description": posting["description"],
         "workplace": posting.get("workplace"),
@@ -433,7 +443,7 @@ def evaluate(state: State):
         "sources": posting_sources(posting), "published_pay": posting["salary"],
         "search_criteria": criteria, "residence_country": _COUNTRIES["names"].get(criteria["residence"]),
         "candidate_languages": profile["languages"], "profile_facts": facts,
-        "work_history": profile.get("work_history", []), "education": profile.get("education", []),
+        "work_history": work_history, "education": profile.get("education", []),
         "certifications": profile.get("certifications", []), "advertised_employment": posting.get("board_employment"),
     }
     if gaps := profile.get("missing_skills"):

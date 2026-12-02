@@ -508,7 +508,7 @@ RECENT_RUNS = "FROM runs WHERE (kind='demo')=%s ORDER BY created_at DESC, id DES
 RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
 RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(failure), '[]') FROM (
     SELECT jsonb_build_object('name',x->>'name','error',x->>'error') AS failure
-    FROM jsonb_array_elements(r.sources) x WHERE x->>'state'='error'
+    FROM jsonb_array_elements(r.sources) x WHERE x->>'state' IN ('error','partial')
     UNION SELECT jsonb_build_object('name',COALESCE(board->>'name','Exa page verification'),'error',error)
     FROM discovery_leads WHERE run_id=r.id AND state='board_unavailable'
 ) failures)"""

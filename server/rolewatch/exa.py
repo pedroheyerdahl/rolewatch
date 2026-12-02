@@ -234,8 +234,7 @@ def verify_leads(run_id, stop_error=None, *, urls=None):
     for board_url, leads in by_board.items():
         board = sources.get(board_url) or {**leads[0]["board"], "id": digest(board_url)[:20]}
         try:
-            postings = (collect(board, exact_urls=[lead["url"] for lead in leads],
-                                residence=criteria_from(profile)["residence"])
+            postings = (collect(board, exact_urls=[lead["url"] for lead in leads])
                         if board["kind"] in DETAIL_BOARDS else collect(board))
         except (ValueError, OSError) as exc:
             with db() as conn:
