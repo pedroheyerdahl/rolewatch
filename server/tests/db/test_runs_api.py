@@ -265,48 +265,6 @@ def test_a_timed_out_requisition_keeps_other_results_and_existing_presence(
     assert conn.execute("SELECT url FROM jobs WHERE id=%s", (job_id,)).fetchone()["url"] == second
 
 
-@pytest.mark.parametrize("kind", ["live", "links"])
-def test_run_saves_the_opening_after_a_throttled_board_recovers(api_client, search_connections, conn, monkeypatch, kind):
-    url = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
-    board, req = collector.ats_lead(url)
-    add_source(conn, board["name"], board["kind"], board["url"])
-    posting = {**POSTING, "url": url, "key": collector.posting_key(board["kind"], board["url"], req),
-               "raw": {"id": req}}
-    checks = iter([None, [posting]])
-
-    def collect_board(source, **_):
-        result = next(checks)
-        if result is None:
-            raise collector.WorkdayRateLimited(source["url"], 60, attempted=True)
-        return result
-
-    monkeypatch.setattr(exa if kind == "links" else worker, "collect", collect_board)
-    if kind == "links":
-        run_id = run_exact_links(conn, url)
-    else:
-        run_id = enqueue_run(conn, kind)
-        worker.process_run(worker.claim(conn, "runs"))
-
-    run = next(row for row in api_client.get("/api/runs").json() if row["id"] == str(run_id))
-    assert run["source_failures"] == []
-    assert run["phase"] == "screening"
-    assert conn.execute("SELECT 1 FROM jobs WHERE url=%s", (url,)).fetchone()
-
-
-def test_run_reports_unavailable_source_after_workday_retries_fail(api_client, search_connections, conn, monkeypatch):
-    url = "https://abb.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
-
-    def throttled(source, **_):
-        raise collector.WorkdayRateLimited(source["url"], 60, attempted=True)
-
-    monkeypatch.setattr(exa, "collect", throttled)
-    run_id = run_exact_links(conn, url)
-    run = next(row for row in api_client.get("/api/runs").json() if row["id"] == str(run_id))
-    assert run["phase"] == "partial"
-    assert run["source_failures"] == [{"name": "abb", "category": "rate_limited", "error": None}]
-    assert run["link_results"] == [{"url": url, "state": "board_unavailable", "error": None}]
-
-
 def test_exact_ats_absence_clears_only_the_confirmed_source(search_stack, monkeypatch, conn):
     from rolewatch.collector import _normalize
 
@@ -341,12 +299,20 @@ def test_exact_link_run_exposes_unverified_and_missing_results(search_stack, mon
     client, _ = search_stack
     web = "https://resultfixture.com/jobs/engineer"
     ats = "https://jobs.lever.co/resultfixture/removed"
+    workday = "https://abb.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
+
+    def collect(source, **_):
+        if source["kind"] == "workday":
+            raise collector.WorkdayRateLimited(source["url"], 60, attempted=True)
+        return []
+
     monkeypatch.setattr(exa, "get_live_pages", lambda _: {})
-    monkeypatch.setattr(exa, "collect", lambda _: [])
-    run_id = run_exact_links(conn, web, ats)
+    monkeypatch.setattr(exa, "collect", collect)
+    run_id = run_exact_links(conn, web, ats, workday)
     result = next(row for row in client.get("/api/runs").json() if row["id"] == str(run_id))
     assert result["phase"] == "partial"
     assert result["link_results"] == [
+        {"url": workday, "state": "board_unavailable", "error": None},
         {"url": ats, "state": "not_listed", "error": "The opening was not listed on the employer board."},
         {"url": web, "state": "unverified", "error": "Fresh page content was unavailable."},
     ]

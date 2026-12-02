@@ -574,15 +574,20 @@ def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, 
     old_id = digest(old["key"])[:24]
     record_presence(conn, board["id"], [old_id])
     conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
+    listing_checks = 0
 
     def fetch(url, payload=None):
-        if whole_board:
-            raise TimeoutError("board timed out")
+        nonlocal listing_checks
         if payload is not None:
+            listing_checks += 1
+            if whole_board:
+                raise TimeoutError("board timed out")
+            if listing_checks > 1:
+                raise collector.WorkdayRateLimited(url, 60, attempted=True)
             return {"total": 2, "jobPostings": [{"externalPath": "/job/Engineer_JR1"},
                                                 {"externalPath": "/job/Engineer_JR2"}]}
         if url.endswith("JR2"):
-            raise TimeoutError("posting timed out")
+            raise collector.WorkdayRateLimited(url, 60, attempted=True)
         return {"jobPostingInfo": {"jobReqId": "JR1", "title": "Engineer", "canApply": True,
                                    "jobDescription": "Build systems."}}
 
@@ -593,7 +598,7 @@ def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, 
     run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
     assert run["seen"] == (0 if whole_board else 1)
     assert run["sources"][0]["state"] == ("error" if whole_board else "partial")
-    assert "TimeoutError" in run["sources"][0]["error"]
+    assert listing_checks == (1 if whole_board else 2)
     assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
                         (old_id, board["id"])).fetchone()["on_board"]
     new_url = "https://partial.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1"
@@ -602,7 +607,10 @@ def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, 
     settle_run(conn, run_id)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "partial"
     result = next(row for row in search_stack[0].get("/api/runs").json() if row["id"] == str(run_id))
-    assert [failure["category"] for failure in result["source_failures"]] == ["temporarily_unavailable"]
+    expected = "temporarily_unavailable" if whole_board else "rate_limited"
+    failure, = result["source_failures"]
+    assert failure["category"] == expected
+    assert failure["error"] == ("TimeoutError: board timed out" if whole_board else None)
 
 
 def test_partial_board_does_not_replace_an_unseen_matching_posting(search_stack, monkeypatch, conn):

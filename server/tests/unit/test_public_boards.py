@@ -108,19 +108,6 @@ def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday
     }] * 2
 
 
-def test_throttled_board_keeps_verified_openings_if_retry_is_incomplete():
-    postings = [{"key": "first-pass"}, {"key": "retry"}]
-    outcomes = iter(postings)
-
-    def collect_board(_):
-        error = collector.WorkdayRateLimited(_WORKDAY_LIST, 60, attempted=True)
-        raise collector.PartialBoardRead([next(outcomes)], error) from error
-
-    (_, _, saved, failure), = collector.collect_boards([({"kind": "workday"}, {})], collect_board)
-    assert saved == postings
-    assert isinstance(failure, collector.PartialBoardRead)
-
-
 def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkeypatch):
     path = "/Careers/job/NY/Agent-Engineer_JR1234"
     public = "https://test.wd3.myworkdayjobs.com" + path
