@@ -27,26 +27,11 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
   const [message, setMessage] = useState('');
   const [inputError, setInputError] = useState('');
 
-  const saveProfile = useMutation({
-    mutationFn: ({ facts, missingSkills }: { facts: Fact[]; missingSkills?: string[] }) => send<Profile>('profile', 'PUT', {
-      facts: facts.filter(editableFact), languages: profile?.languages,
-      missing_skills: missingSkills ?? profile?.missing_skills ?? [],
-      work_history: profile?.work_history?.map(role => ({
-        ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
-      })), education: profile?.education, certifications: profile?.certifications,
-    }),
-    onSuccess: saved => applySaved(saved, 'Profile saved.'),
+  const { mutate: runAction, isPending: busy, error: actionError } = useMutation({
+    mutationFn: (action: () => Promise<void>) => action(),
+    onMutate: () => { setInputError(''); setMessage(''); },
   });
-  const parseResume = useMutation({ mutationFn: previewFile, onSuccess: setPreview });
-  const resume = useMutation({
-    mutationFn: saveImport,
-    onSuccess: async saved => {
-      await applySaved(saved, 'Résumé imported.');
-      setPreview(null);
-    },
-  });
-  const busy = saveProfile.isPending || parseResume.isPending || resume.isPending;
-  const error = inputError || (saveProfile.error ?? parseResume.error ?? resume.error ?? profileQuery.error)?.message;
+  const error = inputError || (actionError ?? profileQuery.error)?.message;
 
   async function applySaved(saved: Profile, notice: string) {
     await queryClient.cancelQueries({ queryKey: ['profile'] });
@@ -56,17 +41,18 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
     await queryClient.invalidateQueries({ queryKey: ['run-latest', 'onboarding'] });
   }
 
-  function clearFeedback() {
-    setInputError('');
-    setMessage('');
-    saveProfile.reset();
-    parseResume.reset();
-    resume.reset();
-  }
-
   function save(facts: Fact[], missingSkills?: string[], onSuccess?: () => void) {
-    clearFeedback();
-    saveProfile.mutate({ facts, missingSkills }, { onSuccess });
+    runAction(async () => {
+      const saved = await send<Profile>('profile', 'PUT', {
+        facts: facts.filter(editableFact), languages: profile?.languages,
+        missing_skills: missingSkills ?? profile?.missing_skills ?? [],
+        work_history: profile?.work_history?.map(role => ({
+          ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
+        })), education: profile?.education, certifications: profile?.certifications,
+      });
+      await applySaved(saved, 'Profile saved.');
+      onSuccess?.();
+    });
   }
   async function previewFile(file: File) {
     const extension = file.name.split('.').pop()?.toLowerCase();
@@ -77,11 +63,11 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
     });
     if (![result.skills, result.languages, result.work_history, result.education, result.certifications, result.unassigned_candidates]
       .some(values => values?.length)) throw new Error('No profile information could be read from this file.');
-    return result;
+    setPreview(result);
   }
-  function saveImport(result: ParsedResume) {
+  async function saveImport(result: ParsedResume) {
     const { filename, skills, languages: spokenLanguages, work_history, education, certifications, unassigned_candidates } = result;
-    return send<Profile>('profile/resume', 'PUT', {
+    const saved = await send<Profile>('profile/resume', 'PUT', {
       filename, skills: skills?.length ? skills : undefined, languages: spokenLanguages,
       work_history: work_history.map(role => ({
         ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
@@ -89,6 +75,8 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
       education, certifications,
       candidates: (unassigned_candidates ?? []).map(({ source, text }) => ({ source, text })),
     });
+    await applySaved(saved, 'Résumé imported.');
+    setPreview(null);
   }
   function addLanguage() {
     const value = language.trim().toLowerCase();
@@ -108,7 +96,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
   }
   return <section className="page-section profile-page">
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-    {preview ? <form className="resume-preview" onSubmit={event => { event.preventDefault(); clearFeedback(); resume.mutate(preview); }}>
+    {preview ? <form className="resume-preview" onSubmit={event => { event.preventDefault(); runAction(() => saveImport(preview)); }}>
       <fieldset className="form-controls" disabled={busy}>
         <h2>Review résumé</h2><p>{preview.filename}</p>
         {([['skills', 'Skills', 'skill'], ['languages', 'Languages', 'language']] as const).map(([field, label, term]) =>
@@ -141,7 +129,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
       </>}
       {dirty && <p>Save your profile edits before importing a résumé.</p>}
       <label className="button-link resume-file-button">Choose résumé<input className="sr-only" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" disabled={busy || dirty} onChange={(event) => {
-        const file = event.currentTarget.files?.[0]; if (file) { clearFeedback(); parseResume.mutate(file); } event.currentTarget.value = '';
+        const file = event.currentTarget.files?.[0]; if (file) runAction(() => previewFile(file)); event.currentTarget.value = '';
       }} /></label> {busy && <span role="status">Working…</span>}
     </section>
     <section className="manual-facts"><h2>Skills you have</h2>

@@ -148,85 +148,78 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{ text: string; undo?: { id: string; version: string; decision_id: number } } | null>(null);
   const clearError = () => setError('');
-  const showError = (reason: Error) => setError(reason.message);
   const invalidate = (...keys: string[][]) => Promise.all(keys.map(queryKey => queryClient.invalidateQueries({ queryKey })));
   const refreshJob = (id: string) => invalidate(['job', id], ['jobs']);
-  const mutationOptions = { onMutate: clearError, onError: showError };
+  const { mutate: runAction, isPending: busy } = useMutation({
+    mutationFn: (action: () => Promise<void>) => action(),
+    onMutate: clearError,
+    onError: error => setError(error.message),
+  });
 
-  const search = useMutation({
-    ...mutationOptions,
-    mutationFn: () => send('runs', 'POST', { kind: 'search' }),
-    onSuccess: async () => {
-      setNotice({ text: 'Search queued' });
-      await invalidate(['runs'], ['run-latest'], ['jobs']);
-    },
+  const search = () => runAction(async () => {
+    await send('runs', 'POST', { kind: 'search' });
+    setNotice({ text: 'Search queued' });
+    await invalidate(['runs'], ['run-latest'], ['jobs']);
   });
-  const keep = useMutation({
-    ...mutationOptions,
-    mutationFn: (job: JobDetail) => send(`jobs/${job.id}/review`, 'POST', { decision: 'accept', version: job.version, note: '' }),
-    onSuccess: async (_, job) => {
-      setNotice({ text: 'Job kept' });
-      await invalidate(['job', job.id], ['jobs'], ['run-latest']);
-    },
+
+  const keep = (job: JobDetail) => runAction(async () => {
+    await send(`jobs/${job.id}/review`, 'POST', { decision: 'accept', version: job.version, note: '' });
+    setNotice({ text: 'Job kept' });
+    await invalidate(['job', job.id], ['jobs'], ['run-latest']);
   });
-  const application = useMutation({
-    ...mutationOptions,
-    mutationFn: ({ job, status }: { job: JobDetail; status: string }) =>
-      send(`jobs/${job.id}/application`, 'PUT', { status, expected_status: job.status }),
-    onSuccess: (_, { status }) => {
+
+  const application = (job: JobDetail, status: string) => runAction(async () => {
+    try {
+      await send(`jobs/${job.id}/application`, 'PUT', { status, expected_status: job.status });
       setNotice({ text: status === 'Submitted' ? 'Application marked submitted' : 'Application status updated' });
-    },
-    onSettled: (_, __, { job }) => refreshJob(job.id),
+    } finally {
+      await refreshJob(job.id);
+    }
   });
-  const decision = useMutation({
-    ...mutationOptions,
-    mutationFn: ({ action, reason, id, version, expected_status }: {
-      action: 'skip' | 'restore'; reason: string; id: string; version: string; expected_status?: string;
-    }) => send<{ decision_id?: number }>(`jobs/${id}/${action}`, 'POST', { version, reason, expected_status }),
-    onError: async (reason, { id }) => {
-      await refreshJob(id);
-      showError(reason);
-    },
-    onSuccess: async ({ decision_id }, { action, id, version }) => {
+
+  const decide = (action: 'skip' | 'restore', reason: string, id: string, version: string, expected_status: string) => runAction(async () => {
+    try {
+      const { decision_id } = await send<{ decision_id?: number }>(`jobs/${id}/${action}`, 'POST', { version, reason, expected_status });
       setNotice({ text: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
         undo: decision_id ? { id, version, decision_id } : undefined });
-      await invalidate(['jobs'], ['job', id], ['screening-feedback'], ['ranking-history']);
-      setSelection(current => current?.viewKey === viewKey && current.id === id ? null : current);
-    },
+    } catch (error) {
+      await refreshJob(id);
+      throw error;
+    }
+    await invalidate(['jobs'], ['job', id], ['screening-feedback'], ['ranking-history']);
+    setSelection(current => current?.viewKey === viewKey && current.id === id ? null : current);
   });
-  const undo = useMutation({
-    ...mutationOptions,
-    mutationFn: ({ id, version, decision_id }: NonNullable<NonNullable<typeof notice>['undo']>) =>
-      send(`jobs/${id}/undo`, 'POST', { version, decision_id }),
-    onSuccess: async (_, { id }) => {
+
+  const undo = () => {
+    if (!notice?.undo) return;
+    const { id, version, decision_id } = notice.undo;
+    runAction(async () => {
+      await send(`jobs/${id}/undo`, 'POST', { version, decision_id });
       setNotice({ text: 'Decision undone.' });
       await invalidate(['job', id], ['jobs'], ['screening-feedback'], ['ranking-history']);
-    },
-  });
-  const saveCriteria = useMutation({
-    ...mutationOptions,
-    mutationFn: (draft: Criteria) => send<Criteria>('criteria', 'PUT', {
+    });
+  };
+
+  const saveCriteria = (draft: Criteria) => runAction(async () => {
+    const saved = await send<Criteria>('criteria', 'PUT', {
       ...draft, titles: terms(draft.titles), skills: terms(draft.skills), avoid: terms(draft.avoid),
-    }),
-    onSuccess: async (saved) => {
-      await queryClient.cancelQueries({ queryKey: ['criteria'] });
-      queryClient.setQueryData(['criteria'], saved);
-      setCriteriaDraft(null);
-      setNotice({ text: 'Search preferences saved.' });
-      await invalidate(['jobs'], ['runs'], ['run-latest']);
-      const currentView = new URLSearchParams(window.location.search);
-      if (guidedSetup && ['profile', 'criteria'].includes(currentView.get('view') ?? '') && currentView.get('onboarding') === '1') {
-        window.history.pushState(null, '', '/');
-      }
-    },
+    });
+    await queryClient.cancelQueries({ queryKey: ['criteria'] });
+    queryClient.setQueryData(['criteria'], saved);
+    setCriteriaDraft(null);
+    setNotice({ text: 'Search preferences saved.' });
+    await invalidate(['jobs'], ['runs'], ['run-latest']);
+    const currentView = new URLSearchParams(window.location.search);
+    if (guidedSetup && ['profile', 'criteria'].includes(currentView.get('view') ?? '') && currentView.get('onboarding') === '1') {
+      window.history.pushState(null, '', '/');
+    }
   });
-  const dismissChecklist = useMutation({
-    ...mutationOptions,
-    mutationFn: () => send('onboarding/dismiss', 'POST', {}),
-    onSuccess: () => invalidate(['run-latest']),
+
+  const dismissChecklist = () => runAction(async () => {
+    await send('onboarding/dismiss', 'POST', {});
+    await invalidate(['run-latest']);
   });
-  const busy = search.isPending || keep.isPending || application.isPending || decision.isPending
-    || undo.isPending || saveCriteria.isPending || dismissChecklist.isPending;
+
   const visibleQueries = section === 'runs' ? [historyQuery]
     : section === 'jobs' ? [browseQuery, ...(runView ? [summaryQuery] : [])]
     : section === 'criteria' ? [criteriaQuery] : [];
@@ -275,7 +268,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
       {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
         {section === 'jobs' && <WorkspaceLink className={`monitor ${monitorWarning ? 'warning' : ''}`} href="/?view=runs" aria-label="Search runs">
           <strong>{monitorLabel}</strong>{latest && <small>{displayDate(latest.finished_at || latest.created_at)}</small>}</WorkspaceLink>}
-        {!checklistOwnsSearch && <button id="run-search" disabled={busy || !!activeSearch} onClick={() => search.mutate()}>Run search</button>}
+        {!checklistOwnsSearch && <button id="run-search" disabled={busy || !!activeSearch} onClick={search}>Run search</button>}
       </div>}
     </header>
     {setup && <nav className="setup-tabs" aria-label="Settings">{Object.entries(SETUP).map(([id, label]) =>
@@ -288,10 +281,10 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
           if (error || query.error) void query.refetch({ cancelRefetch: false });
         }
       }}>Retry</button></div>}
-    {notice && <div className="notice" role="status">{notice.text}{notice.undo && <button className="quiet" disabled={busy} onClick={() => notice.undo && undo.mutate(notice.undo)}>Undo</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button></div>}
+    {notice && <div className="notice" role="status">{notice.text}{notice.undo && <button className="quiet" disabled={busy} onClick={undo}>Undo</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button></div>}
 
-    {showChecklist && <OnboardingChecklist status={onboarding} busy={busy} searching={!!activeSearch} onRun={() => search.mutate()}
-      onDismiss={() => dismissChecklist.mutate()} />}
+    {showChecklist && <OnboardingChecklist status={onboarding} busy={busy} searching={!!activeSearch} onRun={search}
+      onDismiss={dismissChecklist} />}
 
     {section === 'jobs' && !firstRunEmpty && <>
       <div className="jobs-filters" role="group" aria-label="Filter jobs">
@@ -350,10 +343,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
         </section>
         {activeSelection ? <SelectedJob key={activeSelection.id} id={activeSelection.id} prefetched={activeSelection.prefetched}
           pollInterval={watching ? POLL_INTERVAL : false} busy={busy} onClose={clearSelection}
-          onKeep={job => keep.mutate(job)}
-          onApplication={(job, status) => application.mutate({ job, status })}
-          onDecide={(action, reason, id, version, expected_status) =>
-            decision.mutate({ action, reason, id, version, expected_status })} /> :
+          onKeep={keep} onApplication={application} onDecide={decide} /> :
           <aside className="jobdetail" aria-label="Job details"><div className="asideempty"><h3>Select a job</h3></div></aside>}
       </div>
     </>}
@@ -365,7 +355,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     {section === 'criteria' && <>
       <CriteriaEditor criteria={criteria} busy={busy} onSave={event => {
         event.preventDefault();
-        if (criteria) saveCriteria.mutate(criteria);
+        if (criteria) saveCriteria(criteria);
       }} onChange={update => setCriteriaDraft(draft => typeof update === 'function' ? update(draft ?? criteriaQuery.data ?? null) : update)}
         continueOnSave={guidedSetup} />
       <div id="companies"><CompanySettings /></div>
