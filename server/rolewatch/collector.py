@@ -144,6 +144,9 @@ def posting_key(kind: str, board_url: str, requisition: str) -> str:
 
 def detail_board_lead(parts, path):
     """Resolve a public job on a board that can fetch a single posting."""
+    for adapter in ADAPTERS.values():
+        if isinstance(adapter, _DetailAdapter) and (lead := adapter.lead(parts, path)):
+            return lead
     host = parts.hostname
     if (tenant := _WORKDAY_HOST.fullmatch(host)) and (match := _WORKDAY_POSTING.fullmatch(path)):
         site, external = match.groups()
@@ -161,9 +164,6 @@ def detail_board_lead(parts, path):
         kind, name, board, req = "strider", "Strider", "https://www.onstrider.com/jobs", match[1]
     elif _TEAMTAILOR_HOST.fullmatch(host) and (match := _TEAMTAILOR_POSTING.fullmatch(path)):
         kind, name, board, req = "teamtailor", host.split(".")[0], f"https://{host}/jobs", match[1]
-    elif host == "jobs.smartrecruiters.com" and (match := _SMART_POSTING.fullmatch(path)):
-        name, req = match.groups()
-        kind, board = "smartrecruiters", f"https://api.smartrecruiters.com/v1/companies/{name}/postings"
     else:
         for kind, (domain, index, name, id_pattern) in _CAREER_INDEXES.items():
             if host != domain or not (match := re.fullmatch(rf"/{index}/([a-z0-9][a-z0-9-]{{0,159}})", path)):
@@ -480,32 +480,6 @@ def _breezy_detail(source, row):
             "workplaceType": workplace, "first_published": row.get("published_date")}
 
 
-def _smart_detail(source, req):
-    if not re.fullmatch(r"\d+", req):
-        raise ValueError("Invalid SmartRecruiters posting ID")
-    try:
-        data = _fetch_json(source["url"] + "/" + req)
-    except HTTPError as exc:
-        if exc.code in (404, 410):
-            return None
-        raise
-    if not isinstance(data, dict):
-        raise ValueError("Invalid SmartRecruiters posting response")
-    if data.get("active") is False:
-        return None
-    sections = (data.get("jobAd") or {}).get("sections") or {}
-    description = "\n\n".join(f"<h3>{item.get('title') or ''}</h3>{item['text']}"
-                              for item in sections.values() if isinstance(item, dict) and item.get("text"))
-    if str(data.get("id")) != req or not data.get("postingUrl") or not data.get("name") or not description:
-        raise ValueError("Invalid SmartRecruiters posting details")
-    loc = data.get("location") or {}
-    label = loc.get("fullLocation") or ", ".join(str(loc[k]) for k in ("city", "region", "country") if loc.get(k))
-    workplace = "Hybrid" if loc.get("hybrid") is True else ("Remote" if loc.get("remote") is True else
-                 "OnSite" if loc.get("remote") is False else None)
-    return {**data, "title": data["name"], "url": data["postingUrl"], "description": description,
-            "place_labels": [label], "workplaceType": workplace, "first_published": data.get("releasedDate")}
-
-
 class _JobBoardHTML(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -678,14 +652,6 @@ def _collect_detail_board(source, exact_urls, known_urls, residence):
                         raise ValueError("Invalid Workday listing path")
                     targets.add(path[len("/job/"):])
         fetch = lambda path: _workday_detail(source, "/job/" + path)
-    else:
-        targets = set(exact)
-        if not exact_urls:
-            for params in ({"country": residence.lower()}, *({"q": query} for query in search_terms)):
-                for row in _pages(lambda offset: _fetch_json(board + "?" + urlencode(
-                    {**params, "offset": offset, "limit": 100})), "content", "totalFound", lambda row: row["id"]):
-                    targets.add(str(row["id"]))
-        fetch = lambda req: _smart_detail(source, req)
     if isinstance(targets, set):
         targets = sorted(targets)
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -1049,6 +1015,73 @@ class _WorkableAdapter(_ListAPIAdapter):
         yield from unkeyed
 
 
+class _DetailAdapter(_PostingFields):
+    def collect(self, source, *, exact_urls=(), known_urls=(), residence="BR"):
+        exact_only = bool(exact_urls)
+        exact = _exact_routes(source, exact_urls or known_urls, strict=exact_only)
+        targets = self.detail_targets(source, exact, residence, exact_only=exact_only)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            rows = [row for row in pool.map(lambda target: self.fetch_detail(source, target), targets)
+                    if row is not None]
+        return _normalize_board_rows(source, rows)
+
+
+def _board_lead(kind, name, board, req):
+    return {"kind": kind, "name": name, "url": validate_source(kind, board)}, req.lower()
+
+
+def _board_search_terms(residence):
+    return _COUNTRIES["names"].get(residence, residence), "Worldwide remote"
+
+
+class _SmartRecruitersAdapter(_DetailAdapter):
+    kind = "smartrecruiters"
+
+    def lead(self, parts, path):
+        if parts.hostname == "jobs.smartrecruiters.com" and (match := _SMART_POSTING.fullmatch(path)):
+            name, req = match.groups()
+            return _board_lead(self.kind, name, f"https://api.smartrecruiters.com/v1/companies/{name}/postings", req)
+        return None
+
+    def detail_targets(self, source, exact, residence, *, exact_only):
+        targets = set(exact)
+        if not exact_only:
+            board = source["url"]
+            for params in ({"country": residence.lower()}, *({"q": query} for query in _board_search_terms(residence))):
+                for row in _pages(lambda offset: _fetch_json(board + "?" + urlencode(
+                    {**params, "offset": offset, "limit": 100})), "content", "totalFound", lambda row: row["id"]):
+                    targets.add(str(row["id"]))
+        return sorted(targets)
+
+    def fetch_detail(self, source, req):
+        if not re.fullmatch(r"\d+", req):
+            raise ValueError("Invalid SmartRecruiters posting ID")
+        try:
+            data = _fetch_json(source["url"] + "/" + req)
+        except HTTPError as exc:
+            if exc.code in (404, 410):
+                return None
+            raise
+        if not isinstance(data, dict):
+            raise ValueError("Invalid SmartRecruiters posting response")
+        if data.get("active") is False:
+            return None
+        sections = (data.get("jobAd") or {}).get("sections") or {}
+        description = "\n\n".join(f"<h3>{item.get('title') or ''}</h3>{item['text']}"
+                                  for item in sections.values() if isinstance(item, dict) and item.get("text"))
+        if str(data.get("id")) != req or not data.get("postingUrl") or not data.get("name") or not description:
+            raise ValueError("Invalid SmartRecruiters posting details")
+        loc = data.get("location") or {}
+        label = loc.get("fullLocation") or ", ".join(str(loc[k]) for k in ("city", "region", "country") if loc.get(k))
+        workplace = "Hybrid" if loc.get("hybrid") is True else ("Remote" if loc.get("remote") is True else
+                     "OnSite" if loc.get("remote") is False else None)
+        return {**data, "title": data["name"], "url": data["postingUrl"], "description": description,
+                "place_labels": [label], "workplaceType": workplace, "first_published": data.get("releasedDate")}
+
+
 ADAPTERS: dict[str, Adapter] = {
-    adapter.kind: adapter for adapter in (_AshbyAdapter(), _GreenhouseAdapter(), _LeverAdapter(), _WorkableAdapter())
+    adapter.kind: adapter for adapter in (
+        _AshbyAdapter(), _GreenhouseAdapter(), _LeverAdapter(), _WorkableAdapter(),
+        _SmartRecruitersAdapter(),
+    )
 }
