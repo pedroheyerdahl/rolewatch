@@ -38,7 +38,7 @@ with retired employer regions during rollout. Version 5 pauses retired
 schedule types. Re-enter any affected pay or employer location preferences
 in Settings.
 
-For version 6, stop the previous worker before the API migrates the database.
+For version 7, stop the previous worker before the API migrates the database.
 The migration removes demo fixtures and the importer's known-opening list.
 Verify `OPENAI_API_KEY` is set on both services before restarting the worker.
 

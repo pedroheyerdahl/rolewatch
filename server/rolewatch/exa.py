@@ -131,7 +131,7 @@ def verify_leads(run_id, stop_failure=None, *, urls=None, include_boards=True):
             """SELECT * FROM discovery_leads WHERE run_id=%s AND state='pending'
                 AND (%s::text[] IS NULL OR url=ANY(%s::text[]))""", (run_id, urls, urls),
         ).fetchall()
-        sources = {row["url"]: row for row in conn.execute("SELECT * FROM sources")}
+        sources = {row["url"]: row for row in conn.execute("SELECT id,name,kind,url,watched FROM sources")}
     by_board = defaultdict(list)
     web_leads = []
     for lead in pending:

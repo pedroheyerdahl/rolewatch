@@ -25,6 +25,7 @@ def test_search_resumes_saved_review_and_preserves_application_history(disposabl
     monkeypatch.setattr(graph, "evaluate", evaluate)
     monkeypatch.setattr(worker, "discovery_run", lambda _: None)
     monkeypatch.setattr(worker, "collect", lambda _: postings)
+    monkeypatch.setattr(worker, "triage_titles", lambda *_: set())
 
     with TestClient(api.app) as client, ThreadPoolExecutor(max_workers=1) as pool:
         with store.db() as conn:

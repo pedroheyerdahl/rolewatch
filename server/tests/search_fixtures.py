@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rolewatch import collector, discovery, exa, store, web_postings, worker
+from rolewatch import collector, discovery, exa, graph, store, web_postings, worker
 from rolewatch.discovery import DiscoveryQuery, DiscoveryStep
 from rolewatch.worker import claim
 
@@ -74,6 +74,11 @@ def search_stack(api_client, monkeypatch, search_connections):
     monkeypatch.setattr(collector, "_fetch_json", lambda *_args, **_kwargs: {"jobs": []})
     monkeypatch.setattr(exa, "search", search)
     monkeypatch.setattr(exa, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
+    def read_titles(_model, schema):
+        assert schema is graph.TitleTriage
+        return SimpleNamespace(invoke=lambda _: {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": []}})
+
+    monkeypatch.setattr(graph, "reviewer", read_titles)
     monkeypatch.setattr(worker, "collect", lambda _source: [])
     return api_client, calls
 

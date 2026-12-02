@@ -722,7 +722,7 @@ def test_a_blocked_search_does_not_hold_up_the_next_workspace(disposable_databas
             slow_turn.result(timeout=4)
 
 
-def test_v6_removes_demo_data_and_keeps_imported_history(disposable_database, monkeypatch):
+def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, monkeypatch):
     from tests.search_fixtures import POSTING
 
     pending_id = store.posting_id(POSTING)
@@ -734,6 +734,7 @@ def test_v6_removes_demo_data_and_keeps_imported_history(disposable_database, mo
         saver.setup()
 
     with store.db() as conn:
+        conn.execute("INSERT INTO screening_usage VALUES (CURRENT_DATE, 3)")
         links_run = store.enqueue_run(conn, "links")
         demo_run = store.enqueue_run(conn, "demo")
         search_run = store.enqueue_run(conn, "search")
@@ -770,6 +771,7 @@ def test_v6_removes_demo_data_and_keeps_imported_history(disposable_database, mo
 
     store.initialize()
     with store.db() as conn:
+        assert conn.execute("SELECT used FROM screening_usage").fetchone() == {"used": 3}
         assert conn.execute("SELECT to_regclass('known_jobs') AS table_name").fetchone()["table_name"] is None
         assert {row["id"] for row in conn.execute("SELECT id FROM jobs")} == {"imported", pending_id}
         assert conn.execute("SELECT status FROM application_events").fetchall() == [{"status": "Incomplete"}]
