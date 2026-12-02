@@ -14,7 +14,8 @@ from langgraph.types import interrupt
 from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
-from .collector import EMPLOYMENT_HOURS, _COUNTRIES
+from .collector import EMPLOYMENT_HOURS
+from .countries import COUNTRIES
 from .config import SEARCH_MODEL
 from .criteria import BELOW_MINIMUM_REASON, criteria_from, employer_countries, quoted_pay_below_minimum, screening_criteria
 from .employer import research
@@ -355,7 +356,7 @@ def grounded_work_location(finding, sources):
     aliases = {"latam": "Latin America", "latin-america": "Latin America", "américa latina": "Latin America",
                "br": "Brazil", "brasil": "Brazil", "us": "United States", "usa": "United States", "u.s.": "United States",
                **dict.fromkeys(("global", "globally", "worldwide", "anywhere in the world", "anywhere"), "Anywhere")}
-    places = list(dict.fromkeys(aliases.get(place.casefold(), _COUNTRIES["names"].get(place, place))
+    places = list(dict.fromkeys(aliases.get(place.casefold(), COUNTRIES["names"].get(place, place))
                                 for place in finding.places))
     if "Anywhere" in places and (
         places != ["Anywhere"] or finding.arrangement != "remote"
@@ -370,7 +371,7 @@ def eligibility_result(card, eligibility, criteria, sources):
     remote = eligibility.remote.status if residence else "unknown"
     country = eligibility.employer.country
     remote_proof = citation(eligibility.remote, sources) if remote != "unknown" else None
-    employer_proof = citation(eligibility.employer, sources) if country in _COUNTRIES["names"] else None
+    employer_proof = citation(eligibility.employer, sources) if country in COUNTRIES["names"] else None
     if not remote_proof:
         remote = "unknown"
     if not employer_proof:
@@ -435,7 +436,7 @@ def evaluate(state: State):
         "workplace": posting.get("workplace"),
         "advertised_location": posting.get("location_evidence") or posting.get("location"),
         "sources": posting_sources(posting), "published_pay": posting["salary"],
-        "search_criteria": criteria, "residence_country": _COUNTRIES["names"].get(criteria["residence"]),
+        "search_criteria": criteria, "residence_country": COUNTRIES["names"].get(criteria["residence"]),
         "candidate_languages": profile["languages"], "profile_facts": facts,
         "work_history": work_history, "education": profile.get("education", []),
         "certifications": profile.get("certifications", []), "advertised_employment": posting.get("board_employment"),
@@ -517,7 +518,7 @@ def needs_research(state):
 def check_eligibility(state: State):
     posting = state["input"]["posting"]
     criteria = criteria_from(state["input"]["profile"])
-    country = _COUNTRIES["names"].get(criteria["residence"])
+    country = COUNTRIES["names"].get(criteria["residence"])
     initial = Eligibility.model_validate(state["eligibility"])
     need_remote, need_employer = eligibility_gaps(state["result"], criteria)
     if not country:

@@ -18,9 +18,9 @@ def test_saved_criteria_replace_the_defaults():
 
 
 def test_work_authorizations_allow_every_valid_country():
-    from rolewatch.collector import _COUNTRIES
+    from rolewatch.countries import COUNTRIES
 
-    countries = list(_COUNTRIES["names"])
+    countries = list(COUNTRIES["names"])
     assert len(countries) > 20
     assert SearchCriteria(authorized=[*countries, countries[0]]).authorized == countries
 

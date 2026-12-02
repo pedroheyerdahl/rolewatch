@@ -4,14 +4,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from rolewatch import collector, discovery, exa, web_postings, worker
+from rolewatch import discovery, discovery_leads, exa, source_http, web_postings, worker
 from rolewatch.discovery import DiscoveryQuery, DiscoveryStep
 from rolewatch.worker import claim
 
 
 @pytest.fixture
 def search_connections(monkeypatch, conn):
-    for module in (discovery, exa, worker):
+    for module in (discovery, discovery_leads, worker):
         monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
 
 
@@ -71,10 +71,10 @@ def search_stack(api_client, monkeypatch, search_connections):
     monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k:
                         SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=decide)))
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read_pages))
-    monkeypatch.setattr(exa, "hacker_news", lambda _previous: ([], 0, []))
-    monkeypatch.setattr(collector, "_fetch_json", lambda *_args, **_kwargs: {"jobs": []})
+    monkeypatch.setattr(discovery, "hacker_news", lambda _previous: ([], 0, []))
+    monkeypatch.setattr(source_http, "fetch_json", lambda *_args, **_kwargs: {"jobs": []})
     monkeypatch.setattr(exa, "search", search)
-    monkeypatch.setattr(exa, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
+    monkeypatch.setattr(discovery_leads, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
     monkeypatch.setattr(worker, "collect", lambda _source: [])
     return api_client, calls
 
@@ -87,7 +87,7 @@ def start_search(client, conn):
 
 
 def run_exact_links(conn, *urls):
-    run_id = exa.enqueue_link_run(conn, urls)
+    run_id = discovery_leads.enqueue_link_run(conn, urls)
     run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
     worker.process_run(run)
     return run_id

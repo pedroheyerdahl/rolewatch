@@ -2,7 +2,8 @@ from contextlib import nullcontext
 
 import pytest
 
-from rolewatch import collector, exa, worker
+from rolewatch import collector, discovery_leads, worker
+from rolewatch.boards import workday
 from rolewatch.store import add_source, digest, enqueue_run, record_presence, record_status, version_posting
 
 from tests.search_fixtures import POSTING, run_exact_links
@@ -164,7 +165,7 @@ def test_board_fetch_cannot_publish_after_removal(api_client, search_connections
         assert api_client.delete(f"/api/sources/{board['id']}").status_code == 200
         return [collector._normalize(source, {"id": "first", "text": "Data Engineer", "hostedUrl": url})]
 
-    monkeypatch.setattr(exa if kind == "links" else worker, "collect", collect)
+    monkeypatch.setattr(discovery_leads if kind == "links" else worker, "collect", collect)
     for _ in range(2):
         if kind == "links":
             run_id = run_exact_links(conn, url)
@@ -199,12 +200,12 @@ def test_exact_links_use_normal_verification_without_running_a_broad_search(sear
     canonical = "https://job-boards.greenhouse.io/phdata/jobs/8084122"
     from rolewatch.collector import _normalize
 
-    monkeypatch.setattr(exa, "collect", lambda source: [_normalize(source, {
+    monkeypatch.setattr(discovery_leads, "collect", lambda source: [_normalize(source, {
         "id": 8084122, "title": "Machine Learning Solutions Architect", "absolute_url": canonical,
         "location": {"name": "LATAM - Remote"}, "content": "Build production AI systems.",
     })])
     for ordinal in range(2):
-        run_id = exa.enqueue_link_run(conn, [url, canonical])
+        run_id = discovery_leads.enqueue_link_run(conn, [url, canonical])
         run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
         worker.process_run(run)
         lead = conn.execute("SELECT url,job_id,state FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchone()
@@ -223,13 +224,13 @@ def test_exact_links_use_normal_verification_without_running_a_broad_search(sear
 
 def test_a_board_read_failure_only_marks_the_requested_leads(search_stack, monkeypatch, conn):
     first, second = (f"https://jobs.lever.co/partial-verification/job-{index}" for index in (1, 2))
-    run_id = exa.enqueue_link_run(conn, [first, second])
+    run_id = discovery_leads.enqueue_link_run(conn, [first, second])
 
     def unavailable(_):
         raise TimeoutError("Temporary connection failure")
 
-    monkeypatch.setattr(exa, "collect", unavailable)
-    exa.verify_leads(run_id, urls=[first])
+    monkeypatch.setattr(discovery_leads, "collect", unavailable)
+    discovery_leads.verify_leads(run_id, urls=[first])
     rows = conn.execute("SELECT url,state,failure_category FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()
     assert {row["url"]: (row["state"], row["failure_category"]) for row in rows} == {
         first: ("board_unavailable", "temporarily_unavailable"), second: ("pending", None),
@@ -252,7 +253,7 @@ def test_a_timed_out_requisition_keeps_other_results_and_existing_presence(
         return {"jobPostingInfo": {"jobReqId": requisition, "title": title, "canApply": True,
                                    "jobDescription": description}}
 
-    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    monkeypatch.setattr(workday, "fetch_json", fetch)
     initial = run_exact_links(conn, second)
     job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (initial,)).fetchone()["job_id"]
     timeout = True
@@ -270,7 +271,7 @@ def test_exact_ats_absence_clears_only_the_confirmed_source(search_stack, monkey
 
     first = "https://jobs.lever.co/presencefixture/first"
     sibling = "https://jobs.lever.co/presencefixture/sibling"
-    monkeypatch.setattr(exa, "collect", lambda source: [
+    monkeypatch.setattr(discovery_leads, "collect", lambda source: [
         _normalize(source, {"id": req, "text": title, "hostedUrl": url})
         for req, title, url in [("first", "Data Engineer", first), ("sibling", "Support Engineer", sibling)]
     ])
@@ -281,11 +282,11 @@ def test_exact_ats_absence_clears_only_the_confirmed_source(search_stack, monkey
     def unavailable(_):
         raise OSError("Temporary board outage")
 
-    monkeypatch.setattr(exa, "collect", unavailable)
+    monkeypatch.setattr(discovery_leads, "collect", unavailable)
     run_exact_links(conn, first)
     assert all(r["on_board"] for r in conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job,)))
 
-    monkeypatch.setattr(exa, "collect", lambda _: [])
+    monkeypatch.setattr(discovery_leads, "collect", lambda _: [])
     removed = run_exact_links(conn, first)
     assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s", (removed,)).fetchone()["state"] == "not_listed"
     presences = conn.execute("""SELECT j.url,s.source_id,s.on_board FROM job_sources s JOIN jobs j ON j.id=s.job_id
@@ -299,20 +300,20 @@ def test_exact_link_run_exposes_unverified_and_missing_results(search_stack, mon
     client, _ = search_stack
     web = "https://resultfixture.com/jobs/engineer"
     ats = "https://jobs.lever.co/resultfixture/removed"
-    workday = "https://abb.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
+    workday_url = "https://abb.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
 
     def collect(source, **_):
         if source["kind"] == "workday":
-            raise collector.WorkdayRateLimited(source["url"], 60, attempted=True)
+            raise workday.WorkdayRateLimited(source["url"], 60, attempted=True)
         return []
 
-    monkeypatch.setattr(exa, "get_live_pages", lambda _: {})
-    monkeypatch.setattr(exa, "collect", collect)
-    run_id = run_exact_links(conn, web, ats, workday)
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _: {})
+    monkeypatch.setattr(discovery_leads, "collect", collect)
+    run_id = run_exact_links(conn, web, ats, workday_url)
     result = next(row for row in client.get("/api/runs").json() if row["id"] == str(run_id))
     assert result["phase"] == "partial"
     assert result["link_results"] == [
-        {"url": workday, "state": "board_unavailable", "error": None},
+        {"url": workday_url, "state": "board_unavailable", "error": None},
         {"url": ats, "state": "not_listed", "error": "The opening was not listed on the employer board."},
         {"url": web, "state": "unverified", "error": "Fresh page content was unavailable."},
     ]

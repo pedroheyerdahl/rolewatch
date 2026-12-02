@@ -3,7 +3,7 @@ import json
 import pytest
 
 
-from rolewatch import config, employer, exa
+from rolewatch import collector, config, discovery, employer, exa, exa_client, source_http
 
 
 @pytest.mark.parametrize(("url", "kind", "req"), [
@@ -18,7 +18,7 @@ from rolewatch import config, employer, exa
     ("https://jobs.smartrecruiters.com/Talan/744000000000001-staff-data-engineer", "smartrecruiters", "744000000000001"),
 ])
 def test_resolves_exact_supported_opening(url, kind, req):
-    board, requisition = exa.ats_lead(url)
+    board, requisition = collector.ats_lead(url)
     assert board["kind"] == kind
     assert requisition == req
     assert "api.eu.lever.co" in board["url"] if ".eu." in url else True
@@ -36,7 +36,7 @@ def test_resolves_exact_supported_opening(url, kind, req):
     "https://vigil-global.breezy.hr/p/%2e%2e",
 ])
 def test_unknown_or_untrusted_urls_are_never_fetched_as_boards(url):
-    assert exa.ats_lead(url) is None
+    assert collector.ats_lead(url) is None
 
 
 def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(monkeypatch, exa_transport):
@@ -69,7 +69,7 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
 
 def test_no_key_fails_before_network(monkeypatch, exa_transport):
     monkeypatch.delenv("EXA_API_KEY", raising=False)
-    with pytest.raises(exa.SearchError, match="EXA_API_KEY"):
+    with pytest.raises(exa_client.ExaError, match="EXA_API_KEY"):
         exa.search("Test")
     assert not exa_transport.requests
 
@@ -122,8 +122,8 @@ def test_hacker_news_checks_only_new_posts_and_keeps_verifiable_links(monkeypatc
         "14.json": {"id": 14, "type": "job", "url": active, "deleted": True},
         "15.json": {"id": 15, "type": "job", "url": "https://untrusted.com/careers/role"},
     }
-    monkeypatch.setattr(exa, "_fetch_json", lambda url: responses[url.rsplit("/", 1)[-1]])
-    items, checked, leads = exa.hacker_news({11})
+    monkeypatch.setattr(source_http, "fetch_json", lambda url: responses[url.rsplit("/", 1)[-1]])
+    items, checked, leads = discovery.hacker_news({11})
     assert items == [11, 12, 13, 14, 15]
     assert checked == 4
     expected = [active] if missing else [active, trusted]

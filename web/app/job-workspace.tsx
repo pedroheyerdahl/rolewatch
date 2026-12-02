@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from './api-client';
 import { STATUSES, type JobBrowse, type JobDetail, type JobFacetName, type JobMetadata, type Run, type RunSummary } from './types';
-import { JobCard, JobFacet, SelectedJob, RunProgress } from './jobs-workflow';
+import { JobCard, JobFacet } from './job-list';
+import { RunProgress } from './run-progress';
+import { SelectedJob } from './selected-job';
 import { WorkspaceLink } from './workspace-link';
 import type { JOB_VIEWS } from './workspace-sidebar';
 import { OnboardingChecklist } from './onboarding-checklist';

@@ -100,7 +100,7 @@ separate [Settings tabs](../web/app/workspace.tsx), a dismissible
 [first-run checklist](../web/app/onboarding-checklist.tsx), and
 [grouped source issues](../web/tests/runs.spec.mjs) with technical details
 available on demand. Keep these flows in the regression checks as the design
-changes. Use [screening feedback](../web/app/jobs-workflow.tsx) for review of
+changes. Use [screening feedback](../web/app/screening-feedback.tsx) for review of
 individual screening decisions. Application history serves the separate job
 of tracking hiring outcomes.
 

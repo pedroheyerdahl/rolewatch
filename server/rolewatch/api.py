@@ -22,6 +22,7 @@ from . import resume
 from .auth import authenticated_workspace, pilot_enabled, workos_config
 from .collector import SOURCE_KINDS, watchable_board
 from .config import SEARCH_MODEL, search_ai_enabled
+from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, search_setup_error,
 )
@@ -733,8 +734,7 @@ def update_profile(profile: Profile):
 
 @app.get("/api/countries")
 def countries():
-    from .collector import _COUNTRIES
-    return {"countries": _COUNTRIES["names"], "regions": EMPLOYER_REGIONS, "subregions": EMPLOYER_SUBREGIONS}
+    return {"countries": COUNTRIES["names"], "regions": EMPLOYER_REGIONS, "subregions": EMPLOYER_SUBREGIONS}
 
 
 @app.get("/api/criteria")

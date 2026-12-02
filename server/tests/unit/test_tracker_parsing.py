@@ -1,7 +1,7 @@
 import zipfile
 
 from import_tracker import apply, load_tracker, posting_key, prepare
-from rolewatch.exa import ats_lead
+from rolewatch.collector import ats_lead
 
 
 def test_tracker_statuses_and_ats_identity_are_repeat_safe(tmp_path):

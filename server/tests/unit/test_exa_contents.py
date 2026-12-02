@@ -62,7 +62,7 @@ def test_shared_transport_preserves_stop_policy_for_search_and_contents(monkeypa
 
     monkeypatch.setenv('EXA_API_KEY', 'fixture')
     exa_transport.error = HTTPError('https://api.exa.ai', 429, '', {}, None)
-    with pytest.raises(exa.SearchError) as search_error:
+    with pytest.raises(exa_client.ExaError) as search_error:
         exa.search('query')
     with pytest.raises(exa_client.ContentsError) as contents_error:
         exa_client.get_live_pages(['https://example.test/job'])
@@ -76,7 +76,7 @@ def test_invalid_provider_responses_raise_in_both_flows(monkeypatch, exa_transpo
 
     monkeypatch.setenv('EXA_API_KEY', 'fixture')
     exa_transport.body = body
-    with pytest.raises(exa.SearchError) as search_error:
+    with pytest.raises(exa_client.ExaError) as search_error:
         exa.search('query')
     with pytest.raises(exa_client.ContentsError):
         exa_client.get_live_pages(['https://example.test/job'])

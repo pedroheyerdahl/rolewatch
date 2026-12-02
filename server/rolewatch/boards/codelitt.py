@@ -2,10 +2,11 @@
 from html.parser import HTMLParser
 import re
 
-from .collector import _fetch, _normalize, _plain
+from .. import source_http
+from .common import Adapter, extended_description, plain
 
-BOARD = 'https://hirelitt.codelitt.dev/careers'
-_OPENING = re.compile(r'/careers/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})')
+_HOST = 'hirelitt.codelitt.dev'
+_OPENING = re.compile(r'/careers/(?P<req>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})')
 
 
 class Listing(HTMLParser):
@@ -18,7 +19,7 @@ class Listing(HTMLParser):
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == 'a' and (match := _OPENING.fullmatch(attrs.get('href', ''))):
-            self.current = {'id': match.group(1), 'title': '', 'location': ''}
+            self.current = {'id': match['req'], 'title': '', 'location': ''}
         elif self.current and tag in ('h3', 'p'):
             self.field = 'title' if tag == 'h3' else 'location'
 
@@ -60,26 +61,34 @@ class Description(HTMLParser):
 
 
 def _page(url):
-    return _fetch(url, 'text/html').decode('utf-8')
+    return source_http.fetch(url, 'text/html').decode('utf-8')
 
 
-def collect(source):
+def _read_board(source):
+    board = source['url']
     listing = Listing()
-    listing.feed(_page(BOARD))
+    listing.feed(_page(board))
     # A changed or empty page cannot safely prove every previous job was removed.
     if not listing.rows or any(not row['title'].strip() for row in listing.rows):
         raise ValueError('Codelitt listing is empty or unrecognized')
-    postings = []
+    rows = []
     for row in listing.rows:
-        url = BOARD + '/' + row['id']
+        url = board + '/' + row['id']
         description = Description()
         description.feed(_page(url))
-        text = _plain(''.join(description.parts))
+        text = plain(''.join(description.parts))
         if not text:
             raise ValueError('Codelitt opening has no recognized description')
         apply_path = '/careers/' + row['id'] + '/apply'
         raw = {'id': row['id'], 'title': row['title'].strip(), 'url': url,
                'description': text, 'place_labels': [row['location'].strip()],
                'application_url': url + '/apply' if apply_path in description.links else None}
-        postings.append(_normalize(source, raw))
-    return postings
+        rows.append(raw)
+    return rows
+
+
+ADAPTER = Adapter(
+    ((_HOST,), re.compile(r"/(careers)/?"), ""),
+    opening=(_OPENING.pattern, f"https://{_HOST}/careers", "Codelitt"),
+    read_board=_read_board, description=extended_description,
+)

@@ -1,0 +1,87 @@
+import { useState } from 'react';
+import type { JobFacetOption, JobRow } from './types';
+
+const facetLabel = (value: string) => value === 'Decided not to apply' ? 'Skipped' : value;
+
+export function JobFacet({ label, options, selected, onChange, searchable = false }: {
+  label: string; options?: JobFacetOption[]; selected: string[];
+  onChange: (values: string[]) => void; searchable?: boolean;
+}) {
+  const [search, setSearch] = useState('');
+  const missing = selected.filter((value) => !options?.some((option) => option.value === value));
+  const choices = [...(options ?? []), ...missing.map((value) => ({ value, count: 0 }))]
+    .filter(({ value }) => facetLabel(value).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  return <details className="job-facet" name="job-facets"
+    onToggle={(event) => { if (!event.currentTarget.open) setSearch(''); }}
+    onBlur={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+    }}
+    onKeyDown={(event) => {
+      if (event.key === 'Escape') {
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector('summary')?.focus();
+      }
+    }}>
+    <summary aria-label={label + (selected.length ? `, ${selected.length} selected` : '')}>
+      <span>{label}{selected.length > 0 && <span> {selected.length}</span>}</span>
+    </summary>
+    <div className="facet-menu">
+      {searchable && <input type="search" aria-label={`Search ${label.toLowerCase()} options`} placeholder="Search options"
+        value={search} onChange={(event) => setSearch(event.currentTarget.value)} />}
+      <div className="facet-options">
+        {choices.length ? choices.map(({ value, count }) => <label key={value}>
+          <input type="checkbox" checked={selected.includes(value)} disabled={count === 0 && !selected.includes(value)}
+            onChange={(event) => onChange(event.currentTarget.checked ? [...selected, value] : selected.filter((item) => item !== value))} />
+          <span>{facetLabel(value)}</span>{options && <span className="facet-count">{count}</span>}
+        </label>) : <p>{options ? 'No options' : 'Loading options…'}</p>}
+      </div>
+    </div>
+  </details>;
+}
+
+export function JobDate({ job }: { job: JobRow }) {
+  const date = job.status_changed_at || job.posted_at || job.found_at;
+  if (!date) return null;
+  const label = job.status_changed_at ? 'Status updated' : job.posted_at ? 'Posted' : 'Found';
+  return <time dateTime={date}>{label} {new Date(date).toLocaleDateString(undefined, {
+    month: 'short', day: 'numeric', year: 'numeric',
+  })}</time>;
+}
+
+export function StatusBadge({ job }: { job: JobRow }) {
+  const label = job.screened_out ? 'Screened out' : job.status !== 'Not applied yet' ? facetLabel(job.status) :
+    job.restored ? 'Restored' : job.review_pending ? 'Needs review' : 'Ready to review';
+  return <span className={`tag ${label.toLowerCase().replaceAll(' ', '-')}`}>{label}</span>;
+}
+
+const fitLabels = {
+  role: { target: 'Matches brief', other: 'Outside brief', unclear: 'Unclear' },
+  requirements: { met: 'Met', gaps: 'Some gaps', unknown: 'Unconfirmed', conflict: 'Conflict' },
+  location: { eligible: 'Eligible', excluded: 'Ineligible', unknown: 'Unconfirmed' },
+  pay: { at_or_above_minimum: 'Cap meets minimum', below_minimum: 'Below minimum', unknown: 'Unconfirmed' },
+};
+
+export function JobFit({ job }: { job: JobRow }) {
+  const { fit, outcome } = job;
+  if (!fit) return null;
+  return <div className="job-fit">
+    {outcome === 'strong' && <strong>Strong fit</strong>}
+    {outcome === 'plausible' && <strong>Plausible fit</strong>}
+    <span>Role · {fitLabels.role[fit.role]}</span>
+    <span>Requirements · {fitLabels.requirements[fit.requirements]}</span>
+    <span>Location · {fitLabels.location[fit.location]}</span>
+    <span>Pay · {fitLabels.pay[fit.pay]}</span>
+  </div>;
+}
+
+export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: boolean; onOpen: () => void }) {
+  const unacted = job.status === 'Not applied yet';
+  const needsReview = unacted && job.review_pending;
+  return <button className={`job ${selected ? 'chosen' : ''}`} aria-pressed={selected} onClick={onOpen}>
+    <div className="jobtop"><span>{job.company}</span><StatusBadge job={job} /></div>
+    <h3>{job.title}</h3><div className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></div>
+    {unacted && <JobFit job={job} />}
+    {unacted && !needsReview && job.reason && <p>{job.reason}</p>}
+    {!unacted && job.next_action && <small className="job-activity">Next action · {job.next_action}</small>}
+  </button>;
+}

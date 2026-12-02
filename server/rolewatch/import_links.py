@@ -1,7 +1,7 @@
 """Queue exact employer posting URLs without running a broad search."""
 import argparse
 
-from .exa import enqueue_link_run
+from .discovery_leads import enqueue_link_run
 from .store import db
 
 
