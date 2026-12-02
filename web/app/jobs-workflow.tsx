@@ -13,12 +13,12 @@ function screeningLabel(outcome: string) {
 }
 
 export function JobFacet({ label, options, selected, onChange, searchable = false }: {
-  label: string; options: JobFacetOption[]; selected: string[];
+  label: string; options?: JobFacetOption[]; selected: string[];
   onChange: (values: string[]) => void; searchable?: boolean;
 }) {
   const [search, setSearch] = useState('');
-  const missing = selected.filter((value) => !options.some((option) => option.value === value));
-  const choices = [...options, ...missing.map((value) => ({ value, count: 0 }))]
+  const missing = selected.filter((value) => !options?.some((option) => option.value === value));
+  const choices = [...(options ?? []), ...missing.map((value) => ({ value, count: 0 }))]
     .filter(({ value }) => facetLabel(value).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   return <details className="job-facet" name="job-facets"
     onToggle={(event) => { if (!event.currentTarget.open) setSearch(''); }}
@@ -41,8 +41,8 @@ export function JobFacet({ label, options, selected, onChange, searchable = fals
         {choices.length ? choices.map(({ value, count }) => <label key={value}>
           <input type="checkbox" checked={selected.includes(value)} disabled={count === 0 && !selected.includes(value)}
             onChange={(event) => onChange(event.currentTarget.checked ? [...selected, value] : selected.filter((item) => item !== value))} />
-          <span>{facetLabel(value)}</span><span className="facet-count">{count}</span>
-        </label>) : <p>No options</p>}
+          <span>{facetLabel(value)}</span>{options && <span className="facet-count">{count}</span>}
+        </label>) : <p>{options ? 'No options' : 'Loading options…'}</p>}
       </div>
     </div>
   </details>;
@@ -220,8 +220,8 @@ function reasonOptions(options: Record<string, string>) {
   return Object.entries(options).map(([value, label]) => <option key={value} value={value}>{label}</option>);
 }
 
-export function SelectedJob({ id, prefetched, pollInterval, busy, onClose, onKeep, onApplication, onDecide }: {
-  id: string; prefetched?: boolean; pollInterval: number | false; busy: boolean; onClose: () => void;
+export function SelectedJob({ id, pollInterval, busy, onClose, onKeep, onApplication, onDecide }: {
+  id: string; pollInterval: number | false; busy: boolean; onClose: () => void;
   onKeep: (job: JobDetail) => void;
   onApplication: (job: JobDetail, status: string) => void;
   onDecide: (action: 'skip' | 'restore', reason: string, id: string, version: string, status: string) => void;
@@ -229,7 +229,6 @@ export function SelectedJob({ id, prefetched, pollInterval, busy, onClose, onKee
   const detail = useRef<HTMLElement>(null);
   const { data: job, error, refetch } = useQuery({
     ...apiQuery<JobDetail>(`jobs/${id}`, ['job', id]),
-    refetchOnMount: !prefetched,
     refetchInterval: pollInterval,
   });
 

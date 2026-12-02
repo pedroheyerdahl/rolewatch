@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { browseResponse, pollingJob, runSummary } from './responses.mjs';
+import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
+});
 
 test('skip and restore dialogs send the chosen reason and offer undo', async ({ page }) => {
   const job = { ...pollingJob, outcome: 'plausible' };

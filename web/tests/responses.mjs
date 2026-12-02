@@ -3,9 +3,8 @@ export const pollingJob = {
   status: 'Not applied yet', evidence: [], profile_facts: [], uncertainties: [],
 };
 
-export const browseResponse = jobs => ({
-  jobs, total: jobs.length, first_detail: jobs[0], totals: {}, facets: { title: [], place: [], status: [] },
-});
+export const browseResponse = jobs => ({ jobs, total: jobs.length });
+export const emptyMetadata = { totals: {}, facets: { title: [], place: [], status: [] } };
 
 export const runSummary = watching => ({
   watching,

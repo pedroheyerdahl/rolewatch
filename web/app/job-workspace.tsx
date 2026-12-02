@@ -1,8 +1,8 @@
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, apiQuery, displayDate, send } from './api-client';
-import { STATUSES, type JobBrowse, type JobDetail, type JobFacetName, type Run, type RunSummary } from './types';
+import { apiQuery, displayDate, send } from './api-client';
+import { STATUSES, type JobBrowse, type JobDetail, type JobFacetName, type JobMetadata, type Run, type RunSummary } from './types';
 import { JobCard, JobFacet, SelectedJob, RunProgress } from './jobs-workflow';
 import { WorkspaceLink } from './workspace-link';
 import type { JOB_VIEWS } from './workspace-sidebar';
@@ -15,7 +15,7 @@ const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
 export function JobWorkspace({ section, jobView, onTotalsChange }: {
   section: 'jobs' | 'runs';
   jobView: typeof JOB_VIEWS[number];
-  onTotalsChange: (totals: JobBrowse['totals']) => void;
+  onTotalsChange: (totals: JobMetadata['totals']) => void;
 }) {
   const searchParams = useSearchParams();
   const requestedDays = searchParams.get('days');
@@ -30,7 +30,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const requestedPay = searchParams.get('pay');
   const pay = requestedPay === 'published' || requestedPay === 'undisclosed' ? requestedPay : '';
   const eligibility = searchParams.get('eligibility') || '';
-  const query = new URLSearchParams({ queue, sort });
+  const query = new URLSearchParams({ queue });
   if (eligibility) query.set('eligibility', eligibility);
   if (q) query.set('q', q);
   if (pay) query.set('pay', pay);
@@ -38,11 +38,12 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   for (const [name, values] of Object.entries(filters)) {
     values.forEach((value) => query.append(name, value));
   }
-  const jobsQuery = query.toString();
+  const filtersQuery = query.toString();
+  const jobsQuery = `${filtersQuery}&sort=${sort}`;
   const viewKey = `${section}:${jobsQuery}`;
   const [pagination, setPagination] = useState({ viewKey, index: 0 });
   const page = pagination.viewKey === viewKey ? pagination.index : 0;
-  const [selection, setSelection] = useState<{ viewKey: string; id: string; prefetched?: boolean } | null>(null);
+  const [selection, setSelection] = useState<{ viewKey: string; id: string } | null>(null);
   const activeSelection = selection?.viewKey === viewKey ? selection : null;
   const selectedId = activeSelection?.id;
   const jobList = useRef<HTMLElement>(null);
@@ -68,30 +69,24 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   });
   const runSummary = summaryQuery.data;
   const watching = (runView === 'review' || runView === 'screened_out') && !!runSummary?.watching;
-  const prefetchedListing = useRef<JobBrowse | null>(null);
   const browseQuery = useQuery({
-    queryKey: ['jobs', jobsQuery, page],
+    ...apiQuery<JobBrowse>(`jobs/browse?${jobsQuery}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`,
+      ['jobs', 'browse', jobsQuery, String(page)]),
     enabled: section === 'jobs',
     subscribed: section === 'jobs',
-    queryFn: async ({ queryKey, signal }) => {
-      const firstLoad = !queryClient.getQueryData(queryKey);
-      const prefetch = firstLoad && window.matchMedia('(min-width: 761px)').matches;
-      const url = `jobs/browse?${jobsQuery}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`;
-      const result = await api<JobBrowse>(prefetch ? `${url}&include_first_detail=true` : url, { signal });
-      signal.throwIfAborted();
-      const first = result.first_detail;
-      if (prefetch && first && first.id === result.jobs[0]?.id && !queryClient.getQueryData(['job', first.id])) {
-        queryClient.setQueryData(['job', first.id], first);
-        prefetchedListing.current = result;
-      }
-      return result;
-    },
     refetchInterval: watching ? POLL_INTERVAL : false,
   });
   const listing = browseQuery.data;
+  const metadataQuery = useQuery({
+    ...apiQuery<JobMetadata>(`jobs/metadata?${filtersQuery}`, ['jobs', 'metadata', filtersQuery]),
+    enabled: section === 'jobs' && !!listing,
+    subscribed: section === 'jobs',
+    refetchInterval: watching ? POLL_INTERVAL : false,
+  });
+  const metadata = metadataQuery.data;
   const jobs = listing?.jobs ?? null;
   const pageCount = listing ? Math.ceil(listing.total / JOBS_PER_PAGE) : 0;
-  useEffect(() => { if (listing) onTotalsChange(listing.totals); }, [listing, onTotalsChange]);
+  useEffect(() => { if (metadata) onTotalsChange(metadata.totals); }, [metadata, onTotalsChange]);
   const firstId = jobs?.[0]?.id;
 
   useEffect(() => {
@@ -102,11 +97,9 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
 
   useEffect(() => {
     if (section === 'jobs' && firstId && !selectedId && window.matchMedia('(min-width: 761px)').matches) {
-      setSelection({ viewKey, id: firstId, prefetched: listing === prefetchedListing.current });
+      setSelection({ viewKey, id: firstId });
     }
-    // Only the first selection can reuse detail fetched with this browse response.
-    prefetchedListing.current = null;
-  }, [firstId, listing, section, selectedId, viewKey]);
+  }, [firstId, section, selectedId, viewKey]);
 
   const lastWatch = useRef({ runView, watching });
   useEffect(() => {
@@ -179,7 +172,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   });
 
   const visibleQueries = section === 'runs' ? [historyQuery]
-    : runView ? [browseQuery, summaryQuery] : [browseQuery];
+    : [browseQuery, ...(listing ? [metadataQuery] : []), ...(runView ? [summaryQuery] : [])];
   const queryError = visibleQueries.find(query => query.error)?.error?.message;
 
   function clearSelection() {
@@ -245,10 +238,10 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         }}><input type="search" name="q" defaultValue={q} aria-label="Search titles or companies" placeholder="Search titles or companies" onChange={event=>{
           if (!event.target.value && q) changeFilter('q', []);
         }}/><button type="submit" aria-label="Search jobs">⌕</button></form>
-        <JobFacet label="Status" options={listing?.facets.status ?? []} selected={filters.status} onChange={(values) => changeFilter('status', values)} />
+        <JobFacet label="Status" options={metadata?.facets.status} selected={filters.status} onChange={(values) => changeFilter('status', values)} />
         <details className="more-filters"><summary>Filters{otherFilters ? ` (${otherFilters})` : ''}</summary><div className="filter-options">
-        <JobFacet label="Title" options={listing?.facets.title ?? []} selected={filters.title} searchable onChange={(values) => changeFilter('title', values)} />
-        <JobFacet label="Location" options={listing?.facets.place ?? []} selected={filters.place} searchable onChange={(values) => changeFilter('place', values)} />
+        <JobFacet label="Title" options={metadata?.facets.title} selected={filters.title} searchable onChange={(values) => changeFilter('title', values)} />
+        <JobFacet label="Location" options={metadata?.facets.place} selected={filters.place} searchable onChange={(values) => changeFilter('place', values)} />
         <select aria-label="Work eligibility" value={eligibility} onChange={e => changeFilter('eligibility', e.target.value ? [e.target.value] : [])}>
           <option value="">Any eligibility</option><option value="eligible">Eligible location</option><option value="unknown">Unclear location</option><option value="excluded">Location excluded</option>
         </select>
@@ -291,7 +284,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
             <button className="quiet" disabled={page + 1 >= pageCount} onClick={() => changePage(page + 1)}>Next</button>
           </nav>}
         </section>
-        {activeSelection ? <SelectedJob key={activeSelection.id} id={activeSelection.id} prefetched={activeSelection.prefetched}
+        {activeSelection ? <SelectedJob key={activeSelection.id} id={activeSelection.id}
           pollInterval={watching ? POLL_INTERVAL : false} busy={busy} onClose={clearSelection}
           onKeep={keep} onApplication={application} onDecide={decide} /> :
           <aside className="jobdetail" aria-label="Job details"><div className="asideempty"><h3>Select a job</h3></div></aside>}

@@ -1,4 +1,4 @@
-import type { JobBrowse } from './types';
+import type { JobMetadata } from './types';
 import { WorkspaceLink } from './workspace-link';
 
 export const JOB_VIEWS = [
@@ -12,7 +12,7 @@ export function WorkspaceSidebar({ section, queue, setup, totals, signOutAction 
   section: string;
   queue: typeof JOB_VIEWS[number]['id'];
   setup: boolean;
-  totals?: JobBrowse['totals'];
+  totals?: JobMetadata['totals'];
   signOutAction?: () => Promise<void>;
 }) {
   return <aside className="app-sidebar">

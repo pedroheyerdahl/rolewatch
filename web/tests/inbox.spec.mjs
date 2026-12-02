@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { browseResponse, pollingJob, runSummary } from './responses.mjs';
+import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
+});
 
 test('workspace navigation only loads data shown in the destination', async ({ page }) => {
   const requested = [];
@@ -29,10 +33,7 @@ test('returning to the inbox refreshes auto-opened job details', async ({ page }
   let job = pollingJob;
   await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
   await page.route('**/api/runs', route => route.fulfill({ json: [] }));
-  await page.route('**/api/jobs/browse?*', route => {
-    const prefetch = new URL(route.request().url()).searchParams.has('include_first_detail');
-    return route.fulfill({ json: { ...browseResponse([job]), first_detail: prefetch ? job : null } });
-  });
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([job]) }));
   await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
 
   await page.goto('/');
@@ -65,7 +66,7 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
     await route.fulfill({ json });
   });
   await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({
-    json: state === 'complete' ? match : { ...pollingJob, outcome: state },
+    json: state === 'review' ? review : state === 'complete' ? match : { ...pollingJob, outcome: state },
   }));
   await page.route(`**/api/jobs/${pollingJob.id}/review`, route => {
     state = 'queued';
@@ -93,6 +94,47 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
     await expect(detail.getByText('Reassessment complete', { exact: true })).toBeVisible();
   } finally {
     releaseBrowse.resolve();
+  }
+});
+
+test('the first inbox page appears during polling while counts and detail are still loading', async ({ page }) => {
+  await page.clock.install();
+  const cards = Promise.withResolvers();
+  const extras = Promise.withResolvers();
+  let requests = 0;
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(true) }));
+  await page.route('**/api/jobs/browse?*', async route => {
+    requests++;
+    await cards.promise;
+    await route.fulfill({ json: browseResponse([pollingJob]) });
+  });
+  await page.route('**/api/jobs/metadata?*', async route => {
+    await extras.promise;
+    await route.fulfill({ json: { ...emptyMetadata, totals: { review: 1 } } });
+  });
+  await page.route(`**/api/jobs/${pollingJob.id}`, async route => {
+    await extras.promise;
+    await route.fulfill({ json: pollingJob });
+  });
+
+  try {
+    await page.goto('/');
+    await expect(page.getByText('Updates in progress', { exact: true })).toBeVisible();
+    await expect.poll(() => requests).toBe(1);
+    await page.clock.fastForward(4000);
+    cards.resolve();
+    await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
+    expect(requests).toBe(1);
+    const inbox = page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: /Job inbox/ });
+    await expect(inbox).toHaveText('Job inbox');
+    await expect(page.getByText('Loading job details…')).toBeVisible();
+
+    extras.resolve();
+    await expect(inbox).toContainText('1');
+    await expect(page.getByRole('complementary', { name: 'Job details' }).getByRole('heading', { name: 'Data Engineer' })).toBeVisible();
+  } finally {
+    cards.resolve();
+    extras.resolve();
   }
 });
 

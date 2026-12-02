@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { browseResponse, pollingJob, runSummary } from './responses.mjs';
+import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
 test('an older tab explains a stale decision and shows the updated application', async ({ page, context }) => {
   let submitted = false;
   const job = { ...pollingJob, outcome: 'plausible' };
   await context.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
+  await context.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
   await context.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse(submitted ? [] : [job]) }));
   await context.route(`**/api/jobs/${job.id}`, route => route.fulfill({
     json: { ...job, status: submitted ? 'Submitted' : job.status },

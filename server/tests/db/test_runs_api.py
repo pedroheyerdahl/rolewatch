@@ -39,25 +39,37 @@ def preset_jobs(conn, profile):
 
 
 def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(api_client, preset_jobs):
-    def statuses(queue, **filters):
-        resp = api_client.get("/api/jobs/browse", params={"workspace": "demo", "queue": queue, **filters})
-        assert resp.status_code == 200, resp.text
-        data = resp.json()
-        return data["total"], [r["value"] for r in data["facets"]["status"]]
+    def total(queue, **filters):
+        browse = api_client.get("/api/jobs/browse", params={"workspace": "demo", "queue": queue, **filters})
+        assert browse.status_code == 200, browse.text
+        assert browse.json().keys() == {"jobs", "total"}
+        return browse.json()["total"]
 
-    assert statuses("review") == (2, ["Needs review", "Ready to review"])
-    assert statuses("review", status="Needs review", title="AI Engineer", place="Remote · Location unclear")[0] == 1
-    assert statuses("applications") == (1, ["Submitted"])
-    assert statuses("all")[0] == 4
-    assert statuses("skipped", q="Preset test", pay="undisclosed")[0] == 1
-    assert statuses("review", pay="published")[0] == 0
-    assert statuses("review", eligibility="eligible")[0] == 2
-    assert statuses("review", eligibility="unknown")[0] == 0
+    assert total("review") == 2
+    assert total("review", status="Needs review", title="AI Engineer", place="Remote · Location unclear") == 1
+    assert total("applications") == 1
+    assert total("all") == 4
+    assert total("skipped", q="Preset test", pay="undisclosed") == 1
+    assert total("review", pay="published") == 0
+    assert total("review", eligibility="eligible") == 2
+    assert total("review", eligibility="unknown") == 0
+    applications = api_client.get("/api/jobs/metadata", params={"workspace": "demo", "queue": "applications"}).json()
+    assert applications["facets"]["status"] == [{"value": "Submitted", "count": 1}]
+    filtered = api_client.get("/api/jobs/metadata", params={
+        "workspace": "demo", "queue": "review", "status": "Needs review",
+    }).json()
+    assert filtered["totals"] == {"review": 2, "applications": 1, "screened_out": 0, "skipped": 1}
+    assert filtered["facets"]["status"] == [
+        {"value": "Needs review", "count": 1}, {"value": "Ready to review", "count": 1},
+    ]
+    assert filtered["facets"]["place"] == [
+        {"value": "Remote · Location unclear", "count": 1}, {"value": "Remote anywhere", "count": 0},
+    ]
     submitted = digest("fixture:preset:submitted")[:24]
     path = f"/api/jobs/{submitted}/application?workspace=demo"
     stale = api_client.put(path, json={"status": "Decided not to apply", "expected_status": "Not applied yet"})
     assert stale.status_code == 409
-    assert statuses("applications") == (1, ["Submitted"])
+    assert total("applications") == 1
     retry = api_client.put(path, json={"status": "Submitted", "expected_status": "Not applied yet"})
     assert retry.status_code == 200
 

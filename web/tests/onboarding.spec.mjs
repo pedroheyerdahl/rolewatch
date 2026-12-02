@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { browseResponse, runSummary } from './responses.mjs';
+import { browseResponse, emptyMetadata, runSummary } from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
   await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([]) }));
 });
 

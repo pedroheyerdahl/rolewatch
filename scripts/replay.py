@@ -49,6 +49,9 @@ def main():
     def browse(**filters):
         return request("jobs/browse?" + urlencode({"workspace": "demo", **filters}, doseq=True))
 
+    def facets(**filters):
+        return request("jobs/metadata?" + urlencode({"workspace": "demo", **filters}, doseq=True))["facets"]
+
     def detail(job_id):
         return request(f"jobs/{job_id}?workspace=demo")
 
@@ -70,18 +73,19 @@ def main():
     page = browse(limit=1)
     next_page = browse(limit=1, offset=1)
     assert len(page["jobs"]) == 1 and next_page["jobs"][0]["id"] != page["jobs"][0]["id"]
-    assert next_page["total"] == page["total"] == 6 and next_page["facets"] == page["facets"]
+    assert next_page["total"] == page["total"] == 6
     assert page["jobs"][0]["found_at"] and not page["jobs"][0]["posted_at"]
     assert browse(days=7, limit=1) == page
-    assert {r["value"]: r["count"] for r in listed["facets"]["title"]}[agent["title"]] == 2
+    inbox_facets = facets()
+    assert {r["value"]: r["count"] for r in inbox_facets["title"]}[agent["title"]] == 2
     assert agent["location"] == "Remote anywhere"
-    assert {r["value"]: r["count"] for r in listed["facets"]["place"]}["Remote anywhere"] == 3
+    assert {r["value"]: r["count"] for r in inbox_facets["place"]}["Remote anywhere"] == 3
     paused = detail(review)
     assert paused["review_question"]
     review_filters = {"status": "Needs review", "title": paused["title"], "place": paused["location"]}
     narrowed = browse(**review_filters)
     assert [row["id"] for row in narrowed["jobs"]] == [review] and narrowed["total"] == 1
-    assert sum(option["count"] for option in narrowed["facets"]["title"]) == 1
+    assert sum(option["count"] for option in facets(**review_filters)["title"]) == 1
     assert browse(**{**review_filters, "status": "Not applied yet"})["jobs"] == []
 
     if options.restart_worker:
