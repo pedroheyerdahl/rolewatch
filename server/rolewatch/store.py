@@ -16,11 +16,12 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .collector import _salary, ats_lead, posting_key, posting_location, validate_source
+from .collector import _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
 from .criteria import criteria_from, migrate_work_criteria
 from .retrieval import embedding_mode
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
+COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when the screening rules change so every open posting is assessed again.
 POLICY = "2026-12-agentic-v3"
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
@@ -358,12 +359,54 @@ def search_times(conn):
     return [value.strip() for value in os.getenv("ROLEWATCH_SEARCH_TIMES", "").split(",") if value.strip()]
 
 
+def search_rule(conn, *, lock=False):
+    return conn.execute("SELECT data->'search_schedule' AS rule FROM profile" +
+                        (" FOR UPDATE" if lock else "")).fetchone()["rule"]
+
+
 def profile_data(conn, *, lock=False) -> dict:
-    return conn.execute("SELECT data FROM profile" + (" FOR UPDATE" if lock else "")).fetchone()["data"]
+    from .resume import normalize_imported_fields
+
+    profile = conn.execute(
+        "SELECT data - 'onboarding_hidden' - 'search_schedule' AS data FROM profile" + (" FOR UPDATE" if lock else "")
+    ).fetchone()["data"]
+    return normalize_imported_fields(profile)
+
+
+COMPLETED_SEARCH = """EXISTS (
+    SELECT FROM runs WHERE kind='search' AND finished_at IS NOT NULL
+    AND (state='complete' OR (state='partial' AND EXISTS (
+        SELECT FROM jsonb_array_elements(sources) AS receipt
+        WHERE receipt->>'state'='ok' AND (
+            NOT starts_with(receipt->>'id', 'agent:') OR
+            (starts_with(receipt->>'id', 'agent:step:') AND NULLIF(receipt->>'query', '') IS NOT NULL)
+        )
+    )))
+)"""
+
+
+def inbox_onboarding(conn):
+    status = conn.execute(f"""
+        SELECT data ? 'criteria' AS brief_saved, COALESCE(jsonb_array_length(data->'facts') > 0, false) AS has_evidence,
+               {COMPLETED_SEARCH} AS search_completed, data @> '{{"onboarding_hidden":true}}' AS hidden
+        FROM profile
+    """).fetchone()
+    if status["brief_saved"] and status["has_evidence"] and status["search_completed"]:
+        status["hidden"] = True
+    return status
 
 
 def save_profile(conn, data: dict):
-    conn.execute("UPDATE profile SET data=%s", (Jsonb(data),))
+    # Keep dismissal, and remember completion if the user later removes their last profile fact.
+    conn.execute(f"""
+        UPDATE profile SET data=%s || CASE
+            WHEN data @> '{{"onboarding_hidden":true}}'
+              OR (NOT %s AND data ? 'criteria' AND jsonb_array_length(data->'facts') > 0 AND {COMPLETED_SEARCH})
+            THEN '{{"onboarding_hidden":true}}'::jsonb
+            ELSE '{{}}'::jsonb
+        END || CASE WHEN data ? 'search_schedule' THEN jsonb_build_object('search_schedule', data->'search_schedule')
+            ELSE '{{}}'::jsonb END
+    """, (Jsonb(data), bool(data.get("facts"))))
 
 
 def add_source(conn, name: str, kind: str, url: str) -> dict:
@@ -394,8 +437,10 @@ def employer_suppression(conn, posting: dict) -> str | None:
 
 
 def lead_suppression(conn, url: str, employer: str = "") -> str | None:
-    alias = " ".join(employer.split()).casefold()
-    if alias and conn.execute("SELECT 1 FROM employer_exclusions WHERE name=%s", (alias,)).fetchone():
+    alias = " ".join(employer.split())
+    # Imported exclusion lists used Python casefold for their stored keys.
+    if alias and conn.execute(f"SELECT 1 FROM employer_exclusions WHERE name IN ({COMPANY_NAME_KEY_SQL.format('%s')}, %s)",
+                              (alias, alias.casefold())).fetchone():
         return "excluded"
     host = (urlsplit(url).hostname or "").casefold().rstrip(".")
     domains = conn.execute("SELECT name FROM employer_exclusions WHERE name LIKE 'domain:%'").fetchall()
@@ -418,8 +463,8 @@ def initialize():
 
 def _initialize_workspace(conn, *, legacy: bool):
     conn.execute(Path(__file__).with_name("schema.sql").read_text())
-    conn.execute("INSERT INTO profile(data,search_times) VALUES (%s,%s) ON CONFLICT DO NOTHING",
-                 (Jsonb({"facts": [], "languages": []}), None if legacy else []))
+    created = conn.execute("INSERT INTO profile(data,search_times) VALUES (%s,%s) ON CONFLICT DO NOTHING RETURNING singleton",
+                           (Jsonb({"facts": [], "languages": []}), None if legacy else [])).fetchone()
     # The legacy default rewrite must not overwrite an adopted profile's saved choices.
     profile = profile_data(conn) if legacy else {}
     if saved := profile.get("criteria"):
@@ -428,7 +473,7 @@ def _initialize_workspace(conn, *, legacy: bool):
             save_profile(conn, {**profile, "criteria": corrected})
     backfill_job_identities(conn)
     backfill_job_copies(conn)
-    if not conn.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
+    if created and not conn.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
         for source in STARTER_SOURCES:
             add_source(conn, *source)
 
@@ -458,7 +503,7 @@ def screening_content(posting: dict, *, ignore=()) -> dict:
 
 def screening_profile(profile: dict) -> dict:
     criteria = criteria_from(profile)
-    for field in ("titles", "skills", "avoid"):
+    for field in ("titles", "skills", "avoid", "employer_locations", "excluded_posting_languages", "employment_types"):
         criteria[field] = sorted(criteria[field], key=str.casefold)
     return {**profile, "criteria": criteria}
 
@@ -490,6 +535,8 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     job_id = posting_id(posting)
     # Raw ATS representations include display markup and volatile fetch metadata.
     material = {key: value for key, value in posting.items() if key != "raw"}
+    if employment := posting_employment(raw, posting.get("description") or ""):
+        material["employment"] = employment
     model = os.getenv("ROLEWATCH_MODEL", "") if mode == "model" else ""
     context = [profile, POLICY, mode, model, embedding_mode(mode)]
     version = digest([material, *context])

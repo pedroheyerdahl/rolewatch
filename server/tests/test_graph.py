@@ -22,6 +22,37 @@ def test_missing_eligibility_and_pay_preserve_candidate(postings):
     assert facts_gate(postings["modest"], DEMO_PROFILE) is None
 
 
+def test_posting_language_and_type_filters_are_opt_in(postings):
+    description = (
+        "Buscamos uma pessoa para desenvolver soluções sustentáveis para nossos clientes. "
+        "Você terá a oportunidade de atuar com uma equipe colaborativa e construir novas ferramentas. "
+        "Conheça nossos benefícios e participe do processo seletivo."
+    )
+    posting = {**postings["data"], "description": description, "raw": {"employmentType": "PART_TIME"}}
+    assert facts_gate(posting, DEMO_PROFILE) is None
+
+    language = {**DEMO_PROFILE, "criteria": {"excluded_posting_languages": ["pt"]}}
+    assert "language" in facts_gate(posting, language)["reason"]
+    assert facts_gate({**posting, "description": "Descrição em português"}, language) is None
+
+    full_time = {**DEMO_PROFILE, "criteria": {"employment_types": ["full-time"]}}
+    assert "employment type" in facts_gate(posting, full_time)["reason"]
+    assert facts_gate({**posting, "raw": {}}, full_time) is None
+    assert facts_gate({**posting, "raw": {"employmentType": ["FULL_TIME", "PART_TIME"]}}, full_time) is None
+
+
+def test_empty_language_probabilities_leave_the_posting_eligible(monkeypatch, postings):
+    from types import SimpleNamespace
+
+    detector = graph.language_detector().create()
+    detector.langprob = [1 / len(detector.langlist)] * len(detector.langlist)
+    monkeypatch.setattr(graph, "language_detector", lambda: SimpleNamespace(create=lambda: detector))
+    posting = {**postings["data"], "description": "Build reliable data pipelines for internal analytics teams. " * 3}
+    profile = {**DEMO_PROFILE, "criteria": {"excluded_posting_languages": ["pt"]}}
+    assert detector.get_probabilities() == []
+    assert facts_gate(posting, profile) is None
+
+
 def test_fabricated_quote_and_profile_anchor_are_rejected():
     good = dict(outcome="strong", reason="Central production retrieval ownership.",
                 evidence=[{"quote": "Own production retrieval", "fact_ids": ["context"]}], uncertainties=[])
@@ -83,6 +114,29 @@ def test_ungrounded_model_output_raises_so_the_worker_retries(monkeypatch, posti
     state = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}, "profile_facts": []}
     with pytest.raises(ValueError):
         graph.evaluate(state)
+
+
+def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings):
+    duty = "Build and own production agent orchestration"
+    terms = "Contratação exclusivamente CLT no Brasil."
+    posting = {**postings["agent"], "description": duty + "\n" + terms}
+    parsed = dict(outcome="strong", reason="Owns agent orchestration.", uncertainties=[],
+                  evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target",
+                  central_duty=duty, review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
+                  local_payroll_quote=terms)
+    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
+    monkeypatch.setattr(graph, "reviewer", model_reply(parsed)[1])
+
+    def assess(exclude):
+        return graph.evaluate({
+            "input": {"posting": posting, "profile": {**DEMO_PROFILE, "criteria": {"exclude_local_payroll": exclude}}},
+            "profile_facts": DEMO_PROFILE["facts"],
+        })["assessment"]
+
+    assert assess(False)["outcome"] == "strong"
+    assert assess(True)["evidence"][0]["quote"] == terms
+    parsed["local_payroll_quote"] = "This line was invented."
+    assert assess(True)["outcome"] == "strong"
 
 
 def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evidence():

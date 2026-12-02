@@ -2,6 +2,7 @@
 import type { Evidence, FeedbackEntry, JobDetail, JobFacetOption, JobRow, Run } from './types';
 import { STATUSES } from './types';
 import { api, displayDate } from './api-client';
+import { WorkspaceLink } from './workspace-link';
 import { useEffect, useRef, useState } from 'react';
 
 const facetLabel = (value: string) => value === 'Decided not to apply' ? 'Skipped' : value;
@@ -72,6 +73,18 @@ export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: bool
   </button>;
 }
 
+function sourceFailureLabel(error: string) {
+  const code = error.match(/\b(?:HTTP(?:\/\d+(?:\.\d+)?)?(?:\s+error)?|status(?:\s+code)?|(?:client|server)\s+error)\s*[:'"]?\s*([45]\d{2})\b/i)?.[1] ??
+    error.match(/\b([45]\d{2})\s+(?:client|server)\s+error\b/i)?.[1];
+  if (code === '429' || /too many requests/i.test(error)) return 'rate-limited';
+  if (code === '403') return 'blocked';
+  if (code === '404' || code === '410') return 'no longer available';
+  if (code?.startsWith('5') || /timeout|timed out|connection|network is unreachable|name resolution/i.test(error)) {
+    return 'temporarily unavailable';
+  }
+  return 'failed';
+}
+
 export function RunProgress({ run, earlierPending }: { run: Run; earlierPending: number }) {
   const phases = { queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening', ready: 'Ready', partial: 'Partial results', error: 'Search failed' };
   const linkStates: Record<string, string> = {
@@ -81,9 +94,26 @@ export function RunProgress({ run, earlierPending }: { run: Run; earlierPending:
   };
   const processed = run.new_versions - run.pending_assessments;
   const startedScreening = run.phase !== 'queued' && run.phase !== 'collecting' && run.new_versions > 0;
+  const failures = new Map<string, Run['source_failures']>();
+  for (const source of run.source_failures) {
+    const label = sourceFailureLabel(source.error ?? '');
+    const group = failures.get(label);
+    if (group) group.push(source);
+    else failures.set(label, [source]);
+  }
+  const finishedSearch = run.kind === 'search' && (run.phase === 'ready' || run.phase === 'partial');
+  const hasResults = run.matches > 0 || run.waiting_for_review > 0;
   return <section className="run-progress" aria-label="Search progress">
     <div className="run-progress-head"><strong>{displayDate(run.created_at)}</strong><span aria-live="polite">{phases[run.phase]}{run.finished_at && ` · ${displayDate(run.finished_at)}`}</span></div>
-    <p className="search-outcomes">{run.matches} {run.matches === 1 ? 'match' : 'matches'} · {run.waiting_for_review} need review</p>
+    <p className="search-outcomes">{finishedSearch && !hasResults ? 'This run recorded no matches or review requests.' :
+      `${run.matches} ${run.matches === 1 ? 'match' : 'matches'} · ${run.waiting_for_review} need review`}</p>
+    {finishedSearch && <p className="search-outcomes">
+      <WorkspaceLink href="/">Open job inbox</WorkspaceLink>
+      {run.phase === 'partial' && ' Some checks did not finish. See run details.'}
+    </p>}
+    {run.kind === 'search' && run.phase === 'error' && <p className="search-outcomes">
+      This search could not finish. <a href="#run-search">Run search again</a>
+    </p>}
     {earlierPending > 0 && <p className="search-outcomes">{earlierPending} jobs still screening from earlier searches</p>}
     {startedScreening && <label className="screening-progress">
       <span>{processed} of {run.new_versions} processed</span>
@@ -101,7 +131,6 @@ export function RunProgress({ run, earlierPending }: { run: Run; earlierPending:
           <div><dt>Assessments reused</dt><dd>{run.postings.reused ?? 0}</dd></div>
         </>}
         {run.failed_assessments > 0 && <div><dt>Jobs we couldn't check</dt><dd>{run.failed_assessments}</dd></div>}
-        {run.source_failures.length > 0 && <div><dt>Sources unavailable</dt><dd>{run.source_failures.length}</dd></div>}
       </dl>
       {!!run.link_results?.length && <ul className="run-link-results" aria-label="Posting links">
         {run.link_results.map(({ url, state, error }) => <li key={url}>
@@ -110,8 +139,17 @@ export function RunProgress({ run, earlierPending }: { run: Run; earlierPending:
           {error && <div>{error}</div>}
         </li>)}
       </ul>}
-      {run.source_failures.length > 0 && <ul>{run.source_failures.map(({ name, error }) =>
-        <li key={`${name}:${error}`}>{name} — {error}</li>)}</ul>}
+      {failures.size > 0 && <>
+        <ul aria-label="Source issues">{Array.from(failures, ([label, sources]) => <li key={label}>
+          <strong>{sources.length} {sources.length === 1 ? 'source' : 'sources'} {label}</strong>
+          <div>{sources.map(source => source.name).join(', ')}</div>
+        </li>)}</ul>
+        <details className="source-details">
+          <summary>Technical source details</summary>
+          <ul>{run.source_failures.map(({ name, error }, index) =>
+            <li key={index}>{name}{error && `: ${error}`}</li>)}</ul>
+        </details>
+      </>}
     </details>
   </section>;
 }

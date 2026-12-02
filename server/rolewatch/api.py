@@ -1,5 +1,6 @@
 """Local HTTP interface for Rolewatch."""
 import json
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Literal
@@ -7,6 +8,7 @@ from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from openai import OpenAIError
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, field_validator
 
@@ -14,11 +16,16 @@ from . import resume
 from .auth import authenticated_workspace, pilot_enabled, workos_config
 from .baseline import router as baseline_router
 from .calibration import review_scores
-from .collector import SOURCE_KINDS
-from .criteria import SearchCriteria, criteria_from
+from .collector import SOURCE_KINDS, watchable_board
+from .criteria import (
+    EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, LEGACY_EMPLOYER_REGIONS, SearchCriteria, Term,
+    criteria_from, employer_location_rule,
+)
+from .discovery import suggest_search_targets
 from .queues import DEMO_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, OPEN, REAL_JOB, SCREENED_OUT, TO_REVIEW, VISIBLE
-from .store import (STATUSES, add_source, bind_connection_pool, connection_pool, db, enqueue_run, initialize,
-                    initialize_pilot, profile_data, record_status, save_profile, search_times)
+from .schedule import SEARCH_ZONE, SearchSchedule, public_schedule
+from .store import (COMPANY_NAME_KEY_SQL, STATUSES, add_source, bind_connection_pool, connection_pool, db, enqueue_run, inbox_onboarding,
+                    initialize, initialize_pilot, profile_data, record_status, save_profile, search_rule, search_times)
 
 
 @asynccontextmanager
@@ -81,6 +88,10 @@ class Fact(BaseModel):
 class Profile(BaseModel):
     facts: list[Fact] = Field(max_length=80)
     languages: list[str] = Field(max_length=20)
+    missing_skills: list[Term] | None = Field(default=None, max_length=80)
+    work_history: list[resume.WorkRole] | None = Field(default=None, max_length=40)
+    education: list[resume.Credential] | None = Field(default=None, max_length=40)
+    certifications: list[resume.Credential] | None = Field(default=None, max_length=40)
 
     @field_validator("facts")
     @classmethod
@@ -90,35 +101,50 @@ class Profile(BaseModel):
         return facts
 
 
+class SearchTargetPrompt(BaseModel):
+    prompt: str = Field(default="", max_length=2000)
+
+
 class SourceRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     kind: Literal[SOURCE_KINDS]
     url: str = Field(min_length=1, max_length=1000)
 
 
-class SearchSchedule(BaseModel):
-    times: list[str] = Field(max_length=24)
+class WatchCompanyRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    url: str = Field(min_length=1, max_length=1000)
 
-    @field_validator("times")
-    @classmethod
-    def daily_times(cls, times):
-        for value in times:
-            if datetime.strptime(value, "%H:%M").strftime("%H:%M") != value:
-                raise ValueError("Use 24-hour times such as 08:00")
-        return sorted(set(times))
+
+class BlockCompanyRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    blocked: bool
 
 
 @app.get("/api/schedule")
 def get_schedule():
     with db() as conn:
+        if rule := search_rule(conn):
+            return public_schedule(rule, now=datetime.now(SEARCH_ZONE))
         return {"times": search_times(conn)}
 
 
 @app.put("/api/schedule")
 def set_schedule(schedule: SearchSchedule):
     with db() as conn:
-        conn.execute("UPDATE profile SET search_times=%s", (schedule.times,))
-    return schedule
+        if schedule.mode == "daily":
+            conn.execute("UPDATE profile SET search_times=%s, data=data - 'search_schedule'", (schedule.times,))
+            return {"times": schedule.times}
+        previous = search_rule(conn, lock=True)
+        now = datetime.now(SEARCH_ZONE)
+        try:
+            rule = schedule.stored(now, previous=previous)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if previous != rule:
+            conn.execute("UPDATE profile SET search_times=ARRAY[]::text[], data=jsonb_set(data, '{search_schedule}', %s)",
+                         (Jsonb(rule),))
+        return public_schedule(rule, now=now)
 
 
 @app.get("/api/health")
@@ -200,8 +226,9 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
             if titles:
                 scores = review_scores(conn, [row["title"] for row in titles])
         params["preferences"] = Jsonb(scores)
-        params["prefer_abroad"] = criteria.get("employer_preference") == "abroad"
-        params["residence"] = criteria.get("residence", "")
+        employer_mode, employer_countries = employer_location_rule(criteria)
+        params["prefer_outside"] = employer_mode == "prefer-outside"
+        params["employer_countries"] = sorted(employer_countries)
         rows = conn.execute(f"""
         WITH entries AS (
             SELECT j.id, j.title,
@@ -230,7 +257,8 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
             SELECT j.id, {sort_date} AS job_date,
                 CASE WHEN %(sort)s='newest' THEN COALESCE({POSTED}, {FOUND}) END AS newest_at,
                 CASE %(queue)s WHEN 'applications' THEN {STATUS_CHANGED} WHEN 'review' THEN {FOUND} END AS queue_date,
-                COALESCE(%(prefer_abroad)s AND COALESCE(a.result->>'employer_hq_country', j.posting->>'employer_hq_country') <> %(residence)s, false) AS hq_preference,
+                COALESCE(%(prefer_outside)s AND COALESCE(a.result->>'employer_hq_country', j.posting->>'employer_hq_country')
+                    <> ALL(%(employer_countries)s::text[]), false) AS hq_preference,
                 COALESCE((%(preferences)s::jsonb ->> j.title)::float, 0) AS preference
             {JOBS} JOIN filtered f ON f.id=j.id
         ), page AS (
@@ -462,7 +490,7 @@ RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(failure), '[]') FROM (
 
 
 @app.get("/api/runs/latest")
-def latest_run(workspace: Workspace = "real"):
+def latest_run(workspace: Workspace = "real", include_onboarding: bool = False):
     demo = workspace == "demo"
     with db() as conn:
         row = conn.execute(f"""
@@ -476,8 +504,24 @@ def latest_run(workspace: Workspace = "real"):
                    ) AS watching
             FROM (SELECT id,created_at,finished_at,state,sources {RECENT_RUNS} LIMIT 1) r
         """, (demo, demo)).fetchone()
-    watching = row.pop("watching") if row else False
-    return {"latest": row, "watching": watching}
+        summary = {"latest": row, "watching": row.pop("watching") if row else False}
+        if include_onboarding and not demo:
+            summary["latest_search"] = conn.execute(f"""
+                SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase
+                FROM runs r WHERE r.kind='search' ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+            """).fetchone()
+            summary["onboarding"] = inbox_onboarding(conn)
+        return summary
+
+
+@app.post("/api/onboarding/dismiss")
+def dismiss_onboarding():
+    with db() as conn:
+        conn.execute("""
+            UPDATE profile SET data=data || '{"onboarding_hidden":true}'
+            WHERE NOT data @> '{"onboarding_hidden":true}'
+        """)
+    return {"hidden": True}
 
 
 @app.get("/api/runs")
@@ -523,8 +567,66 @@ def create_source(source: SourceRequest):
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.get("/api/companies")
+def companies():
+    with db() as conn:
+        watched = conn.execute("SELECT id,name,kind,url FROM sources ORDER BY lower(name), url").fetchall()
+        blocked = conn.execute("SELECT name FROM employer_exclusions ORDER BY name").fetchall()
+    return {"watched": watched, "blocked": [row["name"] for row in blocked]}
+
+
+@app.post("/api/companies/watch", status_code=201)
+def watch_company(company: WatchCompanyRequest):
+    try:
+        kind, url = watchable_board(company.url.strip())
+        if not (name := " ".join(company.name.split())):
+            raise ValueError("Enter the company name.")
+        with db() as conn:
+            return add_source(conn, name, kind, url)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.delete("/api/sources/{source_id}")
+def remove_source(source_id: str):
+    with db() as conn:
+        conn.execute("DELETE FROM sources WHERE id=%s", (source_id,))
+    return {"removed": True}
+
+
+@app.put("/api/companies/block")
+def block_company(company: BlockCompanyRequest):
+    name = " ".join(company.name.split())
+    if not name:
+        raise HTTPException(422, "Enter the company name.")
+    with db() as conn:
+        name = conn.execute(f"SELECT {COMPANY_NAME_KEY_SQL.format('%s')} AS name", (name,)).fetchone()["name"]
+        if company.blocked:
+            conn.execute("INSERT INTO employer_exclusions(name) VALUES (%s) ON CONFLICT DO NOTHING", (name,))
+        else:
+            conn.execute("DELETE FROM employer_exclusions WHERE name=%s", (name,))
+    return {"name": name, "blocked": company.blocked}
+
+
+def update_skill_gaps(profile: dict, gaps: list[str] | None):
+    known = {fact["text"].removeprefix("Skill: ").casefold() for fact in profile["facts"]
+             if fact["id"].startswith("skill-")}
+    missing = {}
+    for skill in gaps if gaps is not None else profile.get("missing_skills", []):
+        key = skill.casefold()
+        if key not in known:
+            missing.setdefault(key, skill)
+    if missing:
+        profile["missing_skills"] = list(missing.values())
+    else:
+        profile.pop("missing_skills", None)
+
+
 def public_profile(data):
-    return {key: item for key, item in data.items() if key not in ("resume_evidence", "criteria")}
+    profile = {key: item for key, item in data.items() if key not in ("resume_evidence", "criteria")}
+    if "resume" in profile:
+        profile["resume"] = {key: value for key, value in profile["resume"].items() if key != "imported_work"}
+    return profile
 
 
 @app.get("/api/profile")
@@ -538,13 +640,25 @@ def update_profile(profile: Profile):
     languages = sorted({language.strip().casefold() for language in profile.languages if language.strip()})
     with db() as conn:
         saved = {**profile_data(conn, lock=True), "facts": profile.model_dump()["facts"], "languages": languages}
+        for key in ("work_history", "education", "certifications"):
+            rows = getattr(profile, key)
+            if rows is not None:
+                saved[key] = [row.model_dump() for row in rows]
+        try:
+            saved["facts"] = resume.profile_facts(saved)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        update_skill_gaps(saved, profile.missing_skills)
         save_profile(conn, saved)
     return public_profile(saved)
 
 
 @app.get("/api/countries")
-def countries():
+def countries(include_regions: bool = False):
     from .collector import _COUNTRIES
+    if include_regions:
+        return {"countries": _COUNTRIES["names"], "regions": EMPLOYER_REGIONS,
+                "subregions": EMPLOYER_SUBREGIONS, "legacy_regions": LEGACY_EMPLOYER_REGIONS}
     return _COUNTRIES["names"]
 
 
@@ -552,6 +666,21 @@ def countries():
 def get_criteria():
     with db() as conn:
         return criteria_from(profile_data(conn))
+
+
+@app.post("/api/profile/work-suggestions")
+def work_suggestions(request: SearchTargetPrompt):
+    model = os.getenv("ROLEWATCH_MODEL", "").strip()
+    if not model:
+        raise HTTPException(503, "AI suggestions are unavailable until a search model is configured.")
+    with db() as conn:
+        data = profile_data(conn)
+    if not any(data.get(key) for key in ("facts", "work_history", "education", "certifications")):
+        raise HTTPException(422, "Import a résumé or add and save profile experience first.")
+    try:
+        return suggest_search_targets(model, data, request.prompt)
+    except (OpenAIError, ValueError) as exc:
+        raise HTTPException(502, "AI could not suggest search targets. Try again.") from exc
 
 
 @app.put("/api/criteria")
@@ -623,5 +752,6 @@ def save_resume(request: resume.ResumeImport):
             saved = resume.merge(profile_data(conn, lock=True), request, datetime.now(timezone.utc).isoformat())
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        update_skill_gaps(saved, None)
         save_profile(conn, saved)
     return public_profile(saved)

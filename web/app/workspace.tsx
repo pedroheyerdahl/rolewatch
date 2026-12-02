@@ -1,39 +1,31 @@
 'use client';
 
-import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ComponentProps, FormEvent } from 'react';
+import type { FormEvent } from 'react';
 import { api, displayDate, send } from './api-client';
 import { STATUSES, type Criteria, type JobBrowse, type JobDetail, type JobFacetName, type Run, type RunSummary } from './types';
 import { JobCard, JobFacet, JobPanel, RunProgress, ScreeningFeedback } from './jobs-workflow';
 import { CriteriaEditor } from './criteria-workflow';
 import { ProfileEditor } from './profile-workflow';
 import RankingHistory from './ranking-history';
+import { WorkspaceLink } from './workspace-link';
+import { JOB_VIEWS, WorkspaceSidebar } from './workspace-sidebar';
+import { SearchSchedule } from './search-schedule';
+import { OnboardingChecklist } from './onboarding-checklist';
+import { CompanySettings } from './company-settings';
 
-const SETUP = { criteria: 'Search brief', profile: 'Résumé & skills' } as const;
+const SETUP = { profile: 'Profile', criteria: 'Search preferences', schedule: 'Schedule' } as const;
 const JOBS_PER_PAGE = 10;
 const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
-const JOB_VIEWS = [
-  { id: 'review', label: 'Job inbox' },
-  { id: 'applications', label: 'Applications' },
-  { id: 'screened_out', label: 'Screened out' },
-  { id: 'skipped', label: 'Skipped' },
-] as const;
 const terms = (values: string[]) => values.map((value) => value.trim()).filter(Boolean);
-
-function WorkspaceLink({ href, onNavigate, ...props }: ComponentProps<'a'> & { href: string; onNavigate?: () => void }) {
-  return <Link {...props} href={href} prefetch={false} onNavigate={event => {
-    event.preventDefault();
-    onNavigate?.();
-    window.history.pushState(null, '', href);
-  }} />;
-}
 
 export default function Workspace({ signOutAction }: { signOutAction?: () => Promise<void> }) {
   const searchParams = useSearchParams();
-  const view = searchParams.get('view');
+  const requestedView = searchParams.get('view');
+  const view = requestedView === 'companies' || (requestedView === 'profile' && searchParams.get('step') === 'preferences') ? 'criteria' : requestedView;
   const setup = view !== null && Object.hasOwn(SETUP, view);
+  const guidedSetup = searchParams.get('onboarding') === '1';
   const section = view === 'activity' || view === 'runs' ? 'runs'
     : setup || view === 'feedback' || view === 'baseline' ? view : 'jobs';
   const requestedDays = searchParams.get('days');
@@ -44,7 +36,8 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   };
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const queue = jobView.id;
-  const title = section === 'runs' ? 'Search runs' : setup ? 'Search setup' : section === 'feedback' ? 'Screening feedback' : section === 'baseline' ? 'Ranking history' : jobView.label;
+  const title = setup ? SETUP[section as keyof typeof SETUP] : section === 'runs' ? 'Search runs' :
+    section === 'feedback' ? 'Screening feedback' : section === 'baseline' ? 'Ranking history' : jobView.label;
   const q = searchParams.get('q') || '';
   const sort = searchParams.get('sort') === 'newest' ? 'newest' : 'recommended';
   const requestedPay = searchParams.get('pay');
@@ -113,8 +106,10 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
       const history = await api<Run[]>('runs');
       if (request === runRequest.current) setRuns(history);
     } else if (runView) {
-      const summary = await api<RunSummary>('runs/latest');
+      const summary = await api<RunSummary>(runView === 'review' ? 'runs/latest?include_onboarding=true' : 'runs/latest');
       if (request === runRequest.current) setRunSummary(summary);
+    } else {
+      setRunSummary(null);
     }
   }, [runView]);
 
@@ -161,8 +156,16 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
 
   useEffect(() => {
     if (section !== 'criteria' || criteria) return;
-    void api<Criteria>('criteria').then(setCriteria).catch(failed('Could not load search criteria'));
+    void api<Criteria>('criteria').then(next => {
+      setCriteria(next);
+    }).catch(failed('Could not load search preferences'));
   }, [section, criteria, failed]);
+
+  useEffect(() => {
+    if (section === 'criteria' && requestedView === 'companies') {
+      document.getElementById('companies')?.scrollIntoView();
+    }
+  }, [section, requestedView, criteria]);
 
   const openJob = useCallback(async (id: string, prefetched?: JobDetail | null) => {
     const request = ++detailRequest.current;
@@ -236,10 +239,15 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     event.preventDefault();
     return attempt('Could not save search criteria', async () => {
       if (!criteria) return;
-      setCriteria(await send<Criteria>('criteria', 'PUT', {
+      const saved = await send<Criteria>('criteria', 'PUT', {
         ...criteria, titles: terms(criteria.titles), skills: terms(criteria.skills), avoid: terms(criteria.avoid),
-      }));
-      setNotice({ text: 'Search brief saved.' });
+      });
+      setCriteria(saved);
+      setNotice({ text: 'Search preferences saved.' });
+      const currentView = new URLSearchParams(window.location.search);
+      if (guidedSetup && ['profile', 'criteria'].includes(currentView.get('view') ?? '') && currentView.get('onboarding') === '1') {
+        window.history.pushState(null, '', '/');
+      }
     });
   };
 
@@ -266,40 +274,43 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
 
   const otherFilters = filters.title.length + filters.place.length + Number(!!pay) + Number(!!eligibility) + Number(!!days);
   const filtered = !!(otherFilters || filters.status.length || q);
-  const latest = runSummary?.latest;
-  const sourceFailures = latest?.source_failure_count ?? 0;
+  const latest = runSummary?.latest_search === undefined ? runSummary?.latest : runSummary.latest_search;
+  const activeSearch = section === 'runs'
+    ? runs?.some(run => (run.kind === 'search' || run.kind === 'demo') && ACTIVE_PHASES.includes(run.phase))
+    : latest && ACTIVE_PHASES.includes(latest.phase);
+  const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
+  const showChecklist = onboarding && !onboarding.hidden && jobs !== null;
+  const checklistOwnsSearch = showChecklist && jobs?.length === 0 && !filtered && !onboarding.search_completed;
+  const firstRunEmpty = showChecklist && jobs?.length === 0 && !filtered && !latest;
   const monitorLabel = !runSummary ? 'Search runs' : !latest ? 'No searches yet' : latest.phase === 'error' ? 'Search failed' :
-    sourceFailures ? `${sourceFailures} source${sourceFailures === 1 ? '' : 's'} unavailable` :
-    latest.phase === 'partial' ? 'Partial results' : watching ? 'Search in progress' : 'Up to date';
-  const monitorWarning = latest && (latest.phase === 'partial' || latest.phase === 'error' || sourceFailures > 0);
+    activeSearch ? 'Search in progress' : latest.phase === 'partial' ? 'Partial results' :
+    watching ? 'Updates in progress' : 'Up to date';
+  const monitorWarning = latest && (latest.phase === 'partial' || latest.phase === 'error');
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
-    <div className="app-sidebar">
-      <WorkspaceLink className="brand" href="/"><span className="brand-mark" aria-hidden="true">◎</span>Rolewatch</WorkspaceLink>
-      <nav className="app-nav" aria-label="Workspace">
-        {JOB_VIEWS.map(({ id, label }) => <WorkspaceLink key={id} href={id === 'review' ? '/' : `/?queue=${id}`}
-          onNavigate={clearSelection} aria-current={section === 'jobs' && queue === id ? 'page' : undefined}>{label}{listing && <span className="nav-count">{listing.totals[id]}</span>}</WorkspaceLink>)}
-        <hr/><WorkspaceLink href="/?view=runs" onNavigate={clearSelection} aria-current={section === 'runs' ? 'page' : undefined}>Search runs</WorkspaceLink>
-        <WorkspaceLink href="/?view=criteria" onNavigate={clearSelection} aria-current={setup ? 'page' : undefined}>Search setup</WorkspaceLink>
-        <WorkspaceLink href="/?view=feedback" onNavigate={clearSelection} aria-current={section === 'feedback' ? 'page' : undefined}>Screening feedback</WorkspaceLink>
-      </nav>
-      {signOutAction && <form className="sign-out" action={signOutAction}><button type="submit" className="quiet">Sign out</button></form>}
-    </div>
+    <WorkspaceSidebar section={section} queue={queue} setup={setup} totals={listing?.totals}
+      onNavigate={clearSelection} signOutAction={signOutAction} />
     <main id="main-content" className="app-main" tabIndex={-1}>
     <header className="app-toolbar"><div><h1>{title}</h1></div>
       {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
-        {section === 'jobs' && <WorkspaceLink className={`monitor ${monitorWarning ? 'warning' : ''}`} href="/?view=runs">
+        {section === 'jobs' && <WorkspaceLink className={`monitor ${monitorWarning ? 'warning' : ''}`} href="/?view=runs" aria-label="Search runs">
           <strong>{monitorLabel}</strong>{latest && <small>{displayDate(latest.finished_at || latest.created_at)}</small>}</WorkspaceLink>}
-        <button disabled={busy || watching} onClick={() => void runSearch()}>Run search</button>
+        {!checklistOwnsSearch && <button id="run-search" disabled={busy || !!activeSearch} onClick={() => void runSearch()}>Run search</button>}
       </div>}
     </header>
-    {setup && <nav className="setup-tabs" aria-label="Search setup">{Object.entries(SETUP).map(([id, label]) =>
-      <WorkspaceLink key={id} href={`/?view=${id}`} aria-current={section === id ? 'page' : undefined}>{label}</WorkspaceLink>)}</nav>}
+    {setup && <nav className="setup-tabs" aria-label="Settings">{Object.entries(SETUP).map(([id, label]) =>
+      <WorkspaceLink key={id} href={`/?view=${id}`} onNavigate={clearSelection} aria-current={section === id ? 'page' : undefined}>{label}</WorkspaceLink>)}</nav>}
 
     {error && <div className="error" role="alert"><span>{error}</span><button className="quiet" onClick={() => { setError(''); void refreshView().catch(failed('Could not load Rolewatch')); }}>Retry</button></div>}
     {notice && <div className="notice" role="status">{notice.text}{notice.undo && <button className="quiet" disabled={busy} onClick={() => void undo()}>Undo</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button></div>}
 
-    {section === 'jobs' && <>
+    {showChecklist && <OnboardingChecklist status={onboarding} busy={busy} searching={!!activeSearch} onRun={() => void runSearch()}
+      onDismiss={() => void attempt('Could not dismiss the checklist', async () => {
+        await send('onboarding/dismiss', 'POST', {});
+        await refreshRuns();
+      })} />}
+
+    {section === 'jobs' && !firstRunEmpty && <>
       <div className="jobs-filters" role="group" aria-label="Filter jobs">
         <form key={queue+q} role="search" onSubmit={event => {
           event.preventDefault();
@@ -329,8 +340,10 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
       </div>
       <div className="list-heading"><span>{listing?.listKey === listKey ? `${listing.total} roles` : 'Loading roles…'}</span>
         {queue === 'review' && <div><label>Sort by <select value={sort} onChange={e=>changeFilter('sort', [e.target.value])}>
-          <option value="recommended">Recommended</option><option value="newest">Newest posting</option></select></label>
-          <WorkspaceLink href="/?view=baseline">Ranking history</WorkspaceLink></div>}</div>
+          <option value="recommended">Recommended</option><option value="newest">Newest posting</option></select></label></div>}
+        {(queue === 'screened_out' || queue === 'skipped') && <WorkspaceLink href="/?view=feedback">Screening feedback</WorkspaceLink>}
+      </div>
+      {queue === 'review' && jobs && jobs.length > 0 && <p className="inbox-guidance">Open a role to review the evidence behind its assessment.</p>}
       <div className="workspace">
         <section ref={jobList} className="jobs-list" aria-label={jobView.label}>
           {jobs === null ? <p className="empty-inline" role="status">Loading jobs…</p> :
@@ -338,7 +351,13 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
             <div className="empty"><h2>{filtered ? 'No jobs match these filters' :
               queue === 'review' ? 'No jobs to review' : queue === 'applications' ? 'No applications yet' :
                 queue === 'screened_out' ? 'No screened-out jobs' : 'No jobs yet'}</h2>
-              {queue === 'review' && runSummary && !latest && <p>Select Run search to check for new openings.</p>}
+              {filtered ? <WorkspaceLink href={`/?queue=${queue}`} onNavigate={clearSelection}>Clear filters</WorkspaceLink> :
+                queue === 'review' && runSummary && <p role="status">{latest?.phase === 'error'
+                  ? 'The latest search failed. Run search again or open Search runs for details.'
+                  : watching ? 'New results will appear here as screening finishes.'
+                  : latest?.phase === 'partial' ? 'The latest search was incomplete. See Search runs for details.'
+                  : latest?.phase === 'ready' ? 'The latest search finished with no roles to review.'
+                  : 'Select Run search to check for new openings.'}</p>}
             </div>}
           {pageCount > 1 && <nav className="pagination" aria-label="Job pages">
             <button className="quiet" disabled={page === 0} onClick={() => changePage(page - 1)}>Previous</button>
@@ -355,41 +374,25 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     </>}
 
     {section === 'baseline' && <RankingHistory />}
-    {section === 'criteria' && <CriteriaEditor criteria={criteria} busy={busy} onSave={saveCriteria} onChange={setCriteria} />}
-    {(visitedProfile || section === 'profile') && <div hidden={section !== 'profile'}><ProfileEditor /></div>}
+    {(visitedProfile || section === 'profile') && <div id="experience" hidden={section !== 'profile'}>
+      <ProfileEditor guidedSetup={guidedSetup} />
+    </div>}
+    {section === 'criteria' && <>
+      <CriteriaEditor criteria={criteria} busy={busy} onSave={saveCriteria} onChange={setCriteria}
+        continueOnSave={guidedSetup} />
+      <div id="companies"><CompanySettings /></div>
+    </>}
+    {section === 'schedule' && <>
+      <SearchSchedule />
+      <WorkspaceLink href="/?view=runs">View search runs</WorkspaceLink>
+    </>}
     {section === 'feedback' && <ScreeningFeedback key={notice?.text} />}
     {section === 'runs' && <section className="runs-page">
-      <SearchSchedule />
-      <h2>Recent runs</h2>
+      <div className="run-history-heading"><h2>Recent runs</h2><WorkspaceLink href="/?view=schedule">Manage schedule</WorkspaceLink></div>
       {runs === null && !error && <p>Loading search runs…</p>}
       {runs?.length === 0 && <p>No searches yet.</p>}
-      {runs?.map((run, i) => <RunProgress key={run.created_at} run={run} earlierPending={i === 0 ? runs.slice(1).reduce((n,r)=>n+r.pending_assessments,0) : 0}/>)}
+      {runs?.map((run, i) => <RunProgress key={run.id} run={run} earlierPending={i === 0 ? runs.slice(1).reduce((n,r)=>n+r.pending_assessments,0) : 0}/>)}
     </section>}
     </main>
   </div>;
-}
-
-function SearchSchedule() {
-  const [times, setTimes] = useState<string | null>(null);
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { void api<{times:string[]}>('schedule').then(s=>setTimes(s.times.join(', '))).catch(e=>setMessage(e.message)); }, []);
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const values = (times || '').split(',').map(t=>t.trim()).filter(Boolean);
-    if (values.some(t=>!/^([01]\d|2[0-3]):[0-5]\d$/.test(t))) { setMessage('Enter times as HH:MM, separated by commas.'); return; }
-    setBusy(true);
-    try {
-      const saved=await send<{times:string[]}>('schedule','PUT',{times:values});
-      setTimes(saved.times.join(', '));setMessage(saved.times.length ? 'Schedule saved.' : 'Scheduled searches paused.');
-    } catch (e) { setMessage(e instanceof Error ? e.message : 'Could not save schedule'); }
-    finally { setBusy(false); }
-  }
-  return <details className="panel schedule"><summary>Search schedule</summary>
-    <form onSubmit={save}>
-      <label>Daily times · São Paulo<input value={times ?? ''} disabled={times===null} placeholder="08:00, 19:00" onChange={e=>setTimes(e.target.value)}/></label>
-      <p>Use 24-hour times separated by commas. Leave blank to pause scheduled searches.</p>
-      <button disabled={busy || times===null}>Save schedule</button><span role="status">{message}</span>
-    </form>
-  </details>;
 }

@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS runs (
     new_versions integer NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS runs_recent ON runs ((kind='demo'), created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS runs_search_recent ON runs (created_at DESC, id DESC) WHERE kind='search';
 CREATE TABLE IF NOT EXISTS jobs (
     id text PRIMARY KEY,
     title text NOT NULL,

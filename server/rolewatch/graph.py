@@ -8,13 +8,15 @@ from functools import lru_cache
 from typing import Literal, TypedDict
 
 from langchain.chat_models import init_chat_model
+from langdetect import DetectorFactory, LangDetectException
+from langdetect.detector_factory import PROFILES_DIRECTORY
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from openai import APIError
 from pydantic import BaseModel, Field
 
-from .collector import _COUNTRIES
-from .criteria import criteria_from
+from .collector import _COUNTRIES, posting_employment
+from .criteria import criteria_from, employer_location_rule
 from .employer import research
 from .retrieval import retrieve
 from .store import db
@@ -59,6 +61,7 @@ class ModelAssessment(Assessment):
     eligibility: Eligibility
     employer_name: str | None = Field(default=None, max_length=100)
     pay_quote: str | None = Field(default=None, max_length=800)
+    local_payroll_quote: str | None = Field(default=None, max_length=800)
 
 
 class State(TypedDict, total=False):
@@ -112,8 +115,9 @@ Use supplied posting and profile facts only. Copy evidence exactly and contiguou
 from the job description and cite only supplied profile fact IDs. Strong and plausible
 need at least one relevant profile fact and an exact job-description quote. An
 exclusion needs a quoted duty, level, or mandatory requirement conflict. Missing
-retrieval evidence does not prove a missing skill. Check explicit requirements
-against the candidate languages and work authorization. Record remote scope and employer
+retrieval evidence does not prove a missing skill. A skill the candidate says they
+do not have is a conflict only when the job makes it mandatory. Check explicit
+requirements against the candidate languages and work authorization. Record remote scope and employer
 origin in eligibility. Use uncertainties only for work and applicant fit. The app displays
 eligibility caveats separately. Missing eligibility information leaves the fit outcome intact.
 For pay_quote, copy the full line or contiguous lines in the job description giving a
@@ -122,6 +126,12 @@ both endpoints for a range, an explicit US dollar denomination and the monthly o
 annual pay period. Use null for missing pay, ambiguous currency or period, lower-only
 amounts, or a range limited to a different market. A bare dollar sign is ambiguous.
 Assess fit independently of compensation. The app compares grounded pay to the minimum.
+For a search brief with exclude_local_payroll enabled, use local_payroll_quote only
+if the opening explicitly requires employment on local payroll in residence_country
+and gives no other hiring arrangement available there. A Brazilian opening explicitly
+requiring CLT employment qualifies. Full-time hours, employer location, benefits,
+and a payroll option alongside an available contractor option do not qualify.
+Copy the exact text that establishes this requirement. Otherwise use null.
 
 Use needs_review with a short review_question only when a plausible fit hinges on
 a quoted mandatory requirement only the applicant can settle. Do not ask the
@@ -178,15 +188,47 @@ def quoted_annual_usd_maximum(quote, description):
     return values[-1] * (12 if monthly else 1)
 
 
+@lru_cache(maxsize=1)
+def language_detector():
+    factory = DetectorFactory()
+    factory.set_seed(0)
+    factory.load_profile(PROFILES_DIRECTORY)
+    return factory
+
+
+def posting_language(description):
+    sample = description[:4000].strip()
+    if len(sample.split()) < 20:
+        return None
+    detector = language_detector().create()
+    detector.append(sample)
+    try:
+        best = next(iter(detector.get_probabilities()), None)
+    except LangDetectException:
+        return None
+    return best.lang.casefold() if best and best.prob >= 0.90 else None
+
+
 def facts_gate(posting: dict, profile: dict) -> dict | None:
-    """Apply only directly comparable compensation and explicit structured work mode."""
+    """Apply screening preferences using evidence available before model review."""
     if posting.get("workplace") in ("onsite", "hybrid") or (
             (posting.get("raw") or {}).get("demo") and posting.get("location_scope") == "excluded"):
         proof = posting.get("workplace") or posting.get("location_evidence") or posting.get("location", "")
         evidence = dict(quote=proof, fact_ids=[], source_url=posting.get("url"))
         return {**result("excluded", "The employer lists this opening as office-based or hybrid.", [evidence]),
                 "location_scope": "excluded", "remote_evidence": evidence}
-    return below_minimum(posting.get("salary_usd_max"), criteria_from(profile)["salary_minimum"],
+    criteria = criteria_from(profile)
+    if allowed := criteria["employment_types"]:
+        employment = posting.get("employment") or posting_employment(posting.get("raw") or {}, posting.get("description") or "")
+        if employment and set(employment["types"]).isdisjoint(allowed):
+            return result("excluded", "The advertised employment type is outside your preferences.",
+                          [dict(quote=employment["quote"], fact_ids=[], source_url=posting.get("url"))])
+    if excluded_languages := criteria["excluded_posting_languages"]:
+        description = posting.get("description") or ""
+        if posting_language(description) in excluded_languages:
+            return result("excluded", "The posting is primarily in a language you chose to exclude.",
+                          [dict(quote=description[:500], fact_ids=[], source_url=posting.get("url"))])
+    return below_minimum(posting.get("salary_usd_max"), criteria["salary_minimum"],
                          posting.get("salary"), posting.get("url"))
 
 
@@ -241,8 +283,9 @@ def citation(finding, sources):
 
 
 def eligibility_gaps(decision: dict, criteria: dict) -> tuple[bool, bool]:
+    _, countries = employer_location_rule(criteria)
     return (decision["location_scope"] == "unknown",
-            criteria["employer_preference"] == "exclude-local" and not decision.get("employer_hq_country"))
+            bool(countries) and not decision.get("employer_hq_country"))
 
 
 def eligibility_result(card, eligibility, criteria, sources):
@@ -261,12 +304,14 @@ def eligibility_result(card, eligibility, criteria, sources):
         data.update(employer_hq_country=country, employer_evidence=employer_proof)
     if card["outcome"] in ("excluded", "deferred"):
         return data
-    employer_required = criteria["employer_preference"] == "exclude-local"
+    employer_mode, countries = employer_location_rule(criteria)
     if remote == "excluded":
         return {**data, "outcome": "excluded", "reason": "The posting rules out remote work from your country of residence.",
                 "evidence": [remote_proof]}
-    if employer_required and country == criteria["residence"]:
-        return {**data, "outcome": "excluded", "reason": "The hiring employer is based in your country of residence.",
+    outside = employer_mode == "include" and country not in countries
+    excluded = employer_mode == "exclude" and country in countries
+    if country and countries and (outside or excluded):
+        return {**data, "outcome": "excluded", "reason": "The hiring employer’s headquarters is outside your location preferences.",
                 "evidence": [employer_proof]}
     need_remote, need_employer = eligibility_gaps(data, criteria)
     uncertainties = list(data["uncertainties"])
@@ -303,13 +348,20 @@ def evaluate(state: State):
         "search_criteria": criteria, "residence_country": _COUNTRIES["names"][criteria["residence"]],
         "candidate_languages": profile["languages"], "profile_facts": facts,
     }
+    if gaps := profile.get("missing_skills"):
+        data["candidate_missing_skills"] = gaps
     parsed, usage = invoke(reviewer(os.environ["ROLEWATCH_MODEL"]), PROMPT, data)
     assessment = ModelAssessment.model_validate(parsed)
     pay_gate = None
     if posting.get("salary_usd_max") is None:
         maximum = quoted_annual_usd_maximum(assessment.pay_quote, posting["description"])
         pay_gate = below_minimum(maximum, criteria["salary_minimum"], assessment.pay_quote, posting["url"])
-    card = pay_gate or grounded_model_result(assessment, posting["description"], facts)
+    payroll_gate = None
+    if (criteria["exclude_local_payroll"] and (quote := assessment.local_payroll_quote)
+            and len(quote.strip()) >= 5 and quote in posting["description"]):
+        payroll_gate = result("excluded", "The opening requires local payroll in your country of residence.",
+                              [dict(quote=quote, fact_ids=[], source_url=posting["url"])])
+    card = pay_gate or payroll_gate or grounded_model_result(assessment, posting["description"], facts)
     employer_name = assessment.employer_name
     if employer_name and employer_name not in posting["description"] and employer_name != posting["company"]:
         employer_name = None

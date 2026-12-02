@@ -14,6 +14,8 @@ export type JobDetail = JobRow & {
   restored_screening: { restored_from?: 'skipped'; version: string; outcome: string; reason: string; evidence: Evidence[]; screening_stage: string | null } | null;
 };
 export type Run = {
+  id: string;
+  kind: 'search' | 'demo' | 'live' | 'links';
   created_at: string;
   finished_at: string | null;
   new_versions: number;
@@ -28,14 +30,29 @@ export type Run = {
   current_assessment: { title: string; company: string } | null;
   phase: 'queued' | 'collecting' | 'screening' | 'ready' | 'partial' | 'error';
 };
+export type OnboardingStatus = {
+  brief_saved: boolean;
+  has_evidence: boolean;
+  search_completed: boolean;
+  hidden: boolean;
+};
 export type RunSummary = {
   latest: (Pick<Run, 'created_at' | 'finished_at' | 'phase'> & { source_failure_count: number }) | null;
+  latest_search?: Pick<Run, 'created_at' | 'finished_at' | 'phase'> | null;
+  onboarding?: OnboardingStatus;
   watching: boolean;
 };
-export type Profile = { facts: Fact[]; languages: string[]; resume?: { filename: string; imported_at: string; count: number } };
-export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; salary_reference: number; salary_preferred: number; salary_minimum: number; salary_target: number; residence: string; authorized: string[]; employer_preference: "any" | "abroad" | "exclude-local"; pay_period: "annual" | "monthly" };
-export type ResumeCandidate = { id: string; source: string; text: string; existing: boolean; retire_on_deselect: string | null; selected: boolean };
-export type ResumePreview = { filename: string; skills: string[]; candidates: ResumeCandidate[]; retired: { text: string; preserved: boolean }[] };
+export type WorkRole = { id: string; title: string; company: string; location?: string; period: string; responsibilities: string[] };
+export type Credential = { id: string; name: string; organization: string; period: string };
+export type Profile = { facts: Fact[]; languages: string[]; missing_skills?: string[];
+  work_history?: WorkRole[]; education?: Credential[]; certifications?: Credential[];
+  resume?: { filename: string; imported_at: string; count: number } };
+export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; salary_reference: number; salary_preferred: number; salary_minimum: number; salary_target: number; residence: string; authorized: string[]; employer_location_mode: 'any' | 'include' | 'exclude' | 'prefer-outside'; employer_locations: string[]; employment_types: string[]; excluded_posting_languages: string[]; exclude_local_payroll: boolean; pay_period: "annual" | "monthly" };
+export type ParsedResume = {
+  filename: string; skills: string[]; languages: string[];
+  work_history: WorkRole[]; education: Credential[]; certifications: Credential[];
+  unassigned_candidates: { source: string; text: string }[];
+};
 export type JobFacetName = 'title' | 'place' | 'status';
 export type JobFacetOption = { value: string; count: number };
 export type JobBrowse = {

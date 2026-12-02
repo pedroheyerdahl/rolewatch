@@ -76,7 +76,7 @@ class ExclusionConn:
         if sql.startswith("SELECT 1 FROM known_jobs"):
             return Result({"ok": True} if self.known else None)
         if sql.startswith("SELECT 1 FROM employer_exclusions"):
-            return Result({"ok": True} if params[0] in self.aliases else None)
+            return Result({"ok": True} if self.aliases.intersection((params[0].lower(), params[1])) else None)
         if sql.startswith("SELECT name FROM employer_exclusions"):
             return ResultRows([{"name": alias} for alias in self.aliases if alias.startswith("domain:")])
         raise AssertionError(sql)

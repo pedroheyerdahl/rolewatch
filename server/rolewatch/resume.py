@@ -1,7 +1,9 @@
 """Local résumé extraction and reviewable experience import."""
 from io import BytesIO
+from itertools import chain
 from pathlib import PurePath
 import re
+from unicodedata import normalize
 from zipfile import BadZipFile, ZipFile
 from xml.etree import ElementTree
 
@@ -9,6 +11,7 @@ from pydantic import BaseModel, Field
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from .criteria import Term, WorkStatement
 from .store import digest
 
 MAX_PDF_BYTES = 5 * 1024 * 1024
@@ -24,8 +27,8 @@ ACTION = re.compile(
 )
 SECTION = re.compile(
     r"^(?:professional experience|work experience|experience|employment|career history|work history|"
-    r"technical skills|skills|education|publications|certifications|languages|"
-    r"summary|profile|projects|selected projects)\s*:?$", re.I,
+    r"technical skills|core skills|skills|education|education and training|publications|certifications|languages|spoken languages|"
+    r"summary|profile|projects|selected projects|objective|career objective|career goals|target role|desired role)\s*:?$", re.I,
 )
 WORK_SECTIONS = {"professional experience", "work experience", "experience", "employment", "career history", "work history",
                  "projects", "selected projects"}
@@ -36,10 +39,30 @@ class ResumeCandidate(BaseModel):
     text: str = Field(min_length=5, max_length=2000)
 
 
+class WorkRole(BaseModel):
+    id: str = Field(min_length=1, max_length=96)
+    title: str = Field(default="", max_length=200)
+    company: str = Field(default="", max_length=200)
+    location: str = Field(default="", max_length=200)
+    period: str = Field(default="", max_length=100)
+    responsibilities: list[WorkStatement] = Field(default_factory=list, max_length=40)
+
+
+class Credential(BaseModel):
+    id: str = Field(min_length=1, max_length=96)
+    name: str = Field(default="", max_length=200)
+    organization: str = Field(default="", max_length=200)
+    period: str = Field(default="", max_length=100)
+
+
 class ResumeImport(BaseModel):
     filename: str = Field(default="Pasted résumé", max_length=256)
     candidates: list[ResumeCandidate] = Field(max_length=MAX_CANDIDATES)
     skills: list[str] | None = Field(default=None, max_length=80)
+    languages: list[Term] | None = Field(default=None, max_length=20)
+    work_history: list[WorkRole] | None = Field(default=None, max_length=40)
+    education: list[Credential] | None = Field(default=None, max_length=40)
+    certifications: list[Credential] | None = Field(default=None, max_length=40)
 
 
 def safe_name(value: str) -> str:
@@ -167,7 +190,219 @@ def retired_facts(profile, retained):
     ]
 
 
+ROLE_WORD = re.compile(r"\b(?:engineer|developer|analyst|scientist|architect|manager|director|designer|consultant|"
+                       r"specialist|researcher|lead|head|officer|product owner|technician|accountant|coordinator)\b", re.I)
+PROGRAMMING_LANGUAGES = {"bash", "go", "java", "javascript", "kotlin", "matlab", "python", "ruby", "rust",
+                         "scala", "shell", "sql", "swift", "typescript"}
+
+
+def resume_languages(text):
+    languages = {}
+    section = ""
+    for line in text.splitlines():
+        line = " ".join(line.split())
+        if not line and section in ("languages", "spoken languages"):
+            section = ""
+            continue
+        named_languages = re.match(r"^languages?\s*:\s*(.+)$", line, re.I)
+        if not named_languages and SECTION.fullmatch(line):
+            section = line.rstrip(":").casefold()
+            continue
+        if named_languages or section in ("languages", "spoken languages"):
+            value = named_languages[1] if named_languages else BULLET.sub("", line)
+            for item in re.split(r"[,;|•]", re.sub(r"\([^)]*\)", "", value)):
+                name = re.split(r"[:–—]|\s+-\s+", item, maxsplit=1)[0].strip()
+                if (name.casefold() not in PROGRAMMING_LANGUAGES | {"direction"} and len(name.split()) <= 3
+                        and re.fullmatch(r"[^\W\d_][^\W\d_ '’-]{1,39}", name)):
+                    languages.setdefault(name.casefold(), name)
+    return list(languages.values())[:20]
+
+
+DATE = re.compile(r"\b(?:19|20)\d{2}\b|\bpresent\b|\bcurrent\b", re.I)
+MONTH = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+DATE_POINT = rf"(?:{MONTH}\.?\s+)?(?:19|20)\d{{2}}(?:-\d{{2}})?"
+DATE_RANGE = re.compile(rf"\b{DATE_POINT}\s*(?:[–—-]|\bto\b)\s*(?:{DATE_POINT}|present|current)\b", re.I)
+HEADER_SEPARATOR = re.compile(r"\s*\|\s*|\s+at\s+|\s+[–—-]\s+", re.I)
+SCHOOL = re.compile(r'\b(?:university|college|institute|school|universidade|faculdade)\b', re.I)
+DEGREE = re.compile(r'\b(?:degree|bachelor|master|doctorate|phd|mba|bsc|msc|beng|diploma|bacharelado)\b', re.I)
+
+
+def company_location(value):
+    company, _, location = value.partition(",")
+    suffix, _, rest = location.partition(",")
+    if suffix.strip().rstrip(".").casefold() in {"inc", "llc", "ltd", "corp", "plc"}:
+        company, location = ", ".join((company, suffix.strip())), rest
+    return company.strip()[:200], location.strip()[:200]
+
+
+def split_work_details(value):
+    match = DATE_RANGE.search(value)
+    if not match:
+        return value, "", ""
+    prefix = value[:match.start()].strip(' ,|–—-')
+    company, location = company_location(prefix)
+    return company, location, match.group()
+
+
+def resume_record_id(section, row):
+    fields = ("title", "company", "period") if section == "work_history" else ("name", "organization", "period")
+    return section + "-" + digest("\0".join(row.get(field, "").casefold() for field in fields))[:24]
+
+
+def normalize_imported_fields(profile):
+    """Repair unchanged generated fields without changing manually edited records or IDs."""
+    result = dict(profile)
+    if profile.get("resume") and "languages" in profile:
+        result["languages"] = [value for value in profile["languages"] if value.casefold() != "direction"]
+    for section in ("work_history", "education"):
+        if section not in profile:
+            continue
+        rows = []
+        for original in profile[section]:
+            row = dict(original)
+            generated_id = resume_record_id(section, row)
+            if row.get("id") == generated_id:
+                if section == "work_history" and not row.get("company") and not row.get("location"):
+                    company, location, period = split_work_details(row.get("period", ""))
+                    if company and period:
+                        row.update(company=company, location=location, period=period)
+                elif section == "education":
+                    match = re.search(r"\s+((?:19|20)\d{2}(?:-\d{2})?)$", row.get("name", ""))
+                    if match and re.fullmatch(r"(?:19|20)\d{2}(?:-\d{2})?|present|current", row.get("period", ""), re.I):
+                        row.update(name=row["name"][:match.start()], period=match.group(1) + " – " + row["period"])
+            rows.append(row)
+        result[section] = rows
+    return result
+
+
+def structured_sections(text):
+    sections = {"work_history": [], "education": [], "certifications": []}
+    section, role, pending, next_company = "", None, [], ""
+    assigned, skills = set(), []
+
+    def finish():
+        if pending and role is not None:
+            value = " ".join(pending)
+            if len(value.split()) >= 2 and len(value) <= 2000 and len(role["responsibilities"]) < 40:
+                if value not in role["responsibilities"]:
+                    role["responsibilities"].append(value)
+                assigned.add(value)
+        pending.clear()
+
+    for raw in text.splitlines():
+        line = " ".join(raw.split())
+        if not line:
+            finish()
+            continue
+        heading, separator, rest = line.partition(":")
+        if SECTION.fullmatch(heading if separator else line):
+            finish()
+            section = heading.casefold().strip()
+            if section == "education and training":
+                section = "education"
+            role = None
+            next_company = ""
+            line = rest.strip()
+            if not line:
+                continue
+        if section in ("skills", "technical skills", "core skills"):
+            values = BULLET.sub("", line).partition(":")
+            for value in re.split(r"[,;|•]", values[2] if values[1] else values[0]):
+                value = value.strip()
+                if value and len(value) <= 100 and len(value.split()) <= 5:
+                    skills.append(value)
+            continue
+        if section not in WORK_SECTIONS | {"education", "certifications"}:
+            continue
+        marker = BULLET.match(line)
+        body = line[marker.end():].strip() if marker else line
+        if section in WORK_SECTIONS:
+            if marker or (ACTION.match(body) and (not pending or body[0].isupper())):
+                finish()
+                if role is not None:
+                    pending.append(body)
+                continue
+            date_range = DATE_RANGE.search(line)
+            header = (line[:date_range.start()] + line[date_range.end():]).strip(' |–—-') if date_range else line
+            parts = [part.strip() for part in HEADER_SEPARATOR.split(header) if part.strip()]
+            title = next((part for part in parts if ROLE_WORD.search(part) and len(part) <= 100
+                          and len(part.split()) <= 10 and not part.endswith((".", "!", "?"))), "")
+            if title:
+                finish()
+                period = (date_range.group() if date_range else " – ".join(part for part in parts if part != title and DATE.search(part)))[:100]
+                company = next((part for part in parts if part != title and not DATE.search(part)), next_company)
+                company, location = company_location(company)
+                role = {"title": title, "company": company, "location": location, "period": period, "responsibilities": []}
+                sections["work_history"].append(role)
+                next_company = ""
+            elif pending and (line[0].islower() or pending[-1][-1:] not in ".!?") and not DATE.search(line):
+                pending.append(line)
+            else:
+                finish()
+                if role is not None and DATE.search(line) and not role["period"]:
+                    company, location, period = split_work_details(line)
+                    role["period"] = (period or line)[:100]
+                    if period:
+                        role["company"] = role["company"] or company
+                        role["location"] = role["location"] or location
+                elif role is not None and not role["company"] and not role["responsibilities"]:
+                    role["company"], role["location"] = company_location(line)
+                elif not DATE.search(line) and len(line.split()) <= 8:
+                    next_company = line
+        else:
+            date_range = DATE_RANGE.search(body)
+            content = (body[:date_range.start()] + body[date_range.end():]).strip(' |–—-') if date_range else body
+            parts = [part.strip() for part in HEADER_SEPARATOR.split(content) if part.strip()]
+            period = date_range.group() if date_range else " – ".join(part for part in parts if DATE.search(part) and len(part.split()) <= 4)
+            fields = [part for part in parts if not (DATE.search(part) and len(part.split()) <= 4)]
+            previous = sections[section][-1] if sections[section] else None
+            if not fields:
+                if previous and not previous["period"]:
+                    previous["period"] = period[:100]
+                continue
+            if section == "education" and previous and len(fields) == 1 and not previous["organization"]:
+                if SCHOOL.search(previous["name"]) and DEGREE.search(fields[0]):
+                    previous["organization"], previous["name"] = previous["name"], fields[0][:200]
+                elif DEGREE.search(previous["name"]) and SCHOOL.search(fields[0]):
+                    previous["organization"] = fields[0][:200]
+                else:
+                    previous = None
+                if previous:
+                    if period and not previous["period"]:
+                        previous["period"] = period[:100]
+                    continue
+            name = next((part for part in fields if DEGREE.search(part)), fields[0]) if section == "education" else fields[0]
+            organization = next((part for part in fields if part != name), "")
+            sections[section].append({"name": name[:200], "organization": organization[:200], "period": period[:100]})
+    finish()
+    for name, records in sections.items():
+        for record in records:
+            record["id"] = resume_record_id(name, record)
+    return sections, assigned, skills
+
+
+def profile_facts(profile):
+    facts = [fact for fact in profile["facts"] if not fact["id"].startswith(("work-", "credential-"))]
+    seen = {fact["text"].casefold() for fact in facts}
+    work = (("work", role["id"], text.strip()) for role in profile.get("work_history", [])
+            for text in role["responsibilities"])
+    credentials = (
+        ("credential", row["id"], f"{label}: " + " · ".join(filter(None, (row["name"], row["organization"]))))
+        for field, label in (("education", "Education"), ("certifications", "Certification"))
+        for row in profile.get(field, []) if row["name"].strip()
+    )
+    for prefix, source, text in chain(work, credentials):
+        key = text.casefold()
+        if text and key not in seen:
+            facts.append({"id": prefix + "-" + digest(source + "\0" + key)[:24], "text": text})
+            seen.add(key)
+    if len(facts) > 80:
+        raise ValueError("Keep at most 80 skills and experience statements. Remove some entries and try again.")
+    return facts
+
+
 def preview(profile: dict, text: str, filename: str) -> dict:
+    text = normalize("NFKC", text).replace("\u00ad", "")
     candidates = []
     owned = {entry["id"]: entry["source"] for entry in profile.get("resume_evidence", []) if entry["owned"]}
     for source in statements(text):
@@ -175,24 +410,35 @@ def preview(profile: dict, text: str, filename: str) -> dict:
         candidates.append({"id": fact_id(source), "source": source, "text": current["text"] if current else source,
                            "existing": bool(current),
                            "retire_on_deselect": current["text"] if current and current["id"] in owned and current["text"] == owned[current["id"]] else None})
-    skills = extract_skills(text)
+    sections, assigned, explicit_skills = structured_sections(text)
+    skill_names = {}
+    for skill in extract_skills(text) + explicit_skills:
+        skill_names.setdefault(skill.casefold(), skill)
+    skills = list(skill_names.values())[:80]
     if not text.strip():
         raise ValueError("This résumé has no readable text.")
-    return {"filename": safe_name(filename), "candidates": candidates, "skills": skills,
+    sections = {name: list({row["id"]: row for row in values}.values())[:40] for name, values in sections.items()}
+    return {**sections, "unassigned_candidates": [item for item in candidates if item["source"] not in assigned],
+            "filename": safe_name(filename), "candidates": candidates, "skills": skills,
+            "languages": resume_languages(text),
             "retired": retired_facts(profile, {candidate["id"] for candidate in candidates})}
 
 
 def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
     old_sources = {row["id"]: row["source"] for row in profile.get("resume_evidence", []) if row["owned"]}
     selected = {fact_id(row.source): row for row in requested.candidates}
-    if len(selected) != len(requested.candidates) or (not selected and requested.skills is None):
+    structured_import = requested.work_history is not None
+    if len(selected) != len(requested.candidates) or (not structured_import and not selected and requested.skills is None):
         raise ValueError("Select at least one unique experience statement.")
+    grouped_sources = {text.casefold() for role in requested.work_history or [] for text in role.responsibilities}
     facts = {}
     for existing in profile["facts"]:
         old = old_sources.get(existing["id"])
-        if old is None or (existing["id"] not in selected and existing["text"] != old):
+        preserve_unassigned = old is not None and structured_import and old.casefold() not in grouped_sources
+        if old is None or preserve_unassigned or (existing["id"] not in selected and existing["text"] != old):
             facts[existing["id"]] = existing
-    evidence = []
+    evidence = [row for row in profile.get("resume_evidence", [])
+                if structured_import and row["id"] in facts and fact_id(row["source"]) not in selected]
     for key, row in selected.items():
         source, text = row.source.strip(), row.text.strip()
         if len(source) < 15 or len(text) < 5:
@@ -216,7 +462,36 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
             if text.casefold() not in seen:
                 facts["skill-resume-" + digest(skill.casefold())[:24]] = {"id": "skill-resume-" + digest(skill.casefold())[:24], "text": text}
                 seen.add(text.casefold())
-    if len(facts) > 80:
-        raise ValueError("Keep at most 80 experience statements.")
-    return {**profile, "facts": list(facts.values()), "resume_evidence": evidence,
-            "resume": {"filename": safe_name(requested.filename), "imported_at": imported_at, "count": len(evidence)}}
+    structured = {}
+    fingerprints = dict(profile.get("resume", {}).get("imported_work", {}))
+    for key in ("work_history", "education", "certifications"):
+        rows = getattr(requested, key)
+        if rows is not None:
+            existing = {row["id"]: row for row in profile.get(key, [])}
+            identities = {resume_record_id(key, row): row["id"] for row in existing.values()}
+            for row in rows:
+                data = row.model_dump()
+                identity = resume_record_id(key, data)
+                record_id = row.id if row.id in existing else identities.get(identity, row.id)
+                data["id"] = record_id
+                previous = existing.get(record_id)
+                if previous is None or (key == "work_history" and record_id.startswith("work_history-")
+                        and (previous == data or fingerprints.get(record_id) == digest(previous))):
+                    existing[record_id] = data
+                    identities[identity] = record_id
+                    if key == "work_history":
+                        fingerprints[record_id] = digest(data)
+            if len(existing) > 40:
+                raise ValueError("Keep at most 40 entries in each résumé section.")
+            structured[key] = list(existing.values())
+    metadata = {"filename": safe_name(requested.filename), "imported_at": imported_at, "count": len(evidence)}
+    if fingerprints:
+        roles = structured.get("work_history", profile.get("work_history", []))
+        metadata["imported_work"] = {row["id"]: fingerprints[row["id"]] for row in roles if row["id"] in fingerprints}
+    languages = sorted(set(profile["languages"]) | {value.casefold() for value in (requested.languages or [])})
+    if len(languages) > 20:
+        raise ValueError("Keep at most 20 languages.")
+    saved = {**profile, **structured, "facts": list(facts.values()), "languages": languages, "resume_evidence": evidence,
+             "resume": metadata}
+    saved["facts"] = profile_facts(saved)
+    return saved
