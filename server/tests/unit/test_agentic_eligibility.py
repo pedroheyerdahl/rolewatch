@@ -19,7 +19,7 @@ def test_unknown_employer_is_kept_and_portuguese_alone_does_not_exclude():
     card = result("strong", "Owns the production data platform.")
     sources = [{"url": "https://jobs.example.com/a",
                 "text": "Remote within Brazil\nConstrua pipelines. Our headquarters are in Canada."}]
-    criteria = {"residence": "BR", "employer_location_mode": "exclude", "employer_locations": ["BR"]}
+    criteria = {"residence": "BR", "employer_locations": ["CA"]}
     kept = eligibility_result(card, assessment(), criteria, sources)
     assert kept["outcome"] == "strong" and kept["reason"] == card["reason"]
     assert kept["uncertainties"] == ["The hiring employer’s home country is unconfirmed."]
@@ -99,22 +99,20 @@ def test_work_location_can_use_an_explicit_board_workplace_and_hiring_area(quote
 def test_employer_countries_and_regions_filter_only_confirmed_headquarters():
     from rolewatch.criteria import SearchCriteria
 
-    old = SearchCriteria(residence="PT", employer_preference="exclude-local").model_dump()
-    assert (old["employer_location_mode"], old["employer_locations"]) == ("exclude", ["PT"])
     brief = SearchCriteria(employer_location_mode="include", employer_locations=["EUROPE", "CA"]).model_dump()
     card = result("strong", "Owns the production data platform.")
     quote = "Our headquarters are in Portugal."
     sources = [{"url": "https://jobs.example.com/a", "text": "Remote within Brazil\n" + quote}]
     portuguese = assessment(country="PT", country_quote=quote)
     assert eligibility_result(card, portuguese, brief, sources)["outcome"] == "strong"
-    assert eligibility_result(card, portuguese, {**brief, "employer_location_mode": "exclude"}, sources)["outcome"] == "excluded"
     assert eligibility_result(card, portuguese, {**brief, "employer_locations": ["CA"]}, sources)["outcome"] == "excluded"
+    assert eligibility_result(card, portuguese, {}, sources)["outcome"] == "strong"
     assert eligibility_result(card, assessment(), brief, sources)["outcome"] == "strong"
 
 
 def test_employer_location_picker_uses_geographic_groups_and_preserves_saved_filters():
     from rolewatch.api import countries
-    from rolewatch.criteria import SearchCriteria, employer_location_rule
+    from rolewatch.criteria import employer_countries
 
     catalog = countries(include_regions=True)
     assert set(catalog["regions"].values()) == {"Africa", "Americas", "Antarctica", "Asia", "Europe", "Oceania"}
@@ -122,14 +120,9 @@ def test_employer_location_picker_uses_geographic_groups_and_preserves_saved_fil
     assert catalog["subregions"]["NORTHERN_AMERICA"] == "Northern America"
     for key in ("LATAM", "EMEA", "APAC", "NORTH_AMERICA"):
         assert key in catalog["legacy_regions"] and key not in catalog["regions"] | catalog["subregions"]
-    choices = ["SOUTH_AMERICA", "CA"]
-    mode, locations = employer_location_rule(SearchCriteria(
-        employer_location_mode="exclude", employer_locations=choices,
-    ).model_dump())
-    assert mode == "exclude" and {"BR", "CA"} <= locations and "US" not in locations
-    _, saved = employer_location_rule(SearchCriteria(
-        employer_location_mode="include", employer_locations=["LATAM"],
-    ).model_dump())
+    locations = employer_countries(["SOUTH_AMERICA", "CA"])
+    assert {"BR", "CA"} <= locations and "US" not in locations
+    saved = employer_countries(["LATAM"])
     assert {"BR", "MX"} <= saved and "CA" not in saved
 
 
@@ -187,7 +180,7 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
     monkeypatch.setenv("EXA_API_KEY", "stub")
     monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
     posting = demo_postings(DEMO_SOURCES[0])[0]
-    profile = {**DEMO_PROFILE, "criteria": {"employer_preference": "exclude-local"}}
+    profile = {**DEMO_PROFILE, "criteria": {"employer_locations": ["CA"]}}
     remote = "Worldwide remote"
     address = "Our headquarters are in Brazil." if employer_country == "BR" else "Our headquarters are in Canada."
     url = "https://northstarai.com/about"

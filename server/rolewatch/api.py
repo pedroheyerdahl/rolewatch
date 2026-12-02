@@ -19,7 +19,7 @@ from .calibration import review_scores
 from .collector import SOURCE_KINDS, watchable_board
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, LEGACY_EMPLOYER_REGIONS, SearchCriteria, Term,
-    criteria_from, employer_location_rule,
+    criteria_from, has_retired_employer_exclusions,
 )
 from .discovery import suggest_search_targets
 from .queues import DEMO_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, OPEN, REAL_JOB, SCREENED_OUT, TO_REVIEW, VISIBLE
@@ -169,7 +169,7 @@ SKIPPED = "j.status='Decided not to apply'"
 QUEUE_FILTERS = {"review": TO_REVIEW, "applications": APPLICATIONS, "screened_out": SCREENED_OUT,
                  "skipped": SKIPPED, "all": VISIBLE}
 JOB_ORDER = """
-    newest_at DESC NULLS LAST, hq_preference DESC, preference DESC,
+    newest_at DESC NULLS LAST, preference DESC,
     queue_date DESC NULLS LAST, job_date DESC NULLS LAST, id
 """
 PUBLISHED = "COALESCE(j.posting#>>'{raw,publishedAt}',j.posting#>>'{raw,first_published}')"
@@ -265,16 +265,12 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
     with db() as conn:
         scores = {}
         recommended = not params["demo"] and params["queue"] == "review" and sort == "recommended"
-        criteria = criteria_from(profile_data(conn)) if recommended else {}
         if recommended:
             titles = conn.execute(f"""SELECT DISTINCT j.title {JOBS}
                 WHERE {IN_WORKSPACE} AND ({TO_REVIEW})""", params).fetchall()
             if titles:
                 scores = review_scores(conn, [row["title"] for row in titles])
         params["preferences"] = Jsonb(scores)
-        employer_mode, employer_countries = employer_location_rule(criteria)
-        params["prefer_outside"] = employer_mode == "prefer-outside"
-        params["employer_countries"] = sorted(employer_countries)
         return conn.execute(f"""
         WITH {job_choices(params)}, filtered AS (
             SELECT id, location{filtered_date} FROM choices WHERE title_ok AND place_ok AND status_ok
@@ -282,19 +278,17 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
             SELECT j.id, f.location, {sort_date} AS job_date,
                 CASE WHEN %(sort)s='newest' THEN COALESCE({POSTED}, {FOUND}) END AS newest_at,
                 CASE %(queue)s WHEN 'applications' THEN {STATUS_CHANGED} WHEN 'review' THEN {FOUND} END AS queue_date,
-                COALESCE(%(prefer_outside)s AND COALESCE(a.result->>'employer_hq_country', j.posting->>'employer_hq_country')
-                    <> ALL(%(employer_countries)s::text[]), false) AS hq_preference,
                 COALESCE((%(preferences)s::jsonb ->> j.title)::float, 0) AS preference
             {JOBS} JOIN filtered f ON f.id=j.id
         ), page AS (
             SELECT * FROM ranked
             ORDER BY {JOB_ORDER} LIMIT %(limit)s OFFSET %(offset)s
         ), cards AS (
-            SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, hq_preference, preference, queue_date, job_date
+            SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, preference, queue_date, job_date
             {JOBS} JOIN page work_location ON work_location.id=j.id
         )
         SELECT (SELECT count(*) FROM filtered) AS total,
-               (SELECT COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','hq_preference','preference','queue_date','job_date']
+               (SELECT COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','preference','queue_date','job_date']
                    ORDER BY {JOB_ORDER}), '[]'::jsonb) FROM cards) AS jobs
         """, params).fetchone()
 
@@ -722,7 +716,7 @@ def update_criteria(criteria: SearchCriteria):
         old = profile_data(conn, lock=True)
         updated = {**old, "criteria": criteria.model_dump()}
         save_profile(conn, updated)
-        if criteria_from(old) != criteria.model_dump():
+        if criteria_from(old) != criteria.model_dump() or has_retired_employer_exclusions(old.get("criteria", {})):
             jobs = conn.execute(f"SELECT j.posting FROM jobs j WHERE {REAL_JOB} AND ({OPEN})").fetchall()
             if jobs:
                 run_id = enqueue_run(conn, "live")
