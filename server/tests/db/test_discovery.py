@@ -45,7 +45,7 @@ def _raise(exc):
 def jobgether_search(search_stack, monkeypatch):
     from urllib.parse import parse_qs, urlsplit
 
-    _, calls = search_stack
+    client, calls = search_stack
     offer = {"title": "Engineer, Applied AI", "company": "Discovery Fixture"}
     direct = "https://jobs.ashbyhq.com/discovery-fixture/req1"
     queries = []
@@ -73,10 +73,11 @@ def jobgether_search(search_stack, monkeypatch):
 
     posting = {**POSTING, "key": "ashby:api.ashbyhq.com:discovery-fixture:req1",
                "url": direct, "title": offer["title"], "company": offer["company"], "raw": {"id": "req1"}}
-    monkeypatch.setattr(exa, "profile_data", lambda _conn: {
-        "criteria": {"titles": ["Senior Applied AI Engineer"], "residence": "BR"},
-        "facts": [], "languages": [],
+    saved = client.put("/api/criteria", json={
+        "titles": ["Senior Applied AI Engineer"], "skills": ["Own production agent workflows"], "residence": "BR",
+        "employer_locations": ["EUROPE", "GB"],
     })
+    assert saved.status_code == 200, saved.text
     monkeypatch.setattr(collector, "_fetch_json", jobgether_api)
     monkeypatch.setattr(exa, "search", search)
     monkeypatch.setattr(exa, "collect", lambda board: calls["boards"].append(board["url"]) or [posting])
@@ -91,9 +92,10 @@ def test_jobgether_search_verifies_original_requisition(search_stack, jobgether_
     worker.process_run(run)
     assert {q["locations"][0] for q in queries if q["keyword"] == ["Senior Applied AI Engineer"]} == {"brazil", "south-america"}
     assert {row["title"] for row in calls["steps"][0]["jobgether_offers"]} == {offer["title"], "Finance Researcher"}
-    assert calls["steps"][0]["brief"]["residence_country"] == "Brazil"
-    assert {"employer_location_mode", "employer_locations", "employment_types", "excluded_posting_languages",
-            "exclude_local_payroll"} <= calls["steps"][0]["brief"].keys()
+    brief = calls["steps"][0]["brief"]
+    assert brief["residence_country"] == "Brazil"
+    assert brief["employer_locations"] == ["Europe", "United Kingdom"]
+    assert {"employment_types", "excluded_posting_languages", "exclude_local_payroll"} <= brief.keys()
     assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/discovery-fixture"]
     assert sum(q.startswith("Engineer, Applied AI") for q in calls["searches"]) == 2
     saved = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()

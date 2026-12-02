@@ -16,7 +16,7 @@ from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
 from .collector import _COUNTRIES, posting_employment
-from .criteria import criteria_from, employer_location_rule
+from .criteria import criteria_from, employer_countries
 from .employer import research
 from .retrieval import retrieve
 from .store import db
@@ -319,9 +319,9 @@ def citation(finding, sources):
 
 
 def eligibility_gaps(decision: dict, criteria: dict) -> tuple[bool, bool]:
-    _, countries = employer_location_rule(criteria)
+    has_hq_filter = bool(criteria.get("employer_locations"))
     return (decision["location_scope"] == "unknown",
-            bool(countries) and not decision.get("employer_hq_country"))
+            has_hq_filter and not decision.get("employer_hq_country"))
 
 
 def grounded_work_location(finding, sources):
@@ -367,14 +367,12 @@ def eligibility_result(card, eligibility, criteria, sources):
         data.update(employer_hq_country=country, employer_evidence=employer_proof)
     if card["outcome"] in ("excluded", "deferred"):
         return data
-    employer_mode, countries = employer_location_rule(criteria)
     if remote == "excluded":
         return {**data, "outcome": "excluded", "reason": "The posting rules out remote work from your country of residence.",
                 "evidence": [remote_proof]}
-    outside = employer_mode == "include" and country not in countries
-    excluded = employer_mode == "exclude" and country in countries
-    if country and countries and (outside or excluded):
-        return {**data, "outcome": "excluded", "reason": "The hiring employer’s headquarters is outside your location preferences.",
+    included = criteria.get("employer_locations")
+    if country and included and country not in employer_countries(included):
+        return {**data, "outcome": "excluded", "reason": "The employer is based outside your selected headquarters locations.",
                 "evidence": [employer_proof]}
     need_remote, need_employer = eligibility_gaps(data, criteria)
     uncertainties = list(data["uncertainties"])

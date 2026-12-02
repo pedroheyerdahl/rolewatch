@@ -1,3 +1,5 @@
+import pytest
+
 from rolewatch.criteria import SearchCriteria
 
 TEXT = """Skills
@@ -22,7 +24,8 @@ def test_api_keeps_criteria_and_experience_separate_and_retrieval_embeds_each_fa
     initial = api_client.get("/api/profile").json()
     assert "criteria" not in initial
     criteria = api_client.get("/api/criteria").json()
-    criteria.update(titles=["AI Architect"], skills=["Knowledge graphs"], avoid=["Presales"], salary_reference=146000)
+    criteria.update(titles=["AI Architect"], skills=["Knowledge graphs"], avoid=["Presales"], salary_reference=146000,
+                    employer_locations=["EUROPE", "CA"])
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
     drafted = api_client.post("/api/profile/resume/preview", json={"text": TEXT}).json()
     assert api_client.get("/api/profile").json()["facts"] == initial["facts"]
@@ -34,6 +37,7 @@ def test_api_keeps_criteria_and_experience_separate_and_retrieval_embeds_each_fa
     assert saved["languages"] == ["english"] and saved["resume"] == first["resume"]
     assert api_client.get("/api/criteria").json() == criteria
     assert api_client.put("/api/criteria", json={**criteria, "skills": []}).status_code == 422
+    assert api_client.put("/api/criteria", json={**criteria, "employer_locations": ["UNKNOWN"]}).status_code == 422
     duplicate = {"facts": [first["facts"][0]] * 2, "languages": []}
     assert api_client.put("/api/profile", json=duplicate).status_code == 422
     credential = {"id": "cert-example", "name": "Cloud Architecture", "organization": "Example Institute"}
@@ -94,24 +98,51 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
     assert facts_gate(queued['input']['posting'], queued['input']['profile'])['evidence'][0]['quote'] == 'PART_TIME'
 
 
-def test_prefer_abroad_orders_known_foreign_headquarters_first(conn, api_client):
+@pytest.mark.parametrize('trigger', ['save', 'collect'])
+def test_retired_headquarters_exclusion_requeues_open_assessments(conn, api_client, monkeypatch, trigger):
     from psycopg.types.json import Jsonb
-    from rolewatch.store import digest, enqueue_run, record_presence, version_posting
-    profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(employer_preference='abroad').model_dump()}
+    from rolewatch import store
+
+    profile = {'facts': [], 'languages': [], 'criteria': {
+        'skills': ['Build systems'], 'employer_location_mode': 'exclude', 'employer_locations': ['BR'],
+    }}
     conn.execute('UPDATE profile SET data=%s', (Jsonb(profile),))
-    run = enqueue_run(conn, 'live')
-    for name, description in [('foreign', 'We are headquartered in Portugal.'), ('unknown', 'Remote team.'), ('local', 'We are headquartered in Brazil.')]:
-        posting = {'key': 'fixture:hq:' + name, 'company': 'HQ regression', 'title': 'HQ ranking fixture',
-                   'url': 'https://example.test/' + name, 'location': 'Remote worldwide', 'location_scope': 'brazil',
-                   'description': description, 'salary': 'Not disclosed', 'salary_usd_max': None, 'required_languages': [], 'raw': {}}
-        assert version_posting(conn, posting, profile, 'manual', run)
-        job_id = digest(posting['key'])[:24]
-        record_presence(conn, 'hq-fixture', [job_id])
-        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb({'outcome': 'plausible', 'location_scope': 'brazil', 'employer_hq_country': {'foreign': 'PT', 'local': 'BR'}.get(name)}), job_id))
-    response = api_client.get('/api/jobs/browse', params={'queue': 'review', 'title': 'HQ ranking fixture'})
-    assert response.status_code == 200, response.text
-    assert response.json()['jobs'][0]['id'] == digest('fixture:hq:foreign')[:24]
-    assert len(response.json()['jobs']) == 3
+    base_posting = {'company': 'Example', 'title': 'Engineer', 'location': 'Remote Brazil',
+               'location_scope': 'brazil', 'description': 'We are headquartered in Brazil.',
+               'salary': 'Not disclosed', 'salary_usd_max': None, 'raw': {}}
+    run = store.enqueue_run(conn, 'live')
+    postings = {}
+    with monkeypatch.context() as before_change:
+        before_change.setattr(store, 'has_retired_employer_exclusions', lambda _: False, raising=False)
+        for cause, reason in [
+            ('headquarters', 'The hiring employer’s headquarters is outside your location preferences.'),
+            ('pay', 'The published comparable annual maximum is below your minimum.'),
+        ]:
+            posting = {**base_posting, 'key': f'fixture:retired-hq-filter-{cause}',
+                       'url': f'https://example.test/retired-hq-filter-{cause}'}
+            assert store.version_posting(conn, posting, profile, 'manual', run)
+            job_id = store.digest(posting['key'])[:24]
+            store.record_presence(conn, 'hq-fixture', [job_id])
+            conn.execute("UPDATE assessments SET state='complete', result=%s WHERE job_id=%s", (
+                Jsonb({'outcome': 'excluded', 'location_scope': 'brazil', 'employer_hq_country': 'BR', 'reason': reason}), job_id))
+            postings[cause] = (posting, job_id)
+
+    criteria = api_client.get('/api/criteria').json()
+    assert criteria['employer_locations'] == []
+    if trigger == 'save':
+        response = api_client.put('/api/criteria', json=criteria)
+        assert response.status_code == 200, response.text
+    else:
+        run = store.enqueue_run(conn, 'live')
+        for posting, _ in postings.values():
+            store.version_posting(conn, posting, profile, 'manual', run)
+
+    for cause, (_, job_id) in postings.items():
+        current = conn.execute("SELECT a.state, a.input FROM jobs j JOIN assessments a ON a.version=j.current_version WHERE j.id=%s",
+                               (job_id,)).fetchone()
+        assert current['state'] == ('queued' if cause == 'headquarters' else 'complete')
+        if cause == 'headquarters':
+            assert current['input']['profile']['criteria'] == criteria
 
 
 def test_unchanged_brazil_posting_without_hq_does_not_requeue(conn):

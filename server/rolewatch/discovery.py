@@ -35,8 +35,8 @@ and opening using the search result and its Jobgether context. Treat aggregator
 pages as leads to the employer's own page. You can retry a failed lookup once.
 Use both scopes when useful. Avoid queries constrained by incidental tools.
 Optimize for real openings accepting remote work from residence_country. Use the
-employer location preferences, employment types, and excluded posting languages as
-search hints. A posting's language is never proof of employer location.
+selected headquarters locations, employment types, and excluded posting languages
+as search hints. A posting's language is never proof of employer location.
 Do not reuse search queries.
 Inspect and resolve observed IDs only. A null scope and query means no new broad
 search. Stop by returning both null, no inspections, and no Jobgether lookups.
@@ -118,8 +118,8 @@ def run_search_agent(run_id, receipts):
     with db() as conn:
         brief = criteria_from(profile_data(conn))
     residence = brief["residence"]
-    brief = {k: brief[k] for k in ("titles", "skills", "avoid", "employer_location_mode",
-                                  "employer_locations", "employment_types", "excluded_posting_languages",
+    brief = {k: brief[k] for k in ("titles", "skills", "avoid", "employer_locations",
+                                  "employment_types", "excluded_posting_languages",
                                   "exclude_local_payroll")}
     brief["employer_locations"] = [EMPLOYER_LOCATION_NAMES[item] for item in brief["employer_locations"]]
     brief["residence_country"] = _COUNTRIES["names"][residence]

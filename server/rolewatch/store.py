@@ -17,13 +17,19 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .collector import _description, _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
-from .criteria import criteria_from
+from .criteria import criteria_from, has_retired_employer_exclusions
 from .retrieval import embedding_mode
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
 POLICY = "2026-12-grounded-workplace-and-pay"
+# Older assessments recorded the headquarters decision as a fixed reason string.
+RETIRED_HQ_EXCLUSION_REASONS = (
+    "The hiring employer’s headquarters is outside your location preferences.",
+    "The hiring employer is based in your country of residence.",
+    "The employer is headquartered in your country of residence.",
+)
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, "Incomplete", "Unknown",
@@ -500,6 +506,8 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
     profile = {key: value for key, value in profile.items() if key not in ("resume", "resume_evidence")}
+    if has_retired_employer_exclusions(profile.get("criteria", {})):
+        profile["criteria"] = criteria_from(profile)
     raw = posting.get("raw") or {}
     kind = posting["key"].split(":", 1)[0]
     if not raw.get("demo"):
@@ -549,9 +557,12 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
                                 (current["current_version"],)).fetchone()
         if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
-            same_input = (screening_content(old_posting) == screening_content(material)
-                          and screening_profile(old_profile) == screening_profile(profile))
             old_result = previous["result"] or {}
+            retired_hq_exclusion = (old_result.get("outcome") == "excluded"
+                                    and old_result.get("reason") in RETIRED_HQ_EXCLUSION_REASONS
+                                    and has_retired_employer_exclusions(old_profile.get("criteria", {})))
+            same_profile = (not retired_hq_exclusion and screening_profile(old_profile) == screening_profile(profile))
+            same_input = same_profile and screening_content(old_posting) == screening_content(material)
             workplace_gate = (old_posting.get("workplace") in ("onsite", "hybrid")
                               and (old_result.get("remote_evidence") or {}).get("quote") == old_posting["workplace"]
                               and old_result.get("screening_stage") == "eligibility")
@@ -566,7 +577,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
                              and previous["input"]["mode"] == mode
                              and current["structured_hiring"] == [raw.get(field) for field in
                                                                   ("workplaceType", "screening_locations", "telecommuting")]
-                             and screening_profile(old_profile) == screening_profile(profile))
+                             and same_profile)
             if legacy_hidden:
                 derived = ("location_scope", "workplace", "location_evidence", "required_languages",
                            "employer_hq_country", "employer_hq_evidence")
