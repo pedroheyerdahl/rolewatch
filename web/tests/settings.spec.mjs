@@ -119,3 +119,33 @@ test('watches and blocks companies from search preferences', async ({ page, requ
     await request.put('/api/companies/block', { data: { name: 'Example Blocked Fixture', blocked: false } });
   }
 });
+
+test('search preferences retry their own data and keep feedback and drafts local', async ({ page }) => {
+  let loads = 0;
+  let unavailable = true;
+  await page.route('**/api/criteria', route => {
+    if (route.request().method() === 'PUT') return route.fulfill({ json: route.request().postDataJSON() });
+    loads += 1;
+    if (unavailable) return route.fulfill({ status: 503, json: { detail: 'Search preferences temporarily unavailable.' } });
+    return route.continue();
+  });
+  await page.goto('/?view=criteria');
+  const tabs = page.getByRole('navigation', { name: 'Settings' });
+  const save = page.getByRole('button', { name: 'Save search preferences' });
+  await expect(page.getByRole('alert').filter({ hasText: 'Search preferences temporarily unavailable.' })).toBeVisible();
+  const failedLoads = loads;
+  unavailable = false;
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(save).toBeVisible({ timeout: 5000 });
+  expect(loads).toBe(failedLoads + 1);
+  await save.click();
+  await expect(page.getByText('Search preferences saved.')).toBeVisible();
+  await tabs.getByRole('link', { name: 'Profile' }).click();
+  await expect(page.getByText('Search preferences saved.')).toBeHidden();
+  await tabs.getByRole('link', { name: 'Search preferences' }).click();
+  await page.getByLabel('Add Role titles').fill('Draft title');
+  await page.getByLabel('Add Role titles').press('Enter');
+  await tabs.getByRole('link', { name: 'Profile' }).click();
+  await tabs.getByRole('link', { name: 'Search preferences' }).click();
+  await expect(page.getByRole('button', { name: 'Remove Draft title from Role titles' })).toBeVisible();
+});

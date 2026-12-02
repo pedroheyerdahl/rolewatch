@@ -77,3 +77,56 @@ test('screening feedback displays the reason and evidence', async ({ page }) => 
   await expect(page.getByText(`Decision evidence: ${evidence.reason}`)).toBeVisible();
   await expect(page.getByText('Three days in the office.')).toBeVisible();
 });
+
+test('job decision feedback and Undo stay in the queue that made the decision', async ({ page }) => {
+  let skipped = false;
+  const currentJob = () => ({ ...pollingJob, status: skipped ? 'Decided not to apply' : pollingJob.status });
+  const restoreStarted = Promise.withResolvers();
+  const releaseRestore = Promise.withResolvers();
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/jobs/browse?*', route => {
+    const queue = new URL(route.request().url()).searchParams.get('queue');
+    return route.fulfill({ json: browseResponse(skipped === (queue === 'skipped') ? [currentJob()] : []) });
+  });
+  await page.route(`**/api/jobs/${pollingJob.id}/*`, async route => {
+    const action = new URL(route.request().url()).pathname.split('/').at(-1);
+    if (action === 'restore') {
+      restoreStarted.resolve();
+      await releaseRestore.promise;
+    }
+    skipped = action === 'skip';
+    return route.fulfill({ json: { decision_id: 1 } });
+  });
+  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: currentJob() }));
+  await page.route('**/api/profile', route => route.fulfill({ json: { facts: [], languages: [] } }));
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Workspace' });
+  const moved = page.getByRole('status').filter({ hasText: 'Moved to Skipped.' });
+  await page.getByRole('button', { name: 'Skip', exact: true }).click();
+  await page.getByRole('button', { name: 'Skip role', exact: true }).click();
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  await expect(undo).toBeVisible();
+  await nav.getByRole('link', { name: 'Settings' }).click();
+  await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible();
+  await expect(moved).toHaveCount(0);
+  await expect(undo).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'No jobs to review' })).toBeVisible();
+  await expect(undo).toHaveCount(0);
+  await nav.getByRole('link', { name: 'Skipped' }).click();
+  const job = page.getByRole('button', { name: /Data Engineer/ });
+  await expect(job).toBeVisible();
+  await expect(moved).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Restore to inbox', exact: true }).click();
+  await restoreStarted.promise;
+  try {
+    await nav.getByRole('link', { name: 'Job inbox' }).click();
+    await expect(page.getByRole('heading', { name: 'No jobs to review' })).toBeVisible();
+  } finally {
+    releaseRestore.resolve();
+  }
+  await expect(job).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Restored to Job inbox.' })).toHaveCount(0);
+  await expect(undo).toHaveCount(0);
+});
