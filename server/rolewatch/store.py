@@ -27,7 +27,9 @@ DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
 POLICY = "2026-12-whole-profile-and-grounded-exclusions"
-WORKSPACE_MIGRATIONS = tuple(Path(__file__).with_name(name) for name in ("schema.sql", "schema_v2.sql", "schema_v3.sql"))
+WORKSPACE_MIGRATIONS = tuple(
+    Path(__file__).with_name(name) for name in ("schema.sql", "schema_v2.sql", "schema_v3.sql", "schema_v4.sql")
+)
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 # Older assessments recorded the headquarters decision as a fixed reason string.
 RETIRED_HQ_EXCLUSION_REASONS = (
