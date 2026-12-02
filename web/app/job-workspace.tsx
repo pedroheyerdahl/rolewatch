@@ -234,6 +234,13 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     setSelection(null);
   }
 
+  function closeDetails() {
+    const card = jobList.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    clearSelection();
+    // The card becomes focusable after the phone layout shows the queue again.
+    requestAnimationFrame(() => card?.focus());
+  }
+
   function changePage(index: number) {
     clearSelection();
     setPagination({ viewKey, index });
@@ -323,7 +330,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         {(queue === 'screened_out' || queue === 'skipped') && <WorkspaceLink href="/?view=feedback">Screening feedback</WorkspaceLink>}
       </div>
       {queue === 'review' && jobs && jobs.length > 0 && <p className="inbox-guidance">Open a role to review the evidence behind its assessment.</p>}
-      <div className="workspace">
+      <div className="workspace" data-detail-open={activeSelection ? '' : undefined}>
         <section ref={jobList} className="jobs-list" aria-label={jobView.label}>
           {jobs === null ? <p className="empty-inline" role="status">Loading jobs…</p> :
             jobs.length ? jobs.map((job) => <JobCard key={job.id} job={job} selected={selectedId === job.id} onOpen={() => { clearError(); setSelection({ viewKey, id: job.id }); }} />) :
@@ -341,7 +348,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
           </nav>}
         </section>
         {activeSelection ? <SelectedJob key={activeSelection.id} id={activeSelection.id}
-          pollInterval={watching ? POLL_INTERVAL : false} busy={busy} actionError={action?.target === activeSelection.id ? error : ''} onClose={clearSelection}
+          pollInterval={watching ? POLL_INTERVAL : false} busy={busy} actionError={action?.target === activeSelection.id ? error : ''} onClose={closeDetails}
           onKeep={keep} onApplication={application} onDecide={decide} /> : jobs?.length ?
           <aside className="jobdetail" aria-label="Job details"><div className="asideempty"><h3>Select a job</h3></div></aside> : null}
       </div>

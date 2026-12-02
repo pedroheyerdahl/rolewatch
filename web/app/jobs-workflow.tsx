@@ -83,7 +83,7 @@ export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: bool
   const unacted = job.status === 'Not applied yet';
   const needsReview = unacted && job.review_pending;
   return <button className={`job ${selected ? 'chosen' : ''}`} aria-pressed={selected} onClick={onOpen}>
-    <div className="jobtop"><span>{job.company}</span><StatusBadge job={job} />{selected && <span className="selected-job">Selected</span>}</div>
+    <div className="jobtop"><span>{job.company}</span><StatusBadge job={job} /></div>
     <h3>{job.title}</h3><div className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></div>
     {unacted && <JobFit job={job} />}
     {unacted && !needsReview && job.reason && <p>{job.reason}</p>}
@@ -247,6 +247,10 @@ export function SelectedJob({ id, pollInterval, busy, actionError, onClose, onKe
   });
 
   useEffect(() => {
+    if (window.matchMedia('(max-width: 760px)').matches) detail.current?.focus();
+  }, []);
+
+  useEffect(() => {
     if (!actionError) return;
     detail.current?.scrollTo(0, 0);
     if (window.matchMedia('(max-width: 760px)').matches) detail.current?.scrollIntoView({ block: 'start' });
@@ -261,11 +265,15 @@ export function SelectedJob({ id, pollInterval, busy, actionError, onClose, onKe
     return () => window.cancelAnimationFrame(frame);
   }, [loadedId]);
 
-  return <aside ref={detail} className="jobdetail" aria-label="Job details" tabIndex={job ? 0 : undefined}>
+  return <aside ref={detail} className="jobdetail" aria-label="Job details" tabIndex={job ? 0 : -1}>
     {actionError && <div className="error" role="alert">{actionError}</div>}
     {error && <div className="error" role="alert"><span>{error.message}</span>
       <button className="quiet" onClick={() => void refetch({ cancelRefetch: false })}>Retry</button></div>}
-    {job ? <JobPanel job={job} busy={busy} onClose={onClose}
+    <div className="detailhead">
+      {job && <><span className="company">{job.company}</span><StatusBadge job={job} /></>}
+      <button className="icon mobile-close" aria-label="Close details" onClick={onClose}>×</button>
+    </div>
+    {job ? <JobPanel job={job} busy={busy}
       onKeep={() => onKeep(job)} onApplication={status => onApplication(job, status)}
       onSkip={(...decision) => onDecide('skip', ...decision)}
       onRestore={(...decision) => onDecide('restore', ...decision)} />
@@ -273,8 +281,8 @@ export function SelectedJob({ id, pollInterval, busy, actionError, onClose, onKe
   </aside>;
 }
 
-function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication }: {
-  job: JobDetail; busy: boolean; onClose: () => void;
+function JobPanel({ job, busy, onKeep, onRestore, onSkip, onApplication }: {
+  job: JobDetail; busy: boolean;
   onKeep: () => void;
   onRestore: (reason: string, id: string, version: string, status: string) => void;
   onSkip: (reason: string, id: string, version: string, status: string) => void;
@@ -301,7 +309,6 @@ function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication
         </select></label><div className="application-actions"><button type="button" onClick={() => setPending(null)}>Cancel</button>
         <button type="submit" disabled={busy}>{pending.action === 'skip' ? 'Skip role' : 'Restore to inbox'}</button></div>
       </form></dialog>}
-    <div className="detailhead"><span className="company">{job.company}</span><StatusBadge job={job} /><button className="icon mobile-close" aria-label="Close details" onClick={onClose}>×</button></div>
     <h2>{job.title}</h2>
     <p className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></p>
     {job.screened_out && <ScreeningDecision title="Screened out" reason={job.reason}
