@@ -184,7 +184,9 @@ def verify_leads(run_id, stop_failure=None, *, urls=None, include_boards=True,
                     AND (%s::text[] IS NULL OR url=ANY(%s::text[]))""",
                 (run_id, urls, urls),
             ).fetchall()
-            sources = {row["url"]: row for row in conn.execute("SELECT * FROM sources")} if board_leads else {}
+            sources = {row["url"]: row for row in conn.execute(
+                "SELECT id,name,kind,url,watched FROM sources",
+            )} if board_leads else {}
         by_board = defaultdict(list)
         for lead in board_leads:
             by_board[lead["board"]["url"]].append(lead)

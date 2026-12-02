@@ -29,6 +29,7 @@ WORKSPACE_BASELINE_VERSION = 4
 WORKSPACE_MIGRATIONS = (
     Path(__file__).with_name("schema.sql"),
     schema_v5.migrate,
+    Path(__file__).with_name("schema_v6.sql"),
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
@@ -465,6 +466,14 @@ def assessment_mode(kind: str) -> str:
     return "model" if search_ai_enabled() else "manual"
 
 
+def reserve_screening_usage(conn, day, limit):
+    return conn.execute("""
+        INSERT INTO screening_usage(day,used) VALUES (%s,1)
+        ON CONFLICT (day) DO UPDATE SET used=screening_usage.used+1
+        WHERE screening_usage.used < %s RETURNING used
+    """, (day, limit)).fetchone() is not None
+
+
 def enqueue_run(conn, kind: str):
     run_id = uuid4()
     conn.execute("INSERT INTO runs(id,kind) VALUES (%s,%s)", (run_id, kind))
@@ -503,6 +512,19 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 def assessment_version(posting, profile, policy, mode):
     model = SEARCH_MODEL if mode == "model" else ""
     return digest([posting, profile, policy, mode, model])
+
+
+def profile_independent_exclusion(result):
+    if not result or result.get("outcome") != "excluded" or result.get("reviewed_by_user"):
+        return False
+    evidence = result.get("evidence") or []
+    return bool(evidence) and (
+        result.get("primary_work") == "other"
+        or result.get("screening_stage") == "eligibility"
+        or result.get("pay_fit") == "below_minimum"
+        or (result.get("location_scope") == "excluded" and evidence == [result.get("remote_evidence")])
+        or evidence == [result.get("employer_evidence")]
+    )
 
 
 def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bool:
@@ -544,14 +566,18 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
             return retry
     if current:
-        previous = conn.execute("""SELECT input FROM assessments
+        previous = conn.execute("""SELECT input,state,result FROM assessments
                                 WHERE version=%s AND input->>'policy'=%s
                                 AND state IN ('queued','running','complete','review')""",
                                 (current["current_version"], POLICY)).fetchone()
         if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
             same_context = assessment_version(old_posting, old_profile, POLICY, mode) == current["current_version"]
-            if same_context and old_profile == profile and screening_content(old_posting) == screening_content(material):
+            reusable = old_profile == profile or (
+                old_profile.get("criteria") == profile["criteria"] and previous["state"] == "complete"
+                and profile_independent_exclusion(previous["result"])
+            )
+            if same_context and reusable and screening_content(old_posting) == screening_content(material):
                 conn.execute("UPDATE jobs SET url=%s,posting=%s WHERE id=%s AND posting IS DISTINCT FROM %s",
                              (posting["url"], Jsonb(posting), job_id, Jsonb(posting)))
                 record_run_posting(conn, run_id, job_id, "reused")
@@ -574,7 +600,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     return bool(inserted)
 
 
-def ingest_posting(conn, posting, profile, mode, run_id, *, listed_urls=None):
+def ingest_posting(conn, posting, profile, mode, run_id, *, listed_urls=None, allow_new=True):
     """Resolve a job once for both discovery and watched boards before queuing screening."""
     native = posting_id(posting)
     suppression = None if mode == "fixture" else employer_suppression(conn, posting)
@@ -611,6 +637,8 @@ def ingest_posting(conn, posting, profile, mode, run_id, *, listed_urls=None):
         return job_id, queued, "verified"
     if suppression == "known":
         return None, False, suppression
+    if not allow_new and not match and not conn.execute("SELECT 1 FROM jobs WHERE id=%s", (native,)).fetchone():
+        return None, False, "title_filtered"
     conn.execute("UPDATE jobs SET duplicate_of=NULL WHERE id=%s AND duplicate_of IS NOT NULL", (native,))
     queued = version_posting(conn, posting, profile, mode, run_id)
     remember_identities(conn, native, keys)

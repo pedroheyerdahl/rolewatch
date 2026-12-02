@@ -176,9 +176,11 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     (POSTING["description"], "strong", "target"),
     ("Build billing systems.", "needs_review", "unclear"),
 ], ids=["verified-duty", "unverified-duty"])
-def test_worker_screens_with_saved_residence_and_pay(api_client, search_connections, conn, monkeypatch,
-                                                    central_duty, outcome, role_fit):
+def test_worker_resumes_screening_and_shows_result_in_inbox(
+    api_client, search_connections, conn, monkeypatch, central_duty, outcome, role_fit,
+):
     import json
+    from concurrent.futures import ThreadPoolExecutor
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -194,7 +196,9 @@ def test_worker_screens_with_saved_residence_and_pay(api_client, search_connecti
     assert api_client.put("/api/profile", json={
         "facts": [{"id": "agents", "text": "Built production agent systems."}], "languages": [],
     }).status_code == 200
-    assert version_posting(conn, POSTING, store.profile_data(conn), "model", enqueue_run(conn, "live"))
+    run = enqueue_run(conn, "live")
+    assert version_posting(conn, POSTING, store.profile_data(conn), "model", run)
+    conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
     job_id = posting_id(POSTING)
     record_presence(conn, "worker-fixture", [job_id])
     duty = POSTING["description"]
@@ -208,7 +212,22 @@ def test_worker_screens_with_saved_residence_and_pay(api_client, search_connecti
     }}
     monkeypatch.setattr(graph, "reviewer", lambda _: model)
 
-    worker.assess(claim(conn, "assessments"), graph.build_graph(InMemorySaver()))
+    monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
+    worker.reserve_screening_call()
+    screening = graph.build_graph(InMemorySaver())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert worker.work_once(pool, screening)
+        model.invoke.assert_not_called()
+        deferred = conn.execute("SELECT state,attempts,retry_at FROM assessments").fetchone()
+        assert (deferred["state"], deferred["attempts"]) == ("queued", 0)
+        assert deferred["retry_at"] == conn.execute(
+            "SELECT date_trunc('day', now(), 'UTC') + interval '24 hours' AS midnight",
+        ).fetchone()["midnight"]
+        assert not worker.work_once(pool, screening)
+
+        conn.execute("UPDATE assessments SET retry_at=now()")
+        conn.execute("UPDATE screening_usage SET day=day-1")
+        assert worker.work_once(pool, screening)
 
     model.invoke.assert_called_once()
     payload = json.loads(model.invoke.call_args.args[0][-1][1])
@@ -217,6 +236,58 @@ def test_worker_screens_with_saved_residence_and_pay(api_client, search_connecti
     jobs = api_client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
     opening = next(job for job in jobs if job["id"] == job_id)
     assert (opening["outcome"], opening["fit"]["role"], opening["screening_stage"]) == (outcome, role_fit, "assessment")
+
+
+def test_profile_edit_reuses_role_exclusion_but_rechecks_qualification_conflict(conn, api_client):
+    from psycopg.types.json import Jsonb
+    from rolewatch import store
+
+    def save_fact(text):
+        assert api_client.put("/api/profile", json={"facts": [{"id": "agents", "text": text}],
+                                                    "languages": []}).status_code == 200
+        return store.profile_data(conn)
+
+    original = save_fact("Built production agent systems.")
+    run = enqueue_run(conn, "live")
+    outside_role = {**POSTING, "key": "fixture:outside-role"}
+    for posting, role in ((outside_role, "other"), (POSTING, "target")):
+        assert version_posting(conn, posting, original, "model", run)
+        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (
+            Jsonb({"outcome": "excluded", "primary_work": role, "central_duty": posting["description"],
+                   "evidence": [{"quote": posting["description"], "fact_ids": []}]}),
+            posting_id(posting),
+        ))
+    changed = save_fact("Built and operated production agent systems.")
+    refresh = enqueue_run(conn, "live")
+    assert not version_posting(conn, outside_role, changed, "model", refresh)
+    assert version_posting(conn, POSTING, changed, "model", refresh)
+    assert version_posting(conn, {**outside_role, "description": "Own something new."}, changed, "model", refresh)
+
+
+def test_screening_budget_is_atomic_and_scoped_to_the_workspace(disposable_database, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from rolewatch import store
+
+    store.initialize()
+    monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 2)
+
+    def try_reserving(_):
+        try:
+            worker.reserve_screening_call()
+        except worker.ScreeningBudgetExhausted:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert sum(pool.map(try_reserving, range(6))) == 2
+    assert not try_reserving(None)
+
+    with store.db() as connection:
+        connection.execute("CREATE SCHEMA other_workspace")
+        connection.execute("SET LOCAL search_path TO other_workspace")
+        store._migrate_workspace(connection)
+        monkeypatch.setattr(worker, "db", lambda: nullcontext(connection))
+        assert try_reserving(None)
 
 
 def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch, conn, profile):
@@ -522,3 +593,94 @@ def test_partial_board_does_not_replace_an_unseen_matching_posting(search_stack,
     run_id = enqueue_run(conn, "live")
     worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
     assert conn.execute("SELECT url FROM jobs WHERE id=%s", (old_id,)).fetchone()["url"] == old["url"]
+
+
+def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatch, conn):
+    import json
+    from types import SimpleNamespace
+
+    from rolewatch import collector, graph, store
+
+    board = store.add_source(conn, "Title Fixture", "workday",
+                             "https://title.wd1.myworkdayjobs.com/wday/cxs/title/Careers/jobs")
+    conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
+    listing = {"Old_Compliance_JR1": "Compliance Lead", "New_Compliance_JR2": "Compliance Lead",
+               "Engineer_JR3": "Staff AI Engineer", "Specialist_JR4": "Senior Specialist"}
+    old = {**POSTING, "key": collector.posting_key("workday", board["url"], "jr1"),
+           "title": "Compliance Lead", "url": "https://title.wd1.myworkdayjobs.com/Careers/job/Old_Compliance_JR1"}
+    prior = enqueue_run(conn, "live")
+    version_posting(conn, old, store.profile_data(conn), "model", prior)
+    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (prior,))
+    record_presence(conn, board["id"], [posting_id(old)])
+    record_status(conn, posting_id(old), "Submitted")
+    detail_reads = []
+    triage_calls = []
+
+    def fetch(url, payload=None):
+        if payload is not None:
+            return {"total": len(listing), "jobPostings": [
+                {"externalPath": f"/job/{path}", "title": title} for path, title in listing.items()
+            ]}
+        path = url.rsplit("/", 1)[-1]
+        detail_reads.append(path)
+        return {"jobPostingInfo": {"jobReqId": path.split("_")[-1], "title": listing[path],
+                                   "canApply": True, "jobDescription": "Build systems."}}
+
+    def triage(messages):
+        titles = json.loads(messages[-1][1])["titles"]
+        triage_calls.append(titles)
+        return {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": [titles.index("Compliance Lead")]}}
+
+    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    monkeypatch.setattr(worker, "collect", collector.collect)
+    monkeypatch.setattr(graph, "reviewer", lambda *_: SimpleNamespace(invoke=triage))
+    for _ in range(2):
+        enqueue_run(conn, "live")
+        assert worker.work_once(None)
+    assert sorted(detail_reads) == sorted(["Old_Compliance_JR1", "Engineer_JR3", "Specialist_JR4"] * 2)
+    assert triage_calls == [["Compliance Lead", "Senior Specialist", "Staff AI Engineer"]]
+    assert {row["title"] for row in conn.execute("SELECT title FROM jobs")} == set(listing.values())
+    assert conn.execute("SELECT used FROM screening_usage").fetchone() == {"used": 1}
+
+
+def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack, monkeypatch, conn):
+    from types import SimpleNamespace
+    from rolewatch import graph, store
+
+    board = store.add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
+    conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
+    known = {**POSTING, "title": "Compliance Lead"}
+    new = {**known, "key": known["key"] + "-new", "url": known["url"] + "-new", "title": "Tax Accountant"}
+    prior = enqueue_run(conn, "live")
+    version_posting(conn, known, store.profile_data(conn), "model", prior)
+    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (prior,))
+    record_presence(conn, board["id"], [posting_id(known)])
+    postings = [known, new]
+    monkeypatch.setattr(worker, "collect", lambda source: postings)
+    reply = {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": [0, 1]}}
+    monkeypatch.setattr(graph, "reviewer", lambda *_: SimpleNamespace(invoke=lambda _: reply))
+    monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
+    worker.reserve_screening_call()
+
+    def refresh():
+        run = enqueue_run(conn, "live")
+        assert worker.work_once(None)
+        return conn.execute("SELECT state,sources FROM runs WHERE id=%s", (run,)).fetchone()
+
+    capped = refresh()
+    assert capped["state"] == "partial" and "Daily screening limit" in capped["sources"][0]["error"]
+    assert conn.execute("SELECT id FROM jobs").fetchall() == [{"id": posting_id(known)}]
+
+    conn.execute("UPDATE screening_usage SET day=day-1")
+    assert refresh()["state"] == "complete"
+    assert conn.execute("SELECT title_triage->'titles' AS titles FROM sources").fetchone()["titles"] == {
+        "Compliance Lead": True, "Tax Accountant": True,
+    }
+    postings.remove(new)
+    refresh()
+    assert conn.execute("SELECT title_triage->'titles' AS titles FROM sources").fetchone()["titles"] == {"Compliance Lead": True}
+
+    assert conn.execute("SELECT job_id,on_board FROM job_sources").fetchall() == [
+        {"job_id": posting_id(known), "on_board": True},
+    ]
+    assert conn.execute("SELECT id FROM jobs").fetchall() == [{"id": posting_id(known)}]
