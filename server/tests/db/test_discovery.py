@@ -1,4 +1,8 @@
+from unittest.mock import Mock
+
+import httpx
 import pytest
+from openai import APITimeoutError
 
 from rolewatch import collector, config, discovery, exa, worker
 from rolewatch.store import digest, enqueue_run, settle_run, version_posting
@@ -148,9 +152,43 @@ def test_jobgether_lookup_failure_keeps_its_category_after_resume(search_stack, 
     assert {"name": "Discovery agent", "error": "Exa search timed out", "category": "temporarily_unavailable"} in failures
 
 
-def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypatch, conn):
-    from types import SimpleNamespace
+def test_discovery_model_timeout_keeps_board_results_and_reports_failure(search_stack, monkeypatch, conn):
+    client, _ = search_stack
+    model = Mock()
+    decide = model.with_structured_output.return_value.invoke
+    decide.side_effect = [
+        discovery.DiscoveryStep(queries=[discovery.DiscoveryQuery(scope="boards", query="Remote AI jobs")], inspect=[]),
+        APITimeoutError(httpx.Request("POST", "https://api.openai.com/v1/responses")),
+    ]
+    monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k: model)
+    run = start_search(client, conn)
 
+    worker.process_run(run)
+
+    result = client.get("/api/runs").json()[0]
+    assert result["phase"] == "screening"
+    assert result["postings"] == {"new": 1}
+    assert result["source_failures"] == [{"name": "Discovery agent", "error": "Discovery model timed out.",
+                                          "category": "temporarily_unavailable"}]
+
+
+def test_discovery_stops_when_model_repeats_a_query(search_stack, monkeypatch, conn):
+    client, _ = search_stack
+    query = discovery.DiscoveryQuery(scope="boards", query="Remote AI jobs")
+    model = Mock()
+    decide = model.with_structured_output.return_value.invoke
+    decide.return_value = discovery.DiscoveryStep(queries=[query], inspect=[])
+    monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k: model)
+    run = start_search(client, conn)
+
+    worker.process_run(run)
+
+    assert decide.call_count == 2
+    sources = conn.execute("SELECT sources FROM runs WHERE id=%s", (run["id"],)).fetchone()["sources"]
+    assert [r["id"] for r in sources if r["id"].startswith("agent:")] == ["agent:step:00", "agent:done"]
+
+
+def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypatch, conn):
     client, _ = search_stack
     run_id = start_search(client, conn)["id"]
     receipts = [
@@ -161,9 +199,9 @@ def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypa
         conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
                         VALUES (%s,%s,'Engineer','','agent:step:00','candidate')""",
                      (run_id, f"https://employer.example/roles/{i}"))
-    steps = iter([discovery.DiscoveryStep(queries=[], inspect=[1, 2], resolve_jobgether=[3, 4]),
-                  discovery.DiscoveryStep(queries=[], inspect=[])])
-    model = SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: next(steps)))
+    model = Mock()
+    decide = model.with_structured_output.return_value.invoke
+    decide.return_value = discovery.DiscoveryStep(queries=[], inspect=[1, 2], resolve_jobgether=[3, 4])
     monkeypatch.setattr(discovery, "init_chat_model", lambda *args, **kwargs: model)
     monkeypatch.setattr(discovery, "DISCOVERY_MAX_INSPECTIONS", 1)
     monkeypatch.setattr(discovery, "DISCOVERY_MAX_JOBGETHER_LOOKUPS", 1)
@@ -174,6 +212,7 @@ def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypa
     discovery.run_search_agent(run_id, receipts)
 
     assert calls == []
+    decide.assert_called_once()
 
 
 def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_history(search_stack, conn):

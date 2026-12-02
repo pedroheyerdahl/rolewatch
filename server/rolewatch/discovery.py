@@ -7,6 +7,7 @@ from typing import Literal
 
 from langchain.chat_models import init_chat_model
 from langchain_core.runnables import RunnableLambda
+from openai import APITimeoutError
 from pydantic import BaseModel, Field
 
 from .telemetry import failure_reason, source_failure_category, stage
@@ -246,6 +247,7 @@ def run_search_agent(run_id, receipts):
     inspected = sum(r.get("inspected", 0) for r in step_receipts)
     jobgether_offers = next((r.get("offers", []) for r in receipts if r["id"] == "jobgether:jobs"), [])
     lookups = defaultdict(list)
+    failures = []
     for receipt in step_receipts:
         for offer_id, failure in receipt.get("jobgether_lookups", {}).items():
             lookups[int(offer_id)].append(failure)
@@ -276,13 +278,15 @@ def run_search_agent(run_id, receipts):
                 "lead_states": states, "leads": [
                     {"id": i, "title": row["title"], "excerpt": row["highlight"], "state": row["state"]}
                     for i, row in enumerate(rows, 1)]}
-        with stage("discovery_model", provider="model"):
-            step = decide.invoke([("system", PROMPT), ("human", json.dumps(data, ensure_ascii=False))])
+        try:
+            with stage("discovery_model", provider="model"):
+                step = decide.invoke([("system", PROMPT), ("human", json.dumps(data, ensure_ascii=False))])
+        except APITimeoutError:
+            failures.append({"error": "Discovery model timed out.", "category": source_failure_category("timeout")})
+            break
         urls = choose_leads(rows, step.inspect, inspections_left)
         lookup_ids = [i for i in dict.fromkeys(step.resolve_jobgether) if i in offers][:lookups_left]
         searches = next_searches(step.queries, previous_searches, searches_left)
-        if not (step.inspect or step.queries or lookup_ids):
-            break
         receipt = {"id": f"agent:step:{index:02}", "name": "Discovery agent", "state": "ok",
                    "seen": 0, "inspected": len(urls)}
         leads = []
@@ -304,6 +308,8 @@ def run_search_agent(run_id, receipts):
                     receipt.update(state="error", stop=True, **failure)
             receipt.setdefault("jobgether_lookups", {})[str(offer_id)] = failure
             lookups[offer_id].append(failure)
+        if not (urls or searches or receipt.get("jobgether_lookups")):
+            break
         receipt["seen"] = len(leads)
         with db() as conn:
             conn.execute("""UPDATE discovery_leads SET state='pending'
@@ -316,6 +322,7 @@ def run_search_agent(run_id, receipts):
                 break
     done = {"id": "agent:done", "name": "Discovery agent", "state": "ok", "seen": 0}
     if not any(r.get("stop") for r in receipts):
-        _record_failures(done, [history[-1] for history in lookups.values() if history and history[-1]])
+        failures.extend(history[-1] for history in lookups.values() if history and history[-1])
+    _record_failures(done, failures)
     with db() as conn:
         exa._save_discovery(conn, run_id, receipts, done, ())
