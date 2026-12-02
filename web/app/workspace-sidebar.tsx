@@ -8,12 +8,11 @@ export const JOB_VIEWS = [
   { id: 'skipped', label: 'Skipped' },
 ] as const;
 
-export function WorkspaceSidebar({ section, queue, setup, totals, onNavigate, signOutAction }: {
+export function WorkspaceSidebar({ section, queue, setup, totals, signOutAction }: {
   section: string;
   queue: typeof JOB_VIEWS[number]['id'];
   setup: boolean;
   totals?: JobBrowse['totals'];
-  onNavigate: () => void;
   signOutAction?: () => Promise<void>;
 }) {
   return <aside className="app-sidebar">
@@ -21,11 +20,11 @@ export function WorkspaceSidebar({ section, queue, setup, totals, onNavigate, si
     <nav className="app-nav" aria-label="Workspace">
       <div className="nav-links">
         {JOB_VIEWS.map(({ id, label }) => <WorkspaceLink key={id} href={id === 'review' ? '/' : `/?queue=${id}`}
-          onNavigate={onNavigate} aria-current={section === 'jobs' && queue === id ? 'page' : undefined}>
+          aria-current={section === 'jobs' && queue === id ? 'page' : undefined}>
           {label}{totals && <span className="nav-count">{totals[id]}</span>}
         </WorkspaceLink>)}
       </div>
-      <WorkspaceLink href="/?view=profile" className="settings-link" onNavigate={onNavigate}
+      <WorkspaceLink href="/?view=profile" className="settings-link"
         aria-current={setup ? 'page' : undefined}>Settings</WorkspaceLink>
     </nav>
     {signOutAction && <footer className="sign-out"><form action={signOutAction}>

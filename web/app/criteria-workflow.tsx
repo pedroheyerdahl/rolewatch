@@ -1,8 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
-import type { Dispatch, FormEvent, KeyboardEvent, SetStateAction } from 'react';
+import type { FormEvent, KeyboardEvent } from 'react';
 import type { Criteria } from './types';
-import { send } from './api-client';
+import { api, send } from './api-client';
 import { PayRange } from './pay-range';
 
 const employmentTypes = [
@@ -16,6 +16,7 @@ const languageCodes = ['af', 'ar', 'bg', 'bn', 'ca', 'cs', 'cy', 'da', 'de', 'el
   'tl', 'tr', 'uk', 'ur', 'vi', 'zh-cn', 'zh-tw'];
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 type LocationCatalog = Record<'countries' | 'regions' | 'subregions' | 'legacy_regions', Record<string, string>>;
+const terms = (values: string[]) => values.map((value) => value.trim()).filter(Boolean);
 
 function Tags({ label, help, values, disabled, onChange }: {
   label: string; help: string; values: string[]; disabled: boolean; onChange: (values: string[]) => void;
@@ -39,14 +40,16 @@ function Tags({ label, help, values, disabled, onChange }: {
   </div>;
 }
 
-export function CriteriaEditor({ criteria, busy, onSave, onChange, continueOnSave }: {
-  criteria: Criteria | null; busy: boolean; onSave: (event: FormEvent<HTMLFormElement>) => Promise<void>;
-  onChange: Dispatch<SetStateAction<Criteria | null>>;
+export function CriteriaEditor({ continueOnSave, scrollToCompanies }: {
   continueOnSave?: boolean;
+  scrollToCompanies?: boolean;
 }) {
+  const [criteria, setCriteria] = useState<Criteria | null>(null);
   const [locationCatalog, setLocationCatalog] = useState<LocationCatalog | null>(null);
-  const [countryError, setCountryError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const [loadError, setLoadError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<{ text: string; error?: boolean } | null>(null);
   const [addingCountry, setAddingCountry] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [suggestionStatus, setSuggestionStatus] = useState('');
@@ -54,21 +57,55 @@ export function CriteriaEditor({ criteria, busy, onSave, onChange, continueOnSav
   const [locationSearch, setLocationSearch] = useState('');
   useEffect(() => {
     let active = true;
-    setCountryError(false);
-    fetch('/api/countries?include_regions=true')
-      .then(response => { if (!response.ok) throw new Error('Countries unavailable'); return response.json(); })
-      .then(data => {
-        if (!data.countries || !Object.keys(data.countries).length) throw new Error('Countries unavailable');
-        if (active) setLocationCatalog(data);
-      })
-      .catch(() => { if (active) setCountryError(true); });
+    setLoadError('');
+    const countries = api<LocationCatalog>('countries?include_regions=true').then(data => {
+      if (!data.countries || !Object.keys(data.countries).length) throw new Error('Countries unavailable');
+      return data;
+    }).catch(() => { throw new Error('Could not load countries.'); });
+    void Promise.all([api<Criteria>('criteria'), countries])
+      .then(([nextCriteria, nextCatalog]) => {
+        if (!active) return;
+        setCriteria(nextCriteria);
+        setLocationCatalog(nextCatalog);
+      }).catch(reason => {
+        if (active) setLoadError(reason instanceof Error ? reason.message : 'Could not load search preferences.');
+      });
     return () => { active = false; };
-  }, [attempt]);
+  }, [loadAttempt]);
 
-  if (countryError) return <section className="page-section">
-    <p role="alert">Could not load countries.</p><button type="button" onClick={() => setAttempt(value => value + 1)}>Retry</button>
+  const ready = criteria !== null && locationCatalog !== null;
+  useEffect(() => {
+    if (scrollToCompanies && ready) document.getElementById('companies')?.scrollIntoView();
+  }, [scrollToCompanies, ready]);
+
+  if (loadError) return <section className="page-section">
+    <p role="alert">{loadError}</p><button type="button" onClick={() => setLoadAttempt(value => value + 1)}>Retry</button>
   </section>;
-  if (!criteria || !locationCatalog) return <section className="page-section"><p>Loading search brief…</p></section>;
+  if (!criteria || !locationCatalog) return <section className="page-section"><p role="status">Loading search preferences…</p></section>;
+
+  function onChange(next: Criteria) {
+    setCriteria(next);
+    setSaveFeedback(null);
+  }
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!criteria || busy || loadingSuggestions) return;
+    const submittedFrom = window.location.search;
+    setBusy(true);
+    setSaveFeedback(null);
+    try {
+      const saved = await send<Criteria>('criteria', 'PUT', {
+        ...criteria, titles: terms(criteria.titles), skills: terms(criteria.skills), avoid: terms(criteria.avoid),
+      });
+      setCriteria(saved);
+      setSaveFeedback({ text: 'Search preferences saved.' });
+      if (continueOnSave && window.location.search === submittedFrom) window.history.pushState(null, '', '/');
+    } catch (reason) {
+      setSaveFeedback({ text: reason instanceof Error ? reason.message : 'Could not save search preferences.', error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const { countries: countryNames, regions, subregions, legacy_regions: legacyRegions } = locationCatalog;
   const countryOptions = Object.entries(countryNames).sort((a, b) => a[1].localeCompare(b[1]));
@@ -92,7 +129,8 @@ export function CriteriaEditor({ criteria, busy, onSave, onChange, continueOnSav
     setSuggestionStatus('');
     try {
       const { work, titles } = await send<{ work: string[]; titles: string[] }>('profile/work-suggestions', 'POST', { prompt: suggestionPrompt });
-      onChange(current => current && { ...current, titles, skills: work });
+      setCriteria(current => current && { ...current, titles, skills: work });
+      setSaveFeedback(null);
       setSuggestionStatus('Review and edit these suggestions, then save your search preferences.');
     } catch (reason) {
       setSuggestionStatus(reason instanceof Error ? reason.message : 'Could not generate suggestions.');
@@ -102,7 +140,7 @@ export function CriteriaEditor({ criteria, busy, onSave, onChange, continueOnSav
   }
 
   return <section className="page-section criteria-page">
-    <form className="criteria-form" onSubmit={event => void onSave(event)}>
+    <form className="criteria-form" onSubmit={event => void save(event)}>
       <section className="criteria-group">
         <h3>Search targets</h3>
         <p>Ask AI to suggest role titles and responsibilities from your profile. Review the draft before saving.</p>
@@ -208,6 +246,7 @@ export function CriteriaEditor({ criteria, busy, onSave, onChange, continueOnSav
       </section>
       <PayRange criteria={criteria} onChange={onChange} />
       <button disabled={busy || loadingSuggestions} type="submit">{continueOnSave ? 'Save and continue' : 'Save search preferences'}</button>
+      {saveFeedback && <p className={saveFeedback.error ? 'error' : 'notice'} role={saveFeedback.error ? 'alert' : 'status'}>{saveFeedback.text}</p>}
     </form>
   </section>;
 }
