@@ -183,13 +183,18 @@ def identity_keys(posting):
     company = " ".join(posting.get("company", "").casefold().split())
     title = " ".join(posting.get("title", "").casefold().split())
     keys = set()
-    for url in (posting.get("url"), posting.get("application_url")):
+    web = posting.get("key", "").startswith("web:")
+    urls = [posting.get("url")]
+    apply = posting.get("application_url")
+    # Employer pages may link every opening to the same application form.
+    if not web or ats_lead(apply):
+        urls.append(apply)
+    if web:
+        urls.extend((posting.get("raw") or {}).get("redirects", []))
+    for url in urls:
         if not url:
             continue
         lead = ats_lead(url)
-        # Employer pages may link every opening to the same application form.
-        if posting.get("key", "").startswith("web:") and url != posting.get("url") and not lead:
-            continue
         try:
             parts = urlsplit(url)
             path = parts.path.rstrip("/")

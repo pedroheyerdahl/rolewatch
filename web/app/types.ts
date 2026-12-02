@@ -54,7 +54,7 @@ export type Credential = { id: string; name: string; organization: string; perio
 export type Profile = { facts: Fact[]; languages: string[]; missing_skills?: string[];
   work_history?: WorkRole[]; education?: Credential[]; certifications?: Credential[];
   resume?: { filename: string } };
-export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; salary_minimum: number | null; salary_target: number | null; residence: string | null; authorized: string[]; employer_locations: string[]; employment_types: string[]; excluded_posting_languages: string[]; exclude_local_payroll: boolean; pay_period: "annual" | "monthly" };
+export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; preferred_employers: string[]; salary_minimum: number | null; salary_target: number | null; residence: string | null; authorized: string[]; employer_locations: string[]; employment_types: string[]; excluded_posting_languages: string[]; exclude_local_payroll: boolean; pay_period: "annual" | "monthly" };
 export type ParsedResume = {
   filename: string; skills: string[]; languages: string[];
   work_history: WorkRole[]; education: Credential[]; certifications: Credential[];

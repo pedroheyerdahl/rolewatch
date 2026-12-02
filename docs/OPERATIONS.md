@@ -17,7 +17,7 @@ Run hosted operator commands inside the Railway environment.
 
 Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `ROLEWATCH_AUTH_CALLBACK_URL`. Include `email` and `email_verified` in the WorkOS JWT template. [.env.example](../.env.example) points to the issuer and JWKS discovery URL.
 
-Models, trusted employer domains, and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
+Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
 Before upgrading an installation that uses `ROLEWATCH_SEARCH_TIMES`, save those times in **Settings → Schedule** for each workspace that should keep running automatically. Workspaces without a saved schedule start paused after the upgrade. To keep using AI search and screening, set `ROLEWATCH_ENABLE_SEARCH_AI=1` on the API and worker when upgrading.
 

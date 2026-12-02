@@ -7,6 +7,7 @@ from urllib.request import Request
 
 from .collector import OPENER
 from .telemetry import stage, event
+from .web_postings import LivePage, PageRedirect, public_url
 
 
 class ExaError(RuntimeError):
@@ -47,10 +48,10 @@ def post(endpoint, payload, error_type=ExaError):
     return result
 
 
-def get_live_pages(urls: list[str]) -> dict[str, tuple[str, str] | None]:
-    """Return fresh pages, with None for HTTP 404/410; omissions are unverified."""
+def get_live_pages(urls: list[str]) -> dict[str, LivePage | PageRedirect | None]:
+    """Return fresh pages, cross-host leads, or None for HTTP 404/410."""
     payload = {"urls": urls, "text": {"maxCharacters": 50000}, "maxAgeHours": 0,
-               "livecrawlTimeout": 15000, "extras": {"richLinks": 100}}
+               "livecrawlTimeout": 15000, "extras": {"links": 100, "richLinks": 100}}
     result = post("contents", payload, ContentsError)
     statuses = result.get("statuses")
     if not isinstance(statuses, list):
@@ -65,30 +66,26 @@ def get_live_pages(urls: list[str]) -> dict[str, tuple[str, str] | None]:
         if not isinstance(item, dict):
             continue
         original = item.get("id") if item.get("id") in urls else item.get("url")
+        if original not in urls or original not in successes:
+            continue
+        fetched = public_url(item.get("url"))
+        if not fetched:
+            continue
+        requested, returned = urlsplit(original), urlsplit(fetched)
+        if returned.hostname.removeprefix("www.") != requested.hostname.removeprefix("www."):
+            # A different host is a new lead. Its text cannot stand in for the requested page.
+            pages[original] = PageRedirect(fetched)
+            continue
         text, title = item.get("text"), item.get("title")
-        if original in urls and original in successes and isinstance(text, str) and text.strip():
-            fetched = item.get("url")
-            if not isinstance(fetched, str):
-                continue
-            try:
-                requested, returned = urlsplit(original), urlsplit(fetched)
-            except ValueError:
-                continue
-            # Exa can associate content from a redirect with the requested page ID.
-            if (returned.scheme != "https" or returned.netloc.casefold().removeprefix("www.")
-                    != requested.netloc.casefold().removeprefix("www.")):
-                continue
-            extras = item.get("extras")
-            links = extras.get("richLinks") if isinstance(extras, dict) else None
-            if isinstance(links, list):
-                for link in links[:100]:
-                    if not isinstance(link, dict):
-                        continue
-                    anchor, href = link.get("anchor"), link.get("url")
-                    if (isinstance(anchor, str) and isinstance(href, str) and anchor.strip()
-                            and not any(c in anchor for c in "[]\n\r")
-                            and href.startswith(("https://", "http://"))
-                            and not any(c in href for c in "()[]<>\\ \t\n\r")):
-                        text += f"\n[{anchor}]({href})"
-            pages[original] = (text, title if isinstance(title, str) else "")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        extras = item.get("extras")
+        rich_links = extras.get("richLinks") if isinstance(extras, dict) else None
+        links = []
+        for link in rich_links[:100] if isinstance(rich_links, list) else ():
+            if isinstance(link, dict) and (href := public_url(link.get("url"))):
+                anchor = link.get("anchor")
+                if isinstance(anchor, str) and (label := anchor.strip()):
+                    links.append((label[:300], href))
+        pages[original] = LivePage(fetched, text[:60_000], title[:300] if isinstance(title, str) else "", tuple(links))
     return pages

@@ -148,6 +148,9 @@ export function CriteriaEditor({ active, continueOnSave }: {
         ] as const).map(([field, label, help]) => <Tags key={field} label={label} help={help} values={criteria[field]}
           disabled={loadingSuggestions && field !== 'avoid'}
           onChange={values => onChange({ ...criteria, [field]: values })} />)}</div>
+        <Tags label="Preferred employers" help="Optional. Rolewatch gives these employers extra search effort and still looks across the market."
+          values={criteria.preferred_employers ?? []} disabled={busy}
+          onChange={values => onChange({ ...criteria, preferred_employers: values })} />
       </section>
       <section className="criteria-group">
         <h3>Where you can work</h3>

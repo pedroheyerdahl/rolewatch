@@ -1,6 +1,7 @@
 import json
 from contextlib import nullcontext
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -60,10 +61,17 @@ def search_stack(api_client, monkeypatch, search_connections):
                              inspect=[r["id"] for r in data["leads"] if r["state"] == "candidate"][:4])
 
     def read_pages(messages):
-        pages = json.loads(messages[-1][1])
+        pages = json.loads(messages[-1][1])["pages"]
+        homes = {urlsplit(p["url"]).hostname: i for i, p in enumerate(pages) if urlsplit(p["url"]).path == "/"}
+        links = {target: web_postings.PageLink(page=i, link=j)
+                 for i, p in enumerate(pages) if p["url"].endswith("/")
+                 for j, (_, target) in enumerate(p["links"])}
         return web_postings.Openings(openings=[
-            web_postings.Opening(page=i, title="Data Engineer", employer=p["title"].split(" | ")[1],
-                                 duty="Build " + p["text"].split("Build ", 1)[1].split(".")[0], apply="Apply now", application_link=0, location="Remote, Brazil")
+            web_postings.Opening(page=i, title="Data Engineer", employer=(employer := p["title"].split(" | ")[1]),
+                                 duty="Build " + p["text"].split("Build ", 1)[1].split(".")[0],
+                                 apply="Apply now", application_link=0, location="Remote, Brazil",
+                                 publisher_page=homes.get(urlsplit(p["url"]).hostname),
+                                 publisher_quote=employer, career_path=[links[p["url"]]] if p["url"] in links else [])
             for i, p in enumerate(pages) if "Build" in p["text"]
         ], closures=[web_postings.Closure(page=i, quote="This position is closed.")
                      for i, p in enumerate(pages) if "This position is closed." in p["text"]])
@@ -91,3 +99,12 @@ def run_exact_links(conn, *urls):
     run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
     worker.process_run(run)
     return run_id
+
+
+def employer_pages(postings):
+    company = next(iter(postings.values()))[1].split(" | ")[1]
+    first_url = next(iter(postings))
+    home = f"https://{web_postings.registrable_domain(first_url)}/"
+    navigation = "\n".join(f"[Open job]({url})" for url in postings)
+    pages = {**postings, home: (f"{company} develops software.\n{navigation}", company)}
+    return lambda urls: {url: web_postings.LivePage(url, *pages[url]) for url in urls if url in pages}

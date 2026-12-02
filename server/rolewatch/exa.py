@@ -2,13 +2,15 @@
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import os
+from time import monotonic
 from urllib.parse import urlsplit, urlunsplit
 
 from psycopg.types.json import Jsonb
 
 from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, PartialBoardRead, _fetch_json, _opening_path,
                         _parts, ats_lead, collect, collect_boards, greenhouse_embed_url, posting_key)
-from .config import TRUSTED_EMPLOYER_DOMAINS, search_ai_enabled
+from .config import DISCOVERY_MAX_INSPECTIONS, search_ai_enabled
+from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
 from .web_postings import employer_brand, public_url, verify_pages
 from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
@@ -17,6 +19,7 @@ from .telemetry import failure_reason, source_failure_category
 
 RESULTS_PER_QUERY = 25
 _HN_API = "https://hacker-news.firebaseio.com/v0"
+_PAGE_INSPECTIONS = "agent:pages"
 
 
 def _canonical_ats_url(parts):
@@ -25,11 +28,13 @@ def _canonical_ats_url(parts):
 
 
 def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY,
-           residence=None) -> list[dict]:
-    """Run a board-scoped or employer-blind Exa search."""
+           residence=None, site=None) -> list[dict]:
+    """Search supported job boards, the open web, or an observed employer host."""
     payload = {"query": query, "type": "auto", "numResults": limit,
                "contents": {"highlights": True}}
-    if not open_web:
+    if site:
+        payload["includeDomains"] = [site]
+    elif not open_web:
         payload["includeDomains"] = PUBLIC_JOB_DOMAINS
         if residence:
             payload["userLocation"] = residence
@@ -37,12 +42,14 @@ def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY,
     leads = {}
     for item in result["results"][:payload["numResults"]]:
         parts = _parts(item.get("url")) if isinstance(item, dict) else None
-        lead = ats_lead(item["url"]) if parts else None
+        if not parts or (site and parts.hostname.removeprefix("www.") != site):
+            continue
+        lead = ats_lead(item["url"])
         if lead:
             url = _canonical_ats_url(parts)
             source, req = lead
             key = posting_key(source["kind"], source["url"], req)
-        elif open_web and parts and (url := public_url(item["url"])):
+        elif (open_web or site) and (url := public_url(item["url"])):
             key = url
         else:
             continue
@@ -61,13 +68,12 @@ def hacker_news(previous_ids):
     fresh = [item for item in dict.fromkeys(ids) if item not in previous_ids]
     with ThreadPoolExecutor(max_workers=4) as pool:
         stories = list(pool.map(lambda item: _fetch_json(f"{_HN_API}/item/{item}.json"), fresh))
-    web_employers = (TRUSTED_EMPLOYER_DOMAINS if os.getenv("EXA_API_KEY", "").strip()
-                     and search_ai_enabled() else {})
+    use_web = bool(os.getenv("EXA_API_KEY", "").strip()) and search_ai_enabled()
     leads = []
     for story in stories:
         if (isinstance(story, dict) and story.get("type") == "job" and not story.get("dead")
                 and not story.get("deleted") and (url := public_url(story.get("url")))
-                and (ats_lead(url) or urlsplit(url).hostname.removeprefix("www.") in web_employers)):
+                and (ats_lead(url) or use_web)):
             leads.append({"url": url, "title": str(story.get("title") or "")[:300],
                           "highlight": "", "hn_id": story["id"]})
     return ids, len(fresh), leads
@@ -89,12 +95,13 @@ def jobgether_employer_leads(offer):
     return leads
 
 
-def _save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False):
-    receipts.append(receipt)
+def _save_leads(conn, run_id, query, leads, *, from_agent=False):
     for lead in leads:
         board, requisition = ats_lead(lead["url"]) or (None, None)
         suppressed = lead_suppression(conn, lead["url"], board["name"] if board else "")
         state = "excluded" if suppressed else "pending"
+        if not suppressed and not board and lead.get("hn_id") is not None:
+            state = "candidate"
         if from_agent and not suppressed:
             native = "ats:" + posting_key(board["kind"], board["url"], requisition).casefold() if board else None
             known = conn.execute("""SELECT 1 FROM jobs j WHERE j.duplicate_of IS NULL
@@ -113,18 +120,27 @@ def _save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False)
             """INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,hn_id)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (run_id,url) DO UPDATE SET state='pending'
                WHERE discovery_leads.state='candidate' AND excluded.state='pending'""",
-            (run_id, lead["url"], lead["title"], lead["highlight"], receipt["id"] if from_agent else receipt["name"],
+            (run_id, lead["url"], lead["title"], lead["highlight"], query,
              Jsonb(board) if board else None, requisition, state, lead.get("hn_id")),
         )
+
+
+def _update_seen(conn, run_id):
     conn.execute(
-        """UPDATE runs SET sources=%s,
-           seen=(SELECT COALESCE(sum((x->>'seen')::int),0) FROM jsonb_array_elements(%s::jsonb) x
+        """UPDATE runs SET
+           seen=(SELECT COALESCE(sum((x->>'seen')::int),0) FROM jsonb_array_elements(sources) x
                  WHERE x->>'id' NOT LIKE 'agent:%%' AND x->>'id' NOT LIKE 'exa:%%'
                    AND x->>'id' NOT IN ('hn:jobs','jobgether:jobs','links:manual'))+
                 (SELECT count(*) FROM discovery_leads WHERE run_id=%s)
-           WHERE id=%s""",
-        (Jsonb(receipts), Jsonb(receipts), run_id, run_id),
+           WHERE id=%s""", (run_id, run_id),
     )
+
+
+def _save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False):
+    receipts.append(receipt)
+    _save_leads(conn, run_id, receipt["id"] if from_agent else receipt["name"], leads, from_agent=from_agent)
+    conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
+    _update_seen(conn, run_id)
 
 
 def enqueue_link_run(conn, urls):
@@ -145,24 +161,35 @@ def enqueue_link_run(conn, urls):
     return run_id
 
 
-def verify_leads(run_id, stop_failure=None, *, urls=None, include_boards=True):
+def remaining_inspections(receipts, limit):
+    return max(0, limit - sum(receipt.get("inspected", 0) for receipt in receipts))
+
+
+def verify_leads(run_id, stop_failure=None, *, urls=None, include_boards=True,
+                 receipts=None, inspection_limit=DISCOVERY_MAX_INSPECTIONS, deadline=None):
     with db() as conn:
         profile = profile_data(conn)
-        pending = conn.execute(
-            """SELECT * FROM discovery_leads WHERE run_id=%s AND state='pending'
+        web_leads = conn.execute(
+            """SELECT * FROM discovery_leads WHERE run_id=%s AND state='pending' AND board IS NULL
                 AND (%s::text[] IS NULL OR url=ANY(%s::text[]))""", (run_id, urls, urls),
         ).fetchall()
-        sources = {row["url"]: row for row in conn.execute("SELECT * FROM sources")}
-    by_board = defaultdict(list)
-    web_leads = []
-    for lead in pending:
-        if lead["board"] is None:
-            web_leads.append(lead)
-        else:
+        if web_leads and receipts is None:
+            receipts = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
+    stopped = _verify_web_leads(run_id, profile, web_leads, stop_failure,
+                                receipts, inspection_limit, deadline) if web_leads else None
+    if include_boards:
+        with db() as conn:
+            board_leads = conn.execute(
+                """SELECT * FROM discovery_leads WHERE run_id=%s AND state='pending' AND board IS NOT NULL
+                    AND (%s::text[] IS NULL OR url=ANY(%s::text[]))""",
+                (run_id, urls, urls),
+            ).fetchall()
+            sources = {row["url"]: row for row in conn.execute("SELECT * FROM sources")} if board_leads else {}
+        by_board = defaultdict(list)
+        for lead in board_leads:
             by_board[lead["board"]["url"]].append(lead)
-    stopped = _verify_web_leads(run_id, profile, web_leads, stop_failure)
-    if include_boards and by_board:
-        _verify_boards(run_id, profile, sources, by_board)
+        if by_board:
+            _verify_boards(run_id, profile, sources, by_board)
     return stopped
 
 
@@ -221,7 +248,7 @@ def _record_board_results(run_id, profile, board, leads, postings, *, failure):
             if posting is None and failure is not None:
                 continue
             error = None if posting else "The opening was not listed on the employer board."
-            count += _record_result(conn, run_id, profile, lead, posting, board["id"], "not_listed",
+            count += _record_result(conn, run_id, profile, lead["url"], posting, board["id"], "not_listed",
                                     error=error, listed_urls=listed_urls)
         conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (count, run_id))
 
@@ -249,7 +276,7 @@ def _record_board_absences(conn, board, missing):
                      (board["id"], absent))
 
 
-def _record_result(conn, run_id, profile, lead, posting, source_id, state, *, error=None, listed_urls=None):
+def _record_result(conn, run_id, profile, url, posting, source_id, state, *, error=None, listed_urls=None):
     """Persist a verified lead and its presence in the same transaction."""
     job_id, queued = None, False
     if posting:
@@ -257,18 +284,52 @@ def _record_result(conn, run_id, profile, lead, posting, source_id, state, *, er
                                                listed_urls=listed_urls)
         if job_id:
             record_presence(conn, source_id, [job_id])
+            redirects = posting["raw"].get("redirects", []) if posting["key"].startswith("web:") else []
+            if redirects:
+                conn.execute("UPDATE job_sources SET on_board=false WHERE job_id=%s AND source_id=ANY(%s)",
+                             (job_id, ["web:" + digest(url)[:20] for url in redirects]))
         if state == "tracked":
             state = "known"
     conn.execute("""UPDATE discovery_leads SET state=%s,job_id=%s,error=%s
                     WHERE run_id=%s AND url=%s""",
-                 (state, job_id, error, run_id, lead["url"]))
+                 (state, job_id, error, run_id, url))
     return queued
 
 
-def _verify_web_leads(run_id, profile, leads, stop_failure=None):
+def _verify_web_leads(run_id, profile, leads, stop_failure, receipts, inspection_limit, deadline):
+    page_receipt = next((r for r in receipts if r["id"] == _PAGE_INSPECTIONS), None)
+    site_searches = [search for receipt in receipts for search in receipt.get("searches", [])
+                     if search.get("source_url")]
+    criteria = criteria_from(profile)
+    brief = {key: criteria[key] for key in ("titles", "skills", "avoid", "residence", "preferred_employers")}
+
     # Commit each batch atomically so a restarted run only revisits pending leads.
+    handled = set()
     for start in range(0, len(leads), 10):
-        batch = leads[start:start + 10]
+        batch = [lead for lead in leads[start:start + 10] if lead["url"] not in handled]
+        if not batch:
+            continue
+        follow_failure = None
+
+        def fetch_links(targets):
+            nonlocal follow_failure, page_receipt
+            targets = targets[:remaining_inspections(receipts, inspection_limit)]
+            if not targets or follow_failure or (deadline is not None and monotonic() >= deadline):
+                return {}
+            if page_receipt is None:
+                page_receipt = {"id": _PAGE_INSPECTIONS, "name": "Employer page reads",
+                                "state": "ok", "seen": 0, "inspected": 0}
+                receipts.append(page_receipt)
+            # Debit the run before the provider call so retries share the same budget.
+            page_receipt["inspected"] += len(targets)
+            with db() as conn:
+                conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
+            try:
+                return get_live_pages(targets)
+            except ContentsError as exc:
+                follow_failure = exc
+                return {}
+
         try:
             if stop_failure:
                 raise ContentsError(stop_failure["error"], stop=True)
@@ -281,37 +342,69 @@ def _verify_web_leads(run_id, profile, leads, stop_failure=None):
                         if (url := lead["url"]) in missing:
                             presence = "web:" + digest(url)[:20]
                             record_presence(conn, presence, [], complete=True)
-                            _record_result(conn, run_id, profile, lead, None, presence, "not_listed",
+                            _record_result(conn, run_id, profile, url, None, presence, "not_listed",
                                            error="The posting returned HTTP 404 or 410.")
                 batch = [lead for lead in batch if lead["url"] not in missing]
                 if not batch:
                     continue
-            verified, closures = verify_pages({url: page for url, page in pages.items() if page is not None})
+            live = {url: page for url, page in pages.items() if page is not None}
+            hosts = {urlsplit(url).hostname.removeprefix("www.") for url in live}
+            evidence = [search["source_url"] for search in site_searches if search["domains"][0] in hosts]
+            findings = verify_pages(live, fetch=fetch_links, evidence=evidence,
+                                    brief=None if batch[0]["query"] == "Posting links" else brief)
         except Exception as exc:
-            stop = isinstance(exc, ContentsError) and exc.stop
-            failed = leads[start:] if stop else batch
-            category = stop_failure.get("category", "failed") if stop_failure else source_failure_category(failure_reason(exc))
-            with db() as conn:
-                conn.execute("""UPDATE discovery_leads SET state='board_unavailable',error=%s,failure_category=%s
-                                WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
-                             (str(exc)[:200], category, run_id, [lead["url"] for lead in failed]))
-            if stop:
+            if _record_web_failure(run_id, exc, batch, leads[start + 10:], stop_failure=stop_failure):
                 return str(exc)[:200]
             continue
+
         with db() as conn:
             queued = 0
-            for lead in batch:
-                url = lead["url"]
-                page = pages.get(url)
-                closed = url in closures
-                posting = verified.get(url)
+            original = [lead["url"] for lead in batch]
+            board_urls = {_canonical_ats_url(urlsplit(url)) for url in findings.boards}
+            publisher_pages = {link["from"] for posting in findings.postings.values()
+                               for link in posting["raw"]["publisher"]["links"]}
+            _save_leads(conn, run_id, "Employer page links", [
+                {"url": url, "title": url, "highlight": ""} for url in sorted(board_urls)
+            ] + [
+                {"url": url, "title": posting["title"], "highlight": ""}
+                for url, posting in findings.postings.items() if url not in original
+            ])
+            for url in dict.fromkeys([*original, *findings.postings]):
+                if url not in original and not conn.execute(
+                    "SELECT 1 FROM discovery_leads WHERE run_id=%s AND url=%s AND state='pending'",
+                    (run_id, url),
+                ).fetchone():
+                    continue
+                posting = findings.postings.get(url)
                 presence = "web:" + digest(url)[:20]
+                closed = url in findings.closures
+                target = findings.redirects.get(url, url)
                 if closed:
                     record_presence(conn, presence, [], complete=True)
-                state = "not_listed" if closed else "unverified"
-                reason = closures[url] if closed else None
-                if not closed and not posting:
-                    reason = ("Page did not establish a live opening on a trusted employer host with application evidence."
-                              if page else "Fresh page content was unavailable.")
-                queued += _record_result(conn, run_id, profile, lead, posting, presence, state, error=reason)
+                    state, reason = "not_listed", findings.closures[url]
+                elif not posting and (target in publisher_pages or target in findings.postings or target in findings.boards):
+                    state, reason = "resolved", None
+                elif follow_failure and not posting:
+                    continue
+                else:
+                    state = "unverified"
+                    reason = ("Page did not establish a live opening published by the employer."
+                              if url in pages else "Fresh page content was unavailable.") if not posting else None
+                queued += _record_result(conn, run_id, profile, url, posting, presence, state, error=reason)
+                handled.add(url)
             conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (queued, run_id))
+            if findings.postings.keys() - original or board_urls:
+                _update_seen(conn, run_id)
+        if follow_failure and _record_web_failure(run_id, follow_failure, batch, leads[start + 10:]):
+            return str(follow_failure)[:200]
+
+
+def _record_web_failure(run_id, exc, batch, remaining, *, stop_failure=None):
+    stop = isinstance(exc, ContentsError) and exc.stop
+    failed = [*batch, *remaining] if stop else batch
+    category = stop_failure.get("category", "failed") if stop_failure else source_failure_category(failure_reason(exc))
+    with db() as conn:
+        conn.execute("""UPDATE discovery_leads SET state='board_unavailable',error=%s,failure_category=%s
+                        WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
+                     (str(exc)[:200], category, run_id, [lead["url"] for lead in failed]))
+    return stop

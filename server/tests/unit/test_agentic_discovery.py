@@ -84,3 +84,21 @@ def test_resume_credentials_alone_keep_screening_manual(monkeypatch):
 
     monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     assert store.assessment_mode("search") == "model"
+
+
+def test_site_queries_scope_to_observed_public_employer_and_share_search_budget():
+    rows = [
+        {"url": "https://www.tulipsoftware.com/careers", "state": "unverified"},
+        {"url": "https://nordicwidgets.com/careers", "state": "candidate"},
+        {"url": "https://blockedemployer.com/careers", "state": "excluded"},
+        {"url": "https://jobs.ashbyhq.com/tulip", "state": "candidate"},
+        {"url": "https://127.0.0.1/jobs", "state": "candidate"},
+    ]
+    previous = [{"query": "backend systems jobs", "domains": []}]
+    requests = [DiscoveryQuery.model_validate({"scope": "site", "site_lead": i, "query": "Backend systems jobs"})
+                for i in (99, 3, 4, 5, 1, 1, 2)]
+    assert next_searches(requests, [], 3, rows=rows) == []
+    results = next_searches(requests, previous, 2, rows=rows)
+    assert [search["domains"] for search in results] == [["tulipsoftware.com"], ["nordicwidgets.com"]]
+    assert all(search["scope"] == "site" for search in results)
+    assert next_searches(requests, [*previous, *results], 2, rows=rows) == []
