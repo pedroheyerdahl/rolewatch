@@ -97,7 +97,7 @@ const sourceFailureLabels = {
 };
 
 export function RunProgress({ run, earlierPending }: { run: Run; earlierPending: number }) {
-  const phases = { queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening', ready: 'Ready', partial: 'Partial results', error: 'Search failed' };
+  const phases = { queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening', ready: 'Ready', partial: 'Completed with issues', error: 'Search failed' };
   const linkStates: Record<string, string> = {
     pending: 'Waiting for verification', verified: 'Verified', known: 'Already tracked',
     not_listed: 'Opening unavailable', unverified: 'Could not verify',

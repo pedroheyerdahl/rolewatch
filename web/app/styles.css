@@ -35,8 +35,11 @@ input,textarea { min-width:0; } textarea { resize:vertical; }
 .sign-in p { margin:12px 0 18px; color:var(--muted); }
 .sign-in .button-link { min-height:44px; }
 .sign-out { padding-top:16px; }
-.monitor { border-radius:8px; background:#e1eedf; color:#245b3c; border:1px solid #c0d3bb; padding:7px 12px; text-decoration:none; }
-.monitor small { display:block; }.monitor.warning,.uncertain { background:#faf1d9; color:#72551e; border-color:#e3cc93; }
+.search-activity { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:13px; }
+.search-activity::before { content:""; flex:none; width:12px; height:12px; border:2px solid var(--line); border-top-color:currentColor; border-radius:50%; }
+@media(prefers-reduced-motion:no-preference) { .search-activity::before { animation:search-spin 900ms linear infinite; } }
+@keyframes search-spin { to { transform:rotate(360deg); } }
+.uncertain { background:#faf1d9; color:#72551e; border-color:#e3cc93; }
 .notice,.error { display:flex; gap:12px; align-items:center; margin:12px 0; border-radius:8px; padding:9px 12px; background:var(--sage); }
 .error { background:#f9e5df; color:#813e36; }.icon { background:transparent; color:var(--muted); border:0; font-size:20px; padding:0 7px; }
 .jobs-filters,.jobmeta,.application-actions,.brief-chips,.brief-add,.setup-tabs { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
@@ -176,7 +179,7 @@ blockquote { border-left:2px solid #abc2ab; padding-left:10px; margin:10px 0; fo
   .settings-link { margin-top:0; }
   .sign-out { padding-top:8px; }
   .onboarding ol { grid-template-columns:1fr; }
-  .app-toolbar { align-items:flex-start; flex-direction:column; margin-bottom:18px; }.top { width:100%; justify-content:flex-start; }.top .monitor { flex:1; }
+  .app-toolbar { align-items:flex-start; flex-direction:column; margin-bottom:18px; }.top { width:100%; justify-content:flex-start; }
   .workspace { display:flex; flex-direction:column; }.jobs-list { border-right:0; }.jobdetail { position:static; max-height:none; width:100%; }.workspace:has(.jobdetail h2) .jobs-list,.workspace:has(.asideempty) .jobdetail { display:none; }
   .mobile-close { display:inline-flex; }.jobs-filters { position:relative; }.job-facet,.more-filters { position:static; }.filter-options { top:auto; margin-top:4px; }.facet-menu { top:auto; margin-top:4px; width:min(310px,100%); }
   .list-heading { flex-wrap:wrap; }.criteria-pay,.brief-countries { grid-template-columns:1fr; }.profile-page input,.schedule input { max-width:100%; }
