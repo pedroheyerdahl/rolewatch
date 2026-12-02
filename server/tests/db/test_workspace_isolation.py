@@ -143,23 +143,21 @@ def test_version_three_preserves_existing_watches_and_distinguishes_tracker_appl
     assert store.migrate_hosted() == 0
 
 
-def test_removing_a_watched_board_only_changes_the_callers_workspace(token):
+def test_removing_a_watched_board_only_changes_the_callers_workspace(pilot_client, pilot_accounts):
     board_url = 'https://api.lever.co/v0/postings/shared'
     for subject in ('user_alice', 'user_bob'):
-        with store.bind_workspace(new_workspace(subject)):
+        with workspace_scope(subject):
             insert_job('shared-job')
             with store.db() as conn:
                 board = store.add_source(conn, 'Shared board', 'lever', board_url)
                 store.record_presence(conn, board['id'], ['shared-job'])
 
-    with TestClient(api.app) as client:
-        alice = token('user_alice', 'alice@example.test')
-        bob = token('user_bob', 'bob@example.test')
-        assert client.delete(f"/api/sources/{board['id']}", headers=alice).status_code == 200
-        assert client.get('/api/companies', headers=alice).json()['watched'] == []
-        assert not client.get('/api/jobs/shared-job', headers=alice).json()['has_live_source']
-        assert client.get('/api/companies', headers=bob).json()['watched'] == [board]
-        assert client.get('/api/jobs/shared-job', headers=bob).json()['has_live_source']
+    alice, bob = pilot_accounts
+    assert pilot_client.delete(f"/api/sources/{board['id']}", headers=alice).status_code == 200
+    assert pilot_client.get('/api/companies', headers=alice).json()['watched'] == []
+    assert not pilot_client.get('/api/jobs/shared-job', headers=alice).json()['has_live_source']
+    assert pilot_client.get('/api/companies', headers=bob).json()['watched'] == [board]
+    assert pilot_client.get('/api/jobs/shared-job', headers=bob).json()['has_live_source']
 
 
 def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(disposable_database, monkeypatch, tmp_path):

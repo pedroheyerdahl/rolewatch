@@ -81,7 +81,6 @@ def replay_summary(rows):
             "unavailable_consider": total_consider - len(considered), "comparable_skip": len(skipped),
             "original_unwanted_in_inbox": sum(row["original_queue"] == "inbox" for row in skipped),
             "current_unwanted_in_inbox": sum(row["current"] in visible for row in skipped),
-            "resolved_labels": sum(row["label"] in ("consider", "skip") for row in rows),
             "history_size": len(rows)}
 
 

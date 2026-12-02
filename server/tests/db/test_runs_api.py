@@ -136,19 +136,30 @@ def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch
     assert api_client.get(f"/api/jobs/{first_id}").json()["has_live_source"]
 
 
-def test_watched_board_fetch_in_progress_cannot_publish_after_removal(api_client, conn, monkeypatch):
+@pytest.mark.parametrize("kind", ["live", "links"])
+def test_board_fetch_cannot_publish_after_removal(api_client, search_connections, conn, monkeypatch, kind):
+    url = "https://jobs.lever.co/fixture/first"
     board = add_source(conn, "Fixture", "lever", "https://api.lever.co/v0/postings/fixture")
-    run_id = enqueue_run(conn, "live")
+    reads = []
 
-    def collect(_):
+    def collect(source):
+        reads.append(source["id"])
         assert api_client.delete(f"/api/sources/{board['id']}").status_code == 200
-        return [POSTING]
+        return [collector._normalize(source, {"id": "first", "text": "Data Engineer", "hostedUrl": url})]
 
-    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(worker, "collect", collect)
-    worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
-    assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 0
-    assert not conn.execute("SELECT 1 FROM jobs WHERE url=%s", (POSTING["url"],)).fetchone()
+    monkeypatch.setattr(exa if kind == "links" else worker, "collect", collect)
+    for _ in range(2):
+        if kind == "links":
+            run_id = run_exact_links(conn, url)
+            lead = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchone()
+            assert lead == {"state": "unverified", "job_id": None}
+        else:
+            run_id = enqueue_run(conn, kind)
+            worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+            assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 0
+    assert reads == [board["id"]]
+    assert api_client.get("/api/companies").json()["watched"] == []
+    assert not conn.execute("SELECT 1 FROM jobs WHERE url=%s", (url,)).fetchone()
 
 
 @pytest.mark.parametrize(("application_url", "expected"), [
@@ -191,28 +202,6 @@ def test_exact_links_use_normal_verification_without_running_a_broad_search(sear
             assert lead["state"] == "known"
             assert conn.execute("SELECT status FROM jobs WHERE id=%s", (lead["job_id"],)).fetchone()["status"] == "Submitted"
     assert not calls["searches"]
-
-
-def test_exact_board_results_cannot_restore_presence_after_board_removal(search_stack, monkeypatch, conn):
-    from rolewatch.collector import _normalize
-
-    client, _ = search_stack
-    url = "https://jobs.lever.co/unwatch/abc"
-    board = add_source(conn, "Fixture", "lever", "https://api.lever.co/v0/postings/unwatch")
-    requests = []
-
-    def collect(source):
-        requests.append(source["id"])
-        assert client.delete(f"/api/sources/{board['id']}").status_code == 200
-        return [_normalize(source, {"id": "abc", "text": "Data Engineer", "hostedUrl": url})]
-
-    monkeypatch.setattr(exa, "collect", collect)
-    for _ in range(2):
-        run_id = run_exact_links(conn, url)
-        result = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchone()
-        assert result == {"state": "unverified", "job_id": None}
-    assert requests == [board["id"]]
-    assert client.get("/api/companies").json()["watched"] == []
 
 
 def test_a_board_read_failure_only_marks_the_requested_leads(search_stack, monkeypatch, conn):
