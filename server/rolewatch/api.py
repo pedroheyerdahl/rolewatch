@@ -26,10 +26,12 @@ from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, search_setup_error,
 )
 from .discovery import suggest_search_targets
-from .queues import DEMO_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, OPEN, REAL_JOB, SCREENED_OUT, TO_REVIEW, VISIBLE
+from .queues import DEMO_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED, OPEN, REAL_JOB, SCREENED_OUT, TO_REVIEW, VISIBLE
 from .schedule import SearchSchedule, public_schedule
-from .store import (COMPANY_NAME_KEY_SQL, STATUSES, add_source, bind_connection_pool, connection_pool, db, enqueue_run, inbox_onboarding,
-                    initialize, profile_data, record_presence, record_status, require_hosted_schema, save_profile, saved_criteria, search_rule)
+from .store import (COMPANY_NAME_KEY_SQL, STATUSES, add_source, assessment_mode, bind_connection_pool, connection_pool,
+                    db, enqueue_run, inbox_onboarding, initialize, profile_data, record_presence, record_status,
+                    require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule, settle_run,
+                    version_posting)
 
 
 @asynccontextmanager
@@ -711,6 +713,22 @@ def public_profile(data):
     return profile
 
 
+def save_and_rescreen(conn, old, updated, *, source):
+    save_profile(conn, updated)
+    if screening_profile(old) == screening_profile(updated):
+        return
+    jobs = conn.execute(f"SELECT j.posting FROM jobs j WHERE {REAL_JOB} AND ({OPEN}) AND {NOT_BLOCKED}").fetchall()
+    if not jobs:
+        return
+    run_id = enqueue_run(conn, "live")
+    mode = assessment_mode("live")
+    count = sum(version_posting(conn, job["posting"], updated, mode, run_id) for job in jobs)
+    conn.execute("""UPDATE runs SET state='screening',collection_started_at=now(),sources=%s,
+                    seen=%s,new_versions=%s WHERE id=%s""",
+                 (Jsonb([{"id": source, "state": "ok"}]), len(jobs), count, run_id))
+    settle_run(conn, run_id, collected=True)
+
+
 @app.get("/api/profile")
 def profile():
     with db() as conn:
@@ -721,14 +739,15 @@ def profile():
 def update_profile(profile: Profile):
     languages = sorted({language.strip().casefold() for language in profile.languages if language.strip()})
     with db() as conn:
-        saved = {**profile_data(conn, lock=True), "facts": profile.model_dump()["facts"], "languages": languages}
+        old = profile_data(conn, lock=True)
+        saved = {**old, "facts": profile.model_dump()["facts"], "languages": languages}
         for key in ("work_history", "education", "certifications"):
             rows = getattr(profile, key)
             if rows is not None:
                 saved[key] = [row.model_dump() for row in rows]
         saved["facts"] = resume.profile_facts(saved)
         update_skill_gaps(saved, profile.missing_skills)
-        save_profile(conn, saved)
+        save_and_rescreen(conn, old, saved, source="profile")
     return public_profile(saved)
 
 
@@ -772,20 +791,9 @@ def update_criteria(criteria: SearchCriteriaRequest):
     if error := search_setup_error(settings):
         raise HTTPException(422, error)
     with db() as conn:
-        from .store import assessment_mode, screening_profile, settle_run, version_posting
         old = profile_data(conn, lock=True)
         updated = {**old, "criteria": settings}
-        save_profile(conn, updated)
-        if screening_profile(old) != screening_profile(updated):
-            jobs = conn.execute(f"SELECT j.posting FROM jobs j WHERE {REAL_JOB} AND ({OPEN})").fetchall()
-            if jobs:
-                run_id = enqueue_run(conn, "live")
-                mode = assessment_mode("live")
-                count = sum(version_posting(conn, job["posting"], updated, mode, run_id) for job in jobs)
-                conn.execute("""UPDATE runs SET state='screening',collection_started_at=now(),sources=%s,
-                                seen=%s,new_versions=%s WHERE id=%s""",
-                             (Jsonb([{"id": "criteria", "state": "ok"}]), len(jobs), count, run_id))
-                settle_run(conn, run_id, collected=True)
+        save_and_rescreen(conn, old, updated, source="criteria")
     return settings
 
 
@@ -836,10 +844,11 @@ async def create_resume_preview(request: Request):
 @app.put("/api/profile/resume")
 def save_resume(request: resume.ResumeImport):
     with db() as conn:
+        old = profile_data(conn, lock=True)
         try:
-            saved = resume.merge(profile_data(conn, lock=True), request, datetime.now(timezone.utc).isoformat())
+            saved = resume.merge(old, request, datetime.now(timezone.utc).isoformat())
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         update_skill_gaps(saved, None)
-        save_profile(conn, saved)
+        save_and_rescreen(conn, old, saved, source="profile")
     return public_profile(saved)
