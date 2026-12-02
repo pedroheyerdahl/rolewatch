@@ -6,6 +6,7 @@ from itertools import chain
 import logging
 import os
 from pathlib import PurePath
+from typing import Annotated
 import re
 from unicodedata import normalize
 from zipfile import BadZipFile, ZipFile
@@ -19,7 +20,7 @@ from pypdf.errors import PdfReadError
 from .criteria import Term, WorkStatement
 from .store import digest
 
-LOG = logging.getLogger(__name__)
+LOG = logging.getLogger("rolewatch.events")
 MAX_PDF_BYTES = 5 * 1024 * 1024
 MAX_RESUME_TEXT = 40_000
 MAX_CANDIDATES = 40
@@ -68,7 +69,7 @@ class ResumeImport(BaseModel):
     skills: list[str] | None = Field(default=None, max_length=80)
     languages: list[Term] | None = Field(default=None, max_length=20)
     work_history: list[WorkRole] | None = Field(default=None, max_length=40)
-    work_sources: list[WorkStatement] = Field(default_factory=list, max_length=MAX_CANDIDATES)
+    work_source_quotes: dict[str, Annotated[list[WorkStatement], Field(max_length=40)]] = Field(default_factory=dict, max_length=40)
     education: list[Credential] | None = Field(default=None, max_length=40)
     certifications: list[Credential] | None = Field(default=None, max_length=40)
 
@@ -466,19 +467,16 @@ def profile_facts(profile):
 
 
 def rewrite_responsibility(responsibility, quotes, rewrites):
-    sources = []
-
     def replace(match):
         source = match.group()
         rewrite = rewrites[source]
         if rewrite != source:
-            sources.append(source)
             if match.end() < len(responsibility) and not rewrite.endswith((".", "!", "?")):
                 rewrite += source[-1]
         return rewrite
 
     revised = quotes.sub(replace, responsibility)
-    return (revised, sources) if len(revised) <= 2000 else (responsibility, [])
+    return revised if len(revised) <= 2000 else responsibility
 
 
 def preview(profile: dict, text: str, filename: str) -> dict:
@@ -516,10 +514,10 @@ def preview(profile: dict, text: str, filename: str) -> dict:
         quote_pattern = re.compile(rf"(?:^|(?<=[.!?] ))(?:{alternatives})(?=$|(?<=[.!?]) )")
         for role in sections["work_history"]:
             rewritten = [rewrite_responsibility(value, quote_pattern, rewrites) for value in role["responsibilities"]]
-            quotes = list(dict.fromkeys(quote for _, sources in rewritten for quote in sources))
+            quotes = list(dict.fromkeys(original for original, value in zip(role["responsibilities"], rewritten) if original != value))
             if quotes:
                 work_source_quotes[role["id"]] = quotes
-                role["responsibilities"] = [value for value, _ in rewritten]
+                role["responsibilities"] = rewritten
     # A partial quote is already represented by the full responsibility.
     assigned |= {source for source in rewrites if any(source in statement for statement in assigned)}
 
@@ -542,12 +540,39 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
     structured_import = requested.work_history is not None
     if len(selected) != len(requested.candidates) or (not structured_import and not selected and requested.skills is None):
         raise ValueError("Select at least one unique experience statement.")
-    grouped_sources = {text.casefold() for role in requested.work_history or [] for text in role.responsibilities}
-    grouped_sources.update(source.casefold() for source in requested.work_sources)
+    accepted_roles = set()
+    structured = {}
+    fingerprints = dict(profile.get("resume", {}).get("imported_work", {}))
+    for key in ("work_history", "education", "certifications"):
+        rows = getattr(requested, key)
+        if rows is not None:
+            existing = {row["id"]: row for row in profile.get(key, [])}
+            identities = {resume_record_id(key, row): row["id"] for row in existing.values()}
+            for row in rows:
+                data = row.model_dump()
+                identity = resume_record_id(key, data)
+                record_id = row.id if row.id in existing else identities.get(identity, row.id)
+                data["id"] = record_id
+                previous = existing.get(record_id)
+                if previous is None or (key == "work_history" and record_id.startswith("work_history-")
+                        and (previous == data or fingerprints.get(record_id) == digest(previous))):
+                    existing[record_id] = data
+                    identities[identity] = record_id
+                    if key == "work_history":
+                        fingerprints[record_id] = digest(data)
+                if key == "work_history" and existing.get(record_id) == data:
+                    accepted_roles.add(row.id)
+            if len(existing) > 40:
+                raise ValueError("Keep at most 40 entries in each résumé section.")
+            structured[key] = list(existing.values())
+    grouped_sources = {text.casefold() for role in requested.work_history or [] if role.id in accepted_roles
+                       for text in role.responsibilities}
+    grouped_sources.update(source.casefold() for role_id in accepted_roles
+                           for source in requested.work_source_quotes.get(role_id, []))
     facts = {}
     for existing in profile["facts"]:
         old = old_entries.get(existing["id"])
-        if (old is None or (structured_import and old["source"].casefold() not in grouped_sources)
+        if (old is None or (structured_import and not any(old["source"].casefold() in source for source in grouped_sources))
                 or (existing["id"] not in selected and existing["text"] != suggested_text(old))):
             facts[existing["id"]] = existing
     evidence = [row for row in profile.get("resume_evidence", [])
@@ -580,28 +605,6 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
             if text.casefold() not in seen:
                 facts["skill-resume-" + digest(skill.casefold())[:24]] = {"id": "skill-resume-" + digest(skill.casefold())[:24], "text": text}
                 seen.add(text.casefold())
-    structured = {}
-    fingerprints = dict(profile.get("resume", {}).get("imported_work", {}))
-    for key in ("work_history", "education", "certifications"):
-        rows = getattr(requested, key)
-        if rows is not None:
-            existing = {row["id"]: row for row in profile.get(key, [])}
-            identities = {resume_record_id(key, row): row["id"] for row in existing.values()}
-            for row in rows:
-                data = row.model_dump()
-                identity = resume_record_id(key, data)
-                record_id = row.id if row.id in existing else identities.get(identity, row.id)
-                data["id"] = record_id
-                previous = existing.get(record_id)
-                if previous is None or (key == "work_history" and record_id.startswith("work_history-")
-                        and (previous == data or fingerprints.get(record_id) == digest(previous))):
-                    existing[record_id] = data
-                    identities[identity] = record_id
-                    if key == "work_history":
-                        fingerprints[record_id] = digest(data)
-            if len(existing) > 40:
-                raise ValueError("Keep at most 40 entries in each résumé section.")
-            structured[key] = list(existing.values())
     metadata = {"filename": safe_name(requested.filename), "imported_at": imported_at, "count": len(evidence)}
     if fingerprints:
         roles = structured.get("work_history", profile.get("work_history", []))

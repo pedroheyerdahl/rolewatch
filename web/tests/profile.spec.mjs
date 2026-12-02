@@ -70,7 +70,7 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
   await page.getByRole('button', { name: 'Import résumé' }).click();
   const payload = (await save).postDataJSON();
   expect(payload.work_history[0].responsibilities).toEqual([edited]);
-  expect(payload.work_sources).toEqual([original]);
+  expect(payload.work_source_quotes).toEqual({ [role.id]: [original] });
   expect(payload.candidates).toEqual([{ ...candidate, text: 'Maintained our reporting models in dbt.' }]);
   await expect(page.getByText('Résumé imported.')).toBeVisible();
 });

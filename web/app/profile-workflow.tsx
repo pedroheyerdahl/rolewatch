@@ -71,7 +71,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
       work_history: work_history.map(role => ({
         ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
       })),
-      work_sources: work_source_quotes && [...new Set(work_history.flatMap(role => work_source_quotes[role.id] ?? []))],
+      work_source_quotes,
       education, certifications,
       candidates: unassigned_candidates,
     });
