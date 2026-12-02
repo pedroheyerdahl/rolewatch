@@ -19,19 +19,22 @@ def test_public_url_rejects_unsafe_or_implausible_hosts(url):
     assert public_url(url) is None
 
 
-def test_page_verification_requires_literal_evidence_and_independent_ownership(monkeypatch):
+@pytest.mark.parametrize(("link", "apply_url"), [
+    (0, "https://hp.com/apply?id=23"), (1, None), (2, None),
+], ids=["verified-link", "wrong-link", "out-of-range"])
+def test_page_verification_requires_literal_evidence_and_independent_ownership(monkeypatch, link, apply_url):
     monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
-    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"jobs.acme.co.uk":"Acme","acme.com":"Acme"}')
-    page = ("We at Acme need a Data Engineer. Build data pipelines from Remote, Brazil. "
-            "[Apply now](https://careers.acme.com/apply?id=23&utm_source=web)", "Data Engineer | Acme")
-    posting_url = "https://jobs.acme.co.uk/openings/23"
-    forged_url = "https://acme.com/forged"
-    copied_url = "https://acme.net/openings/23"
-    good = dict(title="Data Engineer", employer="Acme", duty="Build data pipelines", apply="Apply now",
-                application_link=0, location="Remote, Brazil")
+    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"jobs.hp.co.uk":"HP","hp.com":"HP"}')
+    page = ("We at HP need an SRE. Build data pipelines from Remote, Brazil. "
+            "[Apply now](https://hp.com/apply?id=23&utm_source=web) "
+            "[Careers](https://hp.com/jobs)", "SRE | HP")
+    posting_url = "https://jobs.hp.co.uk/openings/23"
+    forged_url = "https://hp.com/forged"
+    copied_url = "https://hp.net/openings/23"
+    good = dict(title="SRE", employer="HP", duty="Build data pipelines", apply="Apply now",
+                application_link=link, location="Remote, Brazil")
 
     def read(messages):
-        assert "untrusted" in verify_pages.__doc__
         assert [r["url"] for r in json.loads(messages[-1][1])] == [posting_url, forged_url, copied_url]
         return Openings(openings=[Opening(page=0, **good),
                                   Opening(page=1, **(good | {"duty": "Invented responsibilities"})),
@@ -40,22 +43,8 @@ def test_page_verification_requires_literal_evidence_and_independent_ownership(m
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read))
     found, _ = verify_pages({posting_url: page, forged_url: page, copied_url: page})
     assert list(found) == [posting_url]
-    assert found[posting_url]["application_url"] == "https://careers.acme.com/apply?id=23"
+    assert found[posting_url]["application_url"] == apply_url
     assert found[posting_url]["location"] == "Remote, Brazil"
-
-
-@pytest.mark.parametrize("link", [1, 0])
-def test_short_names_and_incorrect_application_link_keep_verified_opening(monkeypatch, link):
-    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
-    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"hp.com":"HP"}')
-    url = "https://hp.com/jobs/1"
-    text = "HP is hiring an SRE. Build reliable systems. Apply now. [Careers](https://hp.com/jobs)"
-    opening = Opening(page=0, title="SRE", employer="HP", duty="Build reliable systems", apply="Apply now",
-                      application_link=link, location=None)
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(
-        invoke=lambda _: Openings(openings=[opening])))
-    postings, _ = verify_pages({url: (text, "SRE | HP")})
-    assert postings[url]["application_url"] is None
 
 
 def test_model_closure_requires_literal_quote(monkeypatch):

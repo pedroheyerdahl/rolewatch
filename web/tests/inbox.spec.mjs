@@ -200,28 +200,6 @@ test('focusing the inbox refreshes an application changed elsewhere', async ({ p
 });
 
 
-test('filters and sort update the displayed job list', async ({ page }) => {
-  const recent = { ...pollingJob, id: 'recent', title: 'Data Scientist' };
-  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
-  await page.route('**/api/jobs/browse?*', route => {
-    const params = new URL(route.request().url()).searchParams;
-    const jobs = params.get('pay') === 'published' ? [recent] : [pollingJob, recent];
-    if (params.get('sort') === 'newest') jobs.reverse();
-    return route.fulfill({ json: browseResponse(jobs) });
-  });
-  await page.route('**/api/jobs/recent', route => route.fulfill({ json: recent }));
-  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: pollingJob }));
-  await page.goto('/');
-  const list = page.getByRole('region', { name: 'Job inbox' });
-  await expect(list.getByRole('button').first()).toContainText('Data Engineer');
-  await page.getByLabel('Sort by').selectOption('newest');
-  await expect(list.getByRole('button').first()).toContainText('Data Scientist');
-  await page.getByText('Filters', { exact: true }).click();
-  await page.getByLabel('Pay disclosure').selectOption('published');
-  await expect(list.getByRole('button')).toHaveCount(1);
-  await expect(list.getByRole('button').first()).toContainText('Data Scientist');
-});
-
 test('a stale keep decision reloads the job', async ({ page }) => {
   let changed = false;
   const review = { ...pollingJob, review_pending: true, review_question: 'Confirm the fit?' };

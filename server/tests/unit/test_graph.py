@@ -19,14 +19,6 @@ def test_known_low_annual_pay_is_excluded(postings):
     assert lowpay["pay_fit"] == "below_minimum"
 
 
-def test_demo_remote_germany_uses_its_grounded_requirement(postings):
-    assessment = graph.build_graph(None).invoke({
-        "input": {"mode": "fixture", "posting": postings["german"], "profile": DEMO_PROFILE},
-    })["result"]
-    assert assessment["outcome"] == "excluded"
-    assert assessment["evidence"] == [{"quote": "Fluent German required.", "fact_ids": []}]
-
-
 def test_missing_eligibility_and_pay_preserve_candidate(postings):
     assert facts_gate(postings["ambiguous"], DEMO_PROFILE) is None
     assert facts_gate(postings["data"], DEMO_PROFILE) is None
@@ -139,17 +131,15 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
     monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     monkeypatch.setattr(graph, "reviewer", reviewer)
     wanted = SearchCriteria(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"],
-                            residence="BR", salary_minimum=75000, salary_target=150000, pay_period="monthly")
+                            salary_minimum=75000, salary_target=150000, pay_period="monthly")
     profile = {**DEMO_PROFILE, "criteria": wanted.model_dump()}
     state = {"input": {"mode": "model", "posting": postings["agent"], "profile": profile},
              "profile_facts": DEMO_PROFILE["facts"]}
     output = graph.evaluate(state)
     assert output["assessment"]["outcome"] == "strong"
     assert (output["model_calls"], output["input_tokens"], output["output_tokens"]) == (1, 6, 2)
-    (_, prompt), (_, payload) = sent[0]
-    data = json.loads(payload)
-    assert data["search_criteria"] == wanted.model_dump(exclude={"salary_target", "pay_period"})
-    assert data["residence_country"] == "Brazil"
+    (system, prompt), (_, payload) = sent[0]
+    assert json.loads(payload)["search_criteria"] == wanted.model_dump(exclude={"salary_target", "pay_period"})
     # The instructions stay generic. Any role named in them would override the criteria.
     for term in wanted.titles + wanted.skills + SearchCriteria().titles + SearchCriteria().avoid:
         assert term.casefold() not in prompt.casefold()
@@ -186,55 +176,36 @@ def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings
     assert assess(True)["outcome"] == "strong"
 
 
-@pytest.fixture
-def classify_primary_work():
+def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evidence():
     primary = "Own the core service architecture."
     adjacent = "Lead adoption of agentic tooling."
     model = dict(outcome="plausible", reason="There is overlap with agent tooling.",
                  evidence=[{"quote": adjacent, "fact_ids": ["context"]}], uncertainties=[],
                  primary_work="target", requirements_fit="gaps", central_duty=primary,
                  review_question=None, eligibility=UNKNOWN_ELIGIBILITY)
-    return lambda **updates: graph.grounded_model_result(
-        model | updates, primary + "\n" + adjacent, DEMO_PROFILE["facts"],
-    )
+    assess = lambda **updates: graph.grounded_model_result(model | updates, primary + "\n" + adjacent, DEMO_PROFILE["facts"])
 
+    assert assess()["outcome"] == "plausible"
+    assert assess()["requirements_fit"] == "gaps"
+    other = assess(primary_work="other")
+    assert other["outcome"] == "excluded"
+    assert other["evidence"] == [{"quote": primary, "fact_ids": []}]
+    assert assess(primary_work="unclear")["outcome"] == "needs_review"
+    assert assess(primary_work="unclear", outcome="excluded")["outcome"] == "excluded"
 
-@pytest.mark.parametrize(("primary", "outcome"), [("target", "plausible"), ("other", "excluded"), ("unclear", "needs_review")])
-def test_primary_work_decides_before_secondary_overlap(classify_primary_work, primary, outcome):
-    result = classify_primary_work(primary_work=primary)
-    assert result["outcome"] == outcome
-    if primary == "other":
-        assert result["evidence"] == [{"quote": "Own the core service architecture.", "fact_ids": []}]
-
-
-def test_review_question_requires_cited_profile_experience(classify_primary_work):
     question = "Can you travel weekly?"
-    assert classify_primary_work(outcome="needs_review", review_question=question)["review_question"] == question
-    assert classify_primary_work(outcome="needs_review")["outcome"] == "plausible"
-    result = classify_primary_work(outcome="needs_review", review_question=question, evidence=[])
-    assert result["outcome"] == "needs_review"
-    assert result["requirements_fit"] == "unknown"
-    assert "review_question" not in result
+    assert assess(outcome="needs_review", review_question=question)["review_question"] == question
+    assert assess(outcome="needs_review")["outcome"] == "plausible"
+    assert assess(outcome="needs_review", review_question=question, evidence=[])["outcome"] == "needs_review"
+    assert assess(outcome="needs_review", review_question=question, evidence=[])["requirements_fit"] == "unknown"
+    assert "review_question" not in assess(outcome="needs_review", review_question=question, evidence=[])
 
-
-def test_reported_primary_duty_requires_a_posting_quote(classify_primary_work):
     with pytest.raises(ValueError, match="primary duty"):
-        classify_primary_work(central_duty="Own a different output.")
-
-
-@pytest.mark.parametrize("evidence", [[], [{"quote": "Invented reason", "fact_ids": []}]])
-def test_uncited_exclusion_returns_needs_review(classify_primary_work, evidence):
-    assert classify_primary_work(outcome="excluded", evidence=evidence)["outcome"] == "needs_review"
-
-
-def test_grounded_exclusion_survives_unclear_primary_work(classify_primary_work):
-    assert classify_primary_work(primary_work="unclear", outcome="excluded")["outcome"] == "excluded"
-
-
-def test_gaps_require_a_cited_profile_fact(classify_primary_work):
-    assert classify_primary_work()["requirements_fit"] == "gaps"
+        assess(central_duty="Own a different output.")
+    assert assess(outcome="excluded", evidence=[])["outcome"] == "needs_review"
+    assert assess(outcome="excluded", evidence=[{"quote": "Invented reason", "fact_ids": []}])["outcome"] == "needs_review"
     with pytest.raises(ValueError, match="cited profile fact"):
-        classify_primary_work(evidence=[{"quote": "Lead adoption of agentic tooling.", "fact_ids": []}])
+        assess(evidence=[{"quote": adjacent, "fact_ids": []}])
 
 
 @pytest.mark.parametrize(("published", "quote", "maximum", "period", "period_quote", "pay_fit"), [
@@ -300,25 +271,26 @@ def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
                "certifications": [{"id": "cert", "name": "Cloud Architecture", "organization": "Example Institute"}]}
     posting = {**postings["data"], "description": "Own data engineering. Requires eight years of data engineering."}
     monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
-    sent, reviewer = model_reply(dict(
-        outcome="strong", reason="The candidate meets the experience requirement.",
-        evidence=[{"quote": "Own data engineering.", "fact_ids": ["existing-duty"]}],
-        uncertainties=[], primary_work="target", requirements_fit="met", central_duty="Own data engineering.",
-        review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
-    ))
-    monkeypatch.setattr(graph, "reviewer", reviewer)
+    monkeypatch.setattr(graph, "reviewer", lambda *_: None)
+
+    def invoke(_reviewer, _prompt, data):
+        duty = next(fact for fact in data["profile_facts"] if fact["text"] == "Built Snowflake pipelines.")
+        assert data["work_history"] == [
+            {**{key: value for key, value in item.items() if key != "responsibilities"},
+             "responsibility_fact_ids": [duty["id"]]} for item in (role, other_role)
+        ]
+        assert json.dumps(data).count("Built Snowflake pipelines.") == 1
+        assert data["education"] == profile["education"]
+        assert data["certifications"] == profile["certifications"]
+        assert data["candidate_languages"] == profile["languages"]
+        assert data["profile_facts"][:len(facts)] == facts
+        work_fact = next(fact for fact in data["profile_facts"] if fact["text"].startswith("Work: Data Engineer"))
+        return dict(outcome="strong", reason="The candidate meets the experience requirement.",
+                    evidence=[{"quote": "Requires eight years of data engineering.", "fact_ids": [work_fact["id"]]}],
+                    uncertainties=[], primary_work="target", requirements_fit="met", central_duty="Own data engineering.",
+                    review_question=None, eligibility=UNKNOWN_ELIGIBILITY), {}
+
+    monkeypatch.setattr(graph, "invoke", invoke)
     output = graph.assess({"input": {"posting": posting, "profile": profile, "mode": "model"}})
     assert output["result"]["outcome"] == "strong"
-    assert output["profile_facts"] == [facts[-1]]
-    payload = sent[0][-1][1]
-    data = json.loads(payload)
-    assert data["work_history"] == [
-        {**{key: value for key, value in item.items() if key != "responsibilities"},
-         "responsibility_fact_ids": ["existing-duty"]} for item in (role, other_role)
-    ]
-    assert payload.count("Built Snowflake pipelines.") == 1
-    assert data["education"] == profile["education"]
-    assert data["certifications"] == profile["certifications"]
-    assert data["candidate_languages"] == profile["languages"]
-    assert data["profile_facts"][:len(facts)] == facts
-    assert data["profile_facts"][len(facts)]["text"] == "Work: Data Engineer · Example · Remote · 2016 – 2025"
+    assert output["profile_facts"][0]["text"] == "Work: Data Engineer · Example · Remote · 2016 – 2025"

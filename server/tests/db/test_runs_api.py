@@ -82,30 +82,18 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert retry.status_code == 200
 
 
-def test_repeated_submission_does_not_return_an_undo_event(api_client, preset_jobs):
+def test_application_undo_requires_the_latest_submission_event(api_client, preset_jobs):
     job_id = digest("fixture:preset:open")[:24]
     path = f"/api/jobs/{job_id}/application?workspace=demo"
-    submission = {"status": "Submitted", "expected_status": "Not applied yet"}
-
-    first = api_client.put(path, json=submission)
-    stale = api_client.put(path, json=submission)
-
-    assert first.status_code == stale.status_code == 200
-    assert isinstance(first.json().get("event_id"), int)
-    assert stale.json().get("event_id") is None
-
-
-def test_application_undo_cannot_reverse_a_later_submission(api_client, preset_jobs, conn):
-    job_id = digest("fixture:preset:open")[:24]
-    path = f"/api/jobs/{job_id}/application?workspace=demo"
-    events = "SELECT id FROM application_events WHERE job_id=%s ORDER BY id DESC LIMIT 1"
-    assert api_client.put(path, json={"status": "Submitted"}).status_code == 200
-    first = conn.execute(events, (job_id,)).fetchone()["id"]
+    submit = {"status": "Submitted", "expected_status": "Not applied yet"}
+    first = api_client.put(path, json=submit).json()["event_id"]
+    repeated = api_client.put(path, json=submit)
+    assert repeated.status_code == 200 and repeated.json()["event_id"] is None
     assert api_client.put(path, json={"status": "Not applied yet"}).status_code == 200
-    assert api_client.put(path, json={"status": "Submitted"}).status_code == 200
-    latest = conn.execute(events, (job_id,)).fetchone()["id"]
-    undo = {"status": "Not applied yet", "expected_status": "Submitted"}
+    latest = api_client.put(path, json=submit).json()["event_id"]
+    assert latest > first
 
+    undo = {"status": "Not applied yet", "expected_status": "Submitted"}
     assert api_client.put(path, json={**undo, "expected_event_id": first}).status_code == 409
     assert api_client.put(path, json={**undo, "expected_event_id": latest}).status_code == 200
     assert api_client.get(f"/api/jobs/{job_id}?workspace=demo").json()["status"] == "Not applied yet"

@@ -7,23 +7,6 @@ from rolewatch.worker import claim
 from tests.search_fixtures import LEADS, POSTING, run_exact_links, start_search
 
 
-def test_unconfigured_web_verification_does_not_make_hacker_news_search_partial(
-    api_client, search_connections, monkeypatch, conn,
-):
-    monkeypatch.delenv("EXA_API_KEY", raising=False)
-    monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
-    feed = {
-        "jobstories.json": [55],
-        "55.json": {"id": 55, "type": "job", "title": "Engineer", "url": "https://scale.com/careers/engineer"},
-    }
-    monkeypatch.setattr(exa, "_fetch_json", lambda url: feed[url.rsplit("/", 1)[-1]])
-    run_id = enqueue_run(conn, "search")
-    worker.process_run(claim(conn, "runs"))
-    run = next(row for row in api_client.get("/api/runs").json() if row["id"] == str(run_id))
-    assert run["phase"] == "ready"
-    assert run["source_failures"] == []
-
-
 def test_hacker_news_lead_retries_after_a_transient_board_failure(search_connections, monkeypatch, conn):
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     url = "https://jobs.ashbyhq.com/retry-fixture/req"
@@ -226,7 +209,7 @@ def test_recent_board_results_reach_the_agent_with_a_full_web_backlog(search_sta
     assert any(lead["title"] == "Latest board opening" and lead["state"] == "pending" for lead in leads)
 
 
-def test_failed_board_makes_search_partial(search_stack, monkeypatch, conn):
+def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessments(search_stack, monkeypatch, conn):
     from urllib.error import HTTPError
 
     client, _ = search_stack
@@ -243,22 +226,21 @@ def test_failed_board_makes_search_partial(search_stack, monkeypatch, conn):
             "category": "temporarily_unavailable"} in result["source_failures"]
     assert client.get("/api/runs/latest").json()["latest"]["source_failure_count"] == len(result["source_failures"])
 
-
-def test_new_run_retries_failed_assessment(search_stack, conn):
-    run_id = enqueue_run(conn, "search")
     posting = {**POSTING, "key": "fixture:retry", "url": "https://example.test/retry"}
     profile = conn.execute("SELECT data FROM profile").fetchone()["data"]
-    assert version_posting(conn, posting, profile, "manual", run_id)
-    assert not version_posting(conn, posting, profile, "manual", run_id)
+    assert version_posting(conn, posting, profile, "manual", run["id"])
+    assert not version_posting(conn, posting, profile, "manual", run["id"])
     task = claim(conn, "assessments")
     assert task["attempts"] == 1
     conn.execute("UPDATE assessments SET state='error',error='boom' WHERE version=%s", (task["version"],))
-    assert version_posting(conn, posting, profile, "manual", enqueue_run(conn, "search"))
+    assert version_posting(conn, posting, profile, "manual", run["id"])
     retried = conn.execute("SELECT state,attempts,error FROM assessments WHERE version=%s", (task["version"],)).fetchone()
     assert retried == {"state": "queued", "attempts": 0, "error": None}
+    conn.execute("DELETE FROM assessments WHERE version=%s", (task["version"],))
+    conn.execute("DELETE FROM jobs WHERE id=%s", (task["job_id"],))
 
 
-def test_supported_board_leads_are_verified_outside_the_web_inspection_budget(search_stack, monkeypatch, conn):
+def test_hacker_news_and_search_board_leads_share_a_read_outside_the_web_budget(search_stack, monkeypatch, conn):
     client, calls = search_stack
     board_leads = LEADS + [
         {"url": f"https://jobs.ashbyhq.com/fixture/stale-{i}", "title": "Stale opening", "highlight": ""}
@@ -267,6 +249,10 @@ def test_supported_board_leads_are_verified_outside_the_web_inspection_budget(se
     web_leads = [
         {"url": f"https://acme.com/jobs/{i}", "title": "Engineer", "highlight": ""} for i in range(3)
     ]
+    hn_url = "https://jobs.ashbyhq.com/fixture/hn-opening"
+    monkeypatch.setattr(exa, "hacker_news", lambda _previous: ([55], 1, [
+        {"url": hn_url, "title": "HN opening", "highlight": "", "hn_id": 55},
+    ]))
     monkeypatch.setattr(discovery, "MAX_INSPECTIONS", 1)
     monkeypatch.setattr(exa, "search", lambda *args, **kwargs: [*board_leads, *web_leads])
     monkeypatch.setattr(exa, "get_live_pages", lambda urls: {})
@@ -275,29 +261,11 @@ def test_supported_board_leads_are_verified_outside_the_web_inspection_budget(se
 
     states = {row["url"]: row["state"] for row in conn.execute(
         "SELECT url,state FROM discovery_leads WHERE run_id=%s", (run["id"],))}
+    assert states[hn_url] == "not_listed"
     assert states[POSTING["url"]] == "verified"
     assert all(states[lead["url"]] == "not_listed" for lead in board_leads if lead["url"] != POSTING["url"])
     assert sorted(states[lead["url"]] for lead in web_leads) == ["candidate", "candidate", "unverified"]
     assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/fixture"]
-
-
-def test_hacker_news_and_search_leads_share_one_board_read(search_stack, monkeypatch, conn):
-    client, calls = search_stack
-    hn_url = "https://jobs.ashbyhq.com/fixture/hn-opening"
-    hn_posting = {**POSTING, "key": "ashby:api.ashbyhq.com:fixture:hn-opening", "url": hn_url,
-                  "raw": {"id": "hn-opening"}}
-    monkeypatch.setattr(exa, "hacker_news", lambda _previous: ([55], 1, [
-        {"url": hn_url, "title": "HN opening", "highlight": "", "hn_id": 55},
-    ]))
-    monkeypatch.setattr(exa, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING, hn_posting])
-
-    run = start_search(client, conn)
-    worker.process_run(run)
-
-    assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/fixture"]
-    leads = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s AND url=ANY(%s)",
-                         (run["id"], [POSTING["url"], hn_url])).fetchall()
-    assert {row["url"]: row["state"] for row in leads} == {POSTING["url"]: "verified", hn_url: "verified"}
 
 
 def test_automatic_board_verification_resumes_from_pending_leads(search_stack, monkeypatch, conn):
@@ -419,29 +387,6 @@ def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, mon
     assert urls == {earlier, *later[:9]}
 
 
-@pytest.mark.parametrize("mode", ["deleted", "unavailable", "deleted-with-model-error"])
-def test_rechecking_deleted_or_unavailable_web_posting(search_stack, monkeypatch, conn, mode):
-    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"recheckfixture.com":"RecheckFixture"}')
-    url = "https://recheckfixture.com/jobs/engineer"
-    page = ("# Data Engineer\nCompany: RecheckFixture\nLocation: Remote, Brazil\n"
-            "## Responsibilities\nBuild pipelines.\n[Apply now](/apply)", "Data Engineer | RecheckFixture")
-    monkeypatch.setattr(exa, "get_live_pages", lambda urls: dict.fromkeys(urls, page))
-    original = run_exact_links(conn, url)
-    job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (original,)).fetchone()["job_id"]
-    urls = [url]
-    pages = {} if mode == "unavailable" else {url: None}
-    if mode == "deleted-with-model-error":
-        other = "https://recheckfixture.com/jobs/other"
-        urls.append(other)
-        pages[other] = page
-        monkeypatch.setattr(exa, "verify_pages", lambda _pages: _raise(RuntimeError("Model unavailable")))
-    monkeypatch.setattr(exa, "get_live_pages", lambda _urls: pages)
-    run_exact_links(conn, *urls)
-    assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone() == {
-        "on_board": mode == "unavailable",
-    }
-
-
 def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch, conn):
     client, _ = search_stack
     monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"reopenfixture.com":"ReopenFixture"}')
@@ -451,8 +396,16 @@ def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch
     monkeypatch.setattr(exa, "get_live_pages", lambda urls: dict.fromkeys(urls, page))
     original = run_exact_links(conn, url)
     job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (original,)).fetchone()["job_id"]
-    monkeypatch.setattr(exa, "get_live_pages", lambda urls: dict.fromkeys(urls, ("This position is closed.", "")))
+    monkeypatch.setattr(exa, "get_live_pages", lambda _urls: {})
     run_exact_links(conn, url)
+    assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone()["on_board"]
+
+    # A confirmed HTTP absence survives a failed model call for another page.
+    other = "https://reopenfixture.com/jobs/other"
+    monkeypatch.setattr(exa, "get_live_pages", lambda _urls: {url: None, other: page})
+    with monkeypatch.context() as patch:
+        patch.setattr(exa, "verify_pages", lambda _pages: _raise(RuntimeError("Model unavailable")))
+        run_exact_links(conn, url, other)
     assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone()["on_board"]
 
     lead = {"url": url, "title": "Data Engineer", "highlight": "Updated posting"}

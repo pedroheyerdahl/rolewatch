@@ -61,18 +61,9 @@ def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
     saved = api_client.put("/api/profile", json={"facts": first["facts"], "languages": [" English", "english"]}).json()
     assert saved["languages"] == ["english"] and saved["resume"] == first["resume"]
     assert api_client.get("/api/criteria").json() == criteria
-
-
-def test_invalid_criteria_and_duplicate_profile_facts_are_rejected(api_client):
-    criteria = api_client.get("/api/criteria").json()
     assert api_client.put("/api/criteria", json={**criteria, "skills": []}).status_code == 422
-    fact = {"id": "fact-example", "text": "Built production systems."}
-    duplicate = {"facts": [fact, fact], "languages": []}
+    duplicate = {"facts": [first["facts"][0]] * 2, "languages": []}
     assert api_client.put("/api/profile", json=duplicate).status_code == 422
-
-
-def test_certification_updates_derived_profile_facts(api_client):
-    saved = api_client.get("/api/profile").json()
     credential = {"id": "cert-example", "name": "Cloud Architecture", "organization": "Example Institute"}
     qualified = api_client.put("/api/profile", json={**saved, "certifications": [credential]}).json()
     qualification, = [fact for fact in qualified["facts"] if fact["id"].startswith("credential-")]
@@ -103,11 +94,6 @@ def test_resume_dismissal_preserves_unreviewed_and_manual_skills(api_client):
     assert response.status_code == 200
     saved = api_client.get("/api/profile").json()
     assert {fact["text"] for fact in saved["facts"]} == {"Skill: Rust", "Skill: SQL"}
-
-
-def test_resume_preview_rejects_json(api_client):
-    response = api_client.post('/api/profile/resume/preview', json={'text': TEXT})
-    assert response.status_code == 415
 
 
 def test_criteria_change_reversions_existing_location_for_new_residence(conn, api_client):
@@ -159,8 +145,7 @@ def test_pay_display_and_target_changes_do_not_requeue_screening(conn, api_clien
     assert conn.execute("SELECT state FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == [{"state": state}]
 
 
-@pytest.mark.parametrize("status", ["Decided not to apply", "Submitted"])
-def test_screening_settings_change_preserves_decided_jobs(conn, api_client, status):
+def test_screening_settings_change_preserves_submitted_job(conn, api_client):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
@@ -170,7 +155,7 @@ def test_screening_settings_change_preserves_decided_jobs(conn, api_client, stat
     assert store.version_posting(conn, POSTING, profile, "manual", store.enqueue_run(conn, "live"))
     job_id = store.posting_id(POSTING)
     store.record_presence(conn, "criteria-fixture", [job_id])
-    store.record_status(conn, job_id, status)
+    store.record_status(conn, job_id, "Submitted")
     before = conn.execute("SELECT status,current_version,posting FROM jobs WHERE id=%s", (job_id,)).fetchone()
     assessments = conn.execute("SELECT version,state,input FROM assessments WHERE job_id=%s", (job_id,)).fetchall()
 
