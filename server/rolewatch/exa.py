@@ -1,15 +1,13 @@
 """Discover openings across the web and verify each against its posting before screening."""
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
-from itertools import batched
 import os
 from urllib.parse import urlsplit, urlunsplit
 
 from psycopg.types.json import Jsonb
 
 from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, PartialBoardRead, _fetch_json, _opening_path,
-                        _parts, ats_lead, collect, greenhouse_embed_url, posting_key)
+                        _parts, ats_lead, collect, collect_boards, greenhouse_embed_url, posting_key)
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
 from .web_postings import employer_brand, first_party_employers, public_url, verify_pages
 from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
@@ -168,27 +166,19 @@ def verify_leads(run_id, stop_failure=None, *, urls=None, include_boards=True):
 
 
 def _verify_boards(run_id, profile, sources, by_board):
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for batch in batched(by_board.items(), 4):
-            # Keep only one batch of full board responses in memory.
-            requests = {}
-            for board_url, leads in batch:
-                board = sources.get(board_url) or {**leads[0]["board"], "id": digest(board_url)[:20]}
-                if not board.get("watched", True):
-                    with db() as conn:
-                        _record_removed_board(conn, run_id, leads)
-                    continue
-                kwargs = {"exact_urls": [lead["url"] for lead in leads]} if board["kind"] in DETAIL_BOARDS else {}
-                requests[pool.submit(copy_context().run, collect, board, **kwargs)] = (board, leads)
-            for request, (board, leads) in requests.items():
-                failure = None
-                try:
-                    postings = request.result()
-                except PartialBoardRead as exc:
-                    postings, failure = exc.postings, exc
-                except (ValueError, OSError) as exc:
-                    postings, failure = (), exc
-                _record_board_results(run_id, profile, board, leads, postings, failure=failure)
+    checks = []
+    for board_url, leads in by_board.items():
+        board = sources.get(board_url) or {**leads[0]["board"], "id": digest(board_url)[:20]}
+        if not board.get("watched", True):
+            with db() as conn:
+                _record_removed_board(conn, run_id, leads)
+            continue
+        kwargs = {"exact_urls": [lead["url"] for lead in leads]} if board["kind"] in DETAIL_BOARDS else {}
+        checks.append((board, kwargs))
+    for board, _, postings, failure in collect_boards(checks, collect):
+        if failure is not None and not isinstance(failure, (PartialBoardRead, ValueError, OSError)):
+            raise failure
+        _record_board_results(run_id, profile, board, by_board[board["url"]], postings, failure=failure)
 
 
 def _record_removed_board(conn, run_id, leads):

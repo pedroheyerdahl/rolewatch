@@ -561,12 +561,12 @@ def run(request: RunRequest):
 
 RECENT_RUNS = "FROM runs WHERE (kind='demo')=%s ORDER BY created_at DESC, id DESC"
 RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
-RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(failure), '[]') FROM (
-    SELECT jsonb_build_object('name',x->>'name','error',x->>'error',
-                             'category',COALESCE(x->>'category','failed')) AS failure
+RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
+    'name', name, 'error', CASE WHEN category IS DISTINCT FROM 'rate_limited' THEN error END,
+    'category', COALESCE(category, 'failed'))), '[]') FROM (
+    SELECT x->>'name' AS name,x->>'error' AS error,x->>'category' AS category
     FROM jsonb_array_elements(r.sources) x WHERE x->>'state' IN ('error','partial')
-    UNION SELECT jsonb_build_object('name',COALESCE(board->>'name','Exa page verification'),'error',error,
-                                   'category',COALESCE(failure_category,'failed'))
+    UNION ALL SELECT COALESCE(board->>'name','Exa page verification'),error,failure_category
     FROM discovery_leads WHERE run_id=r.id AND state='board_unavailable'
 ) failures)"""
 
@@ -616,8 +616,9 @@ def runs(workspace: Workspace = "real"):
                    m.errors AS failed_assessments, m.matches,
                    jsonb_array_length(r.sources) AS source_checks,
                    CASE WHEN r.kind='links' THEN (
-                       SELECT COALESCE(jsonb_agg(jsonb_build_object('url',d.url,'state',d.state,'error',d.error)
-                                                 ORDER BY d.url), '[]')
+                       SELECT COALESCE(jsonb_agg(jsonb_build_object('url',d.url,'state',d.state,
+                           'error',CASE WHEN d.failure_category IS DISTINCT FROM 'rate_limited' THEN d.error END)
+                           ORDER BY d.url), '[]')
                        FROM discovery_leads d WHERE d.run_id=r.id
                    ) END AS link_results,
                    (SELECT jsonb_object_agg(disposition, n) FROM (
