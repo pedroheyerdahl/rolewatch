@@ -30,10 +30,12 @@ compare type, density, borders, corner radii, and icons using the same inbox
 content. Preview each direction on a predominantly white light canvas and a
 predominantly black dark canvas. Give primary and secondary accents consistent
 roles across modes. Record the agreed direction here and set its values in CSS.
+See the [inbox redesign plan](docs/INBOX_REDESIGN.md) for the first comparison.
 
 Review the changed flow at desktop and phone widths with representative fixture
 data. Check its primary action and the loading, empty, or error states affected
-by the change. To review the inbox, start the app as described in the
+by the change. Include matched before and after captures and browser check
+results when reviewing a material visual change. Start the app as described in the
 [development guide](README.md#develop-and-verify), then run from `web/`:
 
 ```sh
@@ -42,3 +44,21 @@ ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test tests/inbox.spec
 
 The traces show the same example job in the desktop split view and the phone
 queue and details. Open a trace with `npx playwright show-trace <path-to-trace.zip>`.
+
+### Capture the inbox
+
+Use the same capture command on the baseline and each design preview. It opens
+the real app with fictional jobs and saves the desktop inbox, desktop
+Applications, phone queue, and phone details under both browser color
+preferences. The current light-only app renders its light theme under either
+preference.
+
+```sh
+cd web
+npx playwright install chromium
+ROLEWATCH_BROWSER_URL=http://localhost:3039 node tests/capture-inbox.mjs data/inbox-review/baseline
+```
+
+Point `ROLEWATCH_BROWSER_URL` at the preview and give it a different output
+directory for each comparison. Keep the browser, viewport, and font
+environment the same across captures.
