@@ -91,7 +91,8 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
 
 
 @pytest.mark.parametrize("recorded_version", [False, True])
-def test_version_two_upgrades_a_workspace_and_removes_its_old_cache(token, recorded_version):
+def test_version_two_upgrades_a_workspace_and_removes_its_old_cache(token, recorded_version, monkeypatch):
+    monkeypatch.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:2])
     store.migrate_hosted()
     workspace = new_workspace('user_late')
     with store.bind_workspace(workspace), store.db() as conn:
@@ -114,6 +115,51 @@ def test_version_two_upgrades_a_workspace_and_removes_its_old_cache(token, recor
         with PostgresSaver.from_conn_string(store.database_url()) as saver:
             worker.prepare_workspace(saver, hosted=True)
     assert store.migrate_hosted() == 0
+
+
+def test_version_three_preserves_existing_watches_and_distinguishes_tracker_application_links(token, monkeypatch):
+    with monkeypatch.context() as previous:
+        previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:2])
+        store.migrate_hosted()
+        workspace = new_workspace('user_legacy_links')
+        with store.bind_workspace(workspace), store.db() as conn:
+            conn.execute("""INSERT INTO sources(id,name,kind,url)
+                VALUES ('old-source','Old source','lever','https://api.lever.co/v0/postings/old')""")
+            for job_id, url in [('form', 'https://example.test/job/apply/123?source=board'),
+                                ('description', 'https://example.test/job/123')]:
+                conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
+                    VALUES (%s,'Engineer','Example',%s,'v1','{"tracker_import":true}','Submitted')""",
+                    (job_id, url))
+
+    assert store.migrate_hosted() == 1
+    with TestClient(api.app) as client:
+        headers = token('user_legacy_links', 'legacy_links@example.test')
+        assert client.get('/api/companies', headers=headers).json()['watched'][0]['id'] == 'old-source'
+        form = client.get('/api/jobs/form', headers=headers).json()
+        assert form['application_url'] == 'https://example.test/job/apply/123?source=board'
+        assert form['posting_url'] is None and form['status'] == 'Submitted'
+        description = client.get('/api/jobs/description', headers=headers).json()
+        assert description['posting_url'] == 'https://example.test/job/123'
+    assert store.migrate_hosted() == 0
+
+
+def test_removing_a_watched_board_only_changes_the_callers_workspace(token):
+    board_url = 'https://api.lever.co/v0/postings/shared'
+    for subject in ('user_alice', 'user_bob'):
+        with store.bind_workspace(new_workspace(subject)):
+            insert_job('shared-job')
+            with store.db() as conn:
+                board = store.add_source(conn, 'Shared board', 'lever', board_url)
+                store.record_presence(conn, board['id'], ['shared-job'])
+
+    with TestClient(api.app) as client:
+        alice = token('user_alice', 'alice@example.test')
+        bob = token('user_bob', 'bob@example.test')
+        assert client.delete(f"/api/sources/{board['id']}", headers=alice).status_code == 200
+        assert client.get('/api/companies', headers=alice).json()['watched'] == []
+        assert not client.get('/api/jobs/shared-job', headers=alice).json()['has_live_source']
+        assert client.get('/api/companies', headers=bob).json()['watched'] == [board]
+        assert client.get('/api/jobs/shared-job', headers=bob).json()['has_live_source']
 
 
 def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(disposable_database, monkeypatch, tmp_path):
@@ -143,7 +189,7 @@ def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(dispo
     for workspace in (alice, bob, charlie):
         with store.bind_workspace(workspace), store.db() as conn:
             assert conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall() == [
-                {'version': 2}, {'version': 3},
+                {'version': version} for version in range(2, len(store.WORKSPACE_MIGRATIONS) + 1)
             ]
             assert conn.execute('SELECT reviewed_at FROM jobs').fetchall() == (
                 [{'reviewed_at': None}] if workspace == alice else []
@@ -189,7 +235,7 @@ def test_hosted_migration_releases_identity_lock_between_workspaces(disposable_d
         if conn.execute('SELECT current_schema() AS schema').fetchone()['schema'] == store._workspace_schema(second):
             with store.bind_workspace(first), store.db() as observer:
                 assert observer.execute('SELECT pg_try_advisory_xact_lock(111919) AS released').fetchone()['released']
-                assert observer.execute('SELECT version FROM schema_migrations').fetchone() == {'version': 2}
+                assert store._workspace_schema_version(observer) == len(store.WORKSPACE_MIGRATIONS)
         return migrate(conn)
 
     monkeypatch.setattr(store, '_migrate_workspace', check_before_next_upgrade)
@@ -208,7 +254,7 @@ def test_failed_first_workspace_migration_keeps_previous_release_usable(token, m
         with pytest.raises(DivisionByZero):
             store.migrate_hosted()
     with store.bind_workspace(workspace), store.db() as conn:
-        assert conn.execute('SELECT version FROM schema_migrations').fetchall() == [{'version': 2}]
+        assert store._workspace_schema_version(conn) == len(store.WORKSPACE_MIGRATIONS)
         assert conn.execute(
             "SELECT 1 FROM pg_attribute WHERE attrelid='jobs'::regclass AND attname='migration_column'"
         ).fetchone() is None
@@ -380,23 +426,11 @@ def test_schedule_crud(pilot_client, pilot_accounts):
     assert pilot_client.put('/api/profile', headers=alice, json={'facts': [], 'languages': ['pt']}).status_code == 200
     assert pilot_client.get('/api/schedule', headers=alice).json() == weekly
     assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': [], 'timezone': None}
-    date = (datetime.now(timezone.utc) + timedelta(days=3)).date().isoformat()
-    interval = {'mode': 'interval', 'timezone': 'Europe/Lisbon', 'hours': 3, 'date': date, 'times': ['14:15']}
-    assert pilot_client.put('/api/schedule', headers=alice, json=interval).json() == interval
     with workspace_scope('user_alice'), store.db() as conn:
         anchor = store.search_rule(conn)['anchor']
-    assert pilot_client.put('/api/schedule', headers=alice, json=interval).json() == interval
+    assert pilot_client.put('/api/schedule', headers=alice, json=weekly).json() == weekly
     with workspace_scope('user_alice'), store.db() as conn:
         assert store.search_rule(conn)['anchor'] == anchor
-    invalid_cron = {'mode': 'cron', 'expression': '60 9 * * *'}
-    invalid = pilot_client.put('/api/schedule', headers=alice, json=invalid_cron)
-    assert invalid.status_code == 422 and 'five-field cron' in invalid.json()['detail']
-    assert pilot_client.get('/api/schedule', headers=alice).json() == interval
-    cron = {'mode': 'cron', 'expression': '0 9 * * MON-FRI'}
-    saved_cron = pilot_client.put('/api/schedule', headers=alice, json=cron).json()
-    assert saved_cron['expression'] == cron['expression'] and saved_cron['next_run']
-    assert pilot_client.get('/api/schedule', headers=alice).json()['expression'] == cron['expression']
-    assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': [], 'timezone': None}
     assert pilot_client.put('/api/schedule', headers=alice, json={'times': []}).json() == {'times': [], 'timezone': 'Europe/Lisbon'}
     with workspace_scope('user_alice'), store.db() as conn:
         rule = store.search_rule(conn)

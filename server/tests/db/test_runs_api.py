@@ -1,9 +1,17 @@
+from contextlib import nullcontext
+
 import pytest
 
-from rolewatch import exa, worker
-from rolewatch.store import digest, enqueue_run, record_presence, record_status, version_posting
+from rolewatch import collector, exa, worker
+from rolewatch.store import add_source, digest, enqueue_run, record_presence, record_status, version_posting
 
 from tests.search_fixtures import POSTING, run_exact_links
+
+
+def test_synthetic_run_requires_replay_to_be_enabled(api_client, monkeypatch):
+    monkeypatch.delenv("ROLEWATCH_ENABLE_REPLAY", raising=False)
+    assert api_client.post("/api/runs", json={"kind": "demo"}).status_code == 403
+
 
 @pytest.fixture
 def preset_jobs(conn, profile):
@@ -88,6 +96,75 @@ def test_browse_and_detail_show_the_saved_work_location(api_client, preset_jobs)
         assert {job["id"]: job["location"] for job in browse["jobs"]} == {job_id: location}
 
 
+def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch(api_client, conn, profile, monkeypatch):
+    board_url = "https://api.lever.co/v0/postings/fixture"
+    job_url = "https://jobs.lever.co/fixture/first"
+    board = add_source(conn, "Fixture", "lever", board_url)
+    other = add_source(conn, "Other", "lever", "https://api.lever.co/v0/postings/other")
+    run_id = enqueue_run(conn, "live")
+    first = {**POSTING, "key": "fixture:removed", "url": job_url}
+    second = {**POSTING, "key": "fixture:both", "url": "https://jobs.lever.co/fixture/second"}
+    for posting in (first, second):
+        assert version_posting(conn, posting, profile, "manual", run_id)
+    first_id, second_id = (digest(posting["key"])[:24] for posting in (first, second))
+    record_presence(conn, board["id"], [first_id, second_id])
+    record_presence(conn, other["id"], [second_id])
+    record_status(conn, first_id, "Submitted")
+
+    assert api_client.delete(f"/api/sources/{board['id']}").json() == {"removed": True}
+    worker.recover_work(conn)
+    assert api_client.get("/api/companies").json()["watched"] == [other]
+    first_detail = api_client.get(f"/api/jobs/{first_id}").json()
+    assert first_detail["status"] == "Submitted" and not first_detail["has_live_source"]
+    assert api_client.get(f"/api/jobs/{second_id}").json()["has_live_source"]
+
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    checks = []
+
+    def collect(source):
+        checks.append(source["id"])
+        return [first, second] if source["id"] == board["id"] else [second]
+
+    monkeypatch.setattr(worker, "collect", collect)
+    worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+    assert checks == [other["id"]]
+
+    assert api_client.post("/api/companies/watch", json={"name": "Fixture", "url": job_url}).json() == board
+    assert not api_client.get(f"/api/jobs/{first_id}").json()["has_live_source"]
+    worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+    assert checks == [other["id"], board["id"]]
+    assert api_client.get(f"/api/jobs/{first_id}").json()["has_live_source"]
+
+
+def test_watched_board_fetch_in_progress_cannot_publish_after_removal(api_client, conn, monkeypatch):
+    board = add_source(conn, "Fixture", "lever", "https://api.lever.co/v0/postings/fixture")
+    run_id = enqueue_run(conn, "live")
+
+    def collect(_):
+        assert api_client.delete(f"/api/sources/{board['id']}").status_code == 200
+        return [POSTING]
+
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(worker, "collect", collect)
+    worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+    assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 0
+    assert not conn.execute("SELECT 1 FROM jobs WHERE url=%s", (POSTING["url"],)).fetchone()
+
+
+@pytest.mark.parametrize(("application_url", "expected"), [
+    ("https://example.test/posting/apply", "https://example.test/posting/apply"),
+    (None, "https://example.test/posting/apply"),
+    ("https://example.test/forms/saved", None),
+])
+def test_job_detail_returns_an_explicit_posting_url(api_client, conn, profile, application_url, expected):
+    url = "https://example.test/posting/apply" if expected else application_url
+    posting = {**POSTING, "url": url, "application_url": application_url, "tracker_import": expected is None}
+    run_id = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, profile, "manual", run_id)
+    row = api_client.get(f"/api/jobs/{digest(posting['key'])[:24]}").json()
+    assert row["posting_url"] == expected
+
+
 def test_exact_links_use_normal_verification_without_running_a_broad_search(search_stack, monkeypatch, conn):
     _, calls = search_stack
     url = "https://www.phdata.io/jobs?gh_jid=8084122&utm_source=example"
@@ -114,6 +191,72 @@ def test_exact_links_use_normal_verification_without_running_a_broad_search(sear
             assert lead["state"] == "known"
             assert conn.execute("SELECT status FROM jobs WHERE id=%s", (lead["job_id"],)).fetchone()["status"] == "Submitted"
     assert not calls["searches"]
+
+
+def test_exact_board_results_cannot_restore_presence_after_board_removal(search_stack, monkeypatch, conn):
+    from rolewatch.collector import _normalize
+
+    client, _ = search_stack
+    url = "https://jobs.lever.co/unwatch/abc"
+    board = add_source(conn, "Fixture", "lever", "https://api.lever.co/v0/postings/unwatch")
+    requests = []
+
+    def collect(source):
+        requests.append(source["id"])
+        assert client.delete(f"/api/sources/{board['id']}").status_code == 200
+        return [_normalize(source, {"id": "abc", "text": "Data Engineer", "hostedUrl": url})]
+
+    monkeypatch.setattr(exa, "collect", collect)
+    for _ in range(2):
+        run_id = run_exact_links(conn, url)
+        result = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchone()
+        assert result == {"state": "unverified", "job_id": None}
+    assert requests == [board["id"]]
+    assert client.get("/api/companies").json()["watched"] == []
+
+
+def test_a_board_read_failure_only_marks_the_requested_leads(search_stack, monkeypatch, conn):
+    first, second = (f"https://jobs.lever.co/partial-verification/job-{index}" for index in (1, 2))
+    run_id = exa.enqueue_link_run(conn, [first, second])
+
+    def unavailable(_):
+        raise TimeoutError("Temporary connection failure")
+
+    monkeypatch.setattr(exa, "collect", unavailable)
+    exa.verify_leads(run_id, urls=[first])
+    rows = conn.execute("SELECT url,state,failure_category FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()
+    assert {row["url"]: (row["state"], row["failure_category"]) for row in rows} == {
+        first: ("board_unavailable", "temporarily_unavailable"), second: ("pending", None),
+    }
+
+
+@pytest.mark.parametrize("matching_copy", [False, True])
+def test_a_timed_out_requisition_keeps_other_results_and_existing_presence(
+        search_connections, monkeypatch, conn, matching_copy):
+    first = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
+    second = first.replace("JR1", "JR2")
+    timeout = False
+    description = " ".join(f"responsibility-{index}" for index in range(30))
+
+    def fetch(url):
+        requisition = url.rsplit("_", 1)[-1]
+        if timeout and requisition == "JR2":
+            raise TimeoutError("posting timed out")
+        title = "Engineer" if matching_copy else f"Engineer {requisition}"
+        return {"jobPostingInfo": {"jobReqId": requisition, "title": title, "canApply": True,
+                                   "jobDescription": description}}
+
+    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    initial = run_exact_links(conn, second)
+    job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (initial,)).fetchone()["job_id"]
+    timeout = True
+    run_id = run_exact_links(conn, first, second)
+    rows = conn.execute("SELECT url,state,failure_category FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()
+    assert {row["url"]: (row["state"], row["failure_category"]) for row in rows} == {
+        first: ("verified", None), second: ("board_unavailable", "temporarily_unavailable"),
+    }
+    assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone()["on_board"]
+    assert conn.execute("SELECT url FROM jobs WHERE id=%s", (job_id,)).fetchone()["url"] == second
 
 
 def test_exact_ats_absence_clears_only_the_confirmed_source(search_stack, monkeypatch, conn):

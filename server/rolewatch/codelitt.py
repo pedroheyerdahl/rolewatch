@@ -60,13 +60,10 @@ class Description(HTMLParser):
 
 
 def _page(url):
-    body = _fetch(url, 'text/html')
-    return body.decode('utf-8') if isinstance(body, bytes) else body
+    return _fetch(url, 'text/html').decode('utf-8')
 
 
-def collect(source, **_):
-    if source.get('kind') != 'codelitt' or source.get('url') != BOARD:
-        raise ValueError('Unsupported Codelitt source')
+def collect(source):
     listing = Listing()
     listing.feed(_page(BOARD))
     # A changed or empty page cannot safely prove every previous job was removed.
@@ -83,6 +80,6 @@ def collect(source, **_):
         apply_path = '/careers/' + row['id'] + '/apply'
         raw = {'id': row['id'], 'title': row['title'].strip(), 'url': url,
                'description': text, 'place_labels': [row['location'].strip()],
-               'application_url': 'https://hirelitt.codelitt.dev' + apply_path if apply_path in description.links else None}
+               'application_url': url + '/apply' if apply_path in description.links else None}
         postings.append(_normalize(source, raw))
     return postings

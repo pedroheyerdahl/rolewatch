@@ -7,7 +7,6 @@ import { JobWorkspace } from './job-workspace';
 import { ScreeningFeedback } from './jobs-workflow';
 import { CriteriaEditor } from './criteria-workflow';
 import { ProfileEditor } from './profile-workflow';
-import RankingHistory from './ranking-history';
 import { WorkspaceLink } from './workspace-link';
 import { JOB_VIEWS, WorkspaceSidebar } from './workspace-sidebar';
 import { SearchSchedule } from './search-schedule';
@@ -26,7 +25,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     ? 'criteria' : requestedView;
   const settingsTab = SETTINGS_TABS.find(({ id }) => id === view);
   const section = settingsTab?.id ?? (view === 'activity' || view === 'runs' ? 'runs'
-    : view === 'feedback' || view === 'baseline' ? view : 'jobs');
+    : view === 'feedback' ? view : 'jobs');
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const guidedSetup = searchParams.get('onboarding') === '1';
   const [totals, setTotals] = useState<JobMetadata['totals']>();
@@ -49,7 +48,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
           onTotalsChange={setTotals} />
       ) : (
         <header className="app-toolbar"><div><h1>
-          {settingsTab?.label ?? (section === 'feedback' ? 'Screening feedback' : 'Ranking history')}
+          {settingsTab?.label ?? 'Screening feedback'}
         </h1></div></header>
       )}
       {settingsTab && <nav className="setup-tabs" aria-label="Settings">{SETTINGS_TABS.map(({ id, label }) =>
@@ -66,7 +65,6 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
         <WorkspaceLink href="/?view=runs">View search runs</WorkspaceLink>
       </>}
       {section === 'feedback' && <ScreeningFeedback />}
-      {section === 'baseline' && <RankingHistory />}
     </main>
   </div>;
 }

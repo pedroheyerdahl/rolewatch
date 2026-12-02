@@ -48,6 +48,19 @@ test('shows a résumé save error below the import button and clears it on cance
   await expect(page.getByRole('alert').filter({ hasText: message })).toHaveCount(0);
 });
 
+test('shows every server validation message', async ({ page }) => {
+  const messages = ['Field required', 'String should have at most 100 characters'];
+  await page.route('**/api/profile', route => route.fulfill({ json: { facts: [], languages: [] } }));
+  await page.route('**/api/profile/resume', route => route.fulfill({ status: 422, json: {
+    detail: messages.map((msg) => ({ msg })),
+  } }));
+  await mockResumePreview(page);
+  await page.goto('/?view=profile');
+  await page.getByLabel('Choose résumé').setInputFiles(resumeText);
+  await page.getByRole('button', { name: 'Save to profile' }).click();
+  await expect(page.locator('.resume-preview button[type=submit] ~ [role=alert]')).toHaveText(messages.join('. '));
+});
+
 test('imports a PDF résumé into editable profile fields', async ({ page, request }) => {
   const initial = await (await request.get('/api/profile')).json();
   const emptyProfile = { facts: [], languages: [], work_history: [], education: [], certifications: [], missing_skills: [] };

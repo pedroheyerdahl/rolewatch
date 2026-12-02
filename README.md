@@ -2,13 +2,21 @@
 
 Rolewatch is a job-search inbox for finding work abroad. It verifies employer postings, shows the evidence behind each assessment, and tracks application decisions.
 
+## Product principles
+
+- Verify the opening on the employer's site or hiring board before screening it.
+- Use the search brief and résumé evidence to assess the work and requirements. Show the evidence behind the assessment.
+- Keep verified openings visible when location, pay, or qualifications are unclear. Screen out an opening when evidence establishes a conflict with the search brief or a mandatory requirement.
+
 ## Run locally
+
+Copy `.env.example` to `.env` and fill in the provider settings for [AI search and screening](#enable-model-assessment-and-discovery). Then start the app.
 
 ```sh
 docker compose up --build -d --wait
 ```
 
-Open [Rolewatch](http://localhost:3039). Docker Compose v2 runs the web app, API, worker, and Postgres on your machine. Without model credentials, Rolewatch can refresh watched boards and queue jobs for manual review. `docker compose down` stops the app and keeps the database volume. Use [.env.example](.env.example) to find the port and provider settings.
+Open [Rolewatch](http://localhost:3039). Docker Compose v2 runs the web app, API, worker, and Postgres on your machine. Without model credentials, Rolewatch can refresh watched boards and queue jobs for manual review. `docker compose down` stops the app and keeps the database volume.
 
 For hosted WorkOS setup, pilot invites, and owner migration, see [the operations guide](docs/OPERATIONS.md).
 
@@ -18,7 +26,7 @@ For hosted WorkOS setup, pilot invites, and owner migration, see [the operations
 2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Save your country of residence, minimum pay, and target responsibilities before your first search. Use the company controls on the same page to watch or block employers.
 3. Run a search from the **Job inbox**. Review each role's evidence, then **Mark applied** or **Skip**. Revisit decisions under **Applications**, **Screened out**, and **Skipped**. Open **Screening feedback** from **Screened out** or **Skipped** to see recorded reasons.
 
-Use **Settings → Schedule** to pick daily times, weekly days, an hourly interval with a first search date and time, a one-time search, or a five-field cron expression. Choose the time zone for your schedule. Select **Paused** to stop automatic searches. Open **Search runs** from the inbox status or Schedule to see results and source issues. `ROLEWATCH_SEARCH_TIMES` supplies daily times until you save a schedule. The first full search of the day checks public discovery sources, and later scheduled refreshes scan watched boards.
+Use **Settings → Schedule** to pick daily times or weekly days in your time zone. Select **Paused** to stop automatic searches. Existing interval, one-time, and cron schedules stay active until you replace or pause them. Open **Search runs** from the inbox status or Schedule to see results and source issues. `ROLEWATCH_SEARCH_TIMES` supplies daily times until you save a schedule. The first full search of the day checks public discovery sources, and later scheduled refreshes scan watched boards.
 
 ### Enable model assessment and discovery
 
@@ -36,7 +44,7 @@ Import watched boards from an array or a `{"feeds": [...]}` object with `name`, 
 python3 scripts/import_sources.py /path/to/sources.json
 ```
 
-To check individual employer postings, pass their URLs to the worker. Open-web links need Exa and a chat model for verification. **Search runs → Run details** shows each link's outcome.
+To check individual employer postings, pass their URLs to the worker. Open-web links need Exa and a chat model for verification. If you stopped watching a board, watch it again before checking links from that board. **Search runs → Run details** shows each link's outcome.
 
 ```sh
 docker compose exec -T worker python -m rolewatch.import_links 'https://jobs.lever.co/employer/requisition'
@@ -48,12 +56,12 @@ To import application history, export the **Jobs** sheet as an XLSX workbook out
 uv run --locked --project server python scripts/import_tracker.py /path/to/tracker.xlsx --dry-run
 ```
 
-## Check search quality
+## Replay saved assessments
 
-Open `/?view=baseline` to compare recommendations with first-seen ordering on previously surfaced roles, using applications and explicit skips as labels. The page also shows how saved screening decisions compare with those labels. To replay a changed matcher against saved assessments, run the following command. Add `--current-brief` to use your current profile and brief. Model replay can incur provider charges.
+Compare a changed matcher with saved assessments on openings with a recorded application or skip. Add `--current-brief` to replay with your current profile and brief. Model replay can incur provider charges.
 
 ```sh
-docker compose exec -T worker python -m rolewatch.baseline --replay-model
+docker compose exec -T worker python -m rolewatch.matcher_replay
 ```
 
 ## Develop and verify
@@ -75,9 +83,11 @@ npx playwright install chromium
 ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test
 ```
 
-To exercise screening and review recovery across a worker restart, run the synthetic replay from the repo root. Pass the disposable Compose project with `--project` and its API address with `--api`.
+To exercise screening and review recovery across a worker restart, run the synthetic replay from the repo root against a disposable Compose project.
 
 ```sh
+ROLEWATCH_ENABLE_REPLAY=1 ROLEWATCH_API_PORT=8139 ROLEWATCH_DB_PORT=55439 \
+  docker compose --env-file /dev/null -p rolewatch-test up --build -d --wait api worker
 uv run --locked --python 3.12 --directory server python ../scripts/replay.py --restart-worker --project rolewatch-test --api http://127.0.0.1:8139
 ```
 

@@ -6,6 +6,7 @@ from itertools import product, zip_longest
 from urllib.parse import urlencode
 
 from . import collector
+from .telemetry import failure_reason, source_failure_category
 from .web_postings import employer_brand
 
 API = "https://jobgether.com/api/v1/jobs"
@@ -28,7 +29,8 @@ def _search(keyword, location):
             if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
                 raise ValueError("Jobgether did not return a job list.")
         except (ValueError, OSError) as error:
-            return matches, f"{keyword} / {location}: {error}"
+            return matches, {"error": f"{keyword} / {location}: {error}",
+                             "category": source_failure_category(failure_reason(error))}
         for row in data["jobs"][:PAGE_SIZE]:
             if not isinstance(row, dict):
                 continue

@@ -31,6 +31,11 @@ When upgrading from a worker that still uses the cache, stop that worker
 before running the pre-deploy migration and start the updated worker after it
 succeeds.
 
+Version 3 records explicit board removals and source failure categories. It also
+marks previously imported tracker links that point directly to application forms.
+Stop the older worker before deploying the new API and restart with the updated
+worker after migration. Older workers still refresh boards that a user removes.
+
 Append SQL files to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
 intact. Test with saved data and both releases creating workspaces. Coordinate
 reader and writer upgrades before removing old tables, columns, or values.

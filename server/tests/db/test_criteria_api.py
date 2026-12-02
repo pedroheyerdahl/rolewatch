@@ -109,6 +109,48 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
     assert facts_gate(queued['input']['posting'], queued['input']['profile'])['evidence'][0]['quote'] == 'PART_TIME'
 
 
+@pytest.mark.parametrize("state", ["queued", "complete"])
+@pytest.mark.parametrize("preference", [{"pay_period": "monthly"}, {"salary_target": 180000}])
+def test_pay_display_and_target_changes_do_not_requeue_screening(conn, api_client, state, preference):
+    from rolewatch import store
+    from tests.search_fixtures import POSTING
+
+    criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
+    profile = {"facts": [], "languages": [], "criteria": criteria}
+    store.save_profile(conn, profile)
+    run_id = store.enqueue_run(conn, "live")
+    assert store.version_posting(conn, POSTING, profile, "manual", run_id)
+    job_id = store.posting_id(POSTING)
+    store.record_presence(conn, "criteria-fixture", [job_id])
+    conn.execute("UPDATE assessments SET state=%s WHERE job_id=%s", (state, job_id))
+
+    settings = {**criteria, **preference}
+    assert api_client.put("/api/criteria", json=settings).json() == settings
+    assert conn.execute("SELECT count(*) AS count FROM runs").fetchone()["count"] == 1
+    refreshed = store.enqueue_run(conn, "live")
+    assert not store.version_posting(conn, POSTING, store.profile_data(conn), "manual", refreshed)
+    assert conn.execute("SELECT state FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == [{"state": state}]
+
+
+def test_returning_posting_reuses_its_assessment_after_pay_display_change(conn, api_client):
+    from rolewatch import store
+    from tests.search_fixtures import POSTING
+
+    criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
+    profile = {"facts": [], "languages": [], "criteria": criteria}
+    store.save_profile(conn, profile)
+    assert store.version_posting(conn, POSTING, profile, "manual", store.enqueue_run(conn, "live"))
+    first_version = conn.execute("SELECT version FROM assessments").fetchone()["version"]
+    conn.execute("UPDATE assessments SET state='complete'")
+    changed = {**POSTING, "description": "Build a new data platform."}
+    assert store.version_posting(conn, changed, profile, "manual", store.enqueue_run(conn, "live"))
+    conn.execute("UPDATE assessments SET state='complete'")
+
+    assert api_client.put("/api/criteria", json={**criteria, "pay_period": "monthly"}).status_code == 200
+    assert not store.version_posting(conn, POSTING, store.profile_data(conn), "manual", store.enqueue_run(conn, "live"))
+    assert conn.execute("SELECT current_version FROM jobs").fetchone()["current_version"] == first_version
+
+
 @pytest.mark.parametrize('trigger', ['save', 'collect'])
 @pytest.mark.parametrize(('reason', 'state'), [
     (None, 'complete'),
@@ -127,7 +169,7 @@ def test_reuses_open_decisions_except_retired_hq_exclusions(conn, api_client, mo
     conn.execute('UPDATE profile SET data=%s', (Jsonb(profile),))
     job_id = store.posting_id(POSTING)
     with monkeypatch.context() as before_change:
-        before_change.setattr(store, 'has_retired_employer_exclusions', lambda _: False)
+        before_change.setattr(store, 'screening_profile', lambda saved: saved)
         assert store.version_posting(conn, POSTING, profile, 'manual', store.enqueue_run(conn, 'live'))
     result = {'outcome': 'excluded', 'reason': reason, 'employer_hq_country': 'BR'} if reason else None
     conn.execute("UPDATE assessments SET state='complete', result=%s WHERE job_id=%s", (Jsonb(result), job_id))
@@ -143,7 +185,8 @@ def test_reuses_open_decisions_except_retired_hq_exclusions(conn, api_client, mo
     assert current['state'] == state
     assert 'employer_hq_country' not in current['input']['posting']
     if state == 'queued':
-        assert current['input']['profile']['criteria'] == criteria
+        assert current['input']['profile']['criteria'] == SearchCriteria(**criteria).model_dump(
+            exclude={"pay_period", "salary_target"})
 
 
 def test_workspace_startup_preserves_saved_search_preferences(disposable_database, profile):

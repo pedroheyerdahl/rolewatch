@@ -18,7 +18,8 @@ from psycopg_pool import ConnectionPool
 
 from .collector import _description, _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
 from .criteria import (
-    BELOW_MINIMUM_REASON, criteria_from, has_retired_employer_exclusions, quoted_pay_below_minimum, search_setup_error,
+    BELOW_MINIMUM_REASON, criteria_from, has_retired_employer_exclusions, quoted_pay_below_minimum, screening_criteria,
+    search_setup_error,
 )
 from .schedule import LEGACY_SEARCH_ZONE
 
@@ -26,7 +27,7 @@ DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
 POLICY = "2026-12-whole-profile-and-grounded-exclusions"
-WORKSPACE_MIGRATIONS = (Path(__file__).with_name("schema.sql"), Path(__file__).with_name("schema_v2.sql"))
+WORKSPACE_MIGRATIONS = tuple(Path(__file__).with_name(name) for name in ("schema.sql", "schema_v2.sql", "schema_v3.sql"))
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 # Older assessments recorded the headquarters decision as a fixed reason string.
 RETIRED_HQ_EXCLUSION_REASONS = (
@@ -398,19 +399,20 @@ def save_profile(conn, data: dict):
 
 
 def add_source(conn, name: str, kind: str, url: str) -> dict:
-    """Watch a board. The canonical URL is its identity; adding it again renames it."""
+    """Watch a board. Adding its canonical URL again can rename or reactivate it."""
     url = validate_source(kind, url)
     return conn.execute(
         """INSERT INTO sources(id,name,kind,url) VALUES (%s,%s,%s,%s)
-           ON CONFLICT (url) DO UPDATE SET name=excluded.name RETURNING id,name,kind,url""",
+           ON CONFLICT (url) DO UPDATE SET name=excluded.name,watched=true RETURNING id,name,kind,url""",
         (digest(url)[:20], name, kind, url),
     ).fetchone()
 
 
 def watch_board(conn, name: str, kind: str, url: str):
-    """Start watching a board the candidate applies to or that produced a match. Keeps an existing name."""
+    """Automatically watch a new board without overriding a saved watch decision."""
+    url = validate_source(kind, url)
     conn.execute("INSERT INTO sources(id,name,kind,url) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                 (digest(url)[:20], name, kind, validate_source(kind, url)))
+                 (digest(url)[:20], name, kind, url))
 
 
 def employer_suppression(conn, posting: dict) -> str | None:
@@ -546,10 +548,11 @@ def screening_content(posting: dict, *, ignore=()) -> dict:
 
 
 def screening_profile(profile: dict) -> dict:
-    criteria = criteria_from(profile)
-    for field in ("titles", "skills", "avoid", "employer_locations", "excluded_posting_languages", "employment_types"):
+    criteria = screening_criteria(profile)
+    for field in ("titles", "skills", "avoid", "authorized", "employer_locations", "excluded_posting_languages", "employment_types"):
         criteria[field] = sorted(criteria[field], key=str.casefold)
-    return {**profile, "criteria": criteria}
+    saved = {key: value for key, value in profile.items() if key not in ("resume", "resume_evidence")}
+    return {**saved, "criteria": criteria}
 
 
 def record_run_posting(conn, run_id, job_id: str, disposition: str):
@@ -564,9 +567,6 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 
 def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
-    profile = {key: value for key, value in profile.items() if key not in ("resume", "resume_evidence")}
-    if has_retired_employer_exclusions(profile.get("criteria", {})):
-        profile["criteria"] = criteria_from(profile)
     raw = posting.get("raw") or {}
     kind = posting["key"].split(":", 1)[0]
     if not raw.get("demo"):
@@ -582,13 +582,6 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             if raw.get("descriptionPlain") or raw.get("descriptionHtml"):
                 posting["description"] = _description(kind, raw)
     job_id = posting_id(posting)
-    # Raw ATS representations include display markup and volatile fetch metadata.
-    material = {key: value for key, value in posting.items() if key != "raw"}
-    if employment := posting_employment(raw):
-        material["board_employment"] = employment
-    model = os.getenv("ROLEWATCH_MODEL", "") if mode == "model" else ""
-    context = [profile, POLICY, mode, model]
-    version = digest([material, *context])
     current = conn.execute("""SELECT current_version,status,url,restore_override,posting->>'application_url' AS application_url,
                               jsonb_build_array(posting#>'{raw,workplaceType}',posting#>'{raw,screening_locations}',
                                                 posting#>'{raw,telecommuting}') AS structured_hiring
@@ -598,6 +591,13 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
                       WHERE id=%s AND posting IS DISTINCT FROM %s""",
                      (posting["title"], posting["company"], posting["url"], Jsonb(posting), job_id, Jsonb(posting)))
         return False
+    # Raw ATS representations include display markup and volatile fetch metadata.
+    material = {key: value for key, value in posting.items() if key != "raw"}
+    if employment := posting_employment(raw):
+        material["board_employment"] = employment
+    profile = screening_profile(profile)
+    model = os.getenv("ROLEWATCH_MODEL", "") if mode == "model" else ""
+    version = digest([material, profile, POLICY, mode, model])
     if current and current["current_version"] == version:
         links = {"url": posting["url"], "application_url": posting.get("application_url")}
         if any(current[key] != value for key, value in links.items()):
@@ -611,8 +611,9 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
                              (run_id, version))
             record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
             return retry
-    if current and current["status"] == "Not applied yet":
-        previous = conn.execute("SELECT input,result FROM assessments WHERE version=%s AND state IN ('complete','review')",
+    if current:
+        previous = conn.execute("""SELECT input,result FROM assessments
+                                WHERE version=%s AND state IN ('queued','running','complete','review')""",
                                 (current["current_version"],)).fetchone()
         if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
@@ -620,7 +621,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             retired_hq_exclusion = (old_result.get("outcome") == "excluded"
                                     and old_result.get("reason") in RETIRED_HQ_EXCLUSION_REASONS
                                     and has_retired_employer_exclusions(old_profile.get("criteria", {})))
-            same_profile = (not retired_hq_exclusion and screening_profile(old_profile) == screening_profile(profile))
+            same_profile = not retired_hq_exclusion and screening_profile(old_profile) == profile
             same_input = same_profile and screening_content(old_posting) == screening_content(material)
             workplace_gate = (old_posting.get("workplace") in ("onsite", "hybrid")
                               and (old_result.get("remote_evidence") or {}).get("quote") == old_posting["workplace"]
@@ -638,7 +639,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
                 # is independent of retrieval, so reuse it while its quoted cap still applies.
                 quote = material.get("salary")
                 equivalent = (
-                    quoted_pay_below_minimum(material.get("salary_usd_max"), criteria_from(profile)["salary_minimum"], quote)
+                    quoted_pay_below_minimum(material.get("salary_usd_max"), profile["criteria"]["salary_minimum"], quote)
                     and any(item.get("quote") == quote for item in old_result.get("evidence", []))
                 )
             legacy_hidden = ("workplace" not in old_posting and "workplace" in material
