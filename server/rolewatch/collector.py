@@ -3,7 +3,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
 from functools import partial
@@ -494,18 +494,6 @@ def _structured_job(source, url, job, *, identify=None):
         value = identify(url, job, req, value)
     if value != req or not job.get("title") or not job.get("description"):
         raise ValueError(f"Invalid {kind} posting identity or description")
-    if isinstance(deadline := job.get("validThrough"), str):
-        now = datetime.now(UTC)
-        try:
-            if len(deadline) == 10:
-                expired = date.fromisoformat(deadline) < now.date()
-            else:
-                end = datetime.fromisoformat(deadline)
-                expired = end.replace(tzinfo=end.tzinfo or UTC) <= now
-        except ValueError:
-            expired = False
-        if expired:
-            return None
     requirements = job.get("applicantLocationRequirements") or []
     if isinstance(requirements, dict):
         requirements = [requirements]
@@ -565,7 +553,6 @@ _TYPES = {
     "temporary": "temporary", "fixedterm": "temporary", "intern": "internship",
     "internship": "internship", "volunteer": "volunteer", "other": "other",
 }
-EMPLOYMENT_HOURS = {"full-time", "part-time"}
 
 
 def posting_employment(raw):
@@ -1004,9 +991,7 @@ def _teamtailor_feed(source):
         for item in feed["items"]:
             if not isinstance(item, dict):
                 raise ValueError("Invalid Teamtailor feed item")
-            row = _structured_job(source, item.get("url"), item.get("_jobposting"))
-            if row is not None:
-                rows.append(row)
+            rows.append(_structured_job(source, item.get("url"), item.get("_jobposting")))
         next_url = feed.get("next_url")
         if next_url is None:
             break
