@@ -130,22 +130,15 @@ def test_assessment_threads_isolate_equal_checkpoint_ids(pilot_database, monkeyp
         assert saver.get(config)['channel_values']['private'] == 'user_alice'
 
 
-def test_checkpoint_cleanup_only_prunes_completed_assessments_in_this_workspace(pilot_database, monkeypatch):
+def test_checkpoint_cleanup_preserves_results_and_resumable_threads(pilot_database, monkeypatch):
     from datetime import datetime, timezone
 
-    states = {
-        'finished-a': 'complete',
-        'finished-b': 'complete',
-        'missing-result': 'complete',
-        'awaiting-review': 'review',
-        'retry-queued': 'queued',
-        'in-progress': 'running',
-        'failed': 'error',
-        'superseded': 'superseded',
-    }
-    checkpoint_tables = ('checkpoints', 'checkpoint_blobs', 'checkpoint_writes')
-    for subject in ('user_alice', 'user_bob'):
-        with store.bind_workspace(new_workspace(subject)):
+    finished = {'finished-a', 'finished-b'}
+    states = dict.fromkeys(finished | {'missing-result'}, 'complete')
+    states.update({state: state for state in ('queued', 'running', 'review', 'error', 'superseded')})
+    alice, bob = [new_workspace(subject) for subject in ('user_alice', 'user_bob')]
+    for workspace in (alice, bob):
+        with store.bind_workspace(workspace):
             insert_job('opening')
             with store.db() as conn, PostgresSaver.from_conn_string(store.database_url()) as saver:
                 saver.setup()
@@ -153,7 +146,7 @@ def test_checkpoint_cleanup_only_prunes_completed_assessments_in_this_workspace(
                     conn.execute(
                         """INSERT INTO assessments(version,job_id,state,input,result)
                            VALUES (%s,'opening',%s,'{}',%s)""",
-                        (version, state, None if version == 'missing-result' else Jsonb({'outcome': 'strong'})),
+                        (version, state, Jsonb({'outcome': 'strong'}) if version in finished else None),
                     )
                     config = {'configurable': {'thread_id': version, 'checkpoint_ns': ''}}
                     checkpoint = empty_checkpoint()
@@ -163,32 +156,24 @@ def test_checkpoint_cleanup_only_prunes_completed_assessments_in_this_workspace(
                                       {'evidence': 'v1'})
                     saver.put_writes(saved, [('evidence', ['pending'])], 'task')
 
-    def threads(conn, table):
-        return {row['thread_id'] for row in conn.execute(sql.SQL('SELECT thread_id FROM {}').format(sql.Identifier(table)))}
+    def assert_threads(conn, expected):
+        for table in ('checkpoints', 'checkpoint_blobs', 'checkpoint_writes'):
+            rows = conn.execute(sql.SQL('SELECT thread_id FROM {}').format(sql.Identifier(table)))
+            assert {row['thread_id'] for row in rows} == expected, table
 
     monkeypatch.setattr(worker, 'CHECKPOINT_PRUNE_BATCH_SIZE', 1)
     now = datetime.now(timezone.utc)
     worker_state = worker.WorkerState(now)
-    with workspace_scope('user_alice'):
+    with store.bind_workspace(alice):
+        for tick, removed in ((0, {'finished-a'}), (30, finished), (60, finished)):
+            worker.check_schedule(worker_state, now, tick)
+            with store.db() as conn:
+                assert_threads(conn, states.keys() - removed)
         with store.db() as conn:
-            for table in checkpoint_tables:
-                assert threads(conn, table) == set(states)
-        worker.check_schedule(worker_state, now, tick=0)
-        with store.db() as conn:
-            for table in checkpoint_tables:
-                assert threads(conn, table) == set(states) - {'finished-a'}
-        worker.check_schedule(worker_state, now, tick=30)
-        worker.check_schedule(worker_state, now, tick=60)
-        with store.db() as conn:
-            for table in checkpoint_tables:
-                assert threads(conn, table) == set(states) - {'finished-a', 'finished-b'}
-            assert {
-                row['version']: row['result']['outcome']
-                for row in conn.execute("SELECT version,result FROM assessments WHERE state='complete' AND result IS NOT NULL")
-            } == {'finished-a': 'strong', 'finished-b': 'strong'}
-    with workspace_scope('user_bob'), store.db() as conn:
-        for table in checkpoint_tables:
-            assert threads(conn, table) == set(states)
+            rows = conn.execute("SELECT version,result->>'outcome' AS outcome FROM assessments WHERE result IS NOT NULL")
+            assert {row['version']: row['outcome'] for row in rows} == dict.fromkeys(finished, 'strong')
+    with store.bind_workspace(bob), store.db() as conn:
+        assert_threads(conn, states.keys())
 
 
 def test_pilot_api_validates_workos_tokens_and_consumes_invites(pilot_database, monkeypatch):
