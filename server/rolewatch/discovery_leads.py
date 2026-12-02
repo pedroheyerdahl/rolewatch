@@ -227,11 +227,11 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
         batch = [lead for lead in leads[start:start + 10] if lead["url"] not in handled]
         if not batch:
             continue
-        follow_failure = None
+        crawl_failure = None
 
         def reserve_inspections(count):
             count = min(count, remaining_inspections(receipts, inspection_limit))
-            if not count or follow_failure or (deadline is not None and monotonic() >= deadline):
+            if not count or crawl_failure or (deadline is not None and monotonic() >= deadline):
                 return 0
             # Debit the run before the provider call so retries share the same budget.
             employer_receipt()["inspected"] += count
@@ -240,23 +240,23 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             return count
 
         def fetch_links(targets):
-            nonlocal follow_failure
+            nonlocal crawl_failure
             if not (count := reserve_inspections(len(targets))):
                 return {}
             try:
                 return get_live_pages(targets[:count])
             except ExaError as exc:
-                follow_failure = exc
+                crawl_failure = exc
                 return {}
 
         def confirm_publisher(company, homepage):
-            nonlocal follow_failure
+            nonlocal crawl_failure
             key = employer_brand(company)
             if key not in references and reserve_inspections(1):
                 try:
                     references[key] = exa.publisher_sources(company)
                 except ExaError as exc:
-                    follow_failure = exc
+                    crawl_failure = exc
             return references.get(key, {}).get(registrable_domain(homepage))
 
         try:
@@ -281,6 +281,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             evidence = [search["source_url"] for search in site_searches if search["domains"][0] in hosts]
             findings = verify_pages(live, confirm_publisher=confirm_publisher, fetch=fetch_links,
                                     evidence=evidence, brief=brief)
+            crawl_failure = crawl_failure or findings.reader_error
         except Exception as exc:
             if _record_web_failure(run_id, exc, batch, leads[start + 10:], stop_failure=stop_failure):
                 return str(exc)[:200]
@@ -294,10 +295,10 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
                 urls = employer_receipt().setdefault("ats_redirects", {}).setdefault(target, [])
                 if origin not in urls:
                     urls.append(origin)
-            if follow_failure:
-                employer_receipt().update(state="partial", error=str(follow_failure)[:200],
-                                          category=source_failure_category(failure_reason(follow_failure)))
-            if board_redirects or follow_failure:
+            if crawl_failure:
+                employer_receipt().update(state="partial", error=str(crawl_failure)[:200],
+                                          category=source_failure_category(failure_reason(crawl_failure)))
+            if board_redirects or crawl_failure:
                 conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
             profile = profile_data(conn, lock=True)
             queued = 0
@@ -328,7 +329,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
                     state, reason = "not_listed", findings.closures[url]
                 elif not posting and (target in publisher_pages or target in findings.postings or target in findings.boards):
                     state, reason = "resolved", None
-                elif follow_failure and not posting:
+                elif crawl_failure and not posting:
                     continue
                 else:
                     state = "unverified"
@@ -341,8 +342,8 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (queued, run_id))
             if findings.postings.keys() - original or board_urls:
                 _update_seen(conn, run_id)
-        if follow_failure and _record_web_failure(run_id, follow_failure, batch, leads[start + 10:]):
-            return str(follow_failure)[:200]
+        if crawl_failure and _record_web_failure(run_id, crawl_failure, batch, leads[start + 10:]):
+            return str(crawl_failure)[:200]
 
 
 def _record_web_failure(run_id, exc, batch, remaining, *, stop_failure=None):

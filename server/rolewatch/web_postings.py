@@ -98,6 +98,7 @@ class WebFindings:
     closures: dict[str, str] = field(default_factory=dict)
     boards: set[str] = field(default_factory=set)
     redirects: dict[str, str] = field(default_factory=dict)
+    reader_error: Exception | None = None
 
 
 @lru_cache(maxsize=4)
@@ -269,10 +270,15 @@ def verify_pages(pages, *, confirm_publisher, fetch=None, brief=None, evidence=(
             break
         data = list(observed.values())
         model_pages = [{**page, "text": page["text"][:12_000]} for page in data]
-        findings = opening_reader(SEARCH_MODEL).invoke([
+        messages = [
             ("system", _PAGE_PROMPT),
             ("human", json.dumps({"brief": brief, "pages": model_pages}, ensure_ascii=False)),
-        ])
+        ]
+        try:
+            findings = opening_reader(SEARCH_MODEL).invoke(messages)
+        except Exception as exc:
+            result.reader_error = exc
+            break
         for item in findings.closures:
             if 0 <= item.page < len(data) and item.quote in data[item.page]["text"]:
                 reported_closures[data[item.page]["url"]] = item.quote

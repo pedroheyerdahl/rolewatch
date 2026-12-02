@@ -560,31 +560,40 @@ def test_search_follows_careers_links_and_saves_only_the_publisher_opening(searc
     assert not jobs[url]["screened_out"]
 
 
-def test_failed_follow_up_records_partial_crawl_and_keeps_verified_opening(search_stack, monkeypatch, conn):
+@pytest.mark.parametrize("failure", ["fetch", "reader"])
+def test_failed_follow_up_records_partial_crawl_and_keeps_verified_opening(search_stack, monkeypatch, conn, failure):
     url = "https://followfixture.com/jobs/engineer"
     follow = "https://followfixture.com/careers"
-    page = ("# Data Engineer\nCompany: FollowFixture\nBuild pipelines.\n[More openings](/careers)",
+    page = (f"# Data Engineer\nCompany: FollowFixture\nBuild pipelines.\n[More openings](/careers)\n"
+            f"[ATS opening]({POSTING['url']})",
             "Data Engineer | FollowFixture")
     fetch = employer_pages({url: page})
     reader = web_postings.opening_reader(config.SEARCH_MODEL)
 
     def follow_index(messages):
+        if any(page["url"] == follow for page in json.loads(messages[-1][1])["pages"]):
+            raise APITimeoutError(request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"))
         found = reader.invoke(messages)
-        found.follow = [web_postings.PageLink(page=0, link=0)]
+        found.follow = [web_postings.PageLink(page=0, link=index) for index in (0, 1)]
         return found
 
     def read(urls):
         if follow in urls:
-            raise exa_client.ContentsError("Exa returned HTTP 429.", stop=True)
+            if failure == "fetch":
+                raise exa_client.ContentsError("Exa returned HTTP 429.", stop=True)
+            return {follow: web_postings.LivePage(follow, "Other openings", "Careers")}
         return fetch(urls)
 
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=follow_index))
     monkeypatch.setattr(discovery_leads, "get_live_pages", read)
     run_id = verify_discovery_leads(conn, url)
-    assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchone()["state"] == "verified"
+    states = {row["url"]: row["state"] for row in conn.execute(
+        "SELECT url,state FROM discovery_leads WHERE run_id=%s", (run_id,))}
+    assert states == {url: "verified", POSTING["url"]: "verified"}
     sources = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
     crawl = next(receipt for receipt in sources if receipt["id"] == "agent:pages")
-    assert (crawl["state"], crawl["error"]) == ("partial", "Exa returned HTTP 429.")
+    error = "Exa returned HTTP 429." if failure == "fetch" else "Request timed out."
+    assert (crawl["state"], crawl["error"]) == ("partial", error)
 
 
 def test_search_queries_an_employer_site_discovered_in_the_broad_pass(search_stack, monkeypatch, conn):
