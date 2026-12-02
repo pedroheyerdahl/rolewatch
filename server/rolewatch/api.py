@@ -216,10 +216,11 @@ JOB_DATES = f"""
 """
 SALARY = "j.posting->>'salary'"
 ASSESSED = "a.state IN ('complete','review')"
-ROLE_FIT = "COALESCE(a.result->>'primary_work', 'unclear')"
-REQUIREMENTS_FIT = "COALESCE(a.result->>'requirements_fit', 'unknown')"
+ASSESSED_RESULT = f"(CASE WHEN {ASSESSED} THEN a.result END)"
+ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
+REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
 LOCATION_FIT = f"COALESCE({LOCATION_SCOPE}, 'unknown')"
-PAY_FIT = "COALESCE(a.result->>'pay_fit', 'unknown')"
+PAY_FIT = f"COALESCE({ASSESSED_RESULT}->>'pay_fit', 'unknown')"
 FIT_RANK = f"""ARRAY[
     CASE a.result->>'outcome' WHEN 'strong' THEN 4 WHEN 'plausible' THEN 3 WHEN 'needs_review' THEN 2
          WHEN 'excluded' THEN 0 ELSE 1 END,
@@ -252,7 +253,7 @@ JOB_CARD_COLUMNS = f"""
        j.posting->>'application_url' AS application_url,
        CASE WHEN a.state IN ('queued','running','error') THEN a.state
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
-       CASE WHEN {ASSESSED} AND a.result IS NOT NULL THEN jsonb_build_object(
+       CASE WHEN {ASSESSED_RESULT} IS NOT NULL OR {LOCATION_SCOPE} IN ('eligible','excluded') THEN jsonb_build_object(
             'role', {ROLE_FIT}, 'requirements', {REQUIREMENTS_FIT}, 'location', {LOCATION_FIT}, 'pay', {PAY_FIT}) END AS fit,
        COALESCE(a.result->>'reason', a.error, CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
        COALESCE(a.state='review', false) AS review_pending,

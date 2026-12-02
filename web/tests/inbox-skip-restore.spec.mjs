@@ -150,7 +150,7 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   await expect(undo).toHaveCount(0);
   await nav.getByRole('link', { name: 'Skipped' }).click();
   const job = page.getByRole('button', { name: /Data Engineer/ });
-  await expect(job).toBeVisible();
+  await expect(job.getByText('Pay · Unclear', { exact: true })).toBeVisible();
   await expect(moved).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Restore to inbox', exact: true }).click();

@@ -38,6 +38,9 @@ def test_screened_queue_only_lists_restorable_jobs(api_client, screened_jobs):
     rows = api_client.get("/api/jobs/browse?queue=screened_out&title=Restore+regression+role").json()["jobs"]
     assert {r["id"] for r in rows} == {"geo"}
     geo = api_client.get("/api/jobs/geo").json()
+    assert rows[0]["fit"] == geo["fit"] == {
+        "role": "unclear", "requirements": "unknown", "location": "excluded", "pay": "unknown",
+    }
     assert geo["reason"] and geo["evidence"][0]["quote"] == "Must live in the US"
     uncertain = api_client.get("/api/jobs/uncertain").json()
     assert uncertain["evidence"] == []
