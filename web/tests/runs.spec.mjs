@@ -33,14 +33,22 @@ test('runs explain partial results and group source failures with expandable det
 test('the inbox shows live search activity and leaves incomplete results in Search runs', async ({ page }) => {
   await page.clock.install();
   let phase = 'ready';
-  await page.route('**/api/runs/latest*', route => {
+  const initialStatus = Promise.withResolvers();
+  await page.route('**/api/runs/latest*', async route => {
+    await initialStatus.promise;
     const summary = runSummary(phase === 'collecting');
     return route.fulfill({ json: { ...summary, latest_search: { ...summary.latest, phase } } });
   });
   await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([]) }));
   await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
-  await page.goto('/');
-  await expect(page.getByText('The latest search finished with no roles to review.')).toBeVisible();
+  try {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'No jobs to review', exact: true })).toBeVisible();
+  } finally {
+    initialStatus.resolve();
+  }
+  await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Job details' })).toHaveCount(0);
   const activity = page.getByRole('status').filter({ hasText: 'Search in progress' });
   const runSearch = page.getByRole('button', { name: 'Run search', exact: true });
   await expect(activity).toHaveCount(0);
@@ -49,6 +57,7 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   await page.clock.fastForward(30_000);
   await expect(activity).toBeVisible();
   await expect(runSearch).toBeDisabled();
+  await expect(page.getByRole('heading', { name: 'No jobs to review yet' })).toBeVisible();
 
   phase = 'partial';
   await page.clock.fastForward(4_000);
