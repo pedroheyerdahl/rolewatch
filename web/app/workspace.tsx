@@ -84,6 +84,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   });
   const runSummary = summaryQuery.data;
   const watching = (runView === 'review' || runView === 'screened_out') && !!runSummary?.watching;
+  const prefetchedListing = useRef<JobBrowse | null>(null);
   const browseQuery = useQuery({
     queryKey: ['jobs', jobsQuery, page],
     enabled: section === 'jobs',
@@ -95,8 +96,9 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
       const result = await api<JobBrowse>(prefetch ? `${url}&include_first_detail=true` : url, { signal });
       signal.throwIfAborted();
       const first = result.first_detail;
-      if (prefetch && first && first.id === result.jobs[0]?.id) {
-        queryClient.setQueryData<JobDetail>(['job', first.id], current => current ?? first);
+      if (prefetch && first && first.id === result.jobs[0]?.id && !queryClient.getQueryData(['job', first.id])) {
+        queryClient.setQueryData(['job', first.id], first);
+        prefetchedListing.current = result;
       }
       return result;
     },
@@ -106,7 +108,6 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   const jobs = listing?.jobs ?? null;
   const pageCount = listing ? Math.ceil(listing.total / JOBS_PER_PAGE) : 0;
   const firstId = jobs?.[0]?.id;
-  const hasFirstDetail = !!firstId && listing?.first_detail?.id === firstId;
 
   useEffect(() => {
     if (!listing) return;
@@ -116,9 +117,13 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
 
   useEffect(() => {
     if (section === 'jobs' && firstId && !selectedId && window.matchMedia('(min-width: 761px)').matches) {
-      setSelection({ viewKey, id: firstId, prefetched: hasFirstDetail });
+      setSelection({ viewKey, id: firstId, prefetched: listing === prefetchedListing.current });
+    } else if (selection?.prefetched && selection.viewKey !== viewKey) {
+      setSelection({ ...selection, prefetched: false });
     }
-  }, [firstId, hasFirstDetail, section, selectedId, viewKey]);
+    // Only the first selection can reuse detail fetched with this browse response.
+    prefetchedListing.current = null;
+  }, [firstId, listing, section, selection, selectedId, viewKey]);
 
   const lastWatch = useRef({ runView, watching });
   useEffect(() => {

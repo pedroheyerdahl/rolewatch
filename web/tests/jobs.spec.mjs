@@ -198,6 +198,36 @@ const runSummary = watching => ({
   latest: { phase: 'ready', created_at: '2026-11-24T12:00:00Z', finished_at: null, source_failure_count: 0 },
 });
 
+test('returning to the inbox refreshes the first job from a cached listing', async ({ page }) => {
+  const initial = { ...pollingJob, title: 'Original title' };
+  const updated = { ...initial, title: 'Updated title' };
+  let job = initial;
+  await page.route('**/api/runs/latest?*', route => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/runs', route => route.fulfill({ json: [] }));
+  await page.route('**/api/jobs/browse?*', route => {
+    const includeDetail = new URL(route.request().url()).searchParams.has('include_first_detail');
+    return route.fulfill({ json: { ...browseResponse([job]), first_detail: includeDetail ? job : null } });
+  });
+  await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
+
+  await page.goto(origin);
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await expect(detail.getByRole('heading', { name: initial.title })).toBeVisible();
+  await page.getByRole('link', { name: 'Search runs', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Recent runs' })).toBeVisible();
+
+  job = { ...initial, title: 'Updated on back' };
+  await page.goBack();
+  await expect(detail.getByRole('heading', { name: job.title })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Search runs', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Recent runs' })).toBeVisible();
+  job = updated;
+  await page.getByRole('link', { name: /Job inbox/ }).click();
+  await expect(page.getByRole('button', { name: /Updated title/ })).toBeVisible();
+  await expect(detail.getByRole('heading', { name: updated.title })).toBeVisible();
+});
+
 test('switching jobs cancels the previous detail request on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const first = { ...pollingJob, id: 'first-role', title: 'First role' };
