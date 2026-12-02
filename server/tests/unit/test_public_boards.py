@@ -229,7 +229,7 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):
             return f'<script type="application/ld+json">{json.dumps(job)}</script>'.encode()
         return json.dumps(pages[target]).encode()
     monkeypatch.setattr(collector, "_fetch", fetch)
-    posting, = collector.collect(board)
+    [posting] = collector.collect(board)
     assert calls == list(pages)
     assert posting["salary_usd_max"] == 60000 and "60,000" in posting["salary"]
     assert posting["location_evidence"] == "United States" and posting["workplace"] == "remote"
@@ -238,6 +238,8 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):
     job["validThrough"] = "2000-01-01T23:00:00-03:00"
     assert collector.collect(board, exact_urls=[url]) == []
     job["validThrough"] = "2099-01-01"
+    assert collector.collect(board, exact_urls=[url]) == [posting]
+    job["validThrough"] = "invalid date"
     assert collector.collect(board, exact_urls=[url]) == [posting]
     job["identifier"] = ["123"]
     with pytest.raises(ValueError, match="identifier"):
@@ -327,6 +329,8 @@ def test_public_career_index_and_exact_job_agree(monkeypatch, kind, board_url, j
     assert listings == collector.collect(board, exact_urls=[job_url])
     assert listings[0]["company"] == name
     assert listings[0]["workplace"] == "remote"
+    job["validThrough"] = "2000-01-01"
+    assert collector.collect(board, exact_urls=[job_url]) == []
 
 
 @pytest.mark.parametrize("kind", ["workday", "smartrecruiters"])

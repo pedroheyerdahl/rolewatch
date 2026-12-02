@@ -44,6 +44,20 @@ def test_page_verification_requires_literal_evidence_and_independent_ownership(m
     assert found[posting_url]["location"] == "Remote, Brazil"
 
 
+@pytest.mark.parametrize("link", [1, 0])
+def test_short_names_and_incorrect_application_link_keep_verified_opening(monkeypatch, link):
+    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
+    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"hp.com":"HP"}')
+    url = "https://hp.com/jobs/1"
+    text = "HP is hiring an SRE. Build reliable systems. Apply now. [Careers](https://hp.com/jobs)"
+    opening = Opening(page=0, title="SRE", employer="HP", duty="Build reliable systems", apply="Apply now",
+                      application_link=link, location=None)
+    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(
+        invoke=lambda _: Openings(openings=[opening])))
+    postings, _ = verify_pages({url: (text, "SRE | HP")})
+    assert postings[url]["application_url"] is None
+
+
 def test_model_closure_requires_literal_quote(monkeypatch):
     monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
     pages = {"https://acme.com/jobs/42": ("We have filled this position.", "Data Engineer"),

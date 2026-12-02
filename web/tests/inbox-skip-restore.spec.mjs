@@ -8,6 +8,7 @@ test.beforeEach(async ({ page }) => {
 test('skip and restore dialogs send the chosen reason and offer undo', async ({ page }) => {
   const job = { ...pollingJob, outcome: 'plausible' };
   let skipped = false;
+  const skipReasons = ['possible-duplicate', 'not-remote'];
   const currentJob = () => ({ ...job, status: skipped ? 'Decided not to apply' : job.status });
   await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
   await page.route('**/api/jobs/browse?*', route => {
@@ -16,7 +17,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   });
   await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: currentJob() }));
   await page.route(`**/api/jobs/${job.id}/skip`, route => {
-    expect(route.request().postDataJSON()).toMatchObject({ version: job.version, reason: 'possible-duplicate' });
+    expect(route.request().postDataJSON()).toMatchObject({ version: job.version, reason: skipReasons.shift() });
     skipped = true;
     return route.fulfill({ json: { decision_id: 1 } });
   });
@@ -26,8 +27,9 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
     return route.fulfill({ json: { decision_id: 2 } });
   });
   await page.route(`**/api/jobs/${job.id}/undo`, route => {
-    expect(route.request().postDataJSON()).toEqual({ version: job.version, decision_id: 2 });
-    skipped = true;
+    const { decision_id } = route.request().postDataJSON();
+    expect([1, 2]).toContain(decision_id);
+    skipped = decision_id === 2;
     return route.fulfill({ json: { undone: true } });
   });
   await page.goto('/');
@@ -41,6 +43,11 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await dialog.getByRole('combobox', { name: 'Reason' }).selectOption({ label: 'Possible duplicate' });
   await dialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(page.getByText('Moved to Skipped.')).toBeVisible();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(detail.getByRole('heading', { name: 'Data Engineer' })).toBeVisible();
+  await detail.getByRole('button', { name: 'Skip', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Reason' }).selectOption('not-remote');
+  await dialog.getByRole('button', { name: 'Skip role' }).click();
 
   await page.getByRole('link', { name: 'Skipped', exact: true }).click();
   await detail.getByRole('button', { name: 'Restore with reason' }).click();

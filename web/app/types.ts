@@ -15,7 +15,7 @@ export type Evidence = { quote: string; fact_ids: string[]; source_url?: string 
 export type Fact = { id: string; text: string };
 export type JobDetail = JobRow & {
   posting_url: string | null;
-  version: string; description: string; location_scope: string | null; location_evidence: string | null; hq_evidence: string | null; hq_source: string | null; location_source: string | null;
+  version: string; description: string; hq_evidence: string | null; hq_source: string | null; location_source: string | null;
   has_live_source: boolean; has_current_assessment: boolean; evidence: Evidence[]; profile_facts: Fact[];
   uncertainties: string[]; review_question: string | null;
   restored_screening: { restored_from?: 'skipped'; version: string; outcome: string; reason: string; evidence: Evidence[]; screening_stage: string | null } | null;
@@ -44,7 +44,7 @@ export type OnboardingStatus = {
   hidden: boolean;
 };
 export type RunSummary = {
-  latest: (Pick<Run, 'created_at' | 'finished_at' | 'phase'> & { source_failure_count: number }) | null;
+  latest: Pick<Run, 'created_at' | 'finished_at' | 'phase'> | null;
   latest_search?: Pick<Run, 'created_at' | 'finished_at' | 'phase'> | null;
   onboarding?: OnboardingStatus;
   watching: boolean;
@@ -53,7 +53,7 @@ export type WorkRole = { id: string; title: string; company: string; location?: 
 export type Credential = { id: string; name: string; organization: string; period: string };
 export type Profile = { facts: Fact[]; languages: string[]; missing_skills?: string[];
   work_history?: WorkRole[]; education?: Credential[]; certifications?: Credential[];
-  resume?: { filename: string; imported_at: string; count: number } };
+  resume?: { filename: string } };
 export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; salary_minimum: number | null; salary_target: number | null; residence: string | null; authorized: string[]; employer_locations: string[]; employment_types: string[]; excluded_posting_languages: string[]; exclude_local_payroll: boolean; pay_period: "annual" | "monthly" };
 export type ParsedResume = {
   filename: string; skills: string[]; languages: string[];
@@ -69,4 +69,4 @@ export type JobMetadata = {
 };
 export const STATUSES = ['Not applied yet', 'Incomplete', 'Submitted', 'Interviewing', 'Offer', 'Rejected', 'Unknown', 'Decided not to apply'];
 
-export type FeedbackEntry = { id: number; job_id: string; title: string; company: string; action: 'skip' | 'restore'; source: string; reason: string; evidence: { reason?: string; evidence?: Evidence[] }; created_at: string };
+export type FeedbackEntry = { id: number; title: string; company: string; action: 'skip' | 'restore'; source: string; reason: string; evidence: { reason?: string; evidence?: Evidence[] } };

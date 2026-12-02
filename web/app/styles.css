@@ -60,6 +60,7 @@ input,textarea { min-width:0; } textarea { resize:vertical; }
 .jobs-list { min-width:0; border-right:1px solid var(--line); }
 .job { display:block; width:100%; text-align:left; color:var(--ink); background:transparent; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:16px 18px; font-weight:400; }
 .job:first-child { border-top-left-radius:12px; }.job.chosen { background:#eaf2e8; box-shadow:inset 3px 0 #427958; }
+.selected-job { font-size:11px; font-weight:600; text-decoration:underline; }
 .job h3 { font-size:17px; margin:6px 0; letter-spacing:-.02em; }.job>p { font-size:12px; margin:6px 0 0; color:var(--muted); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
 .jobmeta>span+span::before,.jobmeta time::before { content:"·"; margin-right:8px; }.jobtop { font-size:13px; font-weight:600; }.jobmeta,.job-activity { font-size:12px; }.job-activity { display:block; margin-top:5px; }
 .job-fit { display:flex; flex-wrap:wrap; gap:4px 6px; margin:8px 0; font-size:12px; }
@@ -70,11 +71,11 @@ input,textarea { min-width:0; } textarea { resize:vertical; }
 .tag.screened-out,.tag.rejected { background:#f6e3de; color:#853e35; }.tag.submitted { background:#e2ecf7; color:#295781; }.tag.interviewing { background:#eee6f6; color:#654583; }.tag.skipped,.tag.unknown { background:#e9e9e7; color:#555; }.tag.offer { background:#cfedbf; color:#345616; }.tag.restored { background:#ddf0ed; color:#135f62; }
 .jobdetail { min-width:0; padding:clamp(20px,2.5vw,38px); position:sticky; top:12px; align-self:start; max-height:calc(100dvh - 24px); overflow:auto; }
 .jobdetail h2 { font:400 clamp(30px,3vw,46px)/1.1 var(--serif); margin:10px 0; }.company { font-weight:650; }
-.eyebrow { font-size:10px; font-weight:650; letter-spacing:.12em; color:var(--muted); }.mobile-close { display:none; }
+.mobile-close { display:none; }
 .application-actions { margin:18px 0; }.status { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:13px; }
 .outcome,.screening-decision,.uncertain { padding:14px; border-radius:8px; margin:16px 0; }.outcome,.screening-decision { background:var(--sage); }
 .posting { margin:14px 0; border-top:1px solid var(--line); padding-top:12px; }.posting summary,.run-details summary,.schedule summary,.resume-changes summary { font-weight:600; }.posting p,.uncertain p { margin:8px 0; }
-blockquote { border-left:2px solid #abc2ab; padding-left:10px; margin:10px 0; font-size:13px; }.description,.fact { white-space:pre-wrap; overflow-wrap:anywhere; }
+blockquote { border-left:2px solid #abc2ab; padding-left:10px; margin:10px 0; font-size:13px; }.description { white-space:pre-wrap; overflow-wrap:anywhere; }
 .empty,.asideempty,.empty-inline { text-align:center; padding:40px 18px; color:var(--muted); }.empty h2 { font-size:17px; }
 .pagination { display:flex; align-items:center; justify-content:center; gap:10px; margin:15px; font-size:12px; }
 .setup-tabs { gap:20px; border-bottom:1px solid var(--line); margin-bottom:22px; }.setup-tabs a { color:var(--muted); text-decoration:none; font-weight:600; padding:0 0 10px; }
@@ -82,7 +83,7 @@ blockquote { border-left:2px solid #abc2ab; padding-left:10px; margin:10px 0; fo
 .page-section,.runs-page,.feedback-summary { max-width:1000px; }.section-intro { margin:8px 0 18px; }.page-section>h1 { font:500 28px var(--serif); }
 .panel,.criteria-group,.resume-import,.manual-facts,.profile-page>form,.run-progress { padding:clamp(16px,2vw,26px); background:var(--paper); border:1px solid var(--line); border-radius:10px; margin:14px 0; }
 .criteria-group>p,.schedule p,.resume-import p,.manual-facts p,.profile-page small { color:var(--muted); font-size:13px; margin:6px 0 12px; }
-.criteria-group label,.profile-fields label,.schedule label,.feedback-dialog label { display:grid; gap:5px; font-weight:600; font-size:13px; }
+.criteria-group label,.schedule label,.feedback-dialog label { display:grid; gap:5px; font-weight:600; font-size:13px; }
 .criteria-group label span { font-weight:400; color:var(--muted); }.brief-countries,.criteria-pay,.brief-tag-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:14px 0; }.criteria-pay,.brief-tag-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .brief-tag-field { min-width:0; border:1px solid var(--line); border-radius:8px; padding:12px; }
 .brief-tag-field p { font-size:12px; color:var(--muted); }.brief-chips { margin:9px 0; }.brief-chip { display:inline-flex; align-items:center; gap:5px; padding:4px 7px; border-radius:6px; background:var(--sage); font-size:12px; }

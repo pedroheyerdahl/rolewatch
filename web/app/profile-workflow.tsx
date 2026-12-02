@@ -297,7 +297,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
       </div>
       <details className="manual-facts"><summary>Other experience ({experience.length})</summary>
         <button type="button" className="quiet" onClick={() => editProfile({ facts: [...profile.facts, { id: `manual-${crypto.randomUUID()}`, text: '' }] })}>Add experience</button>
-        <div className="fact-editor">{experience.map((fact, index) => <div className="fact-edit-row" key={fact.id}>
+        <div>{experience.map((fact, index) => <div className="fact-edit-row" key={fact.id}>
           <label>Experience<input value={fact.text} required minLength={5} onChange={(event) => editProfile({ facts: profile.facts.map((row) => row.id === fact.id ? { ...row, text: event.target.value } : row) })} /></label>
           <button className="icon" type="button" aria-label={`Remove experience ${index + 1}`} onClick={() => editProfile({ facts: profile.facts.filter((row) => row.id !== fact.id) })}>×</button>
         </div>)}</div></details><button type="submit">Save profile</button>

@@ -436,16 +436,16 @@ def _structured_job(source, url, job, *, identify=None):
         value = identify(url, job, req, value)
     if value != req or not job.get("title") or not job.get("description"):
         raise ValueError(f"Invalid {kind} posting identity or description")
-    deadline = job.get("validThrough")
-    if deadline:
-        if not isinstance(deadline, str):
-            raise ValueError("Invalid posting deadline")
+    if isinstance(deadline := job.get("validThrough"), str):
         now = datetime.now(UTC)
-        if len(deadline) == 10:
-            expired = date.fromisoformat(deadline) < now.date()
-        else:
-            end = datetime.fromisoformat(deadline)
-            expired = (end if end.tzinfo else end.replace(tzinfo=UTC)) <= now
+        try:
+            if len(deadline) == 10:
+                expired = date.fromisoformat(deadline) < now.date()
+            else:
+                end = datetime.fromisoformat(deadline)
+                expired = end.replace(tzinfo=end.tzinfo or UTC) <= now
+        except ValueError:
+            expired = False
         if expired:
             return None
     requirements = job.get("applicantLocationRequirements") or []

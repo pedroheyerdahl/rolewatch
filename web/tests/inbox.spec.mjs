@@ -16,6 +16,8 @@ test('the inbox card and details show the screening verdicts', async ({ page }) 
   await page.goto('/');
   const card = page.getByRole('button', { name: /Example.*Data Engineer/ });
   const detail = page.getByRole('complementary', { name: 'Job details' });
+  await expect(card).toHaveAttribute('aria-pressed', 'true');
+  await expect(card.getByText('Selected', { exact: true })).toBeVisible();
   for (const panel of [card, detail]) {
     await expect(panel.getByText('Strong fit', { exact: true })).toBeVisible();
     await expect(panel.getByText('Role · Matches brief', { exact: true })).toBeVisible();
@@ -44,7 +46,7 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   await expect(page).toHaveURL(/view=criteria/);
   await nav.getByRole('link', { name: 'Job inbox' }).click();
   const history = load('/api/runs');
-  await page.getByRole('link', { name: 'Search runs', exact: true }).click();
+  await page.getByRole('link', { name: /^Search runs:/ }).click();
   expect((await history).ok()).toBe(true);
   expect(requested.some(url => url.searchParams.has('_rsc'))).toBe(false);
 });
@@ -59,7 +61,7 @@ test('returning to the inbox refreshes auto-opened job details', async ({ page }
   await page.goto('/');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await expect(detail.getByRole('heading', { name: job.title })).toBeVisible();
-  await page.getByRole('link', { name: 'Search runs', exact: true }).click();
+  await page.getByRole('link', { name: /^Search runs:/ }).click();
   await expect(page.getByRole('heading', { name: 'Recent runs' })).toBeVisible();
 
   job = { ...job, title: 'Updated job title' };
@@ -194,4 +196,51 @@ test('focusing the inbox refreshes an application changed elsewhere', async ({ p
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
   await expect(status).toHaveValue('Submitted');
   await expect(page.getByRole('button', { name: /Data Engineer/ })).toHaveCount(0);
+});
+
+
+test('filters and sort update the displayed job list', async ({ page }) => {
+  const recent = { ...pollingJob, id: 'recent', title: 'Data Scientist' };
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/jobs/browse?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const jobs = params.get('pay') === 'published' ? [recent] : [pollingJob, recent];
+    if (params.get('sort') === 'newest') jobs.reverse();
+    return route.fulfill({ json: browseResponse(jobs) });
+  });
+  await page.route('**/api/jobs/recent', route => route.fulfill({ json: recent }));
+  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: pollingJob }));
+  await page.goto('/');
+  const list = page.getByRole('region', { name: 'Job inbox' });
+  await expect(list.getByRole('button').first()).toContainText('Data Engineer');
+  await page.getByLabel('Sort by').selectOption('newest');
+  await expect(list.getByRole('button').first()).toContainText('Data Scientist');
+  await page.getByText('Filters', { exact: true }).click();
+  await page.getByLabel('Pay disclosure').selectOption('published');
+  await expect(list.getByRole('button')).toHaveCount(1);
+  await expect(list.getByRole('button').first()).toContainText('Data Scientist');
+});
+
+test('a failed search is included in the accessible run link', async ({ page }) => {
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: { ...runSummary(false), latest: { ...runSummary(false).latest, phase: 'error' } } }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([pollingJob]) }));
+  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: pollingJob }));
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: /Search failed/ })).toBeVisible();
+});
+
+test('a stale keep decision reloads the job', async ({ page }) => {
+  let changed = false;
+  const review = { ...pollingJob, review_pending: true, review_question: 'Confirm the fit?' };
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([changed ? { ...review, review_pending: false } : review]) }));
+  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: changed ? { ...review, review_pending: false } : review }));
+  await page.route(`**/api/jobs/${pollingJob.id}/review`, route => {
+    changed = true;
+    return route.fulfill({ status: 409, json: { detail: 'This version no longer needs a review. Refresh the job.' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Keep job' }).click();
+  await expect(page.getByRole('button', { name: 'Keep job' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Data Engineer/ })).toContainText('Ready to review');
 });

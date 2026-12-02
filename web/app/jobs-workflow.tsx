@@ -28,7 +28,7 @@ export function JobFacet({ label, options, selected, onChange, searchable = fals
       }
     }}>
     <summary aria-label={label + (selected.length ? `, ${selected.length} selected` : '')}>
-      <span>{label}{selected.length > 0 && <span className="facet-selected"> {selected.length}</span>}</span>
+      <span>{label}{selected.length > 0 && <span> {selected.length}</span>}</span>
     </summary>
     <div className="facet-menu">
       {searchable && <input type="search" aria-label={`Search ${label.toLowerCase()} options`} placeholder="Search options"
@@ -82,8 +82,8 @@ function JobFit({ job }: { job: JobRow }) {
 export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: boolean; onOpen: () => void }) {
   const unacted = job.status === 'Not applied yet';
   const needsReview = unacted && job.review_pending;
-  return <button className={`job ${selected ? 'chosen' : ''}`} onClick={onOpen}>
-    <div className="jobtop"><span>{job.company}</span><StatusBadge job={job} /></div>
+  return <button className={`job ${selected ? 'chosen' : ''}`} aria-pressed={selected} onClick={onOpen}>
+    <div className="jobtop"><span>{job.company}</span><StatusBadge job={job} />{selected && <span className="selected-job">Selected</span>}</div>
     <h3>{job.title}</h3><div className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></div>
     {unacted && <JobFit job={job} />}
     {unacted && !needsReview && job.reason && <p>{job.reason}</p>}

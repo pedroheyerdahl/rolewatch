@@ -49,8 +49,8 @@ def post(endpoint, payload, error_type=ExaError):
     return result
 
 
-def get_live_pages(urls: list[str]) -> dict[str, tuple[str, str]]:
-    """Return current Markdown and titles keyed by requested URL; omissions are unverified."""
+def get_live_pages(urls: list[str]) -> dict[str, tuple[str, str] | None]:
+    """Return fresh pages, with None for HTTP 404/410; omissions are unverified."""
     urls = list(dict.fromkeys(url for url in urls if isinstance(url, str) and 0 < len(url) <= 2048))
     if not urls:
         return {}
@@ -64,7 +64,10 @@ def get_live_pages(urls: list[str]) -> dict[str, tuple[str, str]]:
         raise ContentsError("Exa did not return per-page statuses.")
     successes = {item.get("id") for item in statuses if isinstance(item, dict) and isinstance(item.get("id"), str)
                  and item.get("status") == "success"}
-    pages = {}
+    pages = {item["id"]: None for item in statuses if isinstance(item, dict)
+             and item.get("id") in urls and item.get("id") not in successes
+             and item.get("status") == "error" and isinstance(item.get("error"), dict)
+             and item["error"].get("httpStatusCode") in (404, 410)}
     for item in result["results"]:
         if not isinstance(item, dict):
             continue

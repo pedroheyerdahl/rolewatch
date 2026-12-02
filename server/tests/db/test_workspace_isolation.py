@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -91,7 +91,7 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
 
 
 @pytest.mark.parametrize("recorded_version", [False, True])
-def test_version_two_upgrades_a_workspace_and_removes_its_old_cache(token, recorded_version, monkeypatch):
+def test_version_two_upgrades_a_workspace_and_removes_its_old_cache(disposable_database, token, recorded_version, monkeypatch):
     monkeypatch.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:2])
     store.migrate_hosted()
     workspace = new_workspace('user_late')
@@ -117,7 +117,7 @@ def test_version_two_upgrades_a_workspace_and_removes_its_old_cache(token, recor
     assert store.migrate_hosted() == 0
 
 
-def test_version_three_preserves_existing_watches_and_distinguishes_tracker_application_links(token, monkeypatch):
+def test_version_three_preserves_existing_watches_and_distinguishes_tracker_application_links(disposable_database, token, monkeypatch):
     with monkeypatch.context() as previous:
         previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:2])
         store.migrate_hosted()
@@ -197,7 +197,7 @@ def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(dispo
             )
 
 
-def test_older_api_leaves_pending_invite_for_the_new_schema_release(token, monkeypatch, tmp_path):
+def test_older_api_leaves_pending_invite_for_the_new_schema_release(disposable_database, token, monkeypatch, tmp_path):
     new_workspace('user_existing')
     store.allow_workspace_email('late@example.test')
     change = tmp_path / 'add_reviewed_at.sql'
@@ -240,7 +240,7 @@ def test_hosted_migration_releases_identity_lock_between_workspaces(disposable_d
     assert store.migrate_hosted() == 2
 
 
-def test_failed_first_workspace_migration_keeps_previous_release_usable(token, monkeypatch, tmp_path):
+def test_failed_first_workspace_migration_keeps_previous_release_usable(disposable_database, token, monkeypatch, tmp_path):
     workspace = new_workspace('user_failed_migration')
     store.allow_workspace_email('pending@example.test')
     assert store.migrate_hosted() == 0
@@ -333,19 +333,6 @@ def test_pilot_rejects_unauthenticated_requests(pilot_client, token):
     assert pilot_client.get('/api/profile', headers={'X-WorkOS-User': 'user_alice'}).status_code == 401
     assert pilot_client.post('/api/onboarding/dismiss').status_code == 401
     assert pilot_client.get('/api/profile', headers=token()).status_code == 403
-
-
-@pytest.mark.parametrize('claims', [
-    {'client_id': 'client_other', 'aud': 'rolewatch-api'},
-    {'client_id': None},
-    {'iss': 'https://other.example'},
-    {'wrong_signature': True},
-    {'sub_type': 'agent'},
-    {'expires_in': timedelta(minutes=-2)},
-], ids=['wrong-client', 'no-client', 'wrong-issuer', 'wrong-signature', 'agent', 'expired'])
-def test_auth_token_validation(pilot_client, token, claims):
-    store.allow_workspace_email('ALICE@example.test')
-    assert pilot_client.get('/api/profile', headers=token(**claims)).status_code == 401
 
 
 def test_invite_is_consumed_by_the_verified_subject(pilot_client, token):

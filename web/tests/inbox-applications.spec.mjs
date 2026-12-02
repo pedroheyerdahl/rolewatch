@@ -18,9 +18,15 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
     return route.fulfill({ json: application ?? job });
   });
   await page.route(`**/api/jobs/${job.id}/application`, route => {
-    expect(route.request().postDataJSON()).toMatchObject({ status: 'Submitted', expected_status: job.status });
-    application = submitted;
-    return route.fulfill({ json: { status: 'Submitted' } });
+    const update = route.request().postDataJSON();
+    if (update.status === 'Submitted') {
+      expect(update.expected_status).toBe(job.status);
+      application = submitted;
+    } else {
+      expect(update).toEqual({ status: job.status, expected_status: 'Submitted', expected_event_id: 42 });
+      application = null;
+    }
+    return route.fulfill({ json: { status: update.status, event_id: application ? 42 : 43 } });
   });
 
   await page.goto('/');
@@ -29,8 +35,29 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   await detail.getByRole('button', { name: 'Mark applied' }).click();
   const card = page.getByRole('button', { name: /Data Engineer/ });
   await expect(card).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(card).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Application status restored' })).toBeVisible();
+  await detail.getByRole('button', { name: 'Mark applied' }).click();
   await page.getByRole('link', { name: 'Applications' }).click();
   await expect(card).toContainText('Status updated');
+});
+
+test('a stale submission offers no undo for a change made elsewhere', async ({ page }) => {
+  const job = { ...pollingJob, outcome: 'plausible' };
+  let submitted = false;
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse(submitted ? [] : [job]) }));
+  await page.route('**/api/jobs/' + job.id, route => route.fulfill({
+    json: { ...job, status: submitted ? 'Submitted' : job.status },
+  }));
+  await page.route('**/api/jobs/' + job.id + '/application', route => {
+    submitted = true;
+    return route.fulfill({ json: { status: 'Submitted', event_id: null } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Mark applied' }).click();
+  await expect(page.getByText('Application marked submitted')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
 });
 
 test('a pending application update refreshes the job list and open details after navigation', async ({ page }) => {

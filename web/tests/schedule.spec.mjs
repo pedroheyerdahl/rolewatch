@@ -7,7 +7,7 @@ test('opens the schedule from search runs and saves with a keyboard on mobile', 
     expect(schedule).toEqual({ times: ['09:00', '17:30'], timezone: 'Europe/Lisbon' });
     return route.fulfill({ json: schedule });
   });
-  await page.goto('/?view=activity');
+  await page.goto('/?view=runs');
   await page.getByRole('link', { name: 'Manage schedule' }).click();
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   await expect(tabs.getByRole('link', { name: 'Schedule' })).toHaveAttribute('aria-current', 'page');

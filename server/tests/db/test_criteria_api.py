@@ -44,7 +44,8 @@ def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
     criteria.update(titles=["AI Architect"], skills=["Knowledge graphs"], avoid=["Presales"],
                     residence="PT", salary_minimum=72000, employer_locations=["EUROPE", "CA"])
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
-    drafted = api_client.post("/api/profile/resume/preview", json={"text": TEXT}).json()
+    drafted = api_client.post("/api/profile/resume/preview", content=TEXT,
+                              headers={"Content-Type": "text/plain", "X-Resume-Name": "test-resume.txt"}).json()
     assert api_client.get("/api/profile").json()["facts"] == initial["facts"]
     request = {key: drafted[key] for key in (
         "filename", "work_history", "work_source_quotes", "education", "certifications", "languages",
@@ -60,9 +61,18 @@ def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
     saved = api_client.put("/api/profile", json={"facts": first["facts"], "languages": [" English", "english"]}).json()
     assert saved["languages"] == ["english"] and saved["resume"] == first["resume"]
     assert api_client.get("/api/criteria").json() == criteria
+
+
+def test_invalid_criteria_and_duplicate_profile_facts_are_rejected(api_client):
+    criteria = api_client.get("/api/criteria").json()
     assert api_client.put("/api/criteria", json={**criteria, "skills": []}).status_code == 422
-    duplicate = {"facts": [first["facts"][0]] * 2, "languages": []}
+    fact = {"id": "fact-example", "text": "Built production systems."}
+    duplicate = {"facts": [fact, fact], "languages": []}
     assert api_client.put("/api/profile", json=duplicate).status_code == 422
+
+
+def test_certification_updates_derived_profile_facts(api_client):
+    saved = api_client.get("/api/profile").json()
     credential = {"id": "cert-example", "name": "Cloud Architecture", "organization": "Example Institute"}
     qualified = api_client.put("/api/profile", json={**saved, "certifications": [credential]}).json()
     qualification, = [fact for fact in qualified["facts"] if fact["id"].startswith("credential-")]
@@ -93,6 +103,11 @@ def test_resume_dismissal_preserves_unreviewed_and_manual_skills(api_client):
     assert response.status_code == 200
     saved = api_client.get("/api/profile").json()
     assert {fact["text"] for fact in saved["facts"]} == {"Skill: Rust", "Skill: SQL"}
+
+
+def test_resume_preview_rejects_json(api_client):
+    response = api_client.post('/api/profile/resume/preview', json={'text': TEXT})
+    assert response.status_code == 415
 
 
 def test_criteria_change_reversions_existing_location_for_new_residence(conn, api_client):
@@ -142,6 +157,26 @@ def test_pay_display_and_target_changes_do_not_requeue_screening(conn, api_clien
     refreshed = store.enqueue_run(conn, "live")
     assert not store.version_posting(conn, POSTING, store.profile_data(conn), "manual", refreshed)
     assert conn.execute("SELECT state FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == [{"state": state}]
+
+
+@pytest.mark.parametrize("status", ["Decided not to apply", "Submitted"])
+def test_screening_settings_change_preserves_decided_jobs(conn, api_client, status):
+    from rolewatch import store
+    from tests.search_fixtures import POSTING
+
+    criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
+    profile = {"facts": [], "languages": [], "criteria": criteria}
+    store.save_profile(conn, profile)
+    assert store.version_posting(conn, POSTING, profile, "manual", store.enqueue_run(conn, "live"))
+    job_id = store.posting_id(POSTING)
+    store.record_presence(conn, "criteria-fixture", [job_id])
+    store.record_status(conn, job_id, status)
+    before = conn.execute("SELECT status,current_version,posting FROM jobs WHERE id=%s", (job_id,)).fetchone()
+    assessments = conn.execute("SELECT version,state,input FROM assessments WHERE job_id=%s", (job_id,)).fetchall()
+
+    assert api_client.put("/api/criteria", json={**criteria, "residence": "PT"}).status_code == 200
+    assert conn.execute("SELECT status,current_version,posting FROM jobs WHERE id=%s", (job_id,)).fetchone() == before
+    assert conn.execute("SELECT version,state,input FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == assessments
 
 
 def test_returning_posting_reuses_its_assessment_after_pay_display_change(conn, api_client):

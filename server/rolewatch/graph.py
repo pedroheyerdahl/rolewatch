@@ -259,11 +259,6 @@ def posting_language(description):
 
 def facts_gate(posting: dict, profile: dict) -> dict | None:
     """Apply explicit language, employment type, and comparable pay preferences."""
-    if (posting.get("raw") or {}).get("demo") and posting.get("location_scope") == "excluded":
-        proof = posting.get("workplace") or posting.get("location_evidence") or posting.get("location", "")
-        evidence = dict(quote=proof, fact_ids=[], source_url=posting.get("url"))
-        return {**result("excluded", "The employer lists this opening as office-based or hybrid.", [evidence]),
-                "location_scope": "excluded", "remote_evidence": evidence}
     criteria = criteria_from(profile)
     if (allowed := set(criteria["employment_types"])) and (employment := posting.get("board_employment")):
         hours = EMPLOYMENT_HOURS.intersection(employment["types"])
