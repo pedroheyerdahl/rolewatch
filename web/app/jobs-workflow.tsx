@@ -102,11 +102,11 @@ export function RunProgress({ run, earlierPending }: { run: Run; earlierPending:
   const hasResults = run.matches > 0 || run.waiting_for_review > 0;
   return <section className="run-progress" aria-label="Search progress">
     <div className="run-progress-head"><strong>{displayDate(run.created_at)}</strong><span aria-live="polite">{phases[run.phase]}{run.finished_at && ` · ${displayDate(run.finished_at)}`}</span></div>
-    <p className="search-outcomes">{finishedSearch && !hasResults ? 'This run recorded no matches or review requests.' :
+    <p className="search-outcomes">{finishedSearch && !hasResults ? 'This search found no matches or jobs that need your review.' :
       `${run.matches} ${run.matches === 1 ? 'match' : 'matches'} · ${run.waiting_for_review} need review`}</p>
     {finishedSearch && <p className="search-outcomes">
       <WorkspaceLink href="/">Open job inbox</WorkspaceLink>
-      {run.phase === 'partial' && ' Some checks did not finish. See run details.'}
+      {run.phase === 'partial' && ' Some sources or jobs could not be checked. See Run details.'}
     </p>}
     {run.kind === 'search' && run.phase === 'error' && <p className="error">
       This search could not finish. <a href="#run-search">Run search again</a>

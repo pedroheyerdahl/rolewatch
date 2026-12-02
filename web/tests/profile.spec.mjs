@@ -14,19 +14,20 @@ async function mockResumePreview(page) {
 }
 
 test('shows a résumé preview error below the file picker and clears it on retry', async ({ page }) => {
-  const message = 'Résumé analysis is unavailable. Try again.';
+  const message = 'Could not prepare a résumé draft. Try again or add your experience manually in Profile.';
   await page.route(previewURL, route => route.fulfill({ status: 503, json: { detail: message } }));
   await page.goto('/?view=profile');
   const picker = page.getByLabel('Choose résumé');
+  await expect(picker).toHaveAccessibleDescription(/choosing a file sends its text.*to the AI service/i);
   await picker.setInputFiles(resumeText);
   const error = page.locator('.resume-file-button ~ [role=alert]');
   await expect(error).toHaveText(message);
   await expect(error).toHaveClass(/\berror\b/);
-  await expect(picker).toHaveAccessibleDescription(message);
+  await expect(picker).toHaveAccessibleDescription(/Could not prepare a résumé draft.*in Profile\.$/);
   await page.unroute(previewURL);
   await mockResumePreview(page);
   await picker.setInputFiles(resumeText);
-  await expect(page.getByRole('heading', { name: 'Review résumé' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Review profile draft' })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: message })).toHaveCount(0);
 });
 
@@ -36,7 +37,7 @@ test('shows a résumé save error below the import button and clears it on cance
   await mockResumePreview(page);
   await page.goto('/?view=profile');
   await page.getByLabel('Choose résumé').setInputFiles(resumeText);
-  const submit = page.getByRole('button', { name: 'Import résumé' });
+  const submit = page.getByRole('button', { name: 'Save to profile' });
   await submit.click();
   const error = page.locator('.resume-preview button[type=submit] ~ [role=alert]');
   await expect(error).toHaveText(message);
@@ -76,9 +77,9 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
     const resume = await document.pdf({ format: 'A4' });
     await document.close();
     await page.locator('input[type=file]').setInputFiles({ name: 'resume.pdf', mimeType: 'application/pdf', buffer: resume });
-    await expect(page.getByRole('heading', { name: 'Review résumé' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Review profile draft' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Work history' }).getByRole('group', { name: 'Staff Engineer', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Import résumé' }).click();
+    await page.getByRole('button', { name: 'Save to profile' }).click();
     await expect(page.locator('.resume-file-button ~ [role=status]').filter({ hasText: 'Résumé imported.' })).toBeVisible();
     const role = page.getByRole('group', { name: 'Staff Engineer', exact: true });
     await expect(role.getByLabel('Responsibilities')).toHaveValue(experience);
@@ -125,7 +126,7 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
   await review.getByLabel('Responsibilities').fill(edited);
   await page.getByRole('textbox', { name: 'Experience', exact: true }).fill('Maintained our reporting models in dbt.');
   const save = page.waitForRequest(request => new URL(request.url()).pathname === '/api/profile/resume');
-  await page.getByRole('button', { name: 'Import résumé' }).click();
+  await page.getByRole('button', { name: 'Save to profile' }).click();
   const payload = (await save).postDataJSON();
   expect(payload.work_history[0].responsibilities).toEqual([edited]);
   expect(payload.work_source_quotes).toEqual({ [role.id]: [original] });
