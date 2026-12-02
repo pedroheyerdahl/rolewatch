@@ -26,7 +26,7 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
     from types import SimpleNamespace
 
     from fastapi.testclient import TestClient
-    from rolewatch import api, discovery
+    from rolewatch import api, config, discovery
 
     profile = {
         "facts": [{"id": "skill-manual-1", "text": "Skill: Python"}],
@@ -39,8 +39,14 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
     monkeypatch.setattr(api, "db", nullcontext)
     monkeypatch.setattr(api, "profile_data", lambda _: profile)
     monkeypatch.setattr(api, "saved_criteria", lambda _: {"titles": []})
-    monkeypatch.setattr(discovery, "reviewer", lambda *_: SimpleNamespace(
-        invoke=lambda messages: calls.append(messages) or {"parsed": wanted}), raising=False)
+
+    def reviewer(model, _schema):
+        assert model == config.SEARCH_MODEL
+        return SimpleNamespace(invoke=lambda messages: calls.append(messages) or {"parsed": wanted})
+
+    monkeypatch.setattr(discovery, "reviewer", reviewer)
+    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     client = TestClient(api.app)
     response = client.post("/api/profile/work-suggestions", json={"prompt": "Focus on AI roles"})
@@ -55,9 +61,26 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
     assert client.get("/api/criteria").json()["titles"] == []
 
 
-def test_search_target_suggestions_report_unavailable_model(monkeypatch):
+def test_search_target_suggestions_require_provider_credentials(monkeypatch):
+    from contextlib import nullcontext
+
     from fastapi.testclient import TestClient
     from rolewatch import api
 
-    monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", " ")
+    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
+    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
+    monkeypatch.setattr(api, "db", nullcontext)
+    monkeypatch.setattr(api, "profile_data", lambda _: {})
     assert TestClient(api.app).post("/api/profile/work-suggestions", json={}).status_code == 503
+
+
+def test_resume_credentials_alone_keep_screening_manual(monkeypatch):
+    from rolewatch import store
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.delenv("ROLEWATCH_ENABLE_SEARCH_AI", raising=False)
+    assert store.assessment_mode("search") == "manual"
+
+    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
+    assert store.assessment_mode("search") == "model"

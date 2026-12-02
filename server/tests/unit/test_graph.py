@@ -49,7 +49,6 @@ def test_model_selects_the_applicable_ashby_pay_tier(monkeypatch, postings):
         evidence=[{"quote": "Build and own production agent orchestration", "fact_ids": ["agents"]}],
         primary_work="target", requirements_fit="met", central_duty="Build and own production agent orchestration", review_question=None,
         eligibility=UNKNOWN_ELIGIBILITY, pay={"quote": title, "maximum": "160000", "period": "year", "period_quote": "per year"}))
-    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     monkeypatch.setattr(graph, "reviewer", reviewer)
     profile = {**DEMO_PROFILE, "criteria": {"salary_minimum": 144000}}
     assert graph.evaluate({"input": {"posting": posting, "profile": profile}, "profile_facts": profile["facts"]})["assessment"]["outcome"] == "strong"
@@ -128,7 +127,6 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
         outcome="strong", reason="Central production agent ownership.", uncertainties=[],
         evidence=[{"quote": quote, "fact_ids": ["agents"]}],
         primary_work="target", requirements_fit="met", central_duty=quote, review_question=None, eligibility=UNKNOWN_ELIGIBILITY))
-    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     monkeypatch.setattr(graph, "reviewer", reviewer)
     wanted = SearchCriteria(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"],
                             salary_minimum=75000, salary_target=150000, pay_period="monthly")
@@ -147,7 +145,6 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
 
 
 def test_ungrounded_model_output_raises_so_the_worker_retries(monkeypatch, postings):
-    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     monkeypatch.setattr(graph, "reviewer", model_reply(None)[1])
     state = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}, "profile_facts": []}
     with pytest.raises(ValueError):
@@ -162,7 +159,6 @@ def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings
                   evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met",
                   central_duty=duty, review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
                   local_payroll_quote=terms)
-    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     monkeypatch.setattr(graph, "reviewer", model_reply(parsed)[1])
 
     def assess(exclude):
@@ -238,7 +234,6 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(monkeypatch, postings, 
             "status": "eligible", "quote": location, "source": 0}},
         pay={"quote": quote or published, "maximum": maximum, "period": period, "period_quote": period_quote} if maximum else None),
         confirmed=not published.startswith("Salary starts at"))
-    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     monkeypatch.setattr(graph, "reviewer", reviewer)
     state = {"input": {"mode": "model", "posting": posting, "profile": DEMO_PROFILE},
              "profile_facts": DEMO_PROFILE["facts"]}
@@ -271,7 +266,6 @@ def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
                "education": [{"id": "degree", "name": "Computer Science", "organization": "Example University"}],
                "certifications": [{"id": "cert", "name": "Cloud Architecture", "organization": "Example Institute"}]}
     posting = {**postings["data"], "description": "Own data engineering. Requires eight years of data engineering."}
-    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     monkeypatch.setattr(graph, "reviewer", lambda *_: None)
 
     def invoke(_reviewer, _prompt, data):

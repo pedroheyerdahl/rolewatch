@@ -12,21 +12,17 @@ from pydantic import BaseModel, Field
 from .telemetry import failure_reason, source_failure_category, stage
 from . import exa, jobgether
 from .collector import PUBLIC_JOB_DOMAINS, _COUNTRIES
+from .config import (DISCOVERY_MAX_INSPECTIONS, DISCOVERY_MAX_JOBGETHER_LOOKUPS, DISCOVERY_MAX_SEARCHES,
+                     DISCOVERY_MAX_SECONDS, DISCOVERY_MAX_STEPS, DISCOVERY_SEARCHES_PER_STEP, SEARCH_MODEL,
+                     search_ai_enabled)
 from .criteria import EMPLOYER_LOCATION_NAMES, Term, criteria_from
 from .graph import reviewer
 from .store import db, profile_data
 
-MAX_SEARCHES = 8
-SEARCHES_PER_STEP = 2
-MAX_INSPECTIONS = 32
-MAX_JOBGETHER_LOOKUPS = 8
-MAX_STEPS = 10
-MAX_SECONDS = 240
-
-PROMPT = """Find fresh, specific employer job postings for the Search Brief.
-Each step can issue up to two independent searches across job boards or the open
-web and inspect up to four observed candidate IDs. Use a second query when it
-covers distinct work or sources and needs no result from the first query.
+PROMPT = f"""Find fresh, specific employer job postings for the Search Brief.
+Each step can issue up to {DISCOVERY_SEARCHES_PER_STEP} independent searches across job boards or the open
+web and inspect up to four observed candidate IDs. Group queries that cover distinct work or sources
+and do not depend on each other's results.
 Pending board postings are verified automatically in a batch after
 the search steps. Use their titles and excerpts to refine queries.
 Use inspections for custom employer pages or to match Jobgether offers. Use the last
@@ -57,7 +53,7 @@ class DiscoveryQuery(BaseModel):
 
 
 class DiscoveryStep(BaseModel):
-    queries: list[DiscoveryQuery] = Field(max_length=SEARCHES_PER_STEP)
+    queries: list[DiscoveryQuery] = Field(max_length=DISCOVERY_SEARCHES_PER_STEP)
     inspect: list[int] = Field(max_length=4)
     resolve_jobgether: list[int] = Field(default_factory=list, max_length=4)
 
@@ -120,7 +116,7 @@ def next_searches(queries, previous_searches, limit):
 def search_batch(searches, residence, receipt):
     fetch = RunnableLambda(lambda search: exa.search(search["query"], open_web=not search["domains"],
                                                      residence=residence))
-    results = fetch.batch(searches, config={"max_concurrency": SEARCHES_PER_STEP}, return_exceptions=True)
+    results = fetch.batch(searches, config={"max_concurrency": DISCOVERY_SEARCHES_PER_STEP}, return_exceptions=True)
     leads = []
     failures = []
     for search, result in zip(searches, results, strict=True):
@@ -167,7 +163,7 @@ def discovery_run(run):
         with db() as conn:
             exa._save_discovery(conn, run["id"], receipts, receipt, leads)
     use_exa = bool(os.getenv("EXA_API_KEY", "").strip())
-    if use_exa and os.getenv("ROLEWATCH_MODEL") and "jobgether:jobs" not in finished:
+    if use_exa and search_ai_enabled() and "jobgether:jobs" not in finished:
         _jobgether_discovery(run["id"], receipts)
     if use_exa:
         with db() as conn:
@@ -224,21 +220,21 @@ def _record_failures(receipt, failures):
 
 
 def run_search_agent(run_id, receipts):
-    if not os.getenv("ROLEWATCH_MODEL"):
+    if not search_ai_enabled():
         with db() as conn:
             exa._save_discovery(conn, run_id, receipts, {
                 "id": "agent:done", "name": "Discovery agent", "state": "error", "seen": 0,
-                "error": "Configure ROLEWATCH_MODEL to search beyond watched boards.",
+                "error": "Set ROLEWATCH_ENABLE_SEARCH_AI=1 and OPENAI_API_KEY to enable AI discovery.",
             }, ())
         return
 
-    deadline = monotonic() + MAX_SECONDS
+    deadline = monotonic() + DISCOVERY_MAX_SECONDS
     with db() as conn:
         brief = criteria_from(profile_data(conn))
     residence = brief["residence"]
     if not residence:
         return
-    model = init_chat_model(os.environ["ROLEWATCH_MODEL"], timeout=35, max_retries=0)
+    model = init_chat_model(SEARCH_MODEL, timeout=35, max_retries=0)
     decide = model.with_structured_output(DiscoveryStep)
     brief = {k: brief[k] for k in ("titles", "skills", "avoid", "employer_locations", "employment_types",
                                   "excluded_posting_languages", "exclude_local_payroll")}
@@ -256,11 +252,12 @@ def run_search_agent(run_id, receipts):
             if isinstance(failure, str):
                 failure = {"error": failure, "category": "failed"} if failure else None
             lookups[int(offer_id)].append(failure)
-    for index in range(len(step_receipts), MAX_STEPS):
+    for index in range(len(step_receipts), DISCOVERY_MAX_STEPS):
         if monotonic() >= deadline or any(r.get("stop") for r in receipts):
             break
-        searches_left = MAX_SEARCHES - len(previous_searches)
-        if searches_left <= 0 and inspected >= MAX_INSPECTIONS:
+        searches_left = max(0, DISCOVERY_MAX_SEARCHES - len(previous_searches))
+        inspections_left = max(0, DISCOVERY_MAX_INSPECTIONS - inspected)
+        if not (searches_left or inspections_left):
             break
         with db() as conn:
             rows = conn.execute("""SELECT url,title,highlight,state FROM discovery_leads
@@ -268,11 +265,11 @@ def run_search_agent(run_id, receipts):
                 ORDER BY query DESC, (state<>'candidate'), url LIMIT 64""", (run_id,)).fetchall()
             states = conn.execute("""SELECT state,count(*) AS count FROM discovery_leads
                 WHERE run_id=%s AND query LIKE 'agent:step:%%' GROUP BY state""", (run_id,)).fetchall()
-        lookups_left = MAX_JOBGETHER_LOOKUPS - sum(map(len, lookups.values()))
+        lookups_left = max(0, DISCOVERY_MAX_JOBGETHER_LOOKUPS - sum(map(len, lookups.values())))
         offers = {i: row for i, row in enumerate(jobgether_offers, 1)
                   if lookups_left and (not lookups[i] or len(lookups[i]) == 1 and lookups[i][0])}
         data = {"brief": brief, "searches_left": searches_left,
-                "inspections_left": MAX_INSPECTIONS - inspected,
+                "inspections_left": inspections_left,
                 "jobgether_lookups_left": lookups_left,
                 "jobgether_offers": [{"id": i, **row, "lookup_failed": bool(lookups[i])} for i, row in offers.items()],
                 "previous_searches": [
@@ -284,7 +281,7 @@ def run_search_agent(run_id, receipts):
                     for i, row in enumerate(rows, 1)]}
         with stage("discovery_model", provider="model"):
             step = decide.invoke([("system", PROMPT), ("human", json.dumps(data, ensure_ascii=False))])
-        urls = choose_leads(rows, step.inspect, MAX_INSPECTIONS - inspected)
+        urls = choose_leads(rows, step.inspect, inspections_left)
         lookup_ids = [i for i in dict.fromkeys(step.resolve_jobgether) if i in offers][:lookups_left]
         searches = next_searches(step.queries, previous_searches, searches_left)
         if not (step.inspect or step.queries or lookup_ids):

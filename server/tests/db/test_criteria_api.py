@@ -24,7 +24,6 @@ def resume_model(monkeypatch):
 
     from rolewatch import resume
 
-    monkeypatch.setenv("ROLEWATCH_MODEL", "test")
     def suggest(messages):
         if messages[-1][1] != TEXT:
             return {"skills": ["Python", "SQL"]}

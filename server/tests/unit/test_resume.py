@@ -36,8 +36,6 @@ def default_resume_model(monkeypatch):
             return {'experience': [{'source': entry, 'text': entry} for entry in EVIDENCE], 'skills': ['Rust'],
                     'work_history': [{'title': 'Staff Engineer', 'company': 'Example Company'}],
                     'languages': ['English', 'Portuguese'] if 'Portuguese' in text else []}
-    monkeypatch.setenv('ROLEWATCH_MODEL', 'fixture')
-    monkeypatch.delenv('ROLEWATCH_RESUME_MODEL', raising=False)
     monkeypatch.setattr(resume, 'resume_reader', lambda _: Model())
 
 
@@ -71,7 +69,6 @@ def test_model_resume_preview_rewrites_grounded_portuguese_experience_for_search
             assert messages[1][1] == text
             return {"experience": [{"source": source, "text": rewrite}], "skills": ["ClickHouse"]}
 
-    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
     proposed = preview(PROFILE, text, "curriculo.txt")
     assert proposed["unassigned_candidates"] == [{"source": source, "text": rewrite, "suggested_text": rewrite}]
@@ -106,7 +103,6 @@ def test_resume_preview_keeps_grounded_suggestions_when_some_are_unsupported(mon
             return {"experience": [{"source": source, "text": rewrite}, *finding["experience"]],
                     "skills": ["ClickHouse", *finding["skills"]]}
 
-    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
     warning = Mock()
     monkeypatch.setattr(resume.LOG, "warning", warning)
@@ -140,7 +136,6 @@ def test_model_resume_reimport_keeps_existing_statements_still_present(monkeypat
         def invoke(self, _messages):
             return {"experience": [], "skills": []}
 
-    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
     proposed = preview(saved, "Experiência\n" + source, "cv.txt")
     assert [item["source"] for item in proposed["unassigned_candidates"]] == [source]
@@ -167,7 +162,6 @@ def test_model_resume_preview_rewrites_structured_roles_without_duplicate_experi
                                   "responsibilities": [source, unrevised]}],
                 "education": [{"name": "BSc Computer Science", "organization": "Example University"}]}
 
-    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     from unittest.mock import Mock
 
     model = Model()
@@ -230,7 +224,6 @@ def test_model_resume_rewrites_a_complete_sentence_within_a_longer_responsibilit
                                   "responsibilities": [f"{source} {second}"]}],
             }
 
-    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
     proposed = preview(PROFILE, f"Work History\nStaff Engineer | Example Co\n• {source} {second}", "cv.txt")
     role = proposed["work_history"][0]
@@ -258,7 +251,6 @@ def test_regrouping_full_responsibility_with_partial_rewrite(monkeypatch, edited
                                   "responsibilities": [source]}],
             }
 
-    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
     proposed = preview(prior, f"Work History\nStaff Engineer | Example Co\n• {source}", "cv.txt")
     role = proposed["work_history"][0]
@@ -463,7 +455,6 @@ def test_model_import_grounds_each_field_and_keeps_valid_portuguese_nursing_reco
                     'experience': [{'source': 'Treinei equipes multidisciplinares no atendimento.',
                                     'text': 'Trained multidisciplinary care teams.'}]}
 
-    monkeypatch.setenv('ROLEWATCH_MODEL', 'mock')
     monkeypatch.setattr(resume, 'resume_reader', lambda _: Model())
     result = preview(PROFILE, text, 'cv.txt')
     assert result['work_history'][0]['title'] == 'Enfermeira Registrada'
@@ -498,18 +489,9 @@ def test_model_import_accepts_registered_nurse_role(monkeypatch):
     assert result['work_history'][0]['responsibilities'] == ['Provided patient care in the emergency department.']
 
 
-def test_resume_preview_requires_configured_model(monkeypatch):
-    monkeypatch.delenv('ROLEWATCH_MODEL')
-    with pytest.raises(RuntimeError, match='add your experience manually in Profile'):
-        preview(PROFILE, 'Registered Nurse at Central Hospital', 'cv.txt')
-
-
-@pytest.mark.parametrize(("override", "expected_model", "options"), [
-    (" ", "fixture", {}),
-    ("openai:gpt-6-luna", "openai:gpt-6-luna", {"reasoning_effort": "none"}),
-])
-def test_resume_preview_selects_the_configured_draft_model(monkeypatch, override, expected_model, options):
-    from rolewatch import resume
+@pytest.mark.parametrize("legacy_models", [False, True])
+def test_resume_preview_uses_repository_model(monkeypatch, legacy_models):
+    from rolewatch import config, resume
 
     class Model:
         def with_structured_output(self, schema):
@@ -519,12 +501,29 @@ def test_resume_preview_selects_the_configured_draft_model(monkeypatch, override
         def invoke(self, _messages):
             return {"skills": ["SQL"]}
 
-    def connect(name, **kwargs):
-        assert name == expected_model
-        assert kwargs == {"timeout": 40, "max_retries": 0, **options}
+    def connect(name, **_options):
+        assert name == config.RESUME_REVIEW_MODEL
         return Model()
 
-    monkeypatch.setenv("ROLEWATCH_RESUME_MODEL", override)
+    if legacy_models:
+        monkeypatch.setenv("ROLEWATCH_MODEL", "openai:search-model")
+        monkeypatch.setenv("ROLEWATCH_RESUME_MODEL", "openai:old-resume-model")
+    else:
+        monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
+        monkeypatch.delenv("ROLEWATCH_RESUME_MODEL", raising=False)
     monkeypatch.setattr(resume, "resume_reader", resume_reader.__wrapped__)
     monkeypatch.setattr(resume, "init_chat_model", connect)
     assert preview(PROFILE, "Skills: SQL", "cv.txt")["skills"] == ["SQL"]
+
+
+def test_resume_reader_disables_reasoning_for_luna(monkeypatch):
+    from types import SimpleNamespace
+
+    from rolewatch import resume
+
+    def connect(name, **options):
+        assert options == {"timeout": 40, "max_retries": 0, "reasoning_effort": "none"}
+        return SimpleNamespace(with_structured_output=lambda schema: schema)
+
+    monkeypatch.setattr(resume, "init_chat_model", connect)
+    assert resume_reader.__wrapped__("openai:gpt-6-luna") is resume.ResumeSuggestions

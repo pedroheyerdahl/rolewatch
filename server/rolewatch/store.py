@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .collector import _description, _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
+from .config import SEARCH_MODEL, search_ai_enabled
 from .criteria import (
     BELOW_MINIMUM_REASON, criteria_from, has_retired_employer_exclusions, quoted_pay_below_minimum, screening_criteria,
     search_setup_error,
@@ -201,7 +202,6 @@ def adopt_legacy_workspace(auth_subject: str, *, expected_database: str) -> UUID
             raise RuntimeError("The target database is missing the restored single-user workspace")
 
         conn.execute("SET LOCAL search_path TO public")
-        conn.execute("UPDATE public.profile SET search_times=%s WHERE search_times IS NULL", (_configured_search_times(),))
         workspace_id = uuid4()
         schema = sql.Identifier(_workspace_schema(workspace_id))
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
@@ -337,17 +337,12 @@ def mark_duplicate(conn, job_id, canonical):
         on_board=job_sources.on_board OR excluded.on_board""", (canonical, job_id))
 
 
-def _configured_search_times():
-    return [value.strip() for value in os.getenv("ROLEWATCH_SEARCH_TIMES", "").split(",") if value.strip()]
-
-
 def search_rule(conn, *, lock=False):
     saved = conn.execute("SELECT data->'search_schedule' AS rule, search_times FROM profile" +
                          (" FOR UPDATE" if lock else "")).fetchone()
     if saved["rule"]:
         return saved["rule"]
-    # Legacy daily settings used a column and, for local installs, an environment fallback.
-    times = _configured_search_times() if saved["search_times"] is None else saved["search_times"]
+    times = saved["search_times"]
     return {"mode": "daily", "times": times, "timezone": LEGACY_SEARCH_ZONE.key} if times else None
 
 
@@ -530,7 +525,7 @@ def _initialize_workspace(conn, *, legacy: bool):
 def assessment_mode(kind: str) -> str:
     if kind == "demo":
         return "fixture"
-    return "model" if os.getenv("ROLEWATCH_MODEL") else "manual"
+    return "model" if search_ai_enabled() else "manual"
 
 
 def enqueue_run(conn, kind: str):
@@ -599,7 +594,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     if employment := posting_employment(raw):
         material["board_employment"] = employment
     profile = screening_profile(profile)
-    model = os.getenv("ROLEWATCH_MODEL", "") if mode == "model" else ""
+    model = SEARCH_MODEL if mode == "model" else ""
     version = digest([material, profile, POLICY, mode, model])
     if current and current["current_version"] == version:
         links = {"url": posting["url"], "application_url": posting.get("application_url")}

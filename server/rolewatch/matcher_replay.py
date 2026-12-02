@@ -4,6 +4,7 @@ import json
 
 from psycopg import sql
 
+from .config import search_ai_enabled
 from .queues import REAL_JOB
 from .store import APPLIED_STATUSES, db, profile_data
 
@@ -42,12 +43,11 @@ ORDER BY d.id
 
 def replay(rows, *, profile=None):
     """Full graph replay; model calls may incur charges."""
-    import os
     from langgraph.checkpoint.memory import MemorySaver
     from .graph import build_graph
 
-    if not os.getenv("ROLEWATCH_MODEL"):
-        raise ValueError("Set ROLEWATCH_MODEL for a full graph replay.")
+    if not search_ai_enabled():
+        raise ValueError("Set ROLEWATCH_ENABLE_SEARCH_AI=1 and OPENAI_API_KEY for a full graph replay.")
     graph = build_graph(MemorySaver())
     results = []
     for row in rows:

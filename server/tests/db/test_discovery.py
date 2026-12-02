@@ -1,6 +1,6 @@
 import pytest
 
-from rolewatch import collector, discovery, exa, worker
+from rolewatch import collector, config, discovery, exa, worker
 from rolewatch.store import digest, enqueue_run, settle_run, version_posting
 from rolewatch.worker import claim
 
@@ -148,6 +148,34 @@ def test_jobgether_lookup_failure_keeps_its_category_after_resume(search_stack, 
     assert {"name": "Discovery agent", "error": "Exa search timed out", "category": "temporarily_unavailable"} in failures
 
 
+def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypatch, conn):
+    from types import SimpleNamespace
+
+    client, _ = search_stack
+    run_id = start_search(client, conn)["id"]
+    receipts = [
+        {"id": "jobgether:jobs", "offers": [{"title": f"Role {i}"} for i in range(1, 5)]},
+        {"id": "agent:step:00", "inspected": 2, "jobgether_lookups": {"1": None, "2": None}},
+    ]
+    for i in (1, 2):
+        conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
+                        VALUES (%s,%s,'Engineer','','agent:step:00','candidate')""",
+                     (run_id, f"https://employer.example/roles/{i}"))
+    steps = iter([discovery.DiscoveryStep(queries=[], inspect=[1, 2], resolve_jobgether=[3, 4]),
+                  discovery.DiscoveryStep(queries=[], inspect=[])])
+    model = SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: next(steps)))
+    monkeypatch.setattr(discovery, "init_chat_model", lambda *args, **kwargs: model)
+    monkeypatch.setattr(discovery, "DISCOVERY_MAX_INSPECTIONS", 1)
+    monkeypatch.setattr(discovery, "DISCOVERY_MAX_JOBGETHER_LOOKUPS", 1)
+    calls = []
+    monkeypatch.setattr(exa, "jobgether_employer_leads", lambda offer: calls.append(offer["title"]) or [])
+    monkeypatch.setattr(exa, "verify_leads", lambda *args, urls, **kwargs: calls.extend(urls))
+
+    discovery.run_search_agent(run_id, receipts)
+
+    assert calls == []
+
+
 def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_history(search_stack, conn):
     client, calls = search_stack
     run = start_search(client, conn)
@@ -253,7 +281,7 @@ def test_hacker_news_and_search_board_leads_share_a_read_outside_the_web_budget(
     monkeypatch.setattr(exa, "hacker_news", lambda _previous: ([55], 1, [
         {"url": hn_url, "title": "HN opening", "highlight": "", "hn_id": 55},
     ]))
-    monkeypatch.setattr(discovery, "MAX_INSPECTIONS", 1)
+    monkeypatch.setattr(discovery, "DISCOVERY_MAX_INSPECTIONS", 1)
     monkeypatch.setattr(exa, "search", lambda *args, **kwargs: [*board_leads, *web_leads])
     monkeypatch.setattr(exa, "get_live_pages", lambda urls: {})
     run = start_search(client, conn)
@@ -346,7 +374,7 @@ def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(sea
 
 def test_open_web_discovery_requires_employer_host_before_screening(search_stack, monkeypatch, conn):
     client, _ = search_stack
-    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"tulipsoftware.com":"Tulip Software"}')
+    monkeypatch.setitem(config.TRUSTED_EMPLOYER_DOMAINS, "tulipsoftware.com", {"tulipsoftware"})
     url = "https://tulipsoftware.com/careers/engineer"
     index = "https://tulipsoftware.com/careers"
     copy = "https://tulipsoftware.example.com/careers/engineer"
@@ -421,7 +449,7 @@ def test_exa_stop_skips_remaining_web_requests_and_still_checks_boards(search_st
 
 def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, monkeypatch, conn):
     client, _ = search_stack
-    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"fairnessfixture.com":"FairnessFixture"}')
+    monkeypatch.setitem(config.TRUSTED_EMPLOYER_DOMAINS, "fairnessfixture.com", {"fairnessfixture"})
     earlier = "https://fairnessfixture.com/jobs/z"
     later = [f"https://fairnessfixture.com/jobs/a{i}" for i in range(10)]
     page = ("# Data Engineer\nCompany: FairnessFixture\nLocation: Remote, Brazil\n"
@@ -445,7 +473,7 @@ def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, mon
 
 def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch, conn):
     client, _ = search_stack
-    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"reopenfixture.com":"ReopenFixture"}')
+    monkeypatch.setitem(config.TRUSTED_EMPLOYER_DOMAINS, "reopenfixture.com", {"reopenfixture"})
     url = "https://reopenfixture.com/jobs/engineer"
     page = ("# Data Engineer\nCompany: ReopenFixture\nLocation: Remote, Brazil\n"
             "## Responsibilities\nBuild pipelines.\n[Apply now](/apply)", "Data Engineer | ReopenFixture")

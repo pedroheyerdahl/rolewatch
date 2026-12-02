@@ -4,7 +4,6 @@ from functools import lru_cache
 from io import BytesIO
 from itertools import chain
 import logging
-import os
 from pathlib import PurePath
 import re
 from typing import Annotated
@@ -17,6 +16,7 @@ from pydantic import BaseModel, Field
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from .config import RESUME_REVIEW_MODEL
 from .criteria import Term, WorkStatement
 from .store import digest
 
@@ -100,11 +100,9 @@ def contains_text(text, name):
     return bool(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text, re.IGNORECASE))
 
 
-def model_suggestions(text, model):
-    if not model:
-        raise RuntimeError("Résumé import is unavailable. You can add your experience manually in Profile.")
+def model_suggestions(text):
     try:
-        output = resume_reader(model).invoke([
+        output = resume_reader(RESUME_REVIEW_MODEL).invoke([
             ("system", """Extract structured work history, education, certifications, spoken languages, and skills from this résumé in any language.
 Copy each field and each complete work-history responsibility literally, preserving dates and punctuation. Use empty strings for missing fields.
 In experience, suggest concise standalone statements for job matching, including selected responsibilities and work outside those roles.
@@ -275,8 +273,7 @@ def preview(profile: dict, text: str, filename: str) -> dict:
         raise ValueError("This résumé has no readable text.")
     if len(text) > MAX_RESUME_TEXT:
         raise ValueError("Use up to 40,000 characters of résumé text.")
-    model = os.getenv("ROLEWATCH_RESUME_MODEL", "").strip() or os.getenv("ROLEWATCH_MODEL", "").strip()
-    sections, rewrites, skills, languages = model_suggestions(text, model)
+    sections, rewrites, skills, languages = model_suggestions(text)
     normalized = " ".join(text.split())
     retained = [row["source"] for row in profile.get("resume_evidence", [])
                 if " ".join(row["source"].split()) in normalized]

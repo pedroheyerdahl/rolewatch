@@ -8,14 +8,18 @@ Run hosted operator commands inside the Railway environment.
 | --- | --- |
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
 | API, worker | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
-| API, worker | `ROLEWATCH_MODEL` and its provider credentials for model-powered job search and assessment |
-| API | Optional `ROLEWATCH_RESUME_MODEL` for résumé drafts. Set it to `openai:gpt-6-luna` to use Luna with reasoning disabled. An unset value uses `ROLEWATCH_MODEL`. |
-| Worker | Optional `ROLEWATCH_EMPLOYER_DOMAINS` JSON mapping of verified custom hostnames to employer names |
+| API, worker | `OPENAI_API_KEY` for AI features |
+| API, worker | `ROLEWATCH_ENABLE_SEARCH_AI=1` to enable search suggestions, AI discovery, and automatic screening |
+| Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Web | `API_ORIGIN` pointing to FastAPI, `ROLEWATCH_AUTH_CALLBACK_URL`, and a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters |
 | Web, API | `WORKOS_CLIENT_ID` and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL` |
 
 Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `ROLEWATCH_AUTH_CALLBACK_URL`. Include `email` and `email_verified` in the WorkOS JWT template. [.env.example](../.env.example) points to the issuer and JWKS discovery URL.
+
+Models, trusted employer domains, and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
+
+Before upgrading an installation that uses `ROLEWATCH_SEARCH_TIMES`, save those times in **Settings → Schedule** for each workspace that should keep running automatically. Workspaces without a saved schedule start paused after the upgrade. To keep using AI search and screening, set `ROLEWATCH_ENABLE_SEARCH_AI=1` on the API and worker when upgrading.
 
 ## Schema upgrades and backfills
 
