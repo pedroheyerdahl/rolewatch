@@ -16,14 +16,15 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .collector import _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
+from .collector import _description, _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
 from .criteria import criteria_from, migrate_work_criteria
 from .retrieval import embedding_mode
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
-# Bump when the screening rules change so every open posting is assessed again.
-POLICY = "2026-12-agentic-v3"
+# Bump when screening rules change. Preserve unchanged archived assessments on this upgrade.
+PREVIOUS_POLICY = "2026-12-agentic-v3"
+POLICY = "2026-12-grounded-workplace-and-pay"
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, "Incomplete", "Unknown",
@@ -528,10 +529,13 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
         posting = {key: value for key, value in posting.items()
                    if key not in ("employer_hq_country", "employer_hq_evidence", "required_languages")}
         posting.update(workplace=workplace or posting.get("workplace"),
-                       location_evidence=evidence if evidence != "Not disclosed" else posting.get("location", evidence),
+                       location_evidence=evidence if evidence != "Not disclosed" else
+                       (posting.get("location_evidence") or posting.get("location") or evidence),
                        location_scope="unknown")
         if kind == "ashby" and raw:
-            posting["salary"], posting["salary_usd_max"] = _salary(kind, raw, criteria_from(profile)["residence"])
+            posting["salary"], posting["salary_usd_max"] = _salary(kind, raw)
+            if raw.get("descriptionPlain") or raw.get("descriptionHtml"):
+                posting["description"] = _description(kind, raw)
     job_id = posting_id(posting)
     # Raw ATS representations include display markup and volatile fetch metadata.
     material = {key: value for key, value in posting.items() if key != "raw"}
@@ -540,7 +544,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     model = os.getenv("ROLEWATCH_MODEL", "") if mode == "model" else ""
     context = [profile, POLICY, mode, model, embedding_mode(mode)]
     version = digest([material, *context])
-    current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url,
+    current = conn.execute("""SELECT current_version,status,url,restore_override,posting->>'application_url' AS application_url,
                               jsonb_build_array(posting#>'{raw,workplaceType}',posting#>'{raw,screening_locations}',
                                                 posting#>'{raw,telecommuting}') AS structured_hiring
                               FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
@@ -567,13 +571,21 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
                                 (current["current_version"],)).fetchone()
         if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
-            equivalent = (screening_content(old_posting) == screening_content(material)
-                          and screening_profile(old_profile) == screening_profile(profile)
-                          and digest([old_posting, old_profile, *context[1:]]) == current["current_version"])
+            same_input = (screening_content(old_posting) == screening_content(material)
+                          and screening_profile(old_profile) == screening_profile(profile))
+            old_result = previous["result"] or {}
+            workplace_gate = (old_posting.get("workplace") in ("onsite", "hybrid")
+                              and (old_result.get("remote_evidence") or {}).get("quote") == old_posting["workplace"]
+                              and old_result.get("screening_stage") == "eligibility")
+            archived = (old_result.get("outcome") in ("excluded", "deferred")
+                        and not current["restore_override"] and not workplace_gate)
+            equivalent = same_input and (
+                digest([old_posting, old_profile, *context[1:]]) == current["current_version"]
+                or archived and digest([old_posting, old_profile, PREVIOUS_POLICY, *context[2:]]) == current["current_version"])
             # The upgrade rescreens prior recommendations. Unchanged archived negatives remain hidden
             # until the job or profile changes, so the first discovery run does not screen the catalog.
             legacy_hidden = ("workplace" not in old_posting and "workplace" in material
-                             and (previous["result"] or {}).get("outcome") in ("excluded", "deferred")
+                             and archived
                              and previous["input"]["mode"] == mode
                              and current["structured_hiring"] == [raw.get(field) for field in
                                                                   ("workplaceType", "screening_locations", "telecommuting")]
@@ -604,7 +616,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
         """INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)
            ON CONFLICT (version) DO UPDATE SET state='queued',attempts=0,error=NULL,run_id=excluded.run_id
            WHERE assessments.state IN ('error','superseded') RETURNING version""",
-        (version, job_id, run_id, Jsonb({"posting": material, "profile": profile, "mode": mode})),
+        (version, job_id, run_id, Jsonb({"posting": material, "profile": profile, "mode": mode, "policy": POLICY})),
     ).fetchone()
     disposition = ("updated" if current else "new") if inserted else "reused"
     record_run_posting(conn, run_id, job_id, disposition)
@@ -703,6 +715,17 @@ def settle_run(conn, run_id, *, collected=False):
         "UPDATE runs SET state=%s,finished_at=CASE WHEN %s THEN NULL ELSE now() END,error=%s WHERE id=%s",
         (state, bool(pending), "Some sources or assessments failed." if failures else None, run_id),
     )
+
+
+def queue_rescreen(conn, rows, profile, mode, source):
+    if not rows:
+        return
+    run_id = enqueue_run(conn, "live")
+    count = sum(version_posting(conn, row["posting"], profile, mode, run_id) for row in rows)
+    conn.execute("""UPDATE runs SET state='screening',collection_started_at=now(),sources=%s,
+                    seen=%s,new_versions=%s WHERE id=%s""",
+                 (Jsonb([{**source, "state": "ok"}]), len(rows), count, run_id))
+    settle_run(conn, run_id, collected=True)
 
 
 def record_presence(conn, source_id: str, job_ids: list[str], *, complete=False):

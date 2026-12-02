@@ -34,7 +34,7 @@ def test_replay_applies_current_rules_to_frozen_ats_fields(monkeypatch):
         {"stratum": "inbox", "label": "consider", "version": "snapshot",
          "input": {"posting": previous, "profile": envelope["profile"]}},
     ])
-    assert (frozen["current"], frozen["input_source"]) == ("excluded", "frozen ATS fields")
+    assert (frozen["current"], frozen["input_source"]) == ("deferred", "frozen ATS fields")
     assert (saved["current"], saved["input_source"]) == ("deferred", "saved normalized posting")
     assert previous["location_scope"] == "brazil"
 

@@ -72,6 +72,93 @@ def test_resume_preserves_literal_work_statements_and_skips_skills_lists():
     assert proposed["candidates"][0]["source"] == EVIDENCE[0]
 
 
+def test_model_resume_preview_proposes_grounded_portuguese_experience_and_unlisted_skills(monkeypatch):
+    from rolewatch import resume
+
+    text = "Experiência\nLiderei a migração da plataforma de dados para ClickHouse com replicação."
+    source = "Liderei a migração da plataforma de dados para ClickHouse com replicação."
+    class Model:
+        def invoke(self, messages):
+            assert messages[1][1] == text
+            return {"experience": [source], "skills": ["ClickHouse"]}
+
+    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
+    monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
+    proposed = preview(PROFILE, text, "curriculo.txt")
+    assert proposed["candidates"][0]["source"] == source
+    assert proposed["skills"] == ["ClickHouse"]
+    assert PROFILE["facts"] == [{"id": "manual", "text": "Led a data modeling project."}]
+
+
+@pytest.mark.parametrize("finding", [
+    {"experience": ["Fabricated a production platform migration."], "skills": []},
+    {"experience": [], "skills": ["Kubernetes"]},
+    {"experience": [], "skills": ["Click"]},
+])
+def test_resume_preview_rejects_unsupported_model_suggestions(monkeypatch, finding):
+    from rolewatch import resume
+
+    class Model:
+        def invoke(self, _messages):
+            return finding
+
+    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
+    monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
+    with pytest.raises(ValueError, match="résumé"):
+        preview(PROFILE, "Experiência\nLiderei migração usando ClickHouse para relatórios.", "cv.txt")
+
+
+def test_resume_preview_reports_model_failure(monkeypatch):
+    from fastapi.testclient import TestClient
+    from rolewatch import api
+
+    def unavailable(_text, _name):
+        raise RuntimeError("Résumé analysis is unavailable. Try again.")
+
+    monkeypatch.setattr(api, "preview_resume", unavailable)
+    response = TestClient(api.app).post("/api/profile/resume/preview", json={"text": "Liderei uma migração de dados."})
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Résumé analysis is unavailable. Try again."
+
+
+def test_model_resume_reimport_keeps_existing_statements_still_present(monkeypatch):
+    from rolewatch import resume
+
+    source = "Liderei a migração da plataforma de dados para ClickHouse com replicação."
+    saved = merge(PROFILE, ResumeImport(candidates=[{"source": source, "text": source}], skills=["ClickHouse"]), "today")
+    class Model:
+        def invoke(self, _messages):
+            return {"experience": [], "skills": []}
+
+    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
+    monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
+    proposed = preview(saved, "Experiência\n" + source, "cv.txt")
+    assert [item["source"] for item in proposed["candidates"]] == [source]
+    assert proposed["skills"] == ["ClickHouse"]
+    assert proposed["retired"] == []
+
+
+def test_model_resume_preview_preserves_structured_profile_records(monkeypatch):
+    from rolewatch import resume
+
+    text = ("Work History\nStaff Engineer\nExample Co 2020 – Present\n"
+            "• Built production data pipelines with ClickHouse for analytics.\n"
+            "Skills\nClickHouse\nEducation\nExample University\nBSc Computer Science")
+    class Model:
+        def invoke(self, _messages):
+            return {"experience": ["Built production data pipelines with ClickHouse for analytics."],
+                    "skills": ["ClickHouse"]}
+
+    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
+    monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
+    proposed = preview(PROFILE, text, "cv.txt")
+    assert proposed["work_history"][0]["title"] == "Staff Engineer"
+    assert proposed["work_history"][0]["responsibilities"] == ["Built production data pipelines with ClickHouse for analytics."]
+    assert proposed["education"][0]["organization"] == "Example University"
+    assert proposed["skills"] == ["ClickHouse"]
+    assert proposed["unassigned_candidates"] == []
+
+
 def test_resume_reimport_keeps_corrections_and_manual_facts():
     corrected = "Owned the retrieval API and shipped hybrid search."
     first = ResumeImport(filename="first.pdf", candidates=[
@@ -158,14 +245,6 @@ def test_search_brief_migrates_effective_minimum_and_rejects_invalid_target():
     assert old['residence'] == 'BR'
     with pytest.raises(ValueError):
         SearchCriteria(salary_minimum=120000, salary_target=100000)
-
-
-def test_location_evaluation_uses_residence_and_preserves_unknown():
-    from rolewatch.collector import location_for
-    assert location_for('Remote - Europe', 'PT') == 'eligible'
-    assert location_for('Remote - Europe', 'BR') == 'excluded'
-    assert location_for('Remote worldwide except Portugal', 'PT') == 'excluded'
-    assert location_for('Remote', 'PT') == 'unknown'
 
 
 def test_resume_skills_are_reviewable_matching_facts_and_refresh_preserves_manual():
@@ -284,15 +363,6 @@ def test_resume_preview_marks_saved_unchanged_experience_removed_if_deselected()
     assert not preview(PROFILE, TEXT, 'cv.pdf')['candidates'][0]['retire_on_deselect']
 
 
-def test_location_exclusions_and_geographic_coverage():
-    from rolewatch.collector import location_for
-    assert location_for('Remote South America', 'MX') == 'excluded'
-    assert location_for('Remote anywhere in Europe', 'BR') == 'excluded'
-    assert location_for('Remote worldwide except Europe', 'PT') == 'excluded'
-    assert location_for('Remote worldwide excluding Brazil, Portugal and Canada', 'PT') == 'excluded'
-    assert location_for('Remote worldwide excluding Europe', 'BR') == 'eligible'
-
-
 def test_unchanged_brazil_posting_without_hq_does_not_requeue(monkeypatch):
     from rolewatch.store import db, enqueue_run, initialize, version_posting
     if not os.getenv('ROLEWATCH_TEST_DB_URL'):
@@ -312,16 +382,6 @@ def test_unchanged_brazil_posting_without_hq_does_not_requeue(monkeypatch):
         conn.execute("UPDATE assessments SET state='complete' WHERE version=%s", (assessment['version'],))
         assert not version_posting(conn, posting, profile, 'manual', run)
         conn.rollback()
-
-
-def test_local_postings_follow_residence_without_needing_a_remote_label():
-    from rolewatch.collector import location_for
-
-    assert location_for('Warsaw, Poland', 'PL') == 'unknown'
-    assert location_for('Warsaw, Poland', 'IN') == 'excluded'
-    assert location_for('Pune, India | Warsaw, Poland', 'BR') == 'excluded'
-    assert location_for('Pune, India | Campinas, Brazil', 'BR') == 'unknown'
-    assert location_for('Pune, India | Unspecified office', 'BR') == 'unknown'
 
 
 def test_matching_migration_preserves_custom_briefs_and_drops_only_shipped_tangent():

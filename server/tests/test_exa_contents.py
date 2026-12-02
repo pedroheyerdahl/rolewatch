@@ -23,7 +23,7 @@ def test_fresh_results_preserve_input_identity_and_links(monkeypatch):
         assert request.full_url == 'https://api.exa.ai/contents'
         assert json.loads(request.data)['urls'] == [url]
         assert json.loads(request.data)['maxAgeHours'] == 0
-        assert pages == {url: ('Apply [here](https://employer.test/apply)\n[Apply now](https://employer.test/form)', 'AI Engineer')}
+        assert pages == {url: ('Apply [here](https://employer.test/apply)\n[Apply now](https://employer.test/form)\n[Careers](https://employer.test/jobs)', 'AI Engineer')}
 
 
 def test_failed_page_is_unverified_and_transport_failure_raises(monkeypatch):

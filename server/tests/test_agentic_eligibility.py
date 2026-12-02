@@ -103,6 +103,42 @@ def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeyp
     assert output["__interrupt__"][0].value["question"] == question
 
 
+@pytest.mark.parametrize("proof", ["posting", "research", "missing"])
+def test_inbox_requires_remote_evidence(monkeypatch, proof):
+    from contextlib import nullcontext
+    from langgraph.checkpoint.memory import MemorySaver
+    from rolewatch import graph
+    from rolewatch.demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
+
+    quote = "For this opening, you can do the job from your home in Pelotas."
+    posting = {**demo_postings(DEMO_SOURCES[0])[0], "location": "Bengaluru",
+               "description": quote if proof == "posting" else "Build production agents."}
+    source = {"url": "https://northstarai.com/careers/remote-terms", "text": quote}
+    initial = assessment(remote_quote=quote) if proof == "posting" else assessment("unknown", None)
+    followup = assessment(remote_quote=quote).model_dump() if proof == "research" else initial.model_dump()
+    if proof == "research":
+        followup["remote"]["source"] = 1
+    monkeypatch.setenv("EXA_API_KEY", "stub")
+    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
+    monkeypatch.setattr(graph, "db", nullcontext)
+    monkeypatch.setattr(graph, "retrieve", lambda *_: [])
+    monkeypatch.setattr(graph, "evaluate", lambda _: {
+        "assessment": result("strong", "Owns production agent engineering."), "eligibility": initial.model_dump(),
+    })
+    monkeypatch.setattr(graph, "research", lambda *_args, **_kw: [source])
+    monkeypatch.setattr(graph, "reviewer", lambda *_: object())
+    monkeypatch.setattr(graph, "invoke", lambda *_: (followup, {"model_calls": 1}))
+    output = graph.build_graph(MemorySaver()).invoke(
+        {"input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"}},
+        {"configurable": {"thread_id": "remote-proof"}},
+    )
+    assert output.get("model_calls", 0) == (0 if proof == "posting" else 1)
+    assert output["result"]["outcome"] == ("deferred" if proof == "missing" else "strong")
+    if proof != "missing":
+        url = posting["url"] if proof == "posting" else source["url"]
+        assert output["result"]["remote_evidence"] == {"quote": quote, "source_url": url, "fact_ids": []}
+
+
 @pytest.mark.parametrize(("employer_country", "usable"), [("CA", True), ("BR", True), (None, True), ("BR", False)])
 def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, employer_country, usable):
     from contextlib import nullcontext

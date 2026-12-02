@@ -10,6 +10,7 @@ const editableFact = (fact: Fact) => !fact.id.startsWith('work-') && !fact.id.st
 
 export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }) {
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [preview, setPreview] = useState<ParsedResume | null>(null);
   const [language, setLanguage] = useState('');
   const [skill, setSkill] = useState('');
   const [missingSkill, setMissingSkill] = useState('');
@@ -46,16 +47,21 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
     const result = await api<ParsedResume>('profile/resume/preview', {
       method: 'POST', headers: { 'Content-Type': mime[extension], 'X-Resume-Name': encodeURIComponent(file.name) }, body: file,
     });
-    const { filename, skills, languages: spokenLanguages, work_history, education, certifications, unassigned_candidates } = result;
-    if (![skills, spokenLanguages, work_history, education, certifications, unassigned_candidates]
+    if (![result.skills, result.languages, result.work_history, result.education, result.certifications, result.unassigned_candidates]
       .some(values => values?.length)) throw new Error('No profile information could be read from this file.');
+    setPreview(result);
+  }
+  async function saveImport(result: ParsedResume) {
+    const { filename, skills, languages: spokenLanguages, work_history, education, certifications, unassigned_candidates } = result;
     const saved = await send<Profile>('profile/resume', 'PUT', {
       filename, skills: skills?.length ? skills : undefined, languages: spokenLanguages,
-      work_history, education, certifications,
+      work_history: work_history.map(role => ({ ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean) })),
+      education, certifications,
       candidates: (unassigned_candidates ?? []).map(({ source, text }) => ({ source, text })),
     });
     setProfile(saved);
-    setMessage('Résumé imported. Review your work history, skills, education, and other imported profile fields.');
+    setPreview(null);
+    setMessage('Résumé imported.');
   }
   function addLanguage() {
     const value = language.trim().toLowerCase();
@@ -73,8 +79,33 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
   }
   return <section className="page-section profile-page">
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+    {preview ? <form className="resume-preview" onSubmit={event => { event.preventDefault(); void action(() => saveImport(preview)); }}>
+      <fieldset className="form-controls" disabled={busy}>
+        <h2>Review résumé</h2><p>{preview.filename}</p>
+        {([['skills', 'Skills', 'skill'], ['languages', 'Languages', 'language']] as const).map(([field, label, term]) =>
+          <div key={field}><h3>{label}</h3>
+            {preview[field].length ? <ul className="skill-chips">{preview[field].map(item => <li key={item}>{item}
+              <button type="button" aria-label={`Remove suggested ${term} ${item}`}
+                onClick={() => setPreview({ ...preview, [field]: preview[field].filter(value => value !== item) })}>×</button>
+            </li>)}</ul> : <p>No {field} suggested.</p>}
+          </div>)}
+        <WorkHistory roles={preview.work_history} onChange={work_history => setPreview({ ...preview, work_history })} />
+        <ProfileCredentials type="education" records={preview.education} onChange={education => setPreview({ ...preview, education })} />
+        <ProfileCredentials type="certifications" records={preview.certifications} onChange={certifications => setPreview({ ...preview, certifications })} />
+        {preview.unassigned_candidates.length > 0 && <details className="resume-changes" open><summary>Other experience</summary>
+          {preview.unassigned_candidates.map((candidate, index) => <div key={candidate.source} className="fact-edit-row">
+            <label>Experience<textarea value={candidate.text} required minLength={5} maxLength={2000}
+              onChange={event => setPreview({ ...preview, unassigned_candidates: preview.unassigned_candidates.map((row, i) => i === index ? { ...row, text: event.target.value } : row) })} /></label>
+            <button type="button" aria-label={`Remove suggested experience ${index + 1}`}
+              onClick={() => setPreview({ ...preview, unassigned_candidates: preview.unassigned_candidates.filter((_, i) => i !== index) })}>×</button>
+          </div>)}
+        </details>}
+        <button type="submit">Import résumé</button>{' '}
+        <button type="button" className="quiet" onClick={() => setPreview(null)}>Cancel</button>
+      </fieldset>
+    </form> : <>
     <section className="resume-import"><h2>Import from your résumé</h2>
-      <p>Choose a PDF, DOCX, or TXT file to fill your work history, skills, and education.</p>
+      <p>Choose a PDF, DOCX, or TXT file to review suggested work history, skills, and education. When configured, your résumé is sent to the model provider.</p>
       {profile.resume && <>
         <p className="resume-filename">Last imported · {profile.resume.filename}</p>
         <p><WorkspaceLink href={guidedSetup ? '/?view=criteria&onboarding=1' : '/?view=criteria'}>Review search preferences</WorkspaceLink></p>
@@ -141,5 +172,6 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
         </div>)}</div></details><button type="submit">Save profile</button>
       </fieldset>
     </form>
+    </>}
   </section>;
 }

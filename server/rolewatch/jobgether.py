@@ -11,14 +11,11 @@ from .web_postings import employer_brand
 API = "https://jobgether.com/api/v1/jobs"
 PAGE_SIZE = 25
 MATCHES_PER_SEARCH = 4
+MAX_OFFERS = 32
 
 
 def words(value):
     return " ".join(re.findall(r"[^\W_]+", value.casefold()))
-
-
-def contains_phrase(text, phrase):
-    return f" {words(phrase)} " in f" {words(text)} "
 
 
 def _search(keyword, location):
@@ -39,9 +36,10 @@ def _search(keyword, location):
             if not isinstance(title, str) or not isinstance(company, str):
                 continue
             title, company = title.strip(), company.strip()
-            if (0 < len(title) <= 250 and 0 < len(company) <= 150
-                    and employer_brand(company) and contains_phrase(title, keyword)):
-                matches.append({"title": title, "company": company})
+            if 0 < len(title) <= 250 and 0 < len(company) <= 150 and employer_brand(company):
+                description = row.get("description")
+                excerpt = collector._plain(description[:1800])[:450] if isinstance(description, str) else ""
+                matches.append({"title": title, "company": company, "excerpt": excerpt})
                 if len(matches) == MATCHES_PER_SEARCH:
                     return matches, None
         pagination = data.get("pagination")
@@ -52,13 +50,7 @@ def _search(keyword, location):
 
 def candidates(brief):
     """Search saved title families and interleave their best leads before resolving links."""
-    keywords = {}
-    for title in brief["titles"]:
-        keyword = re.sub(r"^(?:senior|staff|principal|lead|junior|hands-on)\s+", "", title, flags=re.I)
-        keyword = {"applied ai engineer": "AI Engineer",
-                   "forward deployed ai engineer": "Forward Deployed Engineer"}.get(words(keyword), keyword)
-        if words(keyword):
-            keywords.setdefault(words(keyword), keyword)
+    keywords = {words(title): title for title in brief["titles"] if words(title)}
     residence = brief["residence"]
     country = unicodedata.normalize("NFKD", collector._COUNTRIES["names"][residence])
     slug = "-".join(re.findall(r"[a-z0-9]+", country.encode("ascii", "ignore").decode().lower()))
@@ -72,4 +64,4 @@ def candidates(brief):
         for offer in filter(None, batch):
             key = employer_brand(offer["company"]), words(offer["title"])
             offers.setdefault(key, offer)
-    return list(offers.values()), [error for _, error in results if error]
+    return list(offers.values())[:MAX_OFFERS], [error for _, error in results if error]

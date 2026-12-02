@@ -1,7 +1,6 @@
 """Exa search and live page retrieval."""
 import json
 import os
-import re
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
@@ -76,7 +75,6 @@ def get_live_pages(urls: list[str]) -> dict[str, tuple[str, str]]:
                         continue
                     anchor, href = link.get("anchor"), link.get("url")
                     if (isinstance(anchor, str) and isinstance(href, str) and anchor.strip()
-                            and re.fullmatch(r"(?:apply(?: now| here| for (?:this|the) (?:role|job|position))?|submit (?:an? |your )?application)", anchor.strip(), re.I)
                             and not any(c in anchor for c in "[]\n\r")
                             and href.startswith(("https://", "http://"))
                             and not any(c in href for c in "()[]<>\\ \t\n\r")):

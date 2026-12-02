@@ -315,6 +315,10 @@ test('the inbox guides a first search through a failure and a successful empty r
   const resume = await document.pdf({ format: 'A4' });
   await document.close();
   await page.locator('input[type=file]').setInputFiles({ name: 'resume.pdf', mimeType: 'application/pdf', buffer: resume });
+  await expect(page.getByRole('heading', { name: 'Review résumé' })).toBeVisible();
+  expect((await (await page.request.get(origin + '/api/profile')).json()).work_history ?? []).toHaveLength(0);
+  await expect(page.getByRole('region', { name: 'Work history' }).getByRole('group', { name: 'Staff Engineer', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Import résumé' }).click();
   await expect(page.getByText(/Résumé imported/)).toBeVisible();
   const workHistory = page.getByRole('region', { name: 'Work history' });
   const staffRole = workHistory.getByRole('group', { name: 'Staff Engineer', exact: true });

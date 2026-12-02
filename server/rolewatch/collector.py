@@ -17,18 +17,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 MAX_RESPONSE_BYTES = 60_000_000
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
 _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
-# Labels that place a role in Brazil, or in a region that contains it.
-# shortcut: a city listed without its country is recognized only if named here, extend when a board needs it.
-_BRAZIL = re.compile(r"\b(?:bra[sz]il|s[aã]o paulo|rio de janeiro|belo horizonte|bras[ií]lia|porto alegre"
-                     r"|curitiba|campinas|florian[oó]polis|recife|fortaleza)\b")
-_REMOTE = re.compile(r"\b(?:remot[eoa]|distributed|anywhere|work from home)\b")
-_OFFICE = re.compile(r"\b(?:hybrid|h[ií]brid[oa]|partially remote|on[ -]?site|in[ -]office|presencial)\b")
 _UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
-_BRAZIL_EXCEPTION = re.compile(
-    r"\b(?:(?:excluding|except(?: for)?|exceto|excluindo|fora (?:do|de)|outside(?: of)?|not (?:available|eligible|hiring) in|not open to)"
-    r"\s+(?:(?:residents of|candidates in)\s+)?bra[sz]il"
-    r"|bra[sz]il\s+(?:is\s+)?(?:excluded|ineligible|not (?:included|eligible|available|supported)))\b"
-)
 _HIDDEN_TAGS = ("script", "style", "noscript", "svg")
 _BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
 _TENANT = r"[a-z0-9][a-z0-9-]{0,62}"
@@ -500,8 +489,7 @@ def _breezy_detail(source, row):
         raise ValueError("Breezy opening lacks a published description")
     locations = [loc for loc in (row.get("locations") or [row.get("location")]) if isinstance(loc, dict)]
     places = [_plain(loc.get("name") or (loc.get("country") or {}).get("name")) for loc in locations]
-    remote = [place for place, loc in zip(places, locations)
-              if loc.get("is_remote") is True and not _OFFICE.search(str(loc.get("remote_details")).casefold())]
+    remote = [place for place, loc in zip(places, locations) if loc.get("is_remote") is True]
     workplace = "Remote" if remote else ("OnSite" if locations and all(loc.get("is_remote") is False for loc in locations) else None)
     return {**row, "title": row["name"], "url": url, "description": description,
             "place_labels": places, "screening_locations": remote or places,
@@ -792,6 +780,21 @@ def _description(kind, raw):
     if kind == "ashby":
         fields = [("Role", raw.get("descriptionPlain") or raw.get("descriptionHtml")),
                   ("Compensation", raw.get("compensation", {}).get("compensationTierSummary") if isinstance(raw.get("compensation"), dict) else None)]
+        pay = raw.get("compensation") if isinstance(raw.get("compensation"), dict) else {}
+        for tier in pay.get("compensationTiers") or []:
+            if not isinstance(tier, dict) or not (title := _plain(tier.get("title"))):
+                continue
+            for part in tier.get("components") or []:
+                if not isinstance(part, dict) or part.get("compensationType") != "Salary":
+                    continue
+                period = {"1 YEAR": "per year", "1 MONTH": "per month"}.get(part.get("interval"))
+                low, high = part.get("minValue"), part.get("maxValue")
+                if not (period and part.get("currencyCode") == "USD" and isinstance(high, (int, float)) and high > 0):
+                    continue
+                if low is None:
+                    fields.append(("", f"{title}: up to USD {high} {period}"))
+                elif isinstance(low, (int, float)) and 0 < low <= high:
+                    fields.append(("", f"{title}: USD {low} - {high} {period}"))
     elif kind in ("greenhouse", "workable") or kind in DETAIL_BOARDS:
         fields = [("Role", raw.get("content") or raw.get("description"))]
     else:
@@ -848,60 +851,18 @@ def _places(kind, raw):
 _COUNTRIES = json.loads(Path(__file__).with_name("countries.json").read_text())
 
 
-def location_for(evidence, residence):
-    """Evaluate location labels conservatively, preserving unsupported wording as unknown."""
-    text = evidence
-    aliases = {"BR": "brazil", "US": "united states", "GB": "united kingdom"}
-    patterns = {"LATAM": r"latin america|latam", "SOUTH_AMERICA": r"south america",
-                "AMERICAS": r"americas|amer", "EUROPE": r"europe", "EMEA": r"emea", "APAC": r"apac|asia.pacific"}
-    south_america = set("AR BO BR CL CO EC FK GF GY PE PY SR UY VE".split())
-
-    def covered(fragment):
-        original = fragment
-        fragment = fragment.casefold()
-        codes = {code for code, country in _COUNTRIES["names"].items() if len(country) > 3 and re.search(r"\b" + re.escape(country.casefold()) + r"\b", fragment)}
-        codes.update(code for code, alias in aliases.items() if re.search(r"\b" + re.escape(alias) + r"\b", fragment))
-        codes.update(code for code, label in (("US", "US"), ("GB", "UK"), ("BR", "BR")) if re.search(r"\b" + label + r"\b", original))
-        if _BRAZIL.search(fragment):
-            codes.add("BR")
-        regions = [code for code, pattern in patterns.items() if re.search(r"\b(?:" + pattern + r")\b", fragment)]
-        for region in regions:
-            codes.update(south_america if region == "SOUTH_AMERICA" else _COUNTRIES["regions"][region])
-        return codes, regions
-
-    if residence == "BR" and _BRAZIL_EXCEPTION.search(text.casefold()):
-        return "excluded"
-    if _OFFICE.search(text.casefold()):
-        return "excluded"
-    # An exception applies to every named country or region in its list.
-    excluded_parts = re.findall(r"\b(?:except(?: for)?|excluding|not (?:available|eligible|hiring) in|not open to)\s+([^.;|]+)", text, flags=re.I)
-    if any(residence in covered(part)[0] for part in excluded_parts):
-        return "excluded"
-    country = aliases.get(residence, _COUNTRIES["names"].get(residence, "").casefold())
-    if country and re.search(r"\b" + re.escape(country) + r"\s+(?:is )?(?:excluded|ineligible)", text, flags=re.I):
-        return "excluded"
-    # Remove exception clauses before deciding which places are included.
-    included = re.sub(r"\b(?:except(?: for)?|excluding|not (?:available|eligible|hiring) in|not open to)\s+[^.;|]+", "", text, flags=re.I)
-    countries, regions = covered(included)
-    worldwide = bool(re.search(r"\b(?:worldwide|world|global|international|anywhere(?!\s+in\b))\b", included, flags=re.I))
-    if worldwide or residence in countries:
-        return "eligible" if _REMOTE.search(included.casefold()) or worldwide or regions else "unknown"
-    if regions or countries:
-        # A foreign country in a job's location field is a restriction even without "remote".
-        # Another unresolved location in a multi-location listing may still be eligible.
-        if regions or _REMOTE.search(included.casefold()) or "|" not in included or all(
-                covered(place)[0] for place in included.split("|")):
-            return "excluded"
-    return "unknown"
-
-
 def posting_location(kind, raw):
     """Keep structured workplace and hiring areas separate from display locations."""
     labels = _places(kind, raw)
     stated = re.sub(r"[\s_-]", "", str(raw.get("workplaceType") or "")).casefold()
     workplace = (stated if stated in ("onsite", "hybrid", "remote")
                  else "remote" if raw.get("telecommuting") is True else None)
-    evidence = " | ".join(raw.get("screening_locations") or labels) or "Not disclosed"
+    screening = raw.get("screening_locations") or labels
+    if kind == "breezy":
+        locations = raw.get("locations") or [raw.get("location")]
+        details = [_plain(location.get("remote_details")) for location in locations if isinstance(location, dict)]
+        screening = list(dict.fromkeys([*screening, *filter(None, details)]))
+    evidence = " | ".join(screening) or "Not disclosed"
     return labels, workplace, evidence
 
 
@@ -939,15 +900,14 @@ def _structured_salary(salary):
     return " ".join(filter(None, (currency, label, period.lower()))), top
 
 
-def _salary(kind, raw, residence="BR"):
+def _salary(kind, raw):
     """Published pay, and its annual USD maximum when the ATS structures one that applies to this role."""
     text, top = "", None
     if kind == "ashby":
         pay = raw.get("compensation") if isinstance(raw.get("compensation"), dict) else {}
         tiers = [tier for tier in pay.get("compensationTiers") or [] if isinstance(tier, dict)]
-        # A titled tier applies only when its location includes the candidate's residence.
-        tiers = [tier for tier in tiers if (location_for("remote " + title, residence) == "eligible"
-                                            if (title := str(tier.get("title") or "")) else len(tiers) == 1)]
+        # Named markets need the assessment model to compare every applicable tier.
+        tiers = [tier for tier in tiers if not tier.get("title")] if len(tiers) == 1 else []
         amounts = [part["maxValue"] for tier in tiers for part in tier.get("components") or []
                    if isinstance(part, dict) and part.get("compensationType") == "Salary"
                    and part.get("interval") == "1 YEAR" and part.get("currencyCode") == "USD"
