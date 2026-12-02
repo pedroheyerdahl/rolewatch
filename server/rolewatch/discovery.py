@@ -45,9 +45,10 @@ excerpt when available. Lookup results are candidates to inspect. Match the empl
 and opening using the search result and its Jobgether context. Treat aggregator
 pages as leads to the employer's own page. You can retry a failed lookup once.
 Use both scopes when useful. Avoid queries constrained by incidental tools.
-Optimize for real openings accepting remote work from residence_country. Use the
-selected headquarters locations, employment types, and excluded posting languages
-as search hints. A posting's language is never proof of employer location.
+Search for fully remote openings that accept candidates in residence_country, including
+regional and worldwide openings that cover it. Use the selected headquarters locations,
+employment types, and excluded posting languages as search hints. A posting's language
+is never proof of employer location.
 Do not reuse search queries.
 Inspect only observed IDs marked candidate. Return an empty queries list for no
 new broad searches. Stop by returning no queries, inspections, or Jobgether lookups.
@@ -259,8 +260,6 @@ def run_search_agent(run_id, receipts):
     with db() as conn:
         brief = criteria_from(profile_data(conn))
     residence = brief["residence"]
-    if not residence:
-        return
     model = init_chat_model(SEARCH_MODEL, timeout=35, max_retries=0)
     decide = model.with_structured_output(DiscoveryStep)
     brief = {k: brief[k] for k in ("titles", "skills", "avoid", "employer_locations", "employment_types",

@@ -22,6 +22,8 @@ For hosted WorkOS setup and pilot invites, see [the operations guide](docs/OPERA
 
 ## Search and review jobs
 
+Rolewatch searches for fully remote jobs you can do from your country of residence. Verified openings with unclear remote eligibility can still appear in the inbox. Pay screening compares base salaries in US dollars with your USD minimum. A salary quoted only in another currency leaves pay fit unknown.
+
 1. Start with **Get started** in the Job inbox or open **Settings → Profile**. With `OPENAI_API_KEY` set, import a PDF with selectable text, DOCX, or TXT file to fill work history, skills, education, certifications, and languages. Edit the populated fields and add anything missing, including specific skills you do not have.
 2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Save your country of residence, minimum pay, and target responsibilities before your first search. Use the company controls on the same page to watch or block employers.
 3. Run a search from the **Job inbox**. Review each role's evidence, then **Mark applied** or **Skip**. Revisit decisions under **Applications**, **Screened out**, and **Skipped**. Open **Screening feedback** from **Screened out** or **Skipped** to see recorded reasons.

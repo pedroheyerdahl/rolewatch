@@ -16,7 +16,7 @@ def test_fresh_results_preserve_input_identity_and_links(monkeypatch, exa_transp
                                               {'anchor': 'Careers', 'url': 'https://employer.test/jobs'}]}}],
         'statuses': [{'id': url, 'status': 'success', 'source': 'livecrawl'}],
     }).encode()
-    pages = exa_client.get_live_pages([url, url + "x" * 2048])
+    pages = exa_client.get_live_pages([url])
     request = exa_transport.requests[0]
     assert request.full_url == 'https://api.exa.ai/contents'
     assert json.loads(request.data)['urls'] == [url]

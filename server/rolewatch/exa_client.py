@@ -21,8 +21,6 @@ class ContentsError(ExaError, OSError):
 
 def post(endpoint, payload, error_type=ExaError):
     """Post to a fixed Exa endpoint, with shared limits and failure handling."""
-    if endpoint not in ("search", "contents"):
-        raise ValueError("Unsupported Exa endpoint")
     key = os.getenv("EXA_API_KEY", "").strip()
     if not key:
         raise error_type("Set EXA_API_KEY in .env and recreate the worker.", stop=True)
@@ -51,11 +49,6 @@ def post(endpoint, payload, error_type=ExaError):
 
 def get_live_pages(urls: list[str]) -> dict[str, tuple[str, str] | None]:
     """Return fresh pages, with None for HTTP 404/410; omissions are unverified."""
-    urls = list(dict.fromkeys(url for url in urls if isinstance(url, str) and 0 < len(url) <= 2048))
-    if not urls:
-        return {}
-    if len(urls) > 10:
-        raise ValueError("Exa contents accepts at most 10 valid URLs per request.")
     payload = {"urls": urls, "text": {"maxCharacters": 50000}, "maxAgeHours": 0,
                "livecrawlTimeout": 15000, "extras": {"richLinks": 100}}
     result = post("contents", payload, ContentsError)

@@ -8,7 +8,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from . import source_http
 from .boards import breezy, career, codelitt, feeds, smartrecruiters, workday
-from .boards.common import (SITE_SLUG, exact_routes, extended_description, https_parts, match_opening,
+from .boards.common import (SITE_SLUG, exact_routes, https_parts, match_opening,
                             matches_host, opening_path, plain, url_parts)
 
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
@@ -196,15 +196,16 @@ def _normalize_board_rows(source, rows):
 
 def _normalize(source: dict, raw: dict) -> dict:
     kind = source["kind"]
+    adapter = ADAPTERS[kind]
     title = plain(raw.get("title") or raw.get("text") or "")
     url = _job_url(raw.get("jobUrl") or raw.get("absolute_url") or raw.get("hostedUrl") or raw.get("url") or "")
     try:
         application_url = _job_url(raw.get("applyUrl") or raw.get("applicationUrl") or raw.get("application_url"))
     except ValueError:
         application_url = None
-    description = _description(kind, raw)
+    description = adapter.description(raw)
     labels, workplace, evidence = posting_location(kind, raw)
-    salary, salary_max = _salary(kind, raw)
+    salary, salary_max = adapter.salary(raw)
     # Workable identifies an opening by its shortcode. Public links vary its case.
     stable_id = str(raw.get("id") or raw.get("shortcode") or "").strip().lower() or url
     return {
@@ -250,32 +251,18 @@ def _clean_places(places):
     return list(dict.fromkeys(plain(place) for place in places if isinstance(place, str) and plain(place)))
 
 
-def _description(kind, raw):
-    return adapter.description(raw) if (adapter := ADAPTERS.get(kind)) else extended_description(raw)
-
-
-def _places(kind, raw):
-    adapter = ADAPTERS.get(kind)
-    return _clean_places(adapter.places(raw) if adapter else raw.get("place_labels", []))
-
-
 def posting_location(kind, raw):
     """Keep structured workplace and hiring areas separate from display locations."""
-    labels = _places(kind, raw)
+    adapter = ADAPTERS.get(kind)
+    labels = _clean_places(adapter.places(raw) if adapter else raw.get("place_labels", []))
     stated = re.sub(r"[\s_-]", "", str(raw.get("workplaceType") or "")).casefold()
     workplace = (stated if stated in ("onsite", "hybrid", "remote")
                  else "remote" if raw.get("telecommuting") is True else None)
     screening = raw.get("screening_locations") or labels
-    if (adapter := ADAPTERS.get(kind)) and adapter.screening:
+    if adapter and adapter.screening:
         screening = adapter.screening(raw, screening)
     evidence = " | ".join(screening) or "Not disclosed"
     return labels, workplace, evidence
-
-
-def _salary(kind, raw):
-    """Published pay, and its annual USD maximum when the ATS structures one that applies to this role."""
-    adapter = ADAPTERS.get(kind)
-    return adapter.salary(raw) if adapter and adapter.salary else ("Not disclosed", None)
 
 
 ADAPTERS = {

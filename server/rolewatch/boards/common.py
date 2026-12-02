@@ -95,7 +95,7 @@ class Adapter:
     lead: Callable | None = None
     places: Callable = lambda raw: raw.get("place_labels", [])
     description: Callable = _board_description
-    salary: Callable | None = None
+    salary: Callable = lambda _raw: ("Not disclosed", None)
     screening: Callable | None = None
     read_board: Callable | None = None
     list_rows: Callable | None = None

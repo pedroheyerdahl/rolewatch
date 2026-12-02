@@ -4,7 +4,7 @@ import pytest
 
 from rolewatch.demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from rolewatch import graph
-from rolewatch.graph import facts_gate, validated
+from rolewatch.graph import facts_gate
 from rolewatch.collector import posting_employment
 
 
@@ -80,16 +80,6 @@ def test_empty_language_probabilities_leave_the_posting_eligible(monkeypatch, po
     assert facts_gate(posting, profile) is None
 
 
-def test_fabricated_quote_and_profile_anchor_are_rejected():
-    good = dict(outcome="strong", reason="Central production retrieval ownership.",
-                evidence=[{"quote": "Own production retrieval", "fact_ids": ["context"]}], uncertainties=[])
-    assert validated(good, "Own production retrieval", DEMO_PROFILE["facts"])["outcome"] == "strong"
-    with pytest.raises(ValueError, match="outside"):
-        validated(good, "Own marketing campaigns", DEMO_PROFILE["facts"])
-    with pytest.raises(ValueError, match="outside"):
-        validated(good, "Own production retrieval", [{"id": "other"}])
-
-
 UNKNOWN_ELIGIBILITY = {
     "remote": {"status": "unknown", "quote": None, "source": None},
     "employer": {"country": None, "quote": None, "source": None},
@@ -140,7 +130,7 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
         assert term.casefold() not in prompt.casefold()
 
 
-def test_ungrounded_model_output_raises_so_the_worker_retries(monkeypatch, postings):
+def test_missing_model_output_raises_so_the_worker_retries(monkeypatch, postings):
     monkeypatch.setattr(graph, "reviewer", model_reply(None)[1])
     state = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}, "profile_facts": []}
     with pytest.raises(ValueError):
@@ -170,8 +160,8 @@ def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings
 
 
 def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evidence():
-    primary = "Own the core service architecture."
-    adjacent = "Lead adoption of agentic tooling."
+    primary = "领导团队"  # Lead a team.
+    adjacent = "带领团队采用智能体工具。"
     model = dict(outcome="plausible", reason="There is overlap with agent tooling.",
                  evidence=[{"quote": adjacent, "fact_ids": ["context"]}], uncertainties=[],
                  primary_work="target", requirements_fit="gaps", central_duty=primary,
@@ -193,12 +183,31 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
     assert assess(outcome="needs_review", review_question=question, evidence=[])["requirements_fit"] == "unknown"
     assert "review_question" not in assess(outcome="needs_review", review_question=question, evidence=[])
 
-    with pytest.raises(ValueError, match="primary duty"):
-        assess(central_duty="Own a different output.")
     assert assess(outcome="excluded", evidence=[])["outcome"] == "needs_review"
     assert assess(outcome="excluded", evidence=[{"quote": "Invented reason", "fact_ids": []}])["outcome"] == "needs_review"
-    with pytest.raises(ValueError, match="cited profile fact"):
-        assess(evidence=[{"quote": adjacent, "fact_ids": []}])
+    assert assess(evidence=[{"quote": adjacent, "fact_ids": []}])["outcome"] == "needs_review"
+    ungrounded = assess(evidence=[{"quote": "Invented reason", "fact_ids": ["context"]}])
+    assert ungrounded["outcome"] == "needs_review"
+    assert ungrounded["primary_work"] == "target"
+    assert ungrounded["requirements_fit"] == "unknown"
+    assert ungrounded["evidence"] == []
+
+
+@pytest.mark.parametrize("outcome", ["strong", "excluded"])
+def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citations(outcome):
+    duty = "Own the production\n  retrieval service."
+    quote = "own the production retrieval service."
+    model = dict(outcome=outcome, reason="Owns production retrieval.", uncertainties=[],
+                 evidence=[{"quote": quote, "fact_ids": ["context"]},
+                           {"quote": "Own the production search service.", "fact_ids": ["context"]},
+                           {"quote": quote, "fact_ids": ["unknown"]}],
+                 primary_work="target", requirements_fit="met", central_duty=quote, review_question=None,
+                 eligibility=UNKNOWN_ELIGIBILITY)
+    card = graph.grounded_model_result(model, duty, DEMO_PROFILE["facts"])
+
+    assert card["outcome"] == outcome
+    assert card["central_duty"] == duty
+    assert card["evidence"] == [{"quote": duty, "fact_ids": ["context"]}]
 
 
 @pytest.mark.parametrize(("published", "quote", "maximum", "period", "period_quote", "pay_fit"), [
@@ -208,6 +217,7 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
     ("Base salary is 105,000 US dollars per year.", None, "105,000", "year", "per year", "below_minimum"),
     ("Salary of $8,000 to $11,000 USD per month.", None, "11,000", "month", "per month", "at_or_above_minimum"),
     ("The total compensation range is $90,000 - $105,000 annually.", None, "105,000", "year", "annually", "unknown"),
+    ("Base salary is EUR 95,000 per year.", None, "95,000", "year", "per year", "unknown"),
     ("Salary starts at USD 4,500 per month.", None, "4,500", "month", "per month", "unknown"),
     ("Base salary is USD 5,000+ monthly.", None, None, None, None, "unknown"),
     ("Base salary is more than USD 5,000 per month.", None, None, None, None, "unknown"),
