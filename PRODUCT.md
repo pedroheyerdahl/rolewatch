@@ -18,6 +18,8 @@ openings they can realistically take.
 
 Surface openings people would otherwise miss and give them enough context to
 decide whether to apply without reading every job description from scratch.
+Keep job discovery, decisions, and application history in one workspace that
+can replace a separate spreadsheet or tracker.
 
 ## Capabilities and Constraints
 
@@ -60,3 +62,10 @@ location, pay, and reasons for the match easy to scan on desktop and mobile.
 separately, can pass with an optional reason, and can restore screened-out jobs.
 Carry those decisions across searches and reposts, and use them alongside
 feedback to improve future matching.
+
+**Track applications and outcomes.**
+
+Let users update each application as it moves through the hiring process and
+see where their active applications stand. Across the job search, show which
+roles they skipped or applied to, which applications reached interviews or
+offers, and at what stage rejections occurred.
