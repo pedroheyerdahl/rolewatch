@@ -67,10 +67,15 @@ def test_work_location_preserves_all_cited_cities_independently_of_eligibility()
 @pytest.mark.parametrize(("quote", "place", "expected"), [
     ("We hire remotely across LATAM.", "LATAM", ["Latin America"]),
     ("Remote within Brasil", "Brasil", ["Brazil"]),
+    ("100% télétravail en France", "France", ["France"]),
+    ("Homeoffice in Deutschland", "Deutschland", ["Deutschland"]),
+    ("WFH in Brazil", "Brazil", ["Brazil"]),
     ("Remote worldwide", "worldwide", ["Anywhere"]),
-    ("Remote from anywhere in Brazil", "anywhere", None),
+    ("Remote from anywhere in Brazil", "Brazil", ["Brazil"]),
+    ("Remote anywhere in the world", "anywhere", ["Anywhere"]),
+    ("Remote anywhere in Canada", "anywhere", None),
+    ("Remote worldwide except Canada", "worldwide", None),
     ("Remote in Brazil", "Brazil or Mexico", None),
-    ("Our office is in Brazil.", "Brazil", None),
 ])
 def test_work_location_normalizes_only_grounded_places(quote, place, expected):
     data = assessment("unknown", None).model_dump()

@@ -1,6 +1,12 @@
+export type JobFit = {
+  role: 'target' | 'other' | 'unclear';
+  requirements: 'met' | 'gaps' | 'unknown' | 'conflict';
+  location: 'eligible' | 'excluded' | 'unknown';
+  pay: 'at_or_above_minimum' | 'below_minimum' | 'unknown';
+};
 export type JobRow = {
   id: string; title: string; company: string; url: string; location: string | null;
-  salary: string | null; outcome: string; reason: string; status: string;
+  salary: string | null; outcome: string; reason: string; status: string; fit: JobFit | null;
   review_pending: boolean; status_changed_at: string | null;
   screened_out: boolean; restored: boolean; screening_stage: string | null;
   posted_at: string | null; found_at: string | null; next_action: string | null;
@@ -8,6 +14,7 @@ export type JobRow = {
 export type Evidence = { quote: string; fact_ids: string[]; source_url?: string };
 export type Fact = { id: string; text: string };
 export type JobDetail = JobRow & {
+  posting_url: string | null;
   version: string; description: string; location_scope: string | null; location_evidence: string | null; hq_evidence: string | null; hq_source: string | null; location_source: string | null;
   has_live_source: boolean; has_current_assessment: boolean; evidence: Evidence[]; profile_facts: Fact[];
   uncertainties: string[]; review_question: string | null;
@@ -25,7 +32,7 @@ export type Run = {
   failed_assessments: number;
   source_checks: number;
   postings: Partial<Record<'new' | 'updated' | 'reused', number>> | null;
-  source_failures: { name: string; error: string }[];
+  source_failures: { name: string; error: string | null; category: 'rate_limited' | 'blocked' | 'unavailable' | 'temporarily_unavailable' | 'failed' }[];
   link_results?: { url: string; state: string; error: string | null }[] | null;
   current_assessment: { title: string; company: string } | null;
   phase: 'queued' | 'collecting' | 'screening' | 'ready' | 'partial' | 'error';

@@ -12,8 +12,9 @@ deploys, migrations, backfills, or restores, read
   `server/rolewatch/api.py`.
 - Collection, discovery, and assessment start in `collector.py`, `discovery.py`,
   and `graph.py` under `server/rolewatch/`.
-- Persistence and recovery start in `schema.sql`, `store.py`, and `worker.py`
-  under `server/rolewatch/`.
+- Persistence and recovery start in `server/rolewatch/store.py` and
+  `server/rolewatch/worker.py`. `WORKSPACE_MIGRATIONS` in `store.py` lists the
+  schema migrations.
 
 ## Design and Implementation
 
@@ -28,6 +29,8 @@ deploys, migrations, backfills, or restores, read
   evidence. Use deterministic code for structured facts, evidence validation,
   and explicit rules. Avoid growing regexes or hard-coded lists to infer meaning
   from free text.
+- Keep verified openings visible when eligibility, pay, or qualifications are
+  unknown. Require evidence of a conflict before screening out an opening.
 - Preserve saved application decisions during reassessment and the last known
   posting state after a failed source read. Keep API and worker access scoped
   to the correct workspace.

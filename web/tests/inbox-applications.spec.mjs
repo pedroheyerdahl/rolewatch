@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('opens the first job and refreshes the inbox after a submission', async ({ page }) => {
-  const job = { ...pollingJob, url: 'https://example.test/job', outcome: 'plausible' };
+  const job = { ...pollingJob, url: 'https://example.test/job/apply', posting_url: 'https://example.test/job/apply', outcome: 'plausible' };
   const submitted = { ...job, status: 'Submitted', status_changed_at: '2026-11-24T12:00:00Z' };
   let application;
   await page.route('**/api/jobs/browse?*', route => {
@@ -37,7 +37,7 @@ test('a pending application update refreshes the job list and open details after
   let status = 'Submitted';
   const updateStarted = Promise.withResolvers();
   const releaseUpdate = Promise.withResolvers();
-  const job = () => ({ ...pollingJob, status });
+  const job = () => ({ ...pollingJob, url: 'https://example.test/saved-form', posting_url: null, status });
   await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([job()]) }));
   await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: job() }));
   await page.route(`**/api/jobs/${pollingJob.id}/application`, async route => {
@@ -50,6 +50,8 @@ test('a pending application update refreshes the job list and open details after
   await page.goto('/?queue=applications');
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   const statusField = page.getByRole('combobox', { name: 'Job status' });
+  await expect(statusField).toHaveValue('Submitted');
+  await expect(page.getByRole('link', { name: 'View job description' })).toHaveCount(0);
   await statusField.selectOption('Interviewing');
   await updateStarted.promise;
   try {

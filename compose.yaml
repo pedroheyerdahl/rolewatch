@@ -20,6 +20,7 @@ services:
     restart: unless-stopped
     build: ./server
     environment:
+      ROLEWATCH_ENABLE_REPLAY: ${ROLEWATCH_ENABLE_REPLAY:-}
       DATABASE_URL: postgresql://rolewatch:rolewatch@db:5432/rolewatch
       ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
       WORKOS_CLIENT_ID: ${WORKOS_CLIENT_ID:-}

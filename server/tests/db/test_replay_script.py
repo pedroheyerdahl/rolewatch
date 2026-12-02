@@ -14,6 +14,7 @@ def test_replay_screens_the_demo_and_preserves_applications(disposable_database,
     store.initialize()
     client = TestClient(api.app)
     screening = graph.build_graph(InMemorySaver())
+    monkeypatch.setenv("ROLEWATCH_ENABLE_REPLAY", "1")
     monkeypatch.setattr("sys.argv", ["replay"])
 
     with ThreadPoolExecutor(max_workers=1) as pool:

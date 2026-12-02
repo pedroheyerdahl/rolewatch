@@ -126,6 +126,11 @@ def criteria_from(profile: dict) -> dict:
     return SearchCriteria(**profile.get("criteria", {})).model_dump()
 
 
+def screening_criteria(profile: dict) -> dict:
+    return {key: value for key, value in criteria_from(profile).items()
+            if key not in ("pay_period", "salary_target")}
+
+
 def quoted_pay_below_minimum(maximum, minimum, quote) -> bool:
     return (maximum is not None and minimum is not None and maximum < minimum
             and any(character.isdecimal() for character in quote or ""))

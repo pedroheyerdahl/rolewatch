@@ -4,7 +4,7 @@ import logging
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 _context = ContextVar('telemetry_context', default={})
 _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'method', 'status',
@@ -59,15 +59,32 @@ def classify_failure(exc):
         return 'rate_limited'
     if status in (401, 403):
         return 'authentication_failed'
+    if status in (404, 410):
+        return 'not_found'
+    if isinstance(status, int) and 500 <= status < 600:
+        return 'upstream_unavailable'
     if (isinstance(exc, TimeoutError)
             or (isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError))
             or 'timeout' in type(exc).__name__.lower()):
         return 'timeout'
+    if isinstance(exc, (ConnectionError, URLError)) and not isinstance(exc, HTTPError):
+        return 'network_error'
     if isinstance(exc, DatabaseError):
         return 'database_error'
     if isinstance(exc, ValueError):
         return 'validation_error'
     return 'operation_failed'
+
+
+def source_failure_category(reason):
+    return {
+        'rate_limited': 'rate_limited',
+        'authentication_failed': 'blocked',
+        'not_found': 'unavailable',
+        'upstream_unavailable': 'temporarily_unavailable',
+        'timeout': 'temporarily_unavailable',
+        'network_error': 'temporarily_unavailable',
+    }.get(reason, 'failed')
 
 
 @contextmanager

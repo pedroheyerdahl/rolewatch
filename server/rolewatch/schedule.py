@@ -3,7 +3,7 @@ from datetime import date as calendar_date, datetime, time, timedelta, timezone
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from croniter import CroniterError, croniter
+from croniter import croniter
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 LEGACY_SEARCH_ZONE = ZoneInfo("America/Sao_Paulo")
@@ -17,12 +17,9 @@ def schedule_zone(rule):
 
 class SearchSchedule(BaseModel):
     timezone: str | None = Field(default=None, max_length=100)
-    mode: Literal["daily", "weekly", "interval", "once", "cron"] = "daily"
+    mode: Literal["daily", "weekly"] = "daily"
     times: list[str] = Field(default_factory=list, max_length=24)
     weekdays: list[Weekday] = Field(default_factory=list, max_length=7)
-    hours: int | None = Field(default=None, ge=1, le=24)
-    date: calendar_date | None = None
-    expression: str = Field(default="", max_length=160)
 
     @field_validator("timezone")
     @classmethod
@@ -46,45 +43,18 @@ class SearchSchedule(BaseModel):
     def check_options(self):
         if self.mode == "weekly" and (not self.weekdays or len(self.times) != 1):
             raise ValueError("Choose at least one weekday and a time.")
-        if self.mode in ("interval", "once") and (self.date is None or len(self.times) != 1):
-            raise ValueError("Choose the first search date and time.")
-        if self.mode == "interval" and self.hours is None:
-            raise ValueError("Choose how many hours between searches.")
         return self
 
     def stored(self, now, *, previous=None):
         zone = ZoneInfo(self.timezone) if self.timezone else (
             schedule_zone(previous) if previous else ZoneInfo("UTC"))
-        settings = {"mode": self.mode, "timezone": zone.key}
-        if self.mode == "daily":
-            settings["times"] = self.times
-        elif self.mode in ("interval", "once"):
-            settings.update(date=self.date.isoformat(), times=self.times)
-            if self.mode == "interval":
-                settings["hours"] = self.hours
-        elif self.mode == "weekly":
-            settings.update(weekdays=sorted(set(self.weekdays)), times=self.times)
-        else:
-            settings["expression"] = " ".join(self.expression.split())
+        settings = {"mode": self.mode, "times": self.times, "timezone": zone.key}
+        if self.mode == "weekly":
+            settings["weekdays"] = sorted(set(self.weekdays))
         if (previous and (previous["mode"] != "daily" or "anchor" in previous)
                 and public_schedule(previous) == public_schedule(settings)):
             return previous
-        anchor = now
-        if self.mode in ("interval", "once"):
-            anchor = datetime.combine(self.date, time.fromisoformat(self.times[0]), tzinfo=zone)
-            if anchor.astimezone(timezone.utc) <= now.astimezone(timezone.utc):
-                raise ValueError("Choose a future date and time in your schedule’s time zone.")
-            if self.mode == "once":
-                return settings
-        if self.mode == "cron":
-            expression = settings["expression"]
-            try:
-                if len(expression.split()) != 5:
-                    raise CroniterError("Expected five fields")
-                croniter(expression, now.astimezone(zone)).get_next(datetime)
-            except CroniterError as exc:
-                raise ValueError("Enter a valid five-field cron expression with a future run.") from exc
-        return {**settings, "anchor": anchor.astimezone(timezone.utc).isoformat()}
+        return {**settings, "anchor": now.astimezone(timezone.utc).isoformat()}
 
 
 def public_schedule(rule, *, now=None):

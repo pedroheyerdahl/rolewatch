@@ -5,6 +5,26 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
 });
 
+test('the inbox card and details show the screening verdicts', async ({ page }) => {
+  const job = { ...pollingJob, outcome: 'strong', fit: {
+    role: 'target', requirements: 'gaps', location: 'eligible', pay: 'unknown',
+  } };
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([job]) }));
+  await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
+
+  await page.goto('/');
+  const card = page.getByRole('button', { name: /Example.*Data Engineer/ });
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  for (const panel of [card, detail]) {
+    await expect(panel.getByText('Strong fit', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Role · Matches brief', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Requirements · Some gaps', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Location · Eligible', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Pay · Unconfirmed', { exact: true })).toBeVisible();
+  }
+});
+
 test('workspace navigation only loads data shown in the destination', async ({ page }) => {
   const requested = [];
   page.on('request', request => requested.push(new URL(request.url())));

@@ -3,8 +3,13 @@ import { queryOptions } from '@tanstack/react-query';
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/${url}`, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) {
-    const problem: { detail?: unknown } = await response.json().catch(() => ({}));
-    throw new Error(typeof problem.detail === 'string' ? problem.detail : `Request failed (${response.status})`);
+    const problem: { detail?: unknown } | null = await response.json().catch(() => null);
+    const detail = problem?.detail;
+    if (typeof detail === 'string' && detail) throw new Error(detail);
+    const messages = Array.isArray(detail) ? detail.flatMap((issue: unknown) =>
+      issue && typeof issue === 'object' && 'msg' in issue && typeof issue.msg === 'string' ? [issue.msg] : []
+    ) : [];
+    throw new Error(messages.join('. ') || `Request failed (${response.status})`);
   }
   return response.json() as Promise<T>;
 }

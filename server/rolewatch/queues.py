@@ -1,7 +1,5 @@
-"""Job and assessment predicates shared by inbox browsing and baseline sampling."""
-from psycopg import sql
-
-from .store import APPLIED_STATUSES, COMPANY_NAME_KEY_SQL
+"""Job and assessment predicates shared by the API and worker."""
+from .store import COMPANY_NAME_KEY_SQL
 
 OPEN = """j.status='Not applied yet' AND EXISTS
           (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)"""
@@ -25,8 +23,4 @@ SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""
 VISIBLE = f"(j.status <> 'Not applied yet' OR ({TO_REVIEW}))"
 
-# A rejection is an employer outcome on an application. Only an explicit candidate skip is negative.
-APPLIED_STATUS_SQL = sql.SQL(", ").join(map(sql.Literal, APPLIED_STATUSES)).as_string()
-DECISION_CASE = f"""CASE WHEN j.status IN ({APPLIED_STATUS_SQL}) THEN 'consider'
-                        WHEN j.status='Decided not to apply' THEN 'skip' END"""
 REAL_JOB = f"j.duplicate_of IS NULL AND NOT {DEMO_JOB}"
