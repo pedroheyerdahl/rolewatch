@@ -1,24 +1,44 @@
+import pytest
+
 from rolewatch import exa, worker
 from rolewatch.store import digest, enqueue_run, record_presence, record_status, version_posting
 
 from tests.search_fixtures import POSTING, run_exact_links
 
-def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(conn, api_client, profile):
+@pytest.fixture
+def preset_jobs(conn, profile):
     from psycopg.types.json import Jsonb
 
     run_id = enqueue_run(conn, "demo")
+    locations = {"open": "Remote anywhere", "review": "Remote · Location unclear",
+                 "submitted": "Remote · São Paulo / Rio de Janeiro", "skipped": "Remote · Latin America"}
     for name, status in (("open", "Not applied yet"), ("review", "Not applied yet"),
                          ("submitted", "Submitted"), ("skipped", "Decided not to apply")):
         posting = {**POSTING, "key": f"fixture:preset:{name}", "company": "Preset test",
-                   "raw": {"demo": True}}
+                   "raw": {"demo": True}, "location": "US" if name == "open" else "Mexico", "workplace": "remote"}
+        result = {"outcome": "plausible"}
+        if name == "submitted":
+            result["work_location"] = {"arrangement": "remote", "places": ["São Paulo", "Rio de Janeiro"],
+                                       "evidence": {"quote": "Remote from São Paulo or Rio de Janeiro",
+                                                    "source_url": "https://example.test/remote-cities"}}
+        elif name == "skipped":
+            result["work_location"] = {"arrangement": "remote", "places": ["Latin America"]}
+        elif name == "review":
+            posting["location_evidence"] = "Brazil"
+            result["remote_evidence"] = {"quote": "Remote", "source_url": "https://example.test/remote-policy"}
+        else:
+            result["work_location"] = {"arrangement": "remote", "places": ["Anywhere"]}
         assert version_posting(conn, posting, profile, "fixture", run_id)
         job_id = digest(posting["key"])[:24]
         record_presence(conn, "preset-fixture", [job_id])
         state = "review" if name == "review" else "complete"
         conn.execute("UPDATE assessments SET state=%s,result=%s WHERE job_id=%s",
-                     (state, Jsonb({"outcome": "plausible"}), job_id))
+                     (state, Jsonb(result), job_id))
         record_status(conn, job_id, status)
+    return locations
 
+
+def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(api_client, preset_jobs):
     def statuses(queue, **filters):
         resp = api_client.get("/api/jobs/browse", params={"workspace": "demo", "queue": queue, **filters})
         assert resp.status_code == 200, resp.text
@@ -26,7 +46,7 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
         return data["total"], [r["value"] for r in data["facets"]["status"]]
 
     assert statuses("review") == (2, ["Needs review", "Ready to review"])
-    assert statuses("review", status="Needs review", title="AI Engineer", place="Brazil remote")[0] == 1
+    assert statuses("review", status="Needs review", title="AI Engineer", place="Remote · Location unclear")[0] == 1
     assert statuses("applications") == (1, ["Submitted"])
     assert statuses("all")[0] == 4
     assert statuses("skipped", q="Preset test", pay="undisclosed")[0] == 1
@@ -40,6 +60,20 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert statuses("applications") == (1, ["Submitted"])
     retry = api_client.put(path, json={"status": "Submitted", "expected_status": "Not applied yet"})
     assert retry.status_code == 200
+
+
+def test_browse_and_detail_show_the_saved_work_location(api_client, preset_jobs):
+    for name, location in preset_jobs.items():
+        job_id = digest(f"fixture:preset:{name}")[:24]
+        detail = api_client.get(f"/api/jobs/{job_id}?workspace=demo").json()
+        assert detail["location"] == location
+        if name == "review":
+            assert detail["location_source"] is None
+        if name == "submitted":
+            assert detail["location_source"] == "https://example.test/remote-cities"
+        place = "Remote · Rio de Janeiro" if name == "submitted" else location
+        browse = api_client.get("/api/jobs/browse", params={"workspace": "demo", "place": place}).json()
+        assert {job["id"]: job["location"] for job in browse["jobs"]} == {job_id: location}
 
 
 def test_exact_links_use_normal_verification_without_running_a_broad_search(search_stack, monkeypatch, conn):

@@ -74,7 +74,8 @@ def main():
     assert page["jobs"][0]["found_at"] and not page["jobs"][0]["posted_at"]
     assert browse(days=7, limit=1) == page
     assert {r["value"]: r["count"] for r in listed["facets"]["title"]}[agent["title"]] == 2
-    assert {r["value"]: r["count"] for r in listed["facets"]["place"]}[agent["location"]] == 2
+    assert agent["location"] == "Remote anywhere"
+    assert {r["value"]: r["count"] for r in listed["facets"]["place"]}["Remote anywhere"] == 3
     paused = detail(review)
     assert paused["review_question"]
     review_filters = {"status": "Needs review", "title": paused["title"], "place": paused["location"]}

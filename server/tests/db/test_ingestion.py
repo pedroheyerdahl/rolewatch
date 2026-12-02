@@ -367,3 +367,32 @@ def test_known_jobs_and_exact_employer_or_domain_exclusions_suppress_without_blo
     assert employer_suppression(conn, posting) == "known"
     conn.execute("DELETE FROM jobs WHERE id=%s", (job_id,))
     assert employer_suppression(conn, posting) == "known"
+
+
+def test_location_backfill_preserves_the_saved_screening(monkeypatch, conn, api_client, profile):
+    from psycopg.types.json import Jsonb
+    from rolewatch import graph
+
+    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    posting = {**POSTING, "key": "fixture:location-backfill", "url": "https://example.test/location-backfill",
+               "location": "Mexico", "workplace": "remote", "description": "We hire remotely across Latin America."}
+    job_id = digest(posting["key"])[:24]
+    run_id = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, profile, "manual", run_id)
+    record_presence(conn, "location-backfill-fixture", [job_id])
+    original = {"outcome": "strong", "reason": "Saved recommendation", "location_scope": "brazil"}
+    conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(original), job_id))
+    location = {"arrangement": "remote", "places": ["Latin America"],
+                "evidence": {"quote": posting["description"], "source_url": posting["url"], "fact_ids": []}}
+    monkeypatch.setattr(graph, "reviewer", lambda *_: object())
+    monkeypatch.setattr(graph, "invoke", lambda _model, _prompt, payload: ({"work_location": {
+        "arrangement": "remote", "places": ["Latin America"], "quote": posting["description"], "source": 0,
+    } if payload["sources"][0]["url"] == posting["url"] else None}, {}))
+    assert api_client.get(f"/api/jobs/{job_id}").json()["location"] == "Remote · Location unclear"
+    assert worker.backfill_work_locations() == 1
+    assert worker.backfill_work_locations() == 0
+    saved = conn.execute("SELECT state,result FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
+    assert saved == {"state": "complete", "result": {**original, "work_location": location}}
+    detail = api_client.get(f"/api/jobs/{job_id}").json()
+    assert (detail["location"], detail["location_source"]) == ("Remote · Latin America", posting["url"])
