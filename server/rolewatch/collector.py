@@ -8,6 +8,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from threading import Lock
 from time import monotonic, sleep, time
+from typing import Protocol
 import json
 import re
 from urllib.error import HTTPError
@@ -346,41 +347,12 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), residence="BR") -> li
     """Fetch one ATS board and return its listed postings, normalized."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
+    if adapter := ADAPTERS.get(kind):
+        return adapter.collect(source, exact_urls=exact_urls, known_urls=known_urls, residence=residence)
     if kind == "codelitt":
         from .codelitt import collect as collect_codelitt
         return collect_codelitt(source)
-    if kind in DETAIL_BOARDS:
-        return _collect_detail_board(source, exact_urls, known_urls, residence)
-    payload = _fetch_json(f"{source['url']}?{_ROUTES[kind][2]}")
-    jobs = payload if kind == "lever" else payload.get("jobs") if isinstance(payload, dict) else None
-    if not isinstance(jobs, list) or not all(isinstance(raw, dict) for raw in jobs):
-        raise ValueError("Invalid ATS response")
-    # Only Ashby marks unlisted postings.
-    jobs = [raw for raw in jobs if raw.get("isListed") is not False]
-    if kind == "workable":
-        jobs = _workable_openings(jobs)
-    return [_normalize(source, raw) for raw in jobs]
-
-
-def _workable_openings(rows):
-    """Workable repeats one shortcode for each recruiting location."""
-    grouped, unkeyed = {}, []
-    for row in rows:
-        key = str(row.get("id") or row.get("shortcode") or "").strip().lower()
-        if key:
-            grouped.setdefault(key, []).append(row)
-        else:
-            unkeyed.append(row)
-    for matches in grouped.values():
-        first = matches[0]
-        if len(matches) > 1:
-            locations = {
-                json.dumps(location, sort_keys=True, ensure_ascii=False): location
-                for row in matches for location in row.get("locations") or [] if isinstance(location, dict)
-            }
-            first = {**first, "locations": [locations[key] for key in sorted(locations)]}
-        yield first
-    yield from unkeyed
+    return _collect_detail_board(source, exact_urls, known_urls, residence)
 
 
 def _pages(fetch, rows_key, total_key, identity):
@@ -787,24 +759,7 @@ def posting_employment(raw, description):
     return {"types": sorted(types), "quote": ", ".join(dict.fromkeys(labels))} if types else None
 
 
-def _description(kind, raw):
-    fields = []
-    if kind == "ashby":
-        fields = [("Role", raw.get("descriptionPlain") or raw.get("descriptionHtml")),
-                  ("Compensation", raw.get("compensation", {}).get("compensationTierSummary") if isinstance(raw.get("compensation"), dict) else None)]
-    elif kind in ("greenhouse", "workable") or kind in DETAIL_BOARDS:
-        fields = [("Role", raw.get("content") or raw.get("description"))]
-    else:
-        fields = [("Role", raw.get("description") or raw.get("descriptionPlain")),
-                  ("Opening", raw.get("opening") or raw.get("openingPlain")),
-                  ("Description", raw.get("descriptionBody") or raw.get("descriptionBodyPlain"))]
-        for item in raw.get("lists", []) or []:
-            if isinstance(item, dict):
-                content = item.get("content") or item.get("text")
-                label = item.get("text") if item.get("content") else item.get("title") or "Details"
-                fields.append((_plain(label), content))
-        fields += [("Additional information", raw.get("additionalPlain") or raw.get("additional")),
-                   ("Compensation", raw.get("salaryDescriptionPlain") or raw.get("salaryDescription"))]
+def _format_description(fields):
     # Remove exact duplicates and format variants contained in a more complete field.
     cleaned = []
     for label, value in fields:
@@ -818,31 +773,32 @@ def _description(kind, raw):
     return "\n\n".join(f"{label}:\n{text}" if label and label != "Role" else text for label, _, text in cleaned)
 
 
-def _places(kind, raw):
-    """The role's location labels as the ATS publishes them."""
-    if kind == "ashby":
-        places = []
-        for item in [raw, *(raw.get("secondaryLocations") or [])]:
-            if not isinstance(item, dict) or not isinstance(item.get("location"), str):
-                continue
-            address = item.get("address") if isinstance(item.get("address"), dict) else {}
-            postal = address.get("postalAddress") if isinstance(address.get("postalAddress"), dict) else {}
-            label, country = item["location"], str(postal.get("addressCountry") or "")
-            # The address resolves a bare city. Beside a bare "Remote" it may only be the employer's.
-            if country and country.casefold() not in label.casefold() and not _UNPLACED.fullmatch(label.casefold()):
-                label = f"{label}, {country}"
-            places.append(label)
-    elif kind == "greenhouse":
-        places = [raw["location"].get("name")] if isinstance(raw.get("location"), dict) else []
-    elif kind == "lever":
-        categories = raw.get("categories") if isinstance(raw.get("categories"), dict) else {}
-        places = categories.get("allLocations") or [categories.get("location")]
-    elif kind == "workable":
-        places = [", ".join(str(item[key]) for key in ("city", "region", "country") if item.get(key))
-                  for item in raw.get("locations") or [] if isinstance(item, dict)]
-    else:
-        places = raw.get("place_labels", [])
+def _extended_description(raw):
+    fields = [("Role", raw.get("description") or raw.get("descriptionPlain")),
+              ("Opening", raw.get("opening") or raw.get("openingPlain")),
+              ("Description", raw.get("descriptionBody") or raw.get("descriptionBodyPlain"))]
+    for item in raw.get("lists", []) or []:
+        if isinstance(item, dict):
+            content = item.get("content") or item.get("text")
+            label = item.get("text") if item.get("content") else item.get("title") or "Details"
+            fields.append((_plain(label), content))
+    fields += [("Additional information", raw.get("additionalPlain") or raw.get("additional")),
+               ("Compensation", raw.get("salaryDescriptionPlain") or raw.get("salaryDescription"))]
+    return _format_description(fields)
+
+
+def _clean_places(places):
     return list(dict.fromkeys(_plain(place) for place in places if isinstance(place, str) and _plain(place)))
+
+
+def _description(kind, raw):
+    if adapter := ADAPTERS.get(kind):
+        return adapter.description(raw)
+    return _POSTING_FIELDS.description(raw) if kind in DETAIL_BOARDS else _extended_description(raw)
+
+
+def _places(kind, raw):
+    return ADAPTERS.get(kind, _POSTING_FIELDS).places(raw)
 
 
 _COUNTRIES = json.loads(Path(__file__).with_name("countries.json").read_text())
@@ -941,8 +897,78 @@ def _structured_salary(salary):
 
 def _salary(kind, raw, residence="BR"):
     """Published pay, and its annual USD maximum when the ATS structures one that applies to this role."""
-    text, top = "", None
-    if kind == "ashby":
+    if adapter := ADAPTERS.get(kind):
+        return adapter.salary(raw, residence)
+    if kind in ("teamtailor", "strider") or kind in _CAREER_INDEXES:
+        return _structured_salary(raw.get("baseSalary"))
+    if kind == "breezy" and isinstance(raw.get("salary"), str):
+        return _plain(raw["salary"]) or "Not disclosed", None
+    return "Not disclosed", None
+
+
+class Adapter(Protocol):
+    kind: str
+
+    def places(self, raw: dict) -> list[str]: ...
+    def description(self, raw: dict) -> str: ...
+    def salary(self, raw: dict, residence: str) -> tuple[str, float | None]: ...
+    def collect(self, source: dict, *, exact_urls=(), known_urls=(), residence="BR") -> list[dict]: ...
+
+
+class _PostingFields:
+    def places(self, raw):
+        return _clean_places(raw.get("place_labels", []))
+
+    def description(self, raw):
+        return _format_description([("Role", raw.get("content") or raw.get("description"))])
+
+    def salary(self, raw, residence):
+        return "Not disclosed", None
+
+
+# Imported and web-sourced postings also pass through posting_location.
+_POSTING_FIELDS = _PostingFields()
+
+
+class _ListAPIAdapter(_PostingFields):
+    def collect(self, source, *, exact_urls=(), known_urls=(), residence="BR"):
+        payload = _fetch_json(f"{source['url']}?{_ROUTES[self.kind][2]}")
+        jobs = self.rows(payload)
+        if not isinstance(jobs, list) or not all(isinstance(raw, dict) for raw in jobs):
+            raise ValueError("Invalid ATS response")
+        jobs = [raw for raw in jobs if raw.get("isListed") is not False]
+        return [_normalize(source, raw) for raw in self.openings(jobs)]
+
+    def rows(self, payload):
+        return payload.get("jobs") if isinstance(payload, dict) else None
+
+    def openings(self, rows):
+        return rows
+
+
+class _AshbyAdapter(_ListAPIAdapter):
+    kind = "ashby"
+
+    def description(self, raw):
+        fields = [("Role", raw.get("descriptionPlain") or raw.get("descriptionHtml")),
+                  ("Compensation", raw.get("compensation", {}).get("compensationTierSummary") if isinstance(raw.get("compensation"), dict) else None)]
+        return _format_description(fields)
+
+    def places(self, raw):
+        places = []
+        for item in [raw, *(raw.get("secondaryLocations") or [])]:
+            if not isinstance(item, dict) or not isinstance(item.get("location"), str):
+                continue
+            address = item.get("address") if isinstance(item.get("address"), dict) else {}
+            postal = address.get("postalAddress") if isinstance(address.get("postalAddress"), dict) else {}
+            label, country = item["location"], str(postal.get("addressCountry") or "")
+            # The address resolves a bare city. Beside a bare "Remote" it may only be the employer's.
+            if country and country.casefold() not in label.casefold() and not _UNPLACED.fullmatch(label.casefold()):
+                label = f"{label}, {country}"
+            places.append(label)
+        return _clean_places(places)
+
+    def salary(self, raw, residence):
         pay = raw.get("compensation") if isinstance(raw.get("compensation"), dict) else {}
         tiers = [tier for tier in pay.get("compensationTiers") or [] if isinstance(tier, dict)]
         # A titled tier applies only when its location includes the candidate's residence.
@@ -952,12 +978,33 @@ def _salary(kind, raw, residence="BR"):
                    if isinstance(part, dict) and part.get("compensationType") == "Salary"
                    and part.get("interval") == "1 YEAR" and part.get("currencyCode") == "USD"
                    and isinstance(part.get("maxValue"), (int, float))]
-        text, top = _plain(pay.get("compensationTierSummary")), max(amounts, default=None)
-    elif kind in ("teamtailor", "strider") or kind in _CAREER_INDEXES:
-        return _structured_salary(raw.get("baseSalary"))
-    elif kind == "breezy" and isinstance(raw.get("salary"), str):
-        text = _plain(raw["salary"])
-    elif kind == "lever":
+        return _plain(pay.get("compensationTierSummary")) or "Not disclosed", max(amounts, default=None)
+
+
+class _GreenhouseAdapter(_ListAPIAdapter):
+    kind = "greenhouse"
+
+    def places(self, raw):
+        places = [raw["location"].get("name")] if isinstance(raw.get("location"), dict) else []
+        return _clean_places(places)
+
+
+class _LeverAdapter(_ListAPIAdapter):
+    kind = "lever"
+
+    def rows(self, payload):
+        return payload
+
+    def description(self, raw):
+        return _extended_description(raw)
+
+    def places(self, raw):
+        categories = raw.get("categories") if isinstance(raw.get("categories"), dict) else {}
+        places = categories.get("allLocations") or [categories.get("location")]
+        return _clean_places(places)
+
+    def salary(self, raw, residence):
+        top = None
         pay = raw.get("salaryRange") if isinstance(raw.get("salaryRange"), dict) else {}
         low, high = pay.get("min"), pay.get("max")
         if isinstance(low, (int, float)) and isinstance(high, (int, float)) and high > 1:
@@ -970,4 +1017,38 @@ def _salary(kind, raw, residence="BR"):
             # Some employers fill the pay field with company boilerplate.
             if len(text) > 300:
                 text = ""
-    return text or "Not disclosed", top
+        return text or "Not disclosed", top
+
+
+class _WorkableAdapter(_ListAPIAdapter):
+    kind = "workable"
+
+    def places(self, raw):
+        places = [", ".join(str(item[key]) for key in ("city", "region", "country") if item.get(key))
+                  for item in raw.get("locations") or [] if isinstance(item, dict)]
+        return _clean_places(places)
+
+    def openings(self, rows):
+        """Workable repeats one shortcode for each recruiting location."""
+        grouped, unkeyed = {}, []
+        for row in rows:
+            key = str(row.get("id") or row.get("shortcode") or "").strip().lower()
+            if key:
+                grouped.setdefault(key, []).append(row)
+            else:
+                unkeyed.append(row)
+        for matches in grouped.values():
+            first = matches[0]
+            if len(matches) > 1:
+                locations = {
+                    json.dumps(location, sort_keys=True, ensure_ascii=False): location
+                    for row in matches for location in row.get("locations") or [] if isinstance(location, dict)
+                }
+                first = {**first, "locations": [locations[key] for key in sorted(locations)]}
+            yield first
+        yield from unkeyed
+
+
+ADAPTERS: dict[str, Adapter] = {
+    adapter.kind: adapter for adapter in (_AshbyAdapter(), _GreenhouseAdapter(), _LeverAdapter(), _WorkableAdapter())
+}
