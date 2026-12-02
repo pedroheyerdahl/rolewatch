@@ -257,7 +257,7 @@ blockquote { border-left:2px solid var(--evidence-line); padding-left:10px; marg
   .sign-out { padding-top:8px; }
   .onboarding ol { grid-template-columns:1fr; }
   .app-toolbar { align-items:flex-start; flex-direction:column; margin-bottom:18px; }.top { width:100%; justify-content:flex-start; }
-  .workspace { display:flex; flex-direction:column; }.jobs-list { border-right:0; }.jobdetail { position:static; max-height:none; width:100%; }.workspace:has(.jobdetail h2) .jobs-list,.workspace:has(.asideempty) .jobdetail { display:none; }
+  .workspace { display:flex; flex-direction:column; }.jobs-list { border-right:0; }.jobdetail { position:static; max-height:none; width:100%; }.workspace[data-detail-open] .jobs-list,.workspace:not([data-detail-open]) .jobdetail { display:none; }
   .mobile-close { display:inline-flex; }.jobs-filters { position:relative; }.job-facet,.more-filters { position:static; }.filter-options { top:auto; margin-top:4px; }.facet-menu { top:auto; margin-top:4px; width:min(310px,100%); }
   .list-heading { flex-wrap:wrap; }.criteria-pay,.brief-countries { grid-template-columns:1fr; }.profile-page input,.schedule input { max-width:100%; }
   .job:first-child { border-top-right-radius:var(--radius-frame); }.setup-tabs { gap:12px; font-size:var(--text-control); }

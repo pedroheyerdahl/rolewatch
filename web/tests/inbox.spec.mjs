@@ -38,12 +38,34 @@ test('the phone inbox opens and closes details with screening verdicts @mobile',
 
   await expect(card).toBeVisible();
   await expect(detail).toBeHidden();
-  await card.click();
+  await card.focus();
+  await card.press('Enter');
   await expect(detail.getByText('Pay · Unconfirmed', { exact: true })).toBeVisible();
   await expect(card).toBeHidden();
-  await detail.getByRole('button', { name: 'Close details' }).click();
+  await expect(detail).toBeFocused();
+  await page.keyboard.press('Tab');
+  const close = detail.getByRole('button', { name: 'Close details' });
+  await expect(close).toBeFocused();
+  await close.press('Enter');
   await expect(card).toBeVisible();
+  await expect(card).toBeFocused();
   await expect(detail).toBeHidden();
+});
+
+test('the phone inbox can close details after a load failure @mobile', async ({ page }) => {
+  await mockJobWithVerdicts(page);
+  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({
+    status: 503, json: { detail: 'Job details unavailable' },
+  }));
+  await page.goto('/');
+  const card = page.getByRole('button', { name: /Example.*Data Engineer/ });
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await card.click();
+  await expect(detail.getByRole('alert')).toHaveText(/Job details unavailable/);
+  await expect(card).toBeHidden();
+  await detail.getByRole('button', { name: 'Close details' }).click();
+  await expect(detail).toBeHidden();
+  await expect(card).toBeFocused();
 });
 
 test('workspace navigation only loads data shown in the destination', async ({ page }) => {

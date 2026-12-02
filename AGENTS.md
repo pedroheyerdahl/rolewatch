@@ -21,6 +21,9 @@ them. For changes to the web interface, read [Frontend design](DESIGN.md).
 
 ## Design and Implementation
 
+- For UI changes, identify which screen owns the behavior. Reuse its state,
+  controls, and shared style roles. Give a new file a clear responsibility
+  and verify the affected behavior in the browser.
 - Trace the normal user flow and fix the cause in the owning code. Choose the
   simplest design that preserves required behavior and existing user data. Keep
   unrelated refactors out of scope and one-off repairs out of runtime code.

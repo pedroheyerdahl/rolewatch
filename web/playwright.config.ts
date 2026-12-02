@@ -2,7 +2,10 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests',
-  use: { baseURL: process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3139' },
+  use: {
+    baseURL: process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3039',
+    trace: 'retain-on-failure',
+  },
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   projects: [
