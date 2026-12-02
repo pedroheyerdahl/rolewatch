@@ -136,5 +136,6 @@ def token(monkeypatch, disposable_database, workos_signing_key):
 
 @pytest.fixture
 def pilot_client(token):
+    store.migrate_hosted()
     with TestClient(api.app) as client:
         yield client

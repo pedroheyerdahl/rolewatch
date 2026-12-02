@@ -1,3 +1,4 @@
+CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS profile (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     data jsonb NOT NULL
@@ -90,6 +91,16 @@ CREATE TABLE IF NOT EXISTS application_events (
     recorded_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS application_events_job ON application_events (job_id, id) INCLUDE (status, recorded_at);
+-- One embedded row per distinct fact text and embedding provider.
+CREATE TABLE IF NOT EXISTS experience (
+    provider text NOT NULL,
+    fingerprint text NOT NULL,
+    content text NOT NULL,
+    search tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
+    embedding vector(256) NOT NULL,
+    PRIMARY KEY (provider, fingerprint)
+);
+
 -- Upgrade a database created by the first release. Every statement is a no-op afterwards.
 ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_kind_check;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS collection_started_at timestamptz;
@@ -100,11 +111,11 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS next_action text;
 ALTER TABLE jobs DROP COLUMN IF EXISTS follow_up_on;
 ALTER TABLE jobs DROP COLUMN IF EXISTS updated_at;
 ALTER TABLE sources DROP COLUMN IF EXISTS enabled;
-DROP TABLE IF EXISTS experience, experience_index, experience_vectors, posting_index;
+DROP TABLE IF EXISTS experience_index, experience_vectors, posting_index;
 UPDATE sources SET url=split_part(url,'?',1) WHERE url LIKE '%?%';
 UPDATE profile SET data = (data - 'country' - 'salary_reference' - 'salary_preferred') || jsonb_build_object(
     'criteria', COALESCE(data->'criteria', '{}') || jsonb_build_object(
-        'residence', COALESCE(data#>'{criteria,residence}', data->'country'), 'salary_reference', data->'salary_reference', 'salary_preferred', data->'salary_preferred'))
+        'salary_reference', data->'salary_reference', 'salary_preferred', data->'salary_preferred'))
 WHERE data ? 'salary_reference';
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS restore_override jsonb;
 

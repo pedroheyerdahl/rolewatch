@@ -148,8 +148,8 @@ publisher does not identify the company that employs the candidate.
 Use supplied posting and profile facts only. Copy evidence exactly and contiguously
 from the job description and cite only supplied profile fact IDs. Each work-history
 responsibility_fact_ids entry refers to the corresponding text in profile_facts.
-Strong and plausible
-need at least one relevant profile fact and an exact job-description quote. An
+Strong and plausible need at least one relevant profile fact and an exact
+job-description quote. An
 exclusion needs a quoted duty, level, or mandatory requirement conflict. A missing
 profile detail does not establish a missing qualification. A skill the candidate says they
 do not have is a conflict only when the job makes it mandatory. Check explicit

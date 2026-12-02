@@ -10,7 +10,7 @@ docker compose up --build -d --wait
 
 Open [Rolewatch](http://localhost:3039). Docker Compose v2 runs the web app, API, worker, and Postgres on your machine. Without model credentials, Rolewatch can refresh watched boards and queue jobs for manual review. `docker compose down` stops the app and keeps the database volume. Use [.env.example](.env.example) to find the port and provider settings.
 
-For hosted WorkOS setup, pilot invites, and owner migration, see [the architecture](docs/ARCHITECTURE.md#hosted-deployment).
+For hosted WorkOS setup, pilot invites, and owner migration, see [the operations guide](docs/OPERATIONS.md).
 
 ## Search and review jobs
 

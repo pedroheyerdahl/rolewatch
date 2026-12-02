@@ -293,7 +293,6 @@ def _fetch_json(url: str, payload=None, *, timeout=25):
 class PartialBoardRead(Exception):
     def __init__(self, postings, error):
         self.postings = postings
-        self.error = error
         super().__init__(f"{type(error).__name__}: {error}")
 
 

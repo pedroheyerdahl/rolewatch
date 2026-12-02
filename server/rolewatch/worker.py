@@ -23,8 +23,8 @@ from .graph import build_graph, infer_work_location
 from .queues import REAL_JOB, TO_REVIEW
 from .schedule import due_slot, schedule_zone
 from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
-                    initialize, initialize_pilot, posting_id, profile_data, record_presence, record_status, saved_criteria, search_rule,
-                    settle_run, watch_board)
+                    initialize, posting_id, profile_data, record_presence, record_status, require_workspace_schema,
+                    saved_criteria, search_rule, settle_run, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
@@ -304,9 +304,12 @@ def check_schedule(state: WorkerState, now: datetime, tick: float):
     state.next_check = tick + 30
 
 
-def prepare_workspace(saver):
-    initialize()
+def prepare_workspace(saver, *, hosted=False):
+    if not hosted:
+        initialize()
     with db() as conn:
+        if hosted:
+            require_workspace_schema(conn)
         recover_work(conn)
     saver.setup()
 
@@ -336,7 +339,7 @@ def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, 
         with bind_workspace(workspace_id):
             if not state.ready:
                 with PostgresSaver.from_conn_string(database_url()) as saver:
-                    prepare_workspace(saver)
+                    prepare_workspace(saver, hosted=True)
                 state.ready = True
             check_schedule(state, now, tick)
             return work_once(pool)
@@ -365,6 +368,8 @@ class PilotDispatcher:
             return tuple(self.active.values())
 
         with db() as conn:
+            if not conn.execute("SELECT to_regclass('rolewatch_control.workspaces') AS registry").fetchone()["registry"]:
+                return tuple(self.active.values())
             workspace_ids = {row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces")}
 
         # Resume after the last workspace served so a busy queue can't monopolize a slot.
@@ -408,7 +413,6 @@ def main():
             raise RuntimeError("Another Rolewatch worker owns this database")
         ownership.commit()
         if pilot_enabled():
-            initialize_pilot()
             with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces:
                 dispatcher = PilotDispatcher(pool, workspaces, started_at)
                 while True:

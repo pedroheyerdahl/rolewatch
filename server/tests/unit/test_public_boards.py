@@ -356,7 +356,7 @@ def test_board_detail_failure_keeps_other_openings_and_exact_reads_stay_strict(m
     with pytest.raises(collector.PartialBoardRead) as result:
         collector.collect(board)
     assert [row["url"] for row in result.value.postings] == [public]
-    assert isinstance(result.value.error, TimeoutError)
+    assert isinstance(result.value.__cause__, TimeoutError)
     with pytest.raises(TimeoutError, match="posting timed out"):
         collector.collect(board, exact_urls=[urls[1]])
 
