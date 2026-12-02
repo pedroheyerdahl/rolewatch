@@ -22,7 +22,7 @@ For hosted WorkOS setup and pilot invites, see [the operations guide](docs/OPERA
 
 ## Search and review jobs
 
-1. Start with **Get started** in the Job inbox or open **Settings → Profile**. With a search model configured, import a PDF with selectable text, DOCX, or TXT file to fill work history, skills, education, certifications, and languages. Edit the populated fields and add anything missing, including specific skills you do not have.
+1. Start with **Get started** in the Job inbox or open **Settings → Profile**. With `OPENAI_API_KEY` set, import a PDF with selectable text, DOCX, or TXT file to fill work history, skills, education, certifications, and languages. Edit the populated fields and add anything missing, including specific skills you do not have.
 2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Save your country of residence, minimum pay, and target responsibilities before your first search. Use the company controls on the same page to watch or block employers.
 3. Run a search from the **Job inbox**. Review each role's evidence, then **Mark applied** or **Skip**. Revisit decisions under **Applications**, **Screened out**, and **Skipped**. Open **Screening feedback** from **Screened out** or **Skipped** to see recorded reasons.
 
@@ -30,9 +30,9 @@ Use **Settings → Schedule** to pick daily times or weekly days in your time zo
 
 ### Enable model assessment and discovery
 
-With the default Compose setup, set `OPENAI_API_KEY` and set `ROLEWATCH_MODEL` to an `openai:` chat model that supports structured output. Set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. Apply changes with `docker compose up -d --wait`.
+With the default Compose setup, set `OPENAI_API_KEY` for résumé import. Set `ROLEWATCH_ENABLE_SEARCH_AI=1` to enable search suggestions and automatic screening. With search AI enabled, set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. Models and discovery budgets are set in [Rolewatch config](server/rolewatch/config.py). Apply changes with `docker compose up -d --wait`.
 
-Custom web postings need both quoted evidence and a trusted employer host. Scale AI and dbt Labs have built-in entries. To verify other custom sites, set `ROLEWATCH_EMPLOYER_DOMAINS` on the worker to a JSON object mapping independently verified hostnames to employer names, for example `{"careers.example.com":"Example Company"}`. Supported job boards use their own verification paths. Unknown custom hosts remain unverified.
+Custom web postings need both quoted evidence and a trusted employer host. Add independently verified hostnames and employer aliases to `TRUSTED_EMPLOYER_DOMAINS` in [Rolewatch config](server/rolewatch/config.py). Use lowercase hostnames without `www.` and employer names with lowercase letters and digits only. Supported job boards use their own verification paths. Unknown custom hosts remain unverified.
 
 When you click **Autofill profile**, Rolewatch sends the résumé’s extracted text, including any contact details, to the configured AI service to draft your profile. You can compare rewritten experience with original excerpts and edit the draft before saving it for job matching. AI screening sends the posting and your saved profile to the service. Search target suggestions send any instructions you enter and relevant profile details. Provider calls can incur charges.
 

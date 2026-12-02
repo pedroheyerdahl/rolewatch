@@ -35,7 +35,8 @@ def search_stack(api_client, monkeypatch, search_connections):
         "residence": "BR", "salary_minimum": 90000, "skills": ["Build production AI systems"],
     }).status_code == 200
     monkeypatch.setenv("EXA_API_KEY", "stub")
-    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
+    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "stub")
     calls = {"searches": [], "boards": [], "steps": []}
     queries = ["Remote Brazil query one", "Remote Brazil query two"]
 

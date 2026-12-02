@@ -21,6 +21,7 @@ from .telemetry import context, event, stage
 from . import resume
 from .auth import authenticated_workspace, pilot_enabled, workos_config
 from .collector import SOURCE_KINDS, watchable_board
+from .config import SEARCH_MODEL, search_ai_enabled
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, search_setup_error,
 )
@@ -556,12 +557,12 @@ def run(request: RunRequest):
 
 RECENT_RUNS = "FROM runs WHERE (kind='demo')=%s ORDER BY created_at DESC, id DESC"
 RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
-RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(failure), '[]') FROM (
-    SELECT jsonb_build_object('name',x->>'name','error',x->>'error',
-                             'category',COALESCE(x->>'category','failed')) AS failure
+RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
+    'name', name, 'error', CASE WHEN category IS DISTINCT FROM 'rate_limited' THEN error END,
+    'category', COALESCE(category, 'failed'))), '[]') FROM (
+    SELECT x->>'name' AS name,x->>'error' AS error,x->>'category' AS category
     FROM jsonb_array_elements(r.sources) x WHERE x->>'state' IN ('error','partial')
-    UNION SELECT jsonb_build_object('name',COALESCE(board->>'name','Exa page verification'),'error',error,
-                                   'category',COALESCE(failure_category,'failed'))
+    UNION ALL SELECT COALESCE(board->>'name','Exa page verification'),error,failure_category
     FROM discovery_leads WHERE run_id=r.id AND state='board_unavailable'
 ) failures)"""
 
@@ -611,8 +612,9 @@ def runs(workspace: Workspace = "real"):
                    m.errors AS failed_assessments, m.matches,
                    jsonb_array_length(r.sources) AS source_checks,
                    CASE WHEN r.kind='links' THEN (
-                       SELECT COALESCE(jsonb_agg(jsonb_build_object('url',d.url,'state',d.state,'error',d.error)
-                                                 ORDER BY d.url), '[]')
+                       SELECT COALESCE(jsonb_agg(jsonb_build_object('url',d.url,'state',d.state,
+                           'error',CASE WHEN d.failure_category IS DISTINCT FROM 'rate_limited' THEN d.error END)
+                           ORDER BY d.url), '[]')
                        FROM discovery_leads d WHERE d.run_id=r.id
                    ) END AS link_results,
                    (SELECT jsonb_object_agg(disposition, n) FROM (
@@ -743,8 +745,7 @@ def get_criteria():
 
 @app.post("/api/profile/work-suggestions")
 def work_suggestions(request: SearchTargetPrompt, http_request: Request):
-    model = os.getenv("ROLEWATCH_MODEL", "").strip()
-    if not model:
+    if not search_ai_enabled():
         http_request.state.reason = "model_unconfigured"
         raise HTTPException(503, "AI suggestions are unavailable. You can enter your own titles and responsibilities below.")
     with db() as conn:
@@ -754,7 +755,7 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
         raise HTTPException(422, "Import a résumé or add and save profile experience first.")
     try:
         with stage("search_suggestions", provider="model"):
-            return suggest_search_targets(model, data, request.prompt)
+            return suggest_search_targets(SEARCH_MODEL, data, request.prompt)
     except (OpenAIError, ValueError) as exc:
         http_request.state.reason = "suggestions_failed"
         raise HTTPException(502, "Could not suggest search targets. Try again or enter your own titles and responsibilities.") from exc

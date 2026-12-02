@@ -18,6 +18,7 @@ from psycopg_pool import ConnectionPool
 
 from . import schema_v5
 from .collector import ats_lead, posting_employment, posting_key, posting_location, validate_source
+from .config import SEARCH_MODEL, search_ai_enabled
 from .criteria import criteria_from, screening_criteria, search_setup_error
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
@@ -456,7 +457,7 @@ def _initialize_workspace(conn):
 def assessment_mode(kind: str) -> str:
     if kind == "demo":
         return "fixture"
-    return "model" if os.getenv("ROLEWATCH_MODEL") else "manual"
+    return "model" if search_ai_enabled() else "manual"
 
 
 def enqueue_run(conn, kind: str):
@@ -518,7 +519,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     if employment := posting_employment(raw):
         material["board_employment"] = employment
     profile = screening_profile(profile)
-    model = os.getenv("ROLEWATCH_MODEL", "") if mode == "model" else ""
+    model = SEARCH_MODEL if mode == "model" else ""
     version = digest([material, profile, POLICY, mode, model])
     if current and current["current_version"] == version:
         links = {"url": posting["url"], "application_url": posting.get("application_url")}

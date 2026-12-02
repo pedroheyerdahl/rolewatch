@@ -54,7 +54,8 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
         seen.append(state["input"]["posting"]["description"])
         return {"result": {"outcome": "strong"}}
 
-    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
+    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "stub")
     monkeypatch.setattr(graph, "build_graph", lambda _saver: SimpleNamespace(invoke=invoke))
     monkeypatch.setattr(matcher_replay, "db", lambda: nullcontext(conn))
     monkeypatch.setattr("sys.argv", ["matcher_replay"])

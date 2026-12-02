@@ -299,12 +299,20 @@ def test_exact_link_run_exposes_unverified_and_missing_results(search_stack, mon
     client, _ = search_stack
     web = "https://resultfixture.com/jobs/engineer"
     ats = "https://jobs.lever.co/resultfixture/removed"
+    workday = "https://abb.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
+
+    def collect(source, **_):
+        if source["kind"] == "workday":
+            raise collector.WorkdayRateLimited(source["url"], 60, attempted=True)
+        return []
+
     monkeypatch.setattr(exa, "get_live_pages", lambda _: {})
-    monkeypatch.setattr(exa, "collect", lambda _: [])
-    run_id = run_exact_links(conn, web, ats)
+    monkeypatch.setattr(exa, "collect", collect)
+    run_id = run_exact_links(conn, web, ats, workday)
     result = next(row for row in client.get("/api/runs").json() if row["id"] == str(run_id))
     assert result["phase"] == "partial"
     assert result["link_results"] == [
+        {"url": workday, "state": "board_unavailable", "error": None},
         {"url": ats, "state": "not_listed", "error": "The opening was not listed on the employer board."},
         {"url": web, "state": "unverified", "error": "Fresh page content was unavailable."},
     ]

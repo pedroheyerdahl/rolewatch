@@ -2,8 +2,10 @@ import { expect, test } from '@playwright/test';
 import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
 test('runs explain partial results and group source failures with expandable details', async ({ page }) => {
+  await page.clock.install();
+  let phase = 'collecting';
   await page.route('**/api/runs', route => route.fulfill({ json: [{
-    id: 'partial-search', kind: 'search', phase: 'partial', created_at: '2026-11-26T12:00:00Z',
+    id: 'partial-search', kind: 'search', phase, created_at: '2026-11-26T12:00:00Z',
     matches: 1, waiting_for_review: 0, failed_assessments: 1, pending_assessments: 0, source_checks: 8, new_versions: 2,
     source_failures: [
       { name: 'A', category: 'rate_limited', error: 'HTTPError: HTTP Error 429: Too Many Requests' },
@@ -16,31 +18,44 @@ test('runs explain partial results and group source failures with expandable det
     ],
   }] }));
   await page.goto('/?view=runs');
+  await expect(page.getByText('Collecting openings', { exact: true })).toBeVisible();
+  await page.getByText('Run details', { exact: true }).click();
+  await expect(page.getByText('2 sources temporarily unavailable', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 source rate-limited', { exact: true })).toHaveCount(0);
+
+  phase = 'partial';
+  await page.clock.fastForward(4_000);
   await expect(page.getByText('Completed with issues', { exact: true })).toBeVisible();
   await expect(page.getByText('Some sources or jobs could not be checked.', { exact: false })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open job inbox' })).toHaveAttribute('href', '/');
-  await page.getByText('Run details', { exact: true }).click();
-  for (const label of ['1 source rate-limited', '1 source blocked', '2 sources no longer available',
-    '2 sources temporarily unavailable', '1 source failed']) {
+  for (const label of ['1 source blocked', '2 sources no longer available',
+    '3 sources temporarily unavailable', '1 source failed']) {
     await expect(page.getByText(label, { exact: true })).toBeVisible();
   }
-  const raw = page.getByText('HTTPError: HTTP Error 429: Too Many Requests', { exact: false });
-  await expect(raw).toBeHidden();
   await page.getByText('Technical source details', { exact: true }).click();
-  await expect(raw).toBeVisible();
+  await expect(page.getByText(/HTTPError: HTTP Error 429: Too Many Requests/)).toHaveCount(0);
+  await expect(page.getByText('B: Forbidden')).toBeVisible();
 });
 
 test('the inbox shows live search activity and leaves incomplete results in Search runs', async ({ page }) => {
   await page.clock.install();
   let phase = 'ready';
-  await page.route('**/api/runs/latest*', route => {
+  const initialStatus = Promise.withResolvers();
+  await page.route('**/api/runs/latest*', async route => {
+    await initialStatus.promise;
     const summary = runSummary(phase === 'collecting');
     return route.fulfill({ json: { ...summary, latest_search: { ...summary.latest, phase } } });
   });
   await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([]) }));
   await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
-  await page.goto('/');
-  await expect(page.getByText('The latest search finished with no roles to review.')).toBeVisible();
+  try {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'No jobs to review', exact: true })).toBeVisible();
+  } finally {
+    initialStatus.resolve();
+  }
+  await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Job details' })).toHaveCount(0);
   const activity = page.getByRole('status').filter({ hasText: 'Search in progress' });
   const runSearch = page.getByRole('button', { name: 'Run search', exact: true });
   await expect(activity).toHaveCount(0);
@@ -49,6 +64,7 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   await page.clock.fastForward(30_000);
   await expect(activity).toBeVisible();
   await expect(runSearch).toBeDisabled();
+  await expect(page.getByRole('heading', { name: 'No jobs to review yet' })).toBeVisible();
 
   phase = 'partial';
   await page.clock.fastForward(4_000);

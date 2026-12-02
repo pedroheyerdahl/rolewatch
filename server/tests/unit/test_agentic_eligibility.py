@@ -155,7 +155,6 @@ def test_inbox_keeps_a_strong_fit_when_remote_eligibility_is_unknown(monkeypatch
     if proof == "research":
         followup["remote"]["source"] = 1
     monkeypatch.setenv("EXA_API_KEY", "stub")
-    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
     monkeypatch.setattr(graph, "evaluate", lambda _: {
         "assessment": result("strong", "Owns production agent engineering."), "eligibility": initial.model_dump(),
     })
@@ -180,7 +179,6 @@ def test_inbox_keeps_a_strong_fit_when_remote_eligibility_is_unknown(monkeypatch
 @pytest.mark.parametrize(("employer_country", "usable"), [("CA", True), ("BR", True), (None, True), ("BR", False)])
 def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, employer_country, usable):
     monkeypatch.setenv("EXA_API_KEY", "stub")
-    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
     posting = demo_postings(DEMO_SOURCES[0])[0]
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "employer_locations": ["CA"]}}
     remote = "Worldwide remote"

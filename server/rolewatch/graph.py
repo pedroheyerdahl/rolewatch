@@ -15,6 +15,7 @@ from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
 from .collector import EMPLOYMENT_HOURS, _COUNTRIES
+from .config import SEARCH_MODEL
 from .criteria import BELOW_MINIMUM_REASON, criteria_from, employer_countries, quoted_pay_below_minimum, screening_criteria
 from .employer import research
 from .resume import profile_facts
@@ -441,7 +442,7 @@ def evaluate(state: State):
     }
     if gaps := profile.get("missing_skills"):
         data["candidate_missing_skills"] = gaps
-    parsed, usage = invoke(reviewer(os.environ["ROLEWATCH_MODEL"]), PROMPT, data)
+    parsed, usage = invoke(reviewer(SEARCH_MODEL), PROMPT, data)
     assessment = ModelAssessment.model_validate(parsed)
     minimum = criteria["salary_minimum"]
     maximum = posting.get("salary_usd_max")
@@ -450,7 +451,7 @@ def evaluate(state: State):
         maximum = quoted_annual_usd_maximum(assessment.pay, posting["description"])
         if quoted_pay_below_minimum(maximum, minimum, assessment.pay.quote):
             try:
-                proof, verification_usage = invoke(reviewer(os.environ["ROLEWATCH_MODEL"], PayConfirmation),
+                proof, verification_usage = invoke(reviewer(SEARCH_MODEL, PayConfirmation),
                                                    PAY_CONFIRMATION_PROMPT,
                                                    {"quote": assessment.pay.quote, "residence_country": data["residence_country"]})
                 usage = {key: value + verification_usage.get(key, 0) for key, value in usage.items()}
@@ -529,7 +530,7 @@ def check_eligibility(state: State):
     usage = {}
     updates = {}
     try:
-        parsed, usage = invoke(reviewer(os.environ["ROLEWATCH_MODEL"], Eligibility), ELIGIBILITY_PROMPT,
+        parsed, usage = invoke(reviewer(SEARCH_MODEL, Eligibility), ELIGIBILITY_PROMPT,
                                {"title": posting["title"], "company": posting["company"],
                                 "residence_country": country, "sources": sources})
         followup = Eligibility.model_validate(parsed)

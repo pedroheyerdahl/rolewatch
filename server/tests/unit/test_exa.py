@@ -3,7 +3,7 @@ import json
 import pytest
 
 
-from rolewatch import employer, exa
+from rolewatch import config, employer, exa
 
 
 @pytest.mark.parametrize(("url", "kind", "req"), [
@@ -104,13 +104,15 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
     assert calls == [True, False, True]
 
 
-@pytest.mark.parametrize("missing", [None, "EXA_API_KEY", "ROLEWATCH_MODEL"])
+@pytest.mark.parametrize("missing", [None, "EXA_API_KEY", "OPENAI_API_KEY"])
 def test_hacker_news_checks_only_new_posts_and_keeps_verifiable_links(monkeypatch, missing):
     active = "https://jobs.ashbyhq.com/employer/requisition"
     trusted = "https://www.employer.com/careers/role"
     monkeypatch.setenv("EXA_API_KEY", "fixture")
-    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
-    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"employer.com": "Employer"}')
+    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setitem(config.TRUSTED_EMPLOYER_DOMAINS, "employer.com", {"employer"})
+    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"untrusted.com":"Untrusted"}')
     if missing:
         monkeypatch.delenv(missing)
     responses = {
