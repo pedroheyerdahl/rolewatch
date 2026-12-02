@@ -5,14 +5,14 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from rolewatch import collector, discovery, exa, graph, store, web_postings, worker
+from rolewatch import discovery, discovery_leads, exa, graph, source_http, store, web_postings, worker
 from rolewatch.discovery import DiscoveryQuery, DiscoveryStep
 from rolewatch.worker import claim
 
 
 @pytest.fixture
 def search_connections(monkeypatch, conn):
-    for module in (discovery, exa, worker):
+    for module in (discovery, discovery_leads, worker):
         monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
 
 
@@ -44,7 +44,7 @@ def search_stack(api_client, monkeypatch, search_connections):
         calls["searches"].append(query)
         return LEADS
 
-    def company_reference(endpoint, payload, _error_type):
+    def company_reference(endpoint, payload):
         assert endpoint == "search" and payload["includeDomains"] == ["en.wikipedia.org", "sacra.com"]
         company = payload["query"].split('"')[1]
         return {"results": [{"url": "https://en.wikipedia.org/wiki/" + company.replace(" ", "_"),
@@ -84,11 +84,11 @@ def search_stack(api_client, monkeypatch, search_connections):
     monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k:
                         SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=decide)))
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read_pages))
-    monkeypatch.setattr(exa, "hacker_news", lambda _previous: ([], 0, []))
-    monkeypatch.setattr(collector, "_fetch_json", lambda *_args, **_kwargs: {"jobs": []})
+    monkeypatch.setattr(discovery, "hacker_news", lambda _previous: ([], 0, []))
+    monkeypatch.setattr(source_http, "fetch_json", lambda *_args, **_kwargs: {"jobs": []})
     monkeypatch.setattr(exa, "search", search)
     monkeypatch.setattr(exa, "post", company_reference)
-    monkeypatch.setattr(exa, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
+    monkeypatch.setattr(discovery_leads, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
     def read_titles(_model, schema):
         assert schema is graph.TitleTriage
         return SimpleNamespace(invoke=lambda _: {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": []}})
@@ -108,14 +108,14 @@ def start_search(client, conn):
 def queue_discovery_leads(conn, *urls):
     run_id = store.enqueue_run(conn, "live")
     receipt = {"id": "exa:test", "name": "Fixture search", "state": "ok", "seen": len(urls)}
-    exa._save_discovery(conn, run_id, [], receipt,
-                        [{"url": url, "title": url, "highlight": ""} for url in urls])
+    discovery_leads.save_discovery(conn, run_id, [], receipt,
+                                   [{"url": url, "title": url, "highlight": ""} for url in urls])
     return run_id
 
 
 def verify_discovery_leads(conn, *urls):
     run_id = queue_discovery_leads(conn, *urls)
-    exa.verify_leads(run_id)
+    discovery_leads.verify_leads(run_id)
     store.settle_run(conn, run_id, collected=True)
     return run_id
 

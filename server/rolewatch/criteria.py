@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
-from .collector import _COUNTRIES
+from .countries import COUNTRIES
 
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 WorkStatement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
@@ -29,7 +29,7 @@ EMPLOYER_SUBREGIONS = {
     "SOUTHERN_ASIA": "Southern Asia", "SOUTHERN_EUROPE": "Southern Europe",
     "WESTERN_AFRICA": "Western Africa", "WESTERN_ASIA": "Western Asia", "WESTERN_EUROPE": "Western Europe",
 }
-EMPLOYER_LOCATION_NAMES = _COUNTRIES["names"] | EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS
+EMPLOYER_LOCATION_NAMES = COUNTRIES["names"] | EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS
 
 
 class SearchCriteria(BaseModel):
@@ -49,14 +49,14 @@ class SearchCriteria(BaseModel):
     @field_validator("residence")
     @classmethod
     def valid_residence(cls, country):
-        if country is not None and country not in _COUNTRIES["names"]:
+        if country is not None and country not in COUNTRIES["names"]:
             raise ValueError("Unknown country")
         return country
 
     @field_validator("authorized")
     @classmethod
     def valid_authorizations(cls, countries):
-        if any(country not in _COUNTRIES["names"] for country in countries):
+        if any(country not in COUNTRIES["names"] for country in countries):
             raise ValueError("Use two-letter country codes")
         return list(dict.fromkeys(countries))
 
@@ -89,7 +89,7 @@ class SearchCriteria(BaseModel):
 
 
 def employer_countries(locations):
-    return {code for location in locations for code in _COUNTRIES["regions"].get(location, (location,))}
+    return {code for location in locations for code in COUNTRIES["regions"].get(location, (location,))}
 
 
 def criteria_from(profile: dict) -> dict:

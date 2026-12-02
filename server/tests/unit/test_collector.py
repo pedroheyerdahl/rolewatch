@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rolewatch import collector
+from rolewatch import collector, source_http
 from rolewatch.collector import _normalize, collect, posting_location, validate_source
 
 
@@ -15,7 +15,7 @@ def mock_fetch(monkeypatch):
             state.calls.append(url)
             return state.return_value
 
-        monkeypatch.setattr(collector, "_fetch_json", fetch)
+        monkeypatch.setattr(source_http, "fetch_json", fetch)
         return state
 
     return install
@@ -199,7 +199,7 @@ def test_ashby_tiers_are_given_to_model_without_automatically_selecting_a_market
 
 
 def test_board_requests_are_never_redirected_off_the_allowlisted_host():
-    from rolewatch.collector import OPENER, _NoRedirect
+    from rolewatch.source_http import OPENER, _NoRedirect
 
     handler = next(item for item in OPENER.handlers if isinstance(item, _NoRedirect))
     assert handler.redirect_request(None, None, 302, "Found", {}, "https://evil.example/") is None

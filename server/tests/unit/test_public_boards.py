@@ -6,8 +6,11 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from rolewatch import collector, telemetry
-from rolewatch.exa import ats_lead
+from rolewatch import collector, source_http, telemetry
+from rolewatch.boards import workday
+from rolewatch.boards.career import structured_salary
+from rolewatch.boards.common import pages
+from rolewatch.collector import ats_lead
 
 
 def source(url):
@@ -31,11 +34,11 @@ def workday_http(monkeypatch):
             raise HTTPError(request.full_url, 429, "Too Many Requests", response, BytesIO())
         return BytesIO(response if response is not None else b"{}")
 
-    monkeypatch.setattr(collector.OPENER, "open", open_request)
-    monkeypatch.setattr(collector, "monotonic", lambda: now[0])
-    monkeypatch.setattr(collector, "time", lambda: 0)
-    monkeypatch.setattr(collector, "sleep", advance)
-    monkeypatch.setattr(collector, "_workday_ready_at", 0.0)
+    monkeypatch.setattr(source_http.OPENER, "open", open_request)
+    monkeypatch.setattr(workday, "monotonic", lambda: now[0])
+    monkeypatch.setattr(source_http, "time", lambda: 0)
+    monkeypatch.setattr(workday, "sleep", advance)
+    monkeypatch.setattr(workday, "_workday_ready_at", 0.0)
     return responses, calls, advance
 
 
@@ -49,8 +52,8 @@ def test_workday_retries_then_paces_requests_across_tenants(workday_http, retry_
     responses, calls, _ = workday_http
     responses.extend([{"Retry-After": retry_after}, None, None])
 
-    assert collector._fetch_json(_WORKDAY_LIST, {"offset": 20}) == {}
-    assert collector._fetch_json(_WORKDAY_DETAIL) == {}
+    assert workday.fetch_json(_WORKDAY_LIST, {"offset": 20}) == {}
+    assert workday.fetch_json(_WORKDAY_DETAIL) == {}
     assert calls == [
         ("first.wd1.myworkdayjobs.com", "POST", 100.0),
         ("first.wd1.myworkdayjobs.com", "POST", 107.0),
@@ -67,17 +70,17 @@ def test_workday_cooldown_pauses_other_tenants_only(workday_http, rate_limits, r
     responses.extend([*rate_limits, None, None])
 
     with pytest.raises(HTTPError, match="Workday rate limited") as initial:
-        collector._fetch_json(_WORKDAY_LIST)
+        workday.fetch_json(_WORKDAY_LIST)
     with pytest.raises(HTTPError, match="Workday rate limited") as second:
-        collector._fetch_json(_WORKDAY_DETAIL)
+        workday.fetch_json(_WORKDAY_DETAIL)
     assert initial.value.code == second.value.code == 429
-    assert collector._fetch_json(_ASHBY_LIST) == {}
+    assert source_http.fetch_json(_ASHBY_LIST) == {}
     assert [at for _, _, at in calls] == [*request_times, request_times[-1]]
     advance(cooldown - 1)
     with pytest.raises(HTTPError, match="Workday rate limited"):
-        collector._fetch_json(_WORKDAY_DETAIL)
+        workday.fetch_json(_WORKDAY_DETAIL)
     advance(1)
-    assert collector._fetch_json(_WORKDAY_DETAIL) == {}
+    assert workday.fetch_json(_WORKDAY_DETAIL) == {}
     assert calls[-1] == ("other.wd3.myworkdayjobs.com", "GET", request_times[-1] + cooldown)
 
 
@@ -101,7 +104,7 @@ def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday
     assert calls[-1][0] == calls[0][0]
     assert sum(len(postings) for _, _, postings, _ in results) == 3
     failures = [failure for _, _, _, failure in results if failure is not None]
-    assert len(failures) == 1 and isinstance(failures[0], collector.WorkdayRateLimited)
+    assert len(failures) == 1 and isinstance(failures[0], workday.WorkdayRateLimited)
     assert list(map(json.loads, capsys.readouterr().out.splitlines())) == [{
         "message": "provider_failed", "level": "warn", "provider": "workday", "status": 429,
         "reason": "rate_limited", "run_id": "test-run", "workspace_id": "test-workspace",
@@ -127,7 +130,7 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
                 "location": "Hybrid, United States", "additionalLocations": ["Remote, Brazil"], "canApply": True,
                 "jobDescription": "<p>Own production agent orchestration.</p>", "startDate": "2026-11-20"}}
 
-    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    monkeypatch.setattr(workday, "fetch_json", fetch)
     postings = collector.collect(board, known_urls=[public])
     assert {posting["key"].rsplit(":", 1)[-1] for posting in postings} == {req.lower() for req in requisitions}
     assert [payload["offset"] for _, payload in calls if payload is not None] == [0, 20, 40]
@@ -147,8 +150,8 @@ def test_breezy_reads_employer_description_and_resolves_all_remote_locations(mon
              "company": {"name": "Sample"}, "name": "Data / ML Engineer",
              "locations": [{"name": "United States", "is_remote": False},
                            {"name": "Brazil", "is_remote": True}]}]
-    monkeypatch.setattr(collector, "_fetch_json", lambda _: rows)
-    monkeypatch.setattr(collector, "_fetch", lambda *_: b'<p>Unrelated</p><div class="description">'
+    monkeypatch.setattr(source_http, "fetch_json", lambda _: rows)
+    monkeypatch.setattr(source_http, "fetch", lambda *_: b'<p>Unrelated</p><div class="description">'
                         b'<h2>Requirements</h2><div><p>Build production pipelines.</p></div></div><p>Footer</p>')
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["key"] == key
@@ -160,10 +163,10 @@ def test_breezy_reads_employer_description_and_resolves_all_remote_locations(mon
 def test_breezy_remote_details_reach_the_model_without_keyword_interpretation(monkeypatch):
     public = "https://sample.breezy.hr/p/c4035bc588f101-engineer"
     board, _ = source(public)
-    monkeypatch.setattr(collector, "_fetch_json", lambda _: [{"id": "c4035bc588f101",
+    monkeypatch.setattr(source_http, "fetch_json", lambda _: [{"id": "c4035bc588f101",
         "friendly_id": "c4035bc588f101-engineer", "name": "Engineer", "locations": [
             {"name": "Toronto", "is_remote": True, "remote_details": "Hybrid in Canada, fully remote in Brazil"}]}])
-    monkeypatch.setattr(collector, "_fetch", lambda *_: b'<div class="description">Build systems.</div>')
+    monkeypatch.setattr(source_http, "fetch", lambda *_: b'<div class="description">Build systems.</div>')
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["location_evidence"] == "Toronto | Hybrid in Canada, fully remote in Brazil"
 
@@ -185,7 +188,7 @@ def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch
                     "jobDescription": {"title": "Responsibilities", "text": "<p>Own data architecture.</p>"},
                     "qualifications": {"title": "Qualifications", "text": "<p>Production data platforms.</p>"}}}}
 
-    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    monkeypatch.setattr(source_http, "fetch_json", fetch)
     openings = collector.collect(board)
     assert len(openings) == 2
     opening = next(row for row in openings if row["key"] == key)
@@ -195,21 +198,21 @@ def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch
 
 def test_incomplete_listing_is_an_error():
     with pytest.raises(ValueError, match="pagination"):
-        list(collector._pages(lambda _: {"content": [{"id": 1}], "total": 2}, "content", "total", lambda row: row["id"]))
+        list(pages(lambda _: {"content": [{"id": 1}], "total": 2}, "content", "total", lambda row: row["id"]))
 
 
 def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):
-    workday, _ = source("https://test.wd3.myworkdayjobs.com/Careers/job/NY/Engineer_JR1234")
-    monkeypatch.setattr(collector, "_fetch_json", lambda url, payload=None: {
+    workday_board, _ = source("https://test.wd3.myworkdayjobs.com/Careers/job/NY/Engineer_JR1234")
+    monkeypatch.setattr(workday, "fetch_json", lambda url, payload=None: {
         "jobPostingInfo": {"jobReqId": "JR1234", "title": "Engineer", "location": "Remote worldwide", "additionalLocations": ["LATAM excluding Brazil"],
                            "jobDescription": "Build systems.", "canApply": True}})
-    opening, = collector.collect(workday, exact_urls=["https://test.wd3.myworkdayjobs.com/Careers/job/NY/Engineer_JR1234"])
+    opening, = collector.collect(workday_board, exact_urls=["https://test.wd3.myworkdayjobs.com/Careers/job/NY/Engineer_JR1234"])
     assert "LATAM excluding Brazil" in opening["location_evidence"]
 
     breezy, _ = source("https://sample.breezy.hr/p/c4035bc588f101-engineer")
-    monkeypatch.setattr(collector, "_fetch_json", lambda _: [{"id": "c4035bc588f101", "friendly_id": "c4035bc588f101-engineer",
+    monkeypatch.setattr(source_http, "fetch_json", lambda _: [{"id": "c4035bc588f101", "friendly_id": "c4035bc588f101-engineer",
         "name": "Engineer", "locations": [{"name": "Remote worldwide except Brazil", "is_remote": True}]}])
-    monkeypatch.setattr(collector, "_fetch", lambda *_: b'<div class="description">Build systems.</div>')
+    monkeypatch.setattr(source_http, "fetch", lambda *_: b'<div class="description">Build systems.</div>')
     opening, = collector.collect(breezy)
     assert "Remote worldwide except Brazil" in opening["location_evidence"]
 
@@ -228,7 +231,7 @@ def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, 
 
     url = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234"
     board, _ = source(url)
-    monkeypatch.setattr(collector, "_fetch_json", lambda _: {"jobPostingInfo": {
+    monkeypatch.setattr(workday, "fetch_json", lambda _: {"jobPostingInfo": {
         "jobReqId": "JR1234", "title": "Engineer", "jobDescription": "Build systems.", "location": place,
         "jobRequisitionLocation": {"country": {"alpha2Code": country}}, "remoteType": remote_type,
         "additionalLocations": extra}})
@@ -259,7 +262,7 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):
         if target == url:
             return f'<script type="application/ld+json">{json.dumps(job)}</script>'.encode()
         return json.dumps(pages[target]).encode()
-    monkeypatch.setattr(collector, "_fetch", fetch)
+    monkeypatch.setattr(source_http, "fetch", fetch)
     posting, other = collector.collect(board)
     assert calls == list(pages)
     assert other["url"] == url.replace("123", "124")
@@ -279,7 +282,7 @@ def test_teamtailor_feed_rejects_invalid_or_repeated_pagination(monkeypatch, nex
     def fetch(url):
         calls.append(url)
         return {"version": "https://jsonfeed.org/version/1.1", "items": [], "next_url": next_url}
-    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    monkeypatch.setattr(source_http, "fetch_json", fetch)
     with pytest.raises(ValueError):
         collector.collect(board)
     assert all(url.startswith(board["url"] + ".json") for url in calls)
@@ -292,7 +295,7 @@ def test_teamtailor_feed_rejects_invalid_or_repeated_pagination(monkeypatch, nex
     ("USD", {"maxValue": 50, "unitText": "HOUR"}, None),
 ])
 def test_structured_pay_keeps_published_terms(currency, value, expected):
-    text, top = collector._structured_salary({"currency": currency, "value": value})
+    text, top = structured_salary({"currency": currency, "value": value})
     assert currency in text and top == expected
 
 
@@ -303,7 +306,7 @@ def test_strider_verifies_slug_against_structured_job_and_ignores_unrelated_link
     detail = json.dumps({"@type": "JobPosting", "identifier": {"value": "90e69ec9-aca4-4eb2-b9d6-4bbfe12adafa"},
                          "title": "AI Engineer", "description": "Build production agents.", "jobLocationType": "TELECOMMUTE",
                          "applicantLocationRequirements": [{"name": "Brazil"}], "validThrough": "2000-01-01"})
-    monkeypatch.setattr(collector, "_fetch", lambda target, accept: (listing if target == board["url"] else
+    monkeypatch.setattr(source_http, "fetch", lambda target, accept: (listing if target == board["url"] else
                         f'<script type="application/ld+json">{detail}</script>').encode())
     job, = collector.collect(board)
     assert job["raw"]["id"] == req and job["workplace"] == "remote"
@@ -318,7 +321,7 @@ def test_teamtailor_keeps_explicit_remote_region_alongside_client_metadata(monke
     detail = {"@type": "JobPosting", "identifier": {"value": "745538"}, "title": "Engineer",
               "description": "Serve US clients. " + terms,
               "applicantLocationRequirements": {"name": "United States"}, "jobLocationType": "TELECOMMUTE"}
-    monkeypatch.setattr(collector, "_fetch", lambda *args:
+    monkeypatch.setattr(source_http, "fetch", lambda *args:
                         f'<script type="application/ld+json">{json.dumps(detail)}</script>'.encode())
     job, = collector.collect(board, exact_urls=[url])
     assert job["workplace"] == "remote"
@@ -348,7 +351,7 @@ def test_public_career_index_and_exact_job_agree(monkeypatch, kind, board_url, j
         return (f'<a href="{job_url}?utm_source=a">One</a><a href="{job_url}">Duplicate</a>'
                 '<a href="https://unrelated.com/careers/test-a1ztq000011aaty2ac">Unrelated</a>').encode()
 
-    monkeypatch.setattr(collector, "_fetch", fetch)
+    monkeypatch.setattr(source_http, "fetch", fetch)
     listings = collector.collect(board)
     assert requests.count(job_url) == 1
     assert len(listings) == 1
@@ -381,7 +384,7 @@ def test_board_detail_failure_keeps_other_openings_and_reports_a_sole_failure(mo
         return {"id": "1001", "name": "Engineer", "postingUrl": public,
                 "jobAd": {"sections": {"description": {"text": "Build systems."}}}}
 
-    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    monkeypatch.setattr(workday if kind == "workday" else source_http, "fetch_json", fetch)
     with pytest.raises(collector.PartialBoardRead) as result:
         collector.collect(board)
     assert [row["url"] for row in result.value.postings] == [public]
@@ -398,6 +401,6 @@ def test_workday_detail_failure_without_success_is_an_error(monkeypatch):
             return {"total": 1, "jobPostings": [{"externalPath": "/job/Engineer_JR1"}]}
         raise TimeoutError("posting timed out")
 
-    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    monkeypatch.setattr(workday, "fetch_json", fetch)
     with pytest.raises(TimeoutError, match="posting timed out"):
         collector.collect(board)

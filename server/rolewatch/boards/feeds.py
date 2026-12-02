@@ -1,0 +1,158 @@
+"""Single-feed adapters for Ashby, Greenhouse, Lever, and Workable."""
+import json
+import re
+from urllib.parse import parse_qs
+
+from .common import Adapter, extended_description, format_description, plain
+
+_UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
+# Public posting hosts: kind, board API endpoint, path of one opening.
+_OPENING = r"/([^/]+)/([a-zA-Z0-9_-]+)"
+PUBLIC_FEEDS = {
+    "jobs.ashbyhq.com": ("ashby", "https://api.ashbyhq.com/posting-api/job-board/{}", _OPENING),
+    "jobs.lever.co": ("lever", "https://api.lever.co/v0/postings/{}", _OPENING),
+    "jobs.eu.lever.co": ("lever", "https://api.eu.lever.co/v0/postings/{}", _OPENING),
+    "job-boards.greenhouse.io": ("greenhouse", "https://boards-api.greenhouse.io/v1/boards/{}/jobs", r"/([^/]+)/jobs/(\d+)"),
+    "apply.workable.com": ("workable", "https://apply.workable.com/api/v1/widget/accounts/{}", r"/([^/]+)/j/([A-Za-z0-9]+)"),
+}
+PUBLIC_FEEDS["boards.greenhouse.io"] = PUBLIC_FEEDS["job-boards.greenhouse.io"]
+
+_TURING_HOST = "careers.turing.com"
+_GREENHOUSE_EMBEDDERS = {
+    ("www.phdata.io", "/jobs"): "phdata",
+    ("careers.cookunity.com", "/open-roles"): "cookunity",
+}
+CUSTOM_JOB_DOMAINS = (_TURING_HOST, *(host for host, _ in _GREENHOUSE_EMBEDDERS))
+
+
+def greenhouse_embed_url(parts):
+    board = _GREENHOUSE_EMBEDDERS.get((parts.hostname, parts.path.rstrip("/")))
+    ids = parse_qs(parts.query, keep_blank_values=True).get("gh_jid", []) if board else []
+    if len(ids) == 1 and re.fullmatch(r"[0-9]+", ids[0]):
+        return f"https://job-boards.greenhouse.io/{board}/jobs/{ids[0]}"
+    return None
+
+
+def turing_lead(parts, path):
+    if parts.hostname == _TURING_HOST and (match := re.fullmatch(r"/job/(?:apply/)?(\d+)", path)):
+        return {"name": "Turing", "kind": "greenhouse",
+                "url": "https://boards-api.greenhouse.io/v1/boards/turing/jobs"}, match[1]
+    return None
+
+
+def _ashby_description(raw):
+    fields = [("Role", raw.get("descriptionPlain") or raw.get("descriptionHtml")),
+              ("Compensation", raw.get("compensation", {}).get("compensationTierSummary") if isinstance(raw.get("compensation"), dict) else None)]
+    pay = raw.get("compensation") if isinstance(raw.get("compensation"), dict) else {}
+    for tier in pay.get("compensationTiers") or []:
+        if not isinstance(tier, dict) or not (title := plain(tier.get("title"))):
+            continue
+        for part in tier.get("components") or []:
+            if not isinstance(part, dict) or part.get("compensationType") != "Salary":
+                continue
+            period = {"1 YEAR": "per year", "1 MONTH": "per month"}.get(part.get("interval"))
+            low, high = part.get("minValue"), part.get("maxValue")
+            if not (period and part.get("currencyCode") == "USD" and isinstance(high, (int, float)) and high > 0):
+                continue
+            if low is None:
+                fields.append(("", f"{title}: up to USD {high} {period}"))
+            elif isinstance(low, (int, float)) and 0 < low <= high:
+                fields.append(("", f"{title}: USD {low} - {high} {period}"))
+    return format_description(fields)
+
+
+def _ashby_places(raw):
+    places = []
+    for item in [raw, *(raw.get("secondaryLocations") or [])]:
+        if not isinstance(item, dict) or not isinstance(item.get("location"), str):
+            continue
+        address = item.get("address") if isinstance(item.get("address"), dict) else {}
+        postal = address.get("postalAddress") if isinstance(address.get("postalAddress"), dict) else {}
+        label, country = item["location"], str(postal.get("addressCountry") or "")
+        # The address resolves a bare city. Beside a bare "Remote" it may only be the employer's.
+        if country and country.casefold() not in label.casefold() and not _UNPLACED.fullmatch(label.casefold()):
+            label = f"{label}, {country}"
+        places.append(label)
+    return places
+
+
+def _ashby_salary(raw):
+    pay = raw.get("compensation") if isinstance(raw.get("compensation"), dict) else {}
+    tiers = [tier for tier in pay.get("compensationTiers") or [] if isinstance(tier, dict)]
+    # Named markets need the assessment model to compare every applicable tier.
+    tiers = [tier for tier in tiers if not tier.get("title")] if len(tiers) == 1 else []
+    amounts = [part["maxValue"] for tier in tiers for part in tier.get("components") or []
+               if isinstance(part, dict) and part.get("compensationType") == "Salary"
+               and part.get("interval") == "1 YEAR" and part.get("currencyCode") == "USD"
+               and isinstance(part.get("maxValue"), (int, float))]
+    return plain(pay.get("compensationTierSummary")) or "Not disclosed", max(amounts, default=None)
+
+
+def _greenhouse_places(raw):
+    return [raw["location"].get("name")] if isinstance(raw.get("location"), dict) else []
+
+
+def _lever_places(raw):
+    categories = raw.get("categories") if isinstance(raw.get("categories"), dict) else {}
+    return categories.get("allLocations") or [categories.get("location")]
+
+
+def _lever_salary(raw):
+    top = None
+    pay = raw.get("salaryRange") if isinstance(raw.get("salaryRange"), dict) else {}
+    low, high = pay.get("min"), pay.get("max")
+    if isinstance(low, (int, float)) and isinstance(high, (int, float)) and high > 1:
+        interval = str(pay.get("interval") or "").replace("-salary", "").replace("-", " ")
+        text = f"{pay.get('currency') or ''} {low:,.0f} – {high:,.0f} {interval}".strip()
+        if pay.get("currency") == "USD" and pay.get("interval") == "per-year-salary":
+            top = high
+    else:
+        text = plain(raw.get("salaryDescriptionPlain") or raw.get("salaryDescription"))
+        # Some employers fill the pay field with company boilerplate.
+        if len(text) > 300:
+            text = ""
+    return text or "Not disclosed", top
+
+
+def _workable_places(raw):
+    return [", ".join(str(item[key]) for key in ("city", "region", "country") if item.get(key))
+              for item in raw.get("locations") or [] if isinstance(item, dict)]
+
+
+def _workable_openings(rows):
+    """Workable repeats one shortcode for each recruiting location."""
+    grouped, unkeyed = {}, []
+    for row in rows:
+        key = str(row.get("id") or row.get("shortcode") or "").strip().lower()
+        if key:
+            grouped.setdefault(key, []).append(row)
+        else:
+            unkeyed.append(row)
+    for matches in grouped.values():
+        first = matches[0]
+        if len(matches) > 1:
+            locations = {
+                json.dumps(location, sort_keys=True, ensure_ascii=False): location
+                for row in matches for location in row.get("locations") or [] if isinstance(location, dict)
+            }
+            first = {**first, "locations": [locations[key] for key in sorted(locations)]}
+        yield first
+    yield from unkeyed
+
+
+ADAPTERS = {
+    "ashby": Adapter(
+        (("api.ashbyhq.com",), re.compile(r"^/posting-api/job-board/([^/]+)/?$"), "includeCompensation=true"),
+        places=_ashby_places, description=_ashby_description, salary=_ashby_salary,
+    ),
+    "greenhouse": Adapter((("boards-api.greenhouse.io",), re.compile(r"^/v1/boards/([^/]+)/jobs/?$"), "content=true"), places=_greenhouse_places),
+    "lever": Adapter(
+        (("api.lever.co", "api.eu.lever.co"), re.compile(r"^/v0/postings/([^/]+)/?$"), "mode=json"),
+        list_rows=lambda payload: payload, places=_lever_places,
+        description=extended_description, salary=_lever_salary,
+    ),
+    "workable": Adapter(
+        (("apply.workable.com",), re.compile(r"^/api/v1/widget/accounts/([^/]+)/?$"), "details=true"),
+        merge_openings=_workable_openings, places=_workable_places,
+    ),
+}

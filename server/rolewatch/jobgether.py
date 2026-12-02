@@ -3,9 +3,12 @@ import re
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
-from . import collector
+from . import exa, source_http
+from .boards.common import plain
+from .collector import ats_lead
+from .countries import COUNTRIES
 from .telemetry import failure_reason, source_failure_category
 from .web_postings import employer_brand
 
@@ -25,7 +28,7 @@ def _search(keyword, location):
         params = urlencode({"keyword": keyword, "locations": location, "sort": "relevance",
                             "remoteType": "full-remote", "limit": PAGE_SIZE, "page": page})
         try:
-            data = collector._fetch_json(f"{API}?{params}", timeout=10)
+            data = source_http.fetch_json(f"{API}?{params}", timeout=10)
             if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
                 raise ValueError("Jobgether did not return a job list.")
         except (ValueError, OSError) as error:
@@ -40,7 +43,7 @@ def _search(keyword, location):
             title, company = title.strip(), company.strip()
             if 0 < len(title) <= 250 and 0 < len(company) <= 150 and employer_brand(company):
                 description = row.get("description")
-                excerpt = collector._plain(description[:1800])[:450] if isinstance(description, str) else ""
+                excerpt = plain(description[:1800])[:450] if isinstance(description, str) else ""
                 matches.append({"title": title, "company": company, "excerpt": excerpt})
                 if len(matches) == MATCHES_PER_SEARCH:
                     return matches, None
@@ -54,7 +57,7 @@ def candidates(brief):
     """Search saved title families and interleave their best leads before resolving links."""
     keywords = {words(title): title for title in brief["titles"] if words(title)}
     residence = brief["residence"]
-    country = unicodedata.normalize("NFKD", collector._COUNTRIES["names"][residence])
+    country = unicodedata.normalize("NFKD", COUNTRIES["names"][residence])
     slug = "-".join(re.findall(r"[a-z0-9]+", country.encode("ascii", "ignore").decode().lower()))
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda keyword: _search(keyword, slug), keywords.values()))
@@ -65,3 +68,19 @@ def candidates(brief):
             key = employer_brand(offer["company"]), words(offer["title"])
             offers.setdefault(key, offer)
     return list(offers.values())[:MAX_OFFERS], [error for _, error in results if error]
+
+
+def employer_leads(offer):
+    """Search for employer pages and leave title and employer matching to the agent."""
+    title, company = offer["title"], offer["company"]
+    hits = exa.search(f"{title} at {company} exact employer job posting", open_web=True, limit=6)
+    leads = []
+    for hit in hits:
+        host = urlsplit(hit["url"]).hostname or ""
+        native = ats_lead(hit["url"])
+        if host == "jobgether.com" or host.endswith(".jobgether.com") or (
+                native and employer_brand(native[0]["name"]) == "jobgether"):
+            continue
+        highlight = f'Jobgether lead: {title} at {company}. Search excerpt: {hit.get("highlight", "")}'
+        leads.append({**hit, "highlight": highlight[:650], "needs_offer_match": True})
+    return leads

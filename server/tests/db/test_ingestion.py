@@ -4,7 +4,8 @@ import httpx
 import pytest
 from openai import RateLimitError
 
-from rolewatch import exa, worker
+from rolewatch import discovery_leads, worker
+from rolewatch.boards import workday
 from rolewatch.store import digest, enqueue_run, posting_id, record_presence, record_status, settle_run, version_posting
 from rolewatch.worker import claim
 
@@ -401,10 +402,10 @@ def test_expired_repost_link_does_not_hide_live_replacement(search_stack, monkey
                            "location": {"name": "Remote Brazil"}, "place_labels": ["Remote Brazil"]})
         for req, url in zip((82411, 82412), posting_urls, strict=True)
     ]
-    monkeypatch.setattr(exa, "collect", lambda _board, **_kwargs: [original])
+    monkeypatch.setattr(discovery_leads, "collect", lambda _board, **_kwargs: [original])
     first_run = verify_discovery_leads(conn, original["url"])
     job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (first_run,)).fetchone()["job_id"]
-    monkeypatch.setattr(exa, "collect", lambda _board, **kwargs: [replacement] if
+    monkeypatch.setattr(discovery_leads, "collect", lambda _board, **kwargs: [replacement] if
                         not kwargs.get("exact_urls") or replacement["url"] in kwargs["exact_urls"] else [])
     if refresh_path == "verify":
         verify_discovery_leads(conn, replacement["url"])
@@ -420,7 +421,7 @@ def test_expired_repost_link_does_not_hide_live_replacement(search_stack, monkey
                            WHERE j.id=%s AND s.source_id=%s""", (job_id, board["id"])).fetchone() == {
         "url": replacement["url"], "apply_url": replacement["application_url"], "on_board": True,
     }
-    monkeypatch.setattr(exa, "collect", lambda _board, **_kwargs: [])
+    monkeypatch.setattr(discovery_leads, "collect", lambda _board, **_kwargs: [])
     verify_discovery_leads(conn, replacement["url"])
     assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
                             (job_id, board["id"])).fetchone()["on_board"]
@@ -558,15 +559,15 @@ def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, 
             if whole_board:
                 raise TimeoutError("board timed out")
             if listing_checks > 1:
-                raise collector.WorkdayRateLimited(url, 60, attempted=True)
+                raise workday.WorkdayRateLimited(url, 60, attempted=True)
             return {"total": 2, "jobPostings": [{"externalPath": "/job/Engineer_JR1"},
                                                 {"externalPath": "/job/Engineer_JR2"}]}
         if url.endswith("JR2"):
-            raise collector.WorkdayRateLimited(url, 60, attempted=True)
+            raise workday.WorkdayRateLimited(url, 60, attempted=True)
         return {"jobPostingInfo": {"jobReqId": "JR1", "title": "Engineer", "canApply": True,
                                    "jobDescription": "Build systems."}}
 
-    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    monkeypatch.setattr(workday, "fetch_json", fetch)
     monkeypatch.setattr(worker, "collect", collector.collect)
     run_id = enqueue_run(conn, "live")
     worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
@@ -648,7 +649,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
         triage_calls.append(titles)
         return {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": [titles.index("Compliance Lead")]}}
 
-    monkeypatch.setattr(collector, "_fetch_json", fetch)
+    monkeypatch.setattr(workday, "fetch_json", fetch)
     monkeypatch.setattr(worker, "collect", collector.collect)
     monkeypatch.setattr(graph, "reviewer", lambda *_: SimpleNamespace(invoke=triage))
     for _ in range(2):

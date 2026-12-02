@@ -2,6 +2,7 @@
 import json
 import os
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
 from typing import Literal
 from urllib.parse import urlsplit
@@ -11,14 +12,20 @@ from langchain_core.runnables import RunnableLambda
 from openai import APITimeoutError
 from pydantic import BaseModel, Field
 
-from .telemetry import failure_reason, source_failure_category, stage
-from . import exa, jobgether
-from .collector import PUBLIC_JOB_DOMAINS, _COUNTRIES
+from . import discovery_leads, exa, jobgether, source_http
+from .collector import PUBLIC_JOB_DOMAINS, ats_lead
 from .config import (DISCOVERY_MAX_INSPECTIONS, DISCOVERY_MAX_JOBGETHER_LOOKUPS, DISCOVERY_MAX_SEARCHES,
-                     DISCOVERY_MAX_SECONDS, DISCOVERY_MAX_STEPS, DISCOVERY_SEARCHES_PER_STEP, SEARCH_MODEL)
+                     DISCOVERY_MAX_SECONDS, DISCOVERY_MAX_STEPS, DISCOVERY_SEARCHES_PER_STEP, SEARCH_MODEL,
+                     model_configured)
+from .countries import COUNTRIES
 from .criteria import EMPLOYER_LOCATION_NAMES, Term, criteria_from
+from .exa_client import ExaError
 from .graph import reviewer
 from .store import db, lead_suppression, profile_data
+from .telemetry import failure_reason, source_failure_category, stage
+from .web_postings import public_url
+
+_HN_API = "https://hacker-news.firebaseio.com/v0"
 
 PROMPT = f"""Find fresh, specific employer job postings for the Search Brief.
 Each step can issue up to {DISCOVERY_SEARCHES_PER_STEP} independent searches and inspect up to four
@@ -126,7 +133,7 @@ def next_searches(queries, previous_searches, limit, *, rows=()):
             if not previous_searches or request.site_lead is None or not 0 < request.site_lead <= len(rows):
                 continue
             lead = rows[request.site_lead - 1]
-            if lead["state"] == "excluded" or not (url := exa.public_url(lead["url"])):
+            if lead["state"] == "excluded" or not (url := public_url(lead["url"])):
                 continue
             host = urlsplit(url).hostname.removeprefix("www.")
             if any(host == domain or host.endswith("." + domain) for domain in PUBLIC_JOB_DOMAINS):
@@ -150,7 +157,7 @@ def search_batch(searches, residence, receipt):
     leads = []
     failures = []
     for search, result in zip(searches, results, strict=True):
-        if isinstance(result, exa.SearchError):
+        if isinstance(result, ExaError):
             search["error"] = str(result)
             failures.append({"error": str(result), "category": source_failure_category(failure_reason(result))})
             if result.stop:
@@ -164,6 +171,24 @@ def search_batch(searches, residence, receipt):
     if 0 < len(failures) < len(searches):
         receipt["state"] = "partial"
     return leads
+
+
+def hacker_news(previous_ids):
+    ids = source_http.fetch_json(_HN_API + "/jobstories.json")
+    if not isinstance(ids, list) or not all(type(item) is int and item > 0 for item in ids):
+        raise ValueError("Invalid Hacker News jobs feed")
+    fresh = [item for item in dict.fromkeys(ids) if item not in previous_ids]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        stories = list(pool.map(lambda item: source_http.fetch_json(f"{_HN_API}/item/{item}.json"), fresh))
+    use_web = bool(os.getenv("EXA_API_KEY", "").strip()) and model_configured()
+    leads = []
+    for story in stories:
+        if (isinstance(story, dict) and story.get("type") == "job" and not story.get("dead")
+                and not story.get("deleted") and (url := public_url(story.get("url")))
+                and (ats_lead(url) or use_web)):
+            leads.append({"url": url, "title": str(story.get("title") or "")[:300],
+                          "highlight": "", "hn_id": story["id"]})
+    return ids, len(fresh), leads
 
 
 def discovery_run(run):
@@ -185,13 +210,13 @@ def discovery_run(run):
             )} if previous else set()
         try:
             seen_ids = set(previous["items"]) - unresolved if previous else set()
-            items, checked, leads = exa.hacker_news(seen_ids)
+            items, checked, leads = hacker_news(seen_ids)
             receipt.update(items=items, seen=checked)
         except (ValueError, OSError) as exc:
             receipt.update(state="error", error=str(exc)[:250], category=source_failure_category(failure_reason(exc)))
             leads = []
         with db() as conn:
-            exa._save_discovery(conn, run["id"], receipts, receipt, leads)
+            discovery_leads.save_discovery(conn, run["id"], receipts, receipt, leads)
     use_exa = bool(os.getenv("EXA_API_KEY", "").strip())
     if use_exa and "jobgether:jobs" not in finished:
         _jobgether_discovery(run["id"], receipts)
@@ -219,14 +244,14 @@ def discovery_run(run):
     stop_failure = next((r for r in receipts if r.get("stop")), None)
     run_agent = use_exa and "agent:done" not in finished
     verification = {"receipts": receipts, "inspection_limit": DISCOVERY_MAX_INSPECTIONS}
-    stopped = exa.verify_leads(run["id"], stop_failure, include_boards=not run_agent, **verification)
+    stopped = discovery_leads.verify_leads(run["id"], stop_failure, include_boards=not run_agent, **verification)
     if run_agent:
         try:
             if not stopped:
                 run_search_agent(run["id"], receipts)
         finally:
             # Group independently discovered requisitions into one read per board.
-            exa.verify_leads(run["id"], stop_failure, **verification)
+            discovery_leads.verify_leads(run["id"], stop_failure, **verification)
 
 
 def _jobgether_discovery(run_id, receipts):
@@ -237,7 +262,7 @@ def _jobgether_discovery(run_id, receipts):
                "seen": len(offers), "offers": offers, "error": None}
     _record_failures(receipt, errors)
     with db() as conn:
-        exa._save_discovery(conn, run_id, receipts, receipt, ())
+        discovery_leads.save_discovery(conn, run_id, receipts, receipt, ())
 
 
 def _record_failures(receipt, failures):
@@ -260,7 +285,7 @@ def run_search_agent(run_id, receipts):
     brief = {k: brief[k] for k in ("titles", "skills", "avoid", "employer_locations", "employment_types",
                                   "excluded_posting_languages", "exclude_local_payroll")}
     brief["employer_locations"] = [EMPLOYER_LOCATION_NAMES[item] for item in brief["employer_locations"]]
-    brief["residence_country"] = _COUNTRIES["names"][residence]
+    brief["residence_country"] = COUNTRIES["names"][residence]
     brief["preferred_employers"] = preferred
     target = (brief["titles"] or brief["skills"] or [""])[0][:180]
     broad = f'{target} jobs hiring in {brief["residence_country"]}'
@@ -278,7 +303,7 @@ def run_search_agent(run_id, receipts):
         if monotonic() >= deadline or any(r.get("stop") for r in receipts):
             break
         searches_left = max(0, DISCOVERY_MAX_SEARCHES - len(previous_searches))
-        inspections_left = exa.remaining_inspections(receipts, DISCOVERY_MAX_INSPECTIONS)
+        inspections_left = discovery_leads.remaining_inspections(receipts, DISCOVERY_MAX_INSPECTIONS)
         if not (searches_left or inspections_left):
             break
         with db() as conn:
@@ -333,9 +358,9 @@ def run_search_agent(run_id, receipts):
                 break
             failure = None
             try:
-                hits = exa.jobgether_employer_leads(offers[offer_id])
+                hits = jobgether.employer_leads(offers[offer_id])
                 leads.extend(hits)
-            except exa.SearchError as exc:
+            except ExaError as exc:
                 failure = {"error": str(exc), "category": source_failure_category(failure_reason(exc))}
                 if exc.stop:
                     receipt.update(state="error", stop=True, **failure)
@@ -347,9 +372,9 @@ def run_search_agent(run_id, receipts):
         with db() as conn:
             conn.execute("""UPDATE discovery_leads SET state='pending'
                 WHERE run_id=%s AND url=ANY(%s) AND state='candidate'""", (run_id, urls))
-            exa._save_discovery(conn, run_id, receipts, receipt, leads, from_agent=True)
+            discovery_leads.save_discovery(conn, run_id, receipts, receipt, leads, from_agent=True)
         previous_searches.extend(searches)
-        if urls and exa.verify_leads(run_id, receipt if receipt.get("stop") else None, urls=urls,
+        if urls and discovery_leads.verify_leads(run_id, receipt if receipt.get("stop") else None, urls=urls,
                                     receipts=receipts, inspection_limit=DISCOVERY_MAX_INSPECTIONS, deadline=deadline):
             break
     done = {"id": "agent:done", "name": "Discovery agent", "state": "ok", "seen": 0}
@@ -357,4 +382,4 @@ def run_search_agent(run_id, receipts):
         failures.extend(history[-1] for history in lookups.values() if history and history[-1])
     _record_failures(done, failures)
     with db() as conn:
-        exa._save_discovery(conn, run_id, receipts, done, ())
+        discovery_leads.save_discovery(conn, run_id, receipts, done, ())

@@ -1,0 +1,166 @@
+"""Workday listings, opening details, and shared request pacing."""
+import json
+import re
+from contextvars import ContextVar, copy_context
+from threading import Lock
+from time import monotonic, sleep
+from urllib.error import HTTPError
+from urllib.parse import unquote, urlsplit
+
+from .. import source_http
+from .common import Adapter, SITE_SLUG, TENANT, https_parts, pages, plain
+from ..countries import COUNTRIES
+from ..telemetry import event
+
+_WORKDAY_DOMAIN = "myworkdayjobs.com"
+_WORKDAY_HOST = re.compile(rf"({TENANT})\.wd[0-9]+\.{re.escape(_WORKDAY_DOMAIN)}")
+_WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({SITE_SLUG})(/job/(?:[^/?#]+/)*[^/?#]+)")
+
+# Share one Workday request slot across tenants and workspace workers.
+_WORKDAY_LOCK = Lock()
+_WORKDAY_INTERVAL = 0.5
+_WORKDAY_INLINE_RETRY = 15
+_WORKDAY_COOLDOWN = 60
+_WORKDAY_RETRY_WINDOW = 120
+_workday_retry_until = ContextVar("workday_retry_until", default=0.0)
+_workday_ready_at = 0.0
+
+
+class WorkdayRateLimited(HTTPError):
+    def __init__(self, url, remaining, *, attempted):
+        self.attempted = attempted
+        super().__init__(url, 429, f"Workday rate limited requests. Retry in {remaining:.0f} seconds.", None, None)
+
+
+def _fetch_workday(request, timeout):
+    global _workday_ready_at
+    retrying = False
+    while True:
+        with _WORKDAY_LOCK:
+            wait = _workday_ready_at - monotonic()
+            inline_wait = _WORKDAY_INLINE_RETRY if retrying else _WORKDAY_INTERVAL
+            if wait <= inline_wait:
+                if wait > 0:
+                    sleep(wait)
+                _workday_ready_at = monotonic() + _WORKDAY_INTERVAL
+                try:
+                    return source_http.read_response(request, timeout)
+                except HTTPError as error:
+                    if error.code != 429:
+                        raise
+                    event("provider_failed", level="warn", provider="workday", reason="rate_limited", status=error.code)
+                    with error:
+                        delay = source_http.retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=5)
+                    wait = max(_WORKDAY_COOLDOWN if retrying else _WORKDAY_INTERVAL, delay)
+                    _workday_ready_at = monotonic() + wait
+                    if retrying:
+                        break
+                    retrying = True
+                    continue
+            if retrying or _workday_ready_at > _workday_retry_until.get():
+                break
+        # A long cooldown shouldn't keep another workspace from deferring its own checks.
+        sleep(wait)
+    raise WorkdayRateLimited(request.full_url, wait, attempted=retrying)
+
+
+def fetch_json(url, payload=None, *, timeout=25):
+    request = source_http.build_request(url, "application/json", payload)
+    return json.loads(_fetch_workday(request, timeout))
+
+
+def retry_context():
+    context = copy_context()
+    context.run(_workday_retry_until.set, monotonic() + _WORKDAY_RETRY_WINDOW)
+    return context
+
+
+def _workday_lead(parts, path):
+    host = parts.hostname
+    if (tenant := _WORKDAY_HOST.fullmatch(host)) and (match := _WORKDAY_POSTING.fullmatch(path)):
+        site, external = match.groups()
+        if any(unquote(piece) in (".", "..") or re.search(r"[/\\?#]", unquote(piece)) for piece in external.split("/")[2:]):
+            return None
+        req = external.rsplit("/", 1)[-1].rsplit("_", 1)[-1]
+        if not re.fullmatch(r"[A-Za-z0-9-]+", req):
+            return None
+        # Some Workday public URLs append the posting revision to a requisition.
+        req = re.sub(r"^([A-Za-z]+\d+)-\d+$", r"\1", req)
+        board = f"https://{host}/wday/cxs/{tenant[1]}/{site}/jobs"
+        return tenant[1], board, req.lower()
+    return None
+
+
+def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=()):
+    targets = {"/job/" + path.split("/job/", 1)[1] for path in exact.values()}
+    if not exact_only:
+        board = source["url"]
+        candidates = {}
+        # Workday reports the board total only on the first page.
+        for row in pages(lambda offset: fetch_json(board, {"limit": 20, "offset": offset,
+                          "searchText": "", "appliedFacets": {}}), "jobPostings", "total",
+                          lambda row: row["externalPath"], first_page_total=True):
+            path = row["externalPath"]
+            if not isinstance(path, str) or not path.startswith("/job/"):
+                raise ValueError("Invalid Workday listing path")
+            candidates[path] = row.get("title") if isinstance(row.get("title"), str) else ""
+        skipped = skip_titles(candidates.values()) if skip_titles else set()
+        parts, site = urlsplit(board), board.split("/")[-2]
+        for path, title in candidates.items():
+            if title not in skipped:
+                targets.add(path)
+                continue
+            lead = _workday_lead(parts, f"/{site}{path}")
+            if not lead or ADAPTER.posting_key("workday", board, lead[2]) in known_keys:
+                targets.add(path)
+    return sorted(targets)
+
+
+def _workday_detail(source, path):
+    board = source["url"][:-len("/jobs")]
+    parts = urlsplit(board)
+    site = parts.path.rsplit("/", 1)[-1]
+    public_url = f"https://{parts.hostname}/{site}{path}"
+    if not _workday_lead(https_parts(public_url), f"/{site}{path}"):
+        raise ValueError("Invalid Workday opening path")
+    try:
+        data = fetch_json(board + path)
+    except HTTPError as exc:
+        if exc.code == 403:
+            try:
+                if json.loads(exc.read(4096)).get("errorCode") == "S22":
+                    return None
+            except (ValueError, AttributeError):
+                pass
+        raise
+    info = data.get("jobPostingInfo") if isinstance(data, dict) else None
+    if not isinstance(info, dict):
+        raise ValueError("Invalid Workday posting response")
+    if info.get("posted") is False or info.get("canApply") is False:
+        return None
+    job_id, description = info.get("jobReqId"), info.get("jobDescription")
+    if not job_id or not info.get("title") or not description:
+        raise ValueError("Workday posting lacks an ID, title or description")
+    primary = info.get("location")
+    # Workday's country describes the primary job location, not the additional options.
+    country = (info.get("jobRequisitionLocation") or {}).get("country") or info.get("country") or {}
+    country_name = COUNTRIES["names"].get(country.get("alpha2Code")) or country.get("descriptor")
+    if primary and country_name and country_name.casefold() not in primary.casefold():
+        primary = f"{primary}, {country_name}"
+    locations = [primary, *(info.get("additionalLocations") or [])]
+    places = [plain(value) for value in locations if isinstance(value, str) and value.strip()]
+    workplace = {"partially remote": "Hybrid", "hybrid": "Hybrid", "on-site": "OnSite", "onsite": "OnSite",
+                 "remote": "Remote", "fully remote": "Remote"}.get(str(info.get("remoteType", "")).casefold())
+    return {"id": str(job_id), "title": info["title"], "url": public_url,
+            "company": data.get("hiringOrganization"),
+            "applyUrl": public_url + "/apply", "description": description,
+            "place_labels": places, "screening_locations": places,
+            "workplaceType": workplace if len(places) <= 1 else None,
+            "first_published": info.get("startDate"), "timeType": info.get("timeType")}
+
+
+ADAPTER = Adapter(
+    (_WORKDAY_HOST, re.compile(rf"/wday/cxs/({TENANT})/{SITE_SLUG}/jobs/?"), ""),
+    detail_targets=_workday_targets, fetch_detail=_workday_detail, lead=_workday_lead,
+    search_domains=(_WORKDAY_DOMAIN,),
+)

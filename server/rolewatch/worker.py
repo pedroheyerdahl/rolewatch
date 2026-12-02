@@ -14,12 +14,13 @@ from openai import APIConnectionError, APIError, APIStatusError
 from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
-from .collector import PartialBoardRead, ats_lead, collect, collect_boards, retry_after_seconds
+from .collector import PartialBoardRead, ats_lead, collect, collect_boards
 from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured
 from .criteria import search_setup_error
 from .discovery import discovery_run
 from .graph import ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
 from .schedule import due_slot, schedule_zone
+from .source_http import retry_after_seconds
 from .store import (APPLIED_STATUSES, bind_workspace, database_url, db, digest, enqueue_run, ingest_posting,
                     initialize, profile_data, record_presence, record_status, require_workspace_schema,
                     reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run, watch_board)

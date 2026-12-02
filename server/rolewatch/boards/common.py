@@ -1,0 +1,193 @@
+"""Shared board adapter configuration, URL matching, and posting fields."""
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from html import unescape
+from html.parser import HTMLParser
+from urllib.parse import unquote, urlsplit
+
+_HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
+_HIDDEN_TAGS = ("script", "style", "noscript", "svg")
+_BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
+TENANT = r"[a-z0-9][a-z0-9-]{0,62}"
+SITE_SLUG = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
+
+
+class VisibleText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.hidden = 0
+
+    def _tag(self, tag, step):
+        if tag in _HIDDEN_TAGS:
+            self.hidden = max(0, self.hidden + step)
+        elif not self.hidden and tag in _BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_starttag(self, tag, attrs):
+        self._tag(tag, 1)
+
+    def handle_endtag(self, tag):
+        self._tag(tag, -1)
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def plain(value):
+    text = str(value or "")
+    # Greenhouse and Word can wrap escaped markup inside an HTML fragment.
+    for _ in range(4):
+        if _HTML_TAG.search(text):
+            parser = VisibleText()
+            parser.feed(text)
+            parser.close()
+            text = "".join(parser.parts)
+        else:
+            decoded = unescape(text)
+            if decoded == text:
+                break
+            text = decoded
+    lines = [re.sub(r"\s+", " ", line).strip() for line in text.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+def format_description(fields):
+    # Remove exact duplicates and format variants contained in a more complete field.
+    cleaned = []
+    for label, value in fields:
+        text = plain(value)
+        if not text: continue
+        norm = re.sub(r"\W+", " ", text.casefold()).strip()
+        if any(norm == old_norm or (norm and norm in old_norm) for _, old_norm, _ in cleaned):
+            continue
+        cleaned = [(l, n, t) for l, n, t in cleaned if not (n and n in norm)]
+        cleaned.append((label, norm, text))
+    return "\n\n".join(f"{label}:\n{text}" if label and label != "Role" else text for label, _, text in cleaned)
+
+
+def extended_description(raw):
+    fields = [("Role", raw.get("description") or raw.get("descriptionPlain")),
+              ("Opening", raw.get("opening") or raw.get("openingPlain")),
+              ("Description", raw.get("descriptionBody") or raw.get("descriptionBodyPlain"))]
+    for item in raw.get("lists", []) or []:
+        if isinstance(item, dict):
+            content = item.get("content") or item.get("text")
+            label = item.get("text") if item.get("content") else item.get("title") or "Details"
+            fields.append((plain(label), content))
+    fields += [("Additional information", raw.get("additionalPlain") or raw.get("additional")),
+               ("Compensation", raw.get("salaryDescriptionPlain") or raw.get("salaryDescription"))]
+    return format_description(fields)
+
+
+def _board_description(raw):
+    return plain(raw.get("content") or raw.get("description"))
+
+
+@dataclass(frozen=True)
+class Adapter:
+    route: tuple[tuple[str, ...] | re.Pattern[str], re.Pattern[str], str]
+    opening: tuple[str, str, str | None] | None = None
+    public_host: tuple[str, ...] | None = None
+    search_domains: tuple[str, ...] = ()
+    lead: Callable | None = None
+    places: Callable = lambda raw: raw.get("place_labels", [])
+    description: Callable = _board_description
+    salary: Callable = lambda _raw: ("Not disclosed", None)
+    screening: Callable | None = None
+    read_board: Callable | None = None
+    list_rows: Callable | None = None
+    merge_openings: Callable | None = None
+    detail_targets: Callable | None = None
+    fetch_detail: Callable | None = None
+
+    def posting_key(self, kind: str, board_url: str, requisition: str) -> str:
+        board = urlsplit(board_url)
+        slug = unquote(self.route[1].fullmatch(board.path).group(1))
+        if self.fetch_detail:
+            slug = board.hostname.split(".")[0] if kind == "breezy" else slug.lower()
+        return f"{kind}:{board.hostname}:{slug}:{requisition}"
+
+
+def https_parts(value):
+    """Split an HTTPS URL that has a plain host: no credentials and no explicit port."""
+    if not isinstance(value, str):
+        raise ValueError("Not an HTTPS URL")
+    parts = urlsplit(value.strip())
+    if (parts.scheme != "https" or not parts.hostname or parts.username is not None
+            or parts.password is not None or parts.port is not None):
+        raise ValueError("Not an HTTPS URL")
+    return parts
+
+
+def matches_host(hosts, host):
+    return hosts.fullmatch(host) if isinstance(hosts, re.Pattern) else host in hosts
+
+
+def url_parts(url):
+    if not isinstance(url, str) or len(url) > 2048 or re.search(r"\s|[\\\x00-\x1f]", url):
+        return None
+    try:
+        parts = https_parts(url)
+    except ValueError:
+        return None
+    return parts if parts.netloc.lower() == parts.hostname and "." in parts.hostname else None
+
+
+def opening_path(parts):
+    return re.sub(r"/(?:apply|application)$", "", parts.path.rstrip("/"))
+
+
+def match_opening(adapter, parts, path):
+    """Return the company, board URL, and requisition for a recognized posting."""
+    if adapter.lead and (lead := adapter.lead(parts, path)):
+        return lead
+    if adapter.opening:
+        pattern, endpoint, company = adapter.opening
+        host = parts.hostname
+        if matches_host(adapter.public_host or adapter.route[0], host) and (match := re.fullmatch(pattern, path)):
+            name = company or match.groupdict().get("company") or host.split(".")[0]
+            return name, endpoint.format(host=host, name=name), match["req"].lower()
+    return None
+
+
+def exact_routes(source, adapter, urls, *, strict):
+    routes = {}
+    for url in urls:
+        try:
+            parts = https_parts(url)
+        except ValueError:
+            if strict:
+                raise
+            continue
+        path = opening_path(parts)
+        lead = match_opening(adapter, parts, path)
+        if not lead or lead[1].casefold() != source["url"].casefold():
+            if strict:
+                raise ValueError("Opening link does not belong to this board")
+            continue
+        routes[lead[2]] = path
+    return routes
+
+
+def pages(fetch, rows_key, total_key, identity, *, first_page_total=False):
+    offset, seen = 0, set()
+    while True:
+        payload = fetch(offset)
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid paginated ATS response")
+        rows = payload.get(rows_key)
+        if offset == 0 or not first_page_total:
+            total = payload.get(total_key)
+        if not isinstance(rows, list) or not isinstance(total, int) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError("Invalid paginated ATS response")
+        keys = {identity(row) for row in rows}
+        if (not rows and offset < total) or (keys and keys <= seen):
+            raise ValueError("ATS pagination stopped before the listing was complete")
+        seen.update(keys)
+        yield from rows
+        offset += len(rows)
+        if offset >= total:
+            return
