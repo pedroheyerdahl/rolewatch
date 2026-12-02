@@ -6,7 +6,7 @@ Apply these rules when planning, implementing, or reviewing a change.
 
 See [the architecture](docs/ARCHITECTURE.md) for service boundaries. For hosted
 deploys, migrations, backfills, or restores, read
-[Hosted deployment](docs/ARCHITECTURE.md#hosted-deployment).
+[the operations guide](docs/OPERATIONS.md).
 
 - Inbox and settings UI live in `web/app/`. API behavior starts in
   `server/rolewatch/api.py`.
