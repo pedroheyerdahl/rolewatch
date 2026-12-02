@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent, KeyboardEvent } from 'react';
 import type { Criteria } from './types';
-import { api, apiQuery, send } from './api-client';
+import { apiQuery, send } from './api-client';
 import { PayRange } from './pay-range';
 
 const employmentTypes = [
@@ -53,12 +53,7 @@ export function CriteriaEditor({ active, continueOnSave }: {
     subscribed: active,
   });
   const countries = useQuery({
-    queryKey: ['countries', 'regions'],
-    queryFn: async ({ signal }) => {
-      const data = await api<LocationCatalog>('countries?include_regions=true', { signal });
-      if (!data.countries || !Object.keys(data.countries).length) throw new Error('Countries unavailable');
-      return data;
-    },
+    ...apiQuery<LocationCatalog>('countries'),
     enabled: active,
     subscribed: active,
   });
@@ -94,7 +89,6 @@ export function CriteriaEditor({ active, continueOnSave }: {
   const busy = save.isPending;
   const loadingSuggestions = suggestions.isPending;
   const suggestionStatus = suggestions.isSuccess ? 'Suggestions are ready to edit below.' : '';
-  const ready = !!criteria && !!locationCatalog;
 
   const loadError = criteriaQuery.error?.message ?? (countries.isError ? 'Could not load countries.' : '');
   if (loadError) return <section className="page-section">
@@ -109,18 +103,18 @@ export function CriteriaEditor({ active, continueOnSave }: {
     setDraft(next);
     if (!busy) save.reset();
   }
-  function submit(event: FormEvent<HTMLFormElement>) {
+  const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (criteria && !busy && !loadingSuggestions) {
+    if (!busy && !loadingSuggestions) {
       save.mutate({ criteria, returnAfterSave: !!continueOnSave, submittedFrom: window.location.search });
     }
-  }
+  };
 
   const { countries: countryNames, regions, subregions } = locationCatalog;
   const countryOptions = Object.entries(countryNames).sort((a, b) => a[1].localeCompare(b[1]));
-  const authorized = [...new Set(criteria.authorized)];
+  const { authorized, employer_locations: locations, employment_types: selectedEmploymentTypes,
+    excluded_posting_languages: selectedLanguages } = criteria;
   const availableCountries = countryOptions.filter(([code]) => code !== criteria.residence && !authorized.includes(code));
-  const locations = criteria.employer_locations || [];
   const locationNames = { ...countryNames, ...regions, ...subregions };
   const query = locationSearch.trim().toLowerCase();
   const nameQuery = countryAliases.get(query) ?? query;
@@ -131,7 +125,6 @@ export function CriteriaEditor({ active, continueOnSave }: {
   ] as const;
   const locationResults = locationGroups.map(([label, options]) => ({ label, matches: options.filter(([code, name]) =>
     code.toLowerCase() === query || name.toLowerCase().includes(nameQuery)) })).filter(({ matches }) => matches.length);
-  const selectedLanguages = criteria.excluded_posting_languages || [];
   const languageOptions = languageCodes.map(code => [code, languageNames.of(code) || code] as const)
     .sort((a, b) => a[1].localeCompare(b[1]));
   return <section className="page-section">
@@ -180,7 +173,7 @@ export function CriteriaEditor({ active, continueOnSave }: {
         </div> : <button type="button" className="quiet" disabled={!availableCountries.length}
           onClick={() => setAddingCountry(true)}>Add country</button>}
         <div className="brief-chips">{authorized.map(code => <span className="brief-chip" key={code}>
-          {countryNames[code] || code}<button type="button" aria-label={`Remove ${code} authorization`}
+          {countryNames[code]}<button type="button" aria-label={`Remove ${code} authorization`}
             onClick={() => onChange({ ...criteria, authorized: authorized.filter(item => item !== code) })}>×</button>
         </span>)}</div>
         <p className="field-help">For remote roles, Rolewatch checks whether you can work from your country of residence. Jobs with unclear location rules can still appear in your inbox.</p>
@@ -189,7 +182,7 @@ export function CriteriaEditor({ active, continueOnSave }: {
         <h3 id="employer-location-heading">Employer headquarters</h3>
         <p>Use this filter to choose where the employer is based. Jobs with unconfirmed headquarters can still appear in your inbox.</p>
         <details className="location-picker">
-          <summary>{locations.length ? locations.map(code => locationNames[code] || code).join(', ') : 'Any headquarters'}</summary>
+          <summary>{locations.length ? locations.map(code => locationNames[code]).join(', ') : 'Any headquarters'}</summary>
           <div className="location-picker-options">
             <label>Search countries or regions
               <input type="search" value={locationSearch} onChange={event => setLocationSearch(event.target.value)}
@@ -211,9 +204,9 @@ export function CriteriaEditor({ active, continueOnSave }: {
         <fieldset className="criteria-checkboxes"><legend>Employment types</legend>
           <p>Leave all unchecked to include every type. Jobs with unclear employment terms can still appear in your inbox.</p>
           {employmentTypes.map(([value, label]) => <label className="check-option" key={value}>
-            <input type="checkbox" checked={(criteria.employment_types || []).includes(value)} onChange={event => onChange({ ...criteria,
-              employment_types: event.target.checked ? [...(criteria.employment_types || []), value]
-                : (criteria.employment_types || []).filter(item => item !== value) })} />{label}
+            <input type="checkbox" checked={selectedEmploymentTypes.includes(value)} onChange={event => onChange({ ...criteria,
+              employment_types: event.target.checked ? [...selectedEmploymentTypes, value]
+                : selectedEmploymentTypes.filter(item => item !== value) })} />{label}
           </label>)}
         </fieldset>
         <label>Exclude job postings written in
@@ -228,7 +221,7 @@ export function CriteriaEditor({ active, continueOnSave }: {
           {languageNames.of(code) || code}<button type="button" aria-label={`Remove ${languageNames.of(code) || code} language exclusion`}
             onClick={() => onChange({ ...criteria, excluded_posting_languages: selectedLanguages.filter(item => item !== code) })}>×</button>
         </span>)}</div>
-        <label className="check-option"><input type="checkbox" checked={!!criteria.exclude_local_payroll} aria-describedby="local-payroll-help"
+        <label className="check-option"><input type="checkbox" checked={criteria.exclude_local_payroll} aria-describedby="local-payroll-help"
           onChange={event => onChange({ ...criteria, exclude_local_payroll: event.target.checked })} />
           Hide jobs requiring local payroll in my country</label>
         <p id="local-payroll-help" className="field-help">AI screening applies this filter when the posting explicitly requires local payroll. Jobs that also offer a contract option in your country can still appear.</p>
