@@ -8,6 +8,7 @@ from typing import Literal
 from langchain.chat_models import init_chat_model
 from pydantic import BaseModel, Field
 
+from .telemetry import stage
 from . import exa
 from .collector import _COUNTRIES
 from .criteria import EMPLOYER_LOCATION_NAMES, Term, criteria_from
@@ -154,7 +155,8 @@ def run_search_agent(run_id, receipts):
                 "lead_states": states, "leads": [
                     {"id": i, "title": row["title"], "excerpt": row["highlight"], "state": row["state"]}
                     for i, row in enumerate(rows, 1)]}
-        step = decide.invoke([("system", PROMPT), ("human", json.dumps(data, ensure_ascii=False))])
+        with stage("discovery_model", provider="model"):
+            step = decide.invoke([("system", PROMPT), ("human", json.dumps(data, ensure_ascii=False))])
         urls = choose_leads(rows, step.inspect, MAX_INSPECTIONS - inspected)
         lookup_ids = [i for i in dict.fromkeys(step.resolve_jobgether) if i in offers][:lookups_left]
         query_info = next_search(step, step_receipts) if searches < MAX_SEARCHES else None

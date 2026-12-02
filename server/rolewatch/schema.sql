@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS runs_recent ON runs ((kind='demo'), created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS runs_search_recent ON runs (created_at DESC, id DESC) WHERE kind='search';
+CREATE INDEX IF NOT EXISTS runs_queued_created ON runs (created_at) WHERE state='queued';
 CREATE TABLE IF NOT EXISTS jobs (
     id text PRIMARY KEY,
     title text NOT NULL,

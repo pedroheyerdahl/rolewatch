@@ -14,6 +14,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
 from psycopg.types.json import Jsonb
 
+from .telemetry import context, event, stage
 from .auth import pilot_enabled
 from .criteria import criteria_from
 from .collector import DETAIL_BOARDS, ats_lead, collect, posting_key
@@ -26,7 +27,6 @@ from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_
                     initialize, initialize_pilot, posting_id, profile_data, record_presence, record_status, search_rule,
                     search_times, settle_run, watch_board)
 
-LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
 # Assessments wait on the model, so a few run at once.
 CONCURRENT_ASSESSMENTS = 4
@@ -96,9 +96,9 @@ def source_run(run):
     for start in range(0, len(pending), 4):
         with ThreadPoolExecutor(max_workers=4) as pool:
             fetching = {pool.submit(collect_board, source, **({"residence": residence} if residence != "BR" else {}), **({"known_urls": known[source["id"]]}
-                if known[source["id"]] else {})): source for source in pending[start:start + 4]}
+                if known[source["id"]] else {})): (source, time.monotonic()) for source in pending[start:start + 4]}
             for future in as_completed(fetching):
-                source = fetching[future]
+                source, started = fetching[future]
                 receipt = {"id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
                 try:
                     postings = future.result()
@@ -118,23 +118,30 @@ def source_run(run):
                             (Jsonb(receipts + [receipt]), len(postings), new, run["id"]),
                         )
                 except Exception as exc:
-                    LOG.exception("Could not collect %s", source["name"])
+                    event("collection_failed", level="error", run_id=str(run["id"]), stage="collection", reason="source_failed")
                     receipt.update(state="error", seen=0, error=f"{type(exc).__name__}: {str(exc)[:300]}")
                     with db() as conn:
                         conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts + [receipt]), run["id"]))
+                event("collection_completed", run_id=str(run["id"]), stage="collection",
+                      kind=source.get("kind") if source.get("kind") in {"greenhouse", "lever", "ashby", "workable", "workday", "smartrecruiters"} else "other",
+                      outcome=receipt["state"], seen=receipt["seen"],
+                      duration_ms=round((time.monotonic() - started) * 1000))
                 receipts.append(receipt)
 
 
 def process_run(run):
     if run["kind"] == "links":
-        verify_leads(run["id"])
+        with stage("verify_leads"):
+            verify_leads(run["id"])
     else:
-        source_run(run)
+        with stage("collection"):
+            source_run(run)
     if run["kind"] == "search":
         with db() as conn:
             run = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
-        discovery_run(run)
-    with db() as conn:
+        with stage("discovery"):
+            discovery_run(run)
+    with stage("settle_run"), db() as conn:
         settle_run(conn, run["id"], collected=True)
 
 
@@ -196,9 +203,10 @@ def assess(task, graph):
                 settle_run(conn, task["run_id"])
         return
     try:
-        process_assessment(task, graph)
+        with context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]):
+            with stage("assessment", attempt=task["attempts"]):
+                process_assessment(task, graph)
     except Exception as exc:
-        LOG.exception("Assessment failed for %s", task["version"])
         with db() as conn:
             conn.execute(
                 "UPDATE assessments SET state=%s,error=%s WHERE version=%s",
@@ -237,12 +245,16 @@ def scheduled_run(now, started_at, times, rule=None):
         """, (slot, midnight)).fetchone()
         if due["due"]:
             # Public discovery runs once a day. Later slots only refresh the watched boards.
-            enqueue_run(conn, "live" if due["searched_today"] else "search")
+            kind = "live" if due["searched_today"] else "search"
+            run_id = enqueue_run(conn, kind)
+            event("run_queued", run_id=str(run_id), kind=kind, outcome="scheduled",
+                  queue_age_ms=max(0, round((now - slot).total_seconds() * 1000)))
 
 
 def recover_work(conn):
-    conn.execute("UPDATE runs SET state='queued' WHERE state='running'")
-    conn.execute("UPDATE assessments SET state='queued' WHERE state='running'")
+    runs = conn.execute("UPDATE runs SET state='queued' WHERE state='running'").rowcount
+    assessments = conn.execute("UPDATE assessments SET state='queued' WHERE state='running'").rowcount
+    event("worker_recovered", recovered_runs=runs, recovered_assessments=assessments)
     # Employers the candidate applied to demonstrably post wanted roles.
     for job in conn.execute("""SELECT id,url,company,status FROM jobs
         WHERE duplicate_of IS NULL AND status<>'Not applied yet'""").fetchall():
@@ -296,6 +308,13 @@ def check_schedule(state: WorkerState, now: datetime, tick: float):
         rule = search_rule(conn)
         times = [] if rule else [datetime.strptime(value, "%H:%M").time() for value in search_times(conn)]
         prune_completed_checkpoints(conn)
+        backlog = conn.execute("""SELECT
+            (SELECT count(*) FROM runs WHERE state='queued') AS queued_runs,
+            (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,
+            (SELECT EXTRACT(EPOCH FROM now()-min(created_at))*1000 FROM runs WHERE state='queued') AS oldest_run_ms
+        """).fetchone()
+        event("worker_heartbeat", queued_runs=backlog["queued_runs"], queued_assessments=backlog["queued_assessments"],
+              queue_age_ms=round(backlog["oldest_run_ms"]) if backlog["oldest_run_ms"] is not None else None)
     if not rule and state.times is not None and times != state.times:
         state.started_at = now
     state.times = times
@@ -320,19 +339,22 @@ def work_once(pool, graph=None):
         else:
             assess_batch(pool, tasks, graph)
     elif run:
-        try:
-            process_run(run)
-        except Exception:
-            LOG.exception("Run failed for %s", run["id"])
-            with db() as conn:
-                conn.execute("UPDATE runs SET state='error', error='Run could not finish', finished_at=now() "
-                             "WHERE id=%s", (run["id"],))
+        with context(run_id=str(run["id"])):
+            event("run_claimed", kind=run["kind"],
+                  queue_age_ms=max(0, round((datetime.now(run["created_at"].tzinfo) - run["created_at"]).total_seconds() * 1000)))
+            try:
+                with stage("run", kind=run["kind"]):
+                    process_run(run)
+            except Exception:
+                with db() as conn:
+                    conn.execute("UPDATE runs SET state='error', error='Run could not finish', finished_at=now() "
+                                 "WHERE id=%s", (run["id"],))
     return bool(run or tasks)
 
 
 def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, tick: float) -> bool:
     try:
-        with bind_workspace(workspace_id):
+        with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
             if not state.ready:
                 with PostgresSaver.from_conn_string(database_url()) as saver:
                     prepare_workspace(saver)
@@ -340,7 +362,7 @@ def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, 
             check_schedule(state, now, tick)
             return work_once(pool)
     except Exception:
-        LOG.exception("Workspace worker pass failed for %s", workspace_id)
+        event("worker_pass_failed", level="error", workspace_id=str(workspace_id), reason="workspace_pass_failed")
         state.ready = False
         state.retry_at = tick + 30
         return False

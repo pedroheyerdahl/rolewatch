@@ -30,7 +30,8 @@ def test_replay_screens_the_demo_and_preserves_applications(disposable_database,
         monkeypatch.setattr(replay, "urlopen", open_request)
         replay.main()
 
-    summary = json.loads(capsys.readouterr().out)
+    output = capsys.readouterr().out
+    summary = json.loads(output[output.rfind("{\n"):])
     assert summary["labels_matched"] == len(DEMO_LABELS)
     assert summary["replay_new_versions"] == 0
     assert summary["application_preserved"]

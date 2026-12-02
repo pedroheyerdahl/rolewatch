@@ -1,6 +1,8 @@
 """Local HTTP interface for Rolewatch."""
 import json
 import os
+import time
+from uuid import UUID, uuid4
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Literal
@@ -8,10 +10,16 @@ from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.responses import JSONResponse
 from openai import OpenAIError
+from opentelemetry.trace import StatusCode
+from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, field_validator
 
+from .telemetry import context, event, http_span, stage
 from . import resume
 from .auth import authenticated_workspace, pilot_enabled, workos_config
 from .baseline import router as baseline_router
@@ -50,6 +58,46 @@ async def use_connection_pool(request: Request):
 
 app = FastAPI(title="Rolewatch", lifespan=lifespan,
               dependencies=[Depends(use_connection_pool), Depends(authenticated_workspace)])
+
+
+@app.middleware("http")
+async def observe_request(request: Request, call_next):
+    try:
+        request_id = str(UUID(request.headers.get("x-request-id", "")))
+    except ValueError:
+        request_id = str(uuid4())
+    started = time.monotonic()
+    status = 500
+    with context(request_id=request_id), http_span(request.headers) as span:
+        span.set_attribute('rolewatch.request_id', request_id)
+        try:
+            try:
+                response = await call_next(request)
+            except Exception as exc:
+                request.state.reason = "database_error" if isinstance(exc, DatabaseError) else "unhandled_error"
+                response = JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+            status = response.status_code
+            span.set_attribute('http.response.status_code', status)
+            if status >= 500:
+                span.set_status(StatusCode.ERROR)
+            response.headers["x-request-id"] = request_id
+            return response
+        finally:
+            route = request.scope.get("route")
+            span.set_attribute('http.route', getattr(route, "path", "unmatched"))
+            event("request_completed", level="error" if status >= 500 else "info",
+                  method=request.method if request.method in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} else "OTHER",
+                  route=getattr(route, "path", "unmatched"), status=status,
+                  reason=getattr(request.state, "reason", None),
+                  duration_ms=round((time.monotonic() - started) * 1000))
+
+
+@app.exception_handler(RequestValidationError)
+async def observe_validation(request: Request, exc: RequestValidationError):
+    request.state.reason = "validation_error"
+    return await request_validation_exception_handler(request, exc)
+
+
 app.include_router(baseline_router)
 Workspace = Literal["real", "demo"]
 
@@ -501,7 +549,9 @@ def run(request: RunRequest):
         existing = conn.execute(
             "SELECT id FROM runs WHERE kind=%s AND state IN ('running','queued','screening') LIMIT 1", (request.kind,),
         ).fetchone()
-        return {"id": existing["id"] if existing else enqueue_run(conn, request.kind)}
+        run_id = existing["id"] if existing else enqueue_run(conn, request.kind)
+        event("run_queued", run_id=str(run_id), kind=request.kind, outcome="existing" if existing else "queued")
+        return {"id": run_id}
 
 
 RECENT_RUNS = "FROM runs WHERE (kind='demo')=%s ORDER BY created_at DESC, id DESC"
@@ -691,17 +741,21 @@ def get_criteria():
 
 
 @app.post("/api/profile/work-suggestions")
-def work_suggestions(request: SearchTargetPrompt):
+def work_suggestions(request: SearchTargetPrompt, http_request: Request):
     model = os.getenv("ROLEWATCH_MODEL", "").strip()
     if not model:
+        http_request.state.reason = "model_unconfigured"
         raise HTTPException(503, "AI suggestions are unavailable until a search model is configured.")
     with db() as conn:
         data = profile_data(conn)
     if not any(data.get(key) for key in ("facts", "work_history", "education", "certifications")):
+        http_request.state.reason = "profile_evidence_missing"
         raise HTTPException(422, "Import a résumé or add and save profile experience first.")
     try:
-        return suggest_search_targets(model, data, request.prompt)
+        with stage("search_suggestions", provider="model"):
+            return suggest_search_targets(model, data, request.prompt)
     except (OpenAIError, ValueError) as exc:
+        http_request.state.reason = "suggestions_failed"
         raise HTTPException(502, "AI could not suggest search targets. Try again.") from exc
 
 
@@ -742,13 +796,16 @@ async def create_resume_preview(request: Request):
     content_type = request.headers.get("content-type", "").split(";")[0]
     docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     if content_type not in ("application/pdf", docx, "text/plain", "application/json"):
+        request.state.reason = "unsupported_content_type"
         raise HTTPException(415, "Choose a PDF, DOCX, or TXT file.")
     limit = resume.MAX_RESUME_TEXT * 6 + 1000 if content_type == "application/json" else resume.MAX_PDF_BYTES
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > limit:
+            request.state.reason = "resume_too_large"
             raise HTTPException(413, "The résumé exceeds the import size limit.")
         body.extend(chunk)
+    phase = "parse"
     try:
         if content_type == "application/pdf":
             text = await run_in_threadpool(resume.pdf_text, bytes(body))
@@ -763,10 +820,18 @@ async def create_resume_preview(request: Request):
             data = json.loads(body)
             text = data.get("text") if isinstance(data, dict) else None
             filename = "Pasted résumé"
-        return await run_in_threadpool(preview_resume, text, filename)
+        phase = "preview"
+        with stage("resume_preview"):
+            return await run_in_threadpool(preview_resume, text, filename)
     except RuntimeError as exc:
+        request.state.reason = "resume_dependency_unavailable"
         raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
+        reasons = {
+            "A suggested experience statement is not supported by the résumé.": "resume_experience_unsupported",
+            "A suggested skill is not supported by the résumé.": "resume_skill_unsupported",
+        }
+        request.state.reason = reasons.get(str(exc), "resume_parse_invalid" if phase == "parse" else "resume_invalid")
         raise HTTPException(422, str(exc)) from exc
 
 

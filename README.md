@@ -78,3 +78,5 @@ To exercise screening and review recovery across a worker restart, run the synth
 ```sh
 uv run --locked --python 3.12 --directory server python ../scripts/replay.py --restart-worker --project rolewatch-test --api http://127.0.0.1:8139
 ```
+
+For production logs and worker health checks, see [Observability](docs/OBSERVABILITY.md).

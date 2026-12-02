@@ -16,6 +16,8 @@ dependencies = [
   "pypdf>=7,<8",
   "publicsuffixlist>=1,<2",
   "pyjwt[crypto]>=2.12,<3",
+  "opentelemetry-sdk>=1.38,<2",
+  "opentelemetry-exporter-otlp-proto-http>=1.38,<2",
 ]
 
 [dependency-groups]
