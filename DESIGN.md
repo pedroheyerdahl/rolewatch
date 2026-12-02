@@ -13,15 +13,43 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 
 ## Style defaults
 
-The `:root` block in [`styles.css`](web/app/styles.css) holds the colors, type,
-corner radii, and shadows for the current light theme. Read the nearest screen
-and its shared styles before adding UI. Reuse the named roles and existing
-controls. Keep a screen's layout and spacing with its own rules.
+The approved Job inbox is the visual reference for Rolewatch. Use a framed
+workspace with a distinct, rounded detail pane on desktop. Give the detail
+pane more width than the queue, and align location and pay across queue rows.
+Keep the phone queue and the opened detail view as separate steps, and
+return focus to the opening when details close.
 
-Use neutral surfaces for the workspace and reserve the accent for actions
-and selection. Pair status color with a text label. Group information with
-alignment, spacing, and dividers. Keep keyboard focus visible and give
-icon-only actions an accessible name.
+Use DM Sans for interface text, the wordmark, and job titles. Set queue
+titles at 18px semibold and the selected title at 26–38px bold. Let long
+titles wrap, give evidence prose generous line spacing, and put location,
+pay, and the primary action close to the title.
+
+Use predominantly white surfaces in light mode and near-black surfaces in
+dark mode. Distinguish the frame and detail pane with subtle surface colors
+and borders. Use forest green for the primary action and a green tint for
+selection. Use neutral outlined buttons for supporting actions. Indigo
+marks keyboard focus and the Submitted badge through distinct style roles.
+Use a consistent set of outline icons beside workspace navigation labels
+and for search, filters, and mobile back. Use text labels alone for View job
+description and Mark applied. Pair the Submitted checkmark with its text
+label. Keep keyboard focus visible and give icon-only controls accessible
+names.
+
+The `:root` block in [`styles.css`](web/app/styles.css) holds the shared color,
+type, and corner roles. Reuse them when applying the inbox's visual language
+to Applications, Search runs, and Settings. In the inbox, the posting link
+leads while reviewing an opening. Run search leads when the inbox is empty.
+Restore leads when reviewing a skipped or screened-out opening.
+
+Keep action confirmations and Undo beside the controls that triggered them.
+When a job moves out of the current queue, place the confirmation above the
+remaining openings. Use the same checkmark and short feedback transition
+for successful saves in Settings. Show checked options with a green tint
+and keep native control semantics and visible keyboard focus. Use brief
+motion and honor reduced-motion preferences.
+
+Put appearance and sign-in actions in the avatar’s Account menu. Keep the
+professional Profile, Search preferences, and Schedule under Settings.
 
 ## Review the changed flow
 
@@ -69,8 +97,7 @@ browser job logs and reproduce the failing test locally with `--trace on`.
 Use the same capture command on the baseline and each design preview. It opens
 the real app with fictional jobs and saves the desktop inbox, desktop
 Applications, phone queue, and phone details under both browser color
-preferences. The current light-only app renders its light theme under either
-preference.
+preferences.
 
 ```sh
 cd web

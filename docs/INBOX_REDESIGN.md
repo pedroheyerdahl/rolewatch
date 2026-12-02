@@ -6,7 +6,7 @@ Keep the split queue and detail pane on desktop and the open-and-return flow
 on phones. Use this screen to establish the visual language for the rest of
 Rolewatch. See [the product vision](../PRODUCT.md) and [current design guidance](../DESIGN.md).
 
-## 1. Compare two directions
+## 1. Compare and refine the inbox
 
 1. Capture the current app with the [inbox review command](../DESIGN.md#capture-the-inbox).
    The fixture includes a strong match, a long title with unconfirmed pay and
@@ -32,6 +32,23 @@ Use [Impeccable](https://impeccable.style/) for a visual critique of the
 working previews. Ask the reviewer to identify the few changes that would
 most improve scanning or decision-making. Use the rendered previews to
 make the direction decision.
+
+The initial comparison settled the starting point: the rounded workspace and
+separate detail pane from Framed, with the DM Sans wordmark and title scale
+from Flat. Use that inbox as the reference for further comparisons.
+
+Run focused comparisons in this order:
+
+1. **Layout.** The inbox uses the reference split with location and pay
+   aligned across queue rows. The selected opening has the wider pane.
+2. **Icons.** Use outline icons with workspace navigation labels and the
+   search, filters, and mobile back controls. A checkmark reinforces the
+   Submitted badge. Use text alone for View job description and Mark applied.
+3. **Type.** Use smaller, semibold queue titles and a larger, bold detail
+   title. Give evidence prose more line spacing.
+4. **Accents.** Use forest green for primary actions and selection, and
+   indigo for keyboard focus and Submitted. Use neutral controls for
+   supporting actions.
 
 ## 2. Implement the chosen direction
 
@@ -74,8 +91,8 @@ make the direction decision.
    reduced-motion preferences.
 2. **Setup and Search runs.** Extend the chosen visual language across Profile,
    Search preferences, Schedule, and first-run onboarding. For the hosted
-   workspace, show the signed-in account beside Sign out if the existing
-   session supplies it. When changing Search runs, give run history its own
+   workspace, use the Account menu for signed-in identity, theme, and logout.
+   When changing Search runs, give run history its own
    screen and keep live result refresh with the inbox. Preserve the distinction
    between an empty result, a partial result, and a failed search. Keep source
    details available on demand.

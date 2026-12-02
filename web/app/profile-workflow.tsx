@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiQuery, send } from './api-client';
 import { WorkspaceLink } from './workspace-link';
+import { WorkspaceIcon } from './workspace-icon';
 import { ProfileCredentials, ResumeQuotes, WorkHistory } from './profile-records';
 import type { Fact, ParsedResume, Profile, WorkRole } from './types';
 
@@ -300,9 +301,11 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
         <div>{experience.map((fact, index) => <div className="fact-edit-row" key={fact.id}>
           <label>Experience<input value={fact.text} required minLength={5} onChange={(event) => editProfile({ facts: profile.facts.map((row) => row.id === fact.id ? { ...row, text: event.target.value } : row) })} /></label>
           <button className="icon" type="button" aria-label={`Remove experience ${index + 1}`} onClick={() => editProfile({ facts: profile.facts.filter((row) => row.id !== fact.id) })}>×</button>
-        </div>)}</div></details><button type="submit">Save profile</button>
+        </div>)}</div></details><button type="submit">{busy && action?.section === 'profile' ? 'Saving…' : 'Save profile'}</button>
       {sectionError('profile') && <div className="error" role="alert">{sectionError('profile')}</div>}
-      {message && action?.section === 'profile' && <p className="notice" role="status">{message}</p>}
+      {message && action?.section === 'profile' && <p className="notice save-feedback" role="status">
+        <span className="feedback-check"><WorkspaceIcon name="check" /></span>{message}
+      </p>}
       </fieldset>
     </form>
     </>}

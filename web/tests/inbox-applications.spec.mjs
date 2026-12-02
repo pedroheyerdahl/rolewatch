@@ -10,6 +10,11 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   const submitted = { ...job, status: 'Submitted', status_changed_at: '2026-11-24T12:00:00Z' };
   let application;
   let submissionEvent = 42;
+  await page.route('**/api/runs/latest*', route => route.fulfill({
+    json: { watching: false, latest_search: null, onboarding: {
+      brief_saved: false, has_evidence: false, search_completed: false, hidden: false,
+    } },
+  }));
   await page.route('**/api/jobs/browse?*', route => {
     const queue = new URL(route.request().url()).searchParams.get('queue');
     const visible = queue === 'applications' ? application : application ? null : job;
@@ -33,10 +38,20 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   await page.goto('/');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await expect(detail.getByRole('link', { name: 'View job description' })).toHaveAttribute('href', job.url);
-  await detail.getByRole('button', { name: 'Mark applied' }).click();
+  const status = detail.getByRole('combobox', { name: 'Job status' });
+  await status.press('Space');
+  await expect.poll(() => status.evaluate(element => element.matches(':open'))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(status).toBeFocused();
+  const submittedMessage = detail.getByRole('status').filter({ hasText: 'Application marked submitted' });
+  await detail.getByRole('button', { name: 'Mark applied' }).press('Enter');
   const card = page.getByRole('button', { name: /Data Engineer/ });
   await expect(card).toHaveCount(0);
-  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(submittedMessage).toBeFocused();
+  await page.keyboard.press('Tab');
+  const undo = submittedMessage.getByRole('button', { name: 'Undo' });
+  await expect(undo).toBeFocused();
+  await undo.press('Enter');
   await expect(card).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'Application status restored' })).toBeVisible();
   submissionEvent = null;

@@ -1,0 +1,89 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { appearanceKey, appearanceModes, type Appearance } from './browser-theme';
+import { Popup } from './popup';
+import { WorkspaceIcon } from './workspace-icon';
+import { WorkspaceLink } from './workspace-link';
+
+export type WorkspaceAccount = {
+  name: string;
+  email: string;
+  photoUrl: string | null;
+};
+
+export function AccountMenu({ account, signOutAction }: {
+  account?: WorkspaceAccount;
+  signOutAction?: () => Promise<void>;
+}) {
+  const [appearance, setAppearance] = useState<Appearance>('system');
+  const trigger = useRef<HTMLElement>(null);
+  const label = account?.name ?? 'Account';
+  const initials = account?.name.split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+  const themeLabel = appearanceModes.find(({ value }) => value === appearance)?.label;
+
+  useEffect(() => {
+    const selected = document.documentElement.dataset.appearance;
+    if (selected === 'light' || selected === 'dark') setAppearance(selected);
+  }, []);
+
+  function changeAppearance(next: Appearance) {
+    setAppearance(next);
+    if (next === 'system') {
+      delete document.documentElement.dataset.appearance;
+    } else {
+      document.documentElement.dataset.appearance = next;
+    }
+    try {
+      localStorage.setItem(appearanceKey, next);
+    } catch {
+      // The current page still honors the selection when browser storage is unavailable.
+    }
+  }
+
+  return <Popup className="account-menu">
+    <summary ref={trigger} aria-label={account ? `${account.name}, account menu` : 'Account menu'}>
+      <span className="account-avatar" aria-hidden="true">
+        {initials || <WorkspaceIcon name="person" />}
+        {account?.photoUrl && <img src={account.photoUrl} alt="" referrerPolicy="no-referrer"
+          onError={(event) => { event.currentTarget.hidden = true; }} />}
+      </span>
+      <span className="account-trigger-name">{label}</span>
+      <span className="account-trigger-chevron"><WorkspaceIcon name="chevronDown" /></span>
+    </summary>
+    <div className="popup-panel account-panel">
+      <div className="account-identity">
+        <strong>{label}</strong>
+        {account ? (account.email !== label && <small>{account.email}</small>) : <small>Local workspace</small>}
+      </div>
+      <WorkspaceLink href="/?view=stats" className="account-item" onNavigate={() => {
+        const menu = trigger.current?.closest('details');
+        if (menu) menu.open = false;
+        trigger.current?.focus();
+      }}>
+        <WorkspaceIcon name="trend" />Stats and trends
+      </WorkspaceLink>
+      <Popup className="account-theme">
+        <summary className="account-item">
+          <WorkspaceIcon name="theme" />Theme
+          <span className="account-theme-value">{themeLabel}</span>
+          <span className="account-theme-chevron"><WorkspaceIcon name="chevronDown" /></span>
+        </summary>
+        <fieldset className="theme-options">
+          <legend className="sr-only">Theme</legend>
+          {appearanceModes.map(({ value, label }) => <label key={value}>
+            <input type="radio" name="workspace-appearance" value={value} checked={appearance === value}
+              onChange={() => changeAppearance(value)} />
+            <span>{label}</span>
+          </label>)}
+        </fieldset>
+      </Popup>
+      <form className="account-sign-out" action={signOutAction}>
+        <button type="submit" className="account-item" disabled={!signOutAction}
+          title={signOutAction ? undefined : 'The local workspace has no sign-in session'}>
+          <WorkspaceIcon name="logout" />Log out
+        </button>
+      </form>
+    </div>
+  </Popup>;
+}
