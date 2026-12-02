@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from rolewatch import collector, discovery, exa, web_postings, worker
-from rolewatch.discovery import DiscoveryStep
+from rolewatch.discovery import DiscoveryQuery, DiscoveryStep
 from rolewatch.worker import claim
 
 
@@ -49,13 +49,13 @@ def search_stack(api_client, monkeypatch, search_connections):
         if offers := data.get("jobgether_offers"):
             resolve = [row["id"] for row in offers if row["title"] == "Engineer, Applied AI"]
             if resolve:
-                return DiscoveryStep(scope=None, query=None, inspect=[], resolve_jobgether=[*resolve, 999, *resolve])
+                return DiscoveryStep(queries=[], inspect=[], resolve_jobgether=[*resolve, 999, *resolve])
         if any("Discovery Fixture" in row["title"] for row in data["leads"]):
             ids = [row["id"] for row in data["leads"] if row["state"] == "candidate"
                    and row["title"] == "Staff AI Engineer at Discovery Fixture"]
-            return DiscoveryStep(scope=None, query=None, inspect=ids)
+            return DiscoveryStep(queries=[], inspect=ids)
         remaining = [q for q in queries if q not in {s["query"] for s in data["previous_searches"]}]
-        return DiscoveryStep(scope="web" if remaining else None, query=remaining[0] if remaining else None,
+        return DiscoveryStep(queries=[DiscoveryQuery(scope="web", query=q) for q in remaining[:1]],
                              inspect=[r["id"] for r in data["leads"] if r["state"] == "candidate"][:4])
 
     def read_pages(messages):

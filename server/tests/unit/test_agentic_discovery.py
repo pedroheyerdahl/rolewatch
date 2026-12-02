@@ -1,4 +1,4 @@
-from rolewatch.discovery import DiscoveryStep, choose_leads, next_search
+from rolewatch.discovery import DiscoveryQuery, choose_leads, next_searches
 
 
 def test_agent_can_choose_only_fresh_observed_leads():
@@ -11,10 +11,13 @@ def test_agent_can_choose_only_fresh_observed_leads():
 
 
 def test_repeat_query_is_skipped_even_when_whitespace_and_case_change():
-    step = DiscoveryStep(scope="boards", query=" Remote  data jobs ", inspect=[])
+    boards = DiscoveryQuery(scope="boards", query=" Remote  data jobs ")
+    web = DiscoveryQuery(scope="web", query="Remote data jobs")
     receipts = [{"id": "exa:abc", "query": "remote data jobs", "domains": ["jobs.lever.co"]}]
-    assert next_search(step, receipts) is None
-    assert next_search(step.model_copy(update={"scope": "web"}), receipts)
+    assert next_searches([boards, web, web], receipts, 2) == [
+        {"query": "Remote data jobs", "domains": [], "seen": 0, "error": None},
+    ]
+    assert next_searches([web], receipts, 0) == []
 
 
 def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeypatch):

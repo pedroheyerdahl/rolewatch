@@ -24,6 +24,7 @@ input,textarea { min-width:0; } textarea { resize:vertical; }
 .app-nav { display:flex; flex:1; flex-direction:column; gap:12px; }
 .settings-link { margin-top:auto; }
 .nav-links { display:grid; gap:4px; }
+.nav-divider { width:100%; margin:4px 0; border:0; border-top:1px solid var(--line); }
 .app-nav a { display:flex; align-items:center; justify-content:space-between; gap:8px; border-radius:7px; padding:9px 12px; color:var(--muted); font-weight:550; text-decoration:none; }
 .nav-count { font-size:11px; font-variant-numeric:tabular-nums; }.app-nav a[aria-current] .nav-count { background:#c2d8bf; padding:0 5px; border-radius:4px; }
 .app-nav a:hover,.job:hover { background:#edf2e9; }
@@ -177,7 +178,7 @@ blockquote { border-left:2px solid #abc2ab; padding-left:10px; margin:10px 0; fo
   .app-shell { display:block; }.app-sidebar { position:static; height:auto; padding:12px; border:0; border-bottom:1px solid var(--line); }
   .brand { margin:0 4px 8px; font-size:24px; }.brand-mark { width:25px; height:25px; font-size:21px; }
   .app-nav,.nav-links { display:flex; flex-direction:row; flex-wrap:wrap; gap:4px; }.app-nav a { font-size:12px; padding:6px 8px; }
-  .settings-link { margin-top:0; }
+  .settings-link { margin-top:0; align-self:flex-end; }
   .sign-out { padding-top:8px; }
   .onboarding ol { grid-template-columns:1fr; }
   .app-toolbar { align-items:flex-start; flex-direction:column; margin-bottom:18px; }.top { width:100%; justify-content:flex-start; }

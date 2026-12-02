@@ -368,7 +368,8 @@ COMPLETED_SEARCH = """EXISTS (
         SELECT FROM jsonb_array_elements(sources) AS receipt
         WHERE receipt->>'state' IN ('ok','partial') AND (
             NOT starts_with(receipt->>'id', 'agent:') OR
-            (starts_with(receipt->>'id', 'agent:step:') AND NULLIF(receipt->>'query', '') IS NOT NULL)
+            (starts_with(receipt->>'id', 'agent:step:') AND
+                (NULLIF(receipt->>'query', '') IS NOT NULL OR receipt->'searches'->0 IS NOT NULL))
         )
     )))
 )"""
