@@ -1,0 +1,132 @@
+import { expect, test } from '@playwright/test';
+import { browseResponse, pollingJob, runSummary } from './responses.mjs';
+
+test('skip and restore dialogs send the chosen reason and offer undo', async ({ page }) => {
+  const job = { ...pollingJob, outcome: 'plausible' };
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/jobs/browse?*', route => {
+    const skipped = new URL(route.request().url()).searchParams.get('queue') === 'skipped';
+    return route.fulfill({ json: browseResponse([{ ...job, status: skipped ? 'Decided not to apply' : job.status }]) });
+  });
+  await page.route(`**/api/jobs/${job.id}/skip`, route => {
+    expect(route.request().postDataJSON()).toMatchObject({ version: job.version, reason: 'not-remote' });
+    return route.fulfill({ json: { decision_id: 1 } });
+  });
+  await page.route(`**/api/jobs/${job.id}/restore`, route => {
+    expect(route.request().postDataJSON()).toMatchObject({ version: job.version, reason: 'changed-mind' });
+    return route.fulfill({ json: { decision_id: 2 } });
+  });
+  await page.route(`**/api/jobs/${job.id}/undo`, route => {
+    expect(route.request().postDataJSON()).toEqual({ version: job.version, decision_id: 2 });
+    return route.fulfill({ json: { undone: true } });
+  });
+  await page.goto('/');
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  const dialog = page.getByRole('dialog', { name: 'Skip this role?' });
+  await detail.getByRole('combobox', { name: 'Job status' }).selectOption('Decided not to apply');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await detail.getByRole('button', { name: 'Skip', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Reason' }).selectOption({ label: 'Job is not remote' });
+  await dialog.getByRole('button', { name: 'Skip role' }).click();
+  await expect(page.getByText('Moved to Skipped.')).toBeVisible();
+
+  await page.getByRole('link', { name: 'Skipped', exact: true }).click();
+  await detail.getByRole('button', { name: 'Restore with reason' }).click();
+  const restore = page.getByRole('dialog', { name: 'Restore this role?' });
+  await restore.getByRole('combobox', { name: 'Reason' }).selectOption('changed-mind');
+  await restore.getByRole('button', { name: 'Restore to inbox' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Restored to Job inbox.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Decision undone.' })).toBeVisible();
+});
+
+test('restores a screened job in one click and shows its original evidence', async ({ page }) => {
+  const evidence = [{ quote: 'Build billing and account settings', fact_ids: [] }];
+  const screening = { outcome: 'excluded', reason: 'The work is outside the target.', evidence };
+  const screened = { ...pollingJob, ...screening, screened_out: true };
+  const inReview = { ...pollingJob, outcome: 'plausible', restored_screening: {
+    ...screening, restored_from: 'screened_out',
+  } };
+  await page.route('**/api/jobs/browse?*', route => {
+    const viewingScreened = new URL(route.request().url()).searchParams.get('queue') === 'screened_out';
+    return route.fulfill({ json: browseResponse([viewingScreened ? screened : inReview]) });
+  });
+  await page.route(`**/api/jobs/${screened.id}/restore`, route => {
+    expect(route.request().postDataJSON()).toMatchObject({ version: screened.version, reason: '' });
+    return route.fulfill({ json: { decision_id: 1 } });
+  });
+  await page.goto('/?queue=screened_out');
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await detail.getByRole('button', { name: 'Restore to inbox', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Restored to Job inbox.' })).toBeVisible();
+  await page.getByRole('link', { name: 'Job inbox', exact: true }).click();
+  await detail.getByText('Original screening before restore').click();
+  await expect(detail.getByText(evidence[0].quote, { exact: true })).toBeVisible();
+});
+
+test('screening feedback displays the reason and evidence', async ({ page }) => {
+  const evidence = { reason: 'The posting requires local attendance.', evidence: [{ quote: 'Three days in the office.' }] };
+  await page.route('**/api/screening-feedback', route => route.fulfill({ json: { entries: [
+    { id: 1, title: 'Data Engineer', company: 'Example', action: 'skip', source: 'review', reason: 'not-remote', evidence },
+  ] } }));
+  await page.goto('/?queue=skipped');
+  await page.getByRole('link', { name: 'Screening feedback' }).click();
+  await expect(page.getByText('Skipped · Job is not remote')).toBeVisible();
+  await expect(page.getByText(`Decision evidence: ${evidence.reason}`)).toBeVisible();
+  await expect(page.getByText('Three days in the office.')).toBeVisible();
+});
+
+test('job decision feedback and Undo stay in the queue that made the decision', async ({ page }) => {
+  let skipped = false;
+  const currentJob = () => ({ ...pollingJob, status: skipped ? 'Decided not to apply' : pollingJob.status });
+  const restoreStarted = Promise.withResolvers();
+  const releaseRestore = Promise.withResolvers();
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/jobs/browse?*', route => {
+    const queue = new URL(route.request().url()).searchParams.get('queue');
+    return route.fulfill({ json: browseResponse(skipped === (queue === 'skipped') ? [currentJob()] : []) });
+  });
+  await page.route(`**/api/jobs/${pollingJob.id}/*`, async route => {
+    const action = new URL(route.request().url()).pathname.split('/').at(-1);
+    if (action === 'restore') {
+      restoreStarted.resolve();
+      await releaseRestore.promise;
+    }
+    skipped = action === 'skip';
+    return route.fulfill({ json: { decision_id: 1 } });
+  });
+  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: currentJob() }));
+  await page.route('**/api/profile', route => route.fulfill({ json: { facts: [], languages: [] } }));
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Workspace' });
+  const moved = page.getByRole('status').filter({ hasText: 'Moved to Skipped.' });
+  await page.getByRole('button', { name: 'Skip', exact: true }).click();
+  await page.getByRole('button', { name: 'Skip role', exact: true }).click();
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  await expect(undo).toBeVisible();
+  await nav.getByRole('link', { name: 'Settings' }).click();
+  await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible();
+  await expect(moved).toHaveCount(0);
+  await expect(undo).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'No jobs to review' })).toBeVisible();
+  await expect(undo).toHaveCount(0);
+  await nav.getByRole('link', { name: 'Skipped' }).click();
+  const job = page.getByRole('button', { name: /Data Engineer/ });
+  await expect(job).toBeVisible();
+  await expect(moved).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Restore to inbox', exact: true }).click();
+  await restoreStarted.promise;
+  try {
+    await nav.getByRole('link', { name: 'Job inbox' }).click();
+    await expect(page.getByRole('heading', { name: 'No jobs to review' })).toBeVisible();
+  } finally {
+    releaseRestore.resolve();
+  }
+  await expect(job).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Restored to Job inbox.' })).toHaveCount(0);
+  await expect(undo).toHaveCount(0);
+});

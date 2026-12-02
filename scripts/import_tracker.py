@@ -6,13 +6,11 @@ import json
 import posixpath
 import re
 import sqlite3
-import sys
 import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from rolewatch.collector import ats_lead, posting_key as ats_posting_key, validate_source
 from rolewatch.store import (STATUSES, add_source, backfill_job_identities, db, digest, find_job_identity,
                             identity_keys, posting_id, record_status, remember_identities)
