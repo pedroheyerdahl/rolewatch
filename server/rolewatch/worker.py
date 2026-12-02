@@ -7,16 +7,17 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
 from contextlib import nullcontext
 from contextvars import copy_context
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
+from openai import APIConnectionError, APIStatusError
 from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
 from .criteria import search_setup_error
-from .collector import DETAIL_BOARDS, PartialBoardRead, ats_lead, collect, posting_key
+from .collector import DETAIL_BOARDS, PartialBoardRead, ats_lead, collect, posting_key, retry_after_seconds
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .discovery import discovery_run
 from .exa import verify_leads
@@ -46,7 +47,7 @@ def claim(conn, table: str):
     if table != "assessments":
         raise ValueError("Unknown queue")
     return conn.execute("""
-        UPDATE assessments task SET state='running',attempts=task.attempts+1 FROM (
+        UPDATE assessments task SET state='running',attempts=task.attempts+1,retry_at=NULL FROM (
             SELECT a.version,
                    j.duplicate_of IS NULL AND j.current_version=a.version AND j.status='Not applied yet'
                    AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS actionable
@@ -54,7 +55,7 @@ def claim(conn, table: str):
             JOIN jobs j ON j.id=a.job_id
             LEFT JOIN run_postings p ON p.run_id=a.run_id AND p.job_id=a.job_id
             LEFT JOIN runs r ON r.id=a.run_id
-            WHERE a.state='queued'
+            WHERE a.state='queued' AND (a.retry_at IS NULL OR a.retry_at <= now())
             ORDER BY (a.review IS NULL),
                      COALESCE(p.disposition<>'new', EXISTS (
                          SELECT FROM assessments prior WHERE prior.job_id=a.job_id AND prior.version<>a.version
@@ -211,6 +212,23 @@ def process_assessment(task, graph):
             settle_run(conn, task["run_id"])
 
 
+def assessment_retry_delay(exc, attempt):
+    delay = 15 if attempt == 1 else 60
+    if isinstance(exc, (APIConnectionError, TimeoutError)):
+        return delay
+    if isinstance(exc, APIStatusError) and (exc.status_code in (408, 429) or 500 <= exc.status_code < 600):
+        headers = exc.response.headers
+        try:
+            delay_ms = float(headers.get("Retry-After-Ms", ""))
+        except ValueError:
+            pass
+        else:
+            if 0 <= delay_ms < float("inf"):
+                return delay_ms / 1000
+        return retry_after_seconds(headers.get("Retry-After", ""), default=delay)
+    return None
+
+
 def assess(task, graph):
     if not task["actionable"]:
         with db() as conn:
@@ -224,11 +242,12 @@ def assess(task, graph):
             with stage("assessment", attempt=task["attempts"]):
                 process_assessment(task, graph)
     except Exception as exc:
+        retry = task["attempts"] < MAX_ATTEMPTS
+        delay = assessment_retry_delay(exc, task["attempts"]) if retry else None
         with db() as conn:
             conn.execute(
-                "UPDATE assessments SET state=%s,error=%s WHERE version=%s",
-                ("queued" if task["attempts"] < MAX_ATTEMPTS else "error",
-                 f"{type(exc).__name__}: {str(exc)[:300]}", task["version"]),
+                "UPDATE assessments SET state=%s,error=%s,retry_at=now()+%s*interval '1 second' WHERE version=%s",
+                ("queued" if retry else "error", f"{type(exc).__name__}: {str(exc)[:300]}", delay, task["version"]),
             )
             if task["run_id"]:
                 settle_run(conn, task["run_id"])
@@ -243,29 +262,34 @@ def assess_batch(pool, tasks, graph):
         future.result()
 
 
-def scheduled_run(now, started_at, rule):
+def scheduled_run(conn, now, rule):
     """Queue the most recent due search, including a missed one-time search."""
     slot = due_slot(now, rule)
-    once = rule["mode"] == "once"
-    if rule.get("anchor"):
-        started_at = max(started_at, datetime.fromisoformat(rule["anchor"]))
-    if slot is None or (not once and slot < started_at):
+    if slot is None:
         return
-    midnight = now.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
-    with db() as conn:
-        conn.execute("SELECT pg_advisory_xact_lock(111917)")
-        due = conn.execute("""
-            SELECT NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
-                AND (state IN ('queued','running') OR COALESCE(collection_started_at, created_at) >= %s)) AS due,
-                EXISTS (SELECT FROM runs WHERE kind='search'
-                    AND COALESCE(collection_started_at, created_at) >= %s) AS searched_today
-        """, (slot, midnight)).fetchone()
-        if due["due"]:
-            # Public discovery runs once a day. Later slots only refresh the watched boards.
-            kind = "live" if due["searched_today"] else "search"
-            run_id = enqueue_run(conn, kind)
-            event("run_queued", run_id=str(run_id), kind=kind, outcome="scheduled",
-                  queue_age_ms=max(0, round((now - slot).total_seconds() * 1000)))
+    slot = slot.astimezone(timezone.utc)
+    recurring = rule["mode"] != "once"
+    if recurring:
+        cutoff = now.astimezone(timezone.utc) - timedelta(days=1)
+        if rule.get("anchor"):
+            cutoff = max(cutoff, datetime.fromisoformat(rule["anchor"]))
+        if slot < cutoff:
+            return
+    day = slot if recurring else now
+    midnight = day.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
+    conn.execute("SELECT pg_advisory_xact_lock(111917)")
+    due = conn.execute("""
+        SELECT NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
+            AND (state IN ('queued','running') OR COALESCE(collection_started_at, created_at) >= %s)) AS due,
+            EXISTS (SELECT FROM runs WHERE kind='search'
+                AND COALESCE(collection_started_at, created_at) >= %s) AS searched_today
+    """, (slot, midnight)).fetchone()
+    if due["due"]:
+        # Public discovery runs once a day. Later slots only refresh the watched boards.
+        kind = "live" if due["searched_today"] else "search"
+        run_id = enqueue_run(conn, kind)
+        event("run_queued", run_id=str(run_id), kind=kind, outcome="scheduled",
+              queue_age_ms=max(0, round((now - slot).total_seconds() * 1000)))
 
 
 def recover_work(conn):
@@ -292,7 +316,6 @@ def recover_work(conn):
 
 @dataclass
 class WorkerState:
-    started_at: datetime
     next_check: float = 0
     retry_at: float = 0
     ready: bool = False
@@ -321,18 +344,20 @@ def check_schedule(state: WorkerState, now: datetime, tick: float):
     if tick < state.next_check:
         return
     with db() as conn:
-        rule = search_rule(conn)
-        ready = rule and search_setup_error(saved_criteria(conn)) is None
         prune_completed_checkpoints(conn)
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
             (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,
+            (SELECT max(finished_at) FROM runs WHERE kind='search' AND state='complete') AS last_successful_search_at,
             EXTRACT(EPOCH FROM now()-min(created_at))*1000 AS oldest_run_ms
             FROM runs WHERE state='queued'
         """).fetchone()
+        last_success = backlog["last_successful_search_at"]
         event("worker_heartbeat", queued_runs=backlog["queued_runs"], queued_assessments=backlog["queued_assessments"],
+              last_successful_search_at=last_success.isoformat() if last_success else None,
               queue_age_ms=round(backlog["oldest_run_ms"]) if backlog["oldest_run_ms"] is not None else None)
-    if ready:
-        scheduled_run(now, state.started_at, rule)
+        rule = search_rule(conn, lock=True)
+        if rule and search_setup_error(saved_criteria(conn)) is None:
+            scheduled_run(conn, now, rule)
     state.next_check = tick + 30
 
 
@@ -386,10 +411,9 @@ def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, 
 
 
 class PilotDispatcher:
-    def __init__(self, assessments: ThreadPoolExecutor, workspaces: ThreadPoolExecutor, started_at: datetime):
+    def __init__(self, assessments: ThreadPoolExecutor, workspaces: ThreadPoolExecutor):
         self.assessments = assessments
         self.workspaces = workspaces
-        self.started_at = started_at
         self.states: dict[UUID, WorkerState] = {}
         self.active: dict[UUID, Future[bool]] = {}
         self.last: UUID | None = None
@@ -413,7 +437,7 @@ class PilotDispatcher:
                 break
             if workspace_id in self.active:
                 continue
-            state = self.states.setdefault(workspace_id, WorkerState(self.started_at))
+            state = self.states.setdefault(workspace_id, WorkerState())
             if tick >= state.retry_at:
                 self.active[workspace_id] = self.workspaces.submit(
                     workspace_turn, workspace_id, state, self.assessments, now, tick,
@@ -441,7 +465,6 @@ def backfill_work_locations():
 
 def main():
     logging.basicConfig(level=logging.WARNING)
-    started_at = datetime.now(timezone.utc)
     with db() as ownership, ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS) as pool:
         # The session lock outlives commits and dies with this process.
         if not ownership.execute("SELECT pg_try_advisory_lock(111918) AS acquired").fetchone()["acquired"]:
@@ -449,7 +472,7 @@ def main():
         ownership.commit()
         if pilot_enabled():
             with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces:
-                dispatcher = PilotDispatcher(pool, workspaces, started_at)
+                dispatcher = PilotDispatcher(pool, workspaces)
                 while True:
                     dispatcher.dispatch(datetime.now(timezone.utc), time.monotonic())
                     time.sleep(1)
@@ -457,7 +480,7 @@ def main():
             with PostgresSaver.from_conn_string(database_url()) as saver:
                 prepare_workspace(saver)
                 graph = build_graph(saver)
-                state = WorkerState(started_at)
+                state = WorkerState()
                 while True:
                     check_schedule(state, datetime.now(timezone.utc), time.monotonic())
                     if not work_once(pool, graph):

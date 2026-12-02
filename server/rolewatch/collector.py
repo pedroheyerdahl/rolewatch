@@ -254,14 +254,14 @@ def _read_response(request, timeout):
     return body
 
 
-def _retry_after(value):
+def retry_after_seconds(value, *, default=None):
     value = value.strip()
     if value.isascii() and value.isdecimal():
         return float(value)
     try:
         retry_at = parsedate_to_datetime(value)
     except (ValueError, OverflowError):
-        return 5
+        return default
     if retry_at.tzinfo is None:
         retry_at = retry_at.replace(tzinfo=UTC)
     return max(0, retry_at.timestamp() - time())
@@ -283,7 +283,7 @@ def _fetch_workday(request, timeout):
                 if error.code != 429:
                     raise
                 with error:
-                    delay = _retry_after((error.headers or {}).get("Retry-After", ""))
+                    delay = retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=5)
                 minimum = _WORKDAY_COOLDOWN if retrying else _WORKDAY_INTERVAL
                 _workday_ready_at = monotonic() + max(minimum, delay)
         remaining = _workday_ready_at - monotonic()

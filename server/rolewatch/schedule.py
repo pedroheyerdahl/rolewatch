@@ -78,8 +78,9 @@ def due_slot(now, rule):
     local_now = now.astimezone(zone)
     instant = now.astimezone(timezone.utc)
     if rule["mode"] == "daily":
-        times = (datetime.strptime(value, "%H:%M").time() for value in rule["times"])
-        slots = (datetime.combine(local_now.date(), at, tzinfo=zone).astimezone(timezone.utc) for at in times)
+        times = [datetime.strptime(value, "%H:%M").time() for value in rule["times"]]
+        slots = (datetime.combine(local_now.date() - timedelta(days=days_ago), at, tzinfo=zone).astimezone(timezone.utc)
+                 for days_ago in (0, 1) for at in times)
         return max((slot for slot in slots if slot <= instant), default=None)
     if rule["mode"] == "interval":
         anchor = datetime.fromisoformat(rule["anchor"])

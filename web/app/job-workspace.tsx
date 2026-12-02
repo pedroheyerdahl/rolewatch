@@ -1,7 +1,7 @@
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiQuery, displayDate, send } from './api-client';
+import { apiQuery, send } from './api-client';
 import { STATUSES, type JobBrowse, type JobDetail, type JobFacetName, type JobMetadata, type Run, type RunSummary } from './types';
 import { JobCard, JobFacet, SelectedJob, RunProgress } from './jobs-workflow';
 import { WorkspaceLink } from './workspace-link';
@@ -10,7 +10,34 @@ import { OnboardingChecklist } from './onboarding-checklist';
 
 const JOBS_PER_PAGE = 10;
 const POLL_INTERVAL = 3500;
+const IDLE_POLL_INTERVAL = 30_000;
+const NOTICE_DURATION = 8_000;
 const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
+
+function WorkspaceNotice({ children, autoDismiss, onExpire, isError }: {
+  children: ReactNode;
+  autoDismiss?: boolean;
+  onExpire?: () => void;
+  isError?: boolean;
+}) {
+  const [focused, setFocused] = useState(false);
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (!autoDismiss || focused || expired) return;
+    const timeout = window.setTimeout(() => {
+      setExpired(true);
+      onExpire?.();
+    }, NOTICE_DURATION);
+    return () => window.clearTimeout(timeout);
+  }, [autoDismiss, expired, focused, onExpire]);
+
+  if (expired) return null;
+  return <div className={isError ? 'error' : 'notice'} role={isError ? 'alert' : 'status'}
+    onFocus={() => setFocused(true)}
+    onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+    }}>{children}</div>;
+}
 
 export function JobWorkspace({ section, jobView, onTotalsChange }: {
   section: 'jobs' | 'runs';
@@ -56,7 +83,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     enabled: runView === 'history',
     subscribed: runView === 'history',
     refetchInterval: (query) => runView !== 'history' ? false
-      : query.state.data?.some(run => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0) ? POLL_INTERVAL : 30_000,
+      : query.state.data?.some(run => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0) ? POLL_INTERVAL : IDLE_POLL_INTERVAL,
   });
   const runs = historyQuery.data;
   const summaryQuery = useQuery({
@@ -65,7 +92,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
       : apiQuery<RunSummary>('runs/latest', ['run-latest'])),
     enabled: runView === 'review' || runView === 'screened_out',
     subscribed: runView === 'review' || runView === 'screened_out',
-    refetchInterval: (query) => query.state.data?.watching ? POLL_INTERVAL : false,
+    refetchInterval: (query) => query.state.data?.watching ? POLL_INTERVAL : runView === 'review' ? IDLE_POLL_INTERVAL : false,
   });
   const runSummary = summaryQuery.data;
   const watching = (runView === 'review' || runView === 'screened_out') && !!runSummary?.watching;
@@ -101,20 +128,29 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     }
   }, [firstId, section, selectedId, viewKey]);
 
-  const lastWatch = useRef({ runView, watching });
+  const summaryLoaded = !!runSummary;
+  const finishedAt = runSummary?.latest?.finished_at;
+  const lastRunStatus = useRef({ runView, watching, finishedAt, summaryLoaded });
   useEffect(() => {
-    // The summary can finish before the list and detail observers see the final results.
-    if (lastWatch.current.runView === runView && lastWatch.current.watching && !watching) {
+    const previous = lastRunStatus.current;
+    const finishedBetweenPolls = finishedAt && finishedAt !== previous.finishedAt;
+    // Refresh final results even when no poll saw the run in progress.
+    if (previous.runView === runView && previous.summaryLoaded && !watching && (previous.watching || finishedBetweenPolls)) {
       void queryClient.invalidateQueries({ queryKey: ['jobs'] });
       void queryClient.invalidateQueries({ queryKey: ['job'] });
     }
-    lastWatch.current = { runView, watching };
-  }, [queryClient, runView, watching]);
+    lastRunStatus.current = { runView, watching, finishedAt, summaryLoaded };
+  }, [queryClient, runView, watching, finishedAt, summaryLoaded]);
 
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState<{ text: string; undo?:
-    { kind: 'decision'; id: string; version: string; decision_id: number }
-    | { kind: 'application'; id: string; eventId: number } } | null>(null);
+  const [notice, setNotice] = useState<{
+    text: string;
+    autoDismiss?: boolean;
+    undo?: { kind: 'decision'; id: string; version: string; eventId: number }
+      | { kind: 'application'; id: string; eventId: number };
+  } | null>(null);
+  const clearNotice = useCallback(() => setNotice(null), []);
+
   const clearError = () => setError('');
   const invalidate = (...keys: string[][]) => Promise.all(keys.map(queryKey => queryClient.invalidateQueries({ queryKey })));
   const refreshJob = (id: string) => invalidate(['job', id], ['jobs']);
@@ -126,7 +162,6 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
 
   const search = () => runAction({ target: 'workspace', action: async () => {
     await send('runs', 'POST', { kind: 'search' });
-    setNotice({ text: 'Search queued' });
     await invalidate(['runs'], ['run-latest'], ['jobs']);
   } });
 
@@ -156,7 +191,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     try {
       const { decision_id } = await send<{ decision_id?: number }>(`jobs/${id}/${action}`, 'POST', { version, reason, expected_status });
       setNotice({ text: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
-        undo: decision_id ? { kind: 'decision', id, version, decision_id } : undefined });
+        autoDismiss: action === 'skip',
+        undo: decision_id ? { kind: 'decision', id, version, eventId: decision_id } : undefined });
     } catch (error) {
       await refreshJob(id);
       throw error;
@@ -171,7 +207,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     runAction({ target: 'workspace', action: async () => {
       try {
         if (undo.kind === 'decision') {
-          await send(`jobs/${undo.id}/undo`, 'POST', { version: undo.version, decision_id: undo.decision_id });
+          await send(`jobs/${undo.id}/undo`, 'POST', { version: undo.version, decision_id: undo.eventId });
         } else {
           await send(`jobs/${undo.id}/application`, 'PUT', {
             status: 'Not applied yet', expected_status: 'Submitted', expected_event_id: undo.eventId,
@@ -223,15 +259,11 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const showChecklist = onboarding && !onboarding.hidden && jobs !== null;
   const checklistOwnsSearch = showChecklist && jobs?.length === 0 && !filtered && !onboarding.search_completed;
   const firstRunEmpty = showChecklist && jobs?.length === 0 && !filtered && !latest;
-  const monitorLabel = !runSummary ? 'Search runs' : !latest ? 'No searches yet' : latest.phase === 'error' ? 'Search failed' :
-    activeSearch ? 'Search in progress' : latest.phase === 'partial' ? 'Partial results' :
-    watching ? 'Updates in progress' : 'Up to date';
-  const monitorWarning = latest && (latest.phase === 'partial' || latest.phase === 'error');
+  const activity = activeSearch ? 'Search in progress' : watching ? 'Updates in progress' : '';
   return <>
     <header className="app-toolbar"><div><h1>{section === 'runs' ? 'Search runs' : jobView.label}</h1></div>
       {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
-        {section === 'jobs' && <WorkspaceLink className={`monitor ${monitorWarning ? 'warning' : ''}`} href="/?view=runs" aria-label={`Search runs: ${monitorLabel}`}>
-          <strong>{monitorLabel}</strong>{latest && <small>{displayDate(latest.finished_at || latest.created_at)}</small>}</WorkspaceLink>}
+        {section === 'jobs' && <span className={activity ? 'search-activity' : 'sr-only'} role="status">{activity}</span>}
         {!checklistOwnsSearch && <button id="run-search" disabled={busy || !!activeSearch} onClick={search}>Run search</button>}
       </div>}
     </header>
@@ -242,7 +274,15 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
           if (query.error) void query.refetch({ cancelRefetch: false });
         }
       }}>Refresh</button></div>}
-    {notice && <div className="notice" role="status">{notice.text}{notice.undo && <button className="quiet" disabled={busy} onClick={undo}>Undo</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button></div>}
+    {runView === 'review' && latest?.phase === 'error' && <WorkspaceNotice key={latest.created_at} autoDismiss isError>
+      <span>Search failed. <WorkspaceLink href="/?view=runs">Search runs</WorkspaceLink></span>
+    </WorkspaceNotice>}
+    {notice && <WorkspaceNotice key={notice.undo ? `${notice.undo.kind}:${notice.undo.eventId}` : notice.text}
+      autoDismiss={notice.autoDismiss} onExpire={clearNotice}>
+      {notice.text}
+      {notice.undo && <button className="quiet" disabled={busy} onClick={undo}>Undo</button>}
+      <button className="icon" aria-label="Dismiss message" onClick={clearNotice}>×</button>
+    </WorkspaceNotice>}
 
     {showChecklist && <OnboardingChecklist status={onboarding} busy={busy} searching={!!activeSearch} onRun={search}
       onDismiss={dismissChecklist} />}
@@ -289,10 +329,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
               queue === 'review' ? 'No jobs to review' : queue === 'applications' ? 'No applications yet' :
                 queue === 'screened_out' ? 'No screened-out jobs' : 'No jobs yet'}</h2>
               {filtered ? <WorkspaceLink href={`/?queue=${queue}`} onNavigate={clearSelection}>Clear filters</WorkspaceLink> :
-                queue === 'review' && runSummary && <p className={latest?.phase === 'error' ? 'error' : undefined} role="status">{latest?.phase === 'error'
-                  ? 'The latest search failed. Run search again or open Search runs for details.'
-                  : watching ? 'New results will appear here as screening finishes.'
-                  : latest?.phase === 'partial' ? 'The latest search was incomplete. See Search runs for details.'
+                queue === 'review' && runSummary && <p role="status">{watching ? 'New results will appear here as screening finishes.'
                   : latest?.phase === 'ready' ? 'The latest search finished with no roles to review.'
                   : 'Select Run search to check for new openings.'}</p>}
             </div>}

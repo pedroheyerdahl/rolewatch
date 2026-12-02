@@ -8,10 +8,10 @@
 | `@message:request_completed AND @status:422` | API rejections. Inspect `reason`. |
 | `@message:stage_completed AND @outcome:error` | Failed operations. Inspect `stage` and the request or run ID. |
 | `@message:collection_completed AND @outcome:error` | Failed board checks. |
-| `@message:worker_heartbeat` | Worker activity, queue counts, and oldest queued run age in milliseconds. |
+| `@message:worker_heartbeat` | Worker activity, queue counts, oldest queued run age in milliseconds, and `last_successful_search_at` per workspace. |
 | `@message:worker_recovered` | Work requeued after restart. |
 
-`/api/health` checks database connectivity. Use worker heartbeats for progress and Run details for outcomes, including board failures in completed runs. Keep URLs, payloads, filenames, résumé text, prompts, and exception messages out of telemetry.
+`/api/health` checks database connectivity. Use worker heartbeats for progress and Run details for outcomes. The last successful search is a full search in the `complete` state. Board refreshes and partial searches do not advance it. Keep URLs, payloads, filenames, résumé text, prompts, and exception messages out of telemetry.
 
 ## Smoke checks
 
