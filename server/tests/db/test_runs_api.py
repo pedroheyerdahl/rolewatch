@@ -1,12 +1,7 @@
-import pytest
-
 from rolewatch import exa, worker
 from rolewatch.store import digest, enqueue_run, record_presence, record_status, version_posting
 
 from tests.search_fixtures import POSTING, run_exact_links
-
-pytestmark = pytest.mark.db
-
 
 def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(conn, api_client, profile):
     from psycopg.types.json import Jsonb

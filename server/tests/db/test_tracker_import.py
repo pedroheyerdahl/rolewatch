@@ -1,11 +1,6 @@
 import import_tracker
 from import_tracker import apply, prepare
 
-import pytest
-
-pytestmark = pytest.mark.db
-
-
 def test_reimport_updates_an_existing_untouched_job_without_overwriting_edits(monkeypatch, conn):
     from contextlib import nullcontext
     from rolewatch.store import record_status

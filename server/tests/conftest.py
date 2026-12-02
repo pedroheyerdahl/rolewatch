@@ -1,5 +1,6 @@
 import os
 from contextlib import nullcontext
+from pathlib import Path
 from uuid import uuid4
 
 import psycopg
@@ -11,6 +12,14 @@ from psycopg.conninfo import make_conninfo
 from rolewatch import api, baseline, store
 
 pytest_plugins = ("tests.search_fixtures",)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items):
+    db_tests = Path(__file__).parent / "db"
+    for item in items:
+        if item.path.is_relative_to(db_tests):
+            item.add_marker(pytest.mark.db)
 
 
 @pytest.fixture(autouse=True)

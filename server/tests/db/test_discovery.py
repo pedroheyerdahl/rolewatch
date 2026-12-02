@@ -6,9 +6,6 @@ from rolewatch.worker import claim
 
 from tests.search_fixtures import LEADS, POSTING, run_exact_links, start_search
 
-pytestmark = pytest.mark.db
-
-
 def test_hacker_news_lead_retries_after_a_transient_board_failure(search_connections, monkeypatch, conn):
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     url = "https://jobs.ashbyhq.com/retry-fixture/req"

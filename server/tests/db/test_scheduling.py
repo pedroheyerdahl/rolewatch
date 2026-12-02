@@ -7,9 +7,6 @@ import pytest
 from rolewatch import worker
 from rolewatch.schedule import SEARCH_ZONE, SearchSchedule
 
-pytestmark = pytest.mark.db
-
-
 @pytest.mark.parametrize("morning_finished", [False, True])
 def test_evening_collection_runs_after_a_morning_search_spans_the_slot(monkeypatch, morning_finished, conn):
     monkeypatch.setenv("EXA_API_KEY", "fixture-key")

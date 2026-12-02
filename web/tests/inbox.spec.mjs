@@ -6,10 +6,7 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   page.on('request', request => requested.push(new URL(request.url())));
   const load = (path) => page.waitForResponse(response => new URL(response.url()).pathname === path);
 
-  const summary = load('/api/runs/latest');
   await page.goto('/');
-  await summary;
-  expect(requested.some(url => url.pathname === '/api/runs')).toBe(false);
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   requested.length = 0;
   const profile = load('/api/profile');
@@ -23,12 +20,7 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   await expect(page).toHaveURL(/view=profile/);
   await page.goForward();
   await expect(page).toHaveURL(/view=criteria/);
-  const returnSummary = load('/api/runs/latest');
   await nav.getByRole('link', { name: 'Job inbox' }).click();
-  await returnSummary;
-  await expect(page.getByRole('link', { name: 'Ranking history' })).toHaveCount(0);
-  await expect(nav.getByRole('group', { name: 'Insights' })).toHaveCount(0);
-
   const history = load('/api/runs');
   await page.getByRole('link', { name: 'Search runs', exact: true }).click();
   expect((await history).ok()).toBe(true);

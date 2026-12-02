@@ -8,9 +8,6 @@ from rolewatch.worker import claim
 
 from tests.search_fixtures import POSTING, run_exact_links
 
-pytestmark = pytest.mark.db
-
-
 def test_cross_source_opening_preserves_existing_application(conn, api_client, profile):
     from rolewatch.collector import _normalize
     from rolewatch.store import backfill_job_identities, ingest_posting, posting_id, record_status

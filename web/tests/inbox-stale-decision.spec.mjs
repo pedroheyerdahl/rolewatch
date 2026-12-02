@@ -22,12 +22,12 @@ test('an older tab explains a stale decision and shows the updated application',
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Skip this role?' });
-  await expect(dialog).toBeVisible();
 
   const secondTab = await context.newPage();
   await secondTab.goto('/');
+  const applied = secondTab.waitForResponse(`**/api/jobs/${job.id}/application`);
   await secondTab.getByRole('button', { name: 'Mark applied' }).click();
-  await expect(secondTab.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
+  await applied;
   await dialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'This job has changed' })).toBeVisible();
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');

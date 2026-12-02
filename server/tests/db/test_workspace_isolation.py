@@ -9,9 +9,6 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import api, store, worker
 
-pytestmark = pytest.mark.db
-
-
 def new_workspace(subject):
     email = f"{subject.removeprefix('user_')}@example.test"
     store.allow_workspace_email(email)

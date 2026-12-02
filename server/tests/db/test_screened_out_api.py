@@ -3,9 +3,6 @@ from hashlib import sha256
 import pytest
 from psycopg.types.json import Jsonb
 
-pytestmark = pytest.mark.db
-
-
 def test_screened_out_is_a_supported_browse_queue(api_client):
     response = api_client.get("/api/jobs/browse?queue=screened_out")
     assert response.status_code == 200

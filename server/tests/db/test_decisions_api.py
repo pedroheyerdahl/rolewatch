@@ -1,8 +1,3 @@
-import pytest
-
-pytestmark = pytest.mark.db
-
-
 def test_skip_rejects_a_stale_version(conn, api_client):
     conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
                     VALUES ('example','Role','Example','https://example.test',%s,'{}')""", ("b" * 64,))

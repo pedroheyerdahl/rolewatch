@@ -3,16 +3,12 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from urllib.error import HTTPError
 
-import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import InMemorySaver
 
 import replay
 from rolewatch import api, graph, worker
 from rolewatch.demo import DEMO_LABELS
-
-pytestmark = pytest.mark.db
-
 
 def test_replay_screens_the_demo_and_preserves_applications(test_database, monkeypatch, capsys):
     client = TestClient(api.app)

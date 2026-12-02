@@ -1,8 +1,3 @@
-import pytest
-
-pytestmark = pytest.mark.db
-
-
 def test_history_status_and_screening_chronology(conn, api_client):
     from uuid import uuid4
     from psycopg.types.json import Jsonb

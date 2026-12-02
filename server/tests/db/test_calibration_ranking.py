@@ -1,10 +1,5 @@
 from psycopg.types.json import Jsonb
 
-import pytest
-
-pytestmark = pytest.mark.db
-
-
 def test_history_orders_inbox_before_pagination(conn, api_client):
     for i in range(14):
         positive = i % 2 == 0
