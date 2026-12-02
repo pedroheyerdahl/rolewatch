@@ -174,6 +174,7 @@ const skipReasons = {
   'below-minimum': 'Pay below my minimum',
   'work-mismatch': "Work isn't a fit",
   'missing-skills': 'Missing required skills',
+  'possible-duplicate': 'Possible duplicate',
 };
 
 const restoreReasons = {
