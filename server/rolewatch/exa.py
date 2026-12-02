@@ -3,6 +3,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from itertools import batched
+import os
 from urllib.parse import urlsplit, urlunsplit
 
 from psycopg.types.json import Jsonb
@@ -10,7 +11,7 @@ from psycopg.types.json import Jsonb
 from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, PartialBoardRead, _fetch_json, _opening_path,
                         _parts, ats_lead, collect, greenhouse_embed_url, posting_key)
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
-from .web_postings import employer_brand, public_url, verify_pages
+from .web_postings import employer_brand, first_party_employers, public_url, verify_pages
 from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence)
 from .telemetry import failure_reason, source_failure_category
@@ -25,7 +26,7 @@ def _canonical_ats_url(parts):
 
 
 def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY,
-           residence=None) -> tuple[list[dict], float | None, dict]:
+           residence=None) -> list[dict]:
     """Run a board-scoped or employer-blind Exa search."""
     payload = {"query": query, "type": "auto", "numResults": limit,
                "contents": {"highlights": True}}
@@ -35,7 +36,6 @@ def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY,
             payload["userLocation"] = residence
     result = post("search", payload)
     leads = {}
-    rejected = duplicates = 0
     for item in result["results"][:payload["numResults"]]:
         parts = _parts(item.get("url")) if isinstance(item, dict) else None
         lead = ats_lead(item["url"]) if parts else None
@@ -46,18 +46,13 @@ def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY,
         elif open_web and parts and (url := public_url(item["url"])):
             key = url
         else:
-            rejected += 1
             continue
         if key in leads:
-            duplicates += 1
             continue
         highlights = item.get("highlights")
         excerpt = next((value for value in highlights if isinstance(value, str) and value.strip()), "") if isinstance(highlights, list) else ""
         leads[key] = {"url": url, "title": str(item.get("title") or url)[:300], "highlight": excerpt[:650]}
-    cost = result.get("costDollars")
-    total = cost.get("total") if isinstance(cost, dict) else None
-    counts = {"raw_results": len(result["results"]), "rejected_results": rejected, "duplicate_results": duplicates}
-    return list(leads.values()), total if isinstance(total, (float, int)) else None, counts
+    return list(leads.values())
 
 
 def hacker_news(previous_ids):
@@ -67,11 +62,14 @@ def hacker_news(previous_ids):
     fresh = [item for item in dict.fromkeys(ids) if item not in previous_ids]
     with ThreadPoolExecutor(max_workers=4) as pool:
         stories = list(pool.map(lambda item: _fetch_json(f"{_HN_API}/item/{item}.json"), fresh))
+    web_employers = (first_party_employers() if os.getenv("EXA_API_KEY", "").strip()
+                     and os.getenv("ROLEWATCH_MODEL", "").strip() else {})
     leads = []
     for story in stories:
         if (isinstance(story, dict) and story.get("type") == "job" and not story.get("dead")
-                and not story.get("deleted") and ats_lead(story.get("url"))):
-            leads.append({"url": story["url"], "title": str(story.get("title") or "")[:300],
+                and not story.get("deleted") and (url := public_url(story.get("url")))
+                and (ats_lead(url) or urlsplit(url).hostname.removeprefix("www.") in web_employers)):
+            leads.append({"url": url, "title": str(story.get("title") or "")[:300],
                           "highlight": "", "hn_id": story["id"]})
     return ids, len(fresh), leads
 
@@ -79,7 +77,7 @@ def hacker_news(previous_ids):
 def jobgether_employer_leads(offer):
     """Search for employer pages and leave title and employer matching to the agent."""
     title, company = offer["title"], offer["company"]
-    hits, cost, _ = search(f"{title} at {company} exact employer job posting", open_web=True, limit=6)
+    hits = search(f"{title} at {company} exact employer job posting", open_web=True, limit=6)
     leads = []
     for hit in hits:
         host = urlsplit(hit["url"]).hostname or ""
@@ -89,7 +87,7 @@ def jobgether_employer_leads(offer):
             continue
         highlight = f'Jobgether lead: {title} at {company}. Search excerpt: {hit.get("highlight", "")}'
         leads.append({**hit, "highlight": highlight[:650], "needs_offer_match": True})
-    return leads, cost
+    return leads
 
 
 def _save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False):
@@ -148,7 +146,7 @@ def enqueue_link_run(conn, urls):
     return run_id
 
 
-def verify_leads(run_id, stop_failure=None, *, urls=None):
+def verify_leads(run_id, stop_failure=None, *, urls=None, include_boards=True):
     with db() as conn:
         profile = profile_data(conn)
         pending = conn.execute(
@@ -164,7 +162,7 @@ def verify_leads(run_id, stop_failure=None, *, urls=None):
         else:
             by_board[lead["board"]["url"]].append(lead)
     stopped = _verify_web_leads(run_id, profile, web_leads, stop_failure)
-    if by_board:
+    if include_boards and by_board:
         _verify_boards(run_id, profile, sources, by_board)
     return stopped
 
@@ -284,7 +282,20 @@ def _verify_web_leads(run_id, profile, leads, stop_failure=None):
             if stop_failure:
                 raise ContentsError(stop_failure["error"], stop=True)
             pages = get_live_pages([lead["url"] for lead in batch])
-            verified, closures = verify_pages(pages)
+            missing = {url for url, page in pages.items() if page is None}
+            if missing:
+                # An exact HTTP absence is conclusive even if the model fails on another page.
+                with db() as conn:
+                    for lead in batch:
+                        if (url := lead["url"]) in missing:
+                            presence = "web:" + digest(url)[:20]
+                            record_presence(conn, presence, [], complete=True)
+                            _record_result(conn, run_id, profile, lead, None, presence, "not_listed",
+                                           error="The posting returned HTTP 404 or 410.")
+                batch = [lead for lead in batch if lead["url"] not in missing]
+                if not batch:
+                    continue
+            verified, closures = verify_pages({url: page for url, page in pages.items() if page is not None})
         except Exception as exc:
             stop = isinstance(exc, ContentsError) and exc.stop
             failed = leads[start:] if stop else batch

@@ -124,7 +124,9 @@ def test_resume_preview_reports_model_failure(monkeypatch):
         raise RuntimeError("Résumé analysis is unavailable. Try again.")
 
     monkeypatch.setattr(api, "preview_resume", unavailable)
-    response = TestClient(api.app).post("/api/profile/resume/preview", json={"text": "Liderei uma migração de dados."})
+    response = TestClient(api.app).post("/api/profile/resume/preview",
+                                        content="Liderei uma migração de dados.",
+                                        headers={"content-type": "text/plain"})
     assert response.status_code == 503
     assert response.json()["detail"] == "Résumé analysis is unavailable. Try again."
 
@@ -326,8 +328,11 @@ def test_resume_reimport_keeps_corrections_and_manual_facts():
     }
 
 
-def test_exact_existing_cv_import_does_not_duplicate_a_saved_fact():
-    original = {"id": "cv-kilo-example", "text": "At Kilo Code: " + EVIDENCE[0]}
+@pytest.mark.parametrize("original", [
+    {"id": "manual", "text": EVIDENCE[0]},
+    {"id": "cv-kilo-example", "text": "At Kilo Code: " + EVIDENCE[0]},
+], ids=["manual", "legacy-cv"])
+def test_resume_import_does_not_duplicate_existing_experience(original):
     profile = {**PROFILE, "facts": [original]}
     row = preview(profile, TEXT, "cv.pdf")["unassigned_candidates"][0]
     saved = merge(profile, ResumeImport(filename="cv.pdf", candidates=[row]), "today")
@@ -354,6 +359,24 @@ def test_docx_reader_extracts_paragraphs():
     assert docx_text(data.getvalue()) == 'Python and SQL'
     with pytest.raises(ValueError, match='Could not read'):
         docx_text(b'not a document')
+
+
+def test_docx_reader_preserves_tabs_and_line_breaks():
+    from io import BytesIO
+    from zipfile import ZipFile
+    from rolewatch.resume import docx_text
+
+    data = BytesIO()
+    with ZipFile(data, "w") as doc:
+        doc.writestr("word/document.xml", """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body><w:p>
+                <w:r><w:t>Staff Engineer</w:t><w:tab/><w:t>2020 – 2024</w:t><w:br/></w:r>
+                <w:r><w:t>Example Company</w:t></w:r>
+              </w:p></w:body>
+            </w:document>
+        """)
+    assert docx_text(data.getvalue()) == "Staff Engineer\t2020 – 2024\nExample Company"
 
 
 def test_structured_resume_import_projects_and_updates_work():

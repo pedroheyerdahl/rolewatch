@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent, KeyboardEvent } from 'react';
 import type { Criteria } from './types';
@@ -42,10 +42,9 @@ function Tags({ label, help, values, disabled, onChange }: {
   </div>;
 }
 
-export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
+export function CriteriaEditor({ active, continueOnSave }: {
   active: boolean;
   continueOnSave?: boolean;
-  scrollToCompanies?: boolean;
 }) {
   const queryClient = useQueryClient();
   const criteriaQuery = useQuery({
@@ -97,10 +96,6 @@ export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
   const suggestionStatus = suggestions.isSuccess ? 'Suggestions are ready to edit below.' : '';
   const ready = !!criteria && !!locationCatalog;
 
-  useEffect(() => {
-    if (active && scrollToCompanies && ready) document.getElementById('companies')?.scrollIntoView();
-  }, [active, scrollToCompanies, ready]);
-
   const loadError = criteriaQuery.error?.message ?? (countries.isError ? 'Could not load countries.' : '');
   if (loadError) return <section className="page-section">
     <p className="error" role="alert">{loadError}</p><button type="button" onClick={() => {
@@ -140,8 +135,8 @@ export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
   const selectedLanguages = criteria.excluded_posting_languages || [];
   const languageOptions = languageCodes.map(code => [code, languageNames.of(code) || code] as const)
     .sort((a, b) => a[1].localeCompare(b[1]));
-  return <section className="page-section criteria-page">
-    <form className="criteria-form" onSubmit={submit}>
+  return <section className="page-section">
+    <form onSubmit={submit}>
       <section className="criteria-group">
         <h3>Search targets</h3>
         <p>Enter your own targets below or ask AI for suggestions. Rolewatch sends relevant parts of your saved profile and any instructions you enter here to its AI service.</p>

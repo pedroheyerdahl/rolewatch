@@ -53,7 +53,7 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
         ],
         "costDollars": {"total": 0.007},
     }).encode()
-    leads, cost, _ = exa.search("Hands-on applied AI roles remote from Portugal", residence="PT")
+    leads = exa.search("Hands-on applied AI roles remote from Portugal", residence="PT")
     sent = exa_transport.requests[0]
     body = json.loads(sent.data)
     assert body["numResults"] == 25 and body["type"] == "auto" and body["userLocation"] == "PT"
@@ -65,7 +65,6 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
     assert sent.full_url == "https://api.exa.ai/search"
     assert [lead["url"] for lead in leads] == ["https://jobs.lever.co/acme/abc", "https://job-boards.greenhouse.io/acme/jobs/42"]
     assert leads[0]["highlight"] == "Own context retrieval."
-    assert cost == 0.007
 
 
 def test_no_key_fails_before_network(monkeypatch, exa_transport):
@@ -105,19 +104,28 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
     assert calls == [True, False, True]
 
 
-def test_hacker_news_checks_only_new_posts_and_requires_an_exact_employer_link(monkeypatch):
+@pytest.mark.parametrize("missing", [None, "EXA_API_KEY", "ROLEWATCH_MODEL"])
+def test_hacker_news_checks_only_new_posts_and_keeps_verifiable_links(monkeypatch, missing):
     active = "https://jobs.ashbyhq.com/employer/requisition"
+    trusted = "https://www.employer.com/careers/role"
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
+    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"employer.com": "Employer"}')
+    if missing:
+        monkeypatch.delenv(missing)
     responses = {
-        "jobstories.json": [11, 12, 13, 14],
+        "jobstories.json": [11, 12, 13, 14, 15],
         "12.json": {"id": 12, "type": "job", "url": active, "title": "Staff AI Engineer"},
-        "13.json": {"id": 13, "type": "job", "url": "https://employer.test/careers"},
+        "13.json": {"id": 13, "type": "job", "url": trusted},
         "14.json": {"id": 14, "type": "job", "url": active, "deleted": True},
+        "15.json": {"id": 15, "type": "job", "url": "https://untrusted.com/careers/role"},
     }
     monkeypatch.setattr(exa, "_fetch_json", lambda url: responses[url.rsplit("/", 1)[-1]])
     items, checked, leads = exa.hacker_news({11})
-    assert items == [11, 12, 13, 14]
-    assert checked == 3
-    assert leads == [{"url": active, "title": "Staff AI Engineer", "highlight": "", "hn_id": 12}]
+    assert items == [11, 12, 13, 14, 15]
+    assert checked == 4
+    expected = [active] if missing else [active, trusted]
+    assert [lead["url"] for lead in leads] == expected
 
 
 def test_open_search_omits_domain_and_date_filters_and_keeps_new_hosts(monkeypatch, exa_transport):
@@ -126,13 +134,13 @@ def test_open_search_omits_domain_and_date_filters_and_keeps_new_hosts(monkeypat
         "results": [{"url": "https://newemployer.com/openings/123?utm_source=search"},
                     {"url": "https://newemployer.com/openings/123#apply"},
                     {"url": "https://127.0.0.1/internal"}]}).encode()
-    leads, _, _ = exa.search("remote research engineering positions", open_web=True)
+    leads = exa.search("remote research engineering positions", open_web=True)
     body = json.loads(exa_transport.requests[0].data)
     assert "includeDomains" not in body and "startPublishedDate" not in body
     assert [lead["url"] for lead in leads] == ["https://newemployer.com/openings/123"]
 
 
-def test_search_reports_raw_results_and_resolves_employer_greenhouse_alias(monkeypatch):
+def test_search_resolves_employer_greenhouse_alias(monkeypatch):
     monkeypatch.setattr(exa, "post", lambda *_: {"results": [
         {"url": "https://www.phdata.io/jobs?gh_jid=8084122&utm_source=search"},
         {"url": "https://job-boards.greenhouse.io/phdata/jobs/8084122"},
@@ -141,9 +149,8 @@ def test_search_reports_raw_results_and_resolves_employer_greenhouse_alias(monke
         {"url": "https://www.phdata.io/jobs?gh_jid=1&gh_jid=2"},
         {"url": "https://jobs.lever.co/acme"},
     ]})
-    leads, _, counts = exa.search("Role")
+    leads = exa.search("Role")
     assert [lead["url"] for lead in leads] == [
         "https://job-boards.greenhouse.io/phdata/jobs/8084122",
         "https://job-boards.greenhouse.io/cookunity/jobs/8019593003",
     ]
-    assert counts == {"raw_results": 6, "rejected_results": 3, "duplicate_results": 1}

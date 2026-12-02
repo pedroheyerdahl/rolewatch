@@ -67,7 +67,7 @@ test('Search runs picks up a scheduled search while the page is open', async ({ 
     await route.fulfill({ json: runs });
   });
   await page.route('**/api/schedule', route => route.fulfill({ json: { times: [] } }));
-  await page.goto('/?view=activity');
+  await page.goto('/?view=runs');
   await expect(page.getByRole('heading', { name: 'Search runs' })).toBeVisible();
   await expect(page.getByText('No searches yet.')).toHaveCount(0);
   releaseHistory();

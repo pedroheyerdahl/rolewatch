@@ -41,7 +41,7 @@ def search_stack(api_client, monkeypatch, search_connections):
 
     def search(query, **kwargs):
         calls["searches"].append(query)
-        return LEADS, 0.007, {}
+        return LEADS
 
     def decide(messages):
         data = json.loads(messages[-1][1])

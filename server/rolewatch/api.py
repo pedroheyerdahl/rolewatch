@@ -1,5 +1,4 @@
 """Local HTTP interface for Rolewatch."""
-import json
 import os
 import time
 from uuid import UUID, uuid4
@@ -94,7 +93,7 @@ class RunRequest(BaseModel):
 
 
 class ReviewRequest(BaseModel):
-    decision: Literal["accept", "decline"]
+    decision: Literal["accept"]
     version: str = Field(pattern=r"^[0-9a-f]{64}$")
     note: str = Field(default="", max_length=650)
 
@@ -113,6 +112,7 @@ class UndoRequest(BaseModel):
 class ApplicationRequest(BaseModel):
     status: Literal[STATUSES]
     expected_status: Literal[STATUSES] | None = None
+    expected_event_id: int | None = Field(default=None, gt=0)
 
 
 class Fact(BaseModel):
@@ -532,8 +532,14 @@ def application(job_id: str, request: ApplicationRequest, workspace: Workspace =
             raise HTTPException(404, "Job not found")
         if request.expected_status is not None and found["status"] not in (request.expected_status, request.status):
             raise HTTPException(409, "Job status changed. Review the current status and try again.")
-        record_status(conn, job_id, request.status)
-    return {"status": request.status}
+        if request.expected_event_id is not None:
+            latest = conn.execute(
+                "SELECT max(id) AS id FROM application_events WHERE job_id=%s", (job_id,),
+            ).fetchone()["id"]
+            if latest != request.expected_event_id:
+                raise HTTPException(409, "Job status changed. Review the current status and try again.")
+        event_id = record_status(conn, job_id, request.status)
+    return {"status": request.status, "event_id": event_id}
 
 
 @app.post("/api/runs", status_code=202)
@@ -729,12 +735,10 @@ def update_profile(profile: Profile):
 
 
 @app.get("/api/countries")
-def countries(include_regions: bool = False):
+def countries():
     from .collector import _COUNTRIES
-    if include_regions:
-        return {"countries": _COUNTRIES["names"], "regions": EMPLOYER_REGIONS,
-                "subregions": EMPLOYER_SUBREGIONS, "legacy_regions": LEGACY_EMPLOYER_REGIONS}
-    return _COUNTRIES["names"]
+    return {"countries": _COUNTRIES["names"], "regions": EMPLOYER_REGIONS,
+            "subregions": EMPLOYER_SUBREGIONS, "legacy_regions": LEGACY_EMPLOYER_REGIONS}
 
 
 @app.get("/api/criteria")
@@ -785,9 +789,7 @@ def update_criteria(criteria: SearchCriteria):
     return settings
 
 
-def preview_resume(text, filename: str):
-    if not isinstance(text, str):
-        raise ValueError("Paste plain résumé text.")
+def preview_resume(text: str, filename: str):
     with db() as conn:
         current = profile_data(conn)
     return resume.preview(current, text, filename)
@@ -797,17 +799,14 @@ def preview_resume(text, filename: str):
 async def create_resume_preview(request: Request):
     content_type = request.headers.get("content-type", "").split(";")[0]
     docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    if content_type not in ("application/pdf", docx, "text/plain", "application/json"):
+    if content_type not in ("application/pdf", docx, "text/plain"):
         request.state.reason = "unsupported_content_type"
         raise HTTPException(415, "Choose a PDF, DOCX, or TXT file.")
-    limit = resume.MAX_RESUME_TEXT * 6 + 1000 if content_type == "application/json" else resume.MAX_PDF_BYTES
     body = bytearray()
     async for chunk in request.stream():
-        if len(body) + len(chunk) > limit:
+        if len(body) + len(chunk) > resume.MAX_RESUME_BYTES:
             request.state.reason = "resume_too_large"
-            detail = ("The résumé exceeds the import size limit." if content_type == "application/json"
-                      else "Choose a résumé file that is 5 MB or smaller.")
-            raise HTTPException(413, detail)
+            raise HTTPException(413, "Choose a résumé file that is 5 MB or smaller.")
         body.extend(chunk)
     phase = "parse"
     try:
@@ -817,16 +816,12 @@ async def create_resume_preview(request: Request):
         elif content_type == docx:
             text = await run_in_threadpool(resume.docx_text, bytes(body))
             filename = unquote(request.headers.get("x-resume-name", "Résumé.docx"))
-        elif content_type == "text/plain":
+        else:
             try:
                 text = bytes(body).decode("utf-8-sig")
             except UnicodeDecodeError as exc:
                 raise ValueError("Save the TXT file with UTF-8 encoding and upload it again.") from exc
             filename = unquote(request.headers.get("x-resume-name", "Résumé.txt"))
-        else:
-            data = json.loads(body)
-            text = data.get("text") if isinstance(data, dict) else None
-            filename = "Pasted résumé"
         phase = "preview"
         with stage("resume_preview"):
             return await run_in_threadpool(preview_resume, text, filename)

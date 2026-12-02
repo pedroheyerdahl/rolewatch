@@ -221,6 +221,46 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert claim(conn, "assessments")["job_id"] == old_id
 
 
+def test_worker_screens_with_saved_residence_and_pay(api_client, search_connections, conn, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from langgraph.checkpoint.memory import InMemorySaver
+    from rolewatch import graph, store
+
+    monkeypatch.setenv("ROLEWATCH_MODEL", "worker-test")
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    assert api_client.put("/api/criteria", json={
+        "residence": "BR", "salary_minimum": 110_000, "skills": ["Build production agent systems"],
+    }).status_code == 200
+    assert api_client.put("/api/profile", json={
+        "facts": [{"id": "agents", "text": "Built production agent systems."}], "languages": [],
+    }).status_code == 200
+    assert version_posting(conn, POSTING, store.profile_data(conn), "model", enqueue_run(conn, "live"))
+    job_id = posting_id(POSTING)
+    record_presence(conn, "worker-fixture", [job_id])
+    duty = POSTING["description"]
+    model = Mock()
+    model.invoke.return_value = {"raw": SimpleNamespace(usage_metadata={}), "parsed": {
+        "outcome": "strong", "reason": "The work matches.", "uncertainties": [],
+        "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "central_duty": duty,
+        "primary_work": "target", "requirements_fit": "met", "review_question": None,
+        "eligibility": {"remote": {"status": "unknown", "quote": None, "source": None},
+                        "employer": {"country": None, "quote": None, "source": None}},
+    }}
+    monkeypatch.setattr(graph, "reviewer", lambda _: model)
+
+    worker.assess(claim(conn, "assessments"), graph.build_graph(InMemorySaver()))
+
+    model.invoke.assert_called_once()
+    payload = json.loads(model.invoke.call_args.args[0][-1][1])
+    assert payload["residence_country"] == "Brazil"
+    assert payload["search_criteria"]["salary_minimum"] == 110_000
+    opening = api_client.get(f"/api/jobs/{job_id}").json()
+    assert (opening["outcome"], opening["screening_stage"]) == ("strong", "assessment")
+
+
 def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch, conn, profile):
     old = {**POSTING, "key": "fixture:overlap"}
     changed = {**old, "description": "Updated agent runtime work."}
@@ -259,7 +299,8 @@ def repost_fixture():
     return posting
 
 
-def test_exact_reposts_share_the_existing_history_and_distinct_hiring_areas_do_not(search_stack, conn):
+@pytest.mark.parametrize("status", ["Submitted", "Decided not to apply"])
+def test_exact_reposts_share_the_existing_history_and_distinct_hiring_areas_do_not(search_stack, conn, status):
     from rolewatch.store import ingest_posting, profile_data
 
     posting = repost_fixture()
@@ -269,13 +310,13 @@ def test_exact_reposts_share_the_existing_history_and_distinct_hiring_areas_do_n
     profile = profile_data(conn)
     job_id, queued, _ = ingest_posting(conn, main, profile, "manual", run)
     assert queued
-    record_status(conn, job_id, "Submitted")
+    record_status(conn, job_id, status)
     assert ingest_posting(conn, duplicate, profile, "manual", run) == (job_id, False, "tracked")
     changed = {**duplicate, "location": "Remote Canada",
                "raw": {**posting["raw"], "screening_locations": ["Canada"]}}
     other, queued, _ = ingest_posting(conn, changed, profile, "manual", run)
     assert other != job_id and queued
-    assert conn.execute("SELECT status FROM jobs WHERE id=%s", (job_id,)).fetchone()["status"] == "Submitted"
+    assert conn.execute("SELECT status FROM jobs WHERE id=%s", (job_id,)).fetchone()["status"] == status
 
 
 def test_teamtailor_reposts_with_different_locations_stay_separate(search_stack, conn):
@@ -410,13 +451,14 @@ def test_web_first_then_active_board_does_not_thrash(conn, profile):
 def test_status_events_are_recorded_only_for_a_change_to_a_known_job(conn):
     conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
                     VALUES ('job','Engineer','Example','https://example.test/job','v1','{}')""")
-    assert not record_status(conn, "missing", "Submitted")
-    assert record_status(conn, "job", "Not applied yet")
+    assert record_status(conn, "missing", "Submitted") is None
+    assert record_status(conn, "job", "Not applied yet") is None
     assert not conn.execute("SELECT 1 FROM application_events").fetchone()
-    assert record_status(conn, "job", "Submitted")
-    assert record_status(conn, "job", "Submitted")
-    assert conn.execute("SELECT job_id,status FROM application_events").fetchall() == [
-        {"job_id": "job", "status": "Submitted"},
+    event_id = record_status(conn, "job", "Submitted")
+    assert isinstance(event_id, int)
+    assert record_status(conn, "job", "Submitted") is None
+    assert conn.execute("SELECT id,job_id,status FROM application_events").fetchall() == [
+        {"id": event_id, "job_id": "job", "status": "Submitted"},
     ]
 
 
@@ -518,7 +560,8 @@ def test_worker_recovery_requeues_interrupted_work_only(monkeypatch, conn):
     ]
 
 
-def test_partial_board_read_ingests_successes_and_preserves_unseen_presence(search_stack, monkeypatch, conn):
+@pytest.mark.parametrize("whole_board", [False, True], ids=["partial", "full"])
+def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, conn, whole_board):
     from rolewatch import collector
     from rolewatch.store import add_source, profile_data
 
@@ -533,6 +576,8 @@ def test_partial_board_read_ingests_successes_and_preserves_unseen_presence(sear
     conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
 
     def fetch(url, payload=None):
+        if whole_board:
+            raise TimeoutError("board timed out")
         if payload is not None:
             return {"total": 2, "jobPostings": [{"externalPath": "/job/Engineer_JR1"},
                                                 {"externalPath": "/job/Engineer_JR2"}]}
@@ -546,13 +591,13 @@ def test_partial_board_read_ingests_successes_and_preserves_unseen_presence(sear
     run_id = enqueue_run(conn, "live")
     worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
     run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
-    assert run["seen"] == 1
-    assert run["sources"][0]["state"] == "partial"
+    assert run["seen"] == (0 if whole_board else 1)
+    assert run["sources"][0]["state"] == ("error" if whole_board else "partial")
     assert "TimeoutError" in run["sources"][0]["error"]
     assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
                         (old_id, board["id"])).fetchone()["on_board"]
-    assert conn.execute("SELECT 1 FROM jobs WHERE url=%s",
-                        ("https://partial.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1",)).fetchone()
+    new_url = "https://partial.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1"
+    assert bool(conn.execute("SELECT 1 FROM jobs WHERE url=%s", (new_url,)).fetchone()) is (not whole_board)
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run_id,))
     settle_run(conn, run_id)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "partial"

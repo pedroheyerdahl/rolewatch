@@ -146,7 +146,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const [notice, setNotice] = useState<{
     text: string;
     autoDismiss?: boolean;
-    undo?: { id: string; version: string; decision_id: number };
+    undo?: { kind: 'decision'; id: string; version: string; eventId: number }
+      | { kind: 'application'; id: string; eventId: number };
   } | null>(null);
   const clearNotice = useCallback(() => setNotice(null), []);
 
@@ -165,15 +166,22 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   } });
 
   const keep = (job: JobDetail) => runAction({ target: job.id, action: async () => {
-    await send(`jobs/${job.id}/review`, 'POST', { decision: 'accept', version: job.version, note: '' });
-    setNotice({ text: 'Job kept' });
-    await invalidate(['job', job.id], ['jobs'], ['run-latest']);
+    try {
+      await send(`jobs/${job.id}/review`, 'POST', { decision: 'accept', version: job.version, note: '' });
+      setNotice({ text: 'Job kept' });
+    } finally {
+      await invalidate(['job', job.id], ['jobs'], ['run-latest']);
+    }
   } });
 
   const application = (job: JobDetail, status: string) => runAction({ target: job.id, action: async () => {
     try {
-      await send(`jobs/${job.id}/application`, 'PUT', { status, expected_status: job.status });
-      setNotice({ text: status === 'Submitted' ? 'Application marked submitted' : 'Application status updated' });
+      const { event_id } = await send<{ event_id?: number | null }>(
+        `jobs/${job.id}/application`, 'PUT', { status, expected_status: job.status },
+      );
+      setNotice({ text: status === 'Submitted' ? 'Application marked submitted' : 'Application status updated',
+        undo: event_id != null && status === 'Submitted' && job.status === 'Not applied yet'
+          ? { kind: 'application', id: job.id, eventId: event_id } : undefined });
     } finally {
       await refreshJob(job.id);
     }
@@ -184,7 +192,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
       const { decision_id } = await send<{ decision_id?: number }>(`jobs/${id}/${action}`, 'POST', { version, reason, expected_status });
       setNotice({ text: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
         autoDismiss: action === 'skip',
-        undo: decision_id ? { id, version, decision_id } : undefined });
+        undo: decision_id ? { kind: 'decision', id, version, eventId: decision_id } : undefined });
     } catch (error) {
       await refreshJob(id);
       throw error;
@@ -195,11 +203,20 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
 
   const undo = () => {
     if (!notice?.undo) return;
-    const { id, version, decision_id } = notice.undo;
+    const undo = notice.undo;
     runAction({ target: 'workspace', action: async () => {
-      await send(`jobs/${id}/undo`, 'POST', { version, decision_id });
-      setNotice({ text: 'Decision undone.' });
-      await invalidate(['job', id], ['jobs'], ['screening-feedback']);
+      try {
+        if (undo.kind === 'decision') {
+          await send(`jobs/${undo.id}/undo`, 'POST', { version: undo.version, decision_id: undo.eventId });
+        } else {
+          await send(`jobs/${undo.id}/application`, 'PUT', {
+            status: 'Not applied yet', expected_status: 'Submitted', expected_event_id: undo.eventId,
+          });
+        }
+        setNotice({ text: undo.kind === 'decision' ? 'Decision undone.' : 'Application status restored.' });
+      } finally {
+        await invalidate(['job', undo.id], ['jobs'], ['screening-feedback']);
+      }
     } });
   };
 
@@ -260,7 +277,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     {runView === 'review' && latest?.phase === 'error' && <WorkspaceNotice key={latest.created_at} autoDismiss isError>
       <span>Search failed. <WorkspaceLink href="/?view=runs">Search runs</WorkspaceLink></span>
     </WorkspaceNotice>}
-    {notice && <WorkspaceNotice key={notice.undo?.decision_id ?? notice.text} autoDismiss={notice.autoDismiss} onExpire={clearNotice}>
+    {notice && <WorkspaceNotice key={notice.undo ? `${notice.undo.kind}:${notice.undo.eventId}` : notice.text}
+      autoDismiss={notice.autoDismiss} onExpire={clearNotice}>
       {notice.text}
       {notice.undo && <button className="quiet" disabled={busy} onClick={undo}>Undo</button>}
       <button className="icon" aria-label="Dismiss message" onClick={clearNotice}>×</button>
@@ -285,10 +303,10 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         <select aria-label="Work eligibility" value={eligibility} onChange={e => changeFilter('eligibility', e.target.value ? [e.target.value] : [])}>
           <option value="">Any eligibility</option><option value="eligible">Eligible location</option><option value="unknown">Unclear location</option><option value="excluded">Location excluded</option>
         </select>
-        <select className="date-filter" aria-label="Pay disclosure" value={pay} onChange={e=>changeFilter('pay', e.target.value ? [e.target.value] : [])}>
+        <select aria-label="Pay disclosure" value={pay} onChange={e=>changeFilter('pay', e.target.value ? [e.target.value] : [])}>
           <option value="">Any pay</option><option value="published">Published pay</option><option value="undisclosed">Undisclosed pay</option>
         </select>
-        <select className="date-filter" aria-label="Date" value={days}
+        <select aria-label="Date" value={days}
           onChange={(event) => changeFilter('days', event.currentTarget.value ? [event.currentTarget.value] : [])}>
           <option value="">Any date</option>
           <option value="7">Last 7 days</option>

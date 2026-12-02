@@ -39,8 +39,8 @@ def test_resume_preview_logs_rejected_suggestion_without_document_text(monkeypat
     monkeypatch.setattr(api, "profile_data", lambda _: {"facts": [], "languages": []})
     monkeypatch.setattr(api.resume, "resume_reader", lambda _: reader)
 
-    response = TestClient(api.app).post("/api/profile/resume/preview", json={"text": source},
-                                        headers={"x-request-id": REQUEST_ID})
+    response = TestClient(api.app).post("/api/profile/resume/preview", content=source,
+                                        headers={"content-type": "text/plain", "x-request-id": REQUEST_ID})
 
     assert response.status_code == 200
     logs = capsys.readouterr().out
