@@ -83,7 +83,7 @@ export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: bool
   const unacted = job.status === 'Not applied yet';
   const needsReview = unacted && job.review_pending;
   return <button className={`job ${selected ? 'chosen' : ''}`} aria-pressed={selected} onClick={onOpen}>
-    <div className="jobtop"><span>{job.company}</span><StatusBadge job={job} />{selected && <span className="selected-job">Selected</span>}</div>
+    <div className="jobtop"><span>{job.company}</span><StatusBadge job={job} /></div>
     <h3>{job.title}</h3><div className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></div>
     {unacted && <JobFit job={job} />}
     {unacted && !needsReview && job.reason && <p>{job.reason}</p>}

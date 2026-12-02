@@ -140,7 +140,6 @@ input,textarea { min-width:0; } textarea { resize:vertical; }
 .jobs-list { min-width:0; border-right:1px solid var(--line); }
 .job { display:block; width:100%; text-align:left; color:var(--ink); background:transparent; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:16px 18px; font-weight:400; }
 .job:first-child { border-top-left-radius:var(--radius-frame); }.job.chosen { background:var(--job-selected-surface); box-shadow:inset 3px 0 var(--job-selected-line); }
-.selected-job { font-size:var(--text-small); font-weight:600; text-decoration:underline; }
 .job h3 { font-size:17px; margin:6px 0; letter-spacing:-.02em; }.job>p { font-size:var(--text-meta); margin:6px 0 0; color:var(--muted); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
 .jobmeta>span+span::before,.jobmeta time::before { content:"·"; margin-right:8px; }.jobtop { font-size:var(--text-control); font-weight:600; }.jobmeta,.job-activity { font-size:var(--text-meta); }.job-activity { display:block; margin-top:5px; }
 .job-fit { display:flex; flex-wrap:wrap; gap:4px 6px; margin:8px 0; font-size:var(--text-meta); }

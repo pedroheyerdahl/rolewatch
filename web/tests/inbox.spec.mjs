@@ -20,7 +20,7 @@ test('the inbox card and details show the screening verdicts', async ({ page }) 
   const card = page.getByRole('button', { name: /Example.*Data Engineer/ });
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await expect(card).toHaveAttribute('aria-pressed', 'true');
-  await expect(card.getByText('Selected', { exact: true })).toBeVisible();
+  await expect(card.getByText('Selected', { exact: true })).toHaveCount(0);
   for (const panel of [card, detail]) {
     await expect(panel.getByText('Strong fit', { exact: true })).toBeVisible();
     await expect(panel.getByText('Role · Matches brief', { exact: true })).toBeVisible();
