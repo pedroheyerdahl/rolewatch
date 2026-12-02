@@ -104,6 +104,23 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
     assert calls == [True, False, True]
 
 
+@pytest.mark.parametrize("publisher", [True, False])
+def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch, publisher):
+    url = "https://careers.fixturehiring.com/jobs/123"
+    domain = "researchfixture.com" if publisher else "fixturehiring.com"
+    official = f"https://{domain}/contact"
+    posting = {"key": f"web:{url}", "company": "Research Fixture", "title": "Engineer", "url": url,
+               "raw": {"publisher": {"homepage": "https://researchfixture.com/"}} if publisher else {}}
+
+    def search(endpoint, payload):
+        assert payload["includeDomains"] == [domain]
+        return {"results": [{"url": official, "text": "Headquarters evidence"}]}
+
+    monkeypatch.setattr(employer.exa_client, "post", search)
+    sources = employer.research(posting, "Brazil", need_remote=False, need_employer=True)
+    assert [source["url"] for source in sources] == [official]
+
+
 @pytest.mark.parametrize("missing", [None, "EXA_API_KEY", "OPENAI_API_KEY"])
 def test_hacker_news_keeps_public_leads_when_web_verification_is_available(monkeypatch, missing):
     active = "https://jobs.ashbyhq.com/employer/requisition"

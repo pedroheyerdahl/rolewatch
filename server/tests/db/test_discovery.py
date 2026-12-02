@@ -708,6 +708,49 @@ def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch
                         (moved_run, canonical)).fetchone()["job_id"] == job_id
     assert conn.execute("SELECT url FROM jobs WHERE id=%s", (job_id,)).fetchone()["url"] == canonical
 
-    monkeypatch.setattr(exa, "get_live_pages", lambda _urls: {canonical: None})
-    run_exact_links(conn, canonical)
+    closed = web_postings.LivePage(canonical, "This position is closed.", page[1])
+    monkeypatch.setattr(exa, "get_live_pages", lambda urls: {url: closed} if url in urls else {})
+    run_exact_links(conn, url)
     assert not conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND on_board", (job_id,)).fetchone()
+
+
+def test_redirect_to_closed_canonical_page_retires_requested_opening(search_stack, monkeypatch, conn):
+    url = "https://closefixture.com/jobs/engineer"
+    page = ("# Data Engineer\nCompany: CloseFixture\nBuild pipelines.", "Data Engineer | CloseFixture")
+    monkeypatch.setattr(exa, "get_live_pages", employer_pages({url: page}))
+    original = run_exact_links(conn, url)
+    job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (original,)).fetchone()["job_id"]
+    assert job_id
+
+    closed = web_postings.LivePage("https://closefixture.com/jobs/42", "This position is closed.", page[1])
+    monkeypatch.setattr(exa, "get_live_pages", lambda urls: {url: closed} if url in urls else {})
+    run = run_exact_links(conn, url)
+    assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s", (run,)).fetchone()["state"] == "not_listed"
+    assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone()["on_board"]
+
+
+def test_verified_cross_host_redirect_preserves_tracked_opening(search_stack, monkeypatch, conn):
+    client, _ = search_stack
+    url = "https://movefixture.com/jobs/engineer"
+    page = ("# Data Engineer\nCompany: MoveFixture\nBuild pipelines.", "Data Engineer | MoveFixture")
+    monkeypatch.setattr(exa, "get_live_pages", employer_pages({url: page}))
+    original = run_exact_links(conn, url)
+    job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (original,)).fetchone()["job_id"]
+    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+
+    intermediate = "https://hiring.movefixture.com/jobs/engineer"
+    canonical = "https://movefixturecareers.com/jobs/42"
+    pages = {
+        url: web_postings.PageRedirect(intermediate),
+        intermediate: web_postings.PageRedirect(canonical),
+        canonical: web_postings.LivePage(canonical, *page),
+        "https://movefixture.com/": web_postings.LivePage(
+            "https://movefixture.com/", f"MoveFixture develops software.\n[Open job]({canonical})", "MoveFixture"),
+    }
+    monkeypatch.setattr(exa, "get_live_pages", lambda urls: {u: pages[u] for u in urls if u in pages})
+    run = run_exact_links(conn, url)
+    assert conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s AND url=%s",
+                        (run, canonical)).fetchone()["job_id"] == job_id
+    assert conn.execute("SELECT status FROM jobs").fetchall() == [{"status": "Submitted"}]
+    active = conn.execute("SELECT source_id FROM job_sources WHERE job_id=%s AND on_board", (job_id,)).fetchall()
+    assert active == [{"source_id": "web:" + digest(canonical)[:20]}]

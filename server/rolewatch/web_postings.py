@@ -302,8 +302,16 @@ def verify_pages(pages, *, fetch=None, brief=None, evidence=()):
         result.postings.pop(url, None)
         if url not in proposed_openings:
             result.closures[url] = quote
-    for url, posting in result.postings.items():
-        redirects = [original for original, canonical in aliases.items() if canonical == url and original != url]
-        if redirects:
-            posting["raw"]["redirects"] = redirects
+    for original, canonical in aliases.items():
+        if canonical in result.closures:
+            result.closures[original] = result.closures[canonical]
+    # Cross-host redirects can carry identity only after the destination verifies on its own.
+    for original, canonical in result.redirects.items():
+        visited = {original}
+        while canonical in result.redirects and canonical not in visited:
+            visited.add(canonical)
+            canonical = result.redirects[canonical]
+        if canonical in result.postings and canonical not in visited:
+            result.postings[canonical]["raw"].setdefault("redirects", []).append(original)
+            result.redirects[original] = canonical
     return result

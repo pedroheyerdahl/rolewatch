@@ -383,6 +383,8 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
                 target = findings.redirects.get(url, url)
                 if closed:
                     record_presence(conn, presence, [], complete=True)
+                    if target != url and target in findings.closures:
+                        record_presence(conn, "web:" + digest(target)[:20], [], complete=True)
                     state, reason = "not_listed", findings.closures[url]
                 elif not posting and (target in publisher_pages or target in findings.postings or target in findings.boards):
                     state, reason = "resolved", None
