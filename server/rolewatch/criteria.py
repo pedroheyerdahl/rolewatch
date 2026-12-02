@@ -4,30 +4,51 @@ Discovery and screening read the same saved Search Brief.
 Location and compensation preferences are applied to each posting.
 """
 from typing import Annotated, Literal
-from .collector import _COUNTRIES
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
+from .collector import _COUNTRIES
+
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+WorkStatement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+EmploymentType = Literal["full-time", "part-time", "contract", "temporary", "internship", "volunteer", "other"]
+EMPLOYER_REGIONS = {
+    "AFRICA": "Africa", "AMERICAS": "Americas", "ANTARCTICA": "Antarctica",
+    "ASIA": "Asia", "EUROPE": "Europe", "OCEANIA": "Oceania",
+}
+# Membership in countries.json follows Unicode CLDR's geographic subregions.
+EMPLOYER_SUBREGIONS = {
+    "AUSTRALIA_NZ": "Australia and New Zealand", "CARIBBEAN": "Caribbean",
+    "CENTRAL_AMERICA": "Central America", "CENTRAL_ASIA": "Central Asia",
+    "EASTERN_AFRICA": "Eastern Africa", "EASTERN_ASIA": "Eastern Asia", "EASTERN_EUROPE": "Eastern Europe",
+    "MELANESIA": "Melanesia", "MICRONESIA": "Micronesia", "MIDDLE_AFRICA": "Middle Africa",
+    "NORTHERN_AFRICA": "Northern Africa", "NORTHERN_AMERICA": "Northern America",
+    "NORTHERN_EUROPE": "Northern Europe", "POLYNESIA": "Polynesia", "SOUTH_AMERICA": "South America",
+    "SOUTHEASTERN_ASIA": "South-Eastern Asia", "SOUTHERN_AFRICA": "Southern Africa",
+    "SOUTHERN_ASIA": "Southern Asia", "SOUTHERN_EUROPE": "Southern Europe",
+    "WESTERN_AFRICA": "Western Africa", "WESTERN_ASIA": "Western Asia", "WESTERN_EUROPE": "Western Europe",
+}
+LEGACY_EMPLOYER_REGIONS = {
+    "LATAM": "Latin America", "EMEA": "Europe, Middle East and Africa",
+    "APAC": "Asia-Pacific", "NORTH_AMERICA": "North America",
+}
+EMPLOYER_LOCATION_NAMES = _COUNTRIES["names"] | EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS | LEGACY_EMPLOYER_REGIONS
 DATA_WORK = "Build and own production data pipelines, platforms, analytics models, or data architecture"
 AGENT_WORK = "Own applied AI agent runtimes, orchestration, context, retrieval, MCP, or evaluation"
 OFF_TARGET_WORK = "General backend or product work, predictive modeling, and computer vision as the primary job"
 
 
 class SearchCriteria(BaseModel):
-    titles: list[Term] = Field(max_length=12, default=[
-        "Senior Applied AI Engineer", "Senior Agent Systems Engineer", "Forward Deployed AI Engineer",
-        "Hands-on AI Architect", "Staff Data Engineer", "Principal Data Engineer", "Technical Head of Data",
-        "Senior Data Engineer", "Senior Data Platform Engineer", "Data Architect", "Analytics Engineer",
-    ])
-    skills: list[Term] = Field(max_length=24, default=[DATA_WORK, AGENT_WORK])
-    avoid: list[Term] = Field(max_length=12, default=[
-        "Site reliability, on-call and incident operations", "Presales and solutions selling",
-        OFF_TARGET_WORK,
-    ])
+    titles: list[Term] = Field(default_factory=list, max_length=12)
+    skills: list[WorkStatement] = Field(default_factory=list, max_length=24)
+    avoid: list[Term] = Field(default_factory=list, max_length=12)
     residence: str = Field(default="BR", pattern=r"^[A-Z]{2}$")
-    authorized: list[str] = Field(default_factory=list, max_length=20)
-    employer_preference: Literal["any", "abroad", "exclude-local"] = "any"
+    authorized: list[str] = Field(default_factory=list)
+    employer_location_mode: Literal["any", "include", "exclude", "prefer-outside"] = "any"
+    employer_locations: list[str] = Field(default_factory=list)
+    employment_types: list[EmploymentType] = Field(default_factory=list)
+    excluded_posting_languages: list[Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]] = Field(default_factory=list)
+    exclude_local_payroll: bool = False
     salary_minimum: int = Field(default=108_000, gt=0, le=10_000_000)
     salary_target: int = Field(default=185_000, gt=0, le=10_000_000)
     pay_period: Literal["annual", "monthly"] = "annual"
@@ -36,8 +57,11 @@ class SearchCriteria(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def migrate_salary(cls, value):
+    def migrate_preferences(cls, value):
         value = dict(value)
+        legacy_mode = {"exclude-local": "exclude", "abroad": "prefer-outside"}.get(value.get("employer_preference"))
+        if "employer_location_mode" not in value and legacy_mode:
+            value.update(employer_location_mode=legacy_mode, employer_locations=[value.get("residence", "BR")])
         if ("salary_minimum" not in value and "salary_target" not in value
                 and value.get("salary_preferred", 185000) < value.get("salary_reference", 144000)):
             raise ValueError("Preferred salary must be at least the reference.")
@@ -61,6 +85,18 @@ class SearchCriteria(BaseModel):
             raise ValueError("Use two-letter country codes")
         return list(dict.fromkeys(countries))
 
+    @field_validator("employer_locations")
+    @classmethod
+    def valid_employer_locations(cls, locations):
+        if any(location not in EMPLOYER_LOCATION_NAMES for location in locations):
+            raise ValueError("Unknown employer country or region")
+        return list(dict.fromkeys(locations))
+
+    @field_validator("employment_types", "excluded_posting_languages")
+    @classmethod
+    def unique_filters(cls, values):
+        return list(dict.fromkeys(values))
+
     @field_validator("titles", "skills", "avoid")
     @classmethod
     def deduplicate(cls, terms):
@@ -73,7 +109,16 @@ class SearchCriteria(BaseModel):
     def consistent(self):
         if self.salary_target < self.salary_minimum:
             raise ValueError("Target salary must be at least the minimum.")
+        if self.employer_location_mode == "any" or not self.employer_locations:
+            self.employer_location_mode = "any"
+            self.employer_locations = []
         return self
+
+
+def employer_location_rule(criteria):
+    countries = {code for location in criteria.get("employer_locations", [])
+                 for code in _COUNTRIES["regions"].get(location, (location,))}
+    return criteria.get("employer_location_mode", "any"), countries
 
 
 def criteria_from(profile: dict) -> dict:

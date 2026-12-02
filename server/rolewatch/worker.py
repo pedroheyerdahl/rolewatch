@@ -7,7 +7,6 @@ from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import datetime, time as search_time
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
@@ -19,9 +18,10 @@ from .collector import DETAIL_BOARDS, ats_lead, collect, posting_key
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .exa import discovery_run, verify_leads
 from .graph import build_graph
-from .queues import AUTOMATED, LOCATION_SCOPE, MATCH, OPEN, REAL_JOB
+from .queues import AUTOMATED, LOCATION_SCOPE, MATCH, NOT_BLOCKED, OPEN, REAL_JOB
+from .schedule import SEARCH_ZONE, due_slot
 from .store import (APPLIED_STATUSES, POLICY, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
-                    initialize, initialize_pilot, posting_id, search_times, profile_data, record_presence, record_status,
+                    initialize, initialize_pilot, posting_id, profile_data, record_presence, record_status, search_rule, search_times,
                     settle_run, version_posting, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
@@ -212,10 +212,13 @@ def assess_batch(pool, tasks, graph):
         future.result()
 
 
-def scheduled_run(now, started_at, times):
-    """Queue a search for the latest daily slot that has passed since the worker started."""
-    slot = max((datetime.combine(now.date(), at, tzinfo=now.tzinfo) for at in times if at <= now.time()), default=None)
-    if slot is None or slot < started_at:
+def scheduled_run(now, started_at, times, rule=None):
+    """Queue the most recent due search, including a missed one-time search."""
+    slot = due_slot(now, times, rule)
+    once = rule and rule["mode"] == "once"
+    if rule and rule.get("anchor"):
+        started_at = max(started_at, datetime.fromisoformat(rule["anchor"]))
+    if slot is None or (not once and slot < started_at):
         return
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     with db() as conn:
@@ -259,7 +262,7 @@ def rescreen_open_recommendations(conn):
         return
     profile = profile_data(conn, lock=True)
     candidates = conn.execute(f"""SELECT j.posting FROM jobs j JOIN assessments a ON a.version=j.current_version
-        WHERE {REAL_JOB} AND ({OPEN}) AND ({AUTOMATED}) AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'
+        WHERE {REAL_JOB} AND ({OPEN}) AND ({NOT_BLOCKED}) AND ({AUTOMATED}) AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'
           AND a.input->>'mode'='model' AND a.input->>'policy' IS DISTINCT FROM %s AND a.review IS NULL
           AND (({MATCH}) OR a.state IN ('review','queued','running')) FOR UPDATE OF j""", (POLICY,)).fetchall()
     if candidates:
@@ -285,11 +288,12 @@ def check_schedule(state: WorkerState, now: datetime, tick: float):
     if tick < state.next_check:
         return
     with db() as conn:
-        times = [datetime.strptime(value, "%H:%M").time() for value in search_times(conn)]
-    if state.times is not None and times != state.times:
+        rule = search_rule(conn)
+        times = [] if rule else [datetime.strptime(value, "%H:%M").time() for value in search_times(conn)]
+    if not rule and state.times is not None and times != state.times:
         state.started_at = now
     state.times = times
-    scheduled_run(now, state.started_at, times)
+    scheduled_run(now, state.started_at, times, rule)
     state.next_check = tick + 30
 
 
@@ -373,7 +377,7 @@ class PilotDispatcher:
 
 def main():
     logging.basicConfig(level=logging.INFO)
-    timezone = ZoneInfo("America/Sao_Paulo")
+    timezone = SEARCH_ZONE
     started_at = datetime.now(timezone)
     with db() as ownership, ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS) as pool:
         # The session lock outlives commits and dies with this process.

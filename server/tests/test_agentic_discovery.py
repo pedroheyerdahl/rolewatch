@@ -16,3 +16,45 @@ def test_repeat_query_is_skipped_even_when_whitespace_and_case_change():
     receipts = [{"id": "exa:abc", "query": "remote data jobs", "domains": exa._SEARCH_DOMAINS}]
     assert next_search(step, receipts) is None
     assert next_search(step.model_copy(update={"scope": "web"}), receipts)
+
+
+def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeypatch):
+    import json
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+    from rolewatch import api, discovery
+
+    profile = {
+        "facts": [{"id": "skill-manual-1", "text": "Skill: Python"}],
+        "work_history": [{"title": "Platform Engineer", "company": "Private Company",
+                          "responsibilities": ["Built a production retrieval service."]}],
+        "resume": {"filename": "private.pdf", "target_work": ["Old imported work."]},
+    }
+    wanted = {"titles": ["Applied AI Engineer"], "work": ["Own production retrieval systems."]}
+    calls = []
+    monkeypatch.setattr(api, "db", nullcontext)
+    monkeypatch.setattr(api, "profile_data", lambda _: profile)
+    monkeypatch.setattr(discovery, "reviewer", lambda *_: SimpleNamespace(
+        invoke=lambda messages: calls.append(messages) or {"parsed": wanted}), raising=False)
+    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
+    client = TestClient(api.app)
+    response = client.post("/api/profile/work-suggestions", json={"prompt": "Focus on AI roles"})
+    assert response.status_code == 200
+    assert response.json() == wanted
+    payload = json.loads(calls[0][-1][1])
+    assert payload["direction"] == "Focus on AI roles"
+    assert payload["skills"] == ["Python"]
+    assert payload["work_history"] == [
+        {"title": "Platform Engineer", "responsibilities": ["Built a production retrieval service."]},
+    ]
+    assert client.get("/api/criteria").json()["titles"] == []
+
+
+def test_search_target_suggestions_report_unavailable_model(monkeypatch):
+    from fastapi.testclient import TestClient
+    from rolewatch import api
+
+    monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
+    assert TestClient(api.app).post("/api/profile/work-suggestions", json={}).status_code == 503

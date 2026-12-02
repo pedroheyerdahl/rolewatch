@@ -2,22 +2,25 @@
 
 import { useEffect, useState } from 'react';
 import { api, send } from './api-client';
-import type { Fact, Profile, ResumeCandidate, ResumePreview } from './types';
+import { WorkspaceLink } from './workspace-link';
+import { ProfileCredentials, WorkHistory } from './profile-records';
+import type { Fact, ParsedResume, Profile } from './types';
 
-export function ProfileEditor() {
+const editableFact = (fact: Fact) => !fact.id.startsWith('work-') && !fact.id.startsWith('credential-');
+
+export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }) {
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [languages, setLanguages] = useState('');
+  const [preview, setPreview] = useState<ParsedResume | null>(null);
+  const [language, setLanguage] = useState('');
   const [skill, setSkill] = useState('');
-  const [preview, setPreview] = useState<ResumePreview | null>(null);
-  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [missingSkill, setMissingSkill] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [dirty, setDirty] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
 
   useEffect(() => {
-    api<Profile>('profile').then((data) => { setProfile(data); setLanguages(data.languages.join(', ')); })
+    api<Profile>('profile').then(setProfile)
       .catch((reason) => setError(reason instanceof Error ? reason.message : 'Could not load profile.'));
   }, []);
 
@@ -26,74 +29,152 @@ export function ProfileEditor() {
     try { await fn(); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Something went wrong.'); }
     finally { setBusy(false); }
   }
-  async function save(facts: Fact[], nextLanguages = languages) {
-    const saved = await send<Profile>('profile', 'PUT', { facts, languages: nextLanguages.split(',').map((x) => x.trim()).filter(Boolean) });
-    setProfile(saved); setLanguages(saved.languages.join(', ')); setDirty(false);
+  async function save(facts: Fact[], missingSkills = profile?.missing_skills ?? []) {
+    const saved = await send<Profile>('profile', 'PUT', {
+      facts: facts.filter(editableFact), languages: profile?.languages, missing_skills: missingSkills,
+      work_history: profile?.work_history?.map(role => ({
+        ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
+      })),
+      education: profile?.education, certifications: profile?.certifications,
+    });
+    setProfile(saved); setDirty(false);
     setMessage('Profile saved.');
   }
-  async function readFile(file: File) {
+  async function importFile(file: File) {
     const extension = file.name.split('.').pop()?.toLowerCase();
     const mime: Record<string, string> = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', txt: 'text/plain' };
     if (!extension || !mime[extension]) throw new Error('Choose a PDF, DOCX, or TXT file.');
-    const result = await api<Omit<ResumePreview, 'candidates'> & { candidates: Omit<ResumeCandidate, 'selected'>[] }>('profile/resume/preview', {
+    const result = await api<ParsedResume>('profile/resume/preview', {
       method: 'POST', headers: { 'Content-Type': mime[extension], 'X-Resume-Name': encodeURIComponent(file.name) }, body: file,
     });
-    setPreview({ ...result, candidates: result.candidates.map((candidate) => ({ ...candidate, selected: true })) });
-    setSelectedSkills(result.skills);
+    if (![result.skills, result.languages, result.work_history, result.education, result.certifications, result.unassigned_candidates]
+      .some(values => values?.length)) throw new Error('No profile information could be read from this file.');
+    setPreview(result);
+  }
+  async function saveImport(result: ParsedResume) {
+    const { filename, skills, languages: spokenLanguages, work_history, education, certifications, unassigned_candidates } = result;
+    const saved = await send<Profile>('profile/resume', 'PUT', {
+      filename, skills: skills?.length ? skills : undefined, languages: spokenLanguages,
+      work_history: work_history.map(role => ({ ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean) })),
+      education, certifications,
+      candidates: (unassigned_candidates ?? []).map(({ source, text }) => ({ source, text })),
+    });
+    setProfile(saved);
+    setPreview(null);
+    setMessage('Résumé imported.');
+  }
+  function addLanguage() {
+    const value = language.trim().toLowerCase();
+    if (!value || !profile || profile.languages.includes(value)) return;
+    editProfile({ languages: [...profile.languages, value] });
+    setLanguage('');
   }
   if (!profile) return <section className="page-section"><p>{error || 'Loading profile…'}</p></section>;
   const skills = profile.facts.filter((fact) => fact.id.startsWith('skill-'));
-  const experience = profile.facts.filter((fact) => !fact.id.startsWith('skill-'));
-  const removals = preview ? [...preview.retired.filter((item) => !item.preserved).map((item) => item.text),
-    ...preview.candidates.filter((item) => !item.selected && item.retire_on_deselect).map((item) => item.retire_on_deselect as string)] : [];
+  const missingSkills = profile.missing_skills ?? [];
+  const experience = profile.facts.filter(fact => editableFact(fact) && !fact.id.startsWith('skill-'));
+  function editProfile(change: Partial<Profile>) {
+    setProfile(current => current && { ...current, ...change });
+    setDirty(true);
+  }
   return <section className="page-section profile-page">
-    <p className="section-intro">Your résumé and skills provide evidence for matching against your search brief.</p>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-    {preview ? <section className="resume-preview">
-      <h2>Review résumé</h2><p>{preview.filename}</p>
-      <p>Select the skills you want to use as evidence.</p>
-      {preview.skills.length ? <div className="resume-additions">{preview.skills.map((item) => <label key={item} style={{ display: 'inline-block', margin: '0 14px 10px 0' }}>
-        <input type="checkbox" checked={selectedSkills.includes(item)} disabled={busy} onChange={(event) => setSelectedSkills(event.target.checked ? [...selectedSkills, item] : selectedSkills.filter((name) => name !== item))} /> {item}
-      </label>)}</div> : <p>No recognized skills found. You can add skills manually.</p>}
-      {preview.candidates.length > 0 && <details className="resume-changes"><summary>Review experience ({preview.candidates.length})</summary>
-        <ul className="resume-additions">{preview.candidates.map((candidate) => <li key={candidate.id}><label>
-          <input type="checkbox" checked={candidate.selected} disabled={busy} onChange={(event) => setPreview({ ...preview, candidates: preview.candidates.map((row) => row.id === candidate.id ? { ...row, selected: event.target.checked } : row) })} /> {candidate.text}
-        </label> <button type="button" className="quiet" disabled={busy} onClick={() => setEditing(editing === candidate.id ? null : candidate.id)}>{editing === candidate.id ? 'Done' : 'Edit'}</button>
-        {editing === candidate.id && <label className="resume-statement-edit">Edit statement<textarea value={candidate.text} maxLength={2000} onChange={(event) => setPreview({ ...preview, candidates: preview.candidates.map((row) => row.id === candidate.id ? { ...row, text: event.target.value } : row) })} /></label>}
-        </li>)}</ul></details>}
-      {removals.length > 0 && <details className="resume-changes" open><summary>Experience removed from matching ({removals.length})</summary><ul>{removals.map((text, index) => <li key={index}>{text}</li>)}</ul><p>Edited and manual experience is preserved.</p></details>}
-      <p>Replacing this résumé also refreshes its imported skills. Manually added skills are preserved.</p>
-      <div className="resume-actions"><button disabled={busy || preview.candidates.some((row) => row.selected && row.text.trim().length < 5)} onClick={() => void action(async () => {
-        const saved = await send<Profile>('profile/resume', 'PUT', { filename: preview.filename, skills: selectedSkills,
-          candidates: preview.candidates.filter((row) => row.selected).map(({ source, text }) => ({ source, text })) });
-        setProfile(saved); setPreview(null); setMessage('Résumé saved.');
-      })}>Save to profile</button><button className="quiet" disabled={busy} onClick={() => setPreview(null)}>Cancel</button></div>
-    </section> : <>
-      <section className="resume-import"><h2>Import from your résumé</h2>
-        <p>Choose a PDF, DOCX, or TXT file and review suggested skills and experience before saving. When model assessment is enabled, your résumé text is sent to the configured model provider.</p>
-        {profile.resume && <p className="resume-filename">Last imported · {profile.resume.filename}</p>}
-        {dirty && <p>Save your profile edits before importing a résumé.</p>}
-        <label className="button-link resume-file-button">Choose file<input className="sr-only" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" disabled={busy || dirty} onChange={(event) => {
-          const file = event.currentTarget.files?.[0]; if (file) void action(() => readFile(file)); event.currentTarget.value = '';
-        }} /></label> {busy && <span role="status">Working…</span>}
-      </section>
-      <section className="manual-facts"><h2>Your skills ({skills.length})</h2><p>Skills are supporting evidence for matching.</p>
-        <form onSubmit={(event) => { event.preventDefault(); const name = skill.trim(); if (!name) return;
-          if (skills.some((item) => item.text.slice(7).toLowerCase() === name.toLowerCase())) { setError('That skill is already saved.'); return; }
-          void action(async () => { await save([...profile.facts, { id: `skill-manual-${crypto.randomUUID()}`, text: `Skill: ${name}` }]); setSkill(''); }); }}>
-          <label>Add a skill <input value={skill} maxLength={100} onChange={(event) => setSkill(event.target.value)} placeholder="e.g. Python" /></label> <button disabled={busy || dirty || !skill.trim()}>Add skill</button>
-        </form>
-        {skills.length ? <ul>{skills.map((item) => <li key={item.id}>{item.text.slice(7)} <small>{item.id.startsWith('skill-resume-') ? 'Résumé' : 'Manual'}</small> <button type="button" className="quiet" disabled={busy || dirty} aria-label={`Remove ${item.text.slice(7)}`} onClick={() => void action(() => save(profile.facts.filter((fact) => fact.id !== item.id)))}>Remove</button></li>)}</ul> : <p>No skills added yet.</p>}
-      </section>
-      <form onSubmit={(event) => { event.preventDefault(); void action(() => save(profile.facts)); }}>
-        <div className="profile-fields"><label>Languages<input value={languages} onChange={(event) => { setLanguages(event.target.value); setDirty(true); }} /></label></div>
-        <details className="manual-facts"><summary>Manage saved experience ({experience.length})</summary>
-          <button type="button" className="quiet" onClick={() => { setProfile({ ...profile, facts: [...profile.facts, { id: `manual-${crypto.randomUUID()}`, text: '' }] }); setDirty(true); }}>Add experience</button>
-          <div className="fact-editor">{experience.map((fact, index) => <div className="fact-edit-row" key={fact.id}>
-            <label>Fact text<input value={fact.text} required minLength={5} onChange={(event) => { setProfile({ ...profile, facts: profile.facts.map((row) => row.id === fact.id ? { ...row, text: event.target.value } : row) }); setDirty(true); }} /></label>
-            <button className="icon" type="button" aria-label={`Remove fact ${index + 1}`} onClick={() => { setProfile({ ...profile, facts: profile.facts.filter((row) => row.id !== fact.id) }); setDirty(true); }}>×</button>
-          </div>)}</div></details><button disabled={busy} type="submit">Save profile</button>
+    {preview ? <form className="resume-preview" onSubmit={event => { event.preventDefault(); void action(() => saveImport(preview)); }}>
+      <fieldset className="form-controls" disabled={busy}>
+        <h2>Review résumé</h2><p>{preview.filename}</p>
+        <h3>Skills</h3>
+        {preview.skills.length ? <ul className="skill-chips">{preview.skills.map(item => <li key={item}>{item}
+          <button type="button" aria-label={`Remove suggested skill ${item}`}
+            onClick={() => setPreview({ ...preview, skills: preview.skills.filter(skill => skill !== item) })}>×</button>
+        </li>)}</ul> : <p>No skills suggested.</p>}
+        <h3>Languages</h3>
+        {preview.languages.length ? <ul className="skill-chips">{preview.languages.map(item => <li key={item}>{item}
+          <button type="button" aria-label={`Remove suggested language ${item}`}
+            onClick={() => setPreview({ ...preview, languages: preview.languages.filter(language => language !== item) })}>×</button>
+        </li>)}</ul> : <p>No languages suggested.</p>}
+        <WorkHistory roles={preview.work_history} onChange={work_history => setPreview({ ...preview, work_history })} />
+        <ProfileCredentials type="education" records={preview.education} onChange={education => setPreview({ ...preview, education })} />
+        <ProfileCredentials type="certifications" records={preview.certifications} onChange={certifications => setPreview({ ...preview, certifications })} />
+        {preview.unassigned_candidates.length > 0 && <details className="resume-changes" open><summary>Other experience</summary>
+          {preview.unassigned_candidates.map((candidate, index) => <div key={candidate.source} className="fact-edit-row">
+            <label>Experience<textarea value={candidate.text} required minLength={5} maxLength={2000}
+              onChange={event => setPreview({ ...preview, unassigned_candidates: preview.unassigned_candidates.map((row, i) => i === index ? { ...row, text: event.target.value } : row) })} /></label>
+            <button type="button" aria-label={`Remove suggested experience ${index + 1}`}
+              onClick={() => setPreview({ ...preview, unassigned_candidates: preview.unassigned_candidates.filter((_, i) => i !== index) })}>×</button>
+          </div>)}
+        </details>}
+        <button type="submit">Import résumé</button>{' '}
+        <button type="button" className="quiet" onClick={() => setPreview(null)}>Cancel</button>
+      </fieldset>
+    </form> : <>
+    <section className="resume-import"><h2>Import from your résumé</h2>
+      <p>Choose a PDF, DOCX, or TXT file to review suggested work history, skills, and education. When configured, your résumé is sent to the model provider.</p>
+      {profile.resume && <>
+        <p className="resume-filename">Last imported · {profile.resume.filename}</p>
+        <p><WorkspaceLink href={guidedSetup ? '/?view=criteria&onboarding=1' : '/?view=criteria'}>Review search preferences</WorkspaceLink></p>
+      </>}
+      {dirty && <p>Save your profile edits before importing a résumé.</p>}
+      <label className="button-link resume-file-button">Choose résumé<input className="sr-only" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" disabled={busy || dirty} onChange={(event) => {
+        const file = event.currentTarget.files?.[0]; if (file) void action(() => importFile(file)); event.currentTarget.value = '';
+      }} /></label> {busy && <span role="status">Working…</span>}
+    </section>
+    <section className="manual-facts"><h2>Skills you have</h2>
+      <form onSubmit={(event) => { event.preventDefault(); const name = skill.trim(); if (!name) return;
+        if (skills.some((item) => item.text.slice(7).toLowerCase() === name.toLowerCase())) { setError('That skill is already saved.'); return; }
+        void action(async () => { await save([...profile.facts, { id: `skill-manual-${crypto.randomUUID()}`, text: `Skill: ${name}` }]); setSkill(''); }); }}>
+        <label>Add a skill <input value={skill} maxLength={100} onChange={(event) => setSkill(event.target.value)} placeholder="e.g. Python" /></label> <button disabled={busy || dirty || !skill.trim()}>Add skill</button>
       </form>
+      {skills.length ? <ul className="skill-chips">{skills.map(item => <li key={item.id}>{item.text.slice(7)}
+        <button type="button" disabled={busy || dirty} aria-label={`Remove ${item.text.slice(7)}`}
+          onClick={() => void action(() => save(profile.facts.filter(fact => fact.id !== item.id)))}>×</button>
+      </li>)}</ul> : <p>No skills added yet.</p>}
+    </section>
+    <section className="manual-facts"><h2>Skills you don’t have</h2>
+      <p>List skills you want Rolewatch to flag when a job requires them.</p>
+      <form onSubmit={event => {
+        event.preventDefault();
+        const name = missingSkill.trim();
+        if (!name) return;
+        if (skills.some(item => item.text.slice(7).toLowerCase() === name.toLowerCase())) {
+          setError('This skill is already listed under Skills you have.');
+          return;
+        }
+        if (missingSkills.some(item => item.toLowerCase() === name.toLowerCase())) return;
+        void action(async () => { await save(profile.facts, [...missingSkills, name]); setMissingSkill(''); });
+      }}>
+        <label>Add a missing skill <input value={missingSkill} maxLength={100} onChange={event => setMissingSkill(event.target.value)} /></label>
+        <button disabled={busy || dirty || !missingSkill.trim()}>Add missing skill</button>
+      </form>
+      {missingSkills.length > 0 && <ul className="skill-chips">{missingSkills.map(item => <li key={item}>{item}
+        <button type="button" disabled={busy || dirty} aria-label={`Remove missing skill ${item}`}
+          onClick={() => void action(() => save(profile.facts, missingSkills.filter(skill => skill !== item)))}>×</button>
+      </li>)}</ul>}
+    </section>
+    <form onSubmit={(event) => { event.preventDefault(); void action(() => save(profile.facts)); }}>
+      <fieldset className="form-controls" disabled={busy}>
+      <WorkHistory roles={profile.work_history ?? []} onChange={work_history => editProfile({ work_history })} />
+      <ProfileCredentials type="education" records={profile.education ?? []}
+        onChange={education => editProfile({ education })} />
+      <ProfileCredentials type="certifications" records={profile.certifications ?? []}
+        onChange={certifications => editProfile({ certifications })} />
+      <h3>Languages</h3>
+      <div className="brief-chips">{profile.languages.map(value => <span className="brief-chip" key={value}>{value}
+        <button type="button" aria-label={`Remove language ${value}`}
+          onClick={() => editProfile({ languages: profile.languages.filter(item => item !== value) })}>×</button>
+      </span>)}</div>
+      <div className="brief-add">
+        <input aria-label="Add a language" value={language} maxLength={100} onChange={event => setLanguage(event.target.value)}
+          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addLanguage(); } }} />
+        <button type="button" className="quiet" onClick={addLanguage}>Add language</button>
+      </div>
+      <details className="manual-facts"><summary>Other experience ({experience.length})</summary>
+        <button type="button" className="quiet" onClick={() => editProfile({ facts: [...profile.facts, { id: `manual-${crypto.randomUUID()}`, text: '' }] })}>Add experience</button>
+        <div className="fact-editor">{experience.map((fact, index) => <div className="fact-edit-row" key={fact.id}>
+          <label>Fact text<input value={fact.text} required minLength={5} onChange={(event) => editProfile({ facts: profile.facts.map((row) => row.id === fact.id ? { ...row, text: event.target.value } : row) })} /></label>
+          <button className="icon" type="button" aria-label={`Remove fact ${index + 1}`} onClick={() => editProfile({ facts: profile.facts.filter((row) => row.id !== fact.id) })}>×</button>
+        </div>)}</div></details><button type="submit">Save profile</button>
+      </fieldset>
+    </form>
     </>}
   </section>;
 }

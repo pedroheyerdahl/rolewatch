@@ -53,20 +53,23 @@ def test_worker_recovery_screens_saved_foreign_recommendations(monkeypatch):
         monkeypatch.setattr(graph, "retrieve", lambda *_: [])
         profile = {"criteria": {"residence": "BR"}, "facts": [{"id": "one", "text": "Built data pipelines."}], "languages": []}
         save_profile(conn, profile)
+        conn.execute("INSERT INTO employer_exclusions(name) VALUES ('geography blocked fixture') ON CONFLICT DO NOTHING")
         ids = {}
         for name, location, review, restored in (
             ("foreign", "China - Hong Kong", False, None),
             ("pending", "Slovakia - Bratislava", True, None),
             ("eligible", "Remote, Brazil", False, None),
             ("restored", "India - Bengaluru", False, {"restored_from": "screened_out"}),
+            ("blocked", "Remote, Brazil", False, None),
         ):
-            posting = {"key": f"fixture:{name}", "title": "Geography recovery", "company": "Test",
+            company = "Geography Blocked Fixture" if name == "blocked" else "Test"
+            posting = {"key": f"fixture:{name}", "title": "Geography recovery", "company": company,
                        "url": "https://example.test/geography", "location": location, "location_scope": "unknown",
                        "description": "Build the production data platform.", "salary": "Not disclosed"}
             ids[name] = job_id = posting_id(posting)
             conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,restore_override)
-                            VALUES (%s,'Geography recovery','Test',%s,%s,%s,%s)""",
-                         (job_id, posting["url"], f"old-{job_id}", Jsonb(posting), Jsonb(restored) if restored else None))
+                            VALUES (%s,'Geography recovery',%s,%s,%s,%s,%s)""",
+                         (job_id, company, posting["url"], f"old-{job_id}", Jsonb(posting), Jsonb(restored) if restored else None))
             conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES (%s,%s,%s,%s,%s)",
                          (f"old-{job_id}", job_id, "review" if review else "complete",
                           Jsonb({"posting": posting, "profile": profile, "mode": "model"}),

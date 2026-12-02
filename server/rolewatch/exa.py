@@ -25,12 +25,15 @@ def _canonical_ats_url(parts):
     return greenhouse_embed_url(parts) or urlunsplit(("https", host, _opening_path(parts), "", ""))
 
 
-def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY) -> tuple[list[dict], float | None, dict]:
+def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY,
+           residence=None) -> tuple[list[dict], float | None, dict]:
     """Run a board-scoped or employer-blind Exa search."""
     payload = {"query": query, "type": "auto", "numResults": limit,
                "contents": {"highlights": True}}
     if not open_web:
-        payload.update(includeDomains=_SEARCH_DOMAINS, userLocation="BR")
+        payload["includeDomains"] = _SEARCH_DOMAINS
+        if residence:
+            payload["userLocation"] = residence
     result = post("search", payload)
     leads = {}
     rejected = duplicates = 0
@@ -231,7 +234,8 @@ def verify_leads(run_id, stop_error=None, *, urls=None):
     for board_url, leads in by_board.items():
         board = sources.get(board_url) or {**leads[0]["board"], "id": digest(board_url)[:20]}
         try:
-            postings = (collect(board, exact_urls=[lead["url"] for lead in leads])
+            postings = (collect(board, exact_urls=[lead["url"] for lead in leads],
+                                residence=criteria_from(profile)["residence"])
                         if board["kind"] in DETAIL_BOARDS else collect(board))
         except (ValueError, OSError) as exc:
             with db() as conn:
