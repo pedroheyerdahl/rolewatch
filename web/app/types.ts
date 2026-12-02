@@ -55,9 +55,9 @@ export type ParsedResume = {
 };
 export type JobFacetName = 'title' | 'place' | 'status';
 export type JobFacetOption = { value: string; count: number };
-export type JobBrowse = {
-  jobs: JobRow[]; total: number; totals: Record<string, number>;
-  facets: Record<JobFacetName, JobFacetOption[]>; first_detail?: JobDetail | null;
+export type JobBrowse = { jobs: JobRow[]; total: number };
+export type JobMetadata = {
+  totals: Record<string, number>; facets: Record<JobFacetName, JobFacetOption[]>;
 };
 export const STATUSES = ['Not applied yet', 'Incomplete', 'Submitted', 'Interviewing', 'Offer', 'Rejected', 'Unknown', 'Decided not to apply'];
 

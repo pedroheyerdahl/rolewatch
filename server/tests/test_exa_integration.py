@@ -419,10 +419,12 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
             assert client.get("/api/schedule").json()["times"] == sorted(set(times))
 
         def statuses(queue, **filters):
-            resp = client.get("/api/jobs/browse", params={"workspace": "demo", "queue": queue, **filters})
-            assert resp.status_code == 200, resp.text
-            data = resp.json()
-            return data["total"], [r["value"] for r in data["facets"]["status"]]
+            params = {"workspace": "demo", "queue": queue, **filters}
+            browse = client.get("/api/jobs/browse", params=params)
+            metadata = client.get("/api/jobs/metadata", params=params)
+            assert browse.status_code == metadata.status_code == 200, (browse.text, metadata.text)
+            assert browse.json().keys() == {"jobs", "total"}
+            return browse.json()["total"], [r["value"] for r in metadata.json()["facets"]["status"]]
 
         assert statuses("review") == (2, ["Needs review", "Ready to review"])
         assert statuses("review", status="Needs review", title="AI Engineer", place="Remote · Location unclear")[0] == 1
@@ -443,6 +445,16 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
         assert statuses("review", pay="published")[0] == 0
         assert statuses("review", eligibility="eligible")[0] == 2
         assert statuses("review", eligibility="unknown")[0] == 0
+        filtered = client.get("/api/jobs/metadata", params={
+            "workspace": "demo", "queue": "review", "status": "Needs review",
+        }).json()
+        assert filtered["totals"] == {"review": 2, "applications": 1, "screened_out": 0, "skipped": 1}
+        assert filtered["facets"]["status"] == [
+            {"value": "Needs review", "count": 1}, {"value": "Ready to review", "count": 1},
+        ]
+        assert filtered["facets"]["place"] == [
+            {"value": "Remote · Location unclear", "count": 1}, {"value": "Remote anywhere", "count": 0},
+        ]
         submitted = digest("fixture:preset:submitted")[:24]
         path = f"/api/jobs/{submitted}/application?workspace=demo"
         stale = client.put(path, json={"status": "Decided not to apply", "expected_status": "Not applied yet"})

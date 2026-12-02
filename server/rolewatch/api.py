@@ -216,39 +216,23 @@ JOB_CARD_COLUMNS = f"""
 """
 
 
-@app.get("/api/jobs/browse")
-def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge=0),
-                workspace: Workspace = "real", status: list[str] = Query(default=[]),
+def job_filters(workspace: Workspace = "real", status: list[str] = Query(default=[]),
                 title: list[str] = Query(default=[]), place: list[str] = Query(default=[]),
                 queue: Literal["review", "applications", "all", "screened_out", "skipped"] = "all",
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
-                sort: Literal["recommended", "newest"] = "recommended",
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
-                days: Literal["7", "30"] | None = None, include_first_detail: bool = False):
+                days: Literal["7", "30"] | None = None):
     if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out", "Deferred") for value in status):
         raise HTTPException(422, "Unknown job status")
-    params = {"demo": workspace == "demo", "status": status, "title": title, "place": place,
-              "limit": limit, "offset": offset, "days": days, "queue": queue, "q": q.strip(), "pay": pay, "sort": sort, "eligibility": eligibility}
-    # Date filtering changes the facet population. Otherwise dates are only needed to rank the filtered jobs.
-    entry_date = f", {JOB_DATE} AS job_date" if days else ""
-    date_filter = "WHERE job_date >= now() - make_interval(days => %(days)s::int)" if days else ""
-    filtered_date = ", job_date" if days else ""
-    sort_date = "f.job_date" if days else JOB_DATE
-    with db() as conn:
-        scores = {}
-        recommended = workspace == "real" and queue == "review" and sort == "recommended"
-        criteria = criteria_from(profile_data(conn)) if recommended else {}
-        if recommended:
-            titles = conn.execute(f"""SELECT DISTINCT j.title {JOBS}
-                WHERE {IN_WORKSPACE} AND ({TO_REVIEW})""", params).fetchall()
-            if titles:
-                scores = review_scores(conn, [row["title"] for row in titles])
-        params["preferences"] = Jsonb(scores)
-        employer_mode, employer_countries = employer_location_rule(criteria)
-        params["prefer_outside"] = employer_mode == "prefer-outside"
-        params["employer_countries"] = sorted(employer_countries)
-        rows = conn.execute(f"""
-        WITH entries AS (
+    return {"demo": workspace == "demo", "status": status, "title": title, "place": place,
+            "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility}
+
+
+def job_choices(params):
+    entry_date = f", {JOB_DATE} AS job_date" if params["days"] else ""
+    date_filter = "WHERE job_date >= now() - make_interval(days => %(days)s::int)" if params["days"] else ""
+    return f"""
+        entries AS (
             SELECT j.id, j.title,
                 CASE WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
                      WHEN %(queue)s='screened_out' THEN CASE WHEN a.result->>'outcome'='deferred' THEN 'Deferred' ELSE 'Screened out' END
@@ -256,7 +240,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
                 work_location.location, work_location.places
                 {entry_date}
-            {JOBS} {WORK_LOCATION_JOIN} WHERE {IN_WORKSPACE} AND ({QUEUE_FILTERS[queue]})
+            {JOBS} {WORK_LOCATION_JOIN} WHERE {IN_WORKSPACE} AND ({QUEUE_FILTERS[params["queue"]]})
               AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
                    CASE {LOCATION_SCOPE} WHEN 'brazil' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
               AND strpos(lower(j.title || ' ' || j.company), lower(%(q)s)) > 0
@@ -267,7 +251,32 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                 (cardinality(%(place)s::text[]) = 0 OR places && %(place)s) AS place_ok,
                 (cardinality(%(status)s::text[]) = 0 OR display_status = ANY(%(status)s)) AS status_ok
             FROM entries {date_filter}
-        ), filtered AS (
+        )
+    """
+
+
+@app.get("/api/jobs/browse")
+def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge=0),
+                sort: Literal["recommended", "newest"] = "recommended", params: dict = Depends(job_filters)):
+    params.update(limit=limit, offset=offset, sort=sort)
+    # Without a date filter, only the matching jobs need dates for their rank.
+    filtered_date = ", job_date" if params["days"] else ""
+    sort_date = "f.job_date" if params["days"] else JOB_DATE
+    with db() as conn:
+        scores = {}
+        recommended = not params["demo"] and params["queue"] == "review" and sort == "recommended"
+        criteria = criteria_from(profile_data(conn)) if recommended else {}
+        if recommended:
+            titles = conn.execute(f"""SELECT DISTINCT j.title {JOBS}
+                WHERE {IN_WORKSPACE} AND ({TO_REVIEW})""", params).fetchall()
+            if titles:
+                scores = review_scores(conn, [row["title"] for row in titles])
+        params["preferences"] = Jsonb(scores)
+        employer_mode, employer_countries = employer_location_rule(criteria)
+        params["prefer_outside"] = employer_mode == "prefer-outside"
+        params["employer_countries"] = sorted(employer_countries)
+        return conn.execute(f"""
+        WITH {job_choices(params)}, filtered AS (
             SELECT id, location{filtered_date} FROM choices WHERE title_ok AND place_ok AND status_ok
         ), ranked AS (
             SELECT j.id, f.location, {sort_date} AS job_date,
@@ -283,7 +292,18 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
         ), cards AS (
             SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, hq_preference, preference, queue_date, job_date
             {JOBS} JOIN page work_location ON work_location.id=j.id
-        ), counts AS (
+        )
+        SELECT (SELECT count(*) FROM filtered) AS total,
+               (SELECT COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','hq_preference','preference','queue_date','job_date']
+                   ORDER BY {JOB_ORDER}), '[]'::jsonb) FROM cards) AS jobs
+        """, params).fetchone()
+
+
+@app.get("/api/jobs/metadata")
+def jobs_metadata(params: dict = Depends(job_filters)):
+    with db() as conn:
+        rows = conn.execute(f"""
+        WITH {job_choices(params)}, counts AS (
             -- Each facet counts the jobs that pass the other two filters.
             SELECT facet, value, count(*) FILTER (WHERE compatible) AS count
             FROM choices CROSS JOIN LATERAL (
@@ -299,15 +319,9 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                    'screened_out', count(*) FILTER (WHERE {SCREENED_OUT}),
                    'skipped', count(*) FILTER (WHERE {SKIPPED}))
                 {JOBS} WHERE {IN_WORKSPACE}) AS totals,
-               (SELECT count(*) FROM filtered) AS total,
-               (SELECT COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','hq_preference','preference','queue_date','job_date']
-                   ORDER BY {JOB_ORDER}), '[]'::jsonb) FROM cards) AS jobs,
                (SELECT COALESCE(jsonb_agg(counts ORDER BY count DESC, lower(value), value), '[]'::jsonb)
                 FROM counts) AS facets
         """, params).fetchone()
-        if include_first_detail:
-            first = rows["jobs"][0]["id"] if rows["jobs"] else None
-            rows["first_detail"] = job_detail(conn, first, workspace) if first else None
     facets = {name: [] for name in ("title", "place", "status")}
     for option in rows.pop("facets"):
         facets[option.pop("facet")].append(option)

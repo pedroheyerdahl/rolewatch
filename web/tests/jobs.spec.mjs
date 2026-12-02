@@ -3,12 +3,10 @@ import { expect, test } from '@playwright/test';
 const origin = process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3139';
 
 test('applications, skip and restore decisions, feedback, and undo', async ({ page }) => {
-  const requested = [];
   // Keep every request in the demo workspace while exercising the real API and worker.
   await page.context().route('**/api/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    requested.push(url);
     if (url.pathname === '/api/runs' && request.method() === 'POST') {
       await route.continue({ postData: JSON.stringify({ kind: 'demo' }) });
     } else if (url.pathname.startsWith('/api/runs') || url.pathname.startsWith('/api/jobs/') || url.pathname === '/api/screening-feedback') {
@@ -30,16 +28,10 @@ test('applications, skip and restore decisions, feedback, and undo', async ({ pa
   // Preserve the existing application path and the refresh of an externally changed status.
   const atlas = page.getByRole('button', { name: /Atlas Data.*Staff Data Platform Engineer/ });
   await expect(atlas).toBeVisible();
-  const firstPageResponse = page.waitForResponse(response => {
-    const url = new URL(response.url());
-    return url.pathname === '/api/jobs/browse' && url.searchParams.has('include_first_detail');
-  });
-  requested.length = 0;
+  const firstPageResponse = page.waitForResponse('**/api/jobs/browse?*');
   await page.reload();
   const firstPage = await (await firstPageResponse).json();
-  expect(firstPage.first_detail?.id).toBe(firstPage.jobs[0].id);
-  await expect(detail.getByRole('heading', { name: firstPage.first_detail.title })).toBeVisible();
-  expect(requested.some(url => url.pathname === `/api/jobs/${firstPage.first_detail.id}`)).toBe(false);
+  await expect(detail.getByRole('heading', { name: firstPage.jobs[0].title })).toBeVisible();
   await atlas.click();
   await expect(detail.getByRole('link', { name: 'View job description' })).toHaveAttribute('href', 'https://demo.rolewatch.test/jobs/data');
   await detail.getByRole('button', { name: 'Mark applied' }).click();
@@ -190,8 +182,10 @@ const pollingJob = {
 };
 
 const browseResponse = jobs => ({
-  jobs, total: jobs.length, first_detail: jobs[0], totals: {}, facets: { title: [], place: [], status: [] },
+  jobs, total: jobs.length,
 });
+
+const emptyMetadata = { totals: {}, facets: { title: [], place: [], status: [] } };
 
 const runSummary = watching => ({
   watching,
@@ -208,6 +202,7 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
     const queue = new URL(route.request().url()).searchParams.get('queue');
     return route.fulfill({ json: browseResponse(skipped === (queue === 'skipped') ? [currentJob()] : []) });
   });
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
   await page.route(`**/api/jobs/${pollingJob.id}/*`, async route => {
     const action = new URL(route.request().url()).pathname.split('/').at(-1);
     if (action === 'restore') {
@@ -293,6 +288,7 @@ test('a pending application update refreshes the job list and open details after
   const releaseUpdate = Promise.withResolvers();
   const job = () => ({ ...pollingJob, status });
   await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([job()]) }));
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
   await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: job() }));
   await page.route(`**/api/jobs/${pollingJob.id}/application`, async route => {
     updateStarted.resolve();
@@ -401,6 +397,7 @@ test('the inbox guides a first search through a failure and a successful empty r
   await page.route('**/api/profile', markEvidence);
   await page.route('**/api/profile/resume', markEvidence);
   await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([]) }));
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
   await page.route('**/api/runs/latest*', route => {
     const summary = runSummary(phase === 'queued');
     const onboarding = {
@@ -648,14 +645,25 @@ test('runs explain partial results and group source failures with expandable det
 test('keeping a job starts polling for its reassessment', async ({ page }) => {
   await page.clock.install();
   let state = 'review';
+  let holdNextBrowse = false;
+  const staleBrowse = Promise.withResolvers();
+  const releaseStaleBrowse = Promise.withResolvers();
   const review = { ...pollingJob, review_pending: true, review_question: 'Confirm the fit?' };
   const match = { ...pollingJob, outcome: 'plausible', reason: 'Reassessment complete' };
   await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(state === 'queued') }));
-  await page.route('**/api/jobs/browse?*', route => route.fulfill({
-    json: browseResponse(state === 'review' ? [review] : state === 'complete' ? [match] : []),
-  }));
+  await page.route('**/api/jobs/browse?*', async route => {
+    const json = browseResponse(state === 'review' ? [review] : state === 'complete' ? [match] : []);
+    if (holdNextBrowse) {
+      holdNextBrowse = false;
+      staleBrowse.resolve();
+      await releaseStaleBrowse.promise;
+      return route.fulfill({ json }).catch(() => {});
+    }
+    return route.fulfill({ json });
+  });
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
   await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({
-    json: state === 'complete' ? match : { ...pollingJob, outcome: state },
+    json: state === 'review' ? review : state === 'complete' ? match : { ...pollingJob, outcome: state },
   }));
   await page.route(`**/api/jobs/${pollingJob.id}/review`, route => {
     state = 'queued';
@@ -664,8 +672,14 @@ test('keeping a job starts polling for its reassessment', async ({ page }) => {
 
   await page.goto(origin);
   await expect(page.getByText('Up to date', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Keep job' }).click();
+  const keep = page.getByRole('button', { name: 'Keep job' });
+  await expect(keep).toBeVisible();
+  holdNextBrowse = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await staleBrowse.promise;
+  await keep.click();
   await expect(page.getByRole('heading', { name: 'No jobs to review' })).toBeVisible();
+  releaseStaleBrowse.resolve();
   await expect(page.getByText('Updates in progress', { exact: true })).toBeVisible();
 
   state = 'complete';
@@ -673,6 +687,57 @@ test('keeping a job starts polling for its reassessment', async ({ page }) => {
   await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await expect(detail.getByText('Reassessment complete', { exact: true })).toBeVisible();
+});
+
+test('the inbox shows cards while counts and detail load and reuses its first request during polling', async ({ page }) => {
+  await page.clock.install();
+  let releaseCards, releaseExtras;
+  const cardsReady = new Promise(resolve => { releaseCards = resolve; });
+  const extrasReady = new Promise(resolve => { releaseExtras = resolve; });
+  let browseRequests = 0;
+  let metadataRequests = 0;
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(true) }));
+  await page.route('**/api/jobs/browse?*', async route => {
+    browseRequests++;
+    await cardsReady;
+    return route.fulfill({ json: browseResponse([pollingJob]) });
+  });
+  await page.route('**/api/jobs/metadata?*', async route => {
+    metadataRequests++;
+    await extrasReady;
+    return route.fulfill({ json: {
+      totals: { review: 1 },
+      facets: { title: [], place: [], status: [{ value: 'Ready to review', count: 1 }] },
+    } });
+  });
+  await page.route(`**/api/jobs/${pollingJob.id}`, async route => {
+    await extrasReady;
+    return route.fulfill({ json: pollingJob });
+  });
+
+  await page.goto(origin);
+  await expect(page.getByText('Updates in progress', { exact: true })).toBeVisible();
+  await expect.poll(() => browseRequests).toBe(1);
+  await page.clock.runFor(4000);
+  expect(browseRequests).toBe(1);
+
+  releaseCards();
+  await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await expect(detail.getByRole('heading', { name: 'Data Engineer' })).toHaveCount(0);
+  const inbox = page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: /Job inbox/ });
+  await expect(inbox).toHaveText('Job inbox');
+  await page.getByLabel('Status', { exact: true }).click();
+  await expect(page.getByText('Loading options…', { exact: true }).filter({ visible: true })).toBeVisible();
+  expect(browseRequests).toBe(1);
+  await page.clock.runFor(4000);
+  await expect.poll(() => browseRequests).toBe(2);
+  expect(metadataRequests).toBe(1);
+
+  releaseExtras();
+  await expect(detail.getByRole('heading', { name: 'Data Engineer' })).toBeVisible();
+  await expect(inbox).toContainText('1');
+  await expect(page.getByRole('checkbox', { name: /Ready to review/ })).toBeVisible();
 });
 
 test('Screened out receives new results during an active search', async ({ page }) => {
@@ -683,6 +748,7 @@ test('Screened out receives new results during an active search', async ({ page 
   await page.route('**/api/jobs/browse?*', route => route.fulfill({
     json: browseResponse(screened ? [{ ...pollingJob, screened_out: true, outcome: 'excluded' }] : []),
   }));
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
 
   await page.goto(origin);
   await expect(page.getByText('Up to date', { exact: true })).toBeVisible();

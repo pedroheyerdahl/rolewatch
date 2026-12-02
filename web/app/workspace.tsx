@@ -2,7 +2,7 @@
 
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useReducer, useState } from 'react';
-import type { JobBrowse } from './types';
+import type { JobMetadata } from './types';
 import { JobWorkspace } from './job-workspace';
 import { ScreeningFeedback } from './jobs-workflow';
 import { CriteriaEditor } from './criteria-workflow';
@@ -29,7 +29,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
     : view === 'feedback' || view === 'baseline' ? view : 'jobs');
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const guidedSetup = searchParams.get('onboarding') === '1';
-  const [totals, setTotals] = useState<JobBrowse['totals']>();
+  const [totals, setTotals] = useState<JobMetadata['totals']>();
   const [jobRevision, onBackgroundChange] = useReducer((revision: number) => revision + 1, 0);
   const [visitedProfile, setVisitedProfile] = useState(section === 'profile');
   const [visitedCriteria, setVisitedCriteria] = useState(section === 'criteria');
