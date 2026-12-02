@@ -72,7 +72,8 @@ def search_stack(api_client, monkeypatch, search_connections):
                  for i, p in enumerate(pages) if p["url"].endswith("/")
                  for j, (_, target) in enumerate(p["links"])}
         return web_postings.Openings(openings=[
-            web_postings.Opening(page=i, title="Data Engineer", employer=(employer := p["title"].split(" | ")[1]),
+            web_postings.Opening(page=i, title=p["title"].split(" | ")[0],
+                                 employer=(employer := p["title"].split(" | ")[1]),
                                  duty="Build " + p["text"].split("Build ", 1)[1].split(".")[0],
                                  apply="Apply now", application_link=0, location="Remote, Brazil",
                                  publisher_page=homes.get(urlsplit(p["url"]).hostname),

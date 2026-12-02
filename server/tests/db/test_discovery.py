@@ -13,7 +13,7 @@ from rolewatch import config, discovery, discovery_leads, exa, exa_client, graph
 from rolewatch.store import digest, enqueue_run, settle_run, version_posting
 from rolewatch.worker import claim
 
-from tests.search_fixtures import LEADS, POSTING, employer_pages, verify_discovery_leads, start_search
+from tests.search_fixtures import LEADS, POSTING, employer_pages, queue_discovery_leads, verify_discovery_leads, start_search
 
 
 def test_hacker_news_lead_retries_after_a_transient_board_failure(search_connections, monkeypatch, conn):
@@ -769,7 +769,8 @@ def test_weekly_recheck_retires_opening_after_redirect_to_closed_canonical_page(
     assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone()["on_board"]
 
 
-def test_verified_cross_host_redirect_preserves_tracked_opening(search_stack, monkeypatch, conn):
+@pytest.mark.parametrize("ats", [False, True], ids=["custom", "ats"])
+def test_verified_redirect_preserves_tracked_opening_when_title_changes(search_stack, monkeypatch, conn, ats):
     client, _ = search_stack
     url = "https://movefixture.com/jobs/engineer"
     page = ("# Data Engineer\nCompany: MoveFixture\nBuild pipelines.", "Data Engineer | MoveFixture")
@@ -779,18 +780,28 @@ def test_verified_cross_host_redirect_preserves_tracked_opening(search_stack, mo
     assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
 
     intermediate = "https://hiring.movefixture.com/jobs/engineer"
-    canonical = "https://movefixturecareers.com/jobs/42"
+    canonical = POSTING["url"] if ats else "https://movefixturecareers.com/jobs/42"
+    title = "Senior Data Engineer"
+    updated = (page[0].replace("Data Engineer", title), f"{title} | MoveFixture")
     pages = {
         url: web_postings.PageRedirect(intermediate),
         intermediate: web_postings.PageRedirect(canonical),
-        canonical: web_postings.LivePage(canonical, *page),
+        canonical: web_postings.LivePage(canonical, *updated),
         "https://movefixture.com/": web_postings.LivePage(
             "https://movefixture.com/", f"MoveFixture develops software.\n[Open job]({canonical})", "MoveFixture"),
     }
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {u: pages[u] for u in urls if u in pages})
-    run = verify_discovery_leads(conn, url)
+    run = queue_discovery_leads(conn, url)
+    discovery_leads.verify_leads(run, include_boards=False)
+    source_id = "web:" + digest(canonical)[:20]
+    if ats:
+        monkeypatch.setattr(discovery_leads, "collect", lambda _: [
+            {**POSTING, "company": "MoveFixture", "title": title}])
+        # The board may be verified in a later worker pass.
+        discovery_leads.verify_leads(run)
+        source_id = digest("https://api.ashbyhq.com/posting-api/job-board/fixture")[:20]
     assert conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s AND url=%s",
                         (run, canonical)).fetchone()["job_id"] == job_id
     assert conn.execute("SELECT status FROM jobs").fetchall() == [{"status": "Submitted"}]
     active = conn.execute("SELECT source_id FROM job_sources WHERE job_id=%s AND on_board", (job_id,)).fetchall()
-    assert active == [{"source_id": "web:" + digest(canonical)[:20]}]
+    assert active == [{"source_id": source_id}]

@@ -322,5 +322,6 @@ def verify_pages(pages, *, confirm_publisher, fetch=None, brief=None, evidence=(
         canonical = _redirect_target(original, result.redirects)
         if canonical in result.postings:
             result.postings[canonical]["raw"].setdefault("redirects", []).append(original)
+        if canonical in result.postings or canonical in result.boards:
             result.redirects[original] = canonical
     return result
