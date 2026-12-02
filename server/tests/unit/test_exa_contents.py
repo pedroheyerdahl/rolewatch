@@ -10,7 +10,7 @@ def test_fresh_results_preserve_input_identity_and_links(monkeypatch, exa_transp
     monkeypatch.setenv('EXA_API_KEY', 'fixture')
     url = 'https://revelo.com/job?ref=1'
     exa_transport.body = json.dumps({
-        'results': [{'id': url, 'url': url, 'title': 'AI Engineer',
+        'results': [{'id': url, 'url': 'https://www.revelo.com/job?ref=1', 'title': 'AI Engineer',
                      'text': 'Apply [here](https://employer.test/apply)',
                      'extras': {'richLinks': [{'anchor': 'Apply now', 'url': 'https://employer.test/form'},
                                               {'anchor': 'Careers', 'url': 'https://employer.test/jobs'}]}}],
@@ -34,6 +34,17 @@ def test_failed_page_is_unverified_and_transport_failure_raises(monkeypatch, exa
     exa_transport.error = URLError('unavailable')
     with pytest.raises(exa_client.ContentsError):
         exa_client.get_live_pages([url])
+
+
+def test_live_results_cannot_supply_content_from_a_different_host(monkeypatch, exa_transport):
+    monkeypatch.setenv('EXA_API_KEY', 'fixture')
+    requested = 'https://scale.com/careers/42'
+    exa_transport.body = json.dumps({
+        'results': [{'id': requested, 'url': 'https://unverified-job-board.com/careers/42',
+                     'title': 'Engineer', 'text': 'We are hiring.'}],
+        'statuses': [{'id': requested, 'status': 'success', 'source': 'livecrawl'}],
+    }).encode()
+    assert exa_client.get_live_pages([requested]) == {}
 
 
 def test_shared_transport_preserves_stop_policy_for_search_and_contents(monkeypatch, exa_transport):

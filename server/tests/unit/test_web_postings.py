@@ -19,23 +19,26 @@ def test_public_url_rejects_unsafe_or_implausible_hosts(url):
     assert public_url(url) is None
 
 
-def test_page_verification_requires_literal_evidence(monkeypatch):
+def test_page_verification_requires_literal_evidence_and_independent_ownership(monkeypatch):
     monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
+    monkeypatch.setenv("ROLEWATCH_EMPLOYER_DOMAINS", '{"jobs.acme.co.uk":"Acme","acme.com":"Acme"}')
     page = ("We at Acme need a Data Engineer. Build data pipelines from Remote, Brazil. "
             "[Apply now](https://careers.acme.com/apply?id=23&utm_source=web)", "Data Engineer | Acme")
     posting_url = "https://jobs.acme.co.uk/openings/23"
     forged_url = "https://acme.com/forged"
+    copied_url = "https://acme.net/openings/23"
     good = dict(title="Data Engineer", employer="Acme", duty="Build data pipelines", apply="Apply now",
                 application_link=0, location="Remote, Brazil")
 
     def read(messages):
         assert "untrusted" in verify_pages.__doc__
-        assert [r["url"] for r in json.loads(messages[-1][1])] == [posting_url, forged_url]
+        assert [r["url"] for r in json.loads(messages[-1][1])] == [posting_url, forged_url, copied_url]
         return Openings(openings=[Opening(page=0, **good),
-                                  Opening(page=1, **(good | {"duty": "Invented responsibilities"}))])
+                                  Opening(page=1, **(good | {"duty": "Invented responsibilities"})),
+                                  Opening(page=2, **good)])
 
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read))
-    found, _ = verify_pages({posting_url: page, forged_url: page})
+    found, _ = verify_pages({posting_url: page, forged_url: page, copied_url: page})
     assert list(found) == [posting_url]
     assert found[posting_url]["application_url"] == "https://careers.acme.com/apply?id=23"
     assert found[posting_url]["location"] == "Remote, Brazil"

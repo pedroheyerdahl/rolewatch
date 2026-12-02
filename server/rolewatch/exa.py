@@ -344,7 +344,7 @@ def _verify_web_leads(run_id, profile, leads, stop_error=None):
                 state = "not_listed" if closed else "unverified"
                 reason = closures[url] if closed else None
                 if not closed and not posting:
-                    reason = ("Page did not establish a specific employer opening with application evidence."
+                    reason = ("Page did not establish a live opening on a trusted employer host with application evidence."
                               if page else "Fresh page content was unavailable.")
                 queued += _record_result(conn, run_id, profile, lead, posting, presence, state, error=reason)
             conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (queued, run_id))
