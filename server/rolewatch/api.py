@@ -622,7 +622,10 @@ def update_skill_gaps(profile: dict, gaps: list[str] | None):
 
 
 def public_profile(data):
-    return {key: item for key, item in data.items() if key not in ("resume_evidence", "criteria")}
+    profile = {key: item for key, item in data.items() if key not in ("resume_evidence", "criteria")}
+    if "resume" in profile:
+        profile["resume"] = {key: value for key, value in profile["resume"].items() if key != "imported_work"}
+    return profile
 
 
 @app.get("/api/profile")
@@ -640,11 +643,10 @@ def update_profile(profile: Profile):
             rows = getattr(profile, key)
             if rows is not None:
                 saved[key] = [row.model_dump() for row in rows]
-        if profile.work_history is not None:
-            try:
-                saved["facts"] = resume.project_work(saved["facts"], saved["work_history"])
-            except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
+        try:
+            saved["facts"] = resume.profile_facts(saved)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         update_skill_gaps(saved, profile.missing_skills)
         save_profile(conn, saved)
     return public_profile(saved)

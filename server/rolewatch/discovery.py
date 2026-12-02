@@ -58,7 +58,7 @@ def suggest_search_targets(model, profile, direction):
     payload = {
         "work_history": work,
         "skills": [fact["text"].removeprefix("Skill: ") for fact in facts if fact["id"].startswith("skill-")],
-        "other_experience": [fact["text"][:500] for fact in facts if not fact["id"].startswith(("skill-", "work-"))][:24],
+        "other_experience": [fact["text"][:500] for fact in facts if not fact["id"].startswith(("skill-", "work-", "credential-"))][:24],
         "education": [row["name"] for row in profile.get("education", []) if row["name"]][:12],
         "certifications": [row["name"] for row in profile.get("certifications", []) if row["name"]][:12],
         "direction": direction.strip(),

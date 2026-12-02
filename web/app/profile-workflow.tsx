@@ -6,6 +6,8 @@ import { WorkspaceLink } from './workspace-link';
 import { ProfileCredentials, WorkHistory } from './profile-records';
 import type { Fact, ParsedResume, Profile } from './types';
 
+const editableFact = (fact: Fact) => !fact.id.startsWith('work-') && !fact.id.startsWith('credential-');
+
 export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [language, setLanguage] = useState('');
@@ -28,7 +30,7 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
   }
   async function save(facts: Fact[], missingSkills = profile?.missing_skills ?? []) {
     const saved = await send<Profile>('profile', 'PUT', {
-      facts: facts.filter(fact => !fact.id.startsWith('work-')), languages: profile?.languages, missing_skills: missingSkills,
+      facts: facts.filter(editableFact), languages: profile?.languages, missing_skills: missingSkills,
       work_history: profile?.work_history?.map(role => ({
         ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
       })),
@@ -64,7 +66,7 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
   if (!profile) return <section className="page-section"><p>{error || 'Loading profile…'}</p></section>;
   const skills = profile.facts.filter((fact) => fact.id.startsWith('skill-'));
   const missingSkills = profile.missing_skills ?? [];
-  const experience = profile.facts.filter(fact => !fact.id.startsWith('skill-') && !fact.id.startsWith('work-'));
+  const experience = profile.facts.filter(fact => editableFact(fact) && !fact.id.startsWith('skill-'));
   function editProfile(change: Partial<Profile>) {
     setProfile(current => current && { ...current, ...change });
     setDirty(true);

@@ -1,5 +1,6 @@
 """Local résumé extraction and reviewable experience import."""
 from io import BytesIO
+from itertools import chain
 from pathlib import PurePath
 import re
 from unicodedata import normalize
@@ -380,20 +381,23 @@ def structured_sections(text):
     return sections, assigned, skills
 
 
-def project_work(facts, roles):
-    facts = [fact for fact in facts if not fact["id"].startswith("work-")]
-    if len(facts) > 80:
-        raise ValueError("Keep at most 80 experience statements.")
+def profile_facts(profile):
+    facts = [fact for fact in profile["facts"] if not fact["id"].startswith(("work-", "credential-"))]
     seen = {fact["text"].casefold() for fact in facts}
-    for role in roles:
-        for responsibility in role["responsibilities"]:
-            text = responsibility.strip()
-            if text and text.casefold() not in seen:
-                if len(facts) == 80:
-                    raise ValueError("Keep at most 80 skills and experience statements. Remove some entries and try again.")
-                key = "work-" + digest(role["id"] + "\0" + text.casefold())[:24]
-                facts.append({"id": key, "text": text})
-                seen.add(text.casefold())
+    work = (("work", role["id"], text.strip()) for role in profile.get("work_history", [])
+            for text in role["responsibilities"])
+    credentials = (
+        ("credential", row["id"], f"{label}: " + " · ".join(filter(None, (row["name"], row["organization"]))))
+        for field, label in (("education", "Education"), ("certifications", "Certification"))
+        for row in profile.get(field, []) if row["name"].strip()
+    )
+    for prefix, source, text in chain(work, credentials):
+        key = text.casefold()
+        if text and key not in seen:
+            facts.append({"id": prefix + "-" + digest(source + "\0" + key)[:24], "text": text})
+            seen.add(key)
+    if len(facts) > 80:
+        raise ValueError("Keep at most 80 skills and experience statements. Remove some entries and try again.")
     return facts
 
 
@@ -459,27 +463,35 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
                 facts["skill-resume-" + digest(skill.casefold())[:24]] = {"id": "skill-resume-" + digest(skill.casefold())[:24], "text": text}
                 seen.add(text.casefold())
     structured = {}
+    fingerprints = dict(profile.get("resume", {}).get("imported_work", {}))
     for key in ("work_history", "education", "certifications"):
         rows = getattr(requested, key)
         if rows is not None:
             existing = {row["id"]: row for row in profile.get(key, [])}
-            identities = {resume_record_id(key, row) for row in existing.values()}
+            identities = {resume_record_id(key, row): row["id"] for row in existing.values()}
             for row in rows:
                 data = row.model_dump()
                 identity = resume_record_id(key, data)
-                if row.id not in existing and identity not in identities:
-                    existing[row.id] = data
-                    identities.add(identity)
+                record_id = row.id if row.id in existing else identities.get(identity, row.id)
+                data["id"] = record_id
+                previous = existing.get(record_id)
+                if previous is None or (key == "work_history" and record_id.startswith("work_history-")
+                        and (previous == data or fingerprints.get(record_id) == digest(previous))):
+                    existing[record_id] = data
+                    identities[identity] = record_id
+                    if key == "work_history":
+                        fingerprints[record_id] = digest(data)
             if len(existing) > 40:
                 raise ValueError("Keep at most 40 entries in each résumé section.")
             structured[key] = list(existing.values())
-    if requested.work_history is not None:
-        facts = {fact["id"]: fact for fact in project_work(list(facts.values()), structured["work_history"])}
-    if len(facts) > 80:
-        raise ValueError("Keep at most 80 experience statements.")
     metadata = {"filename": safe_name(requested.filename), "imported_at": imported_at, "count": len(evidence)}
+    if fingerprints:
+        roles = structured.get("work_history", profile.get("work_history", []))
+        metadata["imported_work"] = {row["id"]: fingerprints[row["id"]] for row in roles if row["id"] in fingerprints}
     languages = sorted(set(profile["languages"]) | {value.casefold() for value in (requested.languages or [])})
     if len(languages) > 20:
         raise ValueError("Keep at most 20 languages.")
-    return {**profile, **structured, "facts": list(facts.values()), "languages": languages, "resume_evidence": evidence,
-            "resume": metadata}
+    saved = {**profile, **structured, "facts": list(facts.values()), "languages": languages, "resume_evidence": evidence,
+             "resume": metadata}
+    saved["facts"] = profile_facts(saved)
+    return saved

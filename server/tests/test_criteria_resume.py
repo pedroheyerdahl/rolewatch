@@ -3,7 +3,7 @@ import os
 import pytest
 
 from rolewatch.criteria import SearchCriteria, migrate_work_criteria, criteria_from
-from rolewatch.resume import ResumeImport, merge, preview, project_work, statements
+from rolewatch.resume import ResumeImport, merge, preview, profile_facts, statements
 
 TEXT = """Skills
 • Rust, robotics and machine learning benchmarks
@@ -130,11 +130,19 @@ def test_api_keeps_criteria_and_experience_separate_and_retrieval_embeds_each_fa
         assert client.put("/api/criteria", json={**criteria, "skills": []}).status_code == 422
         duplicate = {"facts": [first["facts"][0]] * 2, "languages": []}
         assert client.put("/api/profile", json=duplicate).status_code == 422
+        credential = {"id": "cert-example", "name": "Cloud Architecture", "organization": "Example Institute"}
+        qualified = client.put("/api/profile", json={**saved, "certifications": [credential]}).json()
+        qualification, = [fact for fact in qualified["facts"] if fact["id"].startswith("credential-")]
+        assert qualification["text"] == "Certification: Cloud Architecture · Example Institute"
+        assert qualification in client.get("/api/profile").json()["facts"]
+        assert client.put("/api/profile", json={**qualified, "certifications": []}).json()["facts"] == saved["facts"]
 
     embedded = []
     base = retrieval.local_embedding
     monkeypatch.setattr(retrieval, "local_embedding", lambda text: embedded.append(text) or base(text))
     with db() as conn:
+        assert qualification in retrieval.retrieve(conn, [qualification], "Cloud Architecture", "manual")
+        embedded.clear()
         found = retrieval.retrieve(conn, first["facts"], "hybrid search retrieval services", "manual")
         assert found[0]["text"] == EVIDENCE[0] and found[0] in first["facts"]
         assert set(EVIDENCE) <= set(embedded)
@@ -342,6 +350,9 @@ def test_structured_resume_import_projects_and_updates_work():
                            certifications=result['certifications'])
     saved = merge(PROFILE, request, 'today')
     assert any(f['id'].startswith('work-') and EVIDENCE[0] in f['text'] for f in saved['facts'])
+    assert {f['text'] for f in saved['facts'] if f['id'].startswith('credential-')} == {
+        'Education: BSc Computer Science · Example University', 'Certification: Cloud Certificate · Example Institute'
+    }
     assert criteria_from(saved)['skills'] == []
     assert criteria_from({**saved, 'criteria': {'skills': ['Custom work']}})['skills'] == ['Custom work']
     assert merge(saved, request, 'tomorrow')['facts'] == saved['facts']
@@ -365,12 +376,23 @@ def test_reimport_retains_edited_and_manual_structured_rows():
     assert len(updated['work_history']) == 1
 
 
+def test_reimport_refreshes_unchanged_work_and_its_matching_evidence():
+    parsed = preview(PROFILE, TEXT, 'cv.txt')
+    role = parsed['work_history'][0]
+    imported = merge(PROFILE, ResumeImport(filename='cv.txt', candidates=[], work_history=[role]), 'today')
+    responsibility = 'Developed and maintained production search APIs.'
+    revised = {**role, 'responsibilities': [responsibility]}
+    updated = merge(imported, ResumeImport(filename='cv.txt', candidates=[], work_history=[revised]), 'tomorrow')
+    assert updated['work_history'] == [revised]
+    assert [fact['text'] for fact in updated['facts'] if fact['id'].startswith('work-')] == [responsibility]
+
+
 def test_work_projection_rejects_extra_responsibilities_instead_of_ignoring_them():
     facts = [{"id": f"skill-{index}", "text": f"Skill: Fixture {index}"} for index in range(79)]
     role = {"id": "example", "responsibilities": ["Built the first service.", "Built the second service."]}
-    assert len(project_work(facts, [{**role, "responsibilities": role["responsibilities"][:1]}])) == 80
+    assert len(profile_facts({"facts": facts, "work_history": [{**role, "responsibilities": role["responsibilities"][:1]}]})) == 80
     with pytest.raises(ValueError, match="80 skills and experience"):
-        project_work(facts, [role])
+        profile_facts({"facts": facts, "work_history": [role]})
 
 
 def test_pdf_ligatures_do_not_hide_section_headings():
