@@ -14,7 +14,7 @@ from langgraph.types import interrupt
 from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
-from .collector import EMPLOYMENT_HOURS, _COUNTRIES
+from .collector import _COUNTRIES
 from .config import SEARCH_MODEL
 from .criteria import BELOW_MINIMUM_REASON, criteria_from, employer_countries, quoted_pay_below_minimum, screening_criteria
 from .employer import research
@@ -157,7 +157,7 @@ to met for supported qualifications with no material gaps, gaps for plausible fi
 ordinary growth gaps, unknown when the evidence is insufficient, or conflict for a
 quoted mandatory requirement the supplied profile or preferences explicitly rule out.
 Cite a relevant profile fact for met or gaps and use conflict only with an exclusion.
-When employment_types are selected, interpret the posting's own words for any unresolved employment preference.
+When employment_types are selected, assess them using the posting's own words.
 Full-time and part-time describe hours and can both apply to contractors. Treat contract
 form and hours as separate facts. Exclude only if a literal statement rules out every
 selected option. A bare hours label cannot rule out contract work. Record uncertainty if
@@ -256,14 +256,8 @@ def posting_language(description):
 
 
 def facts_gate(posting: dict, profile: dict) -> dict | None:
-    """Apply explicit language, employment type, and comparable pay preferences."""
+    """Apply explicit language and comparable pay preferences."""
     criteria = criteria_from(profile)
-    if (allowed := set(criteria["employment_types"])) and (employment := posting.get("board_employment")):
-        hours = EMPLOYMENT_HOURS.intersection(employment["types"])
-        if hours and allowed <= EMPLOYMENT_HOURS and hours.isdisjoint(allowed):
-            return {**result("excluded", "The advertised employment type is outside your preferences.",
-                             [dict(quote=employment["quote"], fact_ids=[], source_url=posting.get("url"))]),
-                    "requirements_fit": "conflict"}
     if excluded_languages := criteria["excluded_posting_languages"]:
         description = posting.get("description") or ""
         if posting_language(description) in excluded_languages:

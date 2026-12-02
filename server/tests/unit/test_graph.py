@@ -54,25 +54,18 @@ def test_model_selects_the_applicable_ashby_pay_tier(monkeypatch, postings):
     assert graph.evaluate({"input": {"posting": posting, "profile": profile}, "profile_facts": profile["facts"]})["assessment"]["outcome"] == "strong"
 
 
-def test_posting_language_and_type_filters_are_opt_in(postings):
+def test_posting_language_filter_is_opt_in(postings):
     description = (
         "Buscamos uma pessoa para desenvolver soluções sustentáveis para nossos clientes. "
         "Você terá a oportunidade de atuar com uma equipe colaborativa e construir novas ferramentas. "
         "Conheça nossos benefícios e participe do processo seletivo."
     )
-    posting = {**postings["data"], "description": description, "raw": {"employmentType": "PART_TIME"}}
+    posting = {**postings["data"], "description": description}
     assert facts_gate(posting, DEMO_PROFILE) is None
 
     language = {**DEMO_PROFILE, "criteria": {"excluded_posting_languages": ["pt"]}}
     assert "language" in facts_gate(posting, language)["reason"]
     assert facts_gate({**posting, "description": "Descrição em português"}, language) is None
-
-    full_time = {**DEMO_PROFILE, "criteria": {"employment_types": ["full-time"]}}
-    structured = posting_employment(posting["raw"])
-    assert "employment type" in facts_gate({**posting, "board_employment": structured}, full_time)["reason"]
-    assert facts_gate(posting, full_time) is None
-    structured = posting_employment({"employmentType": ["FULL_TIME", "PART_TIME"]})
-    assert facts_gate({**posting, "board_employment": structured}, full_time) is None
 
 
 def test_empty_language_probabilities_leave_the_posting_eligible(monkeypatch, postings):
@@ -129,16 +122,19 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
         primary_work="target", requirements_fit="met", central_duty=quote, review_question=None, eligibility=UNKNOWN_ELIGIBILITY))
     monkeypatch.setattr(graph, "reviewer", reviewer)
     wanted = SearchCriteria(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"],
-                            salary_minimum=75000, salary_target=150000, pay_period="monthly")
+                            employment_types=["part-time"], salary_minimum=75000, salary_target=150000, pay_period="monthly")
     profile = {**DEMO_PROFILE, "criteria": wanted.model_dump()}
-    state = {"input": {"mode": "model", "posting": postings["agent"], "profile": profile},
-             "profile_facts": DEMO_PROFILE["facts"]}
-    output = graph.evaluate(state)
-    assert output["assessment"]["outcome"] == "strong"
+    employment = posting_employment({"employmentType": "Full-time"})
+    posting = {**postings["agent"], "board_employment": employment}
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    output = graph.build_graph(None).invoke({"input": {"mode": "model", "posting": posting, "profile": profile}})
+    assert output["result"]["outcome"] == "strong"
     assert (output["model_calls"], output["input_tokens"], output["output_tokens"]) == (1, 6, 2)
     (system, prompt), (_, payload) = sent[0]
-    assert payload.count(json.dumps(postings["agent"]["description"])[1:-1]) == 1
-    assert json.loads(payload)["search_criteria"] == wanted.model_dump(exclude={"salary_target", "pay_period"})
+    assert payload.count(json.dumps(posting["description"])[1:-1]) == 1
+    context = json.loads(payload)
+    assert context["search_criteria"] == wanted.model_dump(exclude={"salary_target", "pay_period"})
+    assert context["advertised_employment"] == employment
     # The instructions stay generic. Any role named in them would override the criteria.
     for term in wanted.titles + wanted.skills + SearchCriteria().titles + SearchCriteria().avoid:
         assert term.casefold() not in prompt.casefold()
@@ -245,14 +241,6 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(monkeypatch, postings, 
     assert output["assessment"]["pay_fit"] == pay_fit
     context = json.loads(seen[0][1][1])
     assert context["workplace"] == "remote" and context["advertised_location"] == "São Paulo, Brazil"
-
-
-@pytest.mark.parametrize("metadata", [{"timeType": "Full time"}, {"employmentType": "Temporary"}, {}])
-def test_ambiguous_employment_labels_do_not_exclude_contract_seekers(postings, metadata):
-    profile = {**DEMO_PROFILE, "criteria": {"employment_types": ["contract"]}}
-    posting = {**postings["data"], "description": "Employment type: Full-time\nEngaged as an independent contractor.",
-               "board_employment": posting_employment(metadata)}
-    assert facts_gate(posting, profile) is None
 
 
 def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):

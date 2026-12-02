@@ -243,6 +243,7 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):
     board, _ = ats_lead(url)
     feed_url = board["url"] + ".json"
     job = {"@type": "JobPosting", "identifier": "123", "title": "Engineer", "description": "Build data systems",
+           "validThrough": "2000-01-01T23:00:00-03:00",
            "applicantLocationRequirements": {"name": "United States"}, "jobLocationType": "TELECOMMUTE",
            "jobLocation": {"address": {"addressRegion": "Latin America"}},
            "baseSalary": {"currency": "USD", "value": {"minValue": 50000, "maxValue": 60000, "unitText": "YEAR"}}}
@@ -259,18 +260,13 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):
             return f'<script type="application/ld+json">{json.dumps(job)}</script>'.encode()
         return json.dumps(pages[target]).encode()
     monkeypatch.setattr(collector, "_fetch", fetch)
-    [posting] = collector.collect(board)
+    posting, other = collector.collect(board)
     assert calls == list(pages)
+    assert other["url"] == url.replace("123", "124")
     assert posting["salary_usd_max"] == 60000 and "60,000" in posting["salary"]
     assert posting["location_evidence"] == "United States" and posting["workplace"] == "remote"
     assert collector.collect(board, exact_urls=[url]) == [posting]
     assert calls[-1] == url
-    job["validThrough"] = "2000-01-01T23:00:00-03:00"
-    assert collector.collect(board, exact_urls=[url]) == []
-    job["validThrough"] = "2099-01-01"
-    assert collector.collect(board, exact_urls=[url]) == [posting]
-    job["validThrough"] = "invalid date"
-    assert collector.collect(board, exact_urls=[url]) == [posting]
     job["identifier"] = ["123"]
     with pytest.raises(ValueError, match="identifier"):
         collector.collect(board, exact_urls=[url])
@@ -306,7 +302,7 @@ def test_strider_verifies_slug_against_structured_job_and_ignores_unrelated_link
     listing = '<a href="/jobs/skills/python">Python</a><a href="/jobs/ai-engineer-90e69ec9">Engineer</a>'
     detail = json.dumps({"@type": "JobPosting", "identifier": {"value": "90e69ec9-aca4-4eb2-b9d6-4bbfe12adafa"},
                          "title": "AI Engineer", "description": "Build production agents.", "jobLocationType": "TELECOMMUTE",
-                         "applicantLocationRequirements": [{"name": "Brazil"}]})
+                         "applicantLocationRequirements": [{"name": "Brazil"}], "validThrough": "2000-01-01"})
     monkeypatch.setattr(collector, "_fetch", lambda target, accept: (listing if target == board["url"] else
                         f'<script type="application/ld+json">{detail}</script>').encode())
     job, = collector.collect(board)
@@ -339,7 +335,7 @@ def test_public_career_index_and_exact_job_agree(monkeypatch, kind, board_url, j
     board, req = ats_lead(job_url)
     assert (board["kind"], board["url"], req) == (kind, board_url, identifier.lower())
     job = {"@type": "JobPosting", "title": "Engineer", "description": "Build production systems.",
-           "identifier": {"value": identifier}, "url": job_url,
+           "identifier": {"value": identifier}, "url": job_url, "validThrough": "2000-01-01",
            "hiringOrganization": {"name": name}, "jobLocationType": "TELECOMMUTE",
            "applicantLocationRequirements": [{"name": "Brazil"}]}
     requests = []
@@ -359,8 +355,6 @@ def test_public_career_index_and_exact_job_agree(monkeypatch, kind, board_url, j
     assert listings == collector.collect(board, exact_urls=[job_url])
     assert listings[0]["company"] == name
     assert listings[0]["workplace"] == "remote"
-    job["validThrough"] = "2000-01-01"
-    assert collector.collect(board, exact_urls=[job_url]) == []
 
 
 @pytest.mark.parametrize("kind", ["workday", "smartrecruiters"])

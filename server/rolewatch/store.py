@@ -24,7 +24,7 @@ from .criteria import criteria_from, screening_criteria, search_setup_error
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
-POLICY = "2026-12-whole-profile-and-grounded-exclusions"
+POLICY = "2026-12-model-assesses-employment-terms"
 WORKSPACE_BASELINE_VERSION = 4
 WORKSPACE_MIGRATIONS = (
     Path(__file__).with_name("schema.sql"),
