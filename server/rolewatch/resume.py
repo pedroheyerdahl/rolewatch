@@ -396,8 +396,6 @@ def profile_facts(profile):
         if text and key not in seen:
             facts.append({"id": prefix + "-" + digest(source + "\0" + key)[:24], "text": text})
             seen.add(key)
-    if len(facts) > 80:
-        raise ValueError("Keep at most 80 skills and experience statements. Remove some entries and try again.")
     return facts
 
 

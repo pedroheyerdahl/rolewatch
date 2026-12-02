@@ -3,7 +3,7 @@ import os
 import pytest
 
 from rolewatch.criteria import SearchCriteria, migrate_work_criteria, criteria_from
-from rolewatch.resume import ResumeImport, merge, preview, profile_facts, statements
+from rolewatch.resume import ResumeImport, merge, preview, statements
 
 TEXT = """Skills
 • Rust, robotics and machine learning benchmarks
@@ -387,12 +387,15 @@ def test_reimport_refreshes_unchanged_work_and_its_matching_evidence():
     assert [fact['text'] for fact in updated['facts'] if fact['id'].startswith('work-')] == [responsibility]
 
 
-def test_work_projection_rejects_extra_responsibilities_instead_of_ignoring_them():
-    facts = [{"id": f"skill-{index}", "text": f"Skill: Fixture {index}"} for index in range(79)]
-    role = {"id": "example", "responsibilities": ["Built the first service.", "Built the second service."]}
-    assert len(profile_facts({"facts": facts, "work_history": [{**role, "responsibilities": role["responsibilities"][:1]}]})) == 80
-    with pytest.raises(ValueError, match="80 skills and experience"):
-        profile_facts({"facts": facts, "work_history": [role]})
+def test_imported_profile_accepts_more_than_eighty_facts():
+    from rolewatch.api import Profile
+
+    skills = [f"Tool {index}" for index in range(79)]
+    roles = [{"id": "example", "responsibilities": EVIDENCE}]
+    request = ResumeImport(candidates=[], skills=skills, work_history=roles)
+    saved = Profile.model_validate(merge(PROFILE, request, "today"))
+    expected = [PROFILE["facts"][0]["text"]] + [f"Skill: {skill}" for skill in skills] + EVIDENCE
+    assert [fact.text for fact in saved.facts] == expected
 
 
 def test_pdf_ligatures_do_not_hide_section_headings():
