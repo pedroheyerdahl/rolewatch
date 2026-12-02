@@ -44,6 +44,9 @@ def test_unknown_remote_scope_is_kept_and_confirmed_conflict_is_excluded():
     assert eligibility_result(card, denied, criteria, sources)["outcome"] == "excluded"
     unsupported = denied.model_copy(update={"remote": denied.remote.model_copy(update={"quote": "Invented"})})
     assert eligibility_result(card, unsupported, criteria, sources) == kept
+    unconfigured = eligibility_result(card, denied, {}, sources)
+    assert unconfigured["outcome"] == "plausible" and unconfigured["location_scope"] == "unknown"
+    assert unconfigured["uncertainties"] == ["Set your country of residence to confirm remote eligibility."]
 
 
 def test_work_location_preserves_all_cited_cities_independently_of_eligibility():

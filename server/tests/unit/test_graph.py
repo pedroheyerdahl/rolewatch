@@ -162,7 +162,7 @@ def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings
 
     def assess(exclude):
         return graph.evaluate({
-            "input": {"posting": posting, "profile": {**DEMO_PROFILE, "criteria": {"exclude_local_payroll": exclude}}},
+            "input": {"posting": posting, "profile": {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "exclude_local_payroll": exclude}}},
             "profile_facts": DEMO_PROFILE["facts"],
         })["assessment"]
 

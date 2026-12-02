@@ -365,7 +365,8 @@ def grounded_work_location(finding, sources):
 
 
 def eligibility_result(card, eligibility, criteria, sources):
-    remote = eligibility.remote.status
+    residence = criteria.get("residence")
+    remote = eligibility.remote.status if residence else "unknown"
     country = eligibility.employer.country
     remote_proof = citation(eligibility.remote, sources) if remote != "unknown" else None
     employer_proof = citation(eligibility.employer, sources) if country in _COUNTRIES["names"] else None
@@ -392,7 +393,8 @@ def eligibility_result(card, eligibility, criteria, sources):
     need_remote, need_employer = eligibility_gaps(data, criteria)
     uncertainties = list(data["uncertainties"])
     if need_remote:
-        uncertainties.append("Remote eligibility from your country of residence is unconfirmed.")
+        uncertainties.append("Remote eligibility from your country of residence is unconfirmed." if residence
+                             else "Set your country of residence to confirm remote eligibility.")
     if need_employer:
         uncertainties.append("The hiring employer’s home country is unconfirmed.")
     return {**data, "uncertainties": list(dict.fromkeys(uncertainties))}
@@ -453,7 +455,7 @@ def evaluate(state: State):
             except (APIError, ValueError) as exc:
                 LOG.warning("Pay confirmation unavailable for %s (%s)", posting["key"], type(exc).__name__)
     payroll_gate = None
-    if (criteria["exclude_local_payroll"] and (quote := assessment.local_payroll_quote)
+    if (criteria["residence"] and criteria["exclude_local_payroll"] and (quote := assessment.local_payroll_quote)
             and len(quote.strip()) >= 5 and quote in posting["description"]):
         payroll_gate = result("excluded", "The opening requires local payroll in your country of residence.",
                               [dict(quote=quote, fact_ids=[], source_url=posting["url"])])
