@@ -40,10 +40,13 @@ def _save_leads(conn, run_id, query, leads, *, from_agent=False):
                 state = "candidate"
         conn.execute(
             """INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,hn_id)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (run_id,url) DO UPDATE SET state='pending'
-               WHERE discovery_leads.state='candidate' AND excluded.state='pending'""",
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (run_id,url) DO UPDATE
+               SET state='pending', error=NULL, failure_category=NULL
+               WHERE excluded.state='pending' AND (discovery_leads.state='candidate'
+                 OR (%s AND discovery_leads.state IN ('unverified','board_unavailable')))""",
             (run_id, lead["url"], lead["title"], lead["highlight"], query,
-             Jsonb(board) if board else None, requisition, state, lead.get("hn_id")),
+             Jsonb(board) if board else None, requisition, state, lead.get("hn_id"),
+             lead.get("verified_web", False)),
         )
 
 
@@ -309,7 +312,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             _save_leads(conn, run_id, "Employer page links", [
                 {"url": url, "title": url, "highlight": ""} for url in sorted(board_urls)
             ] + [
-                {"url": url, "title": posting["title"], "highlight": ""}
+                {"url": url, "title": posting["title"], "highlight": "", "verified_web": True}
                 for url, posting in findings.postings.items() if url not in original
             ])
             for url in dict.fromkeys([*original, *findings.postings]):

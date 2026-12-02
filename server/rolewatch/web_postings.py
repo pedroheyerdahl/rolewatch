@@ -145,7 +145,7 @@ def _redirect_target(url, redirects):
     return url
 
 
-def _publisher(item, data, aliases, redirects):
+def _publisher(item, data, redirects):
     """Resolve a quoted organization homepage and its exact outbound careers links."""
     if not item.career_path or not item.publisher_quote:
         return None
@@ -156,7 +156,7 @@ def _publisher(item, data, aliases, redirects):
     home = data[homepage]
     domain = registrable_domain(home["url"])
     roots = (f"https://{domain}/", f"https://www.{domain}/")
-    if not any(aliases.get(root, root) == home["url"] for root in roots):
+    if not any(_redirect_target(root, redirects) == home["url"] for root in roots):
         return None
     quote = item.publisher_quote
     if (not _headline_names(home, item.employer)
@@ -290,7 +290,7 @@ def verify_pages(pages, *, confirm_publisher, fetch=None, brief=None, evidence=(
             proposed_openings.add(url)
             if not (url not in reported_closures and _headline_names(page, item.title)
                     and (item.employer in text or item.employer in title) and item.duty in text
-                    and (publisher := _publisher(item, data, aliases, result.redirects))
+                    and (publisher := _publisher(item, data, result.redirects))
                     and (reference := confirm_publisher(item.employer, publisher["homepage"]))):
                 continue
             publisher["reference"] = reference

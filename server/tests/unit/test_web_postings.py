@@ -112,16 +112,20 @@ def test_page_reader_follows_public_links_to_an_exact_ats_requisition(monkeypatc
     assert not result.postings
 
 
-def test_branded_same_host_careers_index_can_link_to_the_publisher_opening(monkeypatch):
+@pytest.mark.parametrize("host", ["nordicwidgets.com", "global.nordicwidgets.com"])
+def test_branded_same_host_careers_index_can_link_to_the_publisher_opening(monkeypatch, host):
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
-    home = "https://nordicwidgets.com/"
-    index = "https://nordicwidgets.com/careers"
+    root = "https://nordicwidgets.com/"
+    home = f"https://{host}/"
+    index = f"{home}careers"
     opening = "https://hiring.nordicworks.com/jobs/data-engineer"
     pages = {
         home: LivePage(home, "Nordic Widgets makes scientific equipment.", "Nordic Widgets"),
         index: LivePage(index, "Open positions", "Careers | Nordic Widgets", (("Data Engineer", opening),)),
         opening: LivePage(opening, "Nordic Widgets. Build data pipelines.", "Data Engineer"),
     }
+    if home != root:
+        pages[root] = web_postings.PageRedirect(home)
     finding = Opening(page=2, title="Data Engineer", employer="Nordic Widgets", duty="Build data pipelines",
                       location=None, apply=None, application_link=None, publisher_page=0,
                       publisher_quote="Nordic Widgets makes scientific equipment.", career_path=[PageLink(page=1, link=0)])

@@ -560,6 +560,37 @@ def test_search_follows_careers_links_and_saves_only_the_publisher_opening(searc
     assert not jobs[url]["screened_out"]
 
 
+def test_fresh_careers_evidence_can_verify_a_previously_unverified_lead(search_stack, monkeypatch, conn):
+    home = "https://retryfixture.com/"
+    index, url = home + "careers/", home + "jobs/123"
+    pages = {
+        home: web_postings.LivePage(home, "RetryFixture develops software.", "RetryFixture"),
+        index: web_postings.LivePage(index, f"[Open job]({url})", "Careers | RetryFixture"),
+        url: web_postings.LivePage(url, "RetryFixture. Build pipelines.", "Data Engineer | RetryFixture"),
+    }
+    reader = web_postings.opening_reader(config.SEARCH_MODEL)
+
+    def follow_index(messages):
+        found = reader.invoke(messages)
+        observed = json.loads(messages[-1][1])["pages"]
+        found.follow = [web_postings.PageLink(page=i, link=0)
+                        for i, page in enumerate(observed) if page["url"] == index]
+        return found
+
+    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=follow_index))
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {u: pages[u] for u in urls})
+    run_id = queue_discovery_leads(conn, url, index)
+    discovery_leads.verify_leads(run_id, urls=[url])
+    assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s",
+                        (run_id, url)).fetchone()["state"] == "unverified"
+
+    discovery_leads.verify_leads(run_id, urls=[index])
+    saved = conn.execute("SELECT id FROM jobs WHERE url=%s", (url,)).fetchone()
+    assert saved
+    assert conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s AND url=%s",
+                        (run_id, url)).fetchone() == {"state": "verified", "job_id": saved["id"]}
+
+
 @pytest.mark.parametrize("failure", ["fetch", "reader"])
 def test_failed_follow_up_records_partial_crawl_and_keeps_verified_opening(search_stack, monkeypatch, conn, failure):
     url = "https://followfixture.com/jobs/engineer"
