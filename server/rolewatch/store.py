@@ -17,13 +17,12 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .collector import _description, _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
-from .criteria import criteria_from, migrate_work_criteria
+from .criteria import criteria_from
 from .retrieval import embedding_mode
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
-# Bump when screening rules change. Preserve unchanged archived assessments on this upgrade.
-PREVIOUS_POLICY = "2026-12-agentic-v3"
+# Bump when screening rules change.
 POLICY = "2026-12-grounded-workplace-and-pay"
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
 STATUSES = (
@@ -339,20 +338,6 @@ def mark_duplicate(conn, job_id, canonical):
         on_board=job_sources.on_board OR excluded.on_board""", (canonical, job_id))
 
 
-def backfill_job_copies(conn):
-    """Collapse only unacted copies. Leave every acted-on record and its history intact."""
-    rows = conn.execute("""WITH repeated AS (
-        SELECT lower(company) AS company, lower(title) AS title, md5(posting->>'description') AS body
-        FROM jobs WHERE duplicate_of IS NULL AND length(posting->>'description') >= 250
-        GROUP BY 1,2,3 HAVING count(*)>1
-    ) SELECT j.id,j.posting FROM jobs j JOIN repeated r
-        ON r.company=lower(j.company) AND r.title=lower(j.title) AND r.body=md5(j.posting->>'description')
-        WHERE j.status='Not applied yet' AND j.duplicate_of IS NULL ORDER BY j.id""").fetchall()
-    for row in rows:
-        candidate = matching_copy(conn, row["posting"])
-        if candidate and candidate["id"] != row["id"]:
-            mark_duplicate(conn, row["id"], candidate["id"])
-
 def search_times(conn):
     times = conn.execute("SELECT search_times FROM profile").fetchone()["search_times"]
     if times is not None:
@@ -466,14 +451,7 @@ def _initialize_workspace(conn, *, legacy: bool):
     conn.execute(Path(__file__).with_name("schema.sql").read_text())
     created = conn.execute("INSERT INTO profile(data,search_times) VALUES (%s,%s) ON CONFLICT DO NOTHING RETURNING singleton",
                            (Jsonb({"facts": [], "languages": []}), None if legacy else [])).fetchone()
-    # The legacy default rewrite must not overwrite an adopted profile's saved choices.
-    profile = profile_data(conn) if legacy else {}
-    if saved := profile.get("criteria"):
-        corrected = migrate_work_criteria(saved)
-        if corrected != saved:
-            save_profile(conn, {**profile, "criteria": corrected})
     backfill_job_identities(conn)
-    backfill_job_copies(conn)
     if created and not conn.execute("SELECT 1 FROM sources LIMIT 1").fetchone():
         for source in STARTER_SOURCES:
             add_source(conn, *source)
@@ -579,18 +557,16 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
                               and old_result.get("screening_stage") == "eligibility")
             archived = (old_result.get("outcome") in ("excluded", "deferred")
                         and not current["restore_override"] and not workplace_gate)
+            # Keep unchanged archived decisions when their model and screening input still match.
+            prior_policy = previous["input"].get("policy") if archived else None
             equivalent = same_input and (
-                digest([old_posting, old_profile, *context[1:]]) == current["current_version"]
-                or archived and digest([old_posting, old_profile, PREVIOUS_POLICY, *context[2:]]) == current["current_version"])
-            # The upgrade rescreens prior recommendations. Unchanged archived negatives remain hidden
-            # until the job or profile changes, so the first discovery run does not screen the catalog.
+                digest([old_posting, old_profile, prior_policy or POLICY, *context[2:]]) == current["current_version"])
             legacy_hidden = ("workplace" not in old_posting and "workplace" in material
                              and archived
                              and previous["input"]["mode"] == mode
                              and current["structured_hiring"] == [raw.get(field) for field in
                                                                   ("workplaceType", "screening_locations", "telecommuting")]
-                             and screening_profile({**old_profile, "criteria":
-                                 migrate_work_criteria(old_profile.get("criteria", {}))}) == screening_profile(profile))
+                             and screening_profile(old_profile) == screening_profile(profile))
             if legacy_hidden:
                 derived = ("location_scope", "workplace", "location_evidence", "required_languages",
                            "employer_hq_country", "employer_hq_evidence")
@@ -715,17 +691,6 @@ def settle_run(conn, run_id, *, collected=False):
         "UPDATE runs SET state=%s,finished_at=CASE WHEN %s THEN NULL ELSE now() END,error=%s WHERE id=%s",
         (state, bool(pending), "Some sources or assessments failed." if failures else None, run_id),
     )
-
-
-def queue_rescreen(conn, rows, profile, mode, source):
-    if not rows:
-        return
-    run_id = enqueue_run(conn, "live")
-    count = sum(version_posting(conn, row["posting"], profile, mode, run_id) for row in rows)
-    conn.execute("""UPDATE runs SET state='screening',collection_started_at=now(),sources=%s,
-                    seen=%s,new_versions=%s WHERE id=%s""",
-                 (Jsonb([{**source, "state": "ok"}]), len(rows), count, run_id))
-    settle_run(conn, run_id, collected=True)
 
 
 def record_presence(conn, source_id: str, job_ids: list[str], *, complete=False):

@@ -13,9 +13,9 @@ permissions:
   contents: read
 
 jobs:
-  tests:
+  server-unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,17 +23,35 @@ jobs:
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           version: '0.10.9'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22'
+      - run: uv run --locked --python 3.12 --directory server python -m pytest -q tests/unit
 
-      - name: Server tests
-        env:
+  server-db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: '0.10.9'
+      - env:
           ROLEWATCH_TEST_DB_URL: postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch_test
         run: |
           docker compose up -d --wait db
           docker compose exec -T db createdb -U rolewatch rolewatch_test
-          uv run --locked --python 3.12 --directory server python -m pytest -q
+          uv run --locked --python 3.12 --directory server python -m pytest -q tests/db
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
 
       - name: Build and start the app
         run: |
@@ -47,23 +65,11 @@ jobs:
           playwright_version=$(node -p "require('@playwright/test/package.json').version")
           echo "PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v${playwright_version}-noble" >> "$GITHUB_ENV"
 
-      - name: Browser tests
-        env:
-          ROLEWATCH_BROWSER_URL: http://localhost:3039
-        run: |
-          docker run --rm --init --network host --ipc=host \
-            --user "$(id -u):$(id -g)" --volume "$PWD/web:/work" --workdir /work \
-            --env ROLEWATCH_BROWSER_URL "$PLAYWRIGHT_IMAGE" \
-            npx playwright test tests/jobs.spec.mjs
-
-      - name: WorkOS browser tests
-        env:
-          ROLEWATCH_TEST_PILOT_URL: http://localhost:3140
-          ROLEWATCH_TEST_UNCONFIGURED_URL: http://localhost:3141
+      - name: Start WorkOS browser fixtures
         run: |
           docker compose run -d --no-deps -p 127.0.0.1:3140:3000 \
             -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE=workos \
-            -e ROLEWATCH_AUTH_CALLBACK_URL="$ROLEWATCH_TEST_PILOT_URL/auth/callback" \
+            -e ROLEWATCH_AUTH_CALLBACK_URL=http://localhost:3140/auth/callback \
             -e WORKOS_CLIENT_ID=client_test -e WORKOS_ISSUER=https://api.workos.com/ \
             -e WORKOS_COOKIE_PASSWORD=rolewatch-ci-fixture-cookie-password web
           # Railway must stay locked when a stale password is present.
@@ -71,13 +77,32 @@ jobs:
             -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE= \
             -e ROLEWATCH_WEB_PASSWORD=rolewatch-ci-obsolete web
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
-            "$ROLEWATCH_TEST_PILOT_URL/sign-in" --output /dev/null
+            http://localhost:3140/sign-in --output /dev/null
 
+      - name: Browser tests
+        env:
+          ROLEWATCH_BROWSER_URL: http://localhost:3039
+          ROLEWATCH_TEST_PILOT_URL: http://localhost:3140
+          ROLEWATCH_TEST_UNCONFIGURED_URL: http://localhost:3141
+        run: |
           docker run --rm --init --network host --ipc=host \
             --user "$(id -u):$(id -g)" --volume "$PWD/web:/work" --workdir /work \
+            --env CI=true --env ROLEWATCH_BROWSER_URL \
             --env ROLEWATCH_TEST_PILOT_URL --env ROLEWATCH_TEST_UNCONFIGURED_URL \
-            "$PLAYWRIGHT_IMAGE" npx playwright test tests/pilot-auth.spec.mjs
+            "$PLAYWRIGHT_IMAGE" npx playwright test
 
       - name: App logs on failure
         if: failure()
         run: docker compose logs --tail 100
+
+  tests:
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [server-unit, server-db, browser]
+    steps:
+      - name: Require all test jobs
+        env:
+          UNIT: ${{ needs.server-unit.result }}
+          DB: ${{ needs.server-db.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: test "$UNIT" = success && test "$DB" = success && test "$BROWSER" = success

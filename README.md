@@ -56,20 +56,21 @@ docker compose exec -T worker python -m rolewatch.baseline --replay-model
 
 ## Develop and verify
 
-Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. Set `ROLEWATCH_TEST_DB_URL` to a fresh, disposable pgvector database to include database tests. The local [API docs](http://localhost:8039/docs) are available when Compose is running.
+Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. The unit lane needs no database. To run the database lane, set `ROLEWATCH_TEST_DB_URL` to a pgvector database whose role can create and drop disposable test databases. The local [API docs](http://localhost:8039/docs) are available when Compose is running.
 
 ```sh
-uv run --locked --python 3.12 --directory server python -m pytest -q
+uv run --locked --python 3.12 --directory server python -m pytest tests/unit
+uv run --locked --python 3.12 --directory server python -m pytest tests/db
 npm --prefix web ci
 npm --prefix web run build
 ```
 
-The jobs browser tests exercise the API and worker with synthetic postings. Run them against a disposable Compose instance and set `ROLEWATCH_BROWSER_URL` if its web port differs from 3139.
+Run Playwright against a disposable Compose instance. Set `ROLEWATCH_BROWSER_URL` to its web address (Compose defaults to port 3039). The pilot specs run when `ROLEWATCH_TEST_PILOT_URL` and `ROLEWATCH_TEST_UNCONFIGURED_URL` point to the WorkOS and unconfigured Railway fixtures used in CI.
 
 ```sh
 cd web
 npx playwright install chromium
-npx playwright test tests/jobs.spec.mjs
+ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test
 ```
 
 To exercise screening and review recovery across a worker restart, run the synthetic replay from the repo root. Pass the disposable Compose project with `--project` and its API address with `--api`.
