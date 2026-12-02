@@ -24,7 +24,7 @@ from .criteria import (
 from .discovery import suggest_search_targets
 from .queues import DEMO_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, OPEN, REAL_JOB, SCREENED_OUT, TO_REVIEW, VISIBLE
 from .schedule import SEARCH_ZONE, SearchSchedule, public_schedule
-from .store import (STATUSES, add_source, bind_connection_pool, connection_pool, db, enqueue_run, inbox_onboarding,
+from .store import (COMPANY_NAME_KEY_SQL, STATUSES, add_source, bind_connection_pool, connection_pool, db, enqueue_run, inbox_onboarding,
                     initialize, initialize_pilot, profile_data, record_status, save_profile, search_rule, search_times)
 
 
@@ -596,10 +596,11 @@ def remove_source(source_id: str):
 
 @app.put("/api/companies/block")
 def block_company(company: BlockCompanyRequest):
-    name = " ".join(company.name.split()).casefold()
+    name = " ".join(company.name.split())
     if not name:
         raise HTTPException(422, "Enter the company name.")
     with db() as conn:
+        name = conn.execute(f"SELECT {COMPANY_NAME_KEY_SQL.format('%s')} AS name", (name,)).fetchone()["name"]
         if company.blocked:
             conn.execute("INSERT INTO employer_exclusions(name) VALUES (%s) ON CONFLICT DO NOTHING", (name,))
         else:

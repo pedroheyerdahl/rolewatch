@@ -41,6 +41,18 @@ def test_posting_language_and_type_filters_are_opt_in(postings):
     assert facts_gate({**posting, "raw": {"employmentType": ["FULL_TIME", "PART_TIME"]}}, full_time) is None
 
 
+def test_empty_language_probabilities_leave_the_posting_eligible(monkeypatch, postings):
+    from types import SimpleNamespace
+
+    detector = graph.language_detector().create()
+    detector.langprob = [1 / len(detector.langlist)] * len(detector.langlist)
+    monkeypatch.setattr(graph, "language_detector", lambda: SimpleNamespace(create=lambda: detector))
+    posting = {**postings["data"], "description": "Build reliable data pipelines for internal analytics teams. " * 3}
+    profile = {**DEMO_PROFILE, "criteria": {"excluded_posting_languages": ["pt"]}}
+    assert detector.get_probabilities() == []
+    assert facts_gate(posting, profile) is None
+
+
 def test_fabricated_quote_and_profile_anchor_are_rejected():
     good = dict(outcome="strong", reason="Central production retrieval ownership.",
                 evidence=[{"quote": "Own production retrieval", "fact_ids": ["context"]}], uncertainties=[])

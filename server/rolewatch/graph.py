@@ -203,10 +203,10 @@ def posting_language(description):
     detector = language_detector().create()
     detector.append(sample)
     try:
-        best = detector.get_probabilities()[0]
+        best = next(iter(detector.get_probabilities()), None)
     except LangDetectException:
         return None
-    return best.lang.casefold() if best.prob >= 0.90 else None
+    return best.lang.casefold() if best and best.prob >= 0.90 else None
 
 
 def facts_gate(posting: dict, profile: dict) -> dict | None:

@@ -44,11 +44,29 @@ def pilot_database(monkeypatch):
             admin.execute(sql.SQL('DROP DATABASE {} WITH (FORCE)').format(name))
 
 
-def insert_job(job_id):
+def insert_job(job_id, company='Example'):
     with store.db() as conn:
         conn.execute('''INSERT INTO jobs(id,title,company,url,current_version,posting)
-            VALUES (%s, 'Engineer', 'Example', 'https://example.test/job', 'v1', %s)''',
-            (job_id, Jsonb({'raw': {}})))
+            VALUES (%s, 'Engineer', %s, 'https://example.test/job', 'v1', %s)''',
+            (job_id, company, Jsonb({'raw': {}})))
+
+
+def test_company_block_matches_existing_jobs_and_new_leads(pilot_database):
+    from rolewatch.queues import NOT_BLOCKED
+
+    with store.bind_workspace(new_workspace('user_company_block')):
+        company = '  Straße\t Labs  '
+        insert_job('existing', company)
+        alias = api.block_company(api.BlockCompanyRequest(name='Straße Labs', blocked=True))['name']
+        with store.db() as conn:
+            assert not conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
+            assert store.lead_suppression(conn, 'https://example.test/job', company) == 'excluded'
+        api.block_company(api.BlockCompanyRequest(name=alias, blocked=False))
+        with store.db() as conn:
+            assert conn.execute(f'SELECT 1 FROM jobs j WHERE {NOT_BLOCKED}').fetchone()
+            assert store.lead_suppression(conn, 'https://example.test/job', company) is None
+            conn.execute('INSERT INTO employer_exclusions(name) VALUES (%s)', ('strasse labs',))
+            assert store.lead_suppression(conn, 'https://example.test/job', company) == 'excluded'
 
 
 def test_workspace_search_path_has_no_public_fallback(pilot_database):

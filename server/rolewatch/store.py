@@ -21,6 +21,7 @@ from .criteria import criteria_from, migrate_work_criteria
 from .retrieval import embedding_mode
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
+COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when the screening rules change so every open posting is assessed again.
 POLICY = "2026-12-agentic-v3"
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
@@ -436,8 +437,10 @@ def employer_suppression(conn, posting: dict) -> str | None:
 
 
 def lead_suppression(conn, url: str, employer: str = "") -> str | None:
-    alias = " ".join(employer.split()).casefold()
-    if alias and conn.execute("SELECT 1 FROM employer_exclusions WHERE name=%s", (alias,)).fetchone():
+    alias = " ".join(employer.split())
+    # Imported exclusion lists used Python casefold for their stored keys.
+    if alias and conn.execute(f"SELECT 1 FROM employer_exclusions WHERE name IN ({COMPANY_NAME_KEY_SQL.format('%s')}, %s)",
+                              (alias, alias.casefold())).fetchone():
         return "excluded"
     host = (urlsplit(url).hostname or "").casefold().rstrip(".")
     domains = conn.execute("SELECT name FROM employer_exclusions WHERE name LIKE 'domain:%'").fetchall()

@@ -1,7 +1,7 @@
 """Job and assessment predicates shared by inbox browsing and baseline sampling."""
 from psycopg import sql
 
-from .store import APPLIED_STATUSES
+from .store import APPLIED_STATUSES, COMPANY_NAME_KEY_SQL
 
 OPEN = """j.status='Not applied yet' AND EXISTS
           (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)"""
@@ -10,8 +10,8 @@ AUTOMATED = """j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_u
 LOCATION_SCOPE = "COALESCE(a.result->>'location_scope', j.posting->>'location_scope')"
 MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
 DEMO_JOB = "COALESCE((j.posting->'raw'->>'demo')::boolean,false)"
-NOT_BLOCKED = rf"""({DEMO_JOB} OR NOT EXISTS (
-    SELECT FROM employer_exclusions e WHERE e.name=lower(regexp_replace(trim(j.company),'\s+',' ','g'))
+NOT_BLOCKED = f"""({DEMO_JOB} OR NOT EXISTS (
+    SELECT FROM employer_exclusions e WHERE e.name={COMPANY_NAME_KEY_SQL.format('j.company')}
 ))"""
 UNACTED = f"""j.status='Not applied yet'
              AND {NOT_BLOCKED}
