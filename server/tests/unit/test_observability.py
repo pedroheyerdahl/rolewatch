@@ -128,3 +128,16 @@ def test_provider_wrapper_preserves_safe_failure_category():
             raise RuntimeError('private wrapper detail') from exc
     except RuntimeError as exc:
         assert failure_reason(exc) == 'timeout'
+
+
+def test_urlopen_timeout_preserves_safe_failure_category(capsys):
+    from urllib.error import URLError
+
+    import pytest
+    from rolewatch.telemetry import stage
+
+    with pytest.raises(URLError), stage('exa_request', provider='exa'):
+        raise URLError(TimeoutError('private provider detail'))
+    output = capsys.readouterr().out
+    assert json.loads(output)['reason'] == 'timeout'
+    assert 'private provider detail' not in output

@@ -7,6 +7,7 @@ import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from urllib.error import URLError
 
 from opentelemetry import trace
 from opentelemetry.trace import SpanKind, Status, StatusCode
@@ -81,7 +82,9 @@ def classify_failure(exc):
         return 'rate_limited'
     if status in (401, 403):
         return 'authentication_failed'
-    if isinstance(exc, TimeoutError) or 'timeout' in type(exc).__name__.lower():
+    if (isinstance(exc, TimeoutError)
+            or (isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError))
+            or 'timeout' in type(exc).__name__.lower()):
         return 'timeout'
     if isinstance(exc, DatabaseError):
         return 'database_error'

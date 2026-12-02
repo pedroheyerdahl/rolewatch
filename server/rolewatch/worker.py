@@ -14,7 +14,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
 from psycopg.types.json import Jsonb
 
-from .telemetry import context, event, stage
+from .telemetry import context, event, failure_reason, stage
 from .auth import pilot_enabled
 from .criteria import criteria_from
 from .collector import DETAIL_BOARDS, ats_lead, collect, posting_key
@@ -100,6 +100,7 @@ def source_run(run):
             for future in as_completed(fetching):
                 source, started = fetching[future]
                 receipt = {"id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
+                reason = None
                 try:
                     postings = future.result()
                     receipt["seen"] = len(postings)
@@ -118,11 +119,12 @@ def source_run(run):
                             (Jsonb(receipts + [receipt]), len(postings), new, run["id"]),
                         )
                 except Exception as exc:
-                    event("collection_failed", level="error", run_id=str(run["id"]), stage="collection", reason="source_failed")
+                    reason = failure_reason(exc)
                     receipt.update(state="error", seen=0, error=f"{type(exc).__name__}: {str(exc)[:300]}")
                     with db() as conn:
                         conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts + [receipt]), run["id"]))
-                event("collection_completed", run_id=str(run["id"]), stage="collection",
+                event("collection_completed", level="error" if reason else "info", run_id=str(run["id"]), stage="collection",
+                      reason=reason,
                       kind=source.get("kind") if source.get("kind") in {"greenhouse", "lever", "ashby", "workable", "workday", "smartrecruiters"} else "other",
                       outcome=receipt["state"], seen=receipt["seen"],
                       duration_ms=round((time.monotonic() - started) * 1000))
@@ -421,7 +423,7 @@ def backfill_work_locations():
 
 
 def main():
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.WARNING)
     timezone = SEARCH_ZONE
     started_at = datetime.now(timezone)
     with db() as ownership, ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS) as pool:
