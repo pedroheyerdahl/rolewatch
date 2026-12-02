@@ -3,7 +3,7 @@ import argparse
 import logging
 import time
 from collections import defaultdict
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import nullcontext
 from contextvars import copy_context
 from dataclasses import dataclass
@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
 from .criteria import search_setup_error
-from .collector import DETAIL_BOARDS, PartialBoardRead, ats_lead, collect, posting_key, retry_after_seconds
+from .collector import DETAIL_BOARDS, PartialBoardRead, ats_lead, collect, collect_boards, posting_key, retry_after_seconds
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .discovery import discovery_run
 from .exa import verify_leads
@@ -93,58 +93,50 @@ def source_run(run):
     # Resume finished boards after interruption. Each board commits its receipt and queue together.
     finished = {receipt["id"] for receipt in receipts}
     collect_board = demo_postings if kind == "demo" else collect
-    # Limit submissions per group to avoid retaining a whole catalog in memory.
-    pending = [source for source in sources if source["id"] not in finished]
-    for start in range(0, len(pending), 4):
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            fetching = {
-                pool.submit(collect_board, source, **({"known_urls": known[source["id"]]} if known[source["id"]] else {})):
-                (source, time.monotonic()) for source in pending[start:start + 4]
-            }
-            for future in as_completed(fetching):
-                source, started = fetching[future]
-                receipt = {"id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
-                reason = None
-                try:
-                    try:
-                        postings = future.result()
-                    except PartialBoardRead as exc:
-                        postings = exc.postings
-                        receipt.update(state="partial", error=str(exc)[:300],
-                                       category=source_failure_category(failure_reason(exc)))
-                    receipt["seen"] = len(postings)
-                    with db() as conn:
-                        # Removal and collection serialize on the board before changing its presence.
-                        if kind != "demo" and conn.execute(
-                            "SELECT id FROM sources WHERE id=%s AND watched FOR UPDATE", (source["id"],),
-                        ).fetchone() is None:
-                            continue
-                        new = 0
-                        seen_ids = []
-                        listed_urls = ({posting["url"] for posting in postings}
-                                       if receipt["state"] == "ok" else None)
-                        for posting in postings:
-                            job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"], listed_urls=listed_urls)
-                            new += queued
-                            if job_id:
-                                seen_ids.append(job_id)
-                        record_presence(conn, source["id"], seen_ids, complete=receipt["state"] == "ok")
-                        conn.execute(
-                            "UPDATE runs SET sources=%s, seen=seen+%s, new_versions=new_versions+%s WHERE id=%s",
-                            (Jsonb(receipts + [receipt]), len(postings), new, run["id"]),
-                        )
-                except Exception as exc:
-                    reason = failure_reason(exc)
-                    receipt.update(state="error", seen=0, error=f"{type(exc).__name__}: {str(exc)[:300]}",
-                                   category=source_failure_category(reason))
-                    with db() as conn:
-                        conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts + [receipt]), run["id"]))
-                event("collection_completed", level="error" if reason else "info", run_id=str(run["id"]), stage="collection",
-                      reason=reason,
-                      kind=source.get("kind") if source.get("kind") in {"greenhouse", "lever", "ashby", "workable", "workday", "smartrecruiters"} else "other",
-                      outcome=receipt["state"], seen=receipt["seen"],
-                      duration_ms=round((time.monotonic() - started) * 1000))
-                receipts.append(receipt)
+    checks = ((source, {"known_urls": known[source["id"]]} if known[source["id"]] else {})
+              for source in sources if source["id"] not in finished)
+    for source, duration_ms, postings, failure in collect_boards(checks, collect_board):
+        receipt = {"id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
+        reason = None
+        try:
+            if failure is not None:
+                if not postings and not isinstance(failure, PartialBoardRead):
+                    raise failure
+                receipt.update(state="partial", error=str(failure)[:300],
+                               category=source_failure_category(failure_reason(failure)))
+            receipt["seen"] = len(postings)
+            with db() as conn:
+                # Removal and collection serialize on the board before changing its presence.
+                if kind != "demo" and conn.execute(
+                    "SELECT id FROM sources WHERE id=%s AND watched FOR UPDATE", (source["id"],),
+                ).fetchone() is None:
+                    continue
+                new = 0
+                seen_ids = []
+                listed_urls = ({posting["url"] for posting in postings}
+                               if receipt["state"] == "ok" else None)
+                for posting in postings:
+                    job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"], listed_urls=listed_urls)
+                    new += queued
+                    if job_id:
+                        seen_ids.append(job_id)
+                record_presence(conn, source["id"], seen_ids, complete=receipt["state"] == "ok")
+                conn.execute(
+                    "UPDATE runs SET sources=%s, seen=seen+%s, new_versions=new_versions+%s WHERE id=%s",
+                    (Jsonb(receipts + [receipt]), len(postings), new, run["id"]),
+                )
+        except Exception as exc:
+            reason = failure_reason(exc)
+            receipt.update(state="error", seen=0, error=f"{type(exc).__name__}: {str(exc)[:300]}",
+                           category=source_failure_category(reason))
+            with db() as conn:
+                conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts + [receipt]), run["id"]))
+        event("collection_completed", level="error" if reason else "info", run_id=str(run["id"]), stage="collection",
+              reason=reason,
+              kind=source.get("kind") if source.get("kind") in {"greenhouse", "lever", "ashby", "workable", "workday", "smartrecruiters"} else "other",
+              outcome=receipt["state"], seen=receipt["seen"],
+              duration_ms=duration_ms)
+        receipts.append(receipt)
 
 
 def process_run(run):

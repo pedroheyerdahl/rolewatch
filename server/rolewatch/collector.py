@@ -1,6 +1,7 @@
 """Collect public employer boards into normalized, evidence-preserving postings."""
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
@@ -8,6 +9,7 @@ from email.utils import parsedate_to_datetime
 from functools import partial
 from html import unescape
 from html.parser import HTMLParser
+from itertools import batched
 from pathlib import Path
 from threading import Lock
 from time import monotonic, sleep, time
@@ -70,8 +72,10 @@ OPENER = build_opener(_NoRedirect())
 # Share one Workday request slot across tenants and workspace workers.
 _WORKDAY_LOCK = Lock()
 _WORKDAY_INTERVAL = 0.5
-_WORKDAY_MAX_RETRY_WAIT = 15
+_WORKDAY_INLINE_RETRY = 15
 _WORKDAY_COOLDOWN = 60
+_WORKDAY_RETRY_WINDOW = 120
+_workday_retry_until = ContextVar("workday_retry_until", default=0.0)
 _workday_ready_at = 0.0
 
 
@@ -267,27 +271,41 @@ def retry_after_seconds(value, *, default=None):
     return max(0, retry_at.timestamp() - time())
 
 
+class WorkdayRateLimited(HTTPError):
+    def __init__(self, url, remaining, *, attempted):
+        self.attempted = attempted
+        super().__init__(url, 429, f"Workday rate limited requests. Retry in {remaining:.0f} seconds.", None, None)
+
+
 def _fetch_workday(request, timeout):
     global _workday_ready_at
-    with _WORKDAY_LOCK:
-        for retrying in (False, True):
+    retrying = False
+    while True:
+        with _WORKDAY_LOCK:
             wait = _workday_ready_at - monotonic()
-            if wait > (_WORKDAY_MAX_RETRY_WAIT if retrying else _WORKDAY_INTERVAL):
+            inline_wait = _WORKDAY_INLINE_RETRY if retrying else _WORKDAY_INTERVAL
+            if wait <= inline_wait:
+                if wait > 0:
+                    sleep(wait)
+                _workday_ready_at = monotonic() + _WORKDAY_INTERVAL
+                try:
+                    return _read_response(request, timeout)
+                except HTTPError as error:
+                    if error.code != 429:
+                        raise
+                    with error:
+                        delay = retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=5)
+                    wait = max(_WORKDAY_COOLDOWN if retrying else _WORKDAY_INTERVAL, delay)
+                    _workday_ready_at = monotonic() + wait
+                    if retrying:
+                        break
+                    retrying = True
+                    continue
+            if retrying or _workday_ready_at > _workday_retry_until.get():
                 break
-            if wait > 0:
-                sleep(wait)
-            _workday_ready_at = monotonic() + _WORKDAY_INTERVAL
-            try:
-                return _read_response(request, timeout)
-            except HTTPError as error:
-                if error.code != 429:
-                    raise
-                with error:
-                    delay = retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=5)
-                minimum = _WORKDAY_COOLDOWN if retrying else _WORKDAY_INTERVAL
-                _workday_ready_at = monotonic() + max(minimum, delay)
-        remaining = _workday_ready_at - monotonic()
-        raise HTTPError(request.full_url, 429, f"Workday rate limited requests. Retry in {remaining:.0f} seconds.", None, None)
+        # A long cooldown shouldn't keep another workspace from deferring its own checks.
+        sleep(wait)
+    raise WorkdayRateLimited(request.full_url, wait, attempted=retrying)
 
 
 def _fetch_json(url: str, payload=None, *, timeout=25):
@@ -298,6 +316,41 @@ class PartialBoardRead(Exception):
     def __init__(self, postings, error):
         self.postings = postings
         super().__init__(f"{type(error).__name__}: {error}")
+
+
+def _board_result(future):
+    failure = future.exception()
+    if isinstance(failure, PartialBoardRead):
+        return failure.postings, failure
+    return ((), failure) if failure else (future.result(), None)
+
+
+def collect_boards(checks, collect_board):
+    """Finish other board checks before giving throttled Workday boards a second pass."""
+    deferred = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for batch in batched(checks, 4):
+            fetching = {pool.submit(copy_context().run, collect_board, source, **options):
+                        (source, options, monotonic()) for source, options in batch}
+            for future in as_completed(fetching):
+                source, options, started = fetching[future]
+                postings, failure = _board_result(future)
+                cause = failure.__cause__ if isinstance(failure, PartialBoardRead) else failure
+                if isinstance(cause, WorkdayRateLimited):
+                    deferred.append((cause.attempted, source, options, started, postings))
+                else:
+                    yield source, round((monotonic() - started) * 1000), postings, failure
+
+        retry_until = monotonic() + _WORKDAY_RETRY_WINDOW
+        # Check boards that were blocked by the shared cooldown before retrying its cause.
+        for _, source, options, started, earlier in sorted(deferred, key=lambda item: item[0]):
+            retry_context = copy_context()
+            retry_context.run(_workday_retry_until.set, retry_until)
+            postings, failure = _board_result(pool.submit(retry_context.run, collect_board, source, **options))
+            if earlier and isinstance(failure, (OSError, ValueError, PartialBoardRead)):
+                # An incomplete retry cannot invalidate openings verified before the cooldown.
+                postings = list({posting["key"]: posting for posting in (*earlier, *postings)}.values())
+            yield source, round((monotonic() - started) * 1000), postings, failure
 
 
 def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
@@ -313,14 +366,16 @@ def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
                    if adapter.detail_targets else sorted(exact.values()))
         rows, error = [], None
         with ThreadPoolExecutor(max_workers=3) as pool:
-            futures = [pool.submit(adapter.fetch_detail, source, target) for target in targets]
+            futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in targets]
             for future in futures:
                 try:
                     row = future.result()
                     if row is not None:
                         rows.append(row)
                 except (OSError, ValueError) as exc:
-                    error = error or exc
+                    if error is None or (isinstance(exc, WorkdayRateLimited)
+                                         and (exc.attempted or not isinstance(error, WorkdayRateLimited))):
+                        error = exc
         postings = _normalize_board_rows(source, rows)
         if error:
             if not postings:

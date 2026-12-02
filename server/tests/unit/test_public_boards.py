@@ -81,6 +81,24 @@ def test_workday_cooldown_pauses_other_tenants_only(workday_http, rate_limits, r
     assert calls[-1] == ("other.wd3.myworkdayjobs.com", "GET", request_times[-1] + cooldown)
 
 
+def test_throttled_board_keeps_verified_openings_if_retry_is_incomplete():
+    source = {"kind": "workday"}
+    verified = {"key": "verified"}
+    recovered = {"key": "recovered"}
+    outcomes = iter([verified, recovered])
+
+    def collect_board(_):
+        posting = next(outcomes)
+        try:
+            raise collector.WorkdayRateLimited(_WORKDAY_LIST, 60, attempted=True)
+        except collector.WorkdayRateLimited as error:
+            raise collector.PartialBoardRead([posting], error) from error
+
+    (_, _, postings, failure), = collector.collect_boards([(source, {})], collect_board)
+    assert postings == [verified, recovered]
+    assert isinstance(failure, collector.PartialBoardRead)
+
+
 def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkeypatch):
     path = "/Careers/job/NY/Agent-Engineer_JR1234"
     public = "https://test.wd3.myworkdayjobs.com" + path

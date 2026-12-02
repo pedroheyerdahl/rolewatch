@@ -1,6 +1,10 @@
 from contextlib import nullcontext
+from io import BytesIO
+import json
+from urllib.error import HTTPError
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from rolewatch import collector, exa, worker
 from rolewatch.store import add_source, digest, enqueue_run, record_presence, record_status, version_posting
@@ -15,8 +19,6 @@ def test_synthetic_run_requires_replay_to_be_enabled(api_client, monkeypatch):
 
 @pytest.fixture
 def preset_jobs(conn, profile):
-    from psycopg.types.json import Jsonb
-
     run_id = enqueue_run(conn, "demo")
     locations = {"open": "Remote anywhere", "review": "Remote · Location unclear",
                  "submitted": "Remote · São Paulo / Rio de Janeiro", "skipped": "Remote · Latin America"}
@@ -265,6 +267,126 @@ def test_a_timed_out_requisition_keeps_other_results_and_existing_presence(
     assert conn.execute("SELECT url FROM jobs WHERE id=%s", (job_id,)).fetchone()["url"] == second
 
 
+@pytest.mark.parametrize("kind", ["live", "links"])
+def test_workday_cooldown_recovers_the_opening_in_the_same_run(api_client, search_connections, conn, monkeypatch, kind):
+    url = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
+    board, _ = collector.ats_lead(url)
+    add_source(conn, board["name"], board["kind"], board["url"])
+    now, detail_checks = 100.0, []
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def open_request(request, *, timeout):
+        if request.get_method() == "POST":
+            return BytesIO(json.dumps({"total": 1, "jobPostings": [{"externalPath": "/job/Engineer_JR1"}]}).encode())
+        detail_checks.append(now)
+        if len(detail_checks) <= 2:
+            raise HTTPError(request.full_url, 429, "Too Many Requests", {}, BytesIO())
+        return BytesIO(json.dumps({"jobPostingInfo": {"jobReqId": "JR1", "title": "Data Engineer",
+                            "canApply": True, "jobDescription": "Build and maintain data pipelines."}}).encode())
+
+    monkeypatch.setattr(collector.OPENER, "open", open_request)
+    monkeypatch.setattr(collector, "monotonic", lambda: now)
+    monkeypatch.setattr(collector, "sleep", sleep)
+    monkeypatch.setattr(collector, "_workday_ready_at", 0.0)
+
+    if kind == "links":
+        run_id = run_exact_links(conn, url)
+    else:
+        run_id = enqueue_run(conn, kind)
+        worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+    run = next(row for row in api_client.get("/api/runs").json() if row["id"] == str(run_id))
+    assert [when - detail_checks[0] for when in detail_checks] == [0, 5, 65.5 if kind == "live" else 65]
+    assert run["source_failures"] == []
+    assert run["phase"] == "screening"
+    assert conn.execute("SELECT 1 FROM jobs WHERE url=%s", (url,)).fetchone()
+
+
+@pytest.mark.parametrize("kind", ["live", "links"])
+@pytest.mark.parametrize("persistent", [False, True], ids=["recovers", "one-board-stays-throttled"])
+def test_workday_cooldown_defers_other_boards_without_delaying_lever(
+        api_client, search_connections, conn, monkeypatch, kind, persistent):
+    workday = [
+        f"https://fixture{i}.wd3.myworkdayjobs.com/Careers/job/Engineer_JR{i}"
+        for i in range(4)
+    ]
+    lever = "https://jobs.lever.co/z-fixture/engineer"
+    for url in [*workday, lever]:
+        board, _ = collector.ats_lead(url)
+        add_source(conn, board["name"], board["kind"], board["url"])
+
+    now = 100.0
+    lever_at = []
+    workday_checks = []
+    first_host = None
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def open_request(request, *, timeout):
+        nonlocal first_host
+        if request.host == "api.lever.co":
+            lever_at.append(now)
+            return BytesIO(b'[{"id":"engineer","text":"Platform Engineer","hostedUrl":"https://jobs.lever.co/z-fixture/engineer"}]')
+        workday_checks.append(now)
+        if len(workday_checks) == 1:
+            first_host = request.host
+        if len(workday_checks) == 1 or (persistent and request.host == first_host):
+            raise HTTPError(request.full_url, 429, "Too Many Requests", {"Retry-After": "60"}, BytesIO())
+        req = request.host.split(".")[0][-1]
+        payload = ({"total": 1, "jobPostings": [{"externalPath": f"/job/Engineer_JR{req}"}]}
+                   if request.get_method() == "POST" else
+                   {"jobPostingInfo": {"jobReqId": f"JR{req}", "title": "Data Engineer", "canApply": True,
+                                       "jobDescription": "Build and maintain data pipelines."}})
+        return BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr(collector.OPENER, "open", open_request)
+    monkeypatch.setattr(collector, "monotonic", lambda: now)
+    monkeypatch.setattr(collector, "sleep", sleep)
+    monkeypatch.setattr(collector, "_workday_ready_at", 0.0)
+
+    if kind == "links":
+        run_id = run_exact_links(conn, *workday, lever)
+    else:
+        run_id = enqueue_run(conn, kind)
+        worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+    run = next(row for row in api_client.get("/api/runs").json() if row["id"] == str(run_id))
+    assert lever_at == [100]
+    assert workday_checks[:2] == [100, 160]
+    expected = {*workday, lever}
+    if persistent:
+        unavailable = next(url for url in workday if first_host in url)
+        expected.remove(unavailable)
+        board, _ = collector.ats_lead(unavailable)
+        assert run["source_failures"] == [{"name": board["name"], "category": "rate_limited", "error": None}]
+    else:
+        assert run["source_failures"] == []
+    assert {row["url"] for row in conn.execute("SELECT url FROM jobs")} == expected
+
+
+def test_run_history_summarizes_legacy_workday_rate_limits(api_client, conn):
+    run_id = enqueue_run(conn, "live")
+    saved = [
+        {"name": "ABB", "state": "error", "error": "OSError: Workday rate limited requests (HTTP 429). Retry in 60 seconds."},
+        {"name": "BP", "state": "partial", "error": "HTTPError: HTTP Error 429: Workday rate limited requests. Retry in 42 seconds."},
+        {"name": "Other", "state": "error", "error": "Unexpected response for a log entry about HTTP 429"},
+    ]
+    conn.execute("UPDATE runs SET state='partial',sources=%s WHERE id=%s", (Jsonb(saved), run_id))
+    url = "https://abb.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
+    links_id = exa.enqueue_link_run(conn, [url])
+    conn.execute("""UPDATE discovery_leads SET state='board_unavailable',
+        error='Workday rate limited requests (HTTP 429). Retry in 60 seconds.' WHERE run_id=%s""", (links_id,))
+    runs = {row["id"]: row for row in api_client.get("/api/runs").json()}
+    run = runs[str(run_id)]
+    assert {row["name"]: (row["category"], row["error"]) for row in run["source_failures"]} == {
+        "ABB": ("rate_limited", None), "BP": ("rate_limited", None), "Other": ("failed", saved[-1]["error"]),
+    }
+    assert runs[str(links_id)]["link_results"] == [{"url": url, "state": "board_unavailable", "error": None}]
+
+
 def test_exact_ats_absence_clears_only_the_confirmed_source(search_stack, monkeypatch, conn):
     from rolewatch.collector import _normalize
 
@@ -299,12 +421,22 @@ def test_exact_link_run_exposes_unverified_and_missing_results(search_stack, mon
     client, _ = search_stack
     web = "https://resultfixture.com/jobs/engineer"
     ats = "https://jobs.lever.co/resultfixture/removed"
+    limited = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
+
+    def collect(source, **_):
+        if source["kind"] == "workday":
+            raise HTTPError(source["url"], 429, "Retry in 60 seconds", {}, None)
+        return []
+
     monkeypatch.setattr(exa, "get_live_pages", lambda _: {})
-    monkeypatch.setattr(exa, "collect", lambda _: [])
-    run_id = run_exact_links(conn, web, ats)
+    monkeypatch.setattr(exa, "collect", collect)
+    run_id = run_exact_links(conn, web, ats, limited)
     result = next(row for row in client.get("/api/runs").json() if row["id"] == str(run_id))
     assert result["phase"] == "partial"
     assert result["link_results"] == [
         {"url": ats, "state": "not_listed", "error": "The opening was not listed on the employer board."},
         {"url": web, "state": "unverified", "error": "Fresh page content was unavailable."},
+        {"url": limited, "state": "board_unavailable", "error": None},
     ]
+    assert result["source_failures"] == [{"name": "test", "category": "rate_limited", "error": None}]
+    assert "429" in conn.execute("SELECT error FROM discovery_leads WHERE url=%s", (limited,)).fetchone()["error"]

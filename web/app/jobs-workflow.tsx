@@ -92,7 +92,7 @@ export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: bool
 }
 
 const sourceFailureLabels = {
-  rate_limited: 'rate-limited', blocked: 'blocked', unavailable: 'no longer available',
+  rate_limited: 'temporarily unavailable', blocked: 'blocked', unavailable: 'no longer available',
   temporarily_unavailable: 'temporarily unavailable', failed: 'failed',
 };
 
@@ -105,8 +105,11 @@ export function RunProgress({ run, earlierPending }: { run: Run; earlierPending:
   };
   const processed = run.new_versions - run.pending_assessments;
   const startedScreening = run.phase !== 'queued' && run.phase !== 'collecting' && run.new_versions > 0;
+  const sourceFailures = run.source_failures.filter(source =>
+    source.category !== 'rate_limited' || run.phase === 'partial' || run.phase === 'error');
+  const technicalFailures = sourceFailures.filter(source => source.category !== 'rate_limited');
   const failures = new Map<string, Run['source_failures']>();
-  for (const source of run.source_failures) {
+  for (const source of sourceFailures) {
     const label = sourceFailureLabels[source.category] ?? sourceFailureLabels.failed;
     const group = failures.get(label);
     if (group) group.push(source);
@@ -155,11 +158,11 @@ export function RunProgress({ run, earlierPending }: { run: Run; earlierPending:
           <strong>{sources.length} {sources.length === 1 ? 'source' : 'sources'} {label}</strong>
           <div>{sources.map(source => source.name).join(', ')}</div>
         </li>)}</ul>
-        <details className="source-details">
+        {technicalFailures.length > 0 && <details className="source-details">
           <summary>Technical source details</summary>
-          <ul>{run.source_failures.map(({ name, error }, index) =>
+          <ul>{technicalFailures.map(({ name, error }, index) =>
             <li key={index}>{name}{error && `: ${error}`}</li>)}</ul>
-        </details>
+        </details>}
       </>}
     </details>
   </section>;
