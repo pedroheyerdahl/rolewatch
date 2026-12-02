@@ -82,6 +82,23 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert retry.status_code == 200
 
 
+def test_application_undo_requires_the_latest_submission_event(api_client, preset_jobs):
+    job_id = digest("fixture:preset:open")[:24]
+    path = f"/api/jobs/{job_id}/application?workspace=demo"
+    submit = {"status": "Submitted", "expected_status": "Not applied yet"}
+    first = api_client.put(path, json=submit).json()["event_id"]
+    repeated = api_client.put(path, json=submit)
+    assert repeated.status_code == 200 and repeated.json()["event_id"] is None
+    assert api_client.put(path, json={"status": "Not applied yet"}).status_code == 200
+    latest = api_client.put(path, json=submit).json()["event_id"]
+    assert latest > first
+
+    undo = {"status": "Not applied yet", "expected_status": "Submitted"}
+    assert api_client.put(path, json={**undo, "expected_event_id": first}).status_code == 409
+    assert api_client.put(path, json={**undo, "expected_event_id": latest}).status_code == 200
+    assert api_client.get(f"/api/jobs/{job_id}?workspace=demo").json()["status"] == "Not applied yet"
+
+
 def test_browse_and_detail_show_the_saved_work_location(api_client, preset_jobs):
     for name, location in preset_jobs.items():
         job_id = digest(f"fixture:preset:{name}")[:24]

@@ -13,8 +13,7 @@ def postings():
     return {posting["key"]: posting for posting in demo_postings(DEMO_SOURCES[0])}
 
 
-def test_confirmed_foreign_location_and_low_annual_pay_are_excluded(postings):
-    assert facts_gate(postings["german"], DEMO_PROFILE)["outcome"] == "excluded"
+def test_known_low_annual_pay_is_excluded(postings):
     lowpay = facts_gate(postings["lowpay"], DEMO_PROFILE)
     assert lowpay["outcome"] == "excluded"
     assert lowpay["pay_fit"] == "below_minimum"

@@ -120,7 +120,7 @@ def test_employer_location_picker_uses_geographic_groups_and_preserves_saved_fil
     from rolewatch.api import countries
     from rolewatch.criteria import employer_countries
 
-    catalog = countries(include_regions=True)
+    catalog = countries()
     assert set(catalog["regions"].values()) == {"Africa", "Americas", "Antarctica", "Asia", "Europe", "Oceania"}
     assert catalog["subregions"]["SOUTH_AMERICA"] == "South America"
     assert catalog["subregions"]["NORTHERN_AMERICA"] == "Northern America"

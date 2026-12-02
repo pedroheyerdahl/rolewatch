@@ -20,11 +20,9 @@ const SETTINGS_TABS = [
 
 export default function Workspace({ signOutAction }: { signOutAction?: () => Promise<void> }) {
   const searchParams = useSearchParams();
-  const requestedView = searchParams.get('view');
-  const view = requestedView === 'companies' || (requestedView === 'profile' && searchParams.get('step') === 'preferences')
-    ? 'criteria' : requestedView;
+  const view = searchParams.get('view');
   const settingsTab = SETTINGS_TABS.find(({ id }) => id === view);
-  const section = settingsTab?.id ?? (view === 'activity' || view === 'runs' ? 'runs'
+  const section = settingsTab?.id ?? (view === 'runs' ? 'runs'
     : view === 'feedback' ? view : 'jobs');
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const guidedSetup = searchParams.get('onboarding') === '1';
@@ -57,7 +55,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
         <ProfileEditor guidedSetup={guidedSetup} active={section === 'profile'} />
       </div>}
       {(visitedCriteria || section === 'criteria') && <div hidden={section !== 'criteria'}>
-        <CriteriaEditor active={section === 'criteria'} continueOnSave={guidedSetup} scrollToCompanies={requestedView === 'companies'} />
+        <CriteriaEditor active={section === 'criteria'} continueOnSave={guidedSetup} />
         {section === 'criteria' && <div id="companies"><CompanySettings /></div>}
       </div>}
       {section === 'schedule' && <>

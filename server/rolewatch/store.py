@@ -740,15 +740,15 @@ def ingest_posting(conn, posting, profile, mode, run_id, *, listed_urls=None):
     return native, queued, suppression or "verified"
 
 
-def record_status(conn, job_id: str, status: str) -> bool:
-    """Set a job's application status, logging an event only when it changes. False if the job is unknown."""
+def record_status(conn, job_id: str, status: str) -> int | None:
+    """Set a job's application status and return the ID of any new event."""
     old = conn.execute("SELECT status FROM jobs WHERE id=%s FOR UPDATE", (job_id,)).fetchone()
-    if old is None:
-        return False
-    if old["status"] != status:
-        conn.execute("UPDATE jobs SET status=%s WHERE id=%s", (status, job_id))
-        conn.execute("INSERT INTO application_events(job_id,status) VALUES (%s,%s)", (job_id, status))
-    return True
+    if old is None or old["status"] == status:
+        return None
+    conn.execute("UPDATE jobs SET status=%s WHERE id=%s", (status, job_id))
+    return conn.execute(
+        "INSERT INTO application_events(job_id,status) VALUES (%s,%s) RETURNING id", (job_id, status),
+    ).fetchone()["id"]
 
 
 def settle_run(conn, run_id, *, collected=False):

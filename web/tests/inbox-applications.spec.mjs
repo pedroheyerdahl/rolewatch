@@ -9,6 +9,7 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   const job = { ...pollingJob, url: 'https://example.test/job/apply', posting_url: 'https://example.test/job/apply', outcome: 'plausible' };
   const submitted = { ...job, status: 'Submitted', status_changed_at: '2026-11-24T12:00:00Z' };
   let application;
+  let submissionEvent = 42;
   await page.route('**/api/jobs/browse?*', route => {
     const queue = new URL(route.request().url()).searchParams.get('queue');
     const visible = queue === 'applications' ? application : application ? null : job;
@@ -18,9 +19,15 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
     return route.fulfill({ json: application ?? job });
   });
   await page.route(`**/api/jobs/${job.id}/application`, route => {
-    expect(route.request().postDataJSON()).toMatchObject({ status: 'Submitted', expected_status: job.status });
-    application = submitted;
-    return route.fulfill({ json: { status: 'Submitted' } });
+    const update = route.request().postDataJSON();
+    if (update.status === 'Submitted') {
+      expect(update.expected_status).toBe(job.status);
+      application = submitted;
+    } else {
+      expect(update).toEqual({ status: job.status, expected_status: 'Submitted', expected_event_id: 42 });
+      application = null;
+    }
+    return route.fulfill({ json: { status: update.status, event_id: application ? submissionEvent : 43 } });
   });
 
   await page.goto('/');
@@ -29,6 +36,13 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   await detail.getByRole('button', { name: 'Mark applied' }).click();
   const card = page.getByRole('button', { name: /Data Engineer/ });
   await expect(card).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(card).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Application status restored' })).toBeVisible();
+  submissionEvent = null;
+  await detail.getByRole('button', { name: 'Mark applied' }).click();
+  await expect(page.getByText('Application marked submitted')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Applications' }).click();
   await expect(card).toContainText('Status updated');
 });

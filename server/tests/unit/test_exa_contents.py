@@ -36,6 +36,15 @@ def test_failed_page_is_unverified_and_transport_failure_raises(monkeypatch, exa
         exa_client.get_live_pages([url])
 
 
+def test_http_404_and_410_are_distinct_from_unavailable_pages(monkeypatch, exa_transport):
+    monkeypatch.setenv('EXA_API_KEY', 'fixture')
+    urls = [f'https://example.test/job/{n}' for n in (404, 410, 500)]
+    exa_transport.body = json.dumps({'results': [], 'statuses': [
+        {'id': url, 'status': 'error', 'error': {'httpStatusCode': code}}
+        for url, code in zip(urls, (404, 410, 500))]}).encode()
+    assert exa_client.get_live_pages(urls) == {urls[0]: None, urls[1]: None}
+
+
 def test_live_results_cannot_supply_content_from_a_different_host(monkeypatch, exa_transport):
     monkeypatch.setenv('EXA_API_KEY', 'fixture')
     requested = 'https://scale.com/careers/42'

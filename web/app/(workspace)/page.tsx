@@ -13,7 +13,7 @@ async function signOutAction() {
 }
 
 export default function Home() {
-  return <Suspense fallback={<main className="shell-loading">Loading Rolewatch…</main>}>
+  return <Suspense fallback={<main>Loading Rolewatch…</main>}>
     <Workspace signOutAction={pilotEnabled() ? signOutAction : undefined} />
   </Suspense>;
 }

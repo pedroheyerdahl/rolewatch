@@ -19,7 +19,7 @@ test('suggested targets remain editable drafts until preferences are saved', asy
     await pendingSuggestions;
     return route.fulfill({ json: { titles: ['Suggested title'], work: ['Suggested work'] } });
   });
-  await page.goto('/?view=companies');
+  await page.goto('/?view=criteria');
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   await expect(tabs.getByRole('link')).toHaveText(['Profile', 'Search preferences', 'Schedule']);
   await expect(tabs.getByRole('link', { name: 'Search preferences' })).toHaveAttribute('aria-current', 'page');
@@ -45,6 +45,10 @@ test('suggested targets remain editable drafts until preferences are saved', asy
 
 test('search preferences edit and reload authorization and location controls', async ({ page }) => {
   let saved;
+  await page.route('**/api/countries*', route => {
+    expect(new URL(route.request().url()).searchParams.get('include_regions')).toBe('true');
+    return route.continue();
+  });
   await page.route('**/api/criteria', async route => {
     if (route.request().method() === 'PUT') saved = route.request().postDataJSON();
     return saved ? route.fulfill({ json: saved }) : route.continue();

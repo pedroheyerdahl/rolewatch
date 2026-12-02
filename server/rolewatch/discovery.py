@@ -124,7 +124,7 @@ def discovery_run(run):
         try:
             seen_ids = set(previous["items"]) - unresolved if previous else set()
             items, checked, leads = exa.hacker_news(seen_ids)
-            receipt.update(items=items, seen=checked, linked=len(leads))
+            receipt.update(items=items, seen=checked)
         except (ValueError, OSError) as exc:
             receipt.update(state="error", error=str(exc)[:250], category=source_failure_category(failure_reason(exc)))
             leads = []
@@ -155,13 +155,16 @@ def discovery_run(run):
                 conn.execute("UPDATE runs SET seen=seen+%s WHERE id=%s", (rechecks, run["id"]))
     # Resume interrupted inspections and process independent source refreshes.
     stop_failure = next((r for r in receipts if r.get("stop")), None)
-    stopped = exa.verify_leads(run["id"], stop_failure)
-    if use_exa and not stopped and "agent:done" not in finished:
+    run_agent = use_exa and "agent:done" not in finished
+    stopped = exa.verify_leads(run["id"], stop_failure, include_boards=not run_agent)
+    if run_agent and not stopped:
         try:
             run_search_agent(run["id"], receipts)
         finally:
             # Group direct hits across search steps so each board gets one read for the batch.
             exa.verify_leads(run["id"])
+    elif run_agent:
+        exa.verify_leads(run["id"], stop_failure)
 
 
 def _jobgether_discovery(run_id, receipts):
@@ -251,11 +254,10 @@ def run_search_agent(run_id, receipts):
         leads = []
         if query_info:
             query, domains = query_info
-            receipt.update(query=query, domains=domains, name=query, result_limit=exa.RESULTS_PER_QUERY)
+            receipt.update(query=query, domains=domains, name=query)
             searches += 1
             try:
-                leads, cost, counts = exa.search(query, open_web=not domains, residence=residence)
-                receipt.update(cost_usd=cost, **counts)
+                leads = exa.search(query, open_web=not domains, residence=residence)
             except exa.SearchError as exc:
                 receipt.update(state="error", error=str(exc), stop=exc.stop,
                                category=source_failure_category(failure_reason(exc)))
@@ -266,9 +268,8 @@ def run_search_agent(run_id, receipts):
                 break
             failure = None
             try:
-                hits, cost = exa.jobgether_employer_leads(offers[offer_id])
+                hits = exa.jobgether_employer_leads(offers[offer_id])
                 leads.extend(hits)
-                receipt["cost_usd"] = (receipt.get("cost_usd") or 0) + (cost or 0)
             except exa.SearchError as exc:
                 failure = {"error": str(exc), "category": source_failure_category(failure_reason(exc))}
                 if exc.stop:
