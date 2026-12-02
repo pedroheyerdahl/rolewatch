@@ -168,17 +168,22 @@ def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):
     assert "Remote worldwide except Brazil" in opening["location_evidence"]
 
 
-@pytest.mark.parametrize(("place", "country", "extra", "remote_type", "workplace"), [
-    ("Warsaw, Poland", "PL", [], None, None),
-    ("India, Bengaluru", "IN", [], None, None),
-    ("California - San Francisco", "US", [], None, None),
-    ("Liverpool Office Hub", "GB", [], "Partially Remote", "hybrid"),
-    ("Warsaw", "PL", ["Remote, Brazil"], "Hybrid", None),
-    ("São Paulo", "BR", [], "Partially Remote", "hybrid"),
-    ("Remote", None, [], None, None),
+@pytest.mark.parametrize(("place", "country", "extra", "remote_type", "workplace", "excluded"), [
+    ("Warsaw, Poland", "PL", [], None, None, True),
+    ("India, Bengaluru", "IN", [], None, None, True),
+    ("Bratislava", "SK", [], None, None, True),
+    ("Shanghai", "CN", [], "Remote", "remote", True),
+    ("California - San Francisco", "US", [], None, None, True),
+    ("Liverpool Office Hub", "GB", [], "Partially Remote", "hybrid", True),
+    ("Warsaw", "PL", ["Remote, Brazil"], "Hybrid", None, False),
+    ("Warsaw (hybrid)", "PL", ["Remote, Brazil"], None, None, False),
+    ("Warsaw", "PL", ["Remote worldwide"], None, None, False),
+    ("Warsaw", "PL", ["Remote worldwide except Brazil"], None, None, True),
+    ("São Paulo", "BR", [], "Partially Remote", "hybrid", True),
+    ("Remote", None, [], None, None, False),
 ])
-def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, country, extra, remote_type, workplace):
-    from rolewatch.graph import facts_gate
+def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, country, extra, remote_type, workplace, excluded):
+    from rolewatch.graph import assess, gate
 
     url = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234"
     board, _ = source(url)
@@ -188,8 +193,13 @@ def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, 
         "additionalLocations": extra}})
     opening, = collector.collect(board, exact_urls=[url])
     assert opening["workplace"] == workplace and place in opening["location_evidence"]
-    decision = facts_gate(opening, {"criteria": {"residence": "BR"}, "languages": []})
-    assert (decision["outcome"] if decision else None) == ("excluded" if workplace == "hybrid" else None)
+    state = {"input": {"posting": opening, "profile": {"criteria": {"residence": "BR"}}, "mode": "manual"}}
+    decision = (gate(state) or assess(state))["result"]
+    if excluded:
+        assert decision.get("outcome") == decision.get("location_scope") == "excluded"
+        assert decision["remote_evidence"]["source_url"] == url
+    else:
+        assert decision["outcome"] == "needs_review"
 
 
 def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):

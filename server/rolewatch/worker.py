@@ -18,10 +18,11 @@ from .criteria import criteria_from
 from .collector import DETAIL_BOARDS, ats_lead, collect, posting_key
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .exa import discovery_run, verify_leads
-from .graph import build_graph
-from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
+from .graph import advertised_remote_conflict, build_graph
+from .queues import AUTOMATED, LOCATION_SCOPE, MATCH, OPEN, REAL_JOB
+from .store import (APPLIED_STATUSES, POLICY, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
                     initialize, initialize_pilot, posting_id, search_times, profile_data, record_presence, record_status,
-                    settle_run, watch_board)
+                    settle_run, version_posting, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
@@ -249,6 +250,27 @@ def recover_work(conn):
     for lead in conn.execute("""SELECT DISTINCT l.board FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
                                  WHERE l.board IS NOT NULL AND j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
         watch_board(conn, **lead["board"])
+    rescreen_location_conflicts(conn)
+
+
+def rescreen_location_conflicts(conn):
+    profile = profile_data(conn, lock=True)
+    residence = criteria_from(profile)["residence"]
+    candidates = conn.execute(f"""SELECT j.posting FROM jobs j JOIN assessments a ON a.version=j.current_version
+        WHERE {REAL_JOB} AND ({OPEN}) AND ({AUTOMATED}) AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'
+          AND a.input->>'policy' IS DISTINCT FROM %s
+          AND (({MATCH}) OR a.state IN ('review','queued','running')) FOR UPDATE OF j""", (POLICY,)).fetchall()
+    postings = [row["posting"] for row in candidates if advertised_remote_conflict(
+        row["posting"].get("location_evidence") or row["posting"].get("location"), residence)]
+    if postings:
+        run_id = enqueue_run(conn, "live")
+        mode = assessment_mode("live")
+        count = sum(version_posting(conn, posting, profile, mode, run_id) for posting in postings)
+        conn.execute("""UPDATE runs SET state='screening',collection_started_at=now(),sources=%s,
+                        seen=%s,new_versions=%s WHERE id=%s""",
+                     (Jsonb([{"id": "geography", "name": "Location recheck", "state": "ok"}]),
+                      len(postings), count, run_id))
+        settle_run(conn, run_id, collected=True)
 
 
 @dataclass

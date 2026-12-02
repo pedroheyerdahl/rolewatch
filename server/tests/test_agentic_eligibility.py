@@ -43,6 +43,31 @@ def test_unknown_remote_scope_is_kept_and_confirmed_conflict_is_excluded():
     assert eligibility_result(card, unsupported, criteria, sources) == kept
 
 
+@pytest.mark.parametrize(("location", "remote", "quote", "scope"), [
+    ("India - Bengaluru", "unknown", None, "excluded"),
+    ("US", "unknown", None, "excluded"),
+    ("Slovakia - Bratislava", "eligible", "Work remotely.", "excluded"),
+    ("India - Bengaluru", "eligible", "We have offices worldwide.", "excluded"),
+    ("China - Hong Kong", "eligible", "Remote from Brazil.", "brazil"),
+    ("China - Hong Kong", "eligible", "You can work remotely from Latin America.", "brazil"),
+    ("Remote", "unknown", None, "unknown"),
+])
+def test_eligibility_resolves_advertised_location_with_the_exact_opening(location, remote, quote, scope):
+    from rolewatch.graph import posting_sources
+
+    posting = {"url": "https://jobs.example.com/a", "location_evidence": location,
+               "description": quote or "Build the production data platform."}
+    decision = eligibility_result(result("strong", "Owns the production data platform."),
+                                  assessment(remote=remote, remote_quote=quote),
+                                  {"residence": "BR", "employer_preference": "any"}, posting_sources(posting))
+    assert decision["location_scope"] == scope
+    if scope == "excluded":
+        assert decision["outcome"] == "excluded"
+        assert decision["remote_evidence"] == {"quote": location, "source_url": posting["url"], "fact_ids": []}
+    else:
+        assert decision["outcome"] == "strong"
+
+
 def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeypatch):
     from contextlib import nullcontext
     from langgraph.checkpoint.memory import MemorySaver

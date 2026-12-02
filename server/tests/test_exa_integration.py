@@ -159,7 +159,7 @@ def test_evening_collection_runs_after_a_morning_search_spans_the_slot(monkeypat
 
 
 def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(monkeypatch):
-    from rolewatch.graph import facts_gate
+    from rolewatch.graph import assess
 
     monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
     initialize()
@@ -167,7 +167,7 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(monkeypat
     posting = {**POSTING, "key": "workday:fixture:mixed", "location": " | ".join(labels),
                "location_evidence": " | ".join(labels), "location_scope": "excluded",
                "raw": {"place_labels": labels, "screening_locations": [labels[1]]}}
-    profile = {"criteria": {"residence": "US"}, "languages": [], "facts": []}
+    profile = {"criteria": {"residence": "BR"}, "languages": [], "facts": []}
     with db() as conn:
         run = enqueue_run(conn, "live")
         assert version_posting(conn, posting, profile, "manual", run)
@@ -175,7 +175,9 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(monkeypat
         assert saved["location"] == posting["location"]
         assert saved["location_evidence"] == "Remote, Brazil"
         assert saved["location_scope"] == "unknown"
-        assert facts_gate(saved, profile) is None
+        assert assess({"input": {"posting": saved, "profile": profile, "mode": "manual"}})["result"]["outcome"] == "needs_review"
+        assert assess({"input": {"posting": saved, "profile": {"criteria": {"residence": "US"}},
+                                 "mode": "manual"}})["result"]["location_scope"] == "excluded"
         conn.rollback()
 
 
@@ -199,6 +201,28 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
         conn.execute("DELETE FROM assessments WHERE job_id=%s", (job_id,))
         conn.execute("DELETE FROM jobs WHERE id=%s", (job_id,))
         conn.execute("DELETE FROM runs WHERE id=%s", (run_id,))
+
+
+def test_geography_policy_reuses_unchanged_archived_jobs(monkeypatch):
+    from psycopg.types.json import Jsonb
+    from rolewatch import store
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    initialize()
+    posting = {"key": "fixture:archived-geography-policy", "title": "Data Engineer", "company": "Example",
+               "url": "https://example.test/archived-geography-policy", "location": "India - Bengaluru"}
+    profile = {"criteria": {"residence": "BR"}, "facts": [], "languages": []}
+    with db() as conn:
+        run_id = enqueue_run(conn, "live")
+        with monkeypatch.context() as old_policy:
+            old_policy.setattr(store, "POLICY", store.PREVIOUS_POLICY)
+            assert version_posting(conn, posting, profile, "manual", run_id)
+        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s",
+                     (Jsonb({"outcome": "excluded"}), run_id))
+        refresh = enqueue_run(conn, "live")
+        assert not version_posting(conn, posting, profile, "manual", refresh)
+        assert version_posting(conn, {**posting, "location": "Remote, Brazil"}, profile, "manual", refresh)
+        conn.rollback()
 
 
 def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(monkeypatch):

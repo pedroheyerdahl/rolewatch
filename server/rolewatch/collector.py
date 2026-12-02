@@ -21,7 +21,7 @@ _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
 # shortcut: a city listed without its country is recognized only if named here, extend when a board needs it.
 _BRAZIL = re.compile(r"\b(?:bra[sz]il|s[aã]o paulo|rio de janeiro|belo horizonte|bras[ií]lia|porto alegre"
                      r"|curitiba|campinas|florian[oó]polis|recife|fortaleza)\b")
-_REMOTE = re.compile(r"\b(?:remot[eoa]|distributed|anywhere|work from home)\b")
+_REMOTE = re.compile(r"\b(?:remot(?:ely|[eoa])|distributed|anywhere|work from home)\b")
 _OFFICE = re.compile(r"\b(?:hybrid|h[ií]brid[oa]|partially remote|on[ -]?site|in[ -]office|presencial)\b")
 _UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
 _BRAZIL_EXCEPTION = re.compile(
@@ -814,8 +814,10 @@ def location_for(evidence, residence):
 
     if residence == "BR" and _BRAZIL_EXCEPTION.search(text.casefold()):
         return "excluded"
-    if _OFFICE.search(text.casefold()):
+    remote_options = [option for option in text.split("|") if not _OFFICE.search(option.casefold())]
+    if not remote_options:
         return "excluded"
+    text = "|".join(remote_options)
     # An exception applies to every named country or region in its list.
     excluded_parts = re.findall(r"\b(?:except(?: for)?|excluding|not (?:available|eligible|hiring) in|not open to)\s+([^.;|]+)", text, flags=re.I)
     if any(residence in covered(part)[0] for part in excluded_parts):

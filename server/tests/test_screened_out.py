@@ -31,6 +31,61 @@ def test_screening_stage_follows_the_last_completed_step():
     assert screening_stage({"assessment": {}, "result": {"outcome": "excluded"}}) == "assessment"
 
 
+def test_worker_recovery_screens_saved_foreign_recommendations(monkeypatch):
+    import os
+    from contextlib import nullcontext
+    import pytest
+    from langgraph.checkpoint.memory import InMemorySaver
+    from psycopg.types.json import Jsonb
+    from rolewatch import graph, worker
+    from rolewatch.store import db, initialize, posting_id, save_profile
+
+    if not os.getenv("ROLEWATCH_TEST_DB_URL"):
+        pytest.skip("requires a disposable Postgres database")
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
+    initialize()
+    with db() as conn:
+        monkeypatch.setattr(api, "db", lambda: nullcontext(conn))
+        monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+        profile = {"criteria": {"residence": "BR"}, "facts": [], "languages": []}
+        save_profile(conn, profile)
+        ids = {}
+        for name, location, review, restored in (
+            ("foreign", "China - Hong Kong", False, None),
+            ("pending", "Slovakia - Bratislava", True, None),
+            ("eligible", "Remote, Brazil", False, None),
+            ("restored", "India - Bengaluru", False, {"restored_from": "screened_out"}),
+        ):
+            posting = {"key": f"fixture:{name}", "title": "Geography recovery", "company": "Test",
+                       "url": "https://example.test/geography", "location": location, "location_scope": "unknown"}
+            ids[name] = job_id = posting_id(posting)
+            conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,restore_override)
+                            VALUES (%s,'Geography recovery','Test',%s,%s,%s,%s)""",
+                         (job_id, posting["url"], f"old-{job_id}", Jsonb(posting), Jsonb(restored) if restored else None))
+            conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES (%s,%s,%s,%s,%s)",
+                         (f"old-{job_id}", job_id, "review" if review else "complete",
+                          Jsonb({"posting": posting, "profile": profile, "mode": "manual"}),
+                          Jsonb({"outcome": "needs_review" if review else "strong", "location_scope": "unknown"})))
+            conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES (%s,'test')", (job_id,))
+
+        worker.recover_work(conn)
+        worker.recover_work(conn)
+        queued = conn.execute("SELECT * FROM assessments WHERE job_id=ANY(%s) AND state='queued'",
+                              (list(ids.values()),)).fetchall()
+        assert {task["job_id"] for task in queued} == {ids["foreign"], ids["pending"]}
+        screening = graph.build_graph(InMemorySaver())
+        for task in queued:
+            worker.process_assessment(task, screening)
+        client = TestClient(api.app)
+        for queue, expected in [("review", {"eligible", "restored"}), ("screened_out", {"foreign", "pending"})]:
+            rows = client.get(f"/api/jobs/browse?queue={queue}&q=Geography+recovery").json()["jobs"]
+            assert {row["id"] for row in rows} == {ids[name] for name in expected}
+        assert conn.execute("SELECT result->>'outcome' AS outcome FROM assessments WHERE version=%s",
+                            (f"old-{ids['foreign']}",)).fetchone()["outcome"] == "strong"
+        conn.rollback()
+
+
 def test_restore_database_contract(monkeypatch):
     import os
     from contextlib import nullcontext

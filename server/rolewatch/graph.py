@@ -13,7 +13,7 @@ from langgraph.types import interrupt
 from openai import APIError
 from pydantic import BaseModel, Field
 
-from .collector import _COUNTRIES
+from .collector import _COUNTRIES, _REMOTE, location_for
 from .criteria import criteria_from
 from .employer import research
 from .retrieval import retrieve
@@ -82,9 +82,13 @@ eligibility, including a line like "Location: City, Country (remote)" when the
 country matches. A named city within the residence country does not require proof
 of countrywide eligibility. Use a city restriction only when the opening expressly
 requires local residence or office attendance. Generic remote, a city by itself,
-time zone overlap, and global offices are insufficient. Role-specific terms override
-general employer policy. Distinguish job duties described as hybrid from a hybrid
-work arrangement. Treat contradictory or insufficient evidence as unknown. Mark
+time zone overlap, and global offices are insufficient. Treat an advertised hiring
+country or region outside the residence as excluded when the exact opening offers
+no applicable remote option. If the opening explicitly offers another hiring area,
+quote the role's terms that establish it. Generic home working still follows the
+opening's hiring geography. Role-specific terms override general employer policy.
+Distinguish job duties described as hybrid from a hybrid work arrangement. Treat
+contradictory or insufficient evidence as unknown. Mark
 excluded only when the posting affirmatively rules out remote work from the residence.
 Identify the actual hiring company's headquarters or home country using a two-letter
 ISO code. Confirm it with explicit first-party evidence such as a headquarters, home
@@ -245,6 +249,10 @@ def eligibility_gaps(decision: dict, criteria: dict) -> tuple[bool, bool]:
             criteria["employer_preference"] == "exclude-local" and not decision.get("employer_hq_country"))
 
 
+def advertised_remote_conflict(location: str | None, residence: str) -> bool:
+    return bool(location and location_for(location, residence) == "excluded")
+
+
 def eligibility_result(card, eligibility, criteria, sources):
     remote = eligibility.remote.status
     country = eligibility.employer.country
@@ -252,6 +260,15 @@ def eligibility_result(card, eligibility, criteria, sources):
     employer_proof = citation(eligibility.employer, sources) if country in _COUNTRIES["names"] else None
     if not remote_proof:
         remote = "unknown"
+    advertised_location = sources[0].get("advertised_location") if sources else None
+    if advertised_remote_conflict(advertised_location, criteria["residence"]):
+        # Only explicit remote terms for this opening can override its advertised hiring area.
+        exact_remote_option = (remote == "eligible" and eligibility.remote.source == 0
+                               and _REMOTE.search(remote_proof["quote"].casefold())
+                               and location_for(remote_proof["quote"], criteria["residence"]) == "eligible")
+        if remote != "excluded" and not exact_remote_option:
+            remote = "excluded"
+            remote_proof = {"quote": advertised_location, "fact_ids": [], "source_url": sources[0]["url"]}
     if not employer_proof:
         country = None
     data = {**card, "location_scope": "brazil" if remote == "eligible" else remote}
@@ -278,9 +295,9 @@ def eligibility_result(card, eligibility, criteria, sources):
 
 
 def posting_sources(posting):
-    return [{"url": posting["url"], "text": "\n".join(
-        item for item in (posting.get("location_evidence"), posting.get("workplace"),
-                          posting.get("location"), posting["description"]) if item)}]
+    location = posting.get("location_evidence") or posting.get("location")
+    return [{"url": posting["url"], "advertised_location": location, "text": "\n".join(
+        item for item in (location, posting.get("workplace"), posting.get("location"), posting.get("description")) if item)}]
 
 
 def invoke(model, prompt, data):
@@ -328,7 +345,13 @@ def assess(state: State):
     posting, profile, mode = (envelope[name] for name in ("posting", "profile", "mode"))
     if mode == "manual":
         question = "Model assessment is disabled. Review the original posting."
-        return {"result": result("needs_review", question), "review_question": question}
+        card = result("needs_review", question)
+        unknown = Eligibility(remote=RemoteFinding(status="unknown", source=None, quote=None),
+                              employer=EmployerFinding(country=None, source=None, quote=None))
+        decision = eligibility_result(card, unknown, criteria_from(profile), posting_sources(posting))
+        if decision["outcome"] == "excluded":
+            return {"result": decision}
+        return {"result": card, "review_question": question}
     if mode == "fixture":
         from .demo import FIXTURE_ASSESSMENTS
 
