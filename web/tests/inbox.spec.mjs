@@ -29,12 +29,30 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   expect(requested.some(url => url.searchParams.has('_rsc'))).toBe(false);
 });
 
-test('keeping a job starts polling for its reassessment', async ({ page }) => {
+test('returning to the inbox refreshes auto-opened job details', async ({ page }) => {
+  let job = pollingJob;
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/runs', route => route.fulfill({ json: [] }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([job]) }));
+  await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
+
+  await page.goto('/');
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await expect(detail.getByRole('heading', { name: job.title })).toBeVisible();
+  await page.getByRole('link', { name: 'Search runs', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Recent runs' })).toBeVisible();
+
+  job = { ...job, title: 'Updated job title' };
+  await page.goBack();
+  await expect(detail.getByRole('heading', { name: job.title })).toBeVisible();
+});
+
+test('reassessment completion refreshes the inbox during an earlier poll', async ({ page }) => {
   await page.clock.install();
   let state = 'review';
   let holdNextBrowse = false;
-  const staleBrowse = Promise.withResolvers();
-  const releaseStaleBrowse = Promise.withResolvers();
+  const browseStarted = Promise.withResolvers();
+  const releaseBrowse = Promise.withResolvers();
   const review = { ...pollingJob, review_pending: true, review_question: 'Confirm the fit?' };
   const match = { ...pollingJob, outcome: 'plausible', reason: 'Reassessment complete' };
   await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(state === 'queued') }));
@@ -42,11 +60,10 @@ test('keeping a job starts polling for its reassessment', async ({ page }) => {
     const json = browseResponse(state === 'review' ? [review] : state === 'complete' ? [match] : []);
     if (holdNextBrowse) {
       holdNextBrowse = false;
-      staleBrowse.resolve();
-      await releaseStaleBrowse.promise;
-      return route.fulfill({ json }).catch(() => {});
+      browseStarted.resolve();
+      await releaseBrowse.promise;
     }
-    return route.fulfill({ json });
+    await route.fulfill({ json });
   });
   await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({
     json: state === 'review' ? review : state === 'complete' ? match : { ...pollingJob, outcome: state },
@@ -58,72 +75,67 @@ test('keeping a job starts polling for its reassessment', async ({ page }) => {
 
   await page.goto('/');
   await expect(page.getByText('Up to date', { exact: true })).toBeVisible();
-  const keep = page.getByRole('button', { name: 'Keep job' });
-  await expect(keep).toBeVisible();
-  holdNextBrowse = true;
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await staleBrowse.promise;
-  await keep.click();
+  await page.getByRole('button', { name: 'Keep job' }).click();
   await expect(page.getByRole('heading', { name: 'No jobs to review' })).toBeVisible();
-  releaseStaleBrowse.resolve();
   await expect(page.getByText('Updates in progress', { exact: true })).toBeVisible();
 
-  state = 'complete';
-  await page.clock.fastForward(4000);
-  await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
-  const detail = page.getByRole('complementary', { name: 'Job details' });
-  await expect(detail.getByText('Reassessment complete', { exact: true })).toBeVisible();
+  try {
+    holdNextBrowse = true;
+    const activeSummary = page.waitForResponse('**/api/runs/latest?*');
+    await page.clock.fastForward(4000);
+    await browseStarted.promise;
+    await (await activeSummary).finished();
+
+    state = 'complete';
+    await page.clock.fastForward(4000);
+    await expect(page.getByText('Up to date', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
+    const detail = page.getByRole('complementary', { name: 'Job details' });
+    await expect(detail.getByText('Reassessment complete', { exact: true })).toBeVisible();
+  } finally {
+    releaseBrowse.resolve();
+  }
 });
 
-test('the inbox shows cards while counts and detail load and reuses its first request during polling', async ({ page }) => {
+test('the first inbox page appears during polling while counts and detail are still loading', async ({ page }) => {
   await page.clock.install();
-  let releaseCards, releaseExtras;
-  const cardsReady = new Promise(resolve => { releaseCards = resolve; });
-  const extrasReady = new Promise(resolve => { releaseExtras = resolve; });
-  let browseRequests = 0;
-  let metadataRequests = 0;
+  const cards = Promise.withResolvers();
+  const extras = Promise.withResolvers();
+  let requests = 0;
   await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(true) }));
   await page.route('**/api/jobs/browse?*', async route => {
-    browseRequests++;
-    await cardsReady;
-    return route.fulfill({ json: browseResponse([pollingJob]) });
+    requests++;
+    await cards.promise;
+    await route.fulfill({ json: browseResponse([pollingJob]) });
   });
   await page.route('**/api/jobs/metadata?*', async route => {
-    metadataRequests++;
-    await extrasReady;
-    return route.fulfill({ json: {
-      totals: { review: 1 },
-      facets: { title: [], place: [], status: [{ value: 'Ready to review', count: 1 }] },
-    } });
+    await extras.promise;
+    await route.fulfill({ json: { ...emptyMetadata, totals: { review: 1 } } });
   });
   await page.route(`**/api/jobs/${pollingJob.id}`, async route => {
-    await extrasReady;
-    return route.fulfill({ json: pollingJob });
+    await extras.promise;
+    await route.fulfill({ json: pollingJob });
   });
 
-  await page.goto('/');
-  await expect(page.getByText('Updates in progress', { exact: true })).toBeVisible();
-  await expect.poll(() => browseRequests).toBe(1);
-  await page.clock.runFor(4000);
-  expect(browseRequests).toBe(1);
+  try {
+    await page.goto('/');
+    await expect(page.getByText('Updates in progress', { exact: true })).toBeVisible();
+    await expect.poll(() => requests).toBe(1);
+    await page.clock.fastForward(4000);
+    cards.resolve();
+    await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
+    expect(requests).toBe(1);
+    const inbox = page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: /Job inbox/ });
+    await expect(inbox).toHaveText('Job inbox');
+    await expect(page.getByText('Loading job details…')).toBeVisible();
 
-  releaseCards();
-  await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
-  const detail = page.getByRole('complementary', { name: 'Job details' });
-  await expect(detail.getByRole('heading', { name: 'Data Engineer' })).toHaveCount(0);
-  const inbox = page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: /Job inbox/ });
-  await expect(inbox).toHaveText('Job inbox');
-  await page.getByLabel('Status', { exact: true }).click();
-  await expect(page.getByText('Loading options…', { exact: true }).filter({ visible: true })).toBeVisible();
-  expect(browseRequests).toBe(1);
-  await page.clock.runFor(4000);
-  await expect.poll(() => browseRequests).toBe(2);
-  expect(metadataRequests).toBe(1);
-
-  releaseExtras();
-  await expect(detail.getByRole('heading', { name: 'Data Engineer' })).toBeVisible();
-  await expect(inbox).toContainText('1');
-  await expect(page.getByRole('checkbox', { name: /Ready to review/ })).toBeVisible();
+    extras.resolve();
+    await expect(inbox).toContainText('1');
+    await expect(page.getByRole('complementary', { name: 'Job details' }).getByRole('heading', { name: 'Data Engineer' })).toBeVisible();
+  } finally {
+    cards.resolve();
+    extras.resolve();
+  }
 });
 
 test('Screened out receives new results during an active search', async ({ page }) => {
@@ -159,7 +171,7 @@ test('focusing the inbox refreshes an application changed elsewhere', async ({ p
   const status = page.getByRole('combobox', { name: 'Job status' });
   await expect(status).toHaveValue('Not applied yet');
   submitted = true;
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
   await expect(status).toHaveValue('Submitted');
   await expect(page.getByRole('button', { name: /Data Engineer/ })).toHaveCount(0);
 });

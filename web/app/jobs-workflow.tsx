@@ -1,7 +1,8 @@
 'use client';
 import type { Evidence, FeedbackEntry, JobDetail, JobFacetOption, JobRow, Run } from './types';
 import { STATUSES } from './types';
-import { api, displayDate } from './api-client';
+import { useQuery } from '@tanstack/react-query';
+import { apiQuery, displayDate } from './api-client';
 import { WorkspaceLink } from './workspace-link';
 import { useEffect, useRef, useState } from 'react';
 
@@ -200,18 +201,9 @@ const reasonLabels: Record<string, string> = {
 };
 
 export function ScreeningFeedback() {
-  const [entries, setEntries] = useState<FeedbackEntry[] | null>(null);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let active = true;
-    const load = () => api<{ entries: FeedbackEntry[] }>('screening-feedback')
-      .then(data => { if (active) { setEntries(data.entries); setError(''); } })
-      .catch(e => { if (active) setError(e.message); });
-    void load();
-    window.addEventListener('focus', load);
-    return () => { active = false; window.removeEventListener('focus', load); };
-  }, []);
-  if (error) return <p role="alert">{error}</p>;
+  const { data, error } = useQuery(apiQuery<{ entries: FeedbackEntry[] }>('screening-feedback'));
+  const entries = data?.entries;
+  if (error) return <p role="alert">{error.message}</p>;
   if (!entries) return <p role="status">Loading feedback…</p>;
   if (!entries.length) return <p>No reasons added yet. Reasons you add when skipping or restoring a role will appear here.</p>;
   return <div className="feedback-summary"><p>{entries.length} recorded {entries.length === 1 ? 'reason' : 'reasons'}.</p>
@@ -228,12 +220,44 @@ function reasonOptions(options: Record<string, string>) {
   return Object.entries(options).map(([value, label]) => <option key={value} value={value}>{label}</option>);
 }
 
-export function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication }: {
+export function SelectedJob({ id, pollInterval, busy, onClose, onKeep, onApplication, onDecide }: {
+  id: string; pollInterval: number | false; busy: boolean; onClose: () => void;
+  onKeep: (job: JobDetail) => void;
+  onApplication: (job: JobDetail, status: string) => void;
+  onDecide: (action: 'skip' | 'restore', reason: string, id: string, version: string, status: string) => void;
+}) {
+  const detail = useRef<HTMLElement>(null);
+  const { data: job, error, refetch } = useQuery({
+    ...apiQuery<JobDetail>(`jobs/${id}`, ['job', id]),
+    refetchInterval: pollInterval,
+  });
+
+  const loadedId = job?.id;
+  useEffect(() => {
+    if (!loadedId) return;
+    detail.current?.scrollTo(0, 0);
+    if (!window.matchMedia('(max-width: 760px)').matches) return;
+    const frame = window.requestAnimationFrame(() => detail.current?.scrollIntoView({ block: 'start' }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [loadedId]);
+
+  return <aside ref={detail} className="jobdetail" aria-label="Job details" tabIndex={job ? 0 : undefined}>
+    {error && <div className="error" role="alert"><span>{error.message}</span>
+      <button className="quiet" onClick={() => void refetch({ cancelRefetch: false })}>Retry</button></div>}
+    {job ? <JobPanel job={job} busy={busy} onClose={onClose}
+      onKeep={() => onKeep(job)} onApplication={status => onApplication(job, status)}
+      onSkip={(...decision) => onDecide('skip', ...decision)}
+      onRestore={(...decision) => onDecide('restore', ...decision)} />
+      : !error && <p role="status">Loading job details…</p>}
+  </aside>;
+}
+
+function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication }: {
   job: JobDetail; busy: boolean; onClose: () => void;
-  onKeep: () => Promise<void>;
-  onRestore: (reason: string, id: string, version: string, status: string) => Promise<void>;
-  onSkip: (reason: string, id: string, version: string, status: string) => Promise<void>;
-  onApplication: (status: string) => Promise<void>;
+  onKeep: () => void;
+  onRestore: (reason: string, id: string, version: string, status: string) => void;
+  onSkip: (reason: string, id: string, version: string, status: string) => void;
+  onApplication: (status: string) => void;
 }) {
   const [pending, setPending] = useState<{action: 'skip' | 'restore'; id: string; version: string; status: string; title: string; company: string} | null>(null);
   const [reason, setReason] = useState('');

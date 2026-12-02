@@ -1,46 +1,59 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { api, send } from './api-client';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, apiQuery, send } from './api-client';
 import { WorkspaceLink } from './workspace-link';
 import { ProfileCredentials, WorkHistory } from './profile-records';
 import type { Fact, ParsedResume, Profile } from './types';
 
 const editableFact = (fact: Fact) => !fact.id.startsWith('work-') && !fact.id.startsWith('credential-');
 
-export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }) {
-  const [profile, setProfile] = useState<Profile | null>(null);
+export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: boolean; active: boolean }) {
+  const queryClient = useQueryClient();
+  const profileQuery = useQuery({
+    ...apiQuery<Profile>('profile'),
+    enabled: active,
+    subscribed: active,
+  });
   const [preview, setPreview] = useState<ParsedResume | null>(null);
+  const [draft, setDraft] = useState<Profile | null>(null);
+  const profile = draft ?? profileQuery.data;
+  const dirty = draft !== null;
   const [language, setLanguage] = useState('');
   const [skill, setSkill] = useState('');
   const [missingSkill, setMissingSkill] = useState('');
-  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
-  const [dirty, setDirty] = useState(false);
+  const [inputError, setInputError] = useState('');
 
-  useEffect(() => {
-    api<Profile>('profile').then(setProfile)
-      .catch((reason) => setError(reason instanceof Error ? reason.message : 'Could not load profile.'));
-  }, []);
+  const { mutate: runAction, isPending: busy, error: actionError } = useMutation({
+    mutationFn: (action: () => Promise<void>) => action(),
+    onMutate: () => { setInputError(''); setMessage(''); },
+  });
+  const error = inputError || (actionError ?? profileQuery.error)?.message;
 
-  async function action(fn: () => Promise<void>) {
-    setBusy(true); setError(''); setMessage('');
-    try { await fn(); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Something went wrong.'); }
-    finally { setBusy(false); }
+  async function applySaved(saved: Profile, notice: string) {
+    await queryClient.cancelQueries({ queryKey: ['profile'] });
+    queryClient.setQueryData(['profile'], saved);
+    setDraft(null);
+    setMessage(notice);
+    await queryClient.invalidateQueries({ queryKey: ['run-latest', 'onboarding'] });
   }
-  async function save(facts: Fact[], missingSkills = profile?.missing_skills ?? []) {
-    const saved = await send<Profile>('profile', 'PUT', {
-      facts: facts.filter(editableFact), languages: profile?.languages, missing_skills: missingSkills,
-      work_history: profile?.work_history?.map(role => ({
-        ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
-      })),
-      education: profile?.education, certifications: profile?.certifications,
+
+  function save(facts: Fact[], missingSkills?: string[], onSuccess?: () => void) {
+    runAction(async () => {
+      const saved = await send<Profile>('profile', 'PUT', {
+        facts: facts.filter(editableFact), languages: profile?.languages,
+        missing_skills: missingSkills ?? profile?.missing_skills ?? [],
+        work_history: profile?.work_history?.map(role => ({
+          ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
+        })), education: profile?.education, certifications: profile?.certifications,
+      });
+      await applySaved(saved, 'Profile saved.');
+      onSuccess?.();
     });
-    setProfile(saved); setDirty(false);
-    setMessage('Profile saved.');
   }
-  async function importFile(file: File) {
+  async function previewFile(file: File) {
     const extension = file.name.split('.').pop()?.toLowerCase();
     const mime: Record<string, string> = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', txt: 'text/plain' };
     if (!extension || !mime[extension]) throw new Error('Choose a PDF, DOCX, or TXT file.');
@@ -55,13 +68,14 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
     const { filename, skills, languages: spokenLanguages, work_history, education, certifications, unassigned_candidates } = result;
     const saved = await send<Profile>('profile/resume', 'PUT', {
       filename, skills: skills?.length ? skills : undefined, languages: spokenLanguages,
-      work_history: work_history.map(role => ({ ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean) })),
+      work_history: work_history.map(role => ({
+        ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
+      })),
       education, certifications,
       candidates: (unassigned_candidates ?? []).map(({ source, text }) => ({ source, text })),
     });
-    setProfile(saved);
+    await applySaved(saved, 'Résumé imported.');
     setPreview(null);
-    setMessage('Résumé imported.');
   }
   function addLanguage() {
     const value = language.trim().toLowerCase();
@@ -74,12 +88,14 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
   const missingSkills = profile.missing_skills ?? [];
   const experience = profile.facts.filter(fact => editableFact(fact) && !fact.id.startsWith('skill-'));
   function editProfile(change: Partial<Profile>) {
-    setProfile(current => current && { ...current, ...change });
-    setDirty(true);
+    setDraft(current => {
+      const base = current ?? profile;
+      return base ? { ...base, ...change } : null;
+    });
   }
   return <section className="page-section profile-page">
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-    {preview ? <form className="resume-preview" onSubmit={event => { event.preventDefault(); void action(() => saveImport(preview)); }}>
+    {preview ? <form className="resume-preview" onSubmit={event => { event.preventDefault(); runAction(() => saveImport(preview)); }}>
       <fieldset className="form-controls" disabled={busy}>
         <h2>Review résumé</h2><p>{preview.filename}</p>
         {([['skills', 'Skills', 'skill'], ['languages', 'Languages', 'language']] as const).map(([field, label, term]) =>
@@ -112,18 +128,18 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
       </>}
       {dirty && <p>Save your profile edits before importing a résumé.</p>}
       <label className="button-link resume-file-button">Choose résumé<input className="sr-only" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" disabled={busy || dirty} onChange={(event) => {
-        const file = event.currentTarget.files?.[0]; if (file) void action(() => importFile(file)); event.currentTarget.value = '';
+        const file = event.currentTarget.files?.[0]; if (file) runAction(() => previewFile(file)); event.currentTarget.value = '';
       }} /></label> {busy && <span role="status">Working…</span>}
     </section>
     <section className="manual-facts"><h2>Skills you have</h2>
       <form onSubmit={(event) => { event.preventDefault(); const name = skill.trim(); if (!name) return;
-        if (skills.some((item) => item.text.slice(7).toLowerCase() === name.toLowerCase())) { setError('That skill is already saved.'); return; }
-        void action(async () => { await save([...profile.facts, { id: `skill-manual-${crypto.randomUUID()}`, text: `Skill: ${name}` }]); setSkill(''); }); }}>
+        if (skills.some((item) => item.text.slice(7).toLowerCase() === name.toLowerCase())) { setInputError('That skill is already saved.'); return; }
+        save([...profile.facts, { id: `skill-manual-${crypto.randomUUID()}`, text: `Skill: ${name}` }], undefined, () => setSkill('')); }}>
         <label>Add a skill <input value={skill} maxLength={100} onChange={(event) => setSkill(event.target.value)} placeholder="e.g. Python" /></label> <button disabled={busy || dirty || !skill.trim()}>Add skill</button>
       </form>
       {skills.length ? <ul className="skill-chips">{skills.map(item => <li key={item.id}>{item.text.slice(7)}
         <button type="button" disabled={busy || dirty} aria-label={`Remove ${item.text.slice(7)}`}
-          onClick={() => void action(() => save(profile.facts.filter(fact => fact.id !== item.id)))}>×</button>
+          onClick={() => save(profile.facts.filter(fact => fact.id !== item.id))}>×</button>
       </li>)}</ul> : <p>No skills added yet.</p>}
     </section>
     <section className="manual-facts"><h2>Skills you don’t have</h2>
@@ -133,21 +149,21 @@ export function ProfileEditor({ guidedSetup = false }: { guidedSetup?: boolean }
         const name = missingSkill.trim();
         if (!name) return;
         if (skills.some(item => item.text.slice(7).toLowerCase() === name.toLowerCase())) {
-          setError('This skill is already listed under Skills you have.');
+          setInputError('This skill is already listed under Skills you have.');
           return;
         }
         if (missingSkills.some(item => item.toLowerCase() === name.toLowerCase())) return;
-        void action(async () => { await save(profile.facts, [...missingSkills, name]); setMissingSkill(''); });
+        save(profile.facts, [...missingSkills, name], () => setMissingSkill(''));
       }}>
         <label>Add a missing skill <input value={missingSkill} maxLength={100} onChange={event => setMissingSkill(event.target.value)} /></label>
         <button disabled={busy || dirty || !missingSkill.trim()}>Add missing skill</button>
       </form>
       {missingSkills.length > 0 && <ul className="skill-chips">{missingSkills.map(item => <li key={item}>{item}
         <button type="button" disabled={busy || dirty} aria-label={`Remove missing skill ${item}`}
-          onClick={() => void action(() => save(profile.facts, missingSkills.filter(skill => skill !== item)))}>×</button>
+          onClick={() => save(profile.facts, missingSkills.filter(skill => skill !== item))}>×</button>
       </li>)}</ul>}
     </section>
-    <form onSubmit={(event) => { event.preventDefault(); void action(() => save(profile.facts)); }}>
+    <form onSubmit={(event) => { event.preventDefault(); save(profile.facts); }}>
       <fieldset className="form-controls" disabled={busy}>
       <WorkHistory roles={profile.work_history ?? []} onChange={work_history => editProfile({ work_history })} />
       <ProfileCredentials type="education" records={profile.education ?? []}
