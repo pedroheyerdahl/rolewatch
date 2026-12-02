@@ -11,9 +11,11 @@ def test_replay_summary_compares_same_labeled_items():
     summary = replay_summary(rows)
     assert summary["labeled_consider"] == 3
     assert summary["comparable_consider"] == 2
-    assert summary["original_screened_out"] == summary["current_screened_out"] == 1
+    assert summary["original_screened_out"] == 1
+    assert summary["current_screened_out"] == 0
     assert summary["unavailable_consider"] == 1
-    assert summary["good_roles_recovered"] == summary["good_roles_lost"] == 1
+    assert summary["good_roles_recovered"] == 1
+    assert summary["good_roles_lost"] == 0
 
 
 def test_replay_applies_current_rules_to_frozen_ats_fields(monkeypatch):
@@ -34,6 +36,6 @@ def test_replay_applies_current_rules_to_frozen_ats_fields(monkeypatch):
         {"stratum": "inbox", "label": "consider", "version": "snapshot",
          "input": {"posting": previous, "profile": envelope["profile"]}},
     ])
-    assert (frozen["current"], frozen["input_source"]) == ("deferred", "frozen ATS fields")
-    assert (saved["current"], saved["input_source"]) == ("deferred", "saved normalized posting")
+    assert (frozen["current"], frozen["input_source"]) == ("needs_review", "frozen ATS fields")
+    assert (saved["current"], saved["input_source"]) == ("needs_review", "saved normalized posting")
     assert previous["location_scope"] == "brazil"

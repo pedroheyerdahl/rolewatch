@@ -308,7 +308,7 @@ function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication
         else void onApplication(event.target.value); }}>
       {STATUSES.map((status) => <option key={status}>{status}</option>)}
     </select></label>
-    {unacted && !needsReview && !job.screened_out && original?.version !== job.version && job.reason && <section className="outcome"><h3>Why this role matched</h3><p>{job.reason}</p></section>}
+    {unacted && !needsReview && !job.screened_out && original?.version !== job.version && job.reason && <section className="outcome"><h3>{['needs_review', 'deferred'].includes(job.outcome) ? 'Screening notes' : 'Why this role matched'}</h3><p>{job.reason}</p></section>}
     {needsReview && job.review_question && <div className="uncertain"><b>Before applying</b><p>{job.review_question}</p>
       <button className="quiet" disabled={busy} onClick={() => void onKeep()}>Keep job</button>
     </div>}

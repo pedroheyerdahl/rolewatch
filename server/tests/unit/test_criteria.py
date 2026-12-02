@@ -32,6 +32,6 @@ def test_search_brief_migrates_effective_minimum_and_rejects_invalid_target():
     old = criteria_from({'criteria': {'salary_reference': 160000, 'salary_preferred': 190000}})
     assert old['salary_minimum'] == 120000
     assert old['salary_target'] == 190000
-    assert old['residence'] == 'BR'
+    assert old['residence'] is None
     with pytest.raises(ValueError):
         SearchCriteria(salary_minimum=120000, salary_target=100000)

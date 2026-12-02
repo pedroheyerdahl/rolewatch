@@ -18,14 +18,23 @@ EVIDENCE = [
 ]
 
 
-def test_api_keeps_criteria_and_experience_separate_and_retrieval_embeds_each_fact_once(monkeypatch, conn, api_client):
-    from rolewatch import retrieval
+@pytest.fixture
+def resume_model(monkeypatch):
+    from types import SimpleNamespace
 
+    from rolewatch import resume
+
+    monkeypatch.setenv("ROLEWATCH_MODEL", "test")
+    monkeypatch.setattr(resume, "resume_reader", lambda _: SimpleNamespace(
+        invoke=lambda messages: {"experience": EVIDENCE} if messages[-1][1] == TEXT else {"skills": ["Python", "SQL"]}))
+
+
+def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
     initial = api_client.get("/api/profile").json()
     assert "criteria" not in initial
     criteria = api_client.get("/api/criteria").json()
     criteria.update(titles=["AI Architect"], skills=["Knowledge graphs"], avoid=["Presales"],
-                    salary_reference=146000, employer_locations=["EUROPE", "CA"])
+                    residence="PT", salary_minimum=72000, employer_locations=["EUROPE", "CA"])
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
     drafted = api_client.post("/api/profile/resume/preview", json={"text": TEXT}).json()
     assert api_client.get("/api/profile").json()["facts"] == initial["facts"]
@@ -46,20 +55,8 @@ def test_api_keeps_criteria_and_experience_separate_and_retrieval_embeds_each_fa
     assert qualification in api_client.get("/api/profile").json()["facts"]
     assert api_client.put("/api/profile", json={**qualified, "certifications": []}).json()["facts"] == saved["facts"]
 
-    embedded = []
-    base = retrieval.local_embedding
-    monkeypatch.setattr(retrieval, "local_embedding", lambda text: embedded.append(text) or base(text))
-    assert qualification in retrieval.retrieve(conn, [qualification], "Cloud Architecture", "manual")
-    embedded.clear()
-    found = retrieval.retrieve(conn, first["facts"], "hybrid search retrieval services", "manual")
-    assert found[0]["text"] == EVIDENCE[0] and found[0] in first["facts"]
-    assert set(EVIDENCE) <= set(embedded)
-    embedded.clear()
-    retrieval.retrieve(conn, first["facts"], "evaluation of agent workflows", "manual")
-    assert embedded == ["evaluation of agent workflows"]
 
-
-def test_resume_txt_and_docx_preview_uploads(api_client):
+def test_resume_txt_and_docx_preview_uploads(api_client, resume_model):
     from io import BytesIO
     from zipfile import ZipFile
     data = BytesIO()
@@ -73,7 +70,7 @@ def test_resume_txt_and_docx_preview_uploads(api_client):
 
 def test_criteria_change_reversions_existing_location_for_new_residence(conn, api_client):
     from rolewatch.store import digest, enqueue_run, record_presence, version_posting
-    profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria().model_dump()}
+    profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}
     posting = {'key': 'fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
                'url': 'https://example.test/job', 'location': 'Remote Portugal',
                'location_scope': 'excluded', 'description': 'Build systems', 'salary': 'Not disclosed',
@@ -108,7 +105,7 @@ def test_reuses_open_decisions_except_retired_hq_exclusions(conn, api_client, mo
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
-    saved = {'skills': ['Build systems'], 'salary_reference': 144000, 'salary_preferred': 185000}
+    saved = {'skills': ['Build systems'], 'residence': 'BR', 'salary_reference': 144000, 'salary_preferred': 185000}
     if reason:
         saved.update(employer_location_mode='exclude', employer_locations=['BR'])
     profile = {'facts': [], 'languages': [], 'criteria': saved}
@@ -148,3 +145,17 @@ def test_workspace_startup_preserves_saved_search_preferences(disposable_databas
 
     with store.db() as conn:
         assert store.profile_data(conn)["criteria"] == criteria
+
+
+def test_first_search_requires_saved_residence_pay_and_work(api_client):
+    criteria = api_client.get("/api/criteria").json()
+    assert criteria["residence"] is None
+    assert criteria["salary_minimum"] is None
+    assert criteria["salary_target"] is None
+    assert api_client.post("/api/runs", json={"kind": "search"}).status_code == 422
+    assert api_client.post("/api/runs", json={"kind": "live"}).status_code == 422
+    ready = {**criteria, "residence": "PT", "salary_minimum": 72000, "skills": ["Build data platforms"]}
+    for field, missing in (("residence", None), ("salary_minimum", None), ("skills", [])):
+        assert api_client.put("/api/criteria", json={**ready, field: missing}).status_code == 422
+    assert api_client.put("/api/criteria", json=ready).status_code == 200
+    assert api_client.post("/api/runs", json={"kind": "search"}).status_code == 202

@@ -54,7 +54,7 @@ def test_workspace_search_path_has_no_public_fallback(disposable_database):
     outer_url = store.database_url()
     with workspace_scope('user_registered'), store.db() as conn:
         assert conn.execute("SELECT to_regclass('legacy_private_data') AS relation").fetchone() == {'relation': None}
-        assert conn.execute("SELECT 1 FROM pg_extension WHERE extname='vector'").fetchone()
+        assert conn.execute("SELECT 1 FROM pg_extension WHERE extname='vector'").fetchone() is None
     assert store.database_url() == outer_url
     with pytest.raises(RuntimeError, match='requires a workspace'):
         store.initialize()
@@ -85,7 +85,7 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
     assert first == second == store.provision_workspace(*invite)
     with workspace_scope('user_same'), store.db() as conn:
         assert conn.execute('SELECT count(*) FROM profile').fetchone()['count'] == 1
-        assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == len(store.STARTER_SOURCES)
+        assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == 0
 
 
 def test_assessment_threads_isolate_equal_checkpoint_ids(disposable_database, monkeypatch):
@@ -243,14 +243,14 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
 def test_schedule_crud(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
     assert pilot_client.put('/api/schedule', headers=alice, json={'times': ['09:00']}).status_code == 200
-    assert pilot_client.get('/api/schedule', headers=alice).json() == {'times': ['09:00']}
-    weekly = {'mode': 'weekly', 'weekdays': [0, 2], 'times': ['14:45']}
+    assert pilot_client.get('/api/schedule', headers=alice).json() == {'times': ['09:00'], 'timezone': 'UTC'}
+    weekly = {'mode': 'weekly', 'timezone': 'Europe/Lisbon', 'weekdays': [0, 2], 'times': ['14:45']}
     assert pilot_client.put('/api/schedule', headers=alice, json=weekly).json() == weekly
     assert pilot_client.put('/api/profile', headers=alice, json={'facts': [], 'languages': ['pt']}).status_code == 200
     assert pilot_client.get('/api/schedule', headers=alice).json() == weekly
-    assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': []}
+    assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': [], 'timezone': None}
     date = (datetime.now(timezone.utc) + timedelta(days=3)).date().isoformat()
-    interval = {'mode': 'interval', 'hours': 3, 'date': date, 'times': ['14:15']}
+    interval = {'mode': 'interval', 'timezone': 'Europe/Lisbon', 'hours': 3, 'date': date, 'times': ['14:15']}
     assert pilot_client.put('/api/schedule', headers=alice, json=interval).json() == interval
     with workspace_scope('user_alice'), store.db() as conn:
         anchor = store.search_rule(conn)['anchor']
@@ -265,10 +265,11 @@ def test_schedule_crud(pilot_client, pilot_accounts):
     saved_cron = pilot_client.put('/api/schedule', headers=alice, json=cron).json()
     assert saved_cron['expression'] == cron['expression'] and saved_cron['next_run']
     assert pilot_client.get('/api/schedule', headers=alice).json()['expression'] == cron['expression']
-    assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': []}
-    assert pilot_client.put('/api/schedule', headers=alice, json={'times': []}).json() == {'times': []}
+    assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': [], 'timezone': None}
+    assert pilot_client.put('/api/schedule', headers=alice, json={'times': []}).json() == {'times': [], 'timezone': 'Europe/Lisbon'}
     with workspace_scope('user_alice'), store.db() as conn:
-        assert store.search_rule(conn) is None
+        rule = store.search_rule(conn)
+        assert rule['mode'] == 'daily' and rule['times'] == []
 
 
 def test_onboarding_reflects_saved_profile_and_search_preferences(disposable_database):
@@ -279,7 +280,7 @@ def test_onboarding_reflects_saved_profile_and_search_preferences(disposable_dat
         assert api.latest_run(include_onboarding=True)['onboarding'] == {
             'brief_saved': False, 'has_evidence': False, 'search_completed': False, 'hidden': False,
         }
-        api.update_criteria(api.SearchCriteria(**{**defaults, 'skills': ['Build production pipelines']}))
+        api.update_criteria(api.SearchCriteria(**{**defaults, 'residence': 'PT', 'salary_minimum': 60000, 'skills': ['Build production pipelines']}))
         assert api.latest_run(include_onboarding=True)['onboarding']['brief_saved']
         api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
         assert api.latest_run(include_onboarding=True)['onboarding']['has_evidence']
@@ -303,7 +304,7 @@ def test_onboarding_uses_saved_profile_and_discovery_history(disposable_database
 
     with store.bind_workspace(workspace_id):
         defaults = api.get_criteria()
-        api.update_criteria(api.SearchCriteria(**{**defaults, 'skills': ['Build production pipelines']}))
+        api.update_criteria(api.SearchCriteria(**{**defaults, 'residence': 'PT', 'salary_minimum': 60000, 'skills': ['Build production pipelines']}))
         api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
         checked = {'id': 'hn:jobs', 'state': 'ok', 'seen': 0}
         failed = {'id': 'hn:jobs', 'state': 'error'}
@@ -335,6 +336,9 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
     for subject, schedule in [('user_alice', 'bad'), ('user_bob', '08:30')]:
         with store.bind_workspace(new_workspace(subject)), store.db() as conn:
             conn.execute('UPDATE profile SET search_times=%s', ([schedule],))
+            store.save_profile(conn, {"facts": [], "languages": [], "criteria": {
+                "residence": "BR", "salary_minimum": 80000, "skills": ["Build data pipelines"],
+            }})
     monkeypatch.setattr(worker, 'work_once', lambda _: False)
     now = datetime(2026, 12, 1, 9, tzinfo=ZoneInfo('America/Sao_Paulo'))
     with ThreadPoolExecutor(max_workers=2) as pool, ThreadPoolExecutor(max_workers=2) as workspaces:

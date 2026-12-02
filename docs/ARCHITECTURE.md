@@ -18,7 +18,7 @@ The worker refreshes watched boards and verifies leads against live employer pos
 
 Postings from different sources can resolve to the same opening through the ATS requisition or exact application URL. Successful board reads update presence. Failed reads and drops in search ranking preserve the last known state. For an opening awaiting a decision, changes to the posting, profile, policy, or model configuration can queue a new assessment. Application decisions have their own history.
 
-The search brief describes the work the candidate wants. Confirmed résumé facts and manual entries supply experience evidence through full-text and vector retrieval. The model cites posting text and relevant profile facts and interprets conflicting work modes and location-specific pay terms. Code compares grounded pay with the chosen minimum. A second model check confirms a quoted pay cap before it can screen out an opening. LangGraph can look for eligibility evidence or pause for a candidate answer.
+The search brief describes the work the candidate wants. Screening receives the entire saved profile, including structured work history, education, certifications, languages, and manual facts. The model cites posting text and relevant profile facts and interprets conflicting work modes and location-specific pay terms. Code compares grounded pay with the chosen minimum. A second model check confirms a quoted pay cap before it can screen out an opening. LangGraph can look for eligibility evidence or pause for a candidate answer.
 
 ## Recovery and isolation
 
@@ -33,7 +33,7 @@ Expose the web service over HTTPS. Keep FastAPI and Postgres on the private netw
 | Services | Settings |
 | --- | --- |
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
-| API, worker | `DATABASE_URL` pointing to the same dedicated pgvector database |
+| API, worker | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
 | API, worker | `ROLEWATCH_MODEL` and its provider credentials for model-powered résumé review and job assessment |
 | Web | `API_ORIGIN` pointing to FastAPI, `ROLEWATCH_AUTH_CALLBACK_URL`, and a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters |
 | Web, API | `WORKOS_CLIENT_ID` and `WORKOS_ISSUER` |

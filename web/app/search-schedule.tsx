@@ -5,10 +5,10 @@ import { apiQuery, send } from './api-client';
 type Frequency = 'paused' | 'daily' | 'weekly' | 'interval' | 'once' | 'cron';
 type Schedule = {
   mode?: Exclude<Frequency, 'paused'>; times?: string[]; weekdays?: number[]; hours?: number;
-  date?: string; expression?: string; next_run?: string;
+  date?: string; expression?: string; next_run?: string; timezone?: string | null;
 };
 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const zone = 'America/Sao_Paulo';
+const timeZones = Intl.supportedValuesOf('timeZone');
 
 function describe(schedule: Schedule) {
   if (schedule.mode === 'interval') {
@@ -18,7 +18,7 @@ function describe(schedule: Schedule) {
   if (schedule.mode === 'weekly') return `Searches on ${schedule.weekdays?.map(day => days[day]).join(', ')} at ${schedule.times?.[0]}.`;
   if (schedule.mode === 'once') return `One-time search on ${schedule.date} at ${schedule.times?.[0]}.`;
   if (schedule.mode === 'cron') {
-    const next = new Intl.DateTimeFormat('en', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' });
+    const next = new Intl.DateTimeFormat('en', { timeZone: schedule.timezone ?? undefined, dateStyle: 'medium', timeStyle: 'short' });
     return schedule.next_run ? `Next scheduled search ${next.format(new Date(schedule.next_run))}.` : 'Cron schedule enabled.';
   }
   return schedule.times?.length ? `Scheduled daily at ${schedule.times.join(', ')}.` : 'Scheduled searches are paused.';
@@ -34,6 +34,8 @@ export function SearchSchedule() {
     frequency: saved?.mode ?? (saved?.times?.length ? 'daily' : 'paused'),
   };
   const { frequency, weekdays = [], hours, date = '', expression = '' } = form;
+  const zone = form.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const zones = [...new Set(['UTC', ...timeZones, zone, ...(saved?.timezone ? [saved.timezone] : [])])].sort();
   const times = form.times?.length ? form.times : ['09:00'];
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -48,7 +50,7 @@ export function SearchSchedule() {
       else if (frequency === 'once') request = { mode: frequency, times: [times[0]], date };
       else if (frequency === 'cron') request = { mode: frequency, expression };
       else request = { times: frequency === 'paused' ? [] : times };
-      return send<Schedule>('schedule', 'PUT', request);
+      return send<Schedule>('schedule', 'PUT', { ...request, timezone: zone });
     },
     onSuccess: async (schedule) => {
       await queryClient.cancelQueries({ queryKey: ['schedule'] });
@@ -59,7 +61,6 @@ export function SearchSchedule() {
   const error = save.error ?? loadError;
 
   return <section className="page-section schedule" aria-label="Search schedule">
-    <p>Times are in São Paulo.</p>
     {!saved && !error && <p role="status">Loading schedule…</p>}
     {saved && <p role="status">{describe(saved)}</p>}
     {error && <p role="alert">{error.message}</p>}
@@ -72,6 +73,11 @@ export function SearchSchedule() {
           <option value="interval">Every N hours</option>
           <option value="once">Once</option>
           <option value="cron">Cron</option>
+        </select>
+      </label>
+      <label>Time zone
+        <select value={zone} onChange={event => setDraft({ ...form, timezone: event.target.value })}>
+          {zones.map(name => <option key={name} value={name}>{name}</option>)}
         </select>
       </label>
       {frequency === 'weekly' && <fieldset className="schedule-days">

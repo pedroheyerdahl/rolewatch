@@ -89,8 +89,7 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     def fetch(url, payload=None):
         calls.append((url, payload))
         if payload is not None:
-            if payload["searchText"] != "Brazil":
-                return {"total": 0, "jobPostings": []}
+            assert not payload.get("searchText")
             req = "JR1234" if payload["offset"] == 0 else "JR5678"
             return {"total": 2, "jobPostings": [{"externalPath": "/job/NY/Agent-Engineer_" + req}]}
         return {"jobPostingInfo": {"jobReqId": url.rsplit("_", 1)[-1], "title": "Agent Engineer",
@@ -98,8 +97,10 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
                 "jobDescription": "<p>Own production agent orchestration.</p>", "startDate": "2026-11-20"}}
 
     monkeypatch.setattr(collector, "_fetch_json", fetch)
-    postings = collector.collect(board)
+    postings = collector.collect(board, known_urls=[public])
     assert {posting["key"].rsplit(":", 1)[-1] for posting in postings} == {"jr1234", "jr5678"}
+    assert len([call for call in calls if call[1] is not None]) == 2
+    assert len([call for call in calls if call[1] is None]) == 2
     calls.clear()
     opening, = collector.collect(board, exact_urls=[public])
     assert opening["key"] == key and opening["description"] == "Own production agent orchestration."
@@ -143,18 +144,21 @@ def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch
     def fetch(url):
         if "?" in url:
             args = parse_qs(urlsplit(url).query)
-            content = [{"id": "744000000000001"}] if args.get("country") == ["br"] else []
-            return {"totalFound": len(content), "content": content}
-        assert url == board["url"] + "/744000000000001"
-        return {"id": "744000000000001", "name": "Staff Data Engineer", "postingUrl": public,
+            assert set(args) == {"offset", "limit"}
+            content = [{"id": "744000000000001"}] if args["offset"] == ["0"] else [{"id": "744000000000002"}]
+            return {"totalFound": 2, "content": content}
+        req = url.rsplit("/", 1)[-1]
+        return {"id": req, "name": "Staff Data Engineer", "postingUrl": public.replace("744000000000001", req),
                 "location": {"fullLocation": "São Paulo, Brazil", "hybrid": True, "remote": True},
                 "jobAd": {"sections": {
                     "jobDescription": {"title": "Responsibilities", "text": "<p>Own data architecture.</p>"},
                     "qualifications": {"title": "Qualifications", "text": "<p>Production data platforms.</p>"}}}}
 
     monkeypatch.setattr(collector, "_fetch_json", fetch)
-    opening, = collector.collect(board)
-    assert opening["key"] == key and opening["workplace"] == "hybrid"
+    openings = collector.collect(board)
+    assert len(openings) == 2
+    opening = next(row for row in openings if row["key"] == key)
+    assert opening["workplace"] == "hybrid"
     assert "Own data architecture." in opening["description"] and "Production data platforms." in opening["description"]
 
 

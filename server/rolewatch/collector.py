@@ -290,7 +290,7 @@ def _fetch_json(url: str, payload=None, *, timeout=25):
     return json.loads(_fetch(url, "application/json", payload, timeout=timeout))
 
 
-def collect(source: dict, *, exact_urls=(), known_urls=(), residence="BR") -> list[dict]:
+def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
@@ -299,7 +299,7 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), residence="BR") -> li
         return adapter.collect_board(source)
     if adapter.fetch_detail:
         exact = _exact_routes(source, exact_urls or known_urls, strict=bool(exact_urls))
-        targets = (adapter.detail_targets(source, exact, residence, exact_only=bool(exact_urls))
+        targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls))
                    if adapter.detail_targets else sorted(exact.values()))
         with ThreadPoolExecutor(max_workers=3) as pool:
             rows = [row for row in pool.map(partial(adapter.fetch_detail, source), targets) if row is not None]
@@ -484,17 +484,15 @@ _TYPES = {
     "temporary": "temporary", "fixedterm": "temporary", "intern": "internship",
     "internship": "internship", "volunteer": "volunteer", "other": "other",
 }
-_EMPLOYMENT_LABEL = re.compile(
-    r"^[ \t]*(?:employment type|job type|time type|contract type|schedule):[ \t]*(.+)$", re.I | re.M,
-)
+EMPLOYMENT_HOURS = {"full-time", "part-time"}
+EMPLOYMENT_ARRANGEMENTS = set(_TYPES.values()) - EMPLOYMENT_HOURS
 
 
-def posting_employment(raw, description):
-    """Read employment types from board metadata and explicit description labels."""
+def posting_employment(raw):
+    """Read employment types from structured board metadata."""
     candidates = [raw.get(key) for key in ("employmentType", "typeOfEmployment", "timeType")]
     if isinstance(categories := raw.get("categories"), dict):
         candidates.append(categories.get("commitment"))
-    candidates.extend(_EMPLOYMENT_LABEL.findall(description))
     types, labels = set(), []
     for value in candidates:
         if isinstance(value, dict):
@@ -618,10 +616,6 @@ def _board_lead(kind, name, board, req):
     return {"kind": kind, "name": name, "url": validate_source(kind, board)}, req.lower()
 
 
-def _board_search_terms(residence):
-    return _COUNTRIES["names"].get(residence, residence), "Worldwide remote"
-
-
 def _structured_pay(raw):
     return _structured_salary(raw.get("baseSalary"))
 
@@ -743,14 +737,13 @@ def _workable_openings(rows):
     yield from unkeyed
 
 
-def _smart_targets(source, exact, residence, *, exact_only):
+def _smart_targets(source, exact, *, exact_only):
     targets = set(exact)
     if not exact_only:
         board = source["url"]
-        for params in ({"country": residence.lower()}, *({"q": query} for query in _board_search_terms(residence))):
-            for row in _pages(lambda offset: _fetch_json(board + "?" + urlencode(
-                {**params, "offset": offset, "limit": 100})), "content", "totalFound", lambda row: row["id"]):
-                targets.add(str(row["id"]))
+        for row in _pages(lambda offset: _fetch_json(board + "?" + urlencode(
+            {"offset": offset, "limit": 100})), "content", "totalFound", lambda row: row["id"]):
+            targets.add(str(row["id"]))
     return sorted(targets)
 
 
@@ -780,7 +773,7 @@ def _smart_detail(source, req):
             "place_labels": [label], "workplaceType": workplace, "first_published": data.get("releasedDate")}
 
 
-def _breezy_targets(source, exact, residence, *, exact_only):
+def _breezy_targets(source, exact, *, exact_only):
     rows = _fetch_json(source["url"])
     if not isinstance(rows, list) or not all(isinstance(row, dict) and row.get("id") for row in rows):
         raise ValueError("Invalid Breezy board response")
@@ -857,18 +850,17 @@ def _workday_lead(parts, path):
     return None
 
 
-def _workday_targets(source, exact, residence, *, exact_only):
+def _workday_targets(source, exact, *, exact_only):
     targets = {"/job/" + path.split("/job/", 1)[1] for path in exact.values()}
     if not exact_only:
         board = source["url"]
-        for query in _board_search_terms(residence):
-            for row in _pages(lambda offset: _fetch_json(board, {"limit": 20, "offset": offset,
-                              "searchText": query, "appliedFacets": {}}), "jobPostings", "total",
-                              lambda row: row["externalPath"]):
-                path = row["externalPath"]
-                if not isinstance(path, str) or not path.startswith("/job/"):
-                    raise ValueError("Invalid Workday listing path")
-                targets.add(path)
+        for row in _pages(lambda offset: _fetch_json(board, {"limit": 20, "offset": offset,
+                          "searchText": "", "appliedFacets": {}}), "jobPostings", "total",
+                          lambda row: row["externalPath"]):
+            path = row["externalPath"]
+            if not isinstance(path, str) or not path.startswith("/job/"):
+                raise ValueError("Invalid Workday listing path")
+            targets.add(path)
     return sorted(targets)
 
 
@@ -946,7 +938,7 @@ def _teamtailor_feed(source):
     return _normalize_board_rows(source, rows)
 
 
-def _index_targets(source, exact, residence, *, exact_only, suffix=""):
+def _index_targets(source, exact, *, exact_only, suffix=""):
     if not exact_only:
         index = source["url"] + suffix
         parser = _JobBoardHTML()

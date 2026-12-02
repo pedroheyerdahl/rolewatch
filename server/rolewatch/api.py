@@ -19,13 +19,13 @@ from .calibration import review_scores
 from .collector import SOURCE_KINDS, watchable_board
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, LEGACY_EMPLOYER_REGIONS, SearchCriteria, Term,
-    criteria_from, has_retired_employer_exclusions,
+    criteria_from, has_retired_employer_exclusions, search_setup_error,
 )
 from .discovery import suggest_search_targets
 from .queues import DEMO_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, OPEN, REAL_JOB, SCREENED_OUT, TO_REVIEW, VISIBLE
-from .schedule import SEARCH_ZONE, SearchSchedule, public_schedule
+from .schedule import LEGACY_SEARCH_ZONE, SearchSchedule, public_schedule
 from .store import (COMPANY_NAME_KEY_SQL, STATUSES, add_source, bind_connection_pool, connection_pool, db, enqueue_run, inbox_onboarding,
-                    initialize, initialize_pilot, profile_data, record_status, save_profile, search_rule, search_times)
+                    initialize, initialize_pilot, profile_data, record_status, save_profile, saved_criteria, search_rule, search_times)
 
 
 @asynccontextmanager
@@ -125,18 +125,18 @@ class BlockCompanyRequest(BaseModel):
 def get_schedule():
     with db() as conn:
         if rule := search_rule(conn):
-            return public_schedule(rule, now=datetime.now(SEARCH_ZONE))
-        return {"times": search_times(conn)}
+            return public_schedule(rule, now=datetime.now(timezone.utc))
+        times = search_times(conn)
+        return {"times": times, "timezone": LEGACY_SEARCH_ZONE.key if times else None}
 
 
 @app.put("/api/schedule")
 def set_schedule(schedule: SearchSchedule):
     with db() as conn:
-        if schedule.mode == "daily":
-            conn.execute("UPDATE profile SET search_times=%s, data=data - 'search_schedule'", (schedule.times,))
-            return {"times": schedule.times}
         previous = search_rule(conn, lock=True)
-        now = datetime.now(SEARCH_ZONE)
+        now = datetime.now(timezone.utc)
+        if not previous and search_times(conn):
+            now = now.astimezone(LEGACY_SEARCH_ZONE)
         try:
             rule = schedule.stored(now, previous=previous)
         except ValueError as exc:
@@ -189,7 +189,7 @@ WORK_LOCATION_JOIN = f"""
         CASE WHEN {DEMO_JOB} THEN j.posting->'work_location' END) AS finding) saved
     CROSS JOIN LATERAL (SELECT ARRAY(SELECT jsonb_array_elements_text(saved.finding->'places')) AS names,
         CASE COALESCE(saved.finding->>'arrangement',
-            CASE WHEN a.result->>'location_scope'='brazil' AND a.result ? 'remote_evidence' THEN 'remote'
+            CASE WHEN {LOCATION_SCOPE}='eligible' AND a.result ? 'remote_evidence' THEN 'remote'
                  ELSE j.posting->>'workplace' END)
         WHEN 'remote' THEN 'Remote' WHEN 'hybrid' THEN 'Hybrid' WHEN 'onsite' THEN 'On-site' END AS mode) geo
     CROSS JOIN LATERAL (SELECT
@@ -242,7 +242,7 @@ def job_choices(params):
                 {entry_date}
             {JOBS} {WORK_LOCATION_JOIN} WHERE {IN_WORKSPACE} AND ({QUEUE_FILTERS[params["queue"]]})
               AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
-                   CASE {LOCATION_SCOPE} WHEN 'brazil' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
+                   CASE {LOCATION_SCOPE} WHEN 'eligible' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
               AND strpos(lower(j.title || ' ' || j.company), lower(%(q)s)) > 0
               AND (%(pay)s::text IS NULL OR (lower(trim(coalesce({SALARY},''))) NOT IN ('','not disclosed','undisclosed')) = (%(pay)s='published'))
         ), choices AS (
@@ -498,6 +498,9 @@ def application(job_id: str, request: ApplicationRequest, workspace: Workspace =
 def run(request: RunRequest):
     with db() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(111917)")
+        if request.kind in ("search", "live"):
+            if error := search_setup_error(saved_criteria(conn)):
+                raise HTTPException(422, error)
         existing = conn.execute(
             "SELECT id FROM runs WHERE kind=%s AND state IN ('running','queued','screening') LIMIT 1", (request.kind,),
         ).fetchone()
@@ -687,7 +690,7 @@ def countries(include_regions: bool = False):
 @app.get("/api/criteria")
 def get_criteria():
     with db() as conn:
-        return criteria_from(profile_data(conn))
+        return saved_criteria(conn)
 
 
 @app.post("/api/profile/work-suggestions")
@@ -707,16 +710,15 @@ def work_suggestions(request: SearchTargetPrompt):
 
 @app.put("/api/criteria")
 def update_criteria(criteria: SearchCriteria):
-    # Titles only guide discovery. Screening matches a posting against the wanted work.
-    # Checked on save only, so criteria saved before this rule still load.
-    if not criteria.skills:
-        raise HTTPException(422, "Add the work you want.")
+    settings = criteria.model_dump()
+    if error := search_setup_error(settings):
+        raise HTTPException(422, error)
     with db() as conn:
         from .store import assessment_mode, settle_run, version_posting
         old = profile_data(conn, lock=True)
-        updated = {**old, "criteria": criteria.model_dump()}
+        updated = {**old, "criteria": settings}
         save_profile(conn, updated)
-        if criteria_from(old) != criteria.model_dump() or has_retired_employer_exclusions(old.get("criteria", {})):
+        if criteria_from(old) != settings or has_retired_employer_exclusions(old.get("criteria", {})):
             jobs = conn.execute(f"SELECT j.posting FROM jobs j WHERE {REAL_JOB} AND ({OPEN})").fetchall()
             if jobs:
                 run_id = enqueue_run(conn, "live")
@@ -726,7 +728,7 @@ def update_criteria(criteria: SearchCriteria):
                                 seen=%s,new_versions=%s WHERE id=%s""",
                              (Jsonb([{"id": "criteria", "state": "ok"}]), len(jobs), count, run_id))
                 settle_run(conn, run_id, collected=True)
-    return criteria.model_dump()
+    return settings
 
 
 def preview_resume(text, filename: str):

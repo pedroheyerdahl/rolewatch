@@ -8,6 +8,17 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
     expect(reset.ok()).toBe(true);
     await page.goto('/?view=profile&onboarding=1');
     const experience = 'Built production retrieval services and shipped a hybrid search API.';
+    await page.route('**/api/profile/resume/preview', async route => {
+      expect(route.request().postDataBuffer()?.subarray(0, 4).toString()).toBe('%PDF');
+      return route.fulfill({ json: {
+        filename: 'resume.pdf', candidates: [], unassigned_candidates: [], retired: [],
+        skills: ['Python', 'Qdrant'], languages: ['English'],
+        work_history: [{ id: 'work_history-fixture', title: 'Staff Engineer', company: 'Example Co',
+          location: 'Remote', period: '2020 – Present', responsibilities: [experience] }],
+        education: [{ id: 'education-fixture', name: 'BSc Computer Science', organization: 'Example University', period: '' }],
+        certifications: [{ id: 'certification-fixture', name: 'AWS Solutions Architect', organization: '', period: '' }],
+      } });
+    });
     const document = await page.context().newPage();
     await document.setContent(`<main style="font: 14px sans-serif">${[
       'Work History', 'Staff Engineer', 'Example Co, Remote 2020 – Present', `• ${experience}`,

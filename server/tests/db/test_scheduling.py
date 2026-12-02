@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from rolewatch import worker
-from rolewatch.schedule import SEARCH_ZONE, SearchSchedule
+from rolewatch.schedule import LEGACY_SEARCH_ZONE, SearchSchedule
 
 @pytest.mark.parametrize("morning_finished", [False, True])
 def test_evening_collection_runs_after_a_morning_search_spans_the_slot(monkeypatch, morning_finished, conn):
@@ -52,7 +52,7 @@ def test_a_missed_calendar_search_runs_once_after_worker_restart(monkeypatch, co
     {"mode": "cron", "expression": "15 9 * * *"},
 ])
 def test_first_recurring_search_queues_at_the_scheduled_minute(monkeypatch, settings, conn):
-    saved_at = datetime(2026, 11, 19, 8, tzinfo=SEARCH_ZONE)
+    saved_at = datetime(2026, 11, 19, 8, tzinfo=LEGACY_SEARCH_ZONE)
     start = saved_at.replace(hour=9, minute=15)
     rule = SearchSchedule(**settings).stored(saved_at)
     conn.execute("ALTER TABLE runs ALTER COLUMN created_at SET DEFAULT '2026-11-19 12:15:00+00'")
@@ -66,8 +66,26 @@ def test_first_recurring_search_queues_at_the_scheduled_minute(monkeypatch, sett
 
 
 def test_saved_schedule_overrides_the_environment_and_can_pause(api_client):
-    assert api_client.get("/api/schedule").json() == {"times": ["08:00", "19:00"]}
+    assert api_client.get("/api/schedule").json() == {"times": ["08:00", "19:00"], "timezone": "America/Sao_Paulo"}
     assert api_client.put("/api/schedule", json={"times": ["25:30"]}).status_code == 422
     for times in (["19:00", "08:00", "08:00"], []):
         assert api_client.put("/api/schedule", json={"times": times}).status_code == 200
         assert api_client.get("/api/schedule").json()["times"] == sorted(set(times))
+
+
+def test_scheduled_search_waits_for_saved_search_preferences(monkeypatch, conn, api_client):
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(worker, "prune_completed_checkpoints", lambda _: None)
+    zone = ZoneInfo("Asia/Tokyo")
+    assert api_client.put("/api/schedule", json={"times": ["09:00"], "timezone": zone.key}).status_code == 200
+    tomorrow = (datetime.now(zone) + timedelta(days=1)).date()
+    due = datetime.combine(tomorrow, time(9), tzinfo=zone)
+    state = worker.WorkerState(due - timedelta(hours=1))
+    worker.check_schedule(state, due, 0)
+    assert not conn.execute("SELECT 1 FROM runs").fetchone()
+
+    assert api_client.put("/api/criteria", json={
+        "residence": "JP", "salary_minimum": 60000, "skills": ["Build data pipelines"],
+    }).status_code == 200
+    worker.check_schedule(state, due + timedelta(seconds=30), 30)
+    assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "search"}]

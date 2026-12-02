@@ -19,24 +19,23 @@ def test_public_url_rejects_unsafe_or_implausible_hosts(url):
     assert public_url(url) is None
 
 
-def test_page_verification_requires_literal_evidence_and_the_employer_domain(monkeypatch):
+def test_page_verification_requires_literal_evidence(monkeypatch):
     monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
     page = ("We at Acme need a Data Engineer. Build data pipelines from Remote, Brazil. "
             "[Apply now](https://careers.acme.com/apply?id=23&utm_source=web)", "Data Engineer | Acme")
     posting_url = "https://jobs.acme.co.uk/openings/23"
-    fake_url = "https://acme.co.uk.other.com/openings/23"
     forged_url = "https://acme.com/forged"
     good = dict(title="Data Engineer", employer="Acme", duty="Build data pipelines", apply="Apply now",
                 application_link=0, location="Remote, Brazil")
 
     def read(messages):
         assert "untrusted" in verify_pages.__doc__
-        assert [r["url"] for r in json.loads(messages[-1][1])] == [posting_url, fake_url, forged_url]
-        return Openings(openings=[Opening(page=0, **good), Opening(page=1, **good),
-                                  Opening(page=2, **(good | {"duty": "Invented responsibilities"}))])
+        assert [r["url"] for r in json.loads(messages[-1][1])] == [posting_url, forged_url]
+        return Openings(openings=[Opening(page=0, **good),
+                                  Opening(page=1, **(good | {"duty": "Invented responsibilities"}))])
 
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read))
-    found, _ = verify_pages({posting_url: page, fake_url: page, forged_url: page})
+    found, _ = verify_pages({posting_url: page, forged_url: page})
     assert list(found) == [posting_url]
     assert found[posting_url]["application_url"] == "https://careers.acme.com/apply?id=23"
     assert found[posting_url]["location"] == "Remote, Brazil"
@@ -68,20 +67,16 @@ def test_conflicting_closure_and_opening_preserves_existing_presence(monkeypatch
     assert verify_pages({url: (text, "Data Engineer | Acme")}) == ({}, {})
 
 
-def test_employer_alias_requires_first_party_link_to_exact_posting(monkeypatch):
+@pytest.mark.parametrize(("employer", "url"), [
+    ("Scale AI", "https://scale.com/careers/42"),
+    ("dbt Labs", "https://www.getdbt.com/careers/42"),
+])
+def test_first_party_openings_do_not_require_brand_matching_domain(monkeypatch, employer, url):
     monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
-    listing = "https://careers.northstar.com/jobs/42"
-    owned = "https://northstarlabs.com/careers"
-    page = ("Northstar Labs needs a Data Engineer. Build data pipelines. "
-            f"[Company site]({owned}) [Apply now](https://northstar.com/apply/42)", "Data Engineer | Northstar Labs")
-    opening = Opening(page=0, title="Data Engineer", employer="Northstar Labs", duty="Build data pipelines",
-                      apply="Apply now", application_link=1, location=None)
+    text = f"{employer} needs a Data Engineer. Build data pipelines. Apply now."
+    opening = Opening(page=0, title="Data Engineer", employer=employer, duty="Build data pipelines",
+                      apply="Apply now", application_link=None, location=None)
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(
         invoke=lambda _: Openings(openings=[opening])))
-    monkeypatch.setattr(web_postings, "get_live_pages", lambda urls: {owned: (
-        f"Northstar Labs careers [Data Engineer]({listing})", "Northstar Labs")})
-    postings, _ = verify_pages({listing: page})
-    assert listing in postings
-    monkeypatch.setattr(web_postings, "get_live_pages", lambda urls: {owned: (
-        "Northstar Labs careers", "Northstar Labs")})
-    assert verify_pages({listing: page}) == ({}, {})
+    postings, _ = verify_pages({url: (text, f"Data Engineer | {employer}")})
+    assert url in postings

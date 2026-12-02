@@ -4,7 +4,7 @@ test('opens the schedule from search runs and saves with a keyboard on mobile', 
   await page.route('**/api/schedule', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { times: [] } });
     const schedule = route.request().postDataJSON();
-    expect(schedule).toEqual({ times: ['09:00', '17:30'] });
+    expect(schedule).toEqual({ times: ['09:00', '17:30'], timezone: 'Europe/Lisbon' });
     return route.fulfill({ json: schedule });
   });
   await page.goto('/?view=activity');
@@ -12,6 +12,7 @@ test('opens the schedule from search runs and saves with a keyboard on mobile', 
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   await expect(tabs.getByRole('link', { name: 'Schedule' })).toHaveAttribute('aria-current', 'page');
   await page.getByLabel('Frequency').selectOption('daily');
+  await page.getByLabel('Time zone').selectOption('Europe/Lisbon');
   await page.getByLabel('Time 1', { exact: true }).fill('09:00');
   await page.getByRole('button', { name: 'Add time' }).click();
   await page.getByLabel('Time 2', { exact: true }).fill('17:30');

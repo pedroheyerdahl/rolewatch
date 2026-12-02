@@ -31,6 +31,9 @@ LEADS = [
 def search_stack(api_client, monkeypatch, search_connections):
     """A real database and API with the network replaced by fixed search and board results."""
 
+    assert api_client.put("/api/criteria", json={
+        "residence": "BR", "salary_minimum": 90000, "skills": ["Build production AI systems"],
+    }).status_code == 200
     monkeypatch.setenv("EXA_API_KEY", "stub")
     monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
     calls = {"searches": [], "boards": [], "steps": []}

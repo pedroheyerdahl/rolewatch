@@ -39,17 +39,17 @@ class SearchCriteria(BaseModel):
     titles: list[Term] = Field(default_factory=list, max_length=12)
     skills: list[WorkStatement] = Field(default_factory=list, max_length=24)
     avoid: list[Term] = Field(default_factory=list, max_length=12)
-    residence: str = Field(default="BR", pattern=r"^[A-Z]{2}$")
+    residence: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     authorized: list[str] = Field(default_factory=list)
     employer_locations: list[str] = Field(default_factory=list)
     employment_types: list[EmploymentType] = Field(default_factory=list)
     excluded_posting_languages: list[Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]] = Field(default_factory=list)
     exclude_local_payroll: bool = False
-    salary_minimum: int = Field(default=108_000, gt=0, le=10_000_000)
-    salary_target: int = Field(default=185_000, gt=0, le=10_000_000)
+    salary_minimum: int | None = Field(default=None, gt=0, le=10_000_000)
+    salary_target: int | None = Field(default=None, gt=0, le=10_000_000)
     pay_period: Literal["annual", "monthly"] = "annual"
-    salary_reference: int = Field(default=144_000, gt=0, le=10_000_000)
-    salary_preferred: int = Field(default=185_000, gt=0, le=10_000_000)
+    salary_reference: int | None = Field(default=None, gt=0, le=10_000_000)
+    salary_preferred: int | None = Field(default=None, gt=0, le=10_000_000)
 
     @model_validator(mode="before")
     @classmethod
@@ -57,19 +57,21 @@ class SearchCriteria(BaseModel):
         value = dict(value)
         if value.get("employer_location_mode", "include") != "include":
             value.pop("employer_locations", None)
+        reference = value.get("salary_reference")
+        preferred = value.get("salary_preferred")
         if ("salary_minimum" not in value and "salary_target" not in value
-                and value.get("salary_preferred", 185000) < value.get("salary_reference", 144000)):
+                and reference is not None and preferred is not None and preferred < reference):
             raise ValueError("Preferred salary must be at least the reference.")
-        if "salary_minimum" not in value and "salary_reference" in value:
-            value["salary_minimum"] = round(value["salary_reference"] * 0.75)
-        if "salary_target" not in value and "salary_preferred" in value:
-            value["salary_target"] = value["salary_preferred"]
+        if "salary_minimum" not in value and reference is not None:
+            value["salary_minimum"] = round(reference * 0.75)
+        if "salary_target" not in value and preferred is not None:
+            value["salary_target"] = preferred
         return value
 
     @field_validator("residence")
     @classmethod
     def valid_residence(cls, country):
-        if country not in _COUNTRIES["names"]:
+        if country is not None and country not in _COUNTRIES["names"]:
             raise ValueError("Unknown country")
         return country
 
@@ -102,7 +104,8 @@ class SearchCriteria(BaseModel):
 
     @model_validator(mode="after")
     def consistent(self):
-        if self.salary_target < self.salary_minimum:
+        if (self.salary_target is not None and self.salary_minimum is not None
+                and self.salary_target < self.salary_minimum):
             raise ValueError("Target salary must be at least the minimum.")
         return self
 
@@ -119,3 +122,13 @@ def has_retired_employer_exclusions(criteria: dict) -> bool:
 
 def criteria_from(profile: dict) -> dict:
     return SearchCriteria(**profile.get("criteria", {})).model_dump()
+
+
+def search_setup_error(criteria: dict) -> str | None:
+    if not criteria["residence"]:
+        return "Choose your country of residence in Search preferences."
+    if criteria["salary_minimum"] is None:
+        return "Set your minimum pay in Search preferences."
+    if not criteria["skills"]:
+        return "Add the work you want in Search preferences."
+    return None

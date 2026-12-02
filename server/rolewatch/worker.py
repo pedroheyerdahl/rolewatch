@@ -7,7 +7,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
 from contextlib import nullcontext
 from contextvars import copy_context
 from dataclasses import dataclass
-from datetime import datetime, time as search_time
+from datetime import datetime, time as search_time, timezone
 from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -15,15 +15,15 @@ from langgraph.types import Command
 from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
-from .criteria import criteria_from
+from .criteria import search_setup_error
 from .collector import DETAIL_BOARDS, ats_lead, collect, posting_key
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .exa import discovery_run, verify_leads
 from .graph import build_graph, infer_work_location
 from .queues import REAL_JOB, TO_REVIEW
-from .schedule import SEARCH_ZONE, due_slot
+from .schedule import due_slot, schedule_zone
 from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
-                    initialize, initialize_pilot, posting_id, profile_data, record_presence, record_status, search_rule,
+                    initialize, initialize_pilot, posting_id, profile_data, record_presence, record_status, saved_criteria, search_rule,
                     search_times, settle_run, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
@@ -90,12 +90,11 @@ def source_run(run):
     # Resume finished boards after interruption. Each board commits its receipt and queue together.
     finished = {receipt["id"] for receipt in receipts}
     collect_board = demo_postings if kind == "demo" else collect
-    residence = criteria_from(profile)["residence"] if kind != "demo" else "BR"
     # Limit submissions per group to avoid retaining a whole catalog in memory.
     pending = [source for source in sources if source["id"] not in finished]
     for start in range(0, len(pending), 4):
         with ThreadPoolExecutor(max_workers=4) as pool:
-            fetching = {pool.submit(collect_board, source, **({"residence": residence} if residence != "BR" else {}), **({"known_urls": known[source["id"]]}
+            fetching = {pool.submit(collect_board, source, **({"known_urls": known[source["id"]]}
                 if known[source["id"]] else {})): source for source in pending[start:start + 4]}
             for future in as_completed(fetching):
                 source = fetching[future]
@@ -226,7 +225,7 @@ def scheduled_run(now, started_at, times, rule=None):
         started_at = max(started_at, datetime.fromisoformat(rule["anchor"]))
     if slot is None or (not once and slot < started_at):
         return
-    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    midnight = now.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
     with db() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(111917)")
         due = conn.execute("""
@@ -295,11 +294,13 @@ def check_schedule(state: WorkerState, now: datetime, tick: float):
     with db() as conn:
         rule = search_rule(conn)
         times = [] if rule else [datetime.strptime(value, "%H:%M").time() for value in search_times(conn)]
+        ready = bool(rule or times) and search_setup_error(saved_criteria(conn)) is None
         prune_completed_checkpoints(conn)
     if not rule and state.times is not None and times != state.times:
         state.started_at = now
     state.times = times
-    scheduled_run(now, state.started_at, times, rule)
+    if ready:
+        scheduled_run(now, state.started_at, times, rule)
     state.next_check = tick + 30
 
 
@@ -400,8 +401,7 @@ def backfill_work_locations():
 
 def main():
     logging.basicConfig(level=logging.INFO)
-    timezone = SEARCH_ZONE
-    started_at = datetime.now(timezone)
+    started_at = datetime.now(timezone.utc)
     with db() as ownership, ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS) as pool:
         # The session lock outlives commits and dies with this process.
         if not ownership.execute("SELECT pg_try_advisory_lock(111918) AS acquired").fetchone()["acquired"]:
@@ -412,7 +412,7 @@ def main():
             with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces:
                 dispatcher = PilotDispatcher(pool, workspaces, started_at)
                 while True:
-                    dispatcher.dispatch(datetime.now(timezone), time.monotonic())
+                    dispatcher.dispatch(datetime.now(timezone.utc), time.monotonic())
                     time.sleep(1)
         else:
             with PostgresSaver.from_conn_string(database_url()) as saver:
@@ -420,7 +420,7 @@ def main():
                 graph = build_graph(saver)
                 state = WorkerState(started_at)
                 while True:
-                    check_schedule(state, datetime.now(timezone), time.monotonic())
+                    check_schedule(state, datetime.now(timezone.utc), time.monotonic())
                     if not work_once(pool, graph):
                         time.sleep(1)
 

@@ -1,7 +1,7 @@
 import pytest
 
 from rolewatch.criteria import criteria_from
-from rolewatch.resume import ResumeImport, merge, preview, statements
+from rolewatch.resume import ResumeImport, merge, preview
 
 TEXT = """Skills
 • Rust, robotics and machine learning benchmarks
@@ -18,6 +18,26 @@ EVIDENCE = [
     "Led evaluation for deployed agent workflows.",
 ]
 PROFILE = {"facts": [{"id": "manual", "text": "Led a data modeling project."}], "languages": ["english"]}
+
+
+@pytest.fixture(autouse=True)
+def default_resume_model(monkeypatch):
+    from rolewatch import resume
+    class Model:
+        def invoke(self, messages):
+            text = messages[1][1]
+            if text == 'Skills\nPython, SQL':
+                return {'skills': ['Python', 'SQL']}
+            if 'Apache Flink' in text:
+                return {'skills': ['Python', 'Apache Flink', 'SQL'],
+                    'work_history': [{'title': 'Staff Engineer', 'company': 'Example Company', 'period': '2020 - 2024', 'responsibilities': [EVIDENCE[0]]}],
+                    'education': [{'name': 'BSc Computer Science', 'organization': 'Example University', 'period': '2015 - 2019'}],
+                    'certifications': [{'name': 'Cloud Certificate', 'organization': 'Example Institute', 'period': '2020'}]}
+            return {'experience': EVIDENCE, 'skills': ['Rust'],
+                    'work_history': [{'title': 'Staff Engineer', 'company': 'Example Company'}],
+                    'languages': ['English', 'Portuguese'] if 'Portuguese' in text else []}
+    monkeypatch.setenv('ROLEWATCH_MODEL', 'fixture')
+    monkeypatch.setattr(resume, 'resume_reader', lambda _: Model())
 
 
 def test_imported_experience_leaves_search_targets_for_review():
@@ -39,12 +59,6 @@ def test_resume_builder_imports_past_roles_and_explicit_languages():
     assert criteria_from(saved)["titles"] == []
 
 
-def test_resume_preserves_literal_work_statements_and_skips_skills_lists():
-    assert statements(TEXT) == EVIDENCE
-    proposed = preview(PROFILE, TEXT, "private/folder/resume.pdf")
-    assert proposed["filename"] == "resume.pdf"
-    assert proposed["retired"] == []
-    assert proposed["candidates"][0]["source"] == EVIDENCE[0]
 
 
 def test_model_resume_preview_proposes_grounded_portuguese_experience_and_unlisted_skills(monkeypatch):
@@ -65,22 +79,6 @@ def test_model_resume_preview_proposes_grounded_portuguese_experience_and_unlist
     assert PROFILE["facts"] == [{"id": "manual", "text": "Led a data modeling project."}]
 
 
-@pytest.mark.parametrize("finding", [
-    {"experience": ["Fabricated a production platform migration."], "skills": []},
-    {"experience": [], "skills": ["Kubernetes"]},
-    {"experience": [], "skills": ["Click"]},
-])
-def test_resume_preview_rejects_unsupported_model_suggestions(monkeypatch, finding):
-    from rolewatch import resume
-
-    class Model:
-        def invoke(self, _messages):
-            return finding
-
-    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
-    monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
-    with pytest.raises(ValueError, match="résumé"):
-        preview(PROFILE, "Experiência\nLiderei migração usando ClickHouse para relatórios.", "cv.txt")
 
 
 def test_resume_preview_reports_model_failure(monkeypatch):
@@ -113,25 +111,6 @@ def test_model_resume_reimport_keeps_existing_statements_still_present(monkeypat
     assert proposed["retired"] == []
 
 
-def test_model_resume_preview_preserves_structured_profile_records(monkeypatch):
-    from rolewatch import resume
-
-    text = ("Work History\nStaff Engineer\nExample Co 2020 – Present\n"
-            "• Built production data pipelines with ClickHouse for analytics.\n"
-            "Skills\nClickHouse\nEducation\nExample University\nBSc Computer Science")
-    class Model:
-        def invoke(self, _messages):
-            return {"experience": ["Built production data pipelines with ClickHouse for analytics."],
-                    "skills": ["ClickHouse"]}
-
-    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
-    monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
-    proposed = preview(PROFILE, text, "cv.txt")
-    assert proposed["work_history"][0]["title"] == "Staff Engineer"
-    assert proposed["work_history"][0]["responsibilities"] == ["Built production data pipelines with ClickHouse for analytics."]
-    assert proposed["education"][0]["organization"] == "Example University"
-    assert proposed["skills"] == ["ClickHouse"]
-    assert proposed["unassigned_candidates"] == []
 
 
 def test_resume_reimport_keeps_corrections_and_manual_facts():
@@ -166,8 +145,6 @@ def test_exact_existing_cv_import_does_not_duplicate_a_saved_fact():
 
 
 def test_resume_skills_are_reviewable_matching_facts_and_refresh_preserves_manual():
-    from rolewatch.resume import extract_skills
-    assert extract_skills('Python, SQL and Snowflake; javascript and C++') == ['Python', 'SQL', 'JavaScript', 'Snowflake']
     proposed = preview(PROFILE, 'Skills\nPython, SQL', 'cv.txt')
     assert proposed['skills'] == ['Python', 'SQL']
     saved = merge(PROFILE, ResumeImport(filename='cv.txt', candidates=[], skills=['Python', 'SQL']), 'today')
@@ -221,7 +198,7 @@ def test_structured_resume_import_projects_and_updates_work():
 
 
 def test_reimport_retains_edited_and_manual_structured_rows():
-    parsed = preview(PROFILE, TEXT, 'cv.txt')
+    parsed = {'work_history': [{'id': 'work_history-example', 'title': 'Staff Engineer', 'company': 'Example Company', 'location': '', 'period': '', 'responsibilities': EVIDENCE}], 'education': [{'id': 'education-example', 'name': 'Technical course', 'organization': 'Example University', 'period': ''}], 'certifications': []}
     request = ResumeImport(filename='cv.txt', candidates=[], skills=[], **{key: parsed[key] for key in ('work_history', 'education', 'certifications')})
     saved = merge(PROFILE, request, 'today')
     saved['work_history'][0]['title'] = 'Corrected title'
@@ -239,14 +216,14 @@ def test_reimport_retains_edited_and_manual_structured_rows():
 
 
 def test_reimport_refreshes_unchanged_work_and_its_matching_evidence():
-    parsed = preview(PROFILE, TEXT, 'cv.txt')
+    parsed = {'work_history': [{'id': 'work_history-example', 'title': 'Staff Engineer', 'company': 'Example Company', 'location': '', 'period': '', 'responsibilities': EVIDENCE}], 'education': [], 'certifications': []}
     role = parsed['work_history'][0]
     imported = merge(PROFILE, ResumeImport(filename='cv.txt', candidates=[], work_history=[role]), 'today')
     responsibility = 'Developed and maintained production search APIs.'
     revised = {**role, 'responsibilities': [responsibility]}
     updated = merge(imported, ResumeImport(filename='cv.txt', candidates=[], work_history=[revised]), 'tomorrow')
     assert updated['work_history'] == [revised]
-    assert [fact['text'] for fact in updated['facts'] if fact['id'].startswith('work-')] == [responsibility]
+    assert [fact['text'] for fact in updated['facts'] if fact['id'].startswith('work-')] == ['Work: Staff Engineer · Example Company', responsibility]
 
 
 def test_imported_profile_accepts_more_than_eighty_facts():
@@ -260,66 +237,70 @@ def test_imported_profile_accepts_more_than_eighty_facts():
     assert [fact.text for fact in saved.facts] == expected
 
 
-def test_pdf_ligatures_do_not_hide_section_headings():
-    result = preview(PROFILE, "Education\nExample University\nBSc Computer Science\nCertiﬁcations\nAWS Solutions Architect", "resume.pdf")
-    assert [record["name"] for record in result["education"]] == ["BSc Computer Science"]
-    assert [record["name"] for record in result["certifications"]] == ["AWS Solutions Architect"]
 
 
-def test_school_before_degree_keeps_degree_date_range():
-    result = preview(PROFILE, 'Education\nExample University\nBSc Computer Science | 2015 - 2019', 'cv.txt')
-    assert [(row['name'], row['organization'], row['period']) for row in result['education']] == [
-        ('BSc Computer Science', 'Example University', '2015 - 2019')
-    ]
 
 
-def test_resume_parses_company_location_and_complete_date_ranges():
-    text = '''Experience
-Staff Engineer
-Kilo Code, Remote 2025-12 – Present
-• Built production retrieval services for teams.
-Education
-BSc Forestry
-Institute of Forestry Defense, Brazil 2011-07 – 2020-11
-Languages
-English, Portuguese
 
-Career direction
-Build systems that help teams.
-'''
+
+
+
+def test_model_import_grounds_each_field_and_keeps_valid_portuguese_nursing_records(monkeypatch):
+    from rolewatch import resume
+
+    text = ('Enfermeira Registrada | Hospital Central | 2020 - 2024\n'
+            'Coordenei o cuidado de pacientes em terapia intensiva.\n'
+            'Educação: Enfermagem | Universidade Federal\n'
+            'Certificação: Suporte Avançado de Vida | Conselho de Enfermagem\n'
+            'Idiomas: Português\nHabilidades: Node.js, triagem\n'
+            'Treinei equipes multidisciplinares no atendimento.')
+
+    class Model:
+        def invoke(self, _messages):
+            return {'work_history': [{'title': 'Enfermeira Registrada', 'company': 'Hospital Central',
+                    'location': 'Mars', 'period': '2020 - 2024',
+                    'responsibilities': ['Coordenei o cuidado de pacientes em terapia intensiva.', 'Invented work.']}],
+                    'education': [{'name': 'Enfermagem', 'organization': 'Universidade Federal', 'period': ''}],
+                    'certifications': [{'name': 'Suporte Avançado de Vida', 'organization': 'Conselho de Enfermagem', 'period': ''}],
+                    'languages': ['Português', 'French'], 'skills': ['NodeJS', 'triagem'],
+                    'experience': ['Treinei equipes multidisciplinares no atendimento.']}
+
+    monkeypatch.setenv('ROLEWATCH_MODEL', 'mock')
+    monkeypatch.setattr(resume, 'resume_reader', lambda _: Model())
     result = preview(PROFILE, text, 'cv.txt')
-    role = result['work_history'][0]
-    assert (role['company'], role['location'], role['period']) == ('Kilo Code', 'Remote', '2025-12 – Present')
-    education = result['education'][0]
-    assert (education['name'], education['organization'], education['period']) == ('BSc Forestry', 'Institute of Forestry Defense, Brazil', '2011-07 – 2020-11')
-    assert result['languages'] == ['English', 'Portuguese']
-    inline = preview(PROFILE, 'Experience\nStaff Engineer | Kilo Code, Remote 2025-12 – Present\nLanguages\nEnglish\ndirection', 'cv.txt')
-    role = inline['work_history'][0]
-    assert (role['company'], role['location'], role['period']) == ('Kilo Code', 'Remote', '2025-12 – Present')
-    city = preview(PROFILE, 'Experience\nStaff Engineer\nExample, Inc., São Paulo, Brazil Jan 2022 – Present', 'cv.txt')
-    role = city['work_history'][0]
-    assert (role['company'], role['location'], role['period']) == ('Example, Inc.', 'São Paulo, Brazil', 'Jan 2022 – Present')
-    assert inline['languages'] == ['English']
+    assert result['work_history'][0]['title'] == 'Enfermeira Registrada'
+    assert result['work_history'][0]['location'] == ''
+    assert result['work_history'][0]['responsibilities'] == ['Coordenei o cuidado de pacientes em terapia intensiva.']
+    assert result['education'][0]['name'] == 'Enfermagem'
+    assert result['certifications'][0]['name'] == 'Suporte Avançado de Vida'
+    assert result['languages'] == ['Português']
+    assert result['skills'] == ['triagem']
+    assert result['unassigned_candidates'][0]['source'] == 'Treinei equipes multidisciplinares no atendimento.'
 
 
-def test_normalize_old_imports_preserves_ids_and_edited_records():
-    from copy import deepcopy
-    from rolewatch.resume import normalize_imported_fields
-    from rolewatch.store import digest
-    def old_id(section, *fields):
-        return section + '-' + digest('\0'.join(value.casefold() for value in fields))[:24]
-    role = {'title': 'Engineer', 'company': '', 'period': 'Kilo Code, Remote 2025-12 – Present', 'responsibilities': ['Edited responsibility']}
-    role['id'] = old_id('work_history', role['title'], role['company'], role['period'])
-    edited = {**role, 'id': 'manual', 'period': 'Other, Remote 2020 – 2022'}
-    education = {'name': 'BSc Forestry 2011-07', 'organization': 'Institute', 'period': '2020-11'}
-    education['id'] = old_id('education', education['name'], education['organization'], education['period'])
-    original = {'work_history': [role, edited], 'education': [education], 'languages': ['direction', 'english'], 'resume': {'filename': 'cv.txt'}}
-    before = deepcopy(original)
-    result = normalize_imported_fields(original)
-    assert original == before
-    assert result['work_history'][0] == {**role, 'company': 'Kilo Code', 'location': 'Remote', 'period': '2025-12 – Present'}
-    assert result['work_history'][1] == edited
-    assert result['education'][0] == {**education, 'name': 'BSc Forestry', 'period': '2011-07 – 2020-11'}
-    assert result['languages'] == ['english']
-    assert normalize_imported_fields({'languages': ['direction']})['languages'] == ['direction']
-    assert normalize_imported_fields(result) == result
+def test_profile_facts_include_saved_work_history_details():
+    from rolewatch.resume import profile_facts
+    profile = {**PROFILE, 'work_history': [{'id': 'old', 'title': 'Registered Nurse',
+        'company': 'Central Hospital', 'location': 'Boston', 'period': '2020 - 2024',
+        'responsibilities': []}]}
+    facts = profile_facts(profile)
+    assert any(f['text'] == 'Work: Registered Nurse · Central Hospital · Boston · 2020 - 2024'
+               and f['id'].startswith('work-') for f in facts)
+
+
+def test_model_import_accepts_registered_nurse_role(monkeypatch):
+    from rolewatch import resume
+    class Model:
+        def invoke(self, _messages):
+            return {'work_history': [{'title': 'Registered Nurse', 'company': 'Central Hospital',
+                'responsibilities': ['Provided patient care in the emergency department.']}]}
+    monkeypatch.setattr(resume, 'resume_reader', lambda _: Model())
+    result = preview(PROFILE, 'Registered Nurse | Central Hospital\nProvided patient care in the emergency department.', 'cv.txt')
+    assert result['work_history'][0]['title'] == 'Registered Nurse'
+    assert result['work_history'][0]['responsibilities'] == ['Provided patient care in the emergency department.']
+
+
+def test_resume_preview_requires_configured_model(monkeypatch):
+    monkeypatch.delenv('ROLEWATCH_MODEL')
+    with pytest.raises(RuntimeError, match='Configure a model'):
+        preview(PROFILE, 'Registered Nurse at Central Hospital', 'cv.txt')

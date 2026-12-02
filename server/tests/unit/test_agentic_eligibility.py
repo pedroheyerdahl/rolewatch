@@ -1,5 +1,3 @@
-from contextlib import nullcontext
-
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
@@ -131,8 +129,6 @@ def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeyp
     posting = demo_postings(DEMO_SOURCES[0])[0]
     proof = assessment(remote_quote=posting["location"])
     card = result("needs_review", question) | {"review_question": question}
-    monkeypatch.setattr(graph, "db", nullcontext)
-    monkeypatch.setattr(graph, "retrieve", lambda *_: [])
     monkeypatch.setattr(graph, "evaluate", lambda _: {
         "assessment": card, "eligibility": proof.model_dump(), "model_calls": 1,
     })
@@ -145,7 +141,7 @@ def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeyp
 
 
 @pytest.mark.parametrize("proof", ["posting", "research", "missing"])
-def test_inbox_requires_remote_evidence(monkeypatch, proof):
+def test_inbox_keeps_a_strong_fit_when_remote_eligibility_is_unknown(monkeypatch, proof):
     quote = "For this opening, you can do the job from your home in Pelotas."
     posting = {**demo_postings(DEMO_SOURCES[0])[0], "location": "Bengaluru",
                "description": quote if proof == "posting" else "Build production agents."}
@@ -156,8 +152,6 @@ def test_inbox_requires_remote_evidence(monkeypatch, proof):
         followup["remote"]["source"] = 1
     monkeypatch.setenv("EXA_API_KEY", "stub")
     monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
-    monkeypatch.setattr(graph, "db", nullcontext)
-    monkeypatch.setattr(graph, "retrieve", lambda *_: [])
     monkeypatch.setattr(graph, "evaluate", lambda _: {
         "assessment": result("strong", "Owns production agent engineering."), "eligibility": initial.model_dump(),
     })
@@ -169,7 +163,11 @@ def test_inbox_requires_remote_evidence(monkeypatch, proof):
         {"configurable": {"thread_id": "remote-proof"}},
     )
     assert output.get("model_calls", 0) == (0 if proof == "posting" else 1)
-    assert output["result"]["outcome"] == ("deferred" if proof == "missing" else "strong")
+    assert output["result"]["outcome"] == "strong"
+    if proof == "missing":
+        assert output["result"]["uncertainties"] == [
+            "Remote eligibility from your country of residence is unconfirmed."
+        ]
     if proof != "missing":
         url = posting["url"] if proof == "posting" else source["url"]
         assert output["result"]["remote_evidence"] == {"quote": quote, "source_url": url, "fact_ids": []}
@@ -180,7 +178,7 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
     monkeypatch.setenv("EXA_API_KEY", "stub")
     monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
     posting = demo_postings(DEMO_SOURCES[0])[0]
-    profile = {**DEMO_PROFILE, "criteria": {"employer_locations": ["CA"]}}
+    profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "employer_locations": ["CA"]}}
     remote = "Worldwide remote"
     address = "Our headquarters are in Brazil." if employer_country == "BR" else "Our headquarters are in Canada."
     url = "https://northstarai.com/about"
@@ -190,8 +188,6 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
         calls.append(missing)
         return ({"url": url, "text": address},)
 
-    monkeypatch.setattr(graph, "db", nullcontext)
-    monkeypatch.setattr(graph, "retrieve", lambda *_: [])
     monkeypatch.setattr(graph, "evaluate", lambda _: {
         "assessment": result("needs_review", "Can you attend quarterly meetings?") | {
             "review_question": "Can you attend quarterly meetings?",

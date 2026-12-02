@@ -15,11 +15,10 @@ from langgraph.types import interrupt
 from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
-from .collector import _COUNTRIES, posting_employment
+from .collector import EMPLOYMENT_ARRANGEMENTS, EMPLOYMENT_HOURS, _COUNTRIES
 from .criteria import criteria_from, employer_countries
 from .employer import research
-from .retrieval import retrieve
-from .store import db
+from .resume import profile_facts
 
 LOG = logging.getLogger(__name__)
 
@@ -149,10 +148,15 @@ publisher does not identify the company that employs the candidate.
 Use supplied posting and profile facts only. Copy evidence exactly and contiguously
 from the job description and cite only supplied profile fact IDs. Strong and plausible
 need at least one relevant profile fact and an exact job-description quote. An
-exclusion needs a quoted duty, level, or mandatory requirement conflict. Missing
-retrieval evidence does not prove a missing skill. A skill the candidate says they
+exclusion needs a quoted duty, level, or mandatory requirement conflict. A missing
+profile detail does not establish a missing qualification. A skill the candidate says they
 do not have is a conflict only when the job makes it mandatory. Check explicit
-requirements against the candidate languages and work authorization. Record remote
+requirements against the candidate languages and work authorization. When employment_types
+are selected, interpret the posting's own words for any unresolved employment preference.
+Full-time and part-time describe hours and can both apply to contractors. Treat contract
+form and hours as separate facts. Exclude only if a literal statement rules out every
+selected option. A bare hours label cannot rule out contract work. Record uncertainty if
+the applicable employment terms are unclear. Record remote
 scope and employer origin in eligibility. Use uncertainties only for work and
 applicant fit. Assess fit independently from remote eligibility.
 For pay, copy the complete line or contiguous lines giving an applicable fixed base
@@ -193,7 +197,7 @@ def result(outcome, reason, evidence=None, uncertainties=None):
 
 
 def below_minimum(maximum, minimum, quote, url):
-    if maximum is not None and maximum < minimum:
+    if maximum is not None and minimum is not None and quote and maximum < minimum:
         return result("excluded", "The published comparable annual maximum is below your minimum.",
                       [dict(quote=quote, fact_ids=[], source_url=url)])
     return None
@@ -254,9 +258,10 @@ def facts_gate(posting: dict, profile: dict) -> dict | None:
         return {**result("excluded", "The employer lists this opening as office-based or hybrid.", [evidence]),
                 "location_scope": "excluded", "remote_evidence": evidence}
     criteria = criteria_from(profile)
-    if allowed := criteria["employment_types"]:
-        employment = posting.get("employment") or posting_employment(posting.get("raw") or {}, posting.get("description") or "")
-        if employment and set(employment["types"]).isdisjoint(allowed):
+    if (allowed := set(criteria["employment_types"])) and (employment := posting.get("board_employment")):
+        types = set(employment["types"])
+        groups = (EMPLOYMENT_HOURS, EMPLOYMENT_ARRANGEMENTS)
+        if types.isdisjoint(allowed) and all(group & types for group in groups if group & allowed):
             return result("excluded", "The advertised employment type is outside your preferences.",
                           [dict(quote=employment["quote"], fact_ids=[], source_url=posting.get("url"))])
     if excluded_languages := criteria["excluded_posting_languages"]:
@@ -294,17 +299,28 @@ def grounded_model_result(value, description: str, facts: list[dict]) -> dict:
     if assessment.primary_work == "other" and card["outcome"] != "excluded":
         card = result("excluded", "The primary responsibility is outside the work the search criteria target.",
                       [dict(quote=assessment.central_duty, fact_ids=[])])
+    if card["outcome"] == "excluded":
+        known = {fact["id"] for fact in facts}
+        card["evidence"] = [item for item in card["evidence"]
+                            if item["quote"] in description and set(item["fact_ids"]) <= known]
+        if not card["evidence"]:
+            card = result("needs_review", "The posting does not establish a reason to exclude this opening.",
+                          uncertainties=["Confirm that the opening meets your search requirements."])
     card = validated(card, description, facts)
     question = (assessment.review_question or "").strip()
     if card["outcome"] != "excluded":
-        if assessment.primary_work == "unclear" or (
-                card["outcome"] == "needs_review" and not any(e["fact_ids"] for e in card["evidence"])):
-            card["outcome"] = "deferred"
+        if assessment.primary_work == "unclear":
+            card["outcome"] = "needs_review"
+            card["uncertainties"] = list(dict.fromkeys(
+                [*card["uncertainties"], "The opening’s primary responsibility is unclear."]))
         elif card["outcome"] == "needs_review":
-            if question:
-                card["review_question"] = question
-            else:
-                card["outcome"] = "plausible"
+            if any(e["fact_ids"] for e in card["evidence"]):
+                if question:
+                    card["review_question"] = question
+                else:
+                    card["outcome"] = "plausible"
+            elif question:
+                card["uncertainties"] = list(dict.fromkeys([*card["uncertainties"], question]))
     return {**card, "primary_work": assessment.primary_work, "central_duty": assessment.central_duty}
 
 
@@ -357,14 +373,14 @@ def eligibility_result(card, eligibility, criteria, sources):
         remote = "unknown"
     if not employer_proof:
         country = None
-    data = {**card, "location_scope": "brazil" if remote == "eligible" else remote}
+    data = {**card, "location_scope": remote}
     if remote_proof:
         data["remote_evidence"] = remote_proof
     if work_location := grounded_work_location(eligibility.work_location, sources):
         data["work_location"] = work_location
     if employer_proof:
         data.update(employer_hq_country=country, employer_evidence=employer_proof)
-    if card["outcome"] in ("excluded", "deferred"):
+    if card["outcome"] == "excluded":
         return data
     if remote == "excluded":
         return {**data, "outcome": "excluded", "reason": "The posting rules out remote work from your country of residence.",
@@ -413,8 +429,10 @@ def evaluate(state: State):
         "workplace": posting.get("workplace"),
         "advertised_location": posting.get("location_evidence") or posting.get("location"),
         "sources": posting_sources(posting), "published_pay": posting["salary"],
-        "search_criteria": criteria, "residence_country": _COUNTRIES["names"][criteria["residence"]],
+        "search_criteria": criteria, "residence_country": _COUNTRIES["names"].get(criteria["residence"]),
         "candidate_languages": profile["languages"], "profile_facts": facts,
+        "work_history": profile.get("work_history", []), "education": profile.get("education", []),
+        "certifications": profile.get("certifications", []), "advertised_employment": posting.get("board_employment"),
     }
     if gaps := profile.get("missing_skills"):
         data["candidate_missing_skills"] = gaps
@@ -423,7 +441,7 @@ def evaluate(state: State):
     pay_gate = None
     if posting.get("salary_usd_max") is None and assessment.pay:
         maximum = quoted_annual_usd_maximum(assessment.pay, posting["description"])
-        if maximum is not None and maximum < criteria["salary_minimum"]:
+        if below_minimum(maximum, criteria["salary_minimum"], assessment.pay.quote, posting["url"]):
             try:
                 proof, verification_usage = invoke(reviewer(os.environ["ROLEWATCH_MODEL"], PayConfirmation),
                                                    PAY_CONFIRMATION_PROMPT,
@@ -465,16 +483,16 @@ def assess(state: State):
         card = validated(FIXTURE_ASSESSMENTS[posting["key"]], posting["description"], profile["facts"])
         return {"assessment": card, "result": card, "profile_facts": profile["facts"],
                 **({"review_question": card["reason"]} if card["outcome"] == "needs_review" else {})}
-    if not profile["facts"]:
-        return {"result": result("deferred", "Add verified experience in Profile before asking the model to assess fit.")}
-    with db() as conn:
-        selected = retrieve(conn, profile["facts"], posting["title"] + "\n" + posting["description"], mode)
-    update = evaluate({**state, "profile_facts": selected})
+    facts = profile_facts(profile)
+    if not facts and not profile.get("languages"):
+        return {"result": result("needs_review", "There is no saved profile experience to assess.",
+                                 uncertainties=["Compare the opening’s requirements with your experience."])}
+    update = evaluate({**state, "profile_facts": facts})
     card = update["assessment"]
     decision = eligibility_result(card, Eligibility.model_validate(update["eligibility"]),
                                   criteria_from(profile), posting_sources(posting))
-    return {**update, "result": decision, "profile_facts": selected,
-            **({"review_question": card["review_question"]} if decision["outcome"] == "needs_review" else {})}
+    cited = {fact_id for item in card["evidence"] for fact_id in item["fact_ids"]}
+    return {**update, "result": decision, "profile_facts": [fact for fact in facts if fact["id"] in cited]}
 
 
 def needs_research(state):
@@ -487,9 +505,11 @@ def needs_research(state):
 def check_eligibility(state: State):
     posting = state["input"]["posting"]
     criteria = criteria_from(state["input"]["profile"])
-    country = _COUNTRIES["names"][criteria["residence"]]
+    country = _COUNTRIES["names"].get(criteria["residence"])
     initial = Eligibility.model_validate(state["eligibility"])
     need_remote, need_employer = eligibility_gaps(state["result"], criteria)
+    if not country:
+        return {}
     external = research(posting, country, need_remote=need_remote, need_employer=need_employer,
                         employer_name=state.get("employer_name"))
     if not external:
@@ -510,8 +530,7 @@ def check_eligibility(state: State):
             if ((location := grounded_work_location(followup.work_location, sources))
                     and (location["places"] or "work_location" not in decision)):
                 decision["work_location"] = location
-        question = decision.get("review_question") if decision["outcome"] == "needs_review" else None
-        updates = {"result": decision, "review_question": question}
+        updates = {"result": decision}
     except (APIError, ValueError) as exc:
         LOG.warning("Eligibility follow-up unavailable for %s (%s)", posting["key"], type(exc).__name__)
     return {**updates, **{key: count + state.get(key, 0) for key, count in usage.items()}}
@@ -528,13 +547,11 @@ def human_review(state: State):
 
 
 def finalize_eligibility(state: State):
+    # Keep this node name for assessments checkpointed before the final routing step.
     decision = state["result"]
-    if ("eligibility" in state and decision["location_scope"] == "unknown"
-            and decision["outcome"] in ("strong", "plausible", "needs_review")):
-        return {"result": {**decision, "outcome": "deferred",
-                           "reason": "Remote work from your country of residence could not be confirmed."},
-                "review_question": None}
-    return {}
+    question = (decision.get("review_question") or state.get("review_question")
+                if decision["outcome"] == "needs_review" else None)
+    return {"review_question": question}
 
 
 def build_graph(checkpointer):

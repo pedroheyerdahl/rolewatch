@@ -51,3 +51,15 @@ def test_calendar_and_legacy_daily_slots():
         SearchSchedule(mode="weekly", weekdays=[], times=["08:00"])
     with pytest.raises(ValueError):
         SearchSchedule(mode="once", date="2026-11-29", times=["11:00"]).stored(MONDAY)
+
+
+def test_saved_zone_controls_daily_and_weekly_wall_times():
+    utc = ZoneInfo("UTC")
+    configured = datetime(2026, 12, 1, 0, tzinfo=utc)
+    for settings in ({"times": ["09:00"]}, {"mode": "weekly", "times": ["09:00"], "weekdays": [1]}):
+        rule = SearchSchedule(**settings, timezone="Asia/Tokyo").stored(configured)
+        assert public_schedule(rule)["timezone"] == "Asia/Tokyo"
+        now = datetime(2026, 12, 8, 0, tzinfo=utc)
+        assert due_slot(now, [], rule) == now
+    with pytest.raises(ValueError, match="time zone"):
+        SearchSchedule(timezone="Not/AZone")
