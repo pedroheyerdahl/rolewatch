@@ -112,14 +112,13 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   }, [queryClient, runView, watching]);
 
   const [error, setError] = useState('');
-  const [actionTarget, setActionTarget] = useState('workspace');
   const [notice, setNotice] = useState<{ text: string; undo?: { id: string; version: string; decision_id: number } } | null>(null);
   const clearError = () => setError('');
   const invalidate = (...keys: string[][]) => Promise.all(keys.map(queryKey => queryClient.invalidateQueries({ queryKey })));
   const refreshJob = (id: string) => invalidate(['job', id], ['jobs']);
-  const { mutate: runAction, isPending: busy } = useMutation({
+  const { mutate: runAction, isPending: busy, variables: action } = useMutation({
     mutationFn: ({ action }: { target: string; action: () => Promise<void> }) => action(),
-    onMutate: ({ target }) => { clearError(); setActionTarget(target); setNotice(current => current?.undo ? current : null); },
+    onMutate: () => { clearError(); setNotice(current => current?.undo ? current : null); },
     onError: error => setError(error.message),
   });
 
@@ -218,7 +217,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         {!checklistOwnsSearch && <button id="run-search" disabled={busy || !!activeSearch} onClick={search}>Run search</button>}
       </div>}
     </header>
-    {error && actionTarget === 'workspace' && <div className="error" role="alert">{error}</div>}
+    {error && action?.target === 'workspace' && <div className="error" role="alert">{error}</div>}
     {queryError && <div className="error" role="alert"><span>{queryError}</span>
       <button className="quiet" onClick={() => {
         for (const query of visibleQueries) {
@@ -286,7 +285,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
           </nav>}
         </section>
         {activeSelection ? <SelectedJob key={activeSelection.id} id={activeSelection.id}
-          pollInterval={watching ? POLL_INTERVAL : false} busy={busy} actionError={actionTarget === activeSelection.id ? error : ''} onClose={clearSelection}
+          pollInterval={watching ? POLL_INTERVAL : false} busy={busy} actionError={action?.target === activeSelection.id ? error : ''} onClose={clearSelection}
           onKeep={keep} onApplication={application} onDecide={decide} /> :
           <aside className="jobdetail" aria-label="Job details"><div className="asideempty"><h3>Select a job</h3></div></aside>}
       </div>
