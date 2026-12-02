@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from rolewatch import collector
+from rolewatch import collector, telemetry
 from rolewatch.exa import ats_lead
 
 
@@ -81,7 +81,7 @@ def test_workday_cooldown_pauses_other_tenants_only(workday_http, rate_limits, r
     assert calls[-1] == ("other.wd3.myworkdayjobs.com", "GET", request_times[-1] + cooldown)
 
 
-def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday_http):
+def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday_http, capsys):
     responses, calls, _ = workday_http
     cooldown = {"Retry-After": "60"}
     opening = b'{"jobPostingInfo":{"jobReqId":"JR1","title":"Engineer","jobDescription":"Build pipelines."}}'
@@ -93,7 +93,8 @@ def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday
     # A different provider starts in the next batch.
     checks.append((source("https://jobs.lever.co/fixture/engineer")[0], {}))
 
-    results = list(collector.collect_boards(checks, collector.collect))
+    with telemetry.context(run_id="test-run", workspace_id="test-workspace"):
+        results = list(collector.collect_boards(checks, collector.collect))
 
     assert calls[1] == ("api.lever.co", "GET", 100.0)
     assert calls[2][2] == 160.0
@@ -101,6 +102,10 @@ def test_workday_cooldown_defers_checks_without_delaying_other_providers(workday
     assert sum(len(postings) for _, _, postings, _ in results) == 3
     failures = [failure for _, _, _, failure in results if failure is not None]
     assert len(failures) == 1 and isinstance(failures[0], collector.WorkdayRateLimited)
+    assert list(map(json.loads, capsys.readouterr().out.splitlines())) == [{
+        "message": "provider_failed", "level": "warn", "provider": "workday", "status": 429,
+        "reason": "rate_limited", "run_id": "test-run", "workspace_id": "test-workspace",
+    }] * 2
 
 
 def test_throttled_board_keeps_verified_openings_if_retry_is_incomplete():

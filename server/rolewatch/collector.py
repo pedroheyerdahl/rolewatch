@@ -19,6 +19,8 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .telemetry import event
+
 MAX_RESPONSE_BYTES = 60_000_000
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
 _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
@@ -293,6 +295,7 @@ def _fetch_workday(request, timeout):
                 except HTTPError as error:
                     if error.code != 429:
                         raise
+                    event("provider_failed", level="warn", provider="workday", reason="rate_limited", status=error.code)
                     with error:
                         delay = retry_after_seconds((error.headers or {}).get("Retry-After", ""), default=5)
                     wait = max(_WORKDAY_COOLDOWN if retrying else _WORKDAY_INTERVAL, delay)
