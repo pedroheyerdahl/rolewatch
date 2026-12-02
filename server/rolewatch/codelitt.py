@@ -2,10 +2,33 @@
 from html.parser import HTMLParser
 import re
 
-from .collector import _fetch, _normalize, _plain
-
-BOARD = 'https://hirelitt.codelitt.dev/careers'
+kind = 'codelitt'
+_HOST = 'hirelitt.codelitt.dev'
+BOARD = f'https://{_HOST}/careers'
+route = ((_HOST,), re.compile(r'/(careers)/?'), '')
 _OPENING = re.compile(r'/careers/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})')
+
+
+def lead(parts, path):
+    if parts.hostname == _HOST and (match := _OPENING.fullmatch(path)):
+        return {'name': 'Codelitt', 'kind': kind, 'url': BOARD}, match[1]
+    return None
+
+
+def places(raw):
+    from .collector import _clean_places
+
+    return _clean_places(raw.get('place_labels', []))
+
+
+def description(raw):
+    from .collector import _extended_description
+
+    return _extended_description(raw)
+
+
+def salary(raw, residence):
+    return 'Not disclosed', None
 
 
 class Listing(HTMLParser):
@@ -59,13 +82,21 @@ class Description(HTMLParser):
             self.active = False
 
 
+def _fetch(url, accept):
+    from .collector import _fetch as fetch
+
+    return fetch(url, accept)
+
+
 def _page(url):
     body = _fetch(url, 'text/html')
     return body.decode('utf-8') if isinstance(body, bytes) else body
 
 
 def collect(source, **_):
-    if source.get('kind') != 'codelitt' or source.get('url') != BOARD:
+    from .collector import _normalize, _plain
+
+    if source.get('kind') != kind or source.get('url') != BOARD:
         raise ValueError('Unsupported Codelitt source')
     listing = Listing()
     listing.feed(_page(BOARD))
@@ -83,6 +114,6 @@ def collect(source, **_):
         apply_path = '/careers/' + row['id'] + '/apply'
         raw = {'id': row['id'], 'title': row['title'].strip(), 'url': url,
                'description': text, 'place_labels': [row['location'].strip()],
-               'application_url': 'https://hirelitt.codelitt.dev' + apply_path if apply_path in description.links else None}
+               'application_url': f'https://{_HOST}{apply_path}' if apply_path in description.links else None}
         postings.append(_normalize(source, raw))
     return postings

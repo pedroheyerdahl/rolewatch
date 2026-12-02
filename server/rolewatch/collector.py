@@ -15,6 +15,8 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from . import codelitt
+
 MAX_RESPONSE_BYTES = 60_000_000
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
 _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
@@ -137,7 +139,7 @@ def posting_key(kind: str, board_url: str, requisition: str) -> str:
 def detail_board_lead(parts, path):
     """Resolve a public job on a board that can fetch a single posting."""
     for adapter in ADAPTERS.values():
-        if isinstance(adapter, _DetailAdapter) and (lead := adapter.lead(parts, path)):
+        if lead := adapter.lead(parts, path):
             return lead
     return None
 
@@ -164,8 +166,6 @@ def ats_lead(url: str):
     if embed := greenhouse_embed_url(parts):
         parts = urlsplit(embed)
     path = _opening_path(parts)
-    if parts.hostname == "hirelitt.codelitt.dev" and (match := re.fullmatch(r"/careers/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", path)):
-        return {"name": "Codelitt", "kind": "codelitt", "url": "https://hirelitt.codelitt.dev/careers"}, match[1]
     if parts.hostname == "careers.turing.com" and (match := re.fullmatch(r"/job/(?:apply/)?(\d+)", path)):
         return {"name": "Turing", "kind": "greenhouse",
                 "url": "https://boards-api.greenhouse.io/v1/boards/turing/jobs"}, match[1]
@@ -314,9 +314,6 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), residence="BR") -> li
     source = {**source, "url": validate_source(kind, source.get("url"))}
     if adapter := ADAPTERS.get(kind):
         return adapter.collect(source, exact_urls=exact_urls, known_urls=known_urls, residence=residence)
-    if kind == "codelitt":
-        from .codelitt import collect as collect_codelitt
-        return collect_codelitt(source)
     return _collect_detail_board(source, exact_urls, known_urls, residence)
 
 
@@ -665,6 +662,7 @@ def _salary(kind, raw, residence="BR"):
 class Adapter(Protocol):
     kind: str
 
+    def lead(self, parts, path: str) -> tuple[dict, str] | None: ...
     def places(self, raw: dict) -> list[str]: ...
     def description(self, raw: dict) -> str: ...
     def salary(self, raw: dict, residence: str) -> tuple[str, float | None]: ...
@@ -672,6 +670,9 @@ class Adapter(Protocol):
 
 
 class _PostingFields:
+    def lead(self, parts, path):
+        return None
+
     def places(self, raw):
         return _clean_places(raw.get("place_labels", []))
 
@@ -1143,7 +1144,7 @@ ADAPTERS: dict[str, Adapter] = {
         _BreezyAdapter(),
         _WorkdayAdapter(),
         _TeamtailorAdapter(),
-        _StriderAdapter(), _AgileEngineAdapter(), _HowdyAdapter(),
+        codelitt, _StriderAdapter(), _AgileEngineAdapter(), _HowdyAdapter(),
     )
 }
 _ROUTES.update({adapter.kind: adapter.route for adapter in ADAPTERS.values() if isinstance(adapter, _CareerIndexAdapter)})
