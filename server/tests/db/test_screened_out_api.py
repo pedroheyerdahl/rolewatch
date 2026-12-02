@@ -39,7 +39,9 @@ def test_screened_queue_only_lists_restorable_jobs(api_client, screened_jobs):
     assert {r["id"] for r in rows} == {"geo"}
     geo = api_client.get("/api/jobs/geo").json()
     assert geo["reason"] and geo["evidence"][0]["quote"] == "Must live in the US"
-    assert api_client.get("/api/jobs/oldverify").json()["evidence"] == []
+    legacy = api_client.get("/api/jobs/oldverify").json()
+    assert legacy["evidence"] == []
+    assert legacy["location_scope"] == "eligible"
     assert api_client.post("/api/jobs/declined/restore", json={"version": version_for("declined")}).status_code == 409
     assert api_client.post("/api/jobs/offboard/restore", json={"version": version_for("offboard")}).status_code == 409
     assert api_client.post("/api/jobs/demo/restore", json={"version": version_for("demo")}).status_code == 404
@@ -47,6 +49,7 @@ def test_screened_queue_only_lists_restorable_jobs(api_client, screened_jobs):
     assert api_client.post("/api/jobs/oldverify/restore", json={"version": version_for("oldverify")}).status_code == 409
     inbox = api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]
     assert {row["id"] for row in inbox} == {"oldverify", "remote-unknown"}
+    assert api_client.get("/api/jobs/browse?queue=screened_out&status=Deferred").status_code == 422
     assert api_client.get("/api/jobs/remote-unknown").json()["uncertainties"] == [
         "Remote eligibility from your country of residence is unconfirmed."]
 

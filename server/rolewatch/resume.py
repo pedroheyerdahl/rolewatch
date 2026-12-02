@@ -80,7 +80,7 @@ def resume_reader(name):
     return init_chat_model(name, timeout=40, max_retries=0).with_structured_output(ResumeSuggestions)
 
 
-def mentions_skill(text, name):
+def contains_text(text, name):
     return bool(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text, re.IGNORECASE))
 
 
@@ -100,7 +100,7 @@ Copy every field and responsibility literally from the résumé, including dates
 
     def grounded(value, limit):
         value = " ".join(value.split())
-        return value if value and len(value) <= limit and mentions_skill(normalized, value) else ""
+        return value if value and len(value) <= limit and contains_text(normalized, value) else ""
 
     sections = {}
     for section in ("work_history", "education", "certifications"):
@@ -180,15 +180,6 @@ def existing_fact(facts, source):
                  or (fact["id"].startswith("cv-") and fact["text"].partition(": ")[2].casefold() == target)), None)
 
 
-def retired_facts(profile, retained):
-    facts = {fact["id"]: fact for fact in profile["facts"]}
-    return [
-        {"text": facts[entry["id"]]["text"], "preserved": facts[entry["id"]]["text"] != entry["source"]}
-        for entry in profile.get("resume_evidence", []) if entry["owned"] and entry["id"] in facts
-        and fact_id(entry["source"]) not in retained
-    ]
-
-
 def resume_record_id(section, row):
     fields = ("title", "company", "period") if section == "work_history" else ("name", "organization", "period")
     return section + "-" + digest("\0".join(row.get(field, "").casefold() for field in fields))[:24]
@@ -227,46 +218,41 @@ def preview(profile: dict, text: str, filename: str) -> dict:
     normalized = " ".join(text.split())
     retained = [row["source"] for row in profile.get("resume_evidence", [])
                 if " ".join(row["source"].split()) in normalized]
-    unique_sources = {}
-    assigned = [value for row in sections["work_history"] for value in row["responsibilities"]]
-    for source in [*retained, *sources, *assigned]:
-        unique_sources.setdefault(fact_id(source), source)
-    sources = list(unique_sources.values())
+    sections = {name: list({row["id"]: row for row in values}.values()) for name, values in sections.items()}
+    assigned = {fact_id(text) for row in sections["work_history"] for text in row["responsibilities"]}
+    unassigned = {}
+    for source in (*retained, *sources):
+        key = fact_id(source)
+        if key not in assigned:
+            unassigned.setdefault(key, source)
     retained_skills = [fact["text"][7:] for fact in profile["facts"] if fact["id"].startswith("skill-resume-")
-                       and fact["text"].startswith("Skill: ") and mentions_skill(normalized, fact["text"][7:])]
+                       and fact["text"].startswith("Skill: ") and contains_text(normalized, fact["text"][7:])]
     skills = [*retained_skills, *skills]
     skill_names = {}
     for skill in skills:
         skill_names.setdefault(skill.casefold(), skill)
     candidates = []
-    owned = {entry["id"]: entry["source"] for entry in profile.get("resume_evidence", []) if entry["owned"]}
-    for source in sources[:MAX_CANDIDATES]:
+    for source in list(unassigned.values())[:MAX_CANDIDATES]:
         current = existing_fact(profile["facts"], source)
-        candidates.append({"id": fact_id(source), "source": source, "text": current["text"] if current else source,
-                           "existing": bool(current),
-                           "retire_on_deselect": current["text"] if current and current["id"] in owned and current["text"] == owned[current["id"]] else None})
-    sections = {name: list({row["id"]: row for row in values}.values())[:40] for name, values in sections.items()}
-    return {**sections, "unassigned_candidates": [item for item in candidates if item["source"] not in assigned],
-            "filename": safe_name(filename), "candidates": candidates, "skills": list(skill_names.values())[:80],
-            "languages": list(dict.fromkeys(languages)),
-            "retired": retired_facts(profile, {candidate["id"] for candidate in candidates})}
+        candidates.append({"source": source, "text": current["text"] if current else source})
+    return {**sections, "unassigned_candidates": candidates, "filename": safe_name(filename),
+            "skills": list(skill_names.values())[:80], "languages": list(dict.fromkeys(languages))}
 
 
 def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
     old_sources = {row["id"]: row["source"] for row in profile.get("resume_evidence", []) if row["owned"]}
     selected = {fact_id(row.source): row for row in requested.candidates}
-    structured_import = requested.work_history is not None
-    if len(selected) != len(requested.candidates) or (not structured_import and not selected and requested.skills is None):
+    if len(selected) != len(requested.candidates):
         raise ValueError("Select at least one unique experience statement.")
     grouped_sources = {text.casefold() for role in requested.work_history or [] for text in role.responsibilities}
     facts = {}
     for existing in profile["facts"]:
         old = old_sources.get(existing["id"])
-        preserve_unassigned = old is not None and structured_import and old.casefold() not in grouped_sources
-        if old is None or preserve_unassigned or (existing["id"] not in selected and existing["text"] != old):
+        # Replace unedited facts from older imports when the résumé assigns them to a role.
+        if old is None or old.casefold() not in grouped_sources or (existing["id"] not in selected and existing["text"] != old):
             facts[existing["id"]] = existing
     evidence = [row for row in profile.get("resume_evidence", [])
-                if structured_import and row["id"] in facts and fact_id(row["source"]) not in selected]
+                if row["id"] in facts and fact_id(row["source"]) not in selected]
     for key, row in selected.items():
         source, text = row.source.strip(), row.text.strip()
         if len(source) < 15 or len(text) < 5:

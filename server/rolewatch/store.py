@@ -18,6 +18,7 @@ from psycopg_pool import ConnectionPool
 
 from .collector import _description, _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
 from .criteria import criteria_from, has_retired_employer_exclusions, search_setup_error
+from .schedule import LEGACY_SEARCH_ZONE
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
@@ -193,7 +194,7 @@ def adopt_legacy_workspace(auth_subject: str, *, expected_database: str) -> UUID
             raise RuntimeError("The target database is missing the restored single-user workspace")
 
         conn.execute("SET LOCAL search_path TO public")
-        conn.execute("UPDATE public.profile SET search_times=%s WHERE search_times IS NULL", (search_times(conn),))
+        conn.execute("UPDATE public.profile SET search_times=%s WHERE search_times IS NULL", (_configured_search_times(),))
         conn.execute("DROP TABLE IF EXISTS public.experience")
         workspace_id = uuid4()
         schema = sql.Identifier(_workspace_schema(workspace_id))
@@ -330,16 +331,18 @@ def mark_duplicate(conn, job_id, canonical):
         on_board=job_sources.on_board OR excluded.on_board""", (canonical, job_id))
 
 
-def search_times(conn):
-    times = conn.execute("SELECT search_times FROM profile").fetchone()["search_times"]
-    if times is not None:
-        return times
+def _configured_search_times():
     return [value.strip() for value in os.getenv("ROLEWATCH_SEARCH_TIMES", "").split(",") if value.strip()]
 
 
 def search_rule(conn, *, lock=False):
-    return conn.execute("SELECT data->'search_schedule' AS rule FROM profile" +
-                        (" FOR UPDATE" if lock else "")).fetchone()["rule"]
+    saved = conn.execute("SELECT data->'search_schedule' AS rule, search_times FROM profile" +
+                         (" FOR UPDATE" if lock else "")).fetchone()
+    if saved["rule"]:
+        return saved["rule"]
+    # Legacy daily settings used a column and, for local installs, an environment fallback.
+    times = _configured_search_times() if saved["search_times"] is None else saved["search_times"]
+    return {"mode": "daily", "times": times, "timezone": LEGACY_SEARCH_ZONE.key} if times else None
 
 
 def saved_criteria(conn):
@@ -555,10 +558,8 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             workplace_gate = (old_posting.get("workplace") in ("onsite", "hybrid")
                               and (old_result.get("remote_evidence") or {}).get("quote") == old_posting["workplace"]
                               and old_result.get("screening_stage") == "eligibility")
-            retired_employment_gate = (previous["input"].get("policy") != POLICY and
-                                       old_result.get("reason") == "The advertised employment type is outside your preferences.")
             archived = (old_result.get("outcome") == "excluded" and not current["restore_override"]
-                        and not workplace_gate and not retired_employment_gate)
+                        and not workplace_gate)
             # Keep unchanged archived decisions when their model and screening input still match.
             prior_policy = previous["input"].get("policy") if archived else None
             equivalent = same_input and (

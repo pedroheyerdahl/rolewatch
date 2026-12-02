@@ -282,6 +282,27 @@ def test_upgrade_reuses_archived_negatives_until_the_posting_changes(search_stac
                            profile, "model", run)
 
 
+def test_refresh_reassesses_an_exclusion_based_on_a_retired_employment_label(conn):
+    from rolewatch.graph import facts_gate
+
+    posting = {**POSTING, "key": "fixture:old-employment-gate",
+               "description": "Employment type: Full-time. Engaged as an independent contractor."}
+    profile = {"facts": [], "languages": [], "criteria": {"employment_types": ["contract"]}}
+    run = enqueue_run(conn, "search")
+    assert version_posting(conn, posting, profile, "manual", run)
+    job_id = digest(posting["key"])[:24]
+    conn.execute("""UPDATE jobs SET current_version='legacy-employment' WHERE id=%s""", (job_id,))
+    conn.execute("""UPDATE assessments SET version='legacy-employment', state='complete',
+                 result='{"outcome":"excluded","reason":"The advertised employment type is outside your preferences."}',
+                 input=jsonb_set(input, '{posting}', ((input->'posting') - 'workplace') ||
+                     '{"employment":{"types":["full-time"],"quote":"Full-time"}}') WHERE job_id=%s""", (job_id,))
+
+    assert version_posting(conn, posting, profile, "manual", run)
+    current = conn.execute("""SELECT a.input FROM jobs j JOIN assessments a ON j.current_version=a.version
+                              WHERE j.id=%s""", (job_id,)).fetchone()["input"]
+    assert facts_gate(current["posting"], current["profile"]) is None
+
+
 def test_web_duplicate_keeps_active_native_and_tracked_status(conn):
     from rolewatch.store import enqueue_run, ingest_posting, posting_id, record_presence, version_posting
     uid = '990a102e-3596-49ac-b527-9addc25771c4'

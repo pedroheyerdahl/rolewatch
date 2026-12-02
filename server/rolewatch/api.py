@@ -23,9 +23,9 @@ from .criteria import (
 )
 from .discovery import suggest_search_targets
 from .queues import DEMO_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, OPEN, REAL_JOB, SCREENED_OUT, TO_REVIEW, VISIBLE
-from .schedule import LEGACY_SEARCH_ZONE, SearchSchedule, public_schedule
+from .schedule import SearchSchedule, public_schedule
 from .store import (COMPANY_NAME_KEY_SQL, STATUSES, add_source, bind_connection_pool, connection_pool, db, enqueue_run, inbox_onboarding,
-                    initialize, initialize_pilot, profile_data, record_status, save_profile, saved_criteria, search_rule, search_times)
+                    initialize, initialize_pilot, profile_data, record_status, save_profile, saved_criteria, search_rule)
 
 
 @asynccontextmanager
@@ -126,8 +126,7 @@ def get_schedule():
     with db() as conn:
         if rule := search_rule(conn):
             return public_schedule(rule, now=datetime.now(timezone.utc))
-        times = search_times(conn)
-        return {"times": times, "timezone": LEGACY_SEARCH_ZONE.key if times else None}
+        return {"times": [], "timezone": None}
 
 
 @app.put("/api/schedule")
@@ -135,8 +134,6 @@ def set_schedule(schedule: SearchSchedule):
     with db() as conn:
         previous = search_rule(conn, lock=True)
         now = datetime.now(timezone.utc)
-        if not previous and search_times(conn):
-            now = now.astimezone(LEGACY_SEARCH_ZONE)
         try:
             rule = schedule.stored(now, previous=previous)
         except ValueError as exc:
@@ -222,7 +219,7 @@ def job_filters(workspace: Workspace = "real", status: list[str] = Query(default
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
                 days: Literal["7", "30"] | None = None):
-    if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out", "Deferred") for value in status):
+    if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out") for value in status):
         raise HTTPException(422, "Unknown job status")
     return {"demo": workspace == "demo", "status": status, "title": title, "place": place,
             "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility}
@@ -235,7 +232,7 @@ def job_choices(params):
         entries AS (
             SELECT j.id, j.title,
                 CASE WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
-                     WHEN %(queue)s='screened_out' THEN CASE WHEN a.result->>'outcome'='deferred' THEN 'Deferred' ELSE 'Screened out' END
+                     WHEN %(queue)s='screened_out' THEN 'Screened out'
                      WHEN {NEEDS_REVIEW} THEN 'Needs review'
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
                 work_location.location, work_location.places

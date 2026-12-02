@@ -22,7 +22,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
   const filters = {
     title: searchParams.getAll('title'), place: searchParams.getAll('place'),
-    status: searchParams.getAll('status').filter((value) => STATUSES.includes(value) || ['Needs review', 'Ready to review', 'Restored', 'Screened out', 'Deferred'].includes(value)),
+    status: searchParams.getAll('status').filter((value) => STATUSES.includes(value) || ['Needs review', 'Ready to review', 'Restored', 'Screened out'].includes(value)),
   };
   const queue = jobView.id;
   const q = searchParams.get('q') || '';

@@ -38,7 +38,8 @@ def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
     drafted = api_client.post("/api/profile/resume/preview", json={"text": TEXT}).json()
     assert api_client.get("/api/profile").json()["facts"] == initial["facts"]
-    request = {"filename": drafted["filename"], "candidates": drafted["candidates"]}
+    request = {key: drafted[key] for key in ("filename", "work_history", "education", "certifications", "languages")}
+    request["candidates"] = drafted["unassigned_candidates"]
     first = api_client.put("/api/profile/resume", json=request).json()
     assert first["resume"]["count"] == 2
     assert len(first["facts"]) == len(initial["facts"]) + 2

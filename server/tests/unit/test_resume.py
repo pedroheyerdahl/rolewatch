@@ -59,8 +59,6 @@ def test_resume_builder_imports_past_roles_and_explicit_languages():
     assert criteria_from(saved)["titles"] == []
 
 
-
-
 def test_model_resume_preview_proposes_grounded_portuguese_experience_and_unlisted_skills(monkeypatch):
     from rolewatch import resume
 
@@ -74,11 +72,9 @@ def test_model_resume_preview_proposes_grounded_portuguese_experience_and_unlist
     monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
     proposed = preview(PROFILE, text, "curriculo.txt")
-    assert proposed["candidates"][0]["source"] == source
+    assert proposed["unassigned_candidates"][0]["source"] == source
     assert proposed["skills"] == ["ClickHouse"]
     assert PROFILE["facts"] == [{"id": "manual", "text": "Led a data modeling project."}]
-
-
 
 
 def test_resume_preview_reports_model_failure(monkeypatch):
@@ -106,11 +102,8 @@ def test_model_resume_reimport_keeps_existing_statements_still_present(monkeypat
     monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
     proposed = preview(saved, "Experiência\n" + source, "cv.txt")
-    assert [item["source"] for item in proposed["candidates"]] == [source]
+    assert [item["source"] for item in proposed["unassigned_candidates"]] == [source]
     assert proposed["skills"] == ["ClickHouse"]
-    assert proposed["retired"] == []
-
-
 
 
 def test_resume_reimport_keeps_corrections_and_manual_facts():
@@ -120,26 +113,22 @@ def test_resume_reimport_keeps_corrections_and_manual_facts():
     ])
     saved = merge(PROFILE, first, "today")
     previewed = preview(saved, TEXT, "first.pdf")
-    assert previewed["candidates"][0]["text"] == corrected
-    assert all(item["existing"] for item in previewed["candidates"])
+    assert previewed["unassigned_candidates"][0]["text"] == corrected
     updated = merge(saved, first, "today")
     assert saved["facts"] == updated["facts"]
-    # A revised résumé retires the unedited item. The original manual fact
-    # and an explicitly corrected item stay as supplemental evidence.
     revision = ResumeImport(filename="next.pdf", candidates=[
         {"source": "Owned the technical design of observability tools.", "text": "Owned the technical design of observability tools."},
     ])
     revised = merge(saved, revision, "tomorrow")
     assert {row["text"] for row in revised["facts"]} == {
-        PROFILE["facts"][0]["text"], corrected, revision.candidates[0].text,
+        PROFILE["facts"][0]["text"], corrected, EVIDENCE[1], revision.candidates[0].text,
     }
-    assert [item["preserved"] for item in preview(saved, f"• {revision.candidates[0].text}", "next.pdf")["retired"]] == [True, False]
 
 
 def test_exact_existing_cv_import_does_not_duplicate_a_saved_fact():
     original = {"id": "cv-kilo-example", "text": "At Kilo Code: " + EVIDENCE[0]}
     profile = {**PROFILE, "facts": [original]}
-    row = preview(profile, TEXT, "cv.pdf")["candidates"][0]
+    row = preview(profile, TEXT, "cv.pdf")["unassigned_candidates"][0]
     saved = merge(profile, ResumeImport(filename="cv.pdf", candidates=[row]), "today")
     assert saved["facts"] == [original]
 
@@ -166,15 +155,6 @@ def test_docx_reader_extracts_paragraphs():
         docx_text(b'not a document')
 
 
-def test_resume_preview_marks_saved_unchanged_experience_removed_if_deselected():
-    original = ResumeImport(filename='cv.pdf', candidates=[{'source': EVIDENCE[0], 'text': EVIDENCE[0]}, {'source': EVIDENCE[1], 'text': 'Edited experience statement.'}])
-    saved = merge(PROFILE, original, 'today')
-    candidates = preview(saved, TEXT, 'cv.pdf')['candidates']
-    assert candidates[0]['retire_on_deselect'] == EVIDENCE[0]
-    assert candidates[1]['retire_on_deselect'] is None
-    assert not preview(PROFILE, TEXT, 'cv.pdf')['candidates'][0]['retire_on_deselect']
-
-
 def test_structured_resume_import_projects_and_updates_work():
     text = '''Skills\nPython, Apache Flink, SQL\nExperience\nStaff Engineer | Example Company | 2020 - 2024\n• Built production retrieval services and\n  shipped a hybrid search API.\nEducation\nBSc Computer Science | Example University | 2015 - 2019\nCertifications\nCloud Certificate | Example Institute | 2020\n'''
     result = preview(PROFILE, text, 'cv.txt')
@@ -184,6 +164,7 @@ def test_structured_resume_import_projects_and_updates_work():
     assert result['certifications'][0]['organization'] == 'Example Institute'
     assert 'Apache Flink' in result['skills']
     assert result['unassigned_candidates'] == []
+    assert 'candidates' not in result and 'retired' not in result
     request = ResumeImport(filename='cv.txt', candidates=[], skills=result['skills'],
                            work_history=result['work_history'], education=result['education'],
                            certifications=result['certifications'])
@@ -235,14 +216,6 @@ def test_imported_profile_accepts_more_than_eighty_facts():
     saved = Profile.model_validate(merge(PROFILE, request, "today"))
     expected = [PROFILE["facts"][0]["text"]] + [f"Skill: {skill}" for skill in skills] + EVIDENCE
     assert [fact.text for fact in saved.facts] == expected
-
-
-
-
-
-
-
-
 
 
 def test_model_import_grounds_each_field_and_keeps_valid_portuguese_nursing_records(monkeypatch):

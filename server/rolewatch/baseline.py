@@ -97,7 +97,7 @@ def replay(rows, *, profile=None):
 
 def replay_summary(rows):
     hidden = {"excluded"}
-    visible = {"strong", "plausible", "needs_review", "deferred"}
+    visible = {"strong", "plausible", "needs_review"}
     comparable = [row for row in rows if row["current"] in hidden | visible]
     considered = [row for row in comparable if row["label"] == "consider"]
     skipped = [row for row in comparable if row["label"] == "skip"]
@@ -132,7 +132,7 @@ def history_replay_rows(conn):
 def main():
     parser = argparse.ArgumentParser(description="Compare matching with your recorded job decisions")
     parser.add_argument("--replay-model", action="store_true",
-                        help="Run the configured model and embeddings on comparable cases. May incur provider charges.")
+                        help="Run the configured model on comparable cases. May incur provider charges.")
     parser.add_argument("--current-brief", action="store_true",
                         help="Replay using the current profile and Search Brief rather than the historical version.")
     args = parser.parse_args()

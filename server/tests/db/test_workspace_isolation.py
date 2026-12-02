@@ -389,7 +389,7 @@ def test_adopt_legacy_owner_preserves_history_and_schedule(legacy_owner):
     with workspace_scope('user_owner'):
         store.initialize()
     with workspace_scope('user_owner'), store.db() as conn:
-        assert store.search_times(conn) == ['08:00', '19:00']
+        assert store.search_rule(conn) == {'mode': 'daily', 'times': ['08:00', '19:00'], 'timezone': 'America/Sao_Paulo'}
         assert store.profile_data(conn)['facts'][0]['text'] == 'Existing profile'
         assert store.profile_data(conn)['criteria'] == criteria
         assert conn.execute("SELECT status FROM application_events").fetchone()['status'] == 'Submitted'
@@ -403,7 +403,7 @@ def test_adopt_legacy_owner_preserves_history_and_schedule(legacy_owner):
         assert conn.execute("SELECT to_regclass('public.jobs') AS relation").fetchone() == {'relation': None}
     new_workspace('user_new')
     with workspace_scope('user_new'), store.db() as conn:
-        assert store.search_times(conn) == []
+        assert store.search_rule(conn) is None
         assert not conn.execute("SELECT 1 FROM jobs").fetchone()
 
 

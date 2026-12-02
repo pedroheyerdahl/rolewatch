@@ -11,7 +11,7 @@ Weekday = Literal[0, 1, 2, 3, 4, 5, 6]
 
 
 def schedule_zone(rule):
-    name = rule.get("timezone") if rule else None
+    name = rule.get("timezone")
     return ZoneInfo(name) if name else LEGACY_SEARCH_ZONE
 
 
@@ -54,7 +54,7 @@ class SearchSchedule(BaseModel):
 
     def stored(self, now, *, previous=None):
         zone = ZoneInfo(self.timezone) if self.timezone else (
-            schedule_zone(previous) if previous else ZoneInfo(getattr(now.tzinfo, "key", "UTC")))
+            schedule_zone(previous) if previous else ZoneInfo("UTC"))
         settings = {"mode": self.mode, "timezone": zone.key}
         if self.mode == "daily":
             settings["times"] = self.times
@@ -66,7 +66,8 @@ class SearchSchedule(BaseModel):
             settings.update(weekdays=sorted(set(self.weekdays)), times=self.times)
         else:
             settings["expression"] = " ".join(self.expression.split())
-        if previous and public_schedule(previous) == public_schedule(settings):
+        if (previous and (previous["mode"] != "daily" or "anchor" in previous)
+                and public_schedule(previous) == public_schedule(settings)):
             return previous
         anchor = now
         if self.mode in ("interval", "once"):
@@ -92,7 +93,7 @@ def public_schedule(rule, *, now=None):
     settings["timezone"] = zone.key
     if rule["mode"] == "daily":
         settings.pop("mode")
-    if rule["mode"] == "interval" and "date" not in rule and "anchor" in rule:
+    if rule["mode"] == "interval" and "date" not in rule:
         # Earlier intervals first ran one period after saving.
         start = datetime.fromisoformat(rule["anchor"]) + timedelta(hours=rule["hours"])
         local = start.astimezone(zone)
@@ -102,12 +103,12 @@ def public_schedule(rule, *, now=None):
     return settings
 
 
-def due_slot(now, daily_times, rule):
+def due_slot(now, rule):
     zone = schedule_zone(rule)
     local_now = now.astimezone(zone)
     instant = now.astimezone(timezone.utc)
-    if not rule or rule["mode"] == "daily":
-        times = [time.fromisoformat(value) for value in rule["times"]] if rule else daily_times
+    if rule["mode"] == "daily":
+        times = (datetime.strptime(value, "%H:%M").time() for value in rule["times"])
         slots = (datetime.combine(local_now.date(), at, tzinfo=zone).astimezone(timezone.utc) for at in times)
         return max((slot for slot in slots if slot <= instant), default=None)
     if rule["mode"] == "interval":

@@ -48,8 +48,9 @@ class SearchCriteria(BaseModel):
     salary_minimum: int | None = Field(default=None, gt=0, le=10_000_000)
     salary_target: int | None = Field(default=None, gt=0, le=10_000_000)
     pay_period: Literal["annual", "monthly"] = "annual"
-    salary_reference: int | None = Field(default=None, gt=0, le=10_000_000)
-    salary_preferred: int | None = Field(default=None, gt=0, le=10_000_000)
+    # Old profiles still use these inputs to recover their saved pay preferences.
+    salary_reference: int | None = Field(default=None, gt=0, le=10_000_000, exclude=True)
+    salary_preferred: int | None = Field(default=None, gt=0, le=10_000_000, exclude=True)
 
     @model_validator(mode="before")
     @classmethod

@@ -11,7 +11,7 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
     await page.route('**/api/profile/resume/preview', async route => {
       expect(route.request().postDataBuffer()?.subarray(0, 4).toString()).toBe('%PDF');
       return route.fulfill({ json: {
-        filename: 'resume.pdf', candidates: [], unassigned_candidates: [], retired: [],
+        filename: 'resume.pdf', unassigned_candidates: [],
         skills: ['Python', 'Qdrant'], languages: ['English'],
         work_history: [{ id: 'work_history-fixture', title: 'Staff Engineer', company: 'Example Co',
           location: 'Remote', period: '2020 – Present', responsibilities: [experience] }],

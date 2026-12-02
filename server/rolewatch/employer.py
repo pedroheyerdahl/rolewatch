@@ -7,7 +7,7 @@ from time import time
 
 from . import exa_client
 from .collector import ats_lead
-from .web_postings import domain_matches_employer, employer_brand, public_url, registrable_domain
+from .web_postings import employer_brand, public_url, registrable_domain
 
 LOG = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ def _research(query, official_domain, board_url, company, _day):
         if not isinstance(text, str) or not (site := registrable_domain(url)):
             continue
         site_brand = site.partition(".")[0].replace("-", "")
-        same_brand = domain_matches_employer(url, company) or (
+        same_brand = (len(brand) >= 3 and site_brand == brand) or (
             len(site_brand) >= 4 and site_brand in brand and linked_employer(text, board_url))
         if site == official_domain or (not official_domain and board_url and same_brand):
             highlights = page.get("highlights")

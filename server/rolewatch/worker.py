@@ -7,7 +7,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
 from contextlib import nullcontext
 from contextvars import copy_context
 from dataclasses import dataclass
-from datetime import datetime, time as search_time, timezone
+from datetime import datetime, timezone
 from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -24,7 +24,7 @@ from .queues import REAL_JOB, TO_REVIEW
 from .schedule import due_slot, schedule_zone
 from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
                     initialize, initialize_pilot, posting_id, profile_data, record_presence, record_status, saved_criteria, search_rule,
-                    search_times, settle_run, watch_board)
+                    settle_run, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
@@ -217,11 +217,11 @@ def assess_batch(pool, tasks, graph):
         future.result()
 
 
-def scheduled_run(now, started_at, times, rule=None):
+def scheduled_run(now, started_at, rule):
     """Queue the most recent due search, including a missed one-time search."""
-    slot = due_slot(now, times, rule)
-    once = rule and rule["mode"] == "once"
-    if rule and rule.get("anchor"):
+    slot = due_slot(now, rule)
+    once = rule["mode"] == "once"
+    if rule.get("anchor"):
         started_at = max(started_at, datetime.fromisoformat(rule["anchor"]))
     if slot is None or (not once and slot < started_at):
         return
@@ -263,7 +263,6 @@ def recover_work(conn):
 @dataclass
 class WorkerState:
     started_at: datetime
-    times: list[search_time] | None = None
     next_check: float = 0
     retry_at: float = 0
     ready: bool = False
@@ -293,14 +292,10 @@ def check_schedule(state: WorkerState, now: datetime, tick: float):
         return
     with db() as conn:
         rule = search_rule(conn)
-        times = [] if rule else [datetime.strptime(value, "%H:%M").time() for value in search_times(conn)]
-        ready = bool(rule or times) and search_setup_error(saved_criteria(conn)) is None
+        ready = rule and search_setup_error(saved_criteria(conn)) is None
         prune_completed_checkpoints(conn)
-    if not rule and state.times is not None and times != state.times:
-        state.started_at = now
-    state.times = times
     if ready:
-        scheduled_run(now, state.started_at, times, rule)
+        scheduled_run(now, state.started_at, rule)
     state.next_check = tick + 30
 
 
