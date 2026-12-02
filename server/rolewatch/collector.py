@@ -532,15 +532,16 @@ def _normalize_board_rows(source, rows):
 
 def _normalize(source: dict, raw: dict) -> dict:
     kind = source["kind"]
+    adapter = ADAPTERS[kind]
     title = _plain(raw.get("title") or raw.get("text") or "")
     url = _job_url(raw.get("jobUrl") or raw.get("absolute_url") or raw.get("hostedUrl") or raw.get("url") or "")
     try:
         application_url = _job_url(raw.get("applyUrl") or raw.get("applicationUrl") or raw.get("application_url"))
     except ValueError:
         application_url = None
-    description = _description(kind, raw)
+    description = adapter.description(raw)
     labels, workplace, evidence = posting_location(kind, raw)
-    salary, salary_max = _salary(kind, raw)
+    salary, salary_max = adapter.salary(raw)
     # Workable identifies an opening by its shortcode. Public links vary its case.
     stable_id = str(raw.get("id") or raw.get("shortcode") or "").strip().lower() or url
     return {
@@ -614,26 +615,18 @@ def _clean_places(places):
     return list(dict.fromkeys(_plain(place) for place in places if isinstance(place, str) and _plain(place)))
 
 
-def _description(kind, raw):
-    return adapter.description(raw) if (adapter := ADAPTERS.get(kind)) else _extended_description(raw)
-
-
-def _places(kind, raw):
-    adapter = ADAPTERS.get(kind)
-    return _clean_places(adapter.places(raw) if adapter else raw.get("place_labels", []))
-
-
 _COUNTRIES = json.loads(Path(__file__).with_name("countries.json").read_text())
 
 
 def posting_location(kind, raw):
     """Keep structured workplace and hiring areas separate from display locations."""
-    labels = _places(kind, raw)
+    adapter = ADAPTERS.get(kind)
+    labels = _clean_places(adapter.places(raw) if adapter else raw.get("place_labels", []))
     stated = re.sub(r"[\s_-]", "", str(raw.get("workplaceType") or "")).casefold()
     workplace = (stated if stated in ("onsite", "hybrid", "remote")
                  else "remote" if raw.get("telecommuting") is True else None)
     screening = raw.get("screening_locations") or labels
-    if (adapter := ADAPTERS.get(kind)) and adapter.screening:
+    if adapter and adapter.screening:
         screening = adapter.screening(raw, screening)
     evidence = " | ".join(screening) or "Not disclosed"
     return labels, workplace, evidence
@@ -673,12 +666,6 @@ def _structured_salary(salary):
     return " ".join(filter(None, (currency, label, period.lower()))), top
 
 
-def _salary(kind, raw):
-    """Published pay, and its annual USD maximum when the ATS structures one that applies to this role."""
-    adapter = ADAPTERS.get(kind)
-    return adapter.salary(raw) if adapter and adapter.salary else ("Not disclosed", None)
-
-
 def _board_description(raw):
     return _plain(raw.get("content") or raw.get("description"))
 
@@ -700,7 +687,7 @@ class Adapter:
     lead: Callable | None = None
     places: Callable = lambda raw: raw.get("place_labels", [])
     description: Callable = _board_description
-    salary: Callable | None = None
+    salary: Callable = lambda _raw: ("Not disclosed", None)
     screening: Callable | None = None
     collect_board: Callable | None = None
     list_rows: Callable | None = None

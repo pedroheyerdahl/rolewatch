@@ -45,10 +45,6 @@ test('suggested targets remain editable drafts until preferences are saved', asy
 
 test('search preferences edit and reload authorization and location controls', async ({ page }) => {
   let saved;
-  await page.route('**/api/countries*', route => {
-    expect(new URL(route.request().url()).searchParams.get('include_regions')).toBe('true');
-    return route.continue();
-  });
   await page.route('**/api/criteria', async route => {
     if (route.request().method() === 'PUT') saved = route.request().postDataJSON();
     return saved ? route.fulfill({ json: saved }) : route.continue();

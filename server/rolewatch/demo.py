@@ -25,8 +25,6 @@ _PLACES = {"agent": ["Anywhere"], "data": ["Brazil"], "ambiguous": [], "incident
            "german": ["Germany"], "lowpay": ["Brazil"], "modest": ["Latin America"], "context": ["Anywhere"]}
 
 def demo_postings(source: dict) -> list[dict]:
-    if source.get("id") != "fixture-board":
-        raise ValueError("Unknown demo source")
     jobs = []
     for key, title, company, location, description, scope, salary in _ROWS:
         jobs.append({"key": key, "title": title, "company": company, "url": f"https://demo.rolewatch.test/jobs/{key}", "location": location, "description": description, "salary": f"${salary // 1000}k/year" if salary else "Not disclosed", "location_scope": scope, "salary_usd_max": salary, "raw": {"demo": True}})

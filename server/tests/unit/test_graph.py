@@ -210,6 +210,7 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
     ("Base salary is 105,000 US dollars per year.", None, "105,000", "year", "per year", "below_minimum", False),
     ("Salary of $8,000 to $11,000 USD per month.", None, "11,000", "month", "per month", "at_or_above_minimum", False),
     ("The total compensation range is $90,000 - $105,000 annually.", None, "105,000", "year", "annually", "unknown", False),
+    ("Base salary is EUR 95,000 per year.", None, "95,000", "year", "per year", "unknown", False),
     ("Salary starts at USD 4,500 per month.", None, "4,500", "month", "per month", "unknown", False),
     ("Base salary is USD 5,000+ monthly.", None, None, None, None, "unknown", False),
     ("Base salary is more than USD 5,000 per month.", None, None, None, None, "unknown", False),
