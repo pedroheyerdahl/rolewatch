@@ -51,6 +51,7 @@ export type Criteria = { titles: string[]; skills: string[]; avoid: string[]; sa
 export type ParsedResume = {
   filename: string; skills: string[]; languages: string[];
   work_history: WorkRole[]; education: Credential[]; certifications: Credential[];
+  work_source_quotes?: Record<string, string[]>;
   unassigned_candidates: { source: string; text: string }[];
 };
 export type JobFacetName = 'title' | 'place' | 'status';

@@ -47,40 +47,56 @@ def test_resume_preserves_literal_work_statements_and_skips_skills_lists():
     assert proposed["candidates"][0]["source"] == EVIDENCE[0]
 
 
-def test_model_resume_preview_proposes_grounded_portuguese_experience_and_unlisted_skills(monkeypatch):
+def test_model_resume_preview_rewrites_grounded_portuguese_experience_for_search(monkeypatch):
     from rolewatch import resume
 
     text = "Experiência\nLiderei a migração da plataforma de dados para ClickHouse com replicação."
     source = "Liderei a migração da plataforma de dados para ClickHouse com replicação."
+    rewrite = "Led a replicated data platform migration to ClickHouse."
     class Model:
         def invoke(self, messages):
             assert messages[1][1] == text
-            return {"experience": [source], "skills": ["ClickHouse"]}
+            return {"experience": [{"source": source, "text": rewrite}], "skills": ["ClickHouse"]}
 
     monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
     proposed = preview(PROFILE, text, "curriculo.txt")
     assert proposed["candidates"][0]["source"] == source
+    assert proposed["candidates"][0]["text"] == rewrite
     assert proposed["skills"] == ["ClickHouse"]
+    saved = merge(PROFILE, ResumeImport(candidates=proposed["unassigned_candidates"]), "today")
+    assert rewrite in [fact["text"] for fact in saved["facts"]]
+    assert saved["resume_evidence"][0]["source"] == source
     assert PROFILE["facts"] == [{"id": "manual", "text": "Led a data modeling project."}]
 
 
-@pytest.mark.parametrize("finding", [
-    {"experience": ["Fabricated a production platform migration."], "skills": []},
-    {"experience": [], "skills": ["Kubernetes"]},
-    {"experience": [], "skills": ["Click"]},
+@pytest.mark.parametrize(("finding", "reason"), [
+    ({"experience": [{"source": "Fabricated a production platform migration.",
+                      "text": "Led a production platform migration."}], "skills": []}, "source_not_found_count"),
+    ({"experience": [{"source": "short", "text": "Led a platform migration."}], "skills": []}, "source_length_count"),
+    ({"experience": [{"source": "Liderei migração usando ClickHouse para relatórios.", "text": ""}], "skills": []},
+     "rewrite_length_count"),
+    ({"experience": [], "skills": ["Kubernetes"]}, "skill_not_found_count"),
+    ({"experience": [], "skills": ["Click"]}, "skill_not_found_count"),
 ])
-def test_resume_preview_rejects_unsupported_model_suggestions(monkeypatch, finding):
+def test_resume_preview_keeps_grounded_suggestions_when_some_are_unsupported(monkeypatch, caplog, finding, reason):
     from rolewatch import resume
+
+    source = "Liderei migração usando ClickHouse para relatórios."
+    rewrite = "Led a ClickHouse migration for reporting."
 
     class Model:
         def invoke(self, _messages):
-            return finding
+            return {"experience": [{"source": source, "text": rewrite}, *finding["experience"]],
+                    "skills": ["ClickHouse", *finding["skills"]]}
 
     monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
-    with pytest.raises(ValueError, match="résumé"):
-        preview(PROFILE, "Experiência\nLiderei migração usando ClickHouse para relatórios.", "cv.txt")
+    proposed = preview(PROFILE, "Experiência\n" + source, "cv.txt")
+    assert [(item["source"], item["text"]) for item in proposed["unassigned_candidates"]] == [(source, rewrite)]
+    assert proposed["skills"] == ["ClickHouse"]
+    assert caplog.messages == ["resume_suggestions_rejected"]
+    assert getattr(caplog.records[0], reason) == 1
 
 
 def test_resume_preview_reports_model_failure(monkeypatch):
@@ -113,25 +129,35 @@ def test_model_resume_reimport_keeps_existing_statements_still_present(monkeypat
     assert proposed["retired"] == []
 
 
-def test_model_resume_preview_preserves_structured_profile_records(monkeypatch):
+def test_model_resume_preview_rewrites_structured_roles_without_duplicate_experience(monkeypatch):
     from rolewatch import resume
 
+    source = "Built production data pipelines with ClickHouse for analytics."
+    unrevised = "Managed a small team supporting customer data products."
+    rewrite = "Developed production ClickHouse pipelines for analytics workloads."
     text = ("Work History\nStaff Engineer\nExample Co 2020 – Present\n"
-            "• Built production data pipelines with ClickHouse for analytics.\n"
+            f"• {source}\n• {unrevised}\n"
             "Skills\nClickHouse\nEducation\nExample University\nBSc Computer Science")
     class Model:
         def invoke(self, _messages):
-            return {"experience": ["Built production data pipelines with ClickHouse for analytics."],
-                    "skills": ["ClickHouse"]}
+            return {"experience": [
+                {"source": f"• {source}", "text": rewrite},
+                {"source": "supporting customer data products.", "text": "Supported customer data products."},
+            ], "skills": ["ClickHouse"]}
 
     monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
     proposed = preview(PROFILE, text, "cv.txt")
-    assert proposed["work_history"][0]["title"] == "Staff Engineer"
-    assert proposed["work_history"][0]["responsibilities"] == ["Built production data pipelines with ClickHouse for analytics."]
+    role = proposed["work_history"][0]
+    assert role["title"] == "Staff Engineer"
+    assert role["responsibilities"] == [rewrite, unrevised]
+    assert proposed["work_source_quotes"] == {role["id"]: [source]}
     assert proposed["education"][0]["organization"] == "Example University"
     assert proposed["skills"] == ["ClickHouse"]
     assert proposed["unassigned_candidates"] == []
+    prior = merge(PROFILE, ResumeImport(candidates=[{"source": source, "text": source}]), "yesterday")
+    saved = merge(prior, ResumeImport(candidates=[], work_history=[role], work_sources=[source]), "today")
+    assert {fact["text"] for fact in saved["facts"]} == {PROFILE["facts"][0]["text"], rewrite, unrevised}
 
 
 def test_resume_reimport_keeps_corrections_and_manual_facts():

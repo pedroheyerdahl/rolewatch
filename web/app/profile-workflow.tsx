@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiQuery, send } from './api-client';
 import { WorkspaceLink } from './workspace-link';
-import { ProfileCredentials, WorkHistory } from './profile-records';
+import { ProfileCredentials, ResumeQuotes, WorkHistory } from './profile-records';
 import type { Fact, ParsedResume, Profile } from './types';
 
 const editableFact = (fact: Fact) => !fact.id.startsWith('work-') && !fact.id.startsWith('credential-');
@@ -65,12 +65,13 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
     setPreview(result);
   }
   async function saveImport(result: ParsedResume) {
-    const { filename, skills, languages: spokenLanguages, work_history, education, certifications, unassigned_candidates } = result;
+    const { filename, skills, languages: spokenLanguages, work_history, work_source_quotes, education, certifications, unassigned_candidates } = result;
     const saved = await send<Profile>('profile/resume', 'PUT', {
       filename, skills: skills?.length ? skills : undefined, languages: spokenLanguages,
       work_history: work_history.map(role => ({
         ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
       })),
+      work_sources: work_source_quotes && [...new Set(work_history.flatMap(role => work_source_quotes[role.id] ?? []))],
       education, certifications,
       candidates: (unassigned_candidates ?? []).map(({ source, text }) => ({ source, text })),
     });
@@ -98,6 +99,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
     {preview ? <form className="resume-preview" onSubmit={event => { event.preventDefault(); runAction(() => saveImport(preview)); }}>
       <fieldset className="form-controls" disabled={busy}>
         <h2>Review résumé</h2><p>{preview.filename}</p>
+        <p>Edit the experience Rolewatch will use for job matching.</p>
         {([['skills', 'Skills', 'skill'], ['languages', 'Languages', 'language']] as const).map(([field, label, term]) =>
           <div key={field}><h3>{label}</h3>
             {preview[field].length ? <ul className="skill-chips">{preview[field].map(item => <li key={item}>{item}
@@ -105,15 +107,19 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
                 onClick={() => setPreview({ ...preview, [field]: preview[field].filter(value => value !== item) })}>×</button>
             </li>)}</ul> : <p>No {field} suggested.</p>}
           </div>)}
-        <WorkHistory roles={preview.work_history} onChange={work_history => setPreview({ ...preview, work_history })} />
+        <WorkHistory roles={preview.work_history} sourceQuotes={preview.work_source_quotes}
+          onChange={work_history => setPreview({ ...preview, work_history })} />
         <ProfileCredentials type="education" records={preview.education} onChange={education => setPreview({ ...preview, education })} />
         <ProfileCredentials type="certifications" records={preview.certifications} onChange={certifications => setPreview({ ...preview, certifications })} />
         {preview.unassigned_candidates.length > 0 && <details className="resume-changes" open><summary>Other experience</summary>
-          {preview.unassigned_candidates.map((candidate, index) => <div key={candidate.source} className="fact-edit-row">
-            <label>Experience<textarea value={candidate.text} required minLength={5} maxLength={2000}
-              onChange={event => setPreview({ ...preview, unassigned_candidates: preview.unassigned_candidates.map((row, i) => i === index ? { ...row, text: event.target.value } : row) })} /></label>
-            <button type="button" aria-label={`Remove suggested experience ${index + 1}`}
-              onClick={() => setPreview({ ...preview, unassigned_candidates: preview.unassigned_candidates.filter((_, i) => i !== index) })}>×</button>
+          {preview.unassigned_candidates.map((candidate, index) => <div key={candidate.source}>
+            <div className="fact-edit-row">
+              <label>Experience<textarea value={candidate.text} required minLength={5} maxLength={2000}
+                onChange={event => setPreview({ ...preview, unassigned_candidates: preview.unassigned_candidates.map((row, i) => i === index ? { ...row, text: event.target.value } : row) })} /></label>
+              <button type="button" aria-label={`Remove suggested experience ${index + 1}`}
+                onClick={() => setPreview({ ...preview, unassigned_candidates: preview.unassigned_candidates.filter((_, i) => i !== index) })}>×</button>
+            </div>
+            {candidate.source !== candidate.text && <ResumeQuotes quotes={[candidate.source]} />}
           </div>)}
         </details>}
         <button type="submit">Import résumé</button>{' '}
