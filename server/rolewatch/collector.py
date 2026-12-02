@@ -42,11 +42,6 @@ _WORKDAY_SITE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
 _WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({_WORKDAY_SITE})(/job/(?:[^/?#]+/)*[^/?#]+)")
 _BREEZY_POSTING = re.compile(r"/p/(([0-9a-f]{14})(?:-[A-Za-z0-9-]+)?)")
 _SMART_POSTING = re.compile(rf"/({_WORKDAY_SITE})/(\d+)(?:-[^/]+)?")
-_CAREER_INDEXES = {
-    "agileengine": ("join.agileengine.com", "open-positions", "AgileEngine", r"id\d+"),
-    "howdy": ("www.howdylatam.com", "careers", "Howdy", r"a1z[a-z0-9]{15}"),
-}
-DETAIL_BOARDS = frozenset(("workday", "breezy", "smartrecruiters", "teamtailor", "strider", *_CAREER_INDEXES))
 PUBLIC_JOB_DOMAINS = ("myworkdayjobs.com", "breezy.hr", "jobs.smartrecruiters.com", "teamtailor.com", "careers.flylance.com", "www.onstrider.com", "hirelitt.codelitt.dev")
 # kind: (API hosts, board route, query that returns complete postings)
 _ROUTES = {
@@ -60,10 +55,7 @@ _ROUTES = {
     "strider": (("www.onstrider.com",), re.compile(r"/(jobs)/?"), ""),
     "teamtailor": (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?"), ""),
     "smartrecruiters": (("api.smartrecruiters.com",), re.compile(rf"/v1/companies/({_WORKDAY_SITE})/postings/?"), ""),
-    **{kind: ((host,), re.compile(rf"/({path})/?"), "")
-       for kind, (host, path, _, _) in _CAREER_INDEXES.items()},
 }
-SOURCE_KINDS = tuple(_ROUTES)
 
 
 # Public posting hosts: kind, board API endpoint, path of one opening.
@@ -147,20 +139,7 @@ def detail_board_lead(parts, path):
     for adapter in ADAPTERS.values():
         if isinstance(adapter, _DetailAdapter) and (lead := adapter.lead(parts, path)):
             return lead
-    host = parts.hostname
-    if host == "www.onstrider.com" and (match := _STRIDER_POSTING.fullmatch(path)):
-        kind, name, board, req = "strider", "Strider", "https://www.onstrider.com/jobs", match[1]
-    else:
-        for kind, (domain, index, name, id_pattern) in _CAREER_INDEXES.items():
-            if host != domain or not (match := re.fullmatch(rf"/{index}/([a-z0-9][a-z0-9-]{{0,159}})", path)):
-                continue
-            slug = match[1]
-            identifier = re.search(rf"(?:^|-)({id_pattern})$", slug)
-            if not identifier and kind != "agileengine":
-                return None
-            return {"kind": kind, "name": name, "url": f"https://{host}/{index}"}, identifier[1] if identifier else slug
-        return None
-    return {"kind": kind, "name": name, "url": validate_source(kind, board)}, req.lower()
+    return None
 
 
 def _parts(url):
@@ -401,8 +380,8 @@ class _JobBoardHTML(HTMLParser):
             self.scripts.append(data)
 
 
-def _structured_job_detail(source, path):
-    url = "https://" + urlsplit(source["url"]).hostname + path + ("/" if source["kind"] == "agileengine" else "")
+def _structured_job_detail(adapter, source, path):
+    url = "https://" + urlsplit(source["url"]).hostname + path + adapter.trailing_slash
     try:
         html = _fetch(url, "text/html").decode("utf-8", errors="replace")
     except HTTPError as exc:
@@ -421,10 +400,10 @@ def _structured_job_detail(source, path):
             jobs.append(data)
     if len(jobs) != 1:
         raise ValueError(f"Invalid {source['kind']} posting details")
-    return _structured_job(source, url, jobs[0])
+    return _structured_job(adapter, source, url, jobs[0])
 
 
-def _structured_job(source, url, job):
+def _structured_job(adapter, source, url, job):
     kind = source["kind"]
     lead = ats_lead(url)
     if not lead or lead[0]["url"] != source["url"] or not isinstance(job, dict) or job.get("@type") != "JobPosting":
@@ -434,18 +413,7 @@ def _structured_job(source, url, job):
     value = identifier.get("value") if isinstance(identifier, dict) else identifier
     if type(value) not in (str, int):
         raise ValueError(f"Invalid {kind} posting identifier")
-    value = str(value)
-    if kind == "strider":
-        value = value.split("-", 1)[0]
-    if kind in _CAREER_INDEXES:
-        declared = _parts(job.get("url"))
-        actual = urlsplit(url)
-        if not declared or declared.hostname != actual.hostname or _opening_path(declared) != _opening_path(actual):
-            raise ValueError(f"Invalid {kind} posting URL")
-        value = value.casefold()
-        if kind == "agileengine" and not re.fullmatch(r"id\d+", req):
-            # Some AgileEngine pages omit their identifier from the public URL.
-            value = req
+    value = adapter.posting_identifier(url, job, req, str(value))
     if value != req or not job.get("title") or not job.get("description"):
         raise ValueError(f"Invalid {kind} posting identity or description")
     deadline = job.get("validThrough")
@@ -483,22 +451,7 @@ def _structured_job(source, url, job):
 
 
 def _collect_detail_board(source, exact_urls, known_urls, residence):
-    kind, board = source["kind"], source["url"]
-    exact = _exact_routes(source, exact_urls or known_urls, strict=bool(exact_urls))
-    if kind == "strider" or kind in _CAREER_INDEXES:
-        if not exact_urls:
-            parser = _JobBoardHTML()
-            index = board + "/" if kind == "agileengine" else board
-            parser.feed(_fetch(index, "text/html").decode("utf-8"))
-            listed = _exact_routes(source, [urljoin(index, link) for link in parser.links], strict=False)
-            if not listed:
-                raise ValueError(f"{source['name']} returned no recognizable opening links")
-            exact.update(listed)
-        targets = sorted(exact.values())
-        fetch = lambda path: _structured_job_detail(source, path)
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        rows = [row for row in pool.map(fetch, targets) if row is not None]
-    return _normalize_board_rows(source, rows)
+    return ADAPTERS[source["kind"]].collect(source, exact_urls=exact_urls, known_urls=known_urls, residence=residence)
 
 
 def _normalize_board_rows(source, rows):
@@ -602,7 +555,7 @@ def _clean_places(places):
 def _description(kind, raw):
     if adapter := ADAPTERS.get(kind):
         return adapter.description(raw)
-    return _POSTING_FIELDS.description(raw) if kind in DETAIL_BOARDS else _extended_description(raw)
+    return _extended_description(raw)
 
 
 def _places(kind, raw):
@@ -705,11 +658,8 @@ def _structured_salary(salary):
 
 def _salary(kind, raw, residence="BR"):
     """Published pay, and its annual USD maximum when the ATS structures one that applies to this role."""
-    if adapter := ADAPTERS.get(kind):
-        return adapter.salary(raw, residence)
-    if kind == "strider" or kind in _CAREER_INDEXES:
-        return _structured_salary(raw.get("baseSalary"))
-    return "Not disclosed", None
+    return ADAPTERS.get(kind, _POSTING_FIELDS).salary(raw, residence)
+
 
 
 class Adapter(Protocol):
@@ -1056,8 +1006,13 @@ class _WorkdayAdapter(_DetailAdapter):
 
 
 class _StructuredDetailAdapter(_DetailAdapter):
+    trailing_slash = ""
+
     def fetch_detail(self, source, path):
-        return _structured_job_detail(source, path)
+        return _structured_job_detail(self, source, path)
+
+    def posting_identifier(self, url, job, req, value):
+        return value
 
     def salary(self, raw, residence):
         return _structured_salary(raw.get("baseSalary"))
@@ -1096,7 +1051,7 @@ class _TeamtailorAdapter(_StructuredDetailAdapter):
             for item in feed["items"]:
                 if not isinstance(item, dict):
                     raise ValueError("Invalid Teamtailor feed item")
-                row = _structured_job(source, item.get("url"), item.get("_jobposting"))
+                row = _structured_job(self, source, item.get("url"), item.get("_jobposting"))
                 if row is not None:
                     rows.append(row)
             next_url = feed.get("next_url")
@@ -1111,6 +1066,76 @@ class _TeamtailorAdapter(_StructuredDetailAdapter):
         return rows
 
 
+class _IndexDetailAdapter(_StructuredDetailAdapter):
+    def detail_targets(self, source, exact, residence, *, exact_only):
+        if not exact_only:
+            index = source["url"] + self.trailing_slash
+            parser = _JobBoardHTML()
+            parser.feed(_fetch(index, "text/html").decode("utf-8"))
+            listed = _exact_routes(source, [urljoin(index, link) for link in parser.links], strict=False)
+            if not listed:
+                raise ValueError(f"{source['name']} returned no recognizable opening links")
+            exact.update(listed)
+        return sorted(exact.values())
+
+
+class _StriderAdapter(_IndexDetailAdapter):
+    kind = "strider"
+
+    def lead(self, parts, path):
+        if parts.hostname == "www.onstrider.com" and (match := _STRIDER_POSTING.fullmatch(path)):
+            return _board_lead(self.kind, "Strider", "https://www.onstrider.com/jobs", match[1])
+        return None
+
+    def posting_identifier(self, url, job, req, value):
+        return value.split("-", 1)[0]
+
+
+class _CareerIndexAdapter(_IndexDetailAdapter):
+    allow_slug_without_id = False
+
+    @property
+    def route(self):
+        return (self.host,), re.compile(rf"/({self.index})/?"), ""
+
+    def lead(self, parts, path):
+        if parts.hostname != self.host or not (match := re.fullmatch(rf"/{self.index}/([a-z0-9][a-z0-9-]{{0,159}})", path)):
+            return None
+        slug = match[1]
+        identifier = re.search(rf"(?:^|-)({self.id_pattern})$", slug)
+        if not identifier and not self.allow_slug_without_id:
+            return None
+        return {"kind": self.kind, "name": self.name, "url": f"https://{self.host}/{self.index}"}, identifier[1] if identifier else slug
+
+    def posting_identifier(self, url, job, req, value):
+        declared = _parts(job.get("url"))
+        actual = urlsplit(url)
+        if not declared or declared.hostname != actual.hostname or _opening_path(declared) != _opening_path(actual):
+            raise ValueError(f"Invalid {self.kind} posting URL")
+        if self.allow_slug_without_id and not re.fullmatch(self.id_pattern, req):
+            # Some AgileEngine pages omit their identifier from the public URL.
+            return req
+        return value.casefold()
+
+
+class _AgileEngineAdapter(_CareerIndexAdapter):
+    kind = "agileengine"
+    host = "join.agileengine.com"
+    index = "open-positions"
+    name = "AgileEngine"
+    id_pattern = r"id\d+"
+    allow_slug_without_id = True
+    trailing_slash = "/"
+
+
+class _HowdyAdapter(_CareerIndexAdapter):
+    kind = "howdy"
+    host = "www.howdylatam.com"
+    index = "careers"
+    name = "Howdy"
+    id_pattern = r"a1z[a-z0-9]{15}"
+
+
 ADAPTERS: dict[str, Adapter] = {
     adapter.kind: adapter for adapter in (
         _AshbyAdapter(), _GreenhouseAdapter(), _LeverAdapter(), _WorkableAdapter(),
@@ -1118,5 +1143,9 @@ ADAPTERS: dict[str, Adapter] = {
         _BreezyAdapter(),
         _WorkdayAdapter(),
         _TeamtailorAdapter(),
+        _StriderAdapter(), _AgileEngineAdapter(), _HowdyAdapter(),
     )
 }
+_ROUTES.update({adapter.kind: adapter.route for adapter in ADAPTERS.values() if isinstance(adapter, _CareerIndexAdapter)})
+SOURCE_KINDS = tuple(_ROUTES)
+DETAIL_BOARDS = frozenset(adapter.kind for adapter in ADAPTERS.values() if isinstance(adapter, _DetailAdapter))
