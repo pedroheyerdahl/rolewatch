@@ -51,7 +51,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
   const filters = {
     title: searchParams.getAll('title'), place: searchParams.getAll('place'),
-    status: searchParams.getAll('status').filter((value) => STATUSES.includes(value) || ['Needs review', 'Ready to review', 'Restored', 'Screened out'].includes(value)),
+    status: searchParams.getAll('status').filter((value) => STATUSES.includes(value) || ['Needs review', 'Ready to review', 'Restored', 'Screened out', 'Incomplete', 'Unknown'].includes(value)),
   };
   const queue = jobView.id;
   const q = searchParams.get('q') || '';
@@ -262,7 +262,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const filtered = !!(otherFilters || filters.status.length || q);
   const latest = runSummary?.latest_search === undefined ? runSummary?.latest : runSummary.latest_search;
   const activeSearch = section === 'runs'
-    ? runs?.some(run => (run.kind === 'search' || run.kind === 'demo') && ACTIVE_PHASES.includes(run.phase))
+    ? runs?.some(run => run.kind === 'search' && ACTIVE_PHASES.includes(run.phase))
     : latest && ACTIVE_PHASES.includes(latest.phase);
   const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
   const showChecklist = onboarding && !onboarding.hidden && jobs !== null;

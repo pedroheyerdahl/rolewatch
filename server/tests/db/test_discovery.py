@@ -8,7 +8,7 @@ from rolewatch import config, discovery, discovery_leads, exa, exa_client, jobge
 from rolewatch.store import digest, enqueue_run, settle_run, version_posting
 from rolewatch.worker import claim
 
-from tests.search_fixtures import LEADS, POSTING, run_exact_links, start_search
+from tests.search_fixtures import LEADS, POSTING, verify_discovery_leads, start_search
 
 
 def test_hacker_news_lead_retries_after_a_transient_board_failure(search_connections, monkeypatch, conn):
@@ -295,12 +295,12 @@ def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessm
 
     posting = {**POSTING, "key": "fixture:retry", "url": "https://example.test/retry"}
     profile = conn.execute("SELECT data FROM profile").fetchone()["data"]
-    assert version_posting(conn, posting, profile, "manual", run["id"])
-    assert not version_posting(conn, posting, profile, "manual", run["id"])
+    assert version_posting(conn, posting, profile, run["id"])
+    assert not version_posting(conn, posting, profile, run["id"])
     task = claim(conn, "assessments")
     assert task["attempts"] == 1
     conn.execute("UPDATE assessments SET state='error',error='boom' WHERE version=%s", (task["version"],))
-    assert version_posting(conn, posting, profile, "manual", run["id"])
+    assert version_posting(conn, posting, profile, run["id"])
     retried = conn.execute("SELECT state,attempts,error FROM assessments WHERE version=%s", (task["version"],)).fetchone()
     assert retried == {"state": "queued", "attempts": 0, "error": None}
     conn.execute("DELETE FROM assessments WHERE version=%s", (task["version"],))
@@ -495,8 +495,8 @@ def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, mon
     page = ("# Data Engineer\nCompany: FairnessFixture\nLocation: Remote, Brazil\n"
             "## Responsibilities\nBuild pipelines.\n[Apply now](/apply)", "Data Engineer | FairnessFixture")
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: dict.fromkeys(urls, page))
-    older_run = run_exact_links(conn, earlier)
-    newer_run = run_exact_links(conn, *later)
+    older_run = verify_discovery_leads(conn, earlier)
+    newer_run = verify_discovery_leads(conn, *later)
     conn.execute("UPDATE runs SET created_at=now()-interval '30 days',state='complete' WHERE id=%s", (older_run,))
     conn.execute("UPDATE runs SET created_at=now()-interval '8 days',state='complete' WHERE id=%s", (newer_run,))
     sighting = enqueue_run(conn, "search")
@@ -518,10 +518,10 @@ def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch
     page = ("# Data Engineer\nCompany: ReopenFixture\nLocation: Remote, Brazil\n"
             "## Responsibilities\nBuild pipelines.\n[Apply now](/apply)", "Data Engineer | ReopenFixture")
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: dict.fromkeys(urls, page))
-    original = run_exact_links(conn, url)
+    original = verify_discovery_leads(conn, url)
     job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (original,)).fetchone()["job_id"]
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls: {})
-    run_exact_links(conn, url)
+    verify_discovery_leads(conn, url)
     assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone()["on_board"]
 
     # A confirmed HTTP absence survives a failed model call for another page.
@@ -529,7 +529,7 @@ def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls: {url: None, other: page})
     with monkeypatch.context() as patch:
         patch.setattr(discovery_leads, "verify_pages", lambda _pages: _raise(RuntimeError("Model unavailable")))
-        run_exact_links(conn, url, other)
+        verify_discovery_leads(conn, url, other)
     assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (job_id,)).fetchone()["on_board"]
 
     lead = {"url": url, "title": "Data Engineer", "highlight": "Updated posting"}

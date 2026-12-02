@@ -4,8 +4,8 @@ import json
 
 from psycopg import sql
 
-from .config import search_ai_enabled
-from .queues import REAL_JOB
+from .config import model_configured
+from .queues import CANONICAL_JOB
 from .store import APPLIED_STATUSES, db, profile_data
 
 APPLIED_STATUS_SQL = sql.SQL(", ").join(map(sql.Literal, APPLIED_STATUSES)).as_string()
@@ -21,7 +21,7 @@ WITH decisions AS (
  SELECT j.id, {DECISION_CASE} AS label,
         (SELECT min(e.recorded_at) FROM application_events e WHERE e.job_id=j.id
          AND e.status IN ({APPLIED_STATUS_SQL},'Decided not to apply')) AS decided_at
- FROM jobs j WHERE {REAL_JOB} AND ({DECISION_CASE}) IS NOT NULL
+ FROM jobs j WHERE {CANONICAL_JOB} AND ({DECISION_CASE}) IS NOT NULL
 )
 SELECT d.label, screening.stratum, screening.version, screening.input
 FROM decisions d
@@ -30,7 +30,7 @@ JOIN LATERAL (
           CASE WHEN COALESCE(a.result->>'location_scope', a.input->'posting'->>'location_scope')='excluded'
                  OR a.result->>'outcome'='excluded' THEN 'excluded' ELSE 'inbox' END AS stratum
    FROM assessments a JOIN runs r ON r.id=a.run_id
-   WHERE a.job_id=d.id AND r.kind IN ('live','search') AND a.input->>'mode' <> 'fixture'
+   WHERE a.job_id=d.id AND r.kind IN ('live','search')
      AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
      AND a.state IN ('complete','review','superseded') AND a.review IS NULL
      AND COALESCE(a.result->>'reviewed_by_user','false') <> 'true'
@@ -46,8 +46,8 @@ def replay(rows, *, profile=None):
     from langgraph.checkpoint.memory import MemorySaver
     from .graph import build_graph
 
-    if not search_ai_enabled():
-        raise ValueError("Set ROLEWATCH_ENABLE_SEARCH_AI=1 and OPENAI_API_KEY for a full graph replay.")
+    if not model_configured():
+        raise ValueError("Set OPENAI_API_KEY for a full graph replay.")
     graph = build_graph(MemorySaver())
     results = []
     for row in rows:
@@ -56,8 +56,7 @@ def replay(rows, *, profile=None):
         try:
             output = graph.invoke(
                 {"input": {"posting": envelope["posting"],
-                           "profile": profile if profile is not None else envelope["profile"],
-                           "mode": "model"}},
+                           "profile": profile if profile is not None else envelope["profile"]}},
                 {"configurable": {"thread_id": row["version"]}},
             )
             results.append({**item, "current": output.get("result", {}).get("outcome", "unavailable")})

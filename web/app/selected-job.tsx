@@ -122,6 +122,7 @@ function JobPanel({ job, busy, onKeep, onRestore, onSkip, onApplication }: {
       onChange={(event) => { if (event.target.value === 'Decided not to apply') prompt('skip');
         else if (job.status === 'Decided not to apply' && event.target.value === 'Not applied yet') prompt('restore');
         else void onApplication(event.target.value); }}>
+      {!STATUSES.includes(job.status) && <option disabled>{job.status}</option>}
       {STATUSES.map((status) => <option key={status}>{status}</option>)}
     </select></label>
     <JobFit job={job} />

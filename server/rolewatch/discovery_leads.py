@@ -1,16 +1,15 @@
 """Store discovery leads and verify them against live postings."""
 from collections import defaultdict
-from urllib.parse import urlsplit
 
 from psycopg.types.json import Jsonb
 
-from .collector import (DETAIL_BOARDS, PartialBoardRead, ats_lead, canonical_ats_url, collect, collect_boards,
+from .collector import (DETAIL_BOARDS, PartialBoardRead, ats_lead, collect, collect_boards,
                         posting_key)
 from .exa_client import ContentsError, get_live_pages
-from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
+from .store import (db, digest, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence)
 from .telemetry import failure_reason, source_failure_category
-from .web_postings import public_url, verify_pages
+from .web_postings import verify_pages
 
 
 def save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False):
@@ -25,10 +24,8 @@ def save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False):
                 AND (j.url=%s OR j.identity_keys @> ARRAY[%s]::text[] OR EXISTS (
                     SELECT FROM discovery_leads prior WHERE prior.url=%s AND prior.job_id=j.id))
                 AND (j.status<>'Not applied yet' OR EXISTS (
-                    SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board))
-                UNION ALL SELECT 1 FROM known_jobs WHERE id=%s LIMIT 1""",
-                (lead["url"], native, lead["url"],
-                 posting_id({"key": native[4:]}) if native else None)).fetchone()
+                    SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)) LIMIT 1""",
+                (lead["url"], native, lead["url"])).fetchone()
             if known:
                 state = "known"
             elif not board or lead.get("needs_offer_match"):
@@ -44,29 +41,11 @@ def save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False):
         """UPDATE runs SET sources=%s,
            seen=(SELECT COALESCE(sum((x->>'seen')::int),0) FROM jsonb_array_elements(%s::jsonb) x
                  WHERE x->>'id' NOT LIKE 'agent:%%' AND x->>'id' NOT LIKE 'exa:%%'
-                   AND x->>'id' NOT IN ('hn:jobs','jobgether:jobs','links:manual'))+
+                   AND x->>'id' NOT IN ('hn:jobs','jobgether:jobs'))+
                 (SELECT count(*) FROM discovery_leads WHERE run_id=%s)
            WHERE id=%s""",
         (Jsonb(receipts), Jsonb(receipts), run_id, run_id),
     )
-
-
-def enqueue_link_run(conn, urls):
-    """Queue public opening links for the worker's existing verification pipeline."""
-    leads = {}
-    for original in urls:
-        url = public_url(original)
-        if not url:
-            raise ValueError(f"Invalid public URL: {original}")
-        if ats_lead(url):
-            url = canonical_ats_url(urlsplit(url))
-        leads[url] = {"url": url, "title": url[:300], "highlight": ""}
-    if not leads:
-        raise ValueError("Provide at least one posting URL")
-    run_id = enqueue_run(conn, "links")
-    receipt = {"id": "links:manual", "name": "Posting links", "state": "ok", "seen": len(leads), "error": None}
-    save_discovery(conn, run_id, [], receipt, leads.values())
-    return run_id
 
 
 def verify_leads(run_id, stop_failure=None, *, urls=None, include_boards=True):
@@ -177,7 +156,7 @@ def _record_result(conn, run_id, profile, lead, posting, source_id, state, *, er
     """Persist a verified lead and its presence in the same transaction."""
     job_id, queued = None, False
     if posting:
-        job_id, queued, state = ingest_posting(conn, posting, profile, assessment_mode("live"), run_id,
+        job_id, queued, state = ingest_posting(conn, posting, profile, run_id,
                                                listed_urls=listed_urls)
         if job_id:
             record_presence(conn, source_id, [job_id])
