@@ -150,8 +150,6 @@ def detail_board_lead(parts, path):
     host = parts.hostname
     if host == "www.onstrider.com" and (match := _STRIDER_POSTING.fullmatch(path)):
         kind, name, board, req = "strider", "Strider", "https://www.onstrider.com/jobs", match[1]
-    elif _TEAMTAILOR_HOST.fullmatch(host) and (match := _TEAMTAILOR_POSTING.fullmatch(path)):
-        kind, name, board, req = "teamtailor", host.split(".")[0], f"https://{host}/jobs", match[1]
     else:
         for kind, (domain, index, name, id_pattern) in _CAREER_INDEXES.items():
             if host != domain or not (match := re.fullmatch(rf"/{index}/([a-z0-9][a-z0-9-]{{0,159}})", path)):
@@ -484,37 +482,6 @@ def _structured_job(source, url, job):
             "employmentType": job.get("employmentType")}
 
 
-def _teamtailor_feed(source):
-    feed_url = source["url"] + ".json"
-    page = feed_url
-    visited = set()
-    rows = []
-    while page:
-        if page in visited:
-            raise ValueError("Repeated Teamtailor feed page")
-        visited.add(page)
-        feed = _fetch_json(page)
-        if (not isinstance(feed, dict) or not str(feed.get("version", "")).startswith("https://jsonfeed.org/version/")
-                or not isinstance(feed.get("items"), list)):
-            raise ValueError("Invalid Teamtailor feed")
-        for item in feed["items"]:
-            if not isinstance(item, dict):
-                raise ValueError("Invalid Teamtailor feed item")
-            row = _structured_job(source, item.get("url"), item.get("_jobposting"))
-            if row is not None:
-                rows.append(row)
-        next_url = feed.get("next_url")
-        if next_url is None:
-            break
-        if not isinstance(next_url, str) or not next_url:
-            raise ValueError("Invalid Teamtailor feed pagination")
-        page = urljoin(page, next_url)
-        parts = _parts(page)
-        if not parts or parts.fragment or page.split("?", 1)[0] != feed_url:
-            raise ValueError("Invalid Teamtailor feed pagination")
-    return rows
-
-
 def _collect_detail_board(source, exact_urls, known_urls, residence):
     kind, board = source["kind"], source["url"]
     exact = _exact_routes(source, exact_urls or known_urls, strict=bool(exact_urls))
@@ -527,11 +494,6 @@ def _collect_detail_board(source, exact_urls, known_urls, residence):
             if not listed:
                 raise ValueError(f"{source['name']} returned no recognizable opening links")
             exact.update(listed)
-        targets = sorted(exact.values())
-        fetch = lambda path: _structured_job_detail(source, path)
-    elif kind == "teamtailor":
-        if not exact_urls:
-            return _normalize_board_rows(source, _teamtailor_feed(source))
         targets = sorted(exact.values())
         fetch = lambda path: _structured_job_detail(source, path)
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -745,7 +707,7 @@ def _salary(kind, raw, residence="BR"):
     """Published pay, and its annual USD maximum when the ATS structures one that applies to this role."""
     if adapter := ADAPTERS.get(kind):
         return adapter.salary(raw, residence)
-    if kind in ("teamtailor", "strider") or kind in _CAREER_INDEXES:
+    if kind == "strider" or kind in _CAREER_INDEXES:
         return _structured_salary(raw.get("baseSalary"))
     return "Not disclosed", None
 
@@ -1093,11 +1055,68 @@ class _WorkdayAdapter(_DetailAdapter):
                 "first_published": info.get("startDate"), "timeType": info.get("timeType")}
 
 
+class _StructuredDetailAdapter(_DetailAdapter):
+    def fetch_detail(self, source, path):
+        return _structured_job_detail(source, path)
+
+    def salary(self, raw, residence):
+        return _structured_salary(raw.get("baseSalary"))
+
+
+class _TeamtailorAdapter(_StructuredDetailAdapter):
+    kind = "teamtailor"
+
+    def lead(self, parts, path):
+        host = parts.hostname
+        if _TEAMTAILOR_HOST.fullmatch(host) and (match := _TEAMTAILOR_POSTING.fullmatch(path)):
+            return _board_lead(self.kind, host.split(".")[0], f"https://{host}/jobs", match[1])
+        return None
+
+    def collect(self, source, *, exact_urls=(), known_urls=(), residence="BR"):
+        if not exact_urls:
+            return _normalize_board_rows(source, self._feed(source))
+        return super().collect(source, exact_urls=exact_urls, known_urls=known_urls, residence=residence)
+
+    def detail_targets(self, source, exact, residence, *, exact_only):
+        return sorted(exact.values())
+
+    def _feed(self, source):
+        feed_url = source["url"] + ".json"
+        page = feed_url
+        visited = set()
+        rows = []
+        while page:
+            if page in visited:
+                raise ValueError("Repeated Teamtailor feed page")
+            visited.add(page)
+            feed = _fetch_json(page)
+            if (not isinstance(feed, dict) or not str(feed.get("version", "")).startswith("https://jsonfeed.org/version/")
+                    or not isinstance(feed.get("items"), list)):
+                raise ValueError("Invalid Teamtailor feed")
+            for item in feed["items"]:
+                if not isinstance(item, dict):
+                    raise ValueError("Invalid Teamtailor feed item")
+                row = _structured_job(source, item.get("url"), item.get("_jobposting"))
+                if row is not None:
+                    rows.append(row)
+            next_url = feed.get("next_url")
+            if next_url is None:
+                break
+            if not isinstance(next_url, str) or not next_url:
+                raise ValueError("Invalid Teamtailor feed pagination")
+            page = urljoin(page, next_url)
+            parts = _parts(page)
+            if not parts or parts.fragment or page.split("?", 1)[0] != feed_url:
+                raise ValueError("Invalid Teamtailor feed pagination")
+        return rows
+
+
 ADAPTERS: dict[str, Adapter] = {
     adapter.kind: adapter for adapter in (
         _AshbyAdapter(), _GreenhouseAdapter(), _LeverAdapter(), _WorkableAdapter(),
         _SmartRecruitersAdapter(),
         _BreezyAdapter(),
         _WorkdayAdapter(),
+        _TeamtailorAdapter(),
     )
 }
