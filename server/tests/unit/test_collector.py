@@ -35,6 +35,7 @@ def test_source_validation_returns_canonical_exact_route():
     ("ashby", "https://api.ashbyhq.com/posting-api/job-board/../x"),
     ("lever", "https://api.lever.co/v1/postings/acme"),
     ("greenhouse", "https://evil.example/v1/boards/acme/jobs"),
+    ("codelitt", "https://hirelitt.codelitt.dev/other"),
 ])
 def test_source_validation_rejects_unsafe_or_invalid_routes(kind, url):
     with pytest.raises(ValueError):

@@ -5,13 +5,13 @@ test('runs explain partial results and group source failures with expandable det
     id: 'partial-search', kind: 'search', phase: 'partial', created_at: '2026-11-26T12:00:00Z',
     matches: 1, waiting_for_review: 0, failed_assessments: 1, pending_assessments: 0, source_checks: 8, new_versions: 2,
     source_failures: [
-      { name: 'A', error: 'HTTPError: HTTP Error 429: Too Many Requests' },
-      { name: 'B', error: 'HTTPError: HTTP Error 403: Forbidden' },
-      { name: 'C', error: 'HTTPError: HTTP Error 404: Not Found' },
-      { name: 'D', error: 'Client error 410 Gone' },
-      { name: 'E', error: 'HTTP Error 503: Service Unavailable' },
-      { name: 'F', error: 'TimeoutError: The read operation timed out' },
-      { name: 'G', error: 'Unexpected response from /sources/429/jobs' },
+      { name: 'A', category: 'rate_limited', error: 'HTTPError: HTTP Error 429: Too Many Requests' },
+      { name: 'B', category: 'blocked', error: 'Forbidden' },
+      { name: 'C', category: 'unavailable', error: 'Not Found' },
+      { name: 'D', category: 'unavailable', error: 'Gone' },
+      { name: 'E', category: 'temporarily_unavailable', error: 'Service Unavailable' },
+      { name: 'F', category: 'temporarily_unavailable', error: 'Timed out' },
+      { name: 'G', category: 'failed', error: 'Unexpected response for a log entry about HTTP 429' },
     ],
   }] }));
   await page.goto('/?view=runs');

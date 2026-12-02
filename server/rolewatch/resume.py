@@ -170,8 +170,6 @@ def safe_name(value: str) -> str:
 def pdf_text(content: bytes) -> str:
     if not content.startswith(b"%PDF-"):
         raise ValueError("This file is not a valid PDF. Upload a PDF, DOCX, or TXT file.")
-    if len(content) > MAX_PDF_BYTES:
-        raise ValueError("The PDF exceeds 5 MB.")
     try:
         reader = PdfReader(BytesIO(content))
         if reader.is_encrypted or len(reader.pages) > 12:

@@ -24,13 +24,17 @@ _UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
 _HIDDEN_TAGS = ("script", "style", "noscript", "svg")
 _BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
 _TENANT = r"[a-z0-9][a-z0-9-]{0,62}"
-_WORKDAY_HOST = re.compile(rf"({_TENANT})\.wd[0-9]+\.myworkdayjobs\.com")
-_BREEZY_HOST = re.compile(rf"({_TENANT})\.breezy\.hr")
+_WORKDAY_DOMAIN = "myworkdayjobs.com"
+_BREEZY_DOMAIN = "breezy.hr"
+_TEAMTAILOR_DOMAIN = "teamtailor.com"
+_FLYLANCE_HOST = "careers.flylance.com"
+_TURING_HOST = "careers.turing.com"
+_WORKDAY_HOST = re.compile(rf"({_TENANT})\.wd[0-9]+\.{re.escape(_WORKDAY_DOMAIN)}")
+_BREEZY_HOST = re.compile(rf"({_TENANT})\.{re.escape(_BREEZY_DOMAIN)}")
 _BREEZY_POSTING = r"/p/(?P<req>[0-9a-f]{14})(?:-[A-Za-z0-9-]+)?"
-_TEAMTAILOR_HOST = re.compile(rf"(?:{_TENANT}\.teamtailor\.com|careers\.flylance\.com)")
+_TEAMTAILOR_HOST = re.compile(rf"(?:{_TENANT}\.{re.escape(_TEAMTAILOR_DOMAIN)}|{re.escape(_FLYLANCE_HOST)})")
 _WORKDAY_SITE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
 _WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({_WORKDAY_SITE})(/job/(?:[^/?#]+/)*[^/?#]+)")
-PUBLIC_JOB_DOMAINS = ("myworkdayjobs.com", "breezy.hr", "jobs.smartrecruiters.com", "teamtailor.com", "careers.flylance.com", "www.onstrider.com", "hirelitt.codelitt.dev")
 # Public posting hosts: kind, board API endpoint, path of one opening.
 _OPENING = r"/([^/]+)/([a-zA-Z0-9_-]+)"
 _BOARDS = {
@@ -148,7 +152,7 @@ def ats_lead(url: str):
     if embed := greenhouse_embed_url(parts):
         parts = urlsplit(embed)
     path = _opening_path(parts)
-    if parts.hostname == "careers.turing.com" and (match := re.fullmatch(r"/job/(?:apply/)?(\d+)", path)):
+    if parts.hostname == _TURING_HOST and (match := re.fullmatch(r"/job/(?:apply/)?(\d+)", path)):
         return {"name": "Turing", "kind": "greenhouse",
                 "url": "https://boards-api.greenhouse.io/v1/boards/turing/jobs"}, match[1]
     if parts.hostname not in _BOARDS:
@@ -283,7 +287,7 @@ def _fetch_workday(request, timeout):
                 minimum = _WORKDAY_COOLDOWN if retrying else _WORKDAY_INTERVAL
                 _workday_ready_at = monotonic() + max(minimum, delay)
         remaining = _workday_ready_at - monotonic()
-        raise OSError(f"Workday rate limited requests (HTTP 429). Retry in {remaining:.0f} seconds.")
+        raise HTTPError(request.full_url, 429, f"Workday rate limited requests. Retry in {remaining:.0f} seconds.", None, None)
 
 
 def _fetch_json(url: str, payload=None, *, timeout=25):
@@ -316,8 +320,6 @@ def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
                     if row is not None:
                         rows.append(row)
                 except (OSError, ValueError) as exc:
-                    if exact_urls:
-                        raise
                     error = error or exc
         postings = _normalize_board_rows(source, rows)
         if error:
@@ -604,9 +606,9 @@ def _structured_salary(salary):
         return n if n.is_finite() and 0 < n < 10**12 else None
 
     low, high, fixed = (number(field) for field in ("minValue", "maxValue", "value"))
-    if low and high and low > high:
-        return "Not disclosed", None
     if low and high:
+        if low > high:
+            return "Not disclosed", None
         label = f"{low:,f} – {high:,f}"
     elif high:
         label = f"Up to {high:,f}"
@@ -645,6 +647,7 @@ class Adapter:
     route: tuple[tuple[str, ...] | re.Pattern[str], re.Pattern[str], str]
     opening: tuple[str, str, str | None] | None = None
     public_host: tuple[str, ...] | None = None
+    search_domains: tuple[str, ...] = ()
     lead: Callable | None = None
     places: Callable = lambda raw: raw.get("place_labels", [])
     description: Callable = _board_description
@@ -1025,11 +1028,13 @@ ADAPTERS = {
     "workday": Adapter(
         (_WORKDAY_HOST, re.compile(rf"/wday/cxs/({_TENANT})/{_WORKDAY_SITE}/jobs/?"), ""),
         detail_targets=_workday_targets, fetch_detail=_workday_detail, lead=_workday_lead,
+        search_domains=(_WORKDAY_DOMAIN,),
     ),
     "breezy": Adapter(
         (_BREEZY_HOST, re.compile(r"/(json)/?"), ""),
         opening=(_BREEZY_POSTING, "https://{host}/json", None),
         detail_targets=_breezy_targets, fetch_detail=_breezy_detail, salary=_breezy_salary, screening=_breezy_screening,
+        search_domains=(_BREEZY_DOMAIN,),
     ),
     "codelitt": Adapter(
         (("hirelitt.codelitt.dev",), re.compile(r"/(careers)/?"), ""),
@@ -1045,6 +1050,7 @@ ADAPTERS = {
         (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?"), ""),
         opening=(r"/jobs/(?P<req>\d+)(?:-[A-Za-z0-9-]+)?", "https://{host}/jobs", None),
         collect_board=_teamtailor_feed, fetch_detail=_structured_job_detail, salary=_structured_pay,
+        search_domains=(_TEAMTAILOR_DOMAIN, _FLYLANCE_HOST),
     ),
     "smartrecruiters": Adapter(
         (("api.smartrecruiters.com",), re.compile(rf"/v1/companies/({_WORKDAY_SITE})/postings/?"), ""),
@@ -1060,3 +1066,8 @@ ADAPTERS = {
 _ROUTES = {kind: adapter.route for kind, adapter in ADAPTERS.items()}
 SOURCE_KINDS = tuple(ADAPTERS)
 DETAIL_BOARDS = frozenset(kind for kind, adapter in ADAPTERS.items() if adapter.fetch_detail)
+PUBLIC_JOB_DOMAINS = [
+    *_BOARDS, _TURING_HOST, *(host for host, _ in _GREENHOUSE_EMBEDDERS),
+    *(host for adapter in ADAPTERS.values() if adapter.opening or adapter.lead
+      for host in (adapter.search_domains or adapter.public_host or adapter.route[0])),
+]

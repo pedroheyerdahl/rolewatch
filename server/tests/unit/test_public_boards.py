@@ -66,14 +66,15 @@ def test_workday_cooldown_pauses_other_tenants_only(workday_http, rate_limits, r
     responses, calls, advance = workday_http
     responses.extend([*rate_limits, None, None])
 
-    with pytest.raises(OSError, match="Workday.*429"):
+    with pytest.raises(HTTPError, match="Workday rate limited") as initial:
         collector._fetch_json(_WORKDAY_LIST)
-    with pytest.raises(OSError, match="Workday.*429"):
+    with pytest.raises(HTTPError, match="Workday rate limited") as second:
         collector._fetch_json(_WORKDAY_DETAIL)
+    assert initial.value.code == second.value.code == 429
     assert collector._fetch_json(_ASHBY_LIST) == {}
     assert [at for _, _, at in calls] == [*request_times, request_times[-1]]
     advance(cooldown - 1)
-    with pytest.raises(OSError, match="Workday.*429"):
+    with pytest.raises(HTTPError, match="Workday rate limited"):
         collector._fetch_json(_WORKDAY_DETAIL)
     advance(1)
     assert collector._fetch_json(_WORKDAY_DETAIL) == {}
@@ -329,7 +330,7 @@ def test_public_career_index_and_exact_job_agree(monkeypatch, kind, board_url, j
 
 
 @pytest.mark.parametrize("kind", ["workday", "smartrecruiters"])
-def test_board_detail_failure_keeps_other_openings_and_exact_reads_stay_strict(monkeypatch, kind):
+def test_board_detail_failure_keeps_other_openings_and_reports_a_sole_failure(monkeypatch, kind):
     if kind == "workday":
         public = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
         urls = [public, public.replace("JR1", "JR2")]

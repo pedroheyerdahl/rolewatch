@@ -1,5 +1,4 @@
 """Find public evidence tied to the same employer as the job posting."""
-import os
 import re
 from functools import lru_cache
 from time import time
@@ -20,15 +19,11 @@ def linked_employer(text, board_url):
 
 @lru_cache(maxsize=256)
 def _research(query, official_domain, board_url, company, _day):
-    try:
-        found = exa_client.post("search", {
-            "query": query, "type": "auto", "numResults": 8,
-            "contents": {"text": {"maxCharacters": 4500}, "highlights": True},
-            **({"includeDomains": [official_domain]} if official_domain else {}),
-        })
-    except exa_client.ExaError:
-        event("employer_research_unavailable", level="warn", provider="exa", reason="provider_failed")
-        return ()
+    found = exa_client.post("search", {
+        "query": query, "type": "auto", "numResults": 8,
+        "contents": {"text": {"maxCharacters": 4500}, "highlights": True},
+        **({"includeDomains": [official_domain]} if official_domain else {}),
+    })
 
     sources = []
     brand = employer_brand(company)
@@ -49,8 +44,6 @@ def _research(query, official_domain, board_url, company, _day):
 
 
 def research(posting, residence_country, *, need_remote, need_employer, employer_name=None):
-    if not os.getenv("EXA_API_KEY", "").strip():
-        return ()
     url = public_url(posting.get("url"))
     board = ats_lead(url)
     company = (employer_name or posting.get("company", "")).strip()
@@ -66,7 +59,13 @@ def research(posting, residence_country, *, need_remote, need_employer, employer
     if need_remote:
         questions.append(f'{company} careers {posting["title"]} hiring locations remote work from {residence_country}')
     sources = {}
+    day = int(time()) // 86400
+    board_url = board[0]["url"] if board else None
     for query in questions:
-        sources.update((source["url"], source) for source in
-                       _research(query, official, board[0]["url"] if board else None, company, int(time()) // 86400))
+        try:
+            found = _research(query, official, board_url, company, day)
+        except exa_client.ExaError:
+            event("employer_research_unavailable", level="warn", provider="exa", reason="provider_failed")
+            continue
+        sources.update((source["url"], source) for source in found)
     return tuple(sources.values())[:8]

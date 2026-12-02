@@ -59,28 +59,42 @@ function StatusBadge({ job }: { job: JobRow }) {
   return <span className={`tag ${label.toLowerCase().replaceAll(' ', '-')}`}>{label}</span>;
 }
 
+const fitLabels = {
+  role: { target: 'Matches brief', other: 'Outside brief', unclear: 'Unclear' },
+  requirements: { met: 'Met', gaps: 'Some gaps', unknown: 'Unconfirmed', conflict: 'Conflict' },
+  location: { eligible: 'Eligible', excluded: 'Ineligible', unknown: 'Unconfirmed' },
+  pay: { at_or_above_minimum: 'Cap meets minimum', below_minimum: 'Below minimum', unknown: 'Unconfirmed' },
+};
+
+function JobFit({ job }: { job: JobRow }) {
+  const { fit, outcome } = job;
+  if (!fit) return null;
+  return <div className="job-fit">
+    {outcome === 'strong' && <strong>Strong fit</strong>}
+    {outcome === 'plausible' && <strong>Plausible fit</strong>}
+    <span>Role · {fitLabels.role[fit.role]}</span>
+    <span>Requirements · {fitLabels.requirements[fit.requirements]}</span>
+    <span>Location · {fitLabels.location[fit.location]}</span>
+    <span>Pay · {fitLabels.pay[fit.pay]}</span>
+  </div>;
+}
+
 export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: boolean; onOpen: () => void }) {
   const unacted = job.status === 'Not applied yet';
   const needsReview = unacted && job.review_pending;
   return <button className={`job ${selected ? 'chosen' : ''}`} onClick={onOpen}>
     <div className="jobtop"><span>{job.company}</span><StatusBadge job={job} /></div>
     <h3>{job.title}</h3><div className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></div>
+    {unacted && <JobFit job={job} />}
     {unacted && !needsReview && job.reason && <p>{job.reason}</p>}
     {!unacted && job.next_action && <small className="job-activity">Next action · {job.next_action}</small>}
   </button>;
 }
 
-function sourceFailureLabel(error: string) {
-  const code = error.match(/\b(?:HTTP(?:\/\d+(?:\.\d+)?)?(?:\s+error)?|status(?:\s+code)?|(?:client|server)\s+error)\s*[:'"]?\s*([45]\d{2})\b/i)?.[1] ??
-    error.match(/\b([45]\d{2})\s+(?:client|server)\s+error\b/i)?.[1];
-  if (code === '429' || /too many requests/i.test(error)) return 'rate-limited';
-  if (code === '403') return 'blocked';
-  if (code === '404' || code === '410') return 'no longer available';
-  if (code?.startsWith('5') || /timeout|timed out|connection|network is unreachable|name resolution/i.test(error)) {
-    return 'temporarily unavailable';
-  }
-  return 'failed';
-}
+const sourceFailureLabels = {
+  rate_limited: 'rate-limited', blocked: 'blocked', unavailable: 'no longer available',
+  temporarily_unavailable: 'temporarily unavailable', failed: 'failed',
+};
 
 export function RunProgress({ run, earlierPending }: { run: Run; earlierPending: number }) {
   const phases = { queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening', ready: 'Ready', partial: 'Partial results', error: 'Search failed' };
@@ -93,7 +107,7 @@ export function RunProgress({ run, earlierPending }: { run: Run; earlierPending:
   const startedScreening = run.phase !== 'queued' && run.phase !== 'collecting' && run.new_versions > 0;
   const failures = new Map<string, Run['source_failures']>();
   for (const source of run.source_failures) {
-    const label = sourceFailureLabel(source.error ?? '');
+    const label = sourceFailureLabels[source.category] ?? sourceFailureLabels.failed;
     const group = failures.get(label);
     if (group) group.push(source);
     else failures.set(label, [source]);
@@ -270,8 +284,6 @@ function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication
   const prompt = (action: 'skip' | 'restore') => { setReason(''); setPending({ action, id: job.id, version: job.version, status: job.status, title: job.title, company: job.company }); };
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
   const unacted = job.status === 'Not applied yet';
-  // Some imported jobs only have a saved application form.
-  const hasPosting = job.url && !/\/(?:apply|application|job\/apply\/\d+)\/?(?:[?#].*)?$/i.test(job.url);
   const evidence = job.evidence.filter((item) => item.fact_ids.some((id) => factNames.has(id)));
   const needsReview = unacted && job.review_pending;
   const original = job.restored_screening;
@@ -298,7 +310,7 @@ function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication
     <div className="application-actions" aria-label="Application actions">
       {(job.screened_out || job.status === 'Decided not to apply') && <><button disabled={busy} onClick={() => void onRestore('', job.id, job.version, job.status)}>Restore to inbox</button>
         <button className="quiet" disabled={busy} onClick={() => prompt('restore')}>Restore with reason</button></>}
-      {hasPosting && <a className="button-link" href={job.url} target="_blank" rel="noreferrer">View job description ↗</a>}
+      {job.posting_url && <a className="button-link" href={job.posting_url} target="_blank" rel="noreferrer">View job description ↗</a>}
       {unacted && !job.screened_out && <>
         <button className="quiet" disabled={busy} onClick={() => void onApplication('Submitted')}>Mark applied</button>
         <button className="quiet" disabled={busy}
@@ -311,6 +323,7 @@ function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication
         else void onApplication(event.target.value); }}>
       {STATUSES.map((status) => <option key={status}>{status}</option>)}
     </select></label>
+    <JobFit job={job} />
     {unacted && !needsReview && !job.screened_out && original?.version !== job.version && job.reason && <section className="outcome"><h3>{['needs_review', 'deferred'].includes(job.outcome) ? 'Screening notes' : 'Why this role matched'}</h3><p>{job.reason}</p></section>}
     {needsReview && job.review_question && <div className="uncertain"><b>Before applying</b><p>{job.review_question}</p>
       <button className="quiet" disabled={busy} onClick={() => void onKeep()}>Keep job</button>

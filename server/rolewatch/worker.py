@@ -18,14 +18,15 @@ from .auth import pilot_enabled
 from .criteria import search_setup_error
 from .collector import DETAIL_BOARDS, PartialBoardRead, ats_lead, collect, posting_key
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
-from .exa import discovery_run, verify_leads
+from .discovery import discovery_run
+from .exa import verify_leads
 from .graph import build_graph, infer_work_location
 from .queues import REAL_JOB, TO_REVIEW
 from .schedule import due_slot, schedule_zone
 from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
                     initialize, posting_id, profile_data, record_presence, record_status, require_workspace_schema,
                     saved_criteria, search_rule, settle_run, watch_board)
-from .telemetry import context, event, failure_reason, stage
+from .telemetry import context, event, failure_reason, source_failure_category, stage
 
 MAX_ATTEMPTS = 3
 # Assessments wait on the model, so a few run at once.
@@ -78,12 +79,13 @@ def source_run(run):
     known = defaultdict(list)
     with db() as conn:
         profile = DEMO_PROFILE if kind == "demo" else profile_data(conn)
-        sources = DEMO_SOURCES if kind == "demo" else conn.execute("SELECT * FROM sources ORDER BY name").fetchall()
+        sources = DEMO_SOURCES if kind == "demo" else conn.execute("SELECT * FROM sources WHERE watched ORDER BY name").fetchall()
         if kind != "demo":
             for row in conn.execute("""SELECT s.id,j.url FROM sources s
                 JOIN job_sources p ON p.source_id=s.id AND p.on_board
                 JOIN jobs j ON j.id=p.job_id
-                WHERE s.kind IN ('workday','smartrecruiters') AND j.status='Not applied yet' AND j.duplicate_of IS NULL"""):
+                WHERE s.watched AND s.kind IN ('workday','smartrecruiters')
+                  AND j.status='Not applied yet' AND j.duplicate_of IS NULL"""):
                 known[row["id"]].append(row["url"])
 
     receipts = list(run["sources"])
@@ -107,9 +109,15 @@ def source_run(run):
                         postings = future.result()
                     except PartialBoardRead as exc:
                         postings = exc.postings
-                        receipt.update(state="partial", error=str(exc)[:300])
+                        receipt.update(state="partial", error=str(exc)[:300],
+                                       category=source_failure_category(failure_reason(exc)))
                     receipt["seen"] = len(postings)
                     with db() as conn:
+                        # Removal and collection serialize on the board before changing its presence.
+                        if kind != "demo" and conn.execute(
+                            "SELECT id FROM sources WHERE id=%s AND watched FOR UPDATE", (source["id"],),
+                        ).fetchone() is None:
+                            continue
                         new = 0
                         seen_ids = []
                         listed_urls = ({posting["url"] for posting in postings}
@@ -126,7 +134,8 @@ def source_run(run):
                         )
                 except Exception as exc:
                     reason = failure_reason(exc)
-                    receipt.update(state="error", seen=0, error=f"{type(exc).__name__}: {str(exc)[:300]}")
+                    receipt.update(state="error", seen=0, error=f"{type(exc).__name__}: {str(exc)[:300]}",
+                                   category=source_failure_category(reason))
                     with db() as conn:
                         conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts + [receipt]), run["id"]))
                 event("collection_completed", level="error" if reason else "info", run_id=str(run["id"]), stage="collection",

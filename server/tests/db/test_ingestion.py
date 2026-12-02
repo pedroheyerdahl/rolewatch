@@ -520,7 +520,7 @@ def test_partial_board_read_ingests_successes_and_preserves_unseen_presence(sear
     settle_run(conn, run_id)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "partial"
     result = next(row for row in search_stack[0].get("/api/runs").json() if row["id"] == str(run_id))
-    assert len(result["source_failures"]) == 1
+    assert [failure["category"] for failure in result["source_failures"]] == ["temporarily_unavailable"]
 
 
 def test_partial_board_does_not_replace_an_unseen_matching_posting(search_stack, monkeypatch, conn):

@@ -35,9 +35,9 @@ def post(endpoint, payload, error_type=ExaError):
     except HTTPError as error:
         event("provider_failed", level="warn", provider="exa", reason="http_error", status=error.code)
         raise error_type(f"Exa returned HTTP {error.code}. Check the key, credits, or rate limit.",
-                         stop=error.code in (401, 402, 403, 429)) from None
-    except (URLError, OSError, ValueError):
-        raise error_type(f"Exa did not return a readable {endpoint} response.") from None
+                         stop=error.code in (401, 402, 403, 429)) from error
+    except (URLError, OSError, ValueError) as error:
+        raise error_type(f"Exa did not return a readable {endpoint} response.") from error
     if len(body) > 2_000_000:
         raise error_type("Exa response exceeded the size limit.")
     try:

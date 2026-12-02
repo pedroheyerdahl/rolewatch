@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from rolewatch import api, baseline, store
+from rolewatch import api, store
 
 pytest_plugins = ("tests.search_fixtures",)
 
@@ -70,8 +70,7 @@ def conn(rollback_database, database_environment, monkeypatch):
 
 @pytest.fixture
 def api_client(monkeypatch, conn):
-    for module in (api, baseline):
-        monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(api, "db", lambda: nullcontext(conn))
     # Entering the app lifespan would open a separate pool.
     return TestClient(api.app)
 

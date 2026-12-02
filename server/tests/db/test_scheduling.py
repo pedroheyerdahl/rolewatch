@@ -38,7 +38,7 @@ def test_a_missed_calendar_search_runs_once_after_worker_restart(monkeypatch, co
     zone = ZoneInfo("America/Sao_Paulo")
     configured = datetime(2026, 11, 19, 8, tzinfo=zone)
     now = configured.replace(hour=12)
-    rule = SearchSchedule(mode="once", timezone=zone.key, date="2026-11-19", times=["09:00"]).stored(configured)
+    rule = {"mode": "once", "timezone": zone.key, "date": "2026-11-19", "times": ["09:00"]}
     conn.execute("ALTER TABLE runs ALTER COLUMN created_at SET DEFAULT '2026-11-19 15:00:00+00'")
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     worker.scheduled_run(now, now, rule)
@@ -54,7 +54,8 @@ def test_a_missed_calendar_search_runs_once_after_worker_restart(monkeypatch, co
 def test_first_recurring_search_queues_at_the_scheduled_minute(monkeypatch, settings, conn):
     saved_at = datetime(2026, 11, 19, 8, tzinfo=LEGACY_SEARCH_ZONE)
     start = saved_at.replace(hour=9, minute=15)
-    rule = SearchSchedule(**settings, timezone=LEGACY_SEARCH_ZONE.key).stored(saved_at)
+    anchor = start if settings["mode"] == "interval" else saved_at
+    rule = {**settings, "timezone": LEGACY_SEARCH_ZONE.key, "anchor": anchor.isoformat()}
     conn.execute("ALTER TABLE runs ALTER COLUMN created_at SET DEFAULT '2026-11-19 12:15:00+00'")
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     worker.scheduled_run(start - timedelta(seconds=1), saved_at, rule)
@@ -73,6 +74,19 @@ def test_saved_schedule_overrides_the_environment_and_can_pause(api_client, monk
     assert api_client.get("/api/schedule").json() == {"times": ["08:00", "19:00"], "timezone": "America/Sao_Paulo"}
     assert api_client.put("/api/schedule", json={"times": []}).status_code == 200
     assert api_client.get("/api/schedule").json()["times"] == []
+
+
+def test_saved_advanced_schedule_keeps_running_until_replaced(conn, api_client):
+    from psycopg.types.json import Jsonb
+
+    schedule = {"mode": "cron", "expression": "15 9 * * *", "timezone": "Asia/Tokyo"}
+    conn.execute("UPDATE profile SET data=data || %s", (Jsonb({"search_schedule": schedule}),))
+    saved = api_client.get("/api/schedule").json()
+    assert saved["mode"] == "cron" and saved["next_run"].endswith("+09:00")
+    assert api_client.put("/api/schedule", json=schedule).status_code == 422
+    assert api_client.get("/api/schedule").json()["expression"] == schedule["expression"]
+    replacement = {"mode": "weekly", "times": ["09:00"], "weekdays": [0], "timezone": "Asia/Tokyo"}
+    assert api_client.put("/api/schedule", json=replacement).json() == replacement
 
 
 def test_scheduled_search_waits_for_saved_search_preferences(monkeypatch, conn, api_client):

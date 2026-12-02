@@ -152,7 +152,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
       await refreshJob(id);
       throw error;
     }
-    await invalidate(['jobs'], ['job', id], ['screening-feedback'], ['ranking-history']);
+    await invalidate(['jobs'], ['job', id], ['screening-feedback']);
     setSelection(current => current?.viewKey === viewKey && current.id === id ? null : current);
   } });
 
@@ -162,7 +162,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     runAction({ target: 'workspace', action: async () => {
       await send(`jobs/${id}/undo`, 'POST', { version, decision_id });
       setNotice({ text: 'Decision undone.' });
-      await invalidate(['job', id], ['jobs'], ['screening-feedback'], ['ranking-history']);
+      await invalidate(['job', id], ['jobs'], ['screening-feedback']);
     } });
   };
 

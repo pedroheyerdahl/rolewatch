@@ -176,6 +176,8 @@ def apply(rows, sources, exclusions, additional_keys, dry_run):
                 continue
             material = {"key": row["key"], "title": row["title"], "company": row["company"], "url": row["url"],
                         "location": "Not disclosed", "salary": row["salary"], "description": "", "tracker_import": True}
+            if re.search(r"/(?:apply|application|job/apply/\d+)/?$", urlsplit(row["url"]).path, re.I):
+                material["application_url"] = row["url"]
             keys = identity_keys(material)
             match = find_job_identity(conn, keys)
             job_id = match["id"] if match else existing_keys.get(row["key"], row["id"])

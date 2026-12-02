@@ -21,15 +21,34 @@ test('opens the schedule from search runs and saves with a keyboard on mobile', 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-for (const [schedule, field, value] of [
-  [{ mode: 'weekly', weekdays: [0, 2], times: ['09:00'] }, 'Time', '09:00'],
-  [{ mode: 'interval', date: '2026-12-12', hours: 4, times: ['14:20'] }, 'First search time', '14:20'],
-  [{ mode: 'once', date: '2026-12-12', times: ['18:00'] }, 'Time', '18:00'],
-  [{ mode: 'cron', expression: '0 9 * * MON-FRI' }, 'Cron expression', '0 9 * * MON-FRI'],
+test('loads a saved weekly schedule with the standard frequency options', async ({ page }) => {
+  const schedule = { mode: 'weekly', weekdays: [0, 2], times: ['09:00'] };
+  await page.route('**/api/schedule', route => route.fulfill({ json: schedule }));
+  await page.goto('/?view=schedule');
+  await expect(page.getByLabel('Time', { exact: true })).toHaveValue('09:00');
+  await expect(page.getByLabel('Monday')).toBeChecked();
+  await expect(page.getByLabel('Frequency').locator('option')).toHaveText(['Paused', 'Daily', 'Weekly']);
+});
+
+for (const [schedule, summary] of [
+  [{ mode: 'interval', date: '2026-12-12', hours: 4, times: ['14:20'] }, 'Searches every 4 hours'],
+  [{ mode: 'once', date: '2026-12-12', times: ['18:00'] }, 'One-time search'],
+  [{ mode: 'cron', expression: '0 9 * * MON-FRI' }, 'Cron schedule enabled.'],
 ]) {
-  test(`loads the form for a saved ${schedule.mode} schedule`, async ({ page }) => {
-    await page.route('**/api/schedule', route => route.fulfill({ json: schedule }));
+  test(`keeps a saved ${schedule.mode} schedule until it is replaced`, async ({ page }) => {
+    await page.route('**/api/schedule', async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: schedule });
+      const settings = route.request().postDataJSON();
+      expect(settings).toEqual({ times: [], timezone: 'UTC' });
+      return route.fulfill({ json: settings });
+    });
     await page.goto('/?view=schedule');
-    await expect(page.getByLabel(field, { exact: true })).toHaveValue(value);
+    await expect(page.getByText(summary, { exact: false })).toBeVisible();
+    await expect(page.getByLabel('Frequency')).toHaveValue('saved');
+    await expect(page.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
+    await page.getByLabel('Frequency').selectOption('paused');
+    await page.getByLabel('Time zone').selectOption('UTC');
+    await page.getByRole('button', { name: 'Save schedule' }).click();
+    await expect(page.getByText('Scheduled searches are paused.')).toBeVisible();
   });
 }

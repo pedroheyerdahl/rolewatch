@@ -1,22 +1,21 @@
 """Discover openings across the web and verify each against its posting before screening."""
-import os
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from itertools import batched
 from urllib.parse import urlsplit, urlunsplit
 
 from psycopg.types.json import Jsonb
 
-from . import jobgether
-from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, _BOARDS, _fetch_json, _opening_path,
+from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, PartialBoardRead, _fetch_json, _opening_path,
                         _parts, ats_lead, collect, greenhouse_embed_url, posting_key)
-from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
 from .web_postings import employer_brand, public_url, verify_pages
 from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence)
+from .telemetry import failure_reason, source_failure_category
 
 RESULTS_PER_QUERY = 25
-_SEARCH_DOMAINS = [*_BOARDS, *PUBLIC_JOB_DOMAINS]
 _HN_API = "https://hacker-news.firebaseio.com/v0"
 
 
@@ -31,7 +30,7 @@ def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY,
     payload = {"query": query, "type": "auto", "numResults": limit,
                "contents": {"highlights": True}}
     if not open_web:
-        payload["includeDomains"] = _SEARCH_DOMAINS
+        payload["includeDomains"] = PUBLIC_JOB_DOMAINS
         if residence:
             payload["userLocation"] = residence
     result = post("search", payload)
@@ -89,29 +88,17 @@ def jobgether_employer_leads(offer):
                 native and employer_brand(native[0]["name"]) == "jobgether"):
             continue
         highlight = f'Jobgether lead: {title} at {company}. Search excerpt: {hit.get("highlight", "")}'
-        leads.append({**hit, "highlight": highlight[:650]})
+        leads.append({**hit, "highlight": highlight[:650], "needs_offer_match": True})
     return leads, cost
 
 
-def _jobgether_discovery(run_id, receipts):
-    with db() as conn:
-        brief = criteria_from(profile_data(conn))
-    offers, errors = jobgether.candidates(brief)
-    receipt = {"id": "jobgether:jobs", "name": "Jobgether", "state": "ok",
-               "seen": len(offers), "offers": offers, "error": None}
-    if errors:
-        receipt.update(state="error", error="; ".join(dict.fromkeys(errors))[:250])
-    with db() as conn:
-        _save_discovery(conn, run_id, receipts, receipt, ())
-
-
-def _save_discovery(conn, run_id, receipts, receipt, leads, *, candidates=False):
+def _save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False):
     receipts.append(receipt)
     for lead in leads:
         board, requisition = ats_lead(lead["url"]) or (None, None)
         suppressed = lead_suppression(conn, lead["url"], board["name"] if board else "")
         state = "excluded" if suppressed else "pending"
-        if candidates and not suppressed:
+        if from_agent and not suppressed:
             native = "ats:" + posting_key(board["kind"], board["url"], requisition).casefold() if board else None
             known = conn.execute("""SELECT 1 FROM jobs j WHERE j.duplicate_of IS NULL
                 AND (j.url=%s OR j.identity_keys @> ARRAY[%s]::text[] OR EXISTS (
@@ -121,11 +108,15 @@ def _save_discovery(conn, run_id, receipts, receipt, leads, *, candidates=False)
                 UNION ALL SELECT 1 FROM known_jobs WHERE id=%s LIMIT 1""",
                 (lead["url"], native, lead["url"],
                  posting_id({"key": native[4:]}) if native else None)).fetchone()
-            state = "known" if known else "candidate"
+            if known:
+                state = "known"
+            elif not board or lead.get("needs_offer_match"):
+                state = "candidate"
         conn.execute(
             """INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,hn_id)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-            (run_id, lead["url"], lead["title"], lead["highlight"], receipt["id"] if candidates else receipt["name"],
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (run_id,url) DO UPDATE SET state='pending'
+               WHERE discovery_leads.state='candidate' AND excluded.state='pending'""",
+            (run_id, lead["url"], lead["title"], lead["highlight"], receipt["id"] if from_agent else receipt["name"],
              Jsonb(board) if board else None, requisition, state, lead.get("hn_id")),
         )
     conn.execute(
@@ -157,65 +148,7 @@ def enqueue_link_run(conn, urls):
     return run_id
 
 
-def discovery_run(run):
-    """Collect public leads, then verify them against the exact employer requisition."""
-    receipts = list(run["sources"])
-    finished = {receipt["id"] for receipt in receipts}
-    if "hn:jobs" not in finished:
-        receipt = {"id": "hn:jobs", "name": "Hacker News Jobs", "state": "ok", "seen": 0, "error": None}
-        with db() as conn:
-            previous = conn.execute(
-                """SELECT r.id, x->'items' AS items FROM runs r, jsonb_array_elements(r.sources) x
-                   WHERE r.id<>%s AND x->>'id'='hn:jobs' AND x->>'state'='ok'
-                   ORDER BY r.created_at DESC LIMIT 1""", (run["id"],),
-            ).fetchone()
-            # Re-check stories whose employer board failed last time, not just brand-new posts.
-            unresolved = {row["hn_id"] for row in conn.execute(
-                """SELECT hn_id FROM discovery_leads WHERE run_id=%s AND hn_id IS NOT NULL
-                   AND state IN ('board_unavailable','pending')""", (previous["id"],),
-            )} if previous else set()
-        try:
-            seen_ids = set(previous["items"]) - unresolved if previous else set()
-            items, checked, leads = hacker_news(seen_ids)
-            receipt.update(items=items, seen=checked, linked=len(leads))
-        except (ValueError, OSError) as exc:
-            receipt.update(state="error", error=str(exc)[:250])
-            leads = []
-        with db() as conn:
-            _save_discovery(conn, run["id"], receipts, receipt, leads)
-    use_exa = bool(os.getenv("EXA_API_KEY", "").strip())
-    if use_exa and os.getenv("ROLEWATCH_MODEL") and "jobgether:jobs" not in finished:
-        _jobgether_discovery(run["id"], receipts)
-    with db() as conn:
-        if use_exa:
-            # Recheck previously verified pages even when their search rank drops.
-            # A failed crawl never closes a job; only an explicit closed posting does.
-            rechecks = conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
-                            SELECT %s, l.url, max(j.title), '', 'Open web recheck', 'pending'
-                            FROM discovery_leads l
-                            JOIN runs attempt ON attempt.id=l.run_id
-                            LEFT JOIN jobs j ON l.board IS NULL AND j.id=l.job_id
-                              AND j.status='Not applied yet' AND j.duplicate_of IS NULL AND EXISTS
-                                (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.source_id LIKE 'web:%%' AND s.on_board)
-                            WHERE l.state IN ('verified','not_listed','unverified','board_unavailable')
-                            AND NOT EXISTS (SELECT FROM discovery_leads current
-                                WHERE current.run_id=%s AND current.query='Open web recheck')
-                            GROUP BY l.url
-                            HAVING count(j.id)>0 AND max(attempt.created_at)<=now()-interval '7 days'
-                            ORDER BY max(attempt.created_at), l.url LIMIT 10
-                            ON CONFLICT DO NOTHING""", (run["id"], run["id"])).rowcount
-            if rechecks:
-                conn.execute("UPDATE runs SET seen=seen+%s WHERE id=%s", (rechecks, run["id"]))
-    # Resume interrupted inspections and process independent source refreshes.
-    stop_error = next((r["error"] for r in receipts if r.get("stop")), None)
-    stopped = verify_leads(run["id"], stop_error)
-    if use_exa and not stopped:
-        from .discovery import run_search_agent
-
-        run_search_agent(run["id"], receipts)
-
-
-def verify_leads(run_id, stop_error=None, *, urls=None):
+def verify_leads(run_id, stop_failure=None, *, urls=None):
     with db() as conn:
         profile = profile_data(conn)
         pending = conn.execute(
@@ -230,47 +163,78 @@ def verify_leads(run_id, stop_error=None, *, urls=None):
             web_leads.append(lead)
         else:
             by_board[lead["board"]["url"]].append(lead)
-    stopped = _verify_web_leads(run_id, profile, web_leads, stop_error)
-    for board_url, leads in by_board.items():
-        board = sources.get(board_url) or {**leads[0]["board"], "id": digest(board_url)[:20]}
-        try:
-            postings = (collect(board, exact_urls=[lead["url"] for lead in leads])
-                        if board["kind"] in DETAIL_BOARDS else collect(board))
-        except (ValueError, OSError) as exc:
-            with db() as conn:
-                conn.execute(
-                    """UPDATE discovery_leads SET state='board_unavailable',error=%s
-                       WHERE run_id=%s AND board->>'url'=%s AND state='pending'""",
-                    (str(exc)[:200], run_id, board_url),
-                )
-            continue
-        posted = {}
-        # A verified copy supplies working links when the original is missing from this fetch.
-        listed_urls = {posting["url"] for posting in postings}
-        for posting in postings:
-            # Use both the documented raw requisition ID and its public ATS URL.
-            raw_id = posting["raw"].get("id") or posting["raw"].get("shortcode")
-            if raw_id is not None:
-                posted[str(raw_id).lower()] = posting
-            public = ats_lead(posting["url"])
-            if public and public[0]["url"] == board_url:
-                posted[public[1]] = posting
-        with db() as conn:
-            missing = {lead["requisition"] for lead in leads} - posted.keys()
-            if missing:
-                _record_board_absences(conn, board, missing)
-            count = 0
-            for lead in leads:
-                requisition = lead["requisition"]
-                posting = posted.get(requisition)
-                error = None
-                if posting is None:
-                    error = "The opening was not listed on the employer board."
-                count += _record_result(conn, run_id, profile, lead, posting, board["id"], "not_listed",
-                                        error=error, listed_urls=listed_urls)
-            conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (count, run_id))
-
+    stopped = _verify_web_leads(run_id, profile, web_leads, stop_failure)
+    if by_board:
+        _verify_boards(run_id, profile, sources, by_board)
     return stopped
+
+
+def _verify_boards(run_id, profile, sources, by_board):
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for batch in batched(by_board.items(), 4):
+            # Keep only one batch of full board responses in memory.
+            requests = {}
+            for board_url, leads in batch:
+                board = sources.get(board_url) or {**leads[0]["board"], "id": digest(board_url)[:20]}
+                if not board.get("watched", True):
+                    with db() as conn:
+                        _record_removed_board(conn, run_id, leads)
+                    continue
+                kwargs = {"exact_urls": [lead["url"] for lead in leads]} if board["kind"] in DETAIL_BOARDS else {}
+                requests[pool.submit(copy_context().run, collect, board, **kwargs)] = (board, leads)
+            for request, (board, leads) in requests.items():
+                failure = None
+                try:
+                    postings = request.result()
+                except PartialBoardRead as exc:
+                    postings, failure = exc.postings, exc
+                except (ValueError, OSError) as exc:
+                    postings, failure = (), exc
+                _record_board_results(run_id, profile, board, leads, postings, failure=failure)
+
+
+def _record_removed_board(conn, run_id, leads):
+    conn.execute("""UPDATE discovery_leads SET state='unverified',error='This board was removed from watched companies.'
+                    WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
+                 (run_id, [lead["url"] for lead in leads]))
+
+
+def _record_board_results(run_id, profile, board, leads, postings, *, failure):
+    posted = {}
+    # Only a complete read can establish that the original link was missing.
+    listed_urls = {posting["url"] for posting in postings} if failure is None else None
+    for posting in postings:
+        # Use both the documented raw requisition ID and its public ATS URL.
+        raw_id = posting["raw"].get("id") or posting["raw"].get("shortcode")
+        if raw_id is not None:
+            posted[str(raw_id).lower()] = posting
+        public = ats_lead(posting["url"])
+        if public and public[0]["url"] == board["url"]:
+            posted[public[1]] = posting
+    with db() as conn:
+        # Serialize this presence update with removal of a watched board during a read.
+        watched = conn.execute("SELECT watched FROM sources WHERE id=%s FOR UPDATE", (board["id"],)).fetchone()
+        if watched and not watched["watched"]:
+            _record_removed_board(conn, run_id, leads)
+            return
+        missing = {lead["requisition"] for lead in leads} - posted.keys()
+        if missing:
+            if failure is None:
+                _record_board_absences(conn, board, missing)
+            else:
+                conn.execute("""UPDATE discovery_leads SET state='board_unavailable',error=%s,failure_category=%s
+                                WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
+                             (str(failure)[:200], source_failure_category(failure_reason(failure)), run_id,
+                              [lead["url"] for lead in leads if lead["requisition"] in missing]))
+        count = 0
+        for lead in leads:
+            posting = posted.get(lead["requisition"])
+            if posting is None and failure is not None:
+                continue
+            error = None if posting else "The opening was not listed on the employer board."
+            count += _record_result(conn, run_id, profile, lead, posting, board["id"], "not_listed",
+                                    error=error, listed_urls=listed_urls)
+        conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (count, run_id))
 
 
 def _record_board_absences(conn, board, missing):
@@ -312,22 +276,23 @@ def _record_result(conn, run_id, profile, lead, posting, source_id, state, *, er
     return queued
 
 
-def _verify_web_leads(run_id, profile, leads, stop_error=None):
+def _verify_web_leads(run_id, profile, leads, stop_failure=None):
     # Commit each batch atomically so a restarted run only revisits pending leads.
     for start in range(0, len(leads), 10):
         batch = leads[start:start + 10]
         try:
-            if stop_error:
-                raise ContentsError(stop_error, stop=True)
+            if stop_failure:
+                raise ContentsError(stop_failure["error"], stop=True)
             pages = get_live_pages([lead["url"] for lead in batch])
             verified, closures = verify_pages(pages)
         except Exception as exc:
             stop = isinstance(exc, ContentsError) and exc.stop
             failed = leads[start:] if stop else batch
+            category = stop_failure.get("category", "failed") if stop_failure else source_failure_category(failure_reason(exc))
             with db() as conn:
-                conn.execute("""UPDATE discovery_leads SET state='board_unavailable', error=%s
+                conn.execute("""UPDATE discovery_leads SET state='board_unavailable',error=%s,failure_category=%s
                                 WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
-                             (str(exc)[:200], run_id, [lead["url"] for lead in failed]))
+                             (str(exc)[:200], category, run_id, [lead["url"] for lead in failed]))
             if stop:
                 return str(exc)[:200]
             continue
