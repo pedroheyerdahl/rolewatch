@@ -5,6 +5,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 from .collector import OPENER
+from .telemetry import stage, event
 
 
 class ExaError(RuntimeError):
@@ -27,9 +28,11 @@ def post(endpoint, payload, error_type=ExaError):
     request = Request(f"https://api.exa.ai/{endpoint}", data=json.dumps(payload).encode(),
                       headers={"Content-Type": "application/json", "x-api-key": key}, method="POST")
     try:
-        with OPENER.open(request, timeout=25) as response:
-            body = response.read(2_000_001)
+        with stage("exa_request", provider="exa"):
+            with OPENER.open(request, timeout=25) as response:
+                body = response.read(2_000_001)
     except HTTPError as error:
+        event("provider_failed", level="warn", provider="exa", reason="http_error", status=error.code)
         raise error_type(f"Exa returned HTTP {error.code}. Check the key, credits, or rate limit.",
                          stop=error.code in (401, 402, 403, 429)) from None
     except (URLError, OSError, ValueError):
