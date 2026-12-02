@@ -4,8 +4,8 @@ import { WorkspaceLink } from './workspace-link';
 export const JOB_VIEWS = [
   { id: 'review', label: 'Job inbox' },
   { id: 'applications', label: 'Applications' },
-  { id: 'screened_out', label: 'Screened out' },
   { id: 'skipped', label: 'Skipped' },
+  { id: 'screened_out', label: 'Screened out' },
 ] as const;
 
 export function WorkspaceSidebar({ section, queue, setup, totals, signOutAction }: {
@@ -23,6 +23,7 @@ export function WorkspaceSidebar({ section, queue, setup, totals, signOutAction 
           aria-current={section === 'jobs' && queue === id ? 'page' : undefined}>
           {label}{totals && <span className="nav-count">{totals[id]}</span>}
         </WorkspaceLink>)}
+        <hr className="nav-divider" />
         <WorkspaceLink href="/?view=runs" aria-current={section === 'runs' ? 'page' : undefined}>Search runs</WorkspaceLink>
       </div>
       <WorkspaceLink href="/?view=profile" className="settings-link"
