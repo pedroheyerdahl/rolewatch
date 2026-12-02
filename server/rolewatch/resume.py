@@ -54,6 +54,7 @@ class ResumeImport(BaseModel):
     filename: str = Field(default="Pasted résumé", max_length=256)
     candidates: list[ResumeCandidate] = Field(max_length=MAX_CANDIDATES)
     skills: list[str] | None = Field(default=None, max_length=80)
+    dismissed_skills: list[Term] = Field(default_factory=list, max_length=80)
     languages: list[Term] | None = Field(default=None, max_length=20)
     work_history: list[WorkRole] | None = Field(default=None, max_length=40)
     work_source_quotes: dict[str, Annotated[list[WorkStatement], Field(max_length=40)]] = Field(default_factory=dict, max_length=40)
@@ -366,12 +367,13 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
             if baseline != source:
                 entry["suggested_text"] = baseline
             evidence.append(entry)
-    if requested.skills is not None:
-        for key in list(facts):
-            if key.startswith("skill-resume-"):
+    if requested.skills is not None or requested.dismissed_skills:
+        dismissed = {f"Skill: {' '.join(skill.split())}".casefold() for skill in requested.dismissed_skills}
+        for key, fact in list(facts.items()):
+            if key.startswith("skill-resume-") and (requested.skills is not None or fact["text"].casefold() in dismissed):
                 del facts[key]
         seen = {fact["text"].casefold() for fact in facts.values()}
-        for skill in requested.skills:
+        for skill in requested.skills or ():
             skill = " ".join(skill.split())
             if not skill or len(skill) > 100:
                 raise ValueError("Skills must be between 1 and 100 characters.")

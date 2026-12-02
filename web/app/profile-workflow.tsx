@@ -1,13 +1,35 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiQuery, send } from './api-client';
 import { WorkspaceLink } from './workspace-link';
 import { ProfileCredentials, ResumeQuotes, WorkHistory } from './profile-records';
-import type { Fact, ParsedResume, Profile } from './types';
+import type { Fact, ParsedResume, Profile, WorkRole } from './types';
+
+type ProfileAction = 'profile' | 'resume-preview' | 'resume-save' | 'skills' | 'missing';
+type ResumeReview = ParsedResume & { suggestedSkills: string[] };
 
 const editableFact = (fact: Fact) => !fact.id.startsWith('work-') && !fact.id.startsWith('credential-');
+const resumeTypes = new Map([
+  ['pdf', 'application/pdf'],
+  ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ['txt', 'text/plain'],
+]);
+const resumeAccept = Array.from(resumeTypes, ([extension, mime]) => `.${extension},${mime}`).join(',');
+const resumeSteps = ['Choose a file', 'Autofill profile', 'Review and save'];
+
+function workHistoryForSave(roles: WorkRole[] | undefined) {
+  return roles?.map(role => ({
+    ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
+  }));
+}
+
+function ProfileChip({ label, removeLabel, onRemove, disabled }: {
+  label: string; removeLabel: string; onRemove: () => void; disabled?: boolean;
+}) {
+  return <li>{label}<button type="button" disabled={disabled} aria-label={removeLabel} onClick={onRemove}>×</button></li>;
+}
 
 export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: boolean; active: boolean }) {
   const queryClient = useQueryClient();
@@ -16,7 +38,11 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
     enabled: active,
     subscribed: active,
   });
-  const [preview, setPreview] = useState<ParsedResume | null>(null);
+  const [selectedResume, setSelectedResume] = useState<{ file: File; contentType: string } | null>(null);
+  const [draggingResume, setDraggingResume] = useState(false);
+  const [preview, setPreview] = useState<ResumeReview | null>(null);
+  const resumeHeading = useRef<HTMLHeadingElement>(null);
+  const focusReview = useCallback((heading: HTMLHeadingElement | null) => heading?.focus(), []);
   const [draft, setDraft] = useState<Profile | null>(null);
   const profile = draft ?? profileQuery.data;
   const dirty = draft !== null;
@@ -24,17 +50,20 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
   const [skill, setSkill] = useState('');
   const [missingSkill, setMissingSkill] = useState('');
   const [message, setMessage] = useState('');
-  const [inputError, setInputError] = useState<{ section: 'skills' | 'missing'; text: string } | null>(null);
+  const [inputError, setInputError] = useState<{ section: 'resume-preview' | 'skills' | 'missing'; text: string } | null>(null);
 
   const { mutate: runAction, reset: resetAction, isPending: busy, error: actionError, variables: action } = useMutation({
-    mutationFn: ({ perform }: { section: 'profile' | 'resume' | 'skills' | 'missing'; perform: () => Promise<void> }) => perform(),
+    mutationFn: ({ perform }: { section: ProfileAction; perform: () => Promise<void> }) => perform(),
     onMutate: () => { setInputError(null); setMessage(''); },
   });
-  const isResumeAction = action?.section === 'resume';
-  const resumeError = isResumeAction ? actionError?.message : undefined;
-  const profileError = profileQuery.error?.message;
-  const sectionError = (section: 'profile' | 'skills' | 'missing') =>
+  const resumeDisabled = busy || dirty;
+  const resumeStep = preview ? 2 : selectedResume ? 1 : 0;
+  const chooseResumeLabel = selectedResume ? 'Choose another résumé' : 'Choose résumé';
+  const sectionError = (section: ProfileAction) =>
     (inputError?.section === section ? inputError.text : undefined) || (action?.section === section ? actionError?.message : undefined);
+  const resumeError = sectionError(preview ? 'resume-save' : 'resume-preview');
+  const resumeUploadDescription = resumeError ? 'resume-upload-help resume-preview-error' : 'resume-upload-help';
+  const profileError = profileQuery.error?.message;
 
   async function applySaved(saved: Profile, notice: string) {
     await queryClient.cancelQueries({ queryKey: ['profile'] });
@@ -49,38 +78,50 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
       const saved = await send<Profile>('profile', 'PUT', {
         facts: facts.filter(editableFact), languages: profile?.languages,
         missing_skills: missingSkills ?? profile?.missing_skills ?? [],
-        work_history: profile?.work_history?.map(role => ({
-          ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
-        })), education: profile?.education, certifications: profile?.certifications,
+        work_history: workHistoryForSave(profile?.work_history),
+        education: profile?.education, certifications: profile?.certifications,
       });
       await applySaved(saved, 'Profile saved.');
       onSuccess?.();
     } });
   }
-  async function previewFile(file: File) {
-    const extension = file.name.split('.').pop()?.toLowerCase();
-    const mime: Record<string, string> = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', txt: 'text/plain' };
-    if (!extension || !mime[extension]) throw new Error('Choose a PDF, DOCX, or TXT file.');
+  function chooseResume(files: FileList) {
+    const file = files[0];
+    if (resumeDisabled || !file) return;
+    resetAction();
+    setMessage('');
+    setInputError(null);
+    const dot = file.name.lastIndexOf('.');
+    const contentType = dot >= 0 ? resumeTypes.get(file.name.slice(dot + 1).toLowerCase()) : undefined;
+    if (files.length > 1 || !contentType) {
+      setInputError({ section: 'resume-preview', text: 'Choose one PDF, DOCX, or TXT file.' });
+      return;
+    }
+    setSelectedResume({ file, contentType });
+  }
+  async function previewFile({ file, contentType }: NonNullable<typeof selectedResume>) {
     const result = await api<ParsedResume>('profile/resume/preview', {
-      method: 'POST', headers: { 'Content-Type': mime[extension], 'X-Resume-Name': encodeURIComponent(file.name) }, body: file,
+      method: 'POST', headers: { 'Content-Type': contentType, 'X-Resume-Name': encodeURIComponent(file.name) }, body: file,
     });
     if (![result.skills, result.languages, result.work_history, result.education, result.certifications, result.unassigned_candidates]
       .some(values => values?.length)) throw new Error('No profile details were found. Try a different file or add your experience manually.');
-    setPreview(result);
+    setPreview({ ...result, suggestedSkills: result.skills });
   }
-  async function saveImport(result: ParsedResume) {
-    const { filename, skills, languages: spokenLanguages, work_history, work_source_quotes, education, certifications, unassigned_candidates } = result;
+  async function saveImport(result: ResumeReview) {
+    const { filename, skills, suggestedSkills, languages: spokenLanguages, work_history, work_source_quotes, education, certifications, unassigned_candidates } = result;
     const saved = await send<Profile>('profile/resume', 'PUT', {
-      filename, skills: skills?.length ? skills : undefined, languages: spokenLanguages,
-      work_history: work_history.map(role => ({
-        ...role, responsibilities: role.responsibilities.map(value => value.trim()).filter(Boolean),
-      })),
+      filename, languages: spokenLanguages,
+      skills: skills.length ? skills : undefined,
+      dismissed_skills: !skills.length && suggestedSkills.length ? suggestedSkills : undefined,
+      work_history: workHistoryForSave(work_history),
       work_source_quotes,
       education, certifications,
       candidates: unassigned_candidates,
     });
     await applySaved(saved, 'Résumé imported.');
+    setSelectedResume(null);
     setPreview(null);
+    resumeHeading.current?.focus();
   }
   function addLanguage() {
     const value = language.trim().toLowerCase();
@@ -91,7 +132,8 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
   if (!profile) return <section className="page-section">
     {profileError ? <div className="error" role="alert">{profileError}<button type="button" className="quiet" onClick={() => void profileQuery.refetch()}>Retry</button></div> : <p role="status">Loading profile…</p>}
   </section>;
-  const skills = profile.facts.filter((fact) => fact.id.startsWith('skill-'));
+  const skills = profile.facts.filter(fact => fact.id.startsWith('skill-'))
+    .map(({ id, text }) => ({ id, name: text.slice('Skill: '.length) }));
   const missingSkills = profile.missing_skills ?? [];
   const experience = profile.facts.filter(fact => editableFact(fact) && !fact.id.startsWith('skill-'));
   function editProfile(change: Partial<Profile>) {
@@ -104,69 +146,114 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
   }
   return <section className="page-section profile-page">
     {profileError && <div className="error" role="alert">{profileError}</div>}
-    {preview ? <form className="resume-preview" onSubmit={event => {
-      event.preventDefault();
-      runAction({ section: 'resume', perform: () => saveImport(preview) });
-    }}>
-      <fieldset className="form-controls" disabled={busy}>
-        <h2>Review profile draft</h2><p>{preview.filename}</p>
-        <p>Check that the draft reflects your experience. Open <strong>Original résumé wording</strong> where available to compare it with the draft.</p>
-        {([['skills', 'Skills', 'skill'], ['languages', 'Languages', 'language']] as const).map(([field, label, term]) =>
-          <div key={field}><h3>{label}</h3>
-            {preview[field].length ? <ul className="skill-chips">{preview[field].map(item => <li key={item}>{item}
-              <button type="button" aria-label={`Remove suggested ${term} ${item}`}
-                onClick={() => setPreview({ ...preview, [field]: preview[field].filter(value => value !== item) })}>×</button>
-            </li>)}</ul> : <p>No {field} suggested.</p>}
-          </div>)}
-        <WorkHistory roles={preview.work_history} sourceQuotes={preview.work_source_quotes}
-          onChange={work_history => setPreview({ ...preview, work_history })} />
-        <ProfileCredentials type="education" records={preview.education} onChange={education => setPreview({ ...preview, education })} />
-        <ProfileCredentials type="certifications" records={preview.certifications} onChange={certifications => setPreview({ ...preview, certifications })} />
-        {preview.unassigned_candidates.length > 0 && <details className="resume-changes" open><summary>Other experience</summary>
-          {preview.unassigned_candidates.map((candidate, index) => <div key={candidate.source}>
-            <div className="fact-edit-row">
-              <label>Experience<textarea value={candidate.text} required minLength={5} maxLength={2000}
-                onChange={event => setPreview({ ...preview, unassigned_candidates: preview.unassigned_candidates.map((row, i) => i === index ? { ...row, text: event.target.value } : row) })} /></label>
-              <button type="button" aria-label={`Remove suggested experience ${index + 1}`}
-                onClick={() => setPreview({ ...preview, unassigned_candidates: preview.unassigned_candidates.filter((_, i) => i !== index) })}>×</button>
-            </div>
-            {candidate.source !== candidate.text && <ResumeQuotes quotes={[candidate.source]} />}
-          </div>)}
-        </details>}
-        <button type="submit" aria-describedby={resumeError ? 'resume-save-error' : undefined}>Save to profile</button>{' '}
-        <button type="button" className="quiet" onClick={() => { resetAction(); setPreview(null); }}>Cancel</button>
+    {!preview && <p className="field-help">For AI screening, Rolewatch sends your saved profile and job postings to its AI service to assess job fit.</p>}
+    <section className="resume-import" aria-labelledby="resume-heading">
+      <h2 id="resume-heading" ref={resumeHeading} tabIndex={-1}>Résumé</h2>
+      <ol className="resume-steps" role="list" aria-label="Résumé autofill steps">{resumeSteps.map((step, index) =>
+        <li key={step} data-complete={index < resumeStep} aria-current={index === resumeStep ? 'step' : undefined}>{step}</li>
+      )}</ol>
+      {preview ? <form onSubmit={event => {
+        event.preventDefault();
+        runAction({ section: 'resume-save', perform: () => saveImport(preview) });
+      }}>
+        <header className="resume-review-header">
+          <div>
+            <h3 ref={focusReview} tabIndex={-1}>Review profile draft</h3>
+            <p className="resume-filename">{preview.filename}</p>
+            <p>Check that the draft reflects your experience. Open <strong>Original résumé wording</strong> where available to compare it with the draft.</p>
+            {profile.resume && <p>Saving can update previously imported details.</p>}
+          </div>
+          <div className="resume-actions">
+            <button type="button" className="quiet" disabled={busy} onClick={() => {
+              resetAction(); setPreview(null); resumeHeading.current?.focus();
+            }}>Cancel</button>
+            <button type="submit" disabled={busy} aria-describedby={resumeError ? 'resume-save-error' : undefined}>Save to profile</button>
+          </div>
+        </header>
+        {busy && action?.section === 'resume-save' && <p className="resume-progress" role="status">Saving résumé details to your profile…</p>}
         {resumeError && <div id="resume-save-error" className="error" role="alert">{resumeError}</div>}
-      </fieldset>
-    </form> : <>
-    <p className="field-help">For AI screening, Rolewatch sends your saved profile and job postings to its AI service to assess job fit.</p>
-    <section className="resume-import"><h2>Import from your résumé</h2>
-      <p id="resume-upload-help">Use a PDF with selectable text, a DOCX, or a TXT file. Choosing a file sends its text, including any contact details, to the AI service to draft your work history, skills, and other profile details. You can review the draft before saving or fill in your profile below.</p>
-      {profile.resume && <>
-        <p className="resume-filename">Last imported · {profile.resume.filename}</p>
-        <p><WorkspaceLink href={guidedSetup ? '/?view=criteria&onboarding=1' : '/?view=criteria'}>Review search preferences</WorkspaceLink></p>
+        <fieldset className="form-controls" disabled={busy}>
+          {([['skills', 'Skills', 'skill'], ['languages', 'Languages', 'language']] as const).map(([field, label, term]) => {
+            const items = preview[field];
+            return <div key={field}><h3>{label}</h3>
+              {items.length ? <ul className="skill-chips" role="list">{items.map(item =>
+                <ProfileChip key={item} label={item} removeLabel={`Remove suggested ${term} ${item}`}
+                  onRemove={() => setPreview({ ...preview, [field]: items.filter(value => value !== item) })} />
+              )}</ul> : <p>No {field} suggested.</p>}
+            </div>;
+          })}
+          <WorkHistory roles={preview.work_history} sourceQuotes={preview.work_source_quotes}
+            onChange={work_history => setPreview({ ...preview, work_history })} />
+          <ProfileCredentials type="education" records={preview.education} onChange={education => setPreview({ ...preview, education })} />
+          <ProfileCredentials type="certifications" records={preview.certifications} onChange={certifications => setPreview({ ...preview, certifications })} />
+          {preview.unassigned_candidates.length > 0 && <details className="resume-changes" open><summary>Other experience</summary>
+            {preview.unassigned_candidates.map((candidate, index) => <div key={candidate.source}>
+              <div className="fact-edit-row">
+                <label>Experience<textarea value={candidate.text} required minLength={5} maxLength={2000}
+                  onChange={event => setPreview({ ...preview, unassigned_candidates: preview.unassigned_candidates.map((row, i) => i === index ? { ...row, text: event.target.value } : row) })} /></label>
+                <button type="button" aria-label={`Remove suggested experience ${index + 1}`}
+                  onClick={() => setPreview({ ...preview, unassigned_candidates: preview.unassigned_candidates.filter((_, i) => i !== index) })}>×</button>
+              </div>
+              {candidate.source !== candidate.text && <ResumeQuotes quotes={[candidate.source]} />}
+            </div>)}
+          </details>}
+        </fieldset>
+      </form> : <>
+        <p id="resume-upload-help">Autofill profile sends the résumé text, including any contact details, to Rolewatch’s AI service to draft your profile. You can also fill in your profile below.</p>
+        <label className="resume-dropzone" data-dragging={draggingResume && !resumeDisabled}
+          onDragOver={event => {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = resumeDisabled ? 'none' : 'copy';
+            if (!resumeDisabled) setDraggingResume(true);
+          }}
+          onDragLeave={() => setDraggingResume(false)}
+          onDrop={event => {
+            event.preventDefault();
+            setDraggingResume(false);
+            chooseResume(event.dataTransfer.files);
+          }}>
+          <input className="sr-only" type="file" aria-label={chooseResumeLabel} accept={resumeAccept}
+            disabled={resumeDisabled} aria-describedby={`resume-file-types ${resumeUploadDescription}`} onChange={event => {
+              if (event.currentTarget.files) chooseResume(event.currentTarget.files);
+              event.currentTarget.value = '';
+            }} />
+          <span className="resume-upload-mark" aria-hidden="true">↑</span>
+          <strong>{chooseResumeLabel} <span>or drop it here</span></strong>
+          <span id="resume-file-types">PDF with selectable text, DOCX, or TXT · 5 MB max</span>
+        </label>
+        {selectedResume && <div className="resume-selection">
+          <div className="resume-filename"><strong>{selectedResume.file.name}</strong><span>Selected file</span></div>
+          <div className="resume-actions">
+            <button type="button" className="quiet" disabled={resumeDisabled} onClick={() => {
+              resetAction(); setInputError(null); setSelectedResume(null);
+            }}>Clear file</button>
+            <button type="button" disabled={resumeDisabled} aria-describedby={resumeUploadDescription}
+              onClick={() => runAction({ section: 'resume-preview', perform: () => previewFile(selectedResume) })}>Autofill profile</button>
+          </div>
+        </div>}
+        {busy && action?.section === 'resume-preview' && <p className="resume-progress" role="status">Reading résumé and preparing profile suggestions…</p>}
+        {resumeError && <div id="resume-preview-error" className="error" role="alert">{resumeError}</div>}
+        {message && action?.section === 'resume-save' && <div className="notice" role="status">{message}</div>}
+        {profile.resume && <div className="resume-last-import">
+          <span className="resume-filename">Last imported · {profile.resume.filename}</span>
+          <WorkspaceLink href={guidedSetup ? '/?view=criteria&onboarding=1' : '/?view=criteria'}>Review search preferences</WorkspaceLink>
+        </div>}
+        {dirty && <p>Save your profile edits before importing a résumé.</p>}
       </>}
-      {dirty && <p>Save your profile edits before importing a résumé.</p>}
-      <label className="button-link resume-file-button">Choose résumé<input className="sr-only" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" disabled={busy || dirty}
-        aria-describedby={resumeError ? 'resume-upload-help resume-preview-error' : 'resume-upload-help'} onChange={event => {
-          const file = event.currentTarget.files?.[0];
-          if (file) runAction({ section: 'resume', perform: () => previewFile(file) });
-          event.currentTarget.value = '';
-        }} /></label> {busy && isResumeAction && <span role="status">Preparing your profile draft…</span>}
-      {resumeError && <div id="resume-preview-error" className="error" role="alert">{resumeError}</div>}
-      {message && isResumeAction && <div className="notice" role="status">{message}</div>}
     </section>
+    {!preview && <>
     <section className="manual-facts"><h2>Skills you have</h2>
+      {skills.length ? <ul className="skill-chips" role="list">{skills.map(item =>
+        <ProfileChip key={item.id} label={item.name} removeLabel={`Remove ${item.name}`} disabled={busy || dirty}
+          onRemove={() => save(profile.facts.filter(fact => fact.id !== item.id), undefined, undefined, 'skills')} />
+      )}</ul> : <p>No skills added yet.</p>}
       <form onSubmit={(event) => { event.preventDefault(); const name = skill.trim(); if (!name) return;
-        if (skills.some((item) => item.text.slice(7).toLowerCase() === name.toLowerCase())) { setInputError({ section: 'skills', text: 'That skill is already saved.' }); return; }
+        if (skills.some(item => item.name.toLowerCase() === name.toLowerCase())) { setInputError({ section: 'skills', text: 'That skill is already saved.' }); return; }
         save([...profile.facts, { id: `skill-manual-${crypto.randomUUID()}`, text: `Skill: ${name}` }], undefined, () => setSkill(''), 'skills'); }}>
         <label>Add a skill <input aria-describedby={sectionError('skills') ? 'skills-error' : undefined} value={skill} maxLength={100} onChange={(event) => { setSkill(event.target.value); setInputError(null); if (!busy) resetAction(); }} placeholder="e.g. Python" /></label> <button disabled={busy || dirty || !skill.trim()}>Add skill</button>
         {sectionError('skills') && <div id="skills-error" className="error" role="alert">{sectionError('skills')}</div>}
         {message && action?.section === 'skills' && <p className="notice" role="status">{message}</p>}
       </form>
-      {skills.length ? <ul className="skill-chips">{skills.map(item => <li key={item.id}>{item.text.slice(7)}
-        <button type="button" disabled={busy || dirty} aria-label={`Remove ${item.text.slice(7)}`}
-          onClick={() => save(profile.facts.filter(fact => fact.id !== item.id), undefined, undefined, 'skills')}>×</button>
-      </li>)}</ul> : <p>No skills added yet.</p>}
     </section>
     <section className="manual-facts"><h2>Skills you don’t have</h2>
       <p>Rolewatch can screen out a job if it requires a skill you list here.</p>
@@ -174,7 +261,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
         event.preventDefault();
         const name = missingSkill.trim();
         if (!name) return;
-        if (skills.some(item => item.text.slice(7).toLowerCase() === name.toLowerCase())) {
+        if (skills.some(item => item.name.toLowerCase() === name.toLowerCase())) {
           setInputError({ section: 'missing', text: 'This skill is already listed under Skills you have.' });
           return;
         }
@@ -186,10 +273,10 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
         {sectionError('missing') && <div id="missing-skill-error" className="error" role="alert">{sectionError('missing')}</div>}
         {message && action?.section === 'missing' && <p className="notice" role="status">{message}</p>}
       </form>
-      {missingSkills.length > 0 && <ul className="skill-chips">{missingSkills.map(item => <li key={item}>{item}
-        <button type="button" disabled={busy || dirty} aria-label={`Remove missing skill ${item}`}
-          onClick={() => save(profile.facts, missingSkills.filter(skill => skill !== item), undefined, 'missing')}>×</button>
-      </li>)}</ul>}
+      {missingSkills.length > 0 && <ul className="skill-chips" role="list">{missingSkills.map(item =>
+        <ProfileChip key={item} label={item} removeLabel={`Remove missing skill ${item}`} disabled={busy || dirty}
+          onRemove={() => save(profile.facts, missingSkills.filter(skill => skill !== item), undefined, 'missing')} />
+      )}</ul>}
     </section>
     <form onSubmit={(event) => { event.preventDefault(); save(profile.facts); }}>
       <fieldset className="form-controls" disabled={busy}>
