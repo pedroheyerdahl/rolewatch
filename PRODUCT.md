@@ -1,6 +1,9 @@
-# Rolewatch product context
+# Rolewatch product vision
 
-See the [README workflow](README.md) for setup and use.
+<!-- impeccable:product-schema 1 -->
+
+This document describes what Rolewatch should do. See the [README](README.md)
+for setup and the current workflow.
 
 ## Platform
 
@@ -8,10 +11,52 @@ web
 
 ## Users
 
-Job seekers who want to find relevant openings and keep track of their applications.
+People looking for work beyond their local job market who need to know which
+openings they can realistically take.
 
 ## Product Purpose
 
-Rolewatch finds openings, screens them against saved preferences and experience,
-and shows the evidence behind its assessment. The job seeker decides what to
-apply to, track, or skip.
+Surface openings people would otherwise miss and give them enough context to
+decide whether to apply without reading every job description from scratch.
+
+## Capabilities and Constraints
+
+**Find and verify open jobs.**
+
+Use modern AI search engines alongside employer career pages and relevant job
+boards. Discover employers the user may never have thought to check, verify that
+each opening is still active at the source, and recognize the same role across
+sites and reposts. Let users search on demand or on a schedule and show whether
+a search is still running or has returned partial results.
+
+**Build the search around the person.**
+
+A résumé upload should fill in an editable profile with work history, skills,
+education, certifications, and languages. The agent should suggest job titles
+and responsibilities to search for and let the user steer those suggestions in
+their own words.
+
+Record where the user lives and where they’re authorized to work separately
+from where they want employers to be based. Let users set preferences for pay,
+work arrangement, employment type, and posting language, and choose companies
+to watch or block.
+
+**Assess the work and explain the fit.**
+
+Use the full profile and search preferences to explain what the job involves,
+how it fits the user’s experience and goals, and whether they can do it from
+where they live. Show whether remote means worldwide, within a region, or from
+specific countries or cities.
+
+Screen out an otherwise promising opening only when there’s evidence of a
+conflict with a requirement. Keep undisclosed pay, unclear eligibility, and
+other gaps visible under **Things to confirm**.
+
+**Make each opening easy to act on.**
+
+Use one inbox for openings that still need a decision. Make the actual work,
+location, pay, and reasons for the match easy to scan on desktop and mobile.
+**Apply** opens the original job description. Users record an application
+separately, can pass with an optional reason, and can restore screened-out jobs.
+Carry those decisions across searches and reposts, and use them alongside
+feedback to improve future matching.
