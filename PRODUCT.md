@@ -25,11 +25,13 @@ can replace a separate spreadsheet or tracker.
 
 **Find and verify open jobs.**
 
-Use modern AI search engines alongside employer career pages and relevant job
-boards. Discover employers the user may never have thought to check, verify that
-each opening is still active at the source, and recognize the same role across
-sites and reposts. Let users search on demand or on a schedule and show whether
-a search is still running or has returned partial results.
+Find jobs that match the search brief on supported applicant tracking system
+(ATS) boards and employers’ own careers sites. Use agentic web search to discover
+employers and follow leads to individual openings. Preferred companies focus
+part of the search while broad discovery continues. Verify who published each
+opening and confirm that it is still active at the source. Recognize the same
+role across sites and reposts. Let users search on demand or on a schedule and
+see when a search is still running or has returned partial results.
 
 **Build the search around the person.**
 
