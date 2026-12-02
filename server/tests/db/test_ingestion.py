@@ -445,3 +445,28 @@ def test_assessments_share_a_profile_snapshot_and_claim_reads_the_original(conn,
     """, (run_id,)).fetchone()
     assert stored == {"snapshots": 1, "inline": False}
     assert claim(conn, "assessments")["input"]["profile"] == original
+
+
+def test_saved_ats_posting_keeps_screening_evidence_without_duplicate_text(conn, profile):
+    from rolewatch.collector import _normalize
+    from rolewatch.store import posting_id
+
+    source = {"kind": "ashby", "name": "Fixture", "url": "https://api.ashbyhq.com/posting-api/job-board/fixture"}
+    posting = _normalize(source, {
+        "id": "compact", "title": "Engineer", "jobUrl": "https://jobs.ashbyhq.com/fixture/compact",
+        "descriptionPlain": "Build data pipelines.", "descriptionHtml": "<p>Build data pipelines.</p>",
+        "employmentType": "PART_TIME", "workplaceType": "Remote", "publishedAt": "2026-11-26",
+    })
+    run_id = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, profile, "manual", run_id)
+    saved = conn.execute("SELECT posting FROM jobs WHERE id=%s", (posting_id(posting),)).fetchone()["posting"]
+    assert saved["description"] == posting["description"]
+    assert saved["raw"] == {"id": "compact", "title": "Engineer", "jobUrl": posting["url"],
+                            "employmentType": "PART_TIME", "workplaceType": "Remote", "publishedAt": "2026-11-26"}
+    assert not version_posting(conn, saved, profile, "manual", run_id)
+    assert version_posting(conn, saved, {**profile, "criteria": {"residence": "PT"}}, "manual", run_id)
+    current = conn.execute("""SELECT a.input->'posting' AS posting FROM jobs j
+                              JOIN assessments a ON a.version=j.current_version WHERE j.id=%s""",
+                           (posting_id(posting),)).fetchone()["posting"]
+    assert current["description"] == posting["description"]
+    assert current["employment"] == {"types": ["part-time"], "quote": "PART_TIME"}

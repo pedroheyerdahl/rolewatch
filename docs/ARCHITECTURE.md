@@ -56,15 +56,31 @@ python -m rolewatch.pilot adopt-owner --expect-database restored_db --subject us
 ### Database upgrades
 
 Take a restorable backup and pause the API and worker before applying a storage
-migration. Run the command from the new server release with `DATABASE_URL`
-pointing to the active database. Use its exact database name for
-`--expect-database`. The command migrates every registered workspace in one
-transaction. Restart the API and worker on the new release after it succeeds.
+migration. Hold automatic deploys on hosted environments until the migration
+finishes. Run the command from the new release with `DATABASE_URL` pointing to
+the active database. Use its exact database name for `--expect-database`.
+The command migrates every registered workspace in one transaction. Resume the
+API and worker on the new release after it succeeds.
 
 ```sh
 python -m rolewatch.migrate 001-assessment-profiles --expect-database rolewatch
+python -m rolewatch.migrate 002-posting-payloads --expect-database rolewatch
 ```
 
-This migration makes assessment inputs reference immutable, workspace-local
+The first migration makes assessment inputs reference immutable, workspace-local
 profile snapshots. Historical versions, results, reviews, and checkpoint IDs
-are preserved.
+stay the same. The second preserves original ATS inputs for existing labeled
+baseline cases and removes duplicated description fields from saved postings.
+It first derives older Ashby descriptions with the existing adapter so that
+screening can reuse the normalized text.
+The baseline replays newly labeled cases from their saved assessment inputs.
+
+### Railway database volume maintenance
+
+The worker prunes completed checkpoints, and PostgreSQL can normally reuse
+that space. Compare database and table sizes with volume usage before planning
+disk reclamation. Retire a cutover database only after the rollback window has
+closed, every service points at the active database, and the cutover backup
+has been restored and verified. Schedule any table rewrite with enough
+temporary disk space and time for exclusive locks. Measure the volume again
+after the operation.

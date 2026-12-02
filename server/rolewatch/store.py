@@ -182,7 +182,8 @@ def adopt_legacy_workspace(auth_subject: str, *, expected_database: str) -> UUID
         "assessments", "run_postings", "job_sources", "application_events", "experience", "decision_feedback",
     }
     optional = {"checkpoints", "checkpoint_migrations", "checkpoint_blobs", "checkpoint_writes",
-                "baseline_items", "baseline_samples", "assessment_profiles", "assessment_inputs"}
+                "baseline_items", "baseline_samples", "assessment_profiles", "assessment_inputs",
+                "baseline_ats_inputs", "storage_migrations"}
     with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
         if conn.info.dbname != expected_database:
             raise RuntimeError(f"Expected database {expected_database!r}; connected to {conn.info.dbname!r}")
@@ -497,6 +498,21 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
     )
 
 
+# The collectors already fold these fields into the normalized description.
+POSTING_DESCRIPTION_FIELDS = (
+    "content", "description", "descriptionPlain", "descriptionHtml", "opening", "openingPlain",
+    "descriptionBody", "descriptionBodyPlain", "lists", "additionalPlain", "additional",
+    "salaryDescriptionPlain", "salaryDescription",
+)
+
+
+def compact_posting(posting: dict) -> dict:
+    raw = posting.get("raw")
+    if not isinstance(posting.get("description"), str) or not posting["description"] or not isinstance(raw, dict):
+        return posting
+    return {**posting, "raw": {key: value for key, value in raw.items() if key not in POSTING_DESCRIPTION_FIELDS}}
+
+
 def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
     profile = {key: value for key, value in profile.items() if key not in ("resume", "resume_evidence")}
@@ -514,6 +530,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             posting["salary"], posting["salary_usd_max"] = _salary(kind, raw)
             if raw.get("descriptionPlain") or raw.get("descriptionHtml"):
                 posting["description"] = _description(kind, raw)
+    saved_posting = Jsonb(compact_posting(posting))
     job_id = posting_id(posting)
     # Raw ATS representations include display markup and volatile fetch metadata.
     material = {key: value for key, value in posting.items() if key != "raw"}
@@ -529,7 +546,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     if current and current["status"] != "Not applied yet":
         conn.execute("""UPDATE jobs SET title=%s,company=%s,url=%s,posting=%s
                       WHERE id=%s AND posting IS DISTINCT FROM %s""",
-                     (posting["title"], posting["company"], posting["url"], Jsonb(posting), job_id, Jsonb(posting)))
+                     (posting["title"], posting["company"], posting["url"], saved_posting, job_id, saved_posting))
         return False
     if current and current["current_version"] == version:
         links = {"url": posting["url"], "application_url": posting.get("application_url")}
@@ -575,7 +592,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             if equivalent or legacy_hidden:
                 if equivalent:
                     conn.execute("UPDATE jobs SET url=%s,posting=%s WHERE id=%s AND posting IS DISTINCT FROM %s",
-                                 (posting["url"], Jsonb(posting), job_id, Jsonb(posting)))
+                                 (posting["url"], saved_posting, job_id, saved_posting))
                 else:
                     conn.execute("UPDATE jobs SET url=%s,posting=posting || %s WHERE id=%s AND url<>%s",
                                  (posting["url"], Jsonb({"url": posting["url"], "application_url": posting.get("application_url")}),
@@ -587,7 +604,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
            VALUES (%s,%s,%s,%s,%s,%s)
            ON CONFLICT (id) DO UPDATE SET title=excluded.title,company=excluded.company,
            url=excluded.url,current_version=excluded.current_version,posting=excluded.posting""",
-        (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)),
+        (job_id, posting["title"], posting["company"], posting["url"], version, saved_posting),
     )
     inserted = conn.execute(
         """WITH profile AS (

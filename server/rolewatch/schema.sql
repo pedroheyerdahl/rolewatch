@@ -75,6 +75,10 @@ ALTER TABLE assessments ADD COLUMN IF NOT EXISTS profile_snapshot_id bytea REFER
 CREATE OR REPLACE VIEW assessment_inputs AS
     SELECT a.version, COALESCE(jsonb_set(a.input, '{profile}', p.data), a.input) AS input
     FROM assessments a LEFT JOIN assessment_profiles p ON p.id=a.profile_snapshot_id;
+CREATE TABLE IF NOT EXISTS baseline_ats_inputs (
+    version text PRIMARY KEY REFERENCES assessments(version),
+    raw jsonb NOT NULL
+);
 CREATE INDEX IF NOT EXISTS assessments_run ON assessments (run_id);
 CREATE INDEX IF NOT EXISTS assessments_pending_run ON assessments (run_id) WHERE state IN ('queued','running');
 CREATE INDEX IF NOT EXISTS assessments_job ON assessments (job_id);

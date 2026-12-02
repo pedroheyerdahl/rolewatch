@@ -3,11 +3,14 @@
 import argparse
 from pathlib import Path
 
-from .store import _workspace_path, db
+from psycopg.types.json import Jsonb
+
+from .baseline import HISTORY
+from .collector import _description, ats_lead
+from .store import POSTING_DESCRIPTION_FIELDS, _workspace_path, db
 
 
 def migrate_assessment_profiles(conn):
-    conn.execute(Path(__file__).with_name("schema.sql").read_text())
     conn.execute("""
         INSERT INTO assessment_profiles(id,data)
         SELECT sha256(convert_to(serialized, 'UTF8')), serialized::jsonb
@@ -31,7 +34,43 @@ def migrate_assessment_profiles(conn):
     return updated
 
 
-MIGRATIONS = {"001-assessment-profiles": migrate_assessment_profiles}
+def migrate_posting_payloads(conn):
+    rows = conn.execute(HISTORY + """
+        SELECT h.version,j.posting->'raw' AS raw,a.input->'posting'->>'url' AS url
+        FROM history h JOIN jobs j ON j.id=h.id AND j.current_version=h.version
+        JOIN assessments a ON a.version=h.version
+        WHERE jsonb_typeof(j.posting->'raw')='object' AND j.posting->'raw' <> '{}'::jsonb
+    """)
+    with conn.cursor() as cursor:
+        cursor.executemany("INSERT INTO baseline_ats_inputs(version,raw) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                           [(row["version"], Jsonb(row["raw"])) for row in rows if row["url"] and ats_lead(row["url"])])
+    # Re-screening previously re-derived Ashby text from raw data. Save that text before removing its source.
+    descriptions = {}
+    for job in conn.execute("""
+        SELECT id,posting->>'description' AS description,posting->'raw' AS raw FROM jobs
+        WHERE starts_with(posting->>'key', 'ashby:')
+          AND (posting#>>'{raw,descriptionPlain}' <> '' OR posting#>>'{raw,descriptionHtml}' <> '')
+    """):
+        description = _description("ashby", job["raw"])
+        if description and description != job["description"]:
+            descriptions[job["id"]] = description
+
+    fields = list(POSTING_DESCRIPTION_FIELDS)
+    return conn.execute("""
+        UPDATE jobs SET posting=jsonb_set(posting,'{raw}',(posting->'raw') - %s::text[])
+            || CASE WHEN descriptions ? jobs.id THEN jsonb_build_object('description', descriptions->jobs.id)
+                    ELSE '{}'::jsonb END
+        FROM (VALUES (%s::jsonb)) AS reconciled(descriptions)
+        WHERE jsonb_typeof(posting->'raw')='object' AND posting->'raw' ?| %s::text[]
+          AND ((jsonb_typeof(posting->'description')='string' AND posting->>'description' <> '')
+               OR descriptions ? jobs.id)
+    """, (fields, Jsonb(descriptions), fields)).rowcount
+
+
+MIGRATIONS = {
+    "001-assessment-profiles": migrate_assessment_profiles,
+    "002-posting-payloads": migrate_posting_payloads,
+}
 
 
 def migrate(version, expected_database):
@@ -52,7 +91,11 @@ def migrate(version, expected_database):
             conn.execute("SELECT set_config('search_path', %s, true)", (path,))
             if not conn.execute("SELECT to_regclass('assessments') AS relation").fetchone()["relation"]:
                 raise RuntimeError(f"Missing Rolewatch assessments in {path}")
-            updated += MIGRATIONS[version](conn)
+            conn.execute("CREATE TABLE IF NOT EXISTS storage_migrations (version text PRIMARY KEY)")
+            if conn.execute("""INSERT INTO storage_migrations(version) VALUES (%s)
+                               ON CONFLICT DO NOTHING RETURNING version""", (version,)).fetchone():
+                conn.execute(Path(__file__).with_name("schema.sql").read_text())
+                updated += MIGRATIONS[version](conn)
         return updated
 
 

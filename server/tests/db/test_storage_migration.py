@@ -36,3 +36,45 @@ def test_profile_migration_preserves_old_inputs_and_can_be_retried(disposable_da
         assert conn.execute("SELECT state,review FROM assessments WHERE version='v1'").fetchone() == {
             "state": "review", "review": {"decision": "accept"},
         }
+
+
+def test_posting_migration_keeps_frozen_ats_inputs_for_existing_baseline_only(disposable_database, profile):
+    from rolewatch import baseline
+    from rolewatch.migrate import migrate
+
+    store.initialize()
+    raw = {"id": "exact", "title": "Engineer", "jobUrl": POSTING["url"],
+           "descriptionPlain": POSTING["description"], "workplaceType": "Remote"}
+    with store.db() as conn:
+        run = store.enqueue_run(conn, "live")
+        ids = []
+        for suffix in ("labeled", "unlabeled", "external"):
+            posting = {**POSTING, "key": f"ashby:storage:{suffix}", "raw": {**raw, "id": suffix}}
+            if suffix == "external":
+                posting["url"] = "https://example.test/external"
+            assert store.version_posting(conn, posting, profile, "manual", run)
+            job_id = store.posting_id(posting)
+            ids.append(job_id)
+            conn.execute("""UPDATE jobs SET posting=posting || %s WHERE id=%s""",
+                         (Jsonb({"raw": posting["raw"], "description": "An older normalized description."}), job_id))
+        conn.execute("UPDATE assessments SET state='complete',result='{\"outcome\":\"strong\"}'")
+        for job_id in (ids[0], ids[2]):
+            store.record_status(conn, job_id, "Submitted")
+        database = conn.info.dbname
+
+    assert migrate("002-posting-payloads", database) == 3
+    with store.db() as conn:
+        assert conn.execute("""SELECT DISTINCT posting->>'description' AS description,
+                                      posting->'raw' ? 'descriptionPlain' AS has_raw_description
+                               FROM jobs""").fetchall() == [
+            {"description": POSTING["description"], "has_raw_description": False},
+        ]
+        assert conn.execute("SELECT count(*) AS n FROM baseline_ats_inputs").fetchone()["n"] == 1
+        store.record_status(conn, ids[1], "Submitted")
+
+    assert migrate("002-posting-payloads", database) == 0
+    with store.db() as conn:
+        replays = [row["input"] for row in baseline.history_replay_rows(conn)]
+    assert len(replays) == 3
+    assert [envelope["baseline_raw"] for envelope in replays if "baseline_raw" in envelope] == [{**raw, "id": "labeled"}]
+    assert {envelope["posting"]["description"] for envelope in replays} == {POSTING["description"]}
