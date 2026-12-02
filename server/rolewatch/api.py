@@ -561,23 +561,14 @@ def run(request: RunRequest):
 
 RECENT_RUNS = "FROM runs WHERE (kind='demo')=%s ORDER BY created_at DESC, id DESC"
 RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
-_LEGACY_WORKDAY_RATE_LIMIT = r"^((HTTPError: )?HTTP Error 429: Workday rate limited requests\.|(OSError: )?Workday rate limited requests \(HTTP 429\)\.)"
-
-
-def _run_failure_category(category, error):
-    return f"COALESCE({category}, CASE WHEN {error} ~ '{_LEGACY_WORKDAY_RATE_LIMIT}' THEN 'rate_limited' ELSE 'failed' END)"
-
-
-RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
-    'name', name, 'error', CASE WHEN classified.category <> 'rate_limited' THEN error END,
-    'category', classified.category)), '[]') FROM (
+RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
+    'name', name, 'error', CASE WHEN category IS DISTINCT FROM 'rate_limited' THEN error END,
+    'category', COALESCE(category, 'failed'))), '[]') FROM (
     SELECT x->>'name' AS name,x->>'error' AS error,x->>'category' AS category
     FROM jsonb_array_elements(r.sources) x WHERE x->>'state' IN ('error','partial')
     UNION ALL SELECT COALESCE(board->>'name','Exa page verification'),error,failure_category
     FROM discovery_leads WHERE run_id=r.id AND state='board_unavailable'
-) failures CROSS JOIN LATERAL (
-    SELECT {_run_failure_category('failures.category', 'error')} AS category
-) classified)"""
+) failures)"""
 
 
 @app.get("/api/runs/latest")
@@ -626,8 +617,7 @@ def runs(workspace: Workspace = "real"):
                    jsonb_array_length(r.sources) AS source_checks,
                    CASE WHEN r.kind='links' THEN (
                        SELECT COALESCE(jsonb_agg(jsonb_build_object('url',d.url,'state',d.state,
-                           'error',CASE WHEN {_run_failure_category('d.failure_category', 'd.error')} <> 'rate_limited'
-                                        THEN d.error END)
+                           'error',CASE WHEN d.failure_category IS DISTINCT FROM 'rate_limited' THEN d.error END)
                            ORDER BY d.url), '[]')
                        FROM discovery_leads d WHERE d.run_id=r.id
                    ) END AS link_results,

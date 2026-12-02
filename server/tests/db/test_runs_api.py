@@ -1,7 +1,6 @@
 from contextlib import nullcontext
 
 import pytest
-from psycopg.types.json import Jsonb
 
 from rolewatch import collector, exa, worker
 from rolewatch.store import add_source, digest, enqueue_run, record_presence, record_status, version_posting
@@ -16,6 +15,8 @@ def test_synthetic_run_requires_replay_to_be_enabled(api_client, monkeypatch):
 
 @pytest.fixture
 def preset_jobs(conn, profile):
+    from psycopg.types.json import Jsonb
+
     run_id = enqueue_run(conn, "demo")
     locations = {"open": "Remote anywhere", "review": "Remote · Location unclear",
                  "submitted": "Remote · São Paulo / Rio de Janeiro", "skipped": "Remote · Latin America"}
@@ -292,24 +293,18 @@ def test_run_saves_the_opening_after_a_throttled_board_recovers(api_client, sear
     assert conn.execute("SELECT 1 FROM jobs WHERE url=%s", (url,)).fetchone()
 
 
-def test_run_history_summarizes_legacy_workday_rate_limits(api_client, conn):
-    run_id = enqueue_run(conn, "live")
-    saved = [
-        {"name": "ABB", "state": "error", "error": "OSError: Workday rate limited requests (HTTP 429). Retry in 60 seconds."},
-        {"name": "BP", "state": "partial", "error": "HTTPError: HTTP Error 429: Workday rate limited requests. Retry in 42 seconds."},
-        {"name": "Other", "state": "error", "error": "Unexpected response for a log entry about HTTP 429"},
-    ]
-    conn.execute("UPDATE runs SET state='partial',sources=%s WHERE id=%s", (Jsonb(saved), run_id))
+def test_run_reports_unavailable_source_after_workday_retries_fail(api_client, search_connections, conn, monkeypatch):
     url = "https://abb.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1"
-    links_id = exa.enqueue_link_run(conn, [url])
-    conn.execute("""UPDATE discovery_leads SET state='board_unavailable',
-        error='Workday rate limited requests (HTTP 429). Retry in 60 seconds.' WHERE run_id=%s""", (links_id,))
-    runs = {row["id"]: row for row in api_client.get("/api/runs").json()}
-    run = runs[str(run_id)]
-    assert {row["name"]: (row["category"], row["error"]) for row in run["source_failures"]} == {
-        "ABB": ("rate_limited", None), "BP": ("rate_limited", None), "Other": ("failed", saved[-1]["error"]),
-    }
-    assert runs[str(links_id)]["link_results"] == [{"url": url, "state": "board_unavailable", "error": None}]
+
+    def throttled(source, **_):
+        raise collector.WorkdayRateLimited(source["url"], 60, attempted=True)
+
+    monkeypatch.setattr(exa, "collect", throttled)
+    run_id = run_exact_links(conn, url)
+    run = next(row for row in api_client.get("/api/runs").json() if row["id"] == str(run_id))
+    assert run["phase"] == "partial"
+    assert run["source_failures"] == [{"name": "abb", "category": "rate_limited", "error": None}]
+    assert run["link_results"] == [{"url": url, "state": "board_unavailable", "error": None}]
 
 
 def test_exact_ats_absence_clears_only_the_confirmed_source(search_stack, monkeypatch, conn):
