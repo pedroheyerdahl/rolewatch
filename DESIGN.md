@@ -3,7 +3,7 @@
 Make the job seeker's next decision easy to find and keep the evidence close to
 it. See [product context](PRODUCT.md) for the audience and workflow.
 
-## Follow the existing screens
+## Current screens
 
 | Surface | Pattern |
 | --- | --- |
@@ -11,7 +11,7 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 | [Search runs](web/app/jobs-workflow.tsx) | Lead with search status and outcome. Distinguish an empty result from a partial or failed search. Put technical source details behind disclosure. |
 | [Settings](web/app/workspace.tsx) | Keep Profile, Search preferences, and Schedule distinct. Make imported or suggested values editable and show when changes are saved. |
 
-## Visual language
+## Current visual language
 
 - Use the typography, colors, and shared styles in [`styles.css`](web/app/styles.css).
   Instrument Serif gives major headings character. DM Sans keeps controls, forms,
@@ -27,8 +27,8 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 ## Review the changed flow
 
 Use Impeccable for substantial visual changes or design reviews, with this guide
-as the project brief. For a new surface with an open question about what should
-lead, compare two layouts using the same content before polishing.
+as a reference for the current interface. For a redesign, use the product context
+to compare distinct directions with the same content before choosing one.
 
 Open the changed flow at desktop and phone widths. Check the primary action and
 the loading, empty, or error states relevant to the change. Use realistic fixture

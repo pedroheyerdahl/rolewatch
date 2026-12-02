@@ -8,7 +8,8 @@ See [the architecture](docs/ARCHITECTURE.md) for service boundaries. For hosted
 deploys, migrations, backfills, or restores, read
 [the operations guide](docs/OPERATIONS.md).
 
-For changes to the web interface, read [Frontend design](DESIGN.md).
+Read [Product context](PRODUCT.md) for who Rolewatch serves and how it helps
+them. For changes to the web interface, read [Frontend design](DESIGN.md).
 
 - Inbox and settings UI live in `web/app/`. API behavior starts in
   `server/rolewatch/api.py`.
