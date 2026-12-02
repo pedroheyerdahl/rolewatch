@@ -33,14 +33,25 @@ boundaries.
 
 ## Tests and Verification
 
-- Run focused server tests for server changes. Use disposable pgvector Postgres
-  for persistence and workspace isolation checks, and confirm those tests ran.
-  Use the web build for frontend changes, Playwright for browser behavior, and
-  synthetic replay for worker recovery. See the
-  [README](README.md#develop-and-verify) and [CI workflow](.github/workflows/ci.yml).
-- Add or extend a test when existing coverage would miss a meaningful regression
-  or when required. Test observable behavior at the lowest layer that can catch
-  the regression. Reuse setup and keep test state isolated.
+- Add a test when existing coverage would miss a required behavior or a
+  concrete regression. Extend or parameterize the closest case when it
+  shares the setup and expected behavior.
+- Test at the lowest layer that can catch the failure. Keep `server/tests/unit/`
+  free of database and network access. Use `server/tests/db/` for PostgreSQL
+  behavior, with the shared rollback fixture by default and disposable databases
+  for tests that need real commits or multiple connections. Use Playwright for
+  browser behavior and flows that need the full web stack.
+- Place cases next to related coverage and name them for the behavior they
+  protect. Reuse existing fixtures and keep case-specific setup near the test.
+  Split independent behaviors so each failure identifies what broke.
+- When moving tests or merging upstream changes, preserve distinct coverage
+  in the owning suite and adapt it to the current fixtures. Remove duplicate
+  checks and tests for behavior the product has retired.
+- Run focused server tests for server changes. Confirm PostgreSQL tests ran
+  when verifying persistence or workspace isolation. Use the web build for
+  frontend changes, Playwright for browser behavior, and synthetic replay for
+  worker recovery. See the [README](README.md#develop-and-verify) and
+  [CI workflow](.github/workflows/ci.yml).
 - Verify the changed flow through its normal entry point. For a performance fix,
   measure the affected path under realistic conditions before and after.
 
@@ -69,4 +80,6 @@ boundaries.
   when it serves a concrete requirement or addresses a demonstrated risk.
 
 - Apply these checks to your own changes before handing off. Explain any net
-  growth in a change meant to simplify the system or its tests.
+  growth in a change meant to simplify the system or its tests. For test
+  restructures, account for file moves against the current base and identify
+  the coverage or isolation that justifies any growth.
