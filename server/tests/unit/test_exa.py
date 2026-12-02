@@ -121,6 +121,24 @@ def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch
     assert [source["url"] for source in sources] == [official]
 
 
+@pytest.mark.parametrize(("article", "title", "website"), [
+    ("https://en.wikipedia.org/wiki/Tulip_Software", "Tulip Software (company)", "| Website | tulipsoftware.com |"),
+    ("https://sacra.com/c/tulip/reports/", "Tulip Software Reports | Sacra", " Website \n\n tulipsoftware.com "),
+])
+def test_publisher_lookup_accepts_only_a_matching_company_profile(monkeypatch, exa_transport, article, title, website):
+    monkeypatch.setenv("EXA_API_KEY", "test-fixture-key")
+    exa_transport.body = json.dumps({"results": [
+        {"url": "https://en.wikipedia.org.evil.com/wiki/Tulip_Software", "title": "Tulip Software",
+         "text": "| Website | copied.example.com |"},
+        {"url": "https://en.wikipedia.org/wiki/Tulip_(flower)", "title": "Tulip",
+         "text": "| Website | wrong.example.com |"},
+        {"url": article, "title": title, "text": f"{website}\nNotes mention job-reposts.com."},
+    ]}).encode()
+
+    assert exa._publisher_sources("Tulip Software") == {"tulipsoftware.com": article}
+    assert json.loads(exa_transport.requests[0].data)["includeDomains"] == ["en.wikipedia.org", "sacra.com"]
+
+
 @pytest.mark.parametrize("missing", [None, "EXA_API_KEY", "OPENAI_API_KEY"])
 def test_hacker_news_keeps_public_leads_when_web_verification_is_available(monkeypatch, missing):
     active = "https://jobs.ashbyhq.com/employer/requisition"

@@ -7,6 +7,10 @@ from rolewatch import web_postings
 from rolewatch.web_postings import LivePage, Opening, Openings, PageLink, public_url, verify_pages
 
 
+def company_reference(company, _homepage):
+    return "https://en.wikipedia.org/wiki/" + company.replace(" ", "_")
+
+
 def test_public_url_preserves_identity_and_removes_tracking():
     assert public_url("https://Jobs.Example.com/role?id=42&utm_source=x#apply") == "https://jobs.example.com/role?id=42"
     assert public_url("https://example.com/job?source=team&ref=123&gh_src=board") == "https://example.com/job?source=team&ref=123"
@@ -52,7 +56,8 @@ def test_page_verification_requires_literal_evidence_and_independent_ownership(m
         ])
 
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read))
-    found = verify_pages({url: LivePage(url, *content) for url, content in pages.items()}).postings
+    found = verify_pages({url: LivePage(url, *content) for url, content in pages.items()},
+                         confirm_publisher=company_reference).postings
     assert list(found) == [posting_url]
     assert found[posting_url]["application_url"] == apply_url
     assert found[posting_url]["location"] == "Remote, Brazil"
@@ -68,7 +73,8 @@ def test_model_closure_requires_literal_quote(monkeypatch):
         SimpleNamespace(page=1, quote="This position is closed."),
     ])
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=lambda _: findings))
-    result = verify_pages({url: LivePage(url, *content) for url, content in pages.items()})
+    result = verify_pages({url: LivePage(url, *content) for url, content in pages.items()},
+                          confirm_publisher=company_reference)
     assert result.postings == {}
     assert result.closures == {"https://acme.com/jobs/42": "We have filled this position."}
 
@@ -82,7 +88,7 @@ def test_conflicting_closure_and_opening_preserves_existing_presence(monkeypatch
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=lambda _: Openings(
         openings=[finding], closures=[web_postings.Closure(page=0, quote="We have filled this position.")]
     )))
-    result = verify_pages({url: LivePage(url, text, "Data Engineer | Acme")})
+    result = verify_pages({url: LivePage(url, text, "Data Engineer | Acme")}, confirm_publisher=company_reference)
     assert not result.postings and not result.closures
 
 
@@ -100,7 +106,7 @@ def test_page_reader_follows_public_links_to_an_exact_ats_requisition(monkeypatc
         visits.extend(urls)
         return {}
 
-    result = verify_pages({url: page}, fetch=fetch)
+    result = verify_pages({url: page}, confirm_publisher=company_reference, fetch=fetch)
     assert visits == ["https://career-reposts.com/"]
     assert result.boards == {opening}
     assert not result.postings
@@ -121,6 +127,6 @@ def test_branded_same_host_careers_index_can_link_to_the_publisher_opening(monke
                       publisher_quote="Nordic Widgets makes scientific equipment.", career_path=[PageLink(page=1, link=0)])
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(
         invoke=lambda _: Openings(openings=[finding])))
-    publisher = verify_pages(pages).postings[opening]["raw"]["publisher"]
+    publisher = verify_pages(pages, confirm_publisher=company_reference).postings[opening]["raw"]["publisher"]
     assert publisher["homepage"] == home
     assert publisher["links"] == [{"from": index, "label": "Data Engineer", "url": opening}]

@@ -476,11 +476,14 @@ def test_search_follows_careers_links_and_saves_only_the_publisher_opening(searc
     index = "https://tulipsoftware.com/careers"
     url = "https://jobs.tuliphiring.com/careers/engineer"
     copy = "https://job-reposts.com/careers/engineer"
-    alias = "https://jobs.tuliphiring.com/careers/opening?id=42"
+    copy_home = "https://job-reposts.com/"
+    alias = "https://tulipsoftware.com/careers/opening?id=42"
+    reference = "https://en.wikipedia.org/wiki/Tulip_Software"
     body = "Data Engineer at Tulip Software. Build and operate AI data pipelines."
     pages = {
         home: ("Tulip Software builds observability products. [Careers](/careers)", "Tulip Software"),
-        index: (f"Browse our openings. [Data Engineer]({url})", "Tulip Software Careers"),
+        index: (f"Browse our openings. [Data Engineer]({alias})", "Tulip Software Careers"),
+        copy_home: (f"Tulip Software builds observability products. [Data Engineer]({copy})", "Tulip Software"),
         copy: (f"{body} [Original posting]({alias}&utm_source=repost)", "Data Engineer | Tulip Software"),
         url: (f"# Data Engineer\n{body}", "Careers | Tulip Software"),
     }
@@ -510,21 +513,22 @@ def test_search_follows_careers_links_and_saves_only_the_publisher_opening(searc
         ids = {page["url"]: i for i, page in enumerate(seen)}
         candidates = [p for p in (copy, url) if p in ids]
         path = [{"page": ids[home], "link": 0}, {"page": ids[index], "link": 0}] if home in ids and index in ids else []
+        copy_path = [{"page": ids[copy_home], "link": 0}] if copy_home in ids else []
         return web_postings.Openings.model_validate({
             "follow": [{"page": ids[p], "link": 0} for p in (index, copy) if p in ids],
             "openings": [
                 {"page": ids[p], "title": "Data Engineer", "employer": "Tulip Software",
                  "duty": "Build and operate AI data pipelines", "apply": None, "application_link": None,
                  "location": None, "publisher_quote": "Tulip Software builds observability products.",
-                 "career_path": path}
+                 "career_path": path if p == url else copy_path}
                 for p in candidates
             ],
         })
 
     monkeypatch.setattr(exa, "search", search)
     def fetch(urls):
-        return {u: web_postings.LivePage(target, *pages[target])
-                for u in urls if (target := url if u == alias else u) in pages}
+        return {u: web_postings.PageRedirect(url) if u == alias else web_postings.LivePage(u, *pages[u])
+                for u in urls if u == alias or u in pages}
 
     monkeypatch.setattr(exa, "get_live_pages", fetch)
     monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k:
@@ -544,7 +548,8 @@ def test_search_follows_careers_links_and_saves_only_the_publisher_opening(searc
     assert conn.execute("SELECT count(*) AS n FROM jobs").fetchone()["n"] == 2
     web = conn.execute("SELECT posting FROM jobs WHERE url=%s", (url,)).fetchone()["posting"]
     assert web["raw"]["publisher"]["homepage"] == home
-    assert [link["url"] for link in web["raw"]["publisher"]["links"]] == [index, url]
+    assert web["raw"]["publisher"]["reference"] == reference
+    assert [link["url"] for link in web["raw"]["publisher"]["links"]] == [index, alias]
     assert web["raw"]["redirects"] == [alias]
     assessment = graph.build_graph(InMemorySaver())
     while task := claim(conn, "assessments"):
@@ -553,6 +558,33 @@ def test_search_follows_careers_links_and_saves_only_the_publisher_opening(searc
     jobs = {job["url"]: job for job in inbox["jobs"]}
     assert jobs[url]["application_url"] is None
     assert not jobs[url]["screened_out"]
+
+
+def test_failed_follow_up_records_partial_crawl_and_keeps_verified_opening(search_stack, monkeypatch, conn):
+    url = "https://followfixture.com/jobs/engineer"
+    follow = "https://followfixture.com/careers"
+    page = ("# Data Engineer\nCompany: FollowFixture\nBuild pipelines.\n[More openings](/careers)",
+            "Data Engineer | FollowFixture")
+    fetch = employer_pages({url: page})
+    reader = web_postings.opening_reader(config.SEARCH_MODEL)
+
+    def follow_index(messages):
+        found = reader.invoke(messages)
+        found.follow = [web_postings.PageLink(page=0, link=0)]
+        return found
+
+    def read(urls):
+        if follow in urls:
+            raise exa.ContentsError("Exa returned HTTP 429.", stop=True)
+        return fetch(urls)
+
+    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=follow_index))
+    monkeypatch.setattr(exa, "get_live_pages", read)
+    run_id = verify_discovery_leads(conn, url)
+    assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchone()["state"] == "verified"
+    sources = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
+    crawl = next(receipt for receipt in sources if receipt["id"] == "agent:pages")
+    assert (crawl["state"], crawl["error"]) == ("partial", "Exa returned HTTP 429.")
 
 
 def test_search_queries_an_employer_site_discovered_in_the_broad_pass(search_stack, monkeypatch, conn):
@@ -658,7 +690,7 @@ def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, mon
     urls = {row["url"] for row in conn.execute(
         "SELECT url FROM discovery_leads WHERE run_id=%s AND query='Open web recheck'", (run["id"],))}
     assert urls == {earlier, *later[:9]}
-    assert calls["steps"][0]["inspections_left"] == config.DISCOVERY_MAX_INSPECTIONS - 1
+    assert calls["steps"][0]["inspections_left"] == config.DISCOVERY_MAX_INSPECTIONS - 2
 
 
 def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch, conn):

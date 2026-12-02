@@ -2,8 +2,9 @@
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import os
+import re
 from time import monotonic
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from psycopg.types.json import Jsonb
 
@@ -12,7 +13,7 @@ from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, PartialBoardRead, _fe
 from .config import DISCOVERY_MAX_INSPECTIONS, model_configured
 from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
-from .web_postings import employer_brand, public_url, verify_pages
+from .web_postings import employer_brand, public_url, registrable_domain, verify_pages
 from .store import (db, digest, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence)
 from .telemetry import failure_reason, source_failure_category
@@ -59,6 +60,39 @@ def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY,
         excerpt = next((value for value in highlights if isinstance(value, str) and value.strip()), "") if isinstance(highlights, list) else ""
         leads[key] = {"url": url, "title": str(item.get("title") or url)[:300], "highlight": excerpt[:650]}
     return list(leads.values())
+
+
+def _publisher_sources(company):
+    """Find websites explicitly listed by independent company profiles."""
+    result = post("search", {
+        "query": f'"{company}" official company website', "type": "auto", "numResults": 4,
+        "includeDomains": ["en.wikipedia.org", "sacra.com"], "contents": {"text": {"maxCharacters": 6000}},
+    }, ContentsError)
+    sources = {}
+    brand = employer_brand(company)
+    for article in result["results"][:4]:
+        if not isinstance(article, dict) or not (source := public_url(article.get("url"))):
+            continue
+        parts = urlsplit(source)
+        title = str(article.get("title") or "")
+        text = article.get("text")
+        if parts.query or not isinstance(text, str):
+            continue
+        if parts.hostname == "en.wikipedia.org" and parts.path.startswith("/wiki/") and ":" not in unquote(parts.path):
+            title = title.partition(" (")[0]
+            field = re.search(r"^\|[ \t]*Website[ \t]*\|[ \t]*(\S+)[ \t]*\|[ \t]*$", text, re.M)
+        elif parts.hostname == "sacra.com" and re.fullmatch(r"/c/[^/]+/(?:reports/|filings/)?", parts.path):
+            title = (title.removesuffix(" | Sacra").removesuffix(" revenue, valuation & funding")
+                     .removesuffix(" Reports").removesuffix(" Filings"))
+            field = re.search(r"^[ \t]*Website[ \t]*\n\s*(\S+)[ \t]*$", text, re.M)
+        else:
+            continue
+        if field and employer_brand(title) == brand:
+            address = field[1].removeprefix("https://").removeprefix("http://")
+            domain = registrable_domain(public_url("https://" + address))
+            if domain and domain != registrable_domain(source):
+                sources.setdefault(domain, source)
+    return sources
 
 
 def hacker_news(previous_ids):
@@ -284,6 +318,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
     site_searches = [search for receipt in receipts for search in receipt.get("searches", [])
                      if search.get("source_url")]
     brief = {key: criteria[key] for key in ("titles", "skills", "avoid", "residence", "preferred_employers")}
+    references = {}
     # Commit each batch atomically so a restarted run only revisits pending leads.
     handled = set()
     for start in range(0, len(leads), 10):
@@ -292,24 +327,40 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             continue
         follow_failure = None
 
-        def fetch_links(targets):
-            nonlocal follow_failure, page_receipt
-            targets = targets[:remaining_inspections(receipts, inspection_limit)]
-            if not targets or follow_failure or (deadline is not None and monotonic() >= deadline):
-                return {}
+        def reserve_inspections(count):
+            nonlocal page_receipt
+            count = min(count, remaining_inspections(receipts, inspection_limit))
+            if not count or follow_failure or (deadline is not None and monotonic() >= deadline):
+                return 0
             if page_receipt is None:
-                page_receipt = {"id": _PAGE_INSPECTIONS, "name": "Employer page reads",
+                page_receipt = {"id": _PAGE_INSPECTIONS, "name": "Employer verification",
                                 "state": "ok", "seen": 0, "inspected": 0}
                 receipts.append(page_receipt)
             # Debit the run before the provider call so retries share the same budget.
-            page_receipt["inspected"] += len(targets)
+            page_receipt["inspected"] += count
             with db() as conn:
                 conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
+            return count
+
+        def fetch_links(targets):
+            nonlocal follow_failure
+            if not (count := reserve_inspections(len(targets))):
+                return {}
             try:
-                return get_live_pages(targets)
+                return get_live_pages(targets[:count])
             except ContentsError as exc:
                 follow_failure = exc
                 return {}
+
+        def confirm_publisher(company, homepage):
+            nonlocal follow_failure
+            key = employer_brand(company)
+            if key not in references and reserve_inspections(1):
+                try:
+                    references[key] = _publisher_sources(company)
+                except ContentsError as exc:
+                    follow_failure = exc
+            return references.get(key, {}).get(registrable_domain(homepage))
 
         try:
             if stop_failure:
@@ -331,13 +382,18 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             live = {url: page for url, page in pages.items() if page is not None}
             hosts = {urlsplit(url).hostname.removeprefix("www.") for url in live}
             evidence = [search["source_url"] for search in site_searches if search["domains"][0] in hosts]
-            findings = verify_pages(live, fetch=fetch_links, evidence=evidence, brief=brief)
+            findings = verify_pages(live, confirm_publisher=confirm_publisher, fetch=fetch_links,
+                                    evidence=evidence, brief=brief)
         except Exception as exc:
             if _record_web_failure(run_id, exc, batch, leads[start + 10:], stop_failure=stop_failure):
                 return str(exc)[:200]
             continue
 
         with db() as conn:
+            if follow_failure:
+                page_receipt.update(state="partial", error=str(follow_failure)[:200],
+                                    category=source_failure_category(failure_reason(follow_failure)))
+                conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
             profile = profile_data(conn, lock=True)
             queued = 0
             original = [lead["url"] for lead in batch]
@@ -371,7 +427,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
                     continue
                 else:
                     state = "unverified"
-                    reason = ("Page did not establish a live opening published by the employer."
+                    reason = ("Page did not establish a live opening with an independently confirmed employer website."
                               if url in pages else "Fresh page content was unavailable.") if not posting else None
                 queued += _record_result(conn, run_id, profile, url, posting, presence, state, error=reason)
                 handled.add(url)
