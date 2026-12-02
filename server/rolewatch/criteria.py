@@ -33,9 +33,6 @@ LEGACY_EMPLOYER_REGIONS = {
     "APAC": "Asia-Pacific", "NORTH_AMERICA": "North America",
 }
 EMPLOYER_LOCATION_NAMES = _COUNTRIES["names"] | EMPLOYER_REGIONS | EMPLOYER_SUBREGIONS | LEGACY_EMPLOYER_REGIONS
-DATA_WORK = "Build and own production data pipelines, platforms, analytics models, or data architecture"
-AGENT_WORK = "Own applied AI agent runtimes, orchestration, context, retrieval, MCP, or evaluation"
-OFF_TARGET_WORK = "General backend or product work, predictive modeling, and computer vision as the primary job"
 
 
 class SearchCriteria(BaseModel):
@@ -123,33 +120,3 @@ def employer_location_rule(criteria):
 
 def criteria_from(profile: dict) -> dict:
     return SearchCriteria(**profile.get("criteria", {})).model_dump()
-
-
-
-def migrate_work_criteria(saved: dict) -> dict:
-    """Correct the previously shipped work preferences without changing custom terms."""
-    criteria = {**saved}
-    predictive = "senior hands-on data product engineering, including production pipelines and predictive models"
-    translations = {
-        predictive: DATA_WORK,
-        "data platform architecture": DATA_WORK,
-        "technical data platform ownership": DATA_WORK,
-        "production data architecture, including substantive domain modeling and database schema design": DATA_WORK,
-        **dict.fromkeys(("production agent orchestration", "agent runtime", "context engineering",
-                        "hybrid retrieval", "knowledge graphs", "rag", "mcp infrastructure",
-                        "llm and agent evaluation", "ai product infrastructure"), AGENT_WORK),
-        "general product engineering where ai is incidental": OFF_TARGET_WORK,
-    }
-    skills = {item.casefold() for item in saved.get("skills", [])}
-    legacy_default = {"production agent orchestration", "agent runtime", "context engineering",
-                      "hybrid retrieval", "knowledge graphs", "rag", "mcp infrastructure",
-                      "llm and agent evaluation", "ai product infrastructure",
-                      "data platform architecture", "technical data platform ownership"}
-    if predictive not in skills and not legacy_default <= skills:
-        return criteria
-    if "titles" in saved:
-        criteria["titles"] = [item for item in saved.get("titles", []) if item.casefold() != "senior data scientist"]
-    for field in ("skills", "avoid"):
-        if field in criteria:
-            criteria[field] = list(dict.fromkeys(translations.get(item.casefold(), item) for item in criteria[field]))
-    return criteria

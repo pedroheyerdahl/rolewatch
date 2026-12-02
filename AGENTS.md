@@ -1,3 +1,60 @@
+# Rolewatch
+
+Apply these rules when planning, implementing, or reviewing a change.
+
+## Where to Start
+
+See [the architecture](docs/ARCHITECTURE.md) for the web, API, and worker
+boundaries.
+
+- Inbox and settings UI live in `web/app/`. API behavior starts in
+  `server/rolewatch/api.py`.
+- Collection, discovery, and assessment start in `collector.py`, `discovery.py`,
+  and `graph.py` under `server/rolewatch/`.
+- Persistence and recovery start in `schema.sql`, `store.py`, and `worker.py`
+  under `server/rolewatch/`.
+
+## Design and Implementation
+
+- Trace the normal user flow and fix the cause in the owning code. Choose the
+  simplest design that preserves required behavior and existing user data. Keep
+  unrelated refactors out of scope and one-off repairs out of runtime code.
+- Give each behavior one owner. Reuse the existing path when it fits. When
+  replacing a path, update its callers and remove superseded code, settings,
+  and tests in the same change. Keep compatibility code only while supported
+  data or callers need it. Add layers or options only for a current requirement.
+- In discovery and screening, use the agent to find and interpret ambiguous job
+  evidence. Use deterministic code for structured facts, evidence validation,
+  and explicit rules. Avoid growing regexes or hard-coded lists to infer meaning
+  from free text.
+- Preserve saved application decisions during reassessment and the last known
+  posting state after a failed source read. Keep API and worker access scoped
+  to the correct workspace.
+
+## Tests and Verification
+
+- Add a test when existing coverage would miss a required behavior or a
+  concrete regression. Extend or parameterize the closest case when it
+  shares the setup and expected behavior.
+- Test at the lowest layer that can catch the failure. Keep `server/tests/unit/`
+  free of database and network access. Use `server/tests/db/` for PostgreSQL
+  behavior, with the shared rollback fixture by default and disposable databases
+  for tests that need real commits or multiple connections. Use Playwright for
+  browser behavior and flows that need the full web stack.
+- Place cases next to related coverage and name them for the behavior they
+  protect. Reuse existing fixtures and keep case-specific setup near the test.
+  Split independent behaviors so each failure identifies what broke.
+- When moving tests or merging upstream changes, preserve distinct coverage
+  in the owning suite and adapt it to the current fixtures. Remove duplicate
+  checks and tests for behavior the product has retired.
+- Run focused server tests for server changes. Confirm PostgreSQL tests ran
+  when verifying persistence or workspace isolation. Use the web build for
+  frontend changes, Playwright for browser behavior, and synthetic replay for
+  worker recovery. See the [README](README.md#develop-and-verify) and
+  [CI workflow](.github/workflows/ci.yml).
+- Verify the changed flow through its normal entry point. For a performance fix,
+  measure the affected path under realistic conditions before and after.
+
 ## Code Review Rules
 
 - Make simplicity and clarity the primary design criteria. Treat avoidable
@@ -21,3 +78,8 @@
   code before proposing a fix. Explain the concrete cost and suggest the
   simplest change that preserves required behavior. Accept added complexity
   when it serves a concrete requirement or addresses a demonstrated risk.
+
+- Apply these checks to your own changes before handing off. Explain any net
+  growth in a change meant to simplify the system or its tests. For test
+  restructures, account for file moves against the current base and identify
+  the coverage or isolation that justifies any growth.

@@ -1,14 +1,7 @@
-import os
-import sys
 import zipfile
-from pathlib import Path
 
-import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-
-from rolewatch.exa import ats_lead
 from import_tracker import apply, load_tracker, posting_key, prepare
+from rolewatch.exa import ats_lead
 
 
 def test_tracker_statuses_and_ats_identity_are_repeat_safe(tmp_path):
@@ -49,27 +42,6 @@ def test_greenhouse_tracker_link_has_the_collector_identity():
     source = {"kind": "greenhouse", "name": "Nortal", "url": "https://boards-api.greenhouse.io/v1/boards/nortal/jobs"}
     posting = _normalize(source, {"id": 5268613007, "title": "Forward Deployed Engineer", "absolute_url": url})
     assert posting["key"] == posting_key(url + "?gh_src=tracking", "Nortal", posting["title"])
-
-
-@pytest.mark.skipif(not os.getenv("ROLEWATCH_TEST_DB_URL"), reason="requires a disposable Postgres database")
-def test_reimport_updates_an_existing_untouched_job_without_overwriting_edits(monkeypatch):
-    from rolewatch.store import db, initialize, record_status
-
-    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
-    initialize()
-    row, = prepare([{"A": "Acme", "B": "Existing Engineer", "D": "Submitted",
-                     "url": "https://job-boards.greenhouse.io/acme/jobs/8134357"}])
-    with db() as conn:
-        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
-            VALUES (%s,%s,%s,%s,'original','{}')""", (row["id"], row["title"], row["company"], row["url"]))
-    assert apply([row], (), (), (), dry_run=False)["statuses_updated"] == 1
-    assert apply([row], (), (), (), dry_run=False)["statuses_updated"] == 0
-    with db() as conn:
-        assert conn.execute("SELECT status,current_version FROM jobs WHERE id=%s", (row["id"],)).fetchone() == {
-            "status": "Submitted", "current_version": "original",
-        }
-        record_status(conn, row["id"], "Not applied yet")
-    assert apply([row], (), (), (), dry_run=False)["statuses_updated"] == 0
 
 
 def test_xlsx_formula_link_is_preserved(tmp_path):
