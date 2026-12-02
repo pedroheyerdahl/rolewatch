@@ -127,3 +127,19 @@ def test_unchanged_brazil_posting_without_hq_does_not_requeue(conn):
     assert 'employer_hq_country' not in assessment['input']['posting']
     conn.execute("UPDATE assessments SET state='complete' WHERE version=%s", (assessment['version'],))
     assert not version_posting(conn, posting, profile, 'manual', run)
+
+
+def test_workspace_startup_preserves_saved_search_preferences(disposable_database, profile):
+    from rolewatch import store
+
+    store.initialize()
+    criteria = {"titles": ["Senior Data Scientist"], "avoid": [],
+                "skills": ["Senior hands-on data product engineering, including production pipelines and predictive models",
+                           "Custom data contracts"]}
+    with store.db() as conn:
+        store.save_profile(conn, {**profile, "criteria": criteria})
+
+    store.initialize()
+
+    with store.db() as conn:
+        assert store.profile_data(conn)["criteria"] == criteria

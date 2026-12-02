@@ -1,6 +1,6 @@
 import pytest
 
-from rolewatch.criteria import SearchCriteria, criteria_from, migrate_work_criteria
+from rolewatch.criteria import SearchCriteria, criteria_from
 
 PROFILE = {"facts": [{"id": "manual", "text": "Led a data modeling project."}], "languages": ["english"]}
 
@@ -35,15 +35,3 @@ def test_search_brief_migrates_effective_minimum_and_rejects_invalid_target():
     assert old['residence'] == 'BR'
     with pytest.raises(ValueError):
         SearchCriteria(salary_minimum=120000, salary_target=100000)
-
-
-def test_matching_migration_preserves_custom_briefs_and_drops_only_shipped_tangent():
-    custom = {"titles": ["Senior Data Scientist"], "skills": ["Data platform architecture"], "avoid": []}
-    assert migrate_work_criteria(custom) == custom
-    shipped = {**custom, "skills": ["Senior hands-on data product engineering, including production pipelines and predictive models",
-                                   "Custom data contracts"]}
-    corrected = migrate_work_criteria(shipped)
-    assert corrected["titles"] == [] and corrected["avoid"] == []
-    assert "Custom data contracts" in corrected["skills"]
-    assert all("predictive" not in work for work in corrected["skills"])
-    assert migrate_work_criteria(corrected) == corrected

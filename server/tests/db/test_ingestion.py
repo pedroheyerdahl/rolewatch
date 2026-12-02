@@ -109,7 +109,7 @@ def test_screening_upgrade_revisits_old_workplace_gate_without_reprocessing_othe
     profile = {"criteria": {"residence": "BR"}, "facts": [], "languages": []}
     run_id = enqueue_run(conn, "live")
     with monkeypatch.context() as old_policy:
-        old_policy.setattr(store, "POLICY", store.PREVIOUS_POLICY)
+        old_policy.setattr(store, "POLICY", "older-deployed-policy")
         assert version_posting(conn, posting, profile, "manual", run_id)
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s",
                  (Jsonb(result), run_id))
@@ -396,3 +396,31 @@ def test_location_backfill_preserves_the_saved_screening(monkeypatch, conn, api_
     assert saved == {"state": "complete", "result": {**original, "work_location": location}}
     detail = api_client.get(f"/api/jobs/{job_id}").json()
     assert (detail["location"], detail["location_source"]) == ("Remote · Latin America", posting["url"])
+
+
+def test_worker_recovery_requeues_interrupted_work_only(monkeypatch, conn):
+    from psycopg.types.json import Jsonb
+    from rolewatch.store import posting_id
+
+    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
+    posting = {**POSTING, "key": "fixture:recovery", "url": "https://example.test/recovery", "location": "Hong Kong"}
+    job_id = posting_id(posting)
+    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                    VALUES (%s,%s,%s,%s,'saved-result',%s)""",
+                 (job_id, posting["title"], posting["company"], posting["url"], Jsonb(posting)))
+    record_presence(conn, "recovery-fixture", [job_id])
+    data = Jsonb({"posting": posting, "profile": {}, "mode": "model", "policy": "old-policy"})
+    conn.execute("""INSERT INTO assessments(version,job_id,state,input,result) VALUES
+                    ('saved-result',%s,'complete',%s,%s), ('interrupted',%s,'running',%s,NULL)""",
+                 (job_id, data, Jsonb({"outcome": "strong"}), job_id, data))
+
+    worker.recover_work(conn)
+
+    assert conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
+        "current_version": "saved-result",
+    }
+    assert conn.execute("SELECT version,state FROM assessments WHERE job_id=%s ORDER BY version",
+                        (job_id,)).fetchall() == [
+        {"version": "interrupted", "state": "queued"},
+        {"version": "saved-result", "state": "complete"},
+    ]
