@@ -172,7 +172,13 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert claim(conn, "assessments")["job_id"] == old_id
 
 
-def test_worker_defers_screening_at_the_daily_limit_and_resumes(api_client, search_connections, conn, monkeypatch):
+@pytest.mark.parametrize(("central_duty", "outcome", "role_fit"), [
+    (POSTING["description"], "strong", "target"),
+    ("Build billing systems.", "needs_review", "unclear"),
+], ids=["verified-duty", "unverified-duty"])
+def test_worker_resumes_screening_and_shows_result_in_inbox(
+    api_client, search_connections, conn, monkeypatch, central_duty, outcome, role_fit,
+):
     import json
     from concurrent.futures import ThreadPoolExecutor
     from types import SimpleNamespace
@@ -199,7 +205,7 @@ def test_worker_defers_screening_at_the_daily_limit_and_resumes(api_client, sear
     model = Mock()
     model.invoke.return_value = {"raw": SimpleNamespace(usage_metadata={}), "parsed": {
         "outcome": "strong", "reason": "The work matches.", "uncertainties": [],
-        "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "central_duty": duty,
+        "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "central_duty": central_duty,
         "primary_work": "target", "requirements_fit": "met", "review_question": None,
         "eligibility": {"remote": {"status": "unknown", "quote": None, "source": None},
                         "employer": {"country": None, "quote": None, "source": None}},
@@ -227,8 +233,9 @@ def test_worker_defers_screening_at_the_daily_limit_and_resumes(api_client, sear
     payload = json.loads(model.invoke.call_args.args[0][-1][1])
     assert payload["residence_country"] == "Brazil"
     assert payload["search_criteria"]["salary_minimum"] == 110_000
-    opening = api_client.get(f"/api/jobs/{job_id}").json()
-    assert (opening["outcome"], opening["screening_stage"]) == ("strong", "assessment")
+    jobs = api_client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
+    opening = next(job for job in jobs if job["id"] == job_id)
+    assert (opening["outcome"], opening["fit"]["role"], opening["screening_stage"]) == (outcome, role_fit, "assessment")
 
 
 def test_profile_edit_reuses_role_exclusion_but_rechecks_qualification_conflict(conn, api_client):
