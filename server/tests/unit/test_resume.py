@@ -18,6 +18,7 @@ EVIDENCE = [
     "Led evaluation for deployed agent workflows.",
 ]
 PROFILE = {"facts": [{"id": "manual", "text": "Led a data modeling project."}], "languages": ["english"]}
+UNASSIGNED = "\n".join(f"• {source}" for source in EVIDENCE)
 
 
 def test_imported_experience_leaves_search_targets_for_review():
@@ -43,8 +44,9 @@ def test_resume_preserves_literal_work_statements_and_skips_skills_lists():
     assert statements(TEXT) == EVIDENCE
     proposed = preview(PROFILE, TEXT, "private/folder/resume.pdf")
     assert proposed["filename"] == "resume.pdf"
-    assert proposed["retired"] == []
-    assert proposed["candidates"][0]["source"] == EVIDENCE[0]
+    assert proposed["work_history"][0]["responsibilities"] == EVIDENCE
+    assert proposed["unassigned_candidates"] == []
+    assert {"candidates", "retired"}.isdisjoint(proposed)
 
 
 def test_model_resume_preview_rewrites_grounded_portuguese_experience_for_search(monkeypatch):
@@ -61,8 +63,7 @@ def test_model_resume_preview_rewrites_grounded_portuguese_experience_for_search
     monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
     proposed = preview(PROFILE, text, "curriculo.txt")
-    assert proposed["candidates"][0]["source"] == source
-    assert proposed["candidates"][0]["text"] == rewrite
+    assert proposed["unassigned_candidates"] == [{"source": source, "text": rewrite, "suggested_text": rewrite}]
     assert proposed["skills"] == ["ClickHouse"]
     saved = merge(PROFILE, ResumeImport(candidates=proposed["unassigned_candidates"]), "today")
     assert rewrite in [fact["text"] for fact in saved["facts"]]
@@ -126,9 +127,8 @@ def test_model_resume_reimport_keeps_existing_statements_still_present(monkeypat
     monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
     monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
     proposed = preview(saved, "Experiência\n" + source, "cv.txt")
-    assert [item["source"] for item in proposed["candidates"]] == [source]
+    assert [item["source"] for item in proposed["unassigned_candidates"]] == [source]
     assert proposed["skills"] == ["ClickHouse"]
-    assert proposed["retired"] == []
 
 
 def test_model_resume_preview_rewrites_structured_roles_without_duplicate_experience(monkeypatch):
@@ -165,7 +165,7 @@ def test_model_resume_preview_rewrites_structured_roles_without_duplicate_experi
 def test_model_resume_rewrites_a_complete_sentence_within_a_longer_responsibility(monkeypatch):
     from rolewatch import resume
 
-    source = "Led the move to ClickHouse across our data platform."
+    source = "Led the move to ClickHouse for several workloads, e.g. reporting and analytics."
     second = "Coordinated schema cutover with the reporting team."
     rewrite = "Led a data platform migration to ClickHouse"
 
@@ -208,9 +208,8 @@ def test_resume_reimport_keeps_corrections_and_manual_facts():
         {"source": EVIDENCE[0], "text": corrected}, {"source": EVIDENCE[1], "text": EVIDENCE[1]},
     ])
     saved = merge(PROFILE, first, "today")
-    previewed = preview(saved, TEXT, "first.pdf")
-    assert previewed["candidates"][0]["text"] == corrected
-    assert all(item["existing"] for item in previewed["candidates"])
+    previewed = preview(saved, UNASSIGNED, "first.pdf")
+    assert [item["text"] for item in previewed["unassigned_candidates"]] == [corrected, EVIDENCE[1]]
     updated = merge(saved, first, "today")
     assert saved["facts"] == updated["facts"]
     # A revised résumé retires the unedited item. The original manual fact
@@ -222,13 +221,12 @@ def test_resume_reimport_keeps_corrections_and_manual_facts():
     assert {row["text"] for row in revised["facts"]} == {
         PROFILE["facts"][0]["text"], corrected, revision.candidates[0].text,
     }
-    assert [item["preserved"] for item in preview(saved, f"• {revision.candidates[0].text}", "next.pdf")["retired"]] == [True, False]
 
 
 def test_exact_existing_cv_import_does_not_duplicate_a_saved_fact():
     original = {"id": "cv-kilo-example", "text": "At Kilo Code: " + EVIDENCE[0]}
     profile = {**PROFILE, "facts": [original]}
-    row = preview(profile, TEXT, "cv.pdf")["candidates"][0]
+    row = preview(profile, UNASSIGNED, "cv.pdf")["unassigned_candidates"][0]
     saved = merge(profile, ResumeImport(filename="cv.pdf", candidates=[row]), "today")
     assert saved["facts"] == [original]
 
@@ -255,15 +253,6 @@ def test_docx_reader_extracts_paragraphs():
     assert docx_text(data.getvalue()) == 'Python and SQL'
     with pytest.raises(ValueError, match='Could not read'):
         docx_text(b'not a document')
-
-
-def test_resume_preview_marks_saved_unchanged_experience_removed_if_deselected():
-    original = ResumeImport(filename='cv.pdf', candidates=[{'source': EVIDENCE[0], 'text': EVIDENCE[0]}, {'source': EVIDENCE[1], 'text': 'Edited experience statement.'}])
-    saved = merge(PROFILE, original, 'today')
-    candidates = preview(saved, TEXT, 'cv.pdf')['candidates']
-    assert candidates[0]['retire_on_deselect'] == EVIDENCE[0]
-    assert candidates[1]['retire_on_deselect'] is None
-    assert not preview(PROFILE, TEXT, 'cv.pdf')['candidates'][0]['retire_on_deselect']
 
 
 def test_structured_resume_import_projects_and_updates_work():

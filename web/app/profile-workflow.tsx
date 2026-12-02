@@ -73,7 +73,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
       })),
       work_sources: work_source_quotes && [...new Set(work_history.flatMap(role => work_source_quotes[role.id] ?? []))],
       education, certifications,
-      candidates: (unassigned_candidates ?? []).map(({ source, text, suggested_text }) => ({ source, text, suggested_text })),
+      candidates: unassigned_candidates,
     });
     await applySaved(saved, 'Résumé imported.');
     setPreview(null);

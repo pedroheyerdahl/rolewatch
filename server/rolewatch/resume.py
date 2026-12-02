@@ -246,22 +246,14 @@ def fact_id(source: str) -> str:
 
 def existing_fact(facts, source):
     target = source.casefold()
-    return next((fact for fact in facts if fact["id"] == fact_id(source)
+    identity = fact_id(source)
+    return next((fact for fact in facts if fact["id"] == identity
                  or fact["text"].casefold() == target
                  or (fact["id"].startswith("cv-") and fact["text"].partition(": ")[2].casefold() == target)), None)
 
 
 def suggested_text(entry):
     return entry.get("suggested_text", entry["source"])
-
-
-def retired_facts(profile, retained):
-    facts = {fact["id"]: fact for fact in profile["facts"]}
-    return [
-        {"text": facts[entry["id"]]["text"], "preserved": facts[entry["id"]]["text"] != suggested_text(entry)}
-        for entry in profile.get("resume_evidence", []) if entry["owned"] and entry["id"] in facts
-        and fact_id(entry["source"]) not in retained
-    ]
 
 
 ROLE_WORD = re.compile(r"\b(?:engineer|developer|analyst|scientist|architect|manager|director|designer|consultant|"
@@ -352,7 +344,7 @@ def normalize_imported_fields(profile):
 def structured_sections(text):
     sections = {"work_history": [], "education": [], "certifications": []}
     section, role, pending, next_company = "", None, [], ""
-    assigned, skills = set(), []
+    skills = []
 
     def finish():
         if pending and role is not None:
@@ -360,7 +352,6 @@ def structured_sections(text):
             if len(value.split()) >= 2 and len(value) <= 2000 and len(role["responsibilities"]) < 40:
                 if value not in role["responsibilities"]:
                     role["responsibilities"].append(value)
-                assigned.add(value)
         pending.clear()
 
     for raw in text.splitlines():
@@ -452,7 +443,8 @@ def structured_sections(text):
     for name, records in sections.items():
         for record in records:
             record["id"] = resume_record_id(name, record)
-    return sections, assigned, skills
+    return {name: list({row["id"]: row for row in values}.values())[:40]
+            for name, values in sections.items()}, skills
 
 
 def profile_facts(profile):
@@ -473,20 +465,19 @@ def profile_facts(profile):
     return facts
 
 
-def rewrite_responsibility(responsibility, rewrites):
-    if responsibility in rewrites:
-        rewrite = rewrites[responsibility]
-        return rewrite, [responsibility] if rewrite != responsibility else []
-    sentences = re.split(r"(?<=[.!?]) ", responsibility)
+def rewrite_responsibility(responsibility, quotes, rewrites):
     sources = []
-    for index, source in enumerate(sentences):
-        rewrite = rewrites.get(source, source)
+
+    def replace(match):
+        source = match.group()
+        rewrite = rewrites[source]
         if rewrite != source:
             sources.append(source)
-            if index < len(sentences) - 1 and not rewrite.endswith((".", "!", "?")):
+            if match.end() < len(responsibility) and not rewrite.endswith((".", "!", "?")):
                 rewrite += source[-1]
-            sentences[index] = rewrite
-    revised = " ".join(sentences)
+        return rewrite
+
+    revised = quotes.sub(replace, responsibility)
     return (revised, sources) if len(revised) <= 2000 else (responsibility, [])
 
 
@@ -497,7 +488,7 @@ def preview(profile: dict, text: str, filename: str) -> dict:
     if len(text) > MAX_RESUME_TEXT:
         raise ValueError("Use up to 40,000 characters of résumé text.")
     model = os.getenv("ROLEWATCH_MODEL", "").strip()
-    sections, assigned, explicit_skills = structured_sections(text)
+    sections, explicit_skills = structured_sections(text)
     rewrites = {}
     if model:
         rewrites, skills = model_suggestions(text, model)
@@ -516,33 +507,33 @@ def preview(profile: dict, text: str, filename: str) -> dict:
     skill_names = {}
     for skill in skills:
         skill_names.setdefault(skill.casefold(), skill)
-    candidates = []
-    owned = {entry["id"]: entry for entry in profile.get("resume_evidence", []) if entry["owned"]}
-    for source in sources[:MAX_CANDIDATES]:
-        current = existing_fact(profile["facts"], source)
-        entry = owned.get(current["id"]) if current else None
-        baseline = suggested_text(entry) if entry else rewrites.get(source, source)
-        candidates.append({"id": fact_id(source), "source": source,
-                           "text": current["text"] if current else baseline,
-                           "suggested_text": baseline if baseline != source else None,
-                           "existing": bool(current),
-                           "retire_on_deselect": current["text"] if entry and current["text"] == baseline else None})
-    sections = {name: list({row["id"]: row for row in values}.values())[:40] for name, values in sections.items()}
+
+    assigned = {text for role in sections["work_history"] for text in role["responsibilities"]}
     work_source_quotes = {}
     if rewrites:
+        # Match complete quoted spans. A period inside a quote does not split it.
+        alternatives = "|".join(re.escape(source) for source in sorted(rewrites, key=len, reverse=True))
+        quote_pattern = re.compile(rf"(?:^|(?<=[.!?] ))(?:{alternatives})(?=$|(?<=[.!?]) )")
         for role in sections["work_history"]:
-            rewritten = [rewrite_responsibility(value, rewrites) for value in role["responsibilities"]]
+            rewritten = [rewrite_responsibility(value, quote_pattern, rewrites) for value in role["responsibilities"]]
             quotes = list(dict.fromkeys(quote for _, sources in rewritten for quote in sources))
             if quotes:
                 work_source_quotes[role["id"]] = quotes
                 role["responsibilities"] = [value for value, _ in rewritten]
     # A partial quote is already represented by the full responsibility.
     assigned |= {source for source in rewrites if any(source in statement for statement in assigned)}
-    return {**sections, "work_source_quotes": work_source_quotes,
-            "unassigned_candidates": [item for item in candidates if item["source"] not in assigned],
-            "filename": safe_name(filename), "candidates": candidates, "skills": list(skill_names.values())[:80],
-            "languages": resume_languages(text),
-            "retired": retired_facts(profile, {candidate["id"] for candidate in candidates})}
+
+    candidates = []
+    owned = {entry["id"]: entry for entry in profile.get("resume_evidence", []) if entry["owned"]}
+    for source in [value for value in sources if value not in assigned][:MAX_CANDIDATES]:
+        current = existing_fact(profile["facts"], source)
+        entry = owned.get(current["id"]) if current else None
+        baseline = suggested_text(entry) if entry else rewrites.get(source, source)
+        candidates.append({"source": source, "text": current["text"] if current else baseline,
+                           "suggested_text": baseline if baseline != source else None})
+    return {**sections, "work_source_quotes": work_source_quotes, "unassigned_candidates": candidates,
+            "filename": safe_name(filename), "skills": list(skill_names.values())[:80],
+            "languages": resume_languages(text)}
 
 
 def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
