@@ -17,7 +17,6 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 MAX_RESPONSE_BYTES = 60_000_000
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
 _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
-_OFFICE = re.compile(r"\b(?:hybrid|h[ií]brid[oa]|partially remote|on[ -]?site|in[ -]office|presencial)\b")
 _UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
 _HIDDEN_TAGS = ("script", "style", "noscript", "svg")
 _BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
@@ -469,8 +468,7 @@ def _breezy_detail(source, row):
         raise ValueError("Breezy opening lacks a published description")
     locations = [loc for loc in (row.get("locations") or [row.get("location")]) if isinstance(loc, dict)]
     places = [_plain(loc.get("name") or (loc.get("country") or {}).get("name")) for loc in locations]
-    remote = [place for place, loc in zip(places, locations)
-              if loc.get("is_remote") is True and not _OFFICE.search(str(loc.get("remote_details")).casefold())]
+    remote = [place for place, loc in zip(places, locations) if loc.get("is_remote") is True]
     workplace = "Remote" if remote else ("OnSite" if locations and all(loc.get("is_remote") is False for loc in locations) else None)
     return {**row, "title": row["name"], "url": url, "description": description,
             "place_labels": places, "screening_locations": remote or places,
@@ -725,6 +723,21 @@ def _description(kind, raw):
     if kind == "ashby":
         fields = [("Role", raw.get("descriptionPlain") or raw.get("descriptionHtml")),
                   ("Compensation", raw.get("compensation", {}).get("compensationTierSummary") if isinstance(raw.get("compensation"), dict) else None)]
+        pay = raw.get("compensation") if isinstance(raw.get("compensation"), dict) else {}
+        for tier in pay.get("compensationTiers") or []:
+            if not isinstance(tier, dict) or not (title := _plain(tier.get("title"))):
+                continue
+            for part in tier.get("components") or []:
+                if not isinstance(part, dict) or part.get("compensationType") != "Salary":
+                    continue
+                period = {"1 YEAR": "per year", "1 MONTH": "per month"}.get(part.get("interval"))
+                low, high = part.get("minValue"), part.get("maxValue")
+                if not (period and part.get("currencyCode") == "USD" and isinstance(high, (int, float)) and high > 0):
+                    continue
+                if low is None:
+                    fields.append(("", f"{title}: up to USD {high} {period}"))
+                elif isinstance(low, (int, float)) and 0 < low <= high:
+                    fields.append(("", f"{title}: USD {low} - {high} {period}"))
     elif kind in ("greenhouse", "workable") or kind in DETAIL_BOARDS:
         fields = [("Role", raw.get("content") or raw.get("description"))]
     else:
@@ -787,7 +800,12 @@ def posting_location(kind, raw):
     stated = re.sub(r"[\s_-]", "", str(raw.get("workplaceType") or "")).casefold()
     workplace = (stated if stated in ("onsite", "hybrid", "remote")
                  else "remote" if raw.get("telecommuting") is True else None)
-    evidence = " | ".join(raw.get("screening_locations") or labels) or "Not disclosed"
+    screening = raw.get("screening_locations") or labels
+    if kind == "breezy":
+        locations = raw.get("locations") or [raw.get("location")]
+        details = [_plain(location.get("remote_details")) for location in locations if isinstance(location, dict)]
+        screening = list(dict.fromkeys([*screening, *filter(None, details)]))
+    evidence = " | ".join(screening) or "Not disclosed"
     return labels, workplace, evidence
 
 
@@ -825,22 +843,14 @@ def _structured_salary(salary):
     return " ".join(filter(None, (currency, label, period.lower()))), top
 
 
-def _ashby_pay_market(title, residence):
-    label = title.casefold()
-    region = {"latin america": "LATAM", "asia pacific": "APAC"}.get(label, title.upper())
-    return (label in (residence.casefold(), _COUNTRIES["names"][residence].casefold(), "global", "worldwide")
-            or residence in _COUNTRIES["regions"].get(region, ()))
-
-
-def _salary(kind, raw, residence="BR"):
+def _salary(kind, raw):
     """Published pay, and its annual USD maximum when the ATS structures one that applies to this role."""
     text, top = "", None
     if kind == "ashby":
         pay = raw.get("compensation") if isinstance(raw.get("compensation"), dict) else {}
         tiers = [tier for tier in pay.get("compensationTiers") or [] if isinstance(tier, dict)]
-        # The model can read nuanced market terms in the published summary.
-        tiers = [tier for tier in tiers if (_ashby_pay_market(title, residence)
-                                            if (title := str(tier.get("title") or "").strip()) else len(tiers) == 1)]
+        # Named markets need the assessment model to compare every applicable tier.
+        tiers = [tier for tier in tiers if not tier.get("title")] if len(tiers) == 1 else []
         amounts = [part["maxValue"] for tier in tiers for part in tier.get("components") or []
                    if isinstance(part, dict) and part.get("compensationType") == "Salary"
                    and part.get("interval") == "1 YEAR" and part.get("currencyCode") == "USD"

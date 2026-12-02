@@ -45,6 +45,72 @@ def test_resume_preserves_literal_work_statements_and_skips_skills_lists():
     assert proposed["candidates"][0]["source"] == EVIDENCE[0]
 
 
+def test_model_resume_preview_proposes_grounded_portuguese_experience_and_unlisted_skills(monkeypatch):
+    from rolewatch import resume
+
+    text = "Experiência\nLiderei a migração da plataforma de dados para ClickHouse com replicação."
+    source = "Liderei a migração da plataforma de dados para ClickHouse com replicação."
+    class Model:
+        def invoke(self, messages):
+            assert messages[1][1] == text
+            return {"experience": [source], "skills": [{"name": "ClickHouse", "source": "ClickHouse"}]}
+
+    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
+    monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
+    proposed = preview(PROFILE, text, "curriculo.txt")
+    assert proposed["candidates"][0]["source"] == source
+    assert proposed["skills"] == ["ClickHouse"]
+    assert PROFILE["facts"] == [{"id": "manual", "text": "Led a data modeling project."}]
+
+
+@pytest.mark.parametrize("finding", [
+    {"experience": ["Fabricated a production platform migration."], "skills": []},
+    {"experience": [], "skills": [{"name": "Kubernetes", "source": "ClickHouse"}]},
+    {"experience": [], "skills": [{"name": "Click", "source": "ClickHouse"}]},
+])
+def test_resume_preview_rejects_unsupported_model_suggestions(monkeypatch, finding):
+    from rolewatch import resume
+
+    class Model:
+        def invoke(self, _messages):
+            return finding
+
+    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
+    monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
+    with pytest.raises(ValueError, match="résumé"):
+        preview(PROFILE, "Experiência\nLiderei migração usando ClickHouse para relatórios.", "cv.txt")
+
+
+def test_resume_preview_reports_model_failure(monkeypatch):
+    from fastapi.testclient import TestClient
+    from rolewatch import api
+
+    def unavailable(_text, _name):
+        raise RuntimeError("Résumé analysis is unavailable. Try again.")
+
+    monkeypatch.setattr(api, "preview_resume", unavailable)
+    response = TestClient(api.app).post("/api/profile/resume/preview", json={"text": "Liderei uma migração de dados."})
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Résumé analysis is unavailable. Try again."
+
+
+def test_model_resume_reimport_keeps_existing_statements_still_present(monkeypatch):
+    from rolewatch import resume
+
+    source = "Liderei a migração da plataforma de dados para ClickHouse com replicação."
+    saved = merge(PROFILE, ResumeImport(candidates=[{"source": source, "text": source}], skills=["ClickHouse"]), "today")
+    class Model:
+        def invoke(self, _messages):
+            return {"experience": [], "skills": []}
+
+    monkeypatch.setenv("ROLEWATCH_MODEL", "mock")
+    monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
+    proposed = preview(saved, "Experiência\n" + source, "cv.txt")
+    assert [item["source"] for item in proposed["candidates"]] == [source]
+    assert proposed["skills"] == ["ClickHouse"]
+    assert proposed["retired"] == []
+
+
 def test_resume_reimport_keeps_corrections_and_manual_facts():
     corrected = "Owned the retrieval API and shipped hybrid search."
     first = ResumeImport(filename="first.pdf", candidates=[

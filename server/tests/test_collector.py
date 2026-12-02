@@ -136,7 +136,7 @@ class CollectorTests(unittest.TestCase):
         self.assertIsNone(_salary("ashby", ashby({"components": [part(interval="1 HOUR")]}))[1])
         self.assertIsNone(_salary("ashby", ashby({"components": [part(compensationType="Commission")]}))[1])
         regional = [{"title": "US", "components": [part(maxValue=225000)]}, {"title": "LATAM", "components": [part(maxValue=146250)]}]
-        self.assertEqual(_salary("ashby", ashby(*regional))[1], 146250)
+        self.assertIsNone(_salary("ashby", ashby(*regional))[1])
         self.assertIsNone(_salary("ashby", ashby(regional[0], {"title": "CAN", "components": [part()]}))[1])
         self.assertIsNone(_salary("ashby", ashby({"title": "United States", "components": [part(maxValue=90000)]}))[1])
         for title in ("LATAM excluding Brazil", "LATAM exceto Brasil"):
@@ -149,6 +149,23 @@ class CollectorTests(unittest.TestCase):
         # Placeholder ranges and company boilerplate in the pay field are not pay.
         self.assertEqual(_salary("lever", lever(min=1, max=1, currency="USD", interval="per-month-salary")), ("Not disclosed", None))
         self.assertEqual(_salary("greenhouse", {}), ("Not disclosed", None))
+
+    def test_ashby_tiers_are_given_to_model_without_automatically_selecting_a_market(self):
+        from rolewatch.collector import _normalize
+
+        raw = {"id": "123", "title": "Engineer", "jobUrl": "https://jobs.ashbyhq.com/test/123",
+               "descriptionPlain": "Build systems.", "compensation": {"compensationTiers": [
+                   {"title": "LATAM", "components": [{"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "USD", "minValue": 80000, "maxValue": 95000}]},
+                   {"title": "Brazil - Remote", "components": [{"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "USD", "minValue": 130000, "maxValue": 160000}]},
+               ]}}
+        posting = _normalize({"kind": "ashby", "url": "https://api.ashbyhq.com/posting-api/job-board/test", "name": "Test"}, raw)
+        self.assertIsNone(posting["salary_usd_max"])
+        self.assertIn("LATAM: USD 80000 - 95000 per year", posting["description"])
+        self.assertIn("Brazil - Remote: USD 130000 - 160000 per year", posting["description"])
+
+        raw["compensation"]["compensationTiers"][1]["components"][0].pop("minValue")
+        posting = _normalize({"kind": "ashby", "url": "https://api.ashbyhq.com/posting-api/job-board/test", "name": "Test"}, raw)
+        self.assertIn("Brazil - Remote: up to USD 160000 per year", posting["description"])
 
     def test_board_requests_are_never_redirected_off_the_allowlisted_host(self):
         from rolewatch.collector import OPENER, _NoRedirect

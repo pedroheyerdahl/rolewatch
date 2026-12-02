@@ -16,14 +16,14 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .collector import _salary, ats_lead, posting_key, posting_location, validate_source
+from .collector import _description, _salary, ats_lead, posting_key, posting_location, validate_source
 from .criteria import criteria_from, migrate_work_criteria
 from .retrieval import embedding_mode
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
-# Bump when the screening rules change. Preserve unchanged archived assessments on this upgrade.
-PREVIOUS_POLICY = "2026-12-agentic-v3"
-POLICY = "2026-12-evidence-backed-remote"
+# Bump when screening rules change. Preserve unchanged archived assessments on this upgrade.
+PREVIOUS_POLICIES = ("2026-12-agentic-v3", "2026-12-evidence-backed-remote")
+POLICY = "2026-12-grounded-workplace-and-pay"
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, "Incomplete", "Unknown",
@@ -488,7 +488,9 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
                        (posting.get("location_evidence") or posting.get("location") or evidence),
                        location_scope="unknown")
         if kind == "ashby" and raw:
-            posting["salary"], posting["salary_usd_max"] = _salary(kind, raw, criteria_from(profile)["residence"])
+            posting["salary"], posting["salary_usd_max"] = _salary(kind, raw)
+            if raw.get("descriptionPlain") or raw.get("descriptionHtml"):
+                posting["description"] = _description(kind, raw)
     job_id = posting_id(posting)
     # Raw ATS representations include display markup and volatile fetch metadata.
     material = {key: value for key, value in posting.items() if key != "raw"}
@@ -524,11 +526,16 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
             same_input = (screening_content(old_posting) == screening_content(material)
                           and screening_profile(old_profile) == screening_profile(profile))
-            archived = ((previous["result"] or {}).get("outcome") in ("excluded", "deferred")
-                        and not current["restore_override"])
+            old_result = previous["result"] or {}
+            workplace_gate = (old_posting.get("workplace") in ("onsite", "hybrid")
+                              and (old_result.get("remote_evidence") or {}).get("quote") == old_posting["workplace"]
+                              and old_result.get("screening_stage") == "eligibility")
+            archived = (old_result.get("outcome") in ("excluded", "deferred")
+                        and not current["restore_override"] and not workplace_gate)
             equivalent = same_input and (
                 digest([old_posting, old_profile, *context[1:]]) == current["current_version"]
-                or archived and digest([old_posting, old_profile, PREVIOUS_POLICY, *context[2:]]) == current["current_version"])
+                or archived and any(digest([old_posting, old_profile, policy, *context[2:]]) == current["current_version"]
+                                    for policy in PREVIOUS_POLICIES))
             # The upgrade rescreens prior recommendations. Unchanged archived negatives remain hidden
             # until the job or profile changes, so the first discovery run does not screen the catalog.
             legacy_hidden = ("workplace" not in old_posting and "workplace" in material

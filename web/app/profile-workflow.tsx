@@ -70,7 +70,7 @@ export function ProfileEditor() {
       })}>Save to profile</button><button className="quiet" disabled={busy} onClick={() => setPreview(null)}>Cancel</button></div>
     </section> : <>
       <section className="resume-import"><h2>Import from your résumé</h2>
-        <p>Choose a PDF, DOCX, or TXT file and review recognized skills before saving.</p>
+        <p>Choose a PDF, DOCX, or TXT file and review suggested skills and experience before saving. When model assessment is enabled, your résumé text is sent to the configured model provider.</p>
         {profile.resume && <p className="resume-filename">Last imported · {profile.resume.filename}</p>}
         {dirty && <p>Save your profile edits before importing a résumé.</p>}
         <label className="button-link resume-file-button">Choose file<input className="sr-only" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" disabled={busy || dirty} onChange={(event) => {

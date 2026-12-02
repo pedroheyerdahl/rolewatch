@@ -22,6 +22,25 @@ def test_missing_eligibility_and_pay_preserve_candidate(postings):
     assert facts_gate(postings["modest"], DEMO_PROFILE) is None
 
 
+def test_hybrid_label_does_not_preempt_explicit_remote_alternative():
+    posting = {"workplace": "hybrid", "location": "Toronto", "description": "Candidates in Brazil can work fully remotely."}
+    assert facts_gate(posting, DEMO_PROFILE) is None
+
+
+def test_model_selects_the_applicable_ashby_pay_tier(monkeypatch, postings):
+    title = "Brazil - Remote: USD 130000 - 160000 per year"
+    description = "Build and own production agent orchestration\nLATAM: USD 80000 - 95000 per year\n" + title
+    posting = {**postings["agent"], "description": description, "salary_usd_max": None}
+    _, reviewer = model_reply(dict(outcome="strong", reason="Production agent ownership.", uncertainties=[],
+        evidence=[{"quote": "Build and own production agent orchestration", "fact_ids": ["agents"]}],
+        primary_work="target", central_duty="Build and own production agent orchestration", review_question=None,
+        eligibility=UNKNOWN_ELIGIBILITY, pay={"quote": title, "maximum": "160000", "period": "year", "period_quote": "per year"}))
+    monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
+    monkeypatch.setattr(graph, "reviewer", reviewer)
+    profile = {**DEMO_PROFILE, "criteria": {"salary_minimum": 144000}}
+    assert graph.evaluate({"input": {"posting": posting, "profile": profile}, "profile_facts": profile["facts"]})["assessment"]["outcome"] == "strong"
+
+
 def test_fabricated_quote_and_profile_anchor_are_rejected():
     good = dict(outcome="strong", reason="Central production retrieval ownership.",
                 evidence=[{"quote": "Own production retrieval", "fact_ids": ["context"]}], uncertainties=[])
@@ -44,12 +63,19 @@ UNKNOWN_ELIGIBILITY = {
 }
 
 
-def model_reply(parsed):
+def model_reply(parsed, *, confirmed=True):
     from types import SimpleNamespace
 
     sent = []
-    reply = {"raw": SimpleNamespace(usage_metadata={"input_tokens": 6, "output_tokens": 2}), "parsed": parsed}
-    return sent, lambda _name: SimpleNamespace(invoke=lambda messages: sent.append(messages) or reply)
+
+    def reviewer(_name, schema=graph.ModelAssessment):
+        output = parsed
+        if schema is not graph.ModelAssessment:
+            output = {key: parsed["pay"][key] if confirmed else None for key in ("maximum", "period")}
+        reply = {"raw": SimpleNamespace(usage_metadata={"input_tokens": 6, "output_tokens": 2}), "parsed": output}
+        return SimpleNamespace(invoke=lambda messages: sent.append(messages) or reply)
+
+    return sent, reviewer
 
 
 def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypatch, postings):
@@ -113,20 +139,22 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
         assess(evidence=[{"quote": adjacent, "fact_ids": []}])
 
 
-@pytest.mark.parametrize(("published", "quote", "excluded"), [
-    ("The salary range is $4,500 – $6,000 per month (Gross in USD).", None, True),
-    ("Base salary is USD 80k to 105k annually.", None, True),
-    ("Base salary is 105,000 US dollars per year.", None, True),
-    ("Salary of $8,000 to $9,000 USD per month.", None, False),
-    ("The total compensation range is $90,000 - $105,000, plus equity.", None, False),
-    ("Salary starts at USD 4,500 per month.", None, False),
-    ("Base salary is USD 5,000+ monthly.", None, False),
-    ("Base salary is more than USD 5,000 per month.", None, False),
-    ("Base salary is up to US$8,000 monthly.", None, True),
-    ("Salary range is $5,000 USD–$12,000 per month.", "$5,000 USD", False),
-    ("Salary range is $5,000–$12,000 USD per month.", "$5,000–$6,000 USD per month", False),
+@pytest.mark.parametrize(("published", "quote", "maximum", "period", "period_quote", "excluded"), [
+    ("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", True),
+    ("The salary range is $4,500 – $6,000 per month (Gross in USD).", None, "6,000", "month", "per month", True),
+    ("Base salary is USD 80k to 105k annually.", None, "105k", "year", "annually", True),
+    ("Base salary is 105,000 US dollars per year.", None, "105,000", "year", "per year", True),
+    ("Salary of $8,000 to $11,000 USD per month.", None, "11,000", "month", "per month", False),
+    ("The total compensation range is $90,000 - $105,000 annually.", None, "105,000", "year", "annually", False),
+    ("Salary starts at USD 4,500 per month.", None, "4,500", "month", "per month", False),
+    ("Base salary is USD 5,000+ monthly.", None, None, None, None, False),
+    ("Base salary is more than USD 5,000 per month.", None, None, None, None, False),
+    ("Base salary is up to US$8,000 monthly.", None, "8,000", "month", "monthly", True),
+    ("Salary range is $5,000–$12,000 USD per month.", "$5,000–$6,000 USD per month", "6,000", "month", "per month", False),
+    ("Salary range is $5,000–$12,000 USD per month.", None, "5,000", "month", "per month", False),
+    ("Base salary is USD 5,000.", None, "5,000", "month", "per month", False),
 ])
-def test_grounded_prose_salary_is_compared_in_annual_usd(monkeypatch, postings, published, quote, excluded):
+def test_grounded_prose_salary_is_compared_in_annual_usd(monkeypatch, postings, published, quote, maximum, period, period_quote, excluded):
     import json
 
     duty = "Build and own production agent orchestration"
@@ -138,7 +166,8 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(monkeypatch, postings, 
         evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", central_duty=duty,
         review_question=None, eligibility={**UNKNOWN_ELIGIBILITY, "remote": {
             "status": "eligible", "quote": location, "source": 0}},
-        pay_quote=quote or published))
+        pay={"quote": quote or published, "maximum": maximum, "period": period, "period_quote": period_quote} if maximum else None),
+        confirmed=not published.startswith("Salary starts at"))
     monkeypatch.setenv("ROLEWATCH_MODEL", "fixture")
     monkeypatch.setattr(graph, "reviewer", reviewer)
     state = {"input": {"mode": "model", "posting": posting, "profile": DEMO_PROFILE},

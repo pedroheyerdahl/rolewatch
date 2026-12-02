@@ -612,6 +612,8 @@ async def create_resume_preview(request: Request):
             text = data.get("text") if isinstance(data, dict) else None
             filename = "Pasted résumé"
         return await run_in_threadpool(preview_resume, text, filename)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

@@ -22,9 +22,9 @@ Use **Search runs → Search schedule** to set daily times in `America/Sao_Paulo
 
 ### Enable model assessment and discovery
 
-With the default Compose setup, set `OPENAI_API_KEY` and set `ROLEWATCH_MODEL` to an `openai:` chat model that supports structured output. Set `EXA_API_KEY` to enable Jobgether lead lookup and, with a chat model, adaptive board and web discovery. Set `ROLEWATCH_EMBEDDING_MODEL` for OpenAI embeddings or leave it empty to use local hashed vectors. Apply changes with `docker compose up -d --wait`.
+With the default Compose setup, set `OPENAI_API_KEY` and set `ROLEWATCH_MODEL` to an `openai:` chat model that supports structured output. Set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. Set `ROLEWATCH_EMBEDDING_MODEL` for OpenAI embeddings or leave it empty to use local hashed vectors. Apply changes with `docker compose up -d --wait`.
 
-Model mode sends relevant posting text and approved profile facts to the model provider. A configured embedding provider also receives text for retrieval. Provider calls can incur charges.
+Model mode sends résumé text during import, along with relevant posting text and approved profile facts during assessment, to the model provider. A configured embedding provider also receives text for retrieval. Provider calls can incur charges.
 
 ## Bring your own sources and history
 
