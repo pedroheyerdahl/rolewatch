@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent, KeyboardEvent } from 'react';
 import type { Criteria } from './types';
@@ -68,9 +68,7 @@ export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
   const locationCatalog = countries.data;
   const [addingCountry, setAddingCountry] = useState(false);
   const [suggestionPrompt, setSuggestionPrompt] = useState('');
-  const [choosingLocations, setChoosingLocations] = useState(false);
   const [locationSearch, setLocationSearch] = useState('');
-  const locationTrigger = useRef<HTMLButtonElement>(null);
 
   const save = useMutation({
     mutationFn: ({ criteria }: { criteria: Criteria; returnAfterSave: boolean; submittedFrom: string }) => send<Criteria>('criteria', 'PUT', {
@@ -128,18 +126,18 @@ export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
   const countryOptions = Object.entries(countryNames).sort((a, b) => a[1].localeCompare(b[1]));
   const authorized = [...new Set(criteria.authorized)];
   const availableCountries = countryOptions.filter(([code]) => code !== criteria.residence && !authorized.includes(code));
+  const locations = criteria.employer_locations || [];
   const locationNames = { ...countryNames, ...regions, ...subregions, ...legacyRegions };
   const query = locationSearch.trim().toLowerCase();
-  const locationNameQuery = countryAliases.get(query) ?? query;
-  const locations = criteria.employer_locations;
+  const nameQuery = countryAliases.get(query) ?? query;
   const locationGroups = [
     ['Regions', Object.entries(regions)],
     ['Subregions', query ? Object.entries(subregions) : []],
     ['Countries', query ? countryOptions : []],
     ['Previously selected', Object.entries(legacyRegions).filter(([code]) => locations.includes(code))],
   ] as const;
-  const locationResults = locationGroups.map(([label, options]) => [label, options.filter(([code, name]) =>
-    code.toLowerCase() === query || name.toLowerCase().includes(locationNameQuery))] as const).filter(([, options]) => options.length);
+  const locationResults = locationGroups.map(([label, options]) => ({ label, matches: options.filter(([code, name]) =>
+    code.toLowerCase() === query || name.toLowerCase().includes(nameQuery)) })).filter(({ matches }) => matches.length);
   const selectedLanguages = criteria.excluded_posting_languages || [];
   const languageOptions = languageCodes.map(code => [code, languageNames.of(code) || code] as const)
     .sort((a, b) => a[1].localeCompare(b[1]));
@@ -194,40 +192,23 @@ export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
       <section className="criteria-group" aria-labelledby="employer-location-heading">
         <h3 id="employer-location-heading">Employer headquarters</h3>
         <p>Choose headquarters locations to include. Jobs with unknown headquarters stay visible.</p>
-        <div className="location-selection">
-          <div className="brief-chips">{locations.length ? locations.map(code =>
-            <span className="brief-chip" key={code}>{locationNames[code]}
-              <button type="button" aria-label={`Remove ${locationNames[code]}`} onClick={() => {
-                onChange({ ...criteria, employer_locations: locations.filter(item => item !== code) });
-                locationTrigger.current?.focus();
-              }}>×</button>
-            </span>) : 'Any headquarters'}</div>
-          <button type="button" className="quiet" ref={locationTrigger} aria-expanded={choosingLocations}
-            aria-controls={choosingLocations ? 'headquarters-picker' : undefined}
-            onClick={() => {
-              setLocationSearch('');
-              setChoosingLocations(!choosingLocations);
-            }}>{choosingLocations ? 'Done' : 'Choose locations'}</button>
-        </div>
-        {choosingLocations && <div className="location-picker" id="headquarters-picker" onKeyDown={event => {
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            setChoosingLocations(false);
-            locationTrigger.current?.focus();
-          }
-        }}>
-          <label>Search countries or regions
-            <input type="search" autoFocus value={locationSearch} onChange={event => setLocationSearch(event.target.value)}
-              onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} />
-          </label>
-          <div className="location-picker-list">{locationResults.map(([group, options]) =>
-            <fieldset key={group}><legend>{group}</legend>{options.map(([code, name]) =>
-              <label className="check-option" key={code}><input type="checkbox" checked={locations.includes(code)}
-                onChange={event => onChange({ ...criteria, employer_locations: event.target.checked
-                  ? [...locations, code] : locations.filter(item => item !== code) })} />{name}</label>)}</fieldset>)}
-            {!locationResults.length && <p className="field-help">No matching countries or regions.</p>}
+        <details className="location-picker">
+          <summary>{locations.length ? locations.map(code => locationNames[code] || code).join(', ') : 'Any headquarters'}</summary>
+          <div className="location-picker-options">
+            <label>Search countries or regions
+              <input type="search" value={locationSearch} onChange={event => setLocationSearch(event.target.value)}
+                onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} />
+            </label>
+            <button type="button" className="quiet" onClick={() => onChange({ ...criteria, employer_locations: [] })}>Clear locations</button>
+            <div className="location-picker-list">{locationResults.map(({ label, matches }) =>
+              <fieldset key={label}><legend>{label}</legend>{matches.map(([code, name]) =>
+                <label className="check-option" key={code}><input type="checkbox" checked={locations.includes(code)}
+                  onChange={event => onChange({ ...criteria, employer_locations: event.target.checked
+                    ? [...locations, code] : locations.filter(item => item !== code) })} />{name}</label>)}</fieldset>)}
+              {!locationResults.length && <p className="field-help">No matching countries or regions.</p>}
+            </div>
           </div>
-        </div>}
+        </details>
       </section>
       <section className="criteria-group">
         <h3>Employment and job postings</h3>

@@ -118,9 +118,8 @@ def run_search_agent(run_id, receipts):
     with db() as conn:
         brief = criteria_from(profile_data(conn))
     residence = brief["residence"]
-    brief = {k: brief[k] for k in ("titles", "skills", "avoid", "employer_locations",
-                                  "employment_types", "excluded_posting_languages",
-                                  "exclude_local_payroll")}
+    brief = {k: brief[k] for k in ("titles", "skills", "avoid", "employer_locations", "employment_types",
+                                  "excluded_posting_languages", "exclude_local_payroll")}
     brief["employer_locations"] = [EMPLOYER_LOCATION_NAMES[item] for item in brief["employer_locations"]]
     brief["residence_country"] = _COUNTRIES["names"][residence]
 

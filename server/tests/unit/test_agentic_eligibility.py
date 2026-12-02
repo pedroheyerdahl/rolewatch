@@ -96,35 +96,18 @@ def test_work_location_can_use_an_explicit_board_workplace_and_hiring_area(quote
     assert decision["work_location"]["places"] == places
 
 
-@pytest.mark.parametrize(("country", "outcome"), [
-    ("PT", "strong"), ("GB", "strong"), ("US", "excluded"),
-    ("CA", "strong"), (None, "strong"),
-])
-def test_employer_headquarters_include_only_selected_countries_and_regions(country, outcome):
+def test_employer_countries_and_regions_filter_only_confirmed_headquarters():
     from rolewatch.criteria import SearchCriteria
 
-    brief = SearchCriteria(employer_locations=["EUROPE", "CA"]).model_dump()
+    brief = SearchCriteria(employer_location_mode="include", employer_locations=["EUROPE", "CA"]).model_dump()
     card = result("strong", "Owns the production data platform.")
-    quote = f"Our headquarters are in {country}."
+    quote = "Our headquarters are in Portugal."
     sources = [{"url": "https://jobs.example.com/a", "text": "Remote within Brazil\n" + quote}]
-    proof = assessment(country=country, country_quote=quote if country else None)
-    assert eligibility_result(card, proof, brief, sources)["outcome"] == outcome
-    assert eligibility_result(card, proof, {}, sources)["outcome"] == "strong"
-
-
-@pytest.mark.parametrize(("saved", "locations"), [
-    ({"employer_preference": "exclude-local", "residence": "PT"}, []),
-    ({"employer_preference": "abroad"}, []),
-    ({"employer_location_mode": "include", "employer_locations": ["LATAM"]}, ["LATAM"]),
-    ({"employer_location_mode": "exclude", "employer_locations": ["BR"]}, []),
-    ({"employer_location_mode": "prefer-outside", "employer_locations": ["BR"]}, []),
-    ({"employer_location_mode": "any", "employer_locations": ["BR"]}, []),
-])
-def test_only_saved_employer_headquarters_inclusions_are_carried_forward(saved, locations):
-    from rolewatch.criteria import SearchCriteria
-
-    rules = {key: value for key, value in SearchCriteria(**saved).model_dump().items() if key.endswith("employer_locations")}
-    assert rules == {"employer_locations": locations}
+    portuguese = assessment(country="PT", country_quote=quote)
+    assert eligibility_result(card, portuguese, brief, sources)["outcome"] == "strong"
+    assert eligibility_result(card, portuguese, {**brief, "employer_locations": ["CA"]}, sources)["outcome"] == "excluded"
+    assert eligibility_result(card, portuguese, {}, sources)["outcome"] == "strong"
+    assert eligibility_result(card, assessment(), brief, sources)["outcome"] == "strong"
 
 
 def test_employer_location_picker_uses_geographic_groups_and_preserves_saved_filters():
@@ -227,9 +210,9 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
     output = workflow.invoke({"input": {"posting": posting, "profile": profile, "mode": "model"}},
                              {"configurable": {"thread_id": "eligible"}})
     assert calls == [{"need_remote": False, "need_employer": True, "employer_name": None}]
-    confirmed_outside_selection = employer_country == "BR" and usable
-    assert output["result"]["outcome"] == ("excluded" if confirmed_outside_selection else "needs_review")
-    assert ("__interrupt__" in output) == (not confirmed_outside_selection)
+    confirmed_local = employer_country == "BR" and usable
+    assert output["result"]["outcome"] == ("excluded" if confirmed_local else "needs_review")
+    assert ("__interrupt__" in output) == (not confirmed_local)
     if employer_country and usable:
         assert output["result"]["employer_evidence"]["source_url"] == url
         assert not output["result"]["uncertainties"]

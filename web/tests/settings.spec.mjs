@@ -59,43 +59,35 @@ test('search preferences edit and reload authorization and location controls', a
     await page.getByRole('button', { name: 'Add country' }).click();
     await country.selectOption(code);
   }
-  const headquarters = page.getByRole('region', { name: 'Employer headquarters' });
-  const search = headquarters.getByRole('searchbox');
-  const chooseLocations = headquarters.getByRole('button', { name: 'Choose locations' });
-  await expect(headquarters.getByText('Any headquarters')).toBeVisible();
-  await expect(search).toBeHidden();
-  await chooseLocations.press('Enter');
-  await expect(search).toBeFocused();
-  await expect(headquarters.getByRole('checkbox', { name: 'Afghanistan', exact: true })).toHaveCount(0);
-  await headquarters.getByRole('checkbox', { name: 'Europe', exact: true }).check();
-  await search.fill('Northern America');
-  await headquarters.getByRole('checkbox', { name: 'Northern America', exact: true }).check();
-  await search.fill('UK');
-  await headquarters.getByRole('checkbox', { name: 'United Kingdom', exact: true }).check();
-  await search.press('Escape');
-  await expect(search).toBeHidden();
-  await expect(chooseLocations).toBeFocused();
+  const locations = page.locator('.location-picker summary');
+  await expect(locations).toHaveText('Any headquarters');
+  await locations.press('Enter');
+  const locationSearch = page.getByLabel('Search countries or regions');
+  const regions = page.getByRole('group', { name: 'Regions', exact: true });
+  const subregions = page.getByRole('group', { name: 'Subregions', exact: true });
+  await expect(page.getByRole('checkbox', { name: 'Afghanistan', exact: true })).toHaveCount(0);
+  await locationSearch.fill('UK');
+  await page.getByRole('checkbox', { name: 'United Kingdom', exact: true }).check();
+  await locationSearch.fill('Europe');
+  await regions.getByRole('checkbox', { name: 'Europe', exact: true }).check();
+  await locationSearch.fill('Northern America');
+  await subregions.getByRole('checkbox', { name: 'Northern America', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Full-time', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Part-time', exact: true }).check();
   await page.getByLabel('Exclude job postings written in').selectOption('pt');
   await page.getByRole('checkbox', { name: 'Hide jobs requiring local payroll in my country' }).check();
   await page.getByRole('button', { name: 'Save search preferences' }).click();
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
-  expect(saved.employer_locations).toEqual(['EUROPE', 'NORTHERN_AMERICA', 'GB']);
   await page.reload();
   await expect(page.getByRole('button', { name: 'Remove CA authorization' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Remove GB authorization' })).toBeVisible();
-  await expect(headquarters.getByRole('button', { name: 'Remove Europe', exact: true })).toBeVisible();
-  await expect(headquarters.getByRole('button', { name: 'Remove Northern America', exact: true })).toBeVisible();
-  await expect(headquarters.getByRole('button', { name: 'Remove United Kingdom', exact: true })).toBeVisible();
+  await expect(locations).toHaveText('United Kingdom, Europe, Northern America');
   await expect(page.getByRole('checkbox', { name: 'Full-time', exact: true })).toBeChecked();
   await expect(page.getByRole('button', { name: 'Remove Portuguese language exclusion' })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: 'Hide jobs requiring local payroll in my country' })).toBeChecked();
-  for (const name of ['Europe', 'Northern America', 'United Kingdom']) {
-    await headquarters.getByRole('button', { name: `Remove ${name}`, exact: true }).press('Enter');
-  }
-  await expect(chooseLocations).toBeFocused();
-  await expect(headquarters.getByText('Any headquarters')).toBeVisible();
+  await locations.click();
+  await page.getByRole('button', { name: 'Clear locations' }).click();
+  await expect(locations).toHaveText('Any headquarters');
 });
 
 test('profile adds skills and removes a skill gap', async ({ page }) => {

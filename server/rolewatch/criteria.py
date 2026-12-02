@@ -55,8 +55,7 @@ class SearchCriteria(BaseModel):
     @classmethod
     def migrate_preferences(cls, value):
         value = dict(value)
-        if value.get("employer_location_mode") != "include" and (
-                "employer_location_mode" in value or "employer_preference" in value):
+        if value.get("employer_location_mode", "include") != "include":
             value.pop("employer_locations", None)
         if ("salary_minimum" not in value and "salary_target" not in value
                 and value.get("salary_preferred", 185000) < value.get("salary_reference", 144000)):

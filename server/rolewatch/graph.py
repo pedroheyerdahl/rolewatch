@@ -319,9 +319,8 @@ def citation(finding, sources):
 
 
 def eligibility_gaps(decision: dict, criteria: dict) -> tuple[bool, bool]:
-    has_hq_filter = bool(criteria.get("employer_locations"))
     return (decision["location_scope"] == "unknown",
-            has_hq_filter and not decision.get("employer_hq_country"))
+            bool(criteria.get("employer_locations")) and not decision.get("employer_hq_country"))
 
 
 def grounded_work_location(finding, sources):
