@@ -45,6 +45,7 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Applications' }).click();
   await expect(card).toContainText('Status updated');
+  await expect(card).toContainText('Role · Unclear');
 });
 
 test('a pending application update refreshes the job list and open details after navigation', async ({ page }) => {

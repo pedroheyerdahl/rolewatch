@@ -1,6 +1,6 @@
 export const pollingJob = {
   id: 'polling-fixture', version: 'a'.repeat(64), title: 'Data Engineer', company: 'Example',
-  status: 'Not applied yet', evidence: [], profile_facts: [], uncertainties: [],
+  status: 'Not applied yet', fit: null, evidence: [], profile_facts: [], uncertainties: [],
 };
 
 export const browseResponse = jobs => ({ jobs, total: jobs.length });

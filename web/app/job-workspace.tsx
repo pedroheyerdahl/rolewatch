@@ -327,10 +327,14 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         {filtered && <WorkspaceLink href={`/?queue=${queue}`} onNavigate={clearSelection}>Clear filters</WorkspaceLink>}
       </div>
       <div className="list-heading"><span>{listing ? `${listing.total} roles` : 'Loading roles…'}</span>
-        {queue === 'review' && <div><label>Sort by <select value={sort} onChange={e=>changeFilter('sort', [e.target.value])}>
+        {queue === 'review' && <div><label>Sort by <select value={sort} aria-describedby={sort === 'recommended' ? 'recommended-sort-help' : undefined}
+          onChange={e=>changeFilter('sort', [e.target.value])}>
           <option value="recommended">Recommended</option><option value="newest">Newest posting</option></select></label></div>}
         {(queue === 'screened_out' || queue === 'skipped') && <WorkspaceLink href="/?view=feedback">Screening feedback</WorkspaceLink>}
       </div>
+      {queue === 'review' && sort === 'recommended' && <p id="recommended-sort-help" className="inbox-guidance">
+        Recommended sorts by overall fit, then by role match, requirements, location eligibility, and pay.
+      </p>}
       {queue === 'review' && jobs && jobs.length > 0 && <p className="inbox-guidance">Open a role to review the evidence behind its assessment.</p>}
       <div className="workspace" data-detail-open={activeSelection ? '' : undefined}>
         <section ref={jobList} className="jobs-list" aria-label={jobView.label}>

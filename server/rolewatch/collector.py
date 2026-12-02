@@ -221,7 +221,6 @@ _TYPES = {
     "temporary": "temporary", "fixedterm": "temporary", "intern": "internship",
     "internship": "internship", "volunteer": "volunteer", "other": "other",
 }
-EMPLOYMENT_HOURS = {"full-time", "part-time"}
 
 
 def posting_employment(raw):

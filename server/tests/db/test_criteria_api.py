@@ -126,9 +126,9 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
     assert job['scope'] == 'unknown' and job['current_version'] != before
     queued = conn.execute('SELECT state,input FROM assessments WHERE version=%s',
                           (job['current_version'],)).fetchone()
-    from rolewatch.graph import facts_gate
     assert queued['state'] == 'queued'
-    assert facts_gate(queued['input']['posting'], queued['input']['profile'])['evidence'][0]['quote'] == 'PART_TIME'
+    assert queued['input']['profile']['criteria']['employment_types'] == ['full-time']
+    assert queued['input']['posting']['board_employment']['quote'] == 'PART_TIME'
 
 
 @pytest.mark.parametrize("state", ["queued", "complete"])
