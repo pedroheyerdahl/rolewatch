@@ -320,7 +320,7 @@ function JobPanel({ job, busy, onClose, onKeep, onRestore, onSkip, onApplication
       <p>“{item.quote}”</p><small>{item.fact_ids.map((id) => factNames.get(id)).filter(Boolean).join(' · ')}</small>
     </blockquote>)}</details>}
     <details className="posting" open><summary>Location and compensation</summary>
-      <dl className="posting-facts"><dt>Work location</dt><dd>{job.location_evidence || job.location || 'Not disclosed'}{job.location_source && <> <a href={job.location_source} target="_blank" rel="noreferrer">Source</a></>}</dd>
+      <dl className="posting-facts"><dt>Work location</dt><dd>{job.location || 'Location unclear'}{job.location_source && <> <a href={job.location_source} target="_blank" rel="noreferrer" aria-label="Work location source">Source</a></>}</dd>
         <dt>Published compensation</dt><dd>{job.salary || 'Not disclosed'}</dd>
         {job.hq_evidence && <><dt>Employer headquarters</dt><dd>{job.hq_evidence}{job.hq_source && <> <a href={job.hq_source} target="_blank" rel="noreferrer">Source</a></>}</dd></>}
       </dl>

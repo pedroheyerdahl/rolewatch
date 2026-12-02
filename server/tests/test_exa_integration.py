@@ -14,6 +14,42 @@ from rolewatch.worker import claim
 pytestmark = pytest.mark.skipif(not os.getenv("ROLEWATCH_TEST_DB_URL"), reason="requires a disposable Postgres database")
 
 
+def test_location_backfill_preserves_the_saved_screening(monkeypatch):
+    from fastapi.testclient import TestClient
+    from psycopg.types.json import Jsonb
+    from rolewatch import graph
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
+    initialize()
+    with db() as conn:
+        monkeypatch.setattr("rolewatch.api.db", lambda: nullcontext(conn))
+        monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+        posting = {**POSTING, "key": "fixture:location-backfill", "url": "https://example.test/location-backfill",
+                   "location": "Mexico", "workplace": "remote", "description": "We hire remotely across Latin America."}
+        job_id = digest(posting["key"])[:24]
+        run_id = enqueue_run(conn, "live")
+        assert version_posting(conn, posting, {"facts": [], "languages": []}, "manual", run_id)
+        record_presence(conn, "location-backfill-fixture", [job_id])
+        original = {"outcome": "strong", "reason": "Saved recommendation", "location_scope": "brazil"}
+        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(original), job_id))
+        location = {"arrangement": "remote", "places": ["Latin America"],
+                    "evidence": {"quote": posting["description"], "source_url": posting["url"], "fact_ids": []}}
+        monkeypatch.setattr(graph, "reviewer", lambda *_: object())
+        monkeypatch.setattr(graph, "invoke", lambda _model, _prompt, payload: ({"work_location": {
+            "arrangement": "remote", "places": ["Latin America"], "quote": posting["description"], "source": 0,
+        } if payload["sources"][0]["url"] == posting["url"] else None}, {}))
+        client = TestClient(app)
+        assert client.get(f"/api/jobs/{job_id}").json()["location"] == "Remote · Location unclear"
+        assert worker.backfill_work_locations() >= 1
+        assert worker.backfill_work_locations() == 0
+        saved = conn.execute("SELECT state,result FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
+        assert saved == {"state": "complete", "result": {**original, "work_location": location}}
+        detail = client.get(f"/api/jobs/{job_id}").json()
+        assert (detail["location"], detail["location_source"]) == ("Remote · Latin America", posting["url"])
+        conn.rollback()
+
+
 def test_cross_source_opening_preserves_existing_application(monkeypatch):
     from fastapi.testclient import TestClient
     from rolewatch import api
@@ -350,16 +386,30 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
         monkeypatch.setattr("rolewatch.api.db", lambda: nullcontext(conn))
         client = TestClient(app)
         run_id = enqueue_run(conn, "demo")
+        locations = {"open": "Remote anywhere", "review": "Remote · Location unclear",
+                     "submitted": "Remote · São Paulo / Rio de Janeiro", "skipped": "Remote · Latin America"}
         for name, status in (("open", "Not applied yet"), ("review", "Not applied yet"),
                              ("submitted", "Submitted"), ("skipped", "Decided not to apply")):
             posting = {**POSTING, "key": f"fixture:preset:{name}", "company": "Preset test",
-                       "raw": {"demo": True}}
+                       "raw": {"demo": True}, "location": "US" if name == "open" else "Mexico", "workplace": "remote"}
+            result = {"outcome": "plausible"}
+            if name == "submitted":
+                result["work_location"] = {"arrangement": "remote", "places": ["São Paulo", "Rio de Janeiro"],
+                                           "evidence": {"quote": "Remote from São Paulo or Rio de Janeiro",
+                                                        "source_url": "https://example.test/remote-cities"}}
+            elif name == "skipped":
+                result["work_location"] = {"arrangement": "remote", "places": ["Latin America"]}
+            elif name == "review":
+                posting["location_evidence"] = "Brazil"
+                result["remote_evidence"] = {"quote": "Remote", "source_url": "https://example.test/remote-policy"}
+            else:
+                result["work_location"] = {"arrangement": "remote", "places": ["Anywhere"]}
             assert version_posting(conn, posting, {"facts": [], "languages": []}, "fixture", run_id)
             job_id = digest(posting["key"])[:24]
             record_presence(conn, "preset-fixture", [job_id])
             state = "review" if name == "review" else "complete"
             conn.execute("UPDATE assessments SET state=%s,result=%s WHERE job_id=%s",
-                         (state, Jsonb({"outcome": "plausible"}), job_id))
+                         (state, Jsonb(result), job_id))
             record_status(conn, job_id, status)
 
         # The saved schedule overrides the environment, including an explicit pause.
@@ -375,9 +425,20 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
             return data["total"], [r["value"] for r in data["facets"]["status"]]
 
         assert statuses("review") == (2, ["Needs review", "Ready to review"])
-        assert statuses("review", status="Needs review", title="AI Engineer", place="Brazil remote")[0] == 1
+        assert statuses("review", status="Needs review", title="AI Engineer", place="Remote · Location unclear")[0] == 1
         assert statuses("applications") == (1, ["Submitted"])
         assert statuses("all")[0] == 4
+        for name, location in locations.items():
+            job_id = digest(f"fixture:preset:{name}")[:24]
+            detail = client.get(f"/api/jobs/{job_id}?workspace=demo").json()
+            assert detail["location"] == location
+            if name == "review":
+                assert detail["location_source"] is None
+            if name == "submitted":
+                assert detail["location_source"] == "https://example.test/remote-cities"
+            place = "Remote · Rio de Janeiro" if name == "submitted" else location
+            browse = client.get("/api/jobs/browse", params={"workspace": "demo", "place": place}).json()
+            assert {job["id"]: job["location"] for job in browse["jobs"]} == {job_id: location}
         assert statuses("skipped", q="Preset test", pay="undisclosed")[0] == 1
         assert statuses("review", pay="published")[0] == 0
         assert statuses("review", eligibility="eligible")[0] == 2
