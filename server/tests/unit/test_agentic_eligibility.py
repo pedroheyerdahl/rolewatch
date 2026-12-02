@@ -1,5 +1,10 @@
-import pytest
+from contextlib import nullcontext
 
+import pytest
+from langgraph.checkpoint.memory import MemorySaver
+
+from rolewatch import graph
+from rolewatch.demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from rolewatch.graph import Eligibility, eligibility_result, result
 
 
@@ -81,11 +86,6 @@ def test_employer_location_picker_uses_geographic_groups_and_preserves_saved_fil
 
 
 def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeypatch):
-    from contextlib import nullcontext
-    from langgraph.checkpoint.memory import MemorySaver
-    from rolewatch import graph
-    from rolewatch.demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
-
     question = "Can you attend quarterly onsite meetings?"
     posting = demo_postings(DEMO_SOURCES[0])[0]
     proof = assessment(remote_quote=posting["location"])
@@ -105,11 +105,6 @@ def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeyp
 
 @pytest.mark.parametrize("proof", ["posting", "research", "missing"])
 def test_inbox_requires_remote_evidence(monkeypatch, proof):
-    from contextlib import nullcontext
-    from langgraph.checkpoint.memory import MemorySaver
-    from rolewatch import graph
-    from rolewatch.demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
-
     quote = "For this opening, you can do the job from your home in Pelotas."
     posting = {**demo_postings(DEMO_SOURCES[0])[0], "location": "Bengaluru",
                "description": quote if proof == "posting" else "Build production agents."}
@@ -141,11 +136,6 @@ def test_inbox_requires_remote_evidence(monkeypatch, proof):
 
 @pytest.mark.parametrize(("employer_country", "usable"), [("CA", True), ("BR", True), (None, True), ("BR", False)])
 def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, employer_country, usable):
-    from contextlib import nullcontext
-    from langgraph.checkpoint.memory import MemorySaver
-    from rolewatch import graph
-    from rolewatch.demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
-
     monkeypatch.setenv("EXA_API_KEY", "stub")
     monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
     posting = demo_postings(DEMO_SOURCES[0])[0]

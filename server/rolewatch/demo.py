@@ -40,6 +40,7 @@ FIXTURE_ASSESSMENTS = {
     "data": _assessment("strong", "Owns staff level data platform architecture.", "Own architecture and implementation of the data platform", ["data"]),
     "ambiguous": _assessment("needs_review", "Role fits but location remains unresolved.", "MCP integrations and agent evaluation infrastructure", ["context"], ["Brazil eligibility unknown"]),
     "incidental": _assessment("excluded", "Main work is generic product engineering.", "Build billing and account settings"),
+    "german": _assessment("excluded", "The role requires German fluency.", "Fluent German required."),
     "modest": _assessment("plausible", "Core data platform work matches; salary is modestly below reference.", "Own production data platform architecture", ["data"], ["Salary is slightly below reference"]),
     "context": _assessment("plausible", "Retrieval and knowledge systems align, and the role explicitly accepts Brazil.", "retrieval, ontology and knowledge graph services", ["context"]),
 }

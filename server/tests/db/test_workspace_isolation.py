@@ -1,17 +1,15 @@
-import os
 from concurrent.futures import ThreadPoolExecutor
-from uuid import uuid4
+from datetime import datetime, timedelta, timezone
 
-import psycopg
 import pytest
-from fastapi.testclient import TestClient
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import sql
-from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
 from rolewatch import api, store, worker
+
+pytestmark = pytest.mark.db
 
 
 def new_workspace(subject):
@@ -27,23 +25,6 @@ def workspace_scope(subject):
     return store.bind_workspace(workspace_id)
 
 
-@pytest.fixture
-def pilot_database(monkeypatch):
-    admin_url = os.getenv('ROLEWATCH_TEST_DB_URL')
-    if not admin_url:
-        pytest.skip('requires a disposable pgvector database')
-    database_name = f'rolewatch_pilot_{uuid4().hex}'
-    name = sql.Identifier(database_name)
-    with psycopg.connect(admin_url, autocommit=True) as admin:
-        admin.execute(sql.SQL('CREATE DATABASE {}').format(name))
-        try:
-            monkeypatch.setenv('DATABASE_URL', make_conninfo(admin_url, dbname=database_name))
-            monkeypatch.setenv('ROLEWATCH_SEARCH_TIMES', '08:00,19:00')
-            yield
-        finally:
-            admin.execute(sql.SQL('DROP DATABASE {} WITH (FORCE)').format(name))
-
-
 def insert_job(job_id, company='Example'):
     with store.db() as conn:
         conn.execute('''INSERT INTO jobs(id,title,company,url,current_version,posting)
@@ -51,7 +32,7 @@ def insert_job(job_id, company='Example'):
             (job_id, company, Jsonb({'raw': {}})))
 
 
-def test_company_block_matches_existing_jobs_and_new_leads(pilot_database):
+def test_company_block_matches_existing_jobs_and_new_leads(disposable_database):
     from rolewatch.queues import NOT_BLOCKED
 
     with store.bind_workspace(new_workspace('user_company_block')):
@@ -69,7 +50,7 @@ def test_company_block_matches_existing_jobs_and_new_leads(pilot_database):
             assert store.lead_suppression(conn, 'https://example.test/job', company) == 'excluded'
 
 
-def test_workspace_search_path_has_no_public_fallback(pilot_database):
+def test_workspace_search_path_has_no_public_fallback(disposable_database):
     new_workspace('user_registered')
     with store.db() as conn:
         conn.execute('CREATE TABLE public.legacy_private_data (id int)')
@@ -82,7 +63,7 @@ def test_workspace_search_path_has_no_public_fallback(pilot_database):
         store.initialize()
 
 
-def test_api_pool_reuses_connections_without_leaking_workspace(pilot_database):
+def test_api_pool_reuses_connections_without_leaking_workspace(disposable_database):
     alice = new_workspace('user_alice')
     bob = new_workspace('user_bob')
     with store.connection_pool() as pool, store.bind_connection_pool(pool):
@@ -99,7 +80,7 @@ def test_api_pool_reuses_connections_without_leaking_workspace(pilot_database):
             assert conn.execute("SELECT to_regclass('jobs') AS table").fetchone()['table'] is None
 
 
-def test_workspace_provisioning_is_atomic_on_retry(pilot_database):
+def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
     invite = ('user_same', 'same@example.test')
     store.allow_workspace_email(invite[1])
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -110,7 +91,7 @@ def test_workspace_provisioning_is_atomic_on_retry(pilot_database):
         assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == len(store.STARTER_SOURCES)
 
 
-def test_assessment_threads_isolate_equal_checkpoint_ids(pilot_database, monkeypatch):
+def test_assessment_threads_isolate_equal_checkpoint_ids(disposable_database, monkeypatch):
     config = {'configurable': {'thread_id': 'same-assessment', 'checkpoint_ns': ''}}
 
     def assess(subject, _graph):
@@ -130,9 +111,7 @@ def test_assessment_threads_isolate_equal_checkpoint_ids(pilot_database, monkeyp
         assert saver.get(config)['channel_values']['private'] == 'user_alice'
 
 
-def test_checkpoint_cleanup_preserves_results_and_resumable_threads(pilot_database, monkeypatch):
-    from datetime import datetime, timezone
-
+def test_checkpoint_cleanup_preserves_results_and_resumable_threads(disposable_database, monkeypatch):
     finished = {'finished-a', 'finished-b'}
     states = dict.fromkeys(finished | {'missing-result'}, 'complete')
     states.update({state: state for state in ('queued', 'running', 'review', 'error', 'superseded')})
@@ -176,115 +155,141 @@ def test_checkpoint_cleanup_preserves_results_and_resumable_threads(pilot_databa
         assert_threads(conn, states.keys())
 
 
-def test_pilot_api_validates_workos_tokens_and_consumes_invites(pilot_database, monkeypatch):
-    from datetime import datetime, timedelta, timezone
+def test_pilot_rejects_unauthenticated_requests(pilot_client, token):
+    assert pilot_client.get('/api/health').status_code == 200
+    assert pilot_client.get('/api/profile').status_code == 401
+    assert pilot_client.get('/api/profile', headers={'X-WorkOS-User': 'user_alice'}).status_code == 401
+    assert pilot_client.post('/api/onboarding/dismiss').status_code == 401
+    assert pilot_client.get('/api/profile', headers=token()).status_code == 403
 
-    import jwt
-    from cryptography.hazmat.primitives.asymmetric import rsa
 
-    issuer = 'https://api.workos.com/user_management/client_test'
-    monkeypatch.setenv('ROLEWATCH_AUTH_MODE', 'workos')
-    monkeypatch.setenv('WORKOS_ISSUER', issuer)
-    monkeypatch.setenv('WORKOS_JWKS_URL', 'https://api.workos.com/test-rolewatch-jwks')
-    monkeypatch.setenv('WORKOS_CLIENT_ID', 'client_test')
-    signing_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    public = jwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key(), as_dict=True)
-    monkeypatch.setattr(jwt.PyJWKClient, 'fetch_data', lambda _: {'keys': [{**public, 'kid': 'rolewatch-test-key'}]})
+@pytest.mark.parametrize('claims', [
+    {'client_id': 'client_other', 'aud': 'rolewatch-api'},
+    {'client_id': None},
+    {'iss': 'https://other.example'},
+    {'wrong_signature': True},
+    {'sub_type': 'agent'},
+    {'expires_in': timedelta(minutes=-2)},
+], ids=['wrong-client', 'no-client', 'wrong-issuer', 'wrong-signature', 'agent', 'expired'])
+def test_auth_token_validation(pilot_client, token, claims):
+    store.allow_workspace_email('ALICE@example.test')
+    assert pilot_client.get('/api/profile', headers=token(**claims)).status_code == 401
 
-    def token(subject='user_alice', email='alice@example.test', key=signing_key, **changes):
-        now = datetime.now(timezone.utc)
-        claims = {'iss': issuer, 'client_id': 'client_test', 'sub': subject,
-                  'sid': f'session_{subject}', 'auth_time': int(now.timestamp()),
-                  'iat': now, 'exp': now + timedelta(minutes=5), 'email': email, 'email_verified': True}
-        return {'Authorization': 'Bearer ' + jwt.encode({**claims, **changes}, key, algorithm='RS256',
-                                                         headers={'kid': 'rolewatch-test-key'})}
 
-    with TestClient(api.app) as client:
-        assert client.get('/api/health').status_code == 200
-        assert client.get('/api/profile').status_code == 401
-        assert client.get('/api/profile', headers={'X-WorkOS-User': 'user_alice'}).status_code == 401
-        assert client.get('/api/profile', headers=token()).status_code == 403
-        store.allow_workspace_email('ALICE@example.test')
-        for bad in [token(client_id='client_other', aud='rolewatch-api'), token(client_id=None),
-                    token(iss='https://other.example'), token(key=other_key), token(sub_type='agent'),
-                    token(exp=datetime.now(timezone.utc) - timedelta(minutes=2))]:
-            assert client.get('/api/profile', headers=bad).status_code == 401
-        assert client.get('/api/profile', headers=token(email_verified=False)).status_code == 403
-        alice = token()
-        assert client.get('/api/profile', headers=alice).status_code == 200
-        assert client.post('/api/onboarding/dismiss').status_code == 401
-        assert client.post('/api/onboarding/dismiss', headers=alice).status_code == 200
-        assert client.post('/api/onboarding/dismiss', headers=alice).status_code == 200
-        assert client.put('/api/profile', headers=alice, json={'facts': [], 'languages': ['pt']}).status_code == 200
-        assert client.get('/api/runs/latest?include_onboarding=true', headers=alice).json()['onboarding']['hidden']
-        assert 'onboarding_hidden' not in client.get('/api/profile', headers=alice).json()
-        assert client.put('/api/schedule', headers=alice, json={'times': ['09:00']}).status_code == 200
-        assert client.get('/api/profile', headers=token('user_impostor')).status_code == 403
-        assert store.workspace_id_for_subject('user_impostor') is None
-        assert client.get('/api/profile', headers=token(email='changed@example.test', aud='rolewatch-api')).json()['languages'] == ['pt']
-        store.allow_workspace_email('bob@example.test')
-        bob = token('user_bob', 'bob@example.test')
-        assert client.get('/api/profile', headers=bob).json()['languages'] == []
-        profile = {'facts': [{'id': 'skill-manual-rust', 'text': 'Skill: Rust'}], 'languages': [],
-                   'missing_skills': ['Python', 'python', 'RUST']}
-        assert client.put('/api/profile', headers=alice, json=profile).json()['missing_skills'] == ['Python']
-        assert not client.get('/api/profile', headers=bob).json().get('missing_skills')
-        watched = client.post('/api/companies/watch', headers=alice,
-                              json={'name': 'Example', 'url': 'https://jobs.lever.co/example'}).json()
-        assert watched['url'] == 'https://api.lever.co/v0/postings/example'
-        assert client.put('/api/companies/block', headers=alice, json={'name': 'Example', 'blocked': True}).status_code == 200
-        assert client.get('/api/companies', headers=alice).json()['blocked'] == ['example']
-        assert all(row['id'] != watched['id'] for row in client.get('/api/companies', headers=bob).json()['watched'])
-        assert client.get('/api/companies', headers=bob).json()['blocked'] == []
-        assert client.delete(f"/api/sources/{watched['id']}", headers=alice).status_code == 200
-        assert all(row['id'] != watched['id'] for row in client.get('/api/companies', headers=alice).json()['watched'])
-        assert client.put('/api/companies/block', headers=alice, json={'name': 'example', 'blocked': False}).status_code == 200
-        assert client.get('/api/companies', headers=alice).json()['blocked'] == []
-        assert not client.get('/api/runs/latest?include_onboarding=true', headers=bob).json()['onboarding']['hidden']
-        assert client.get('/api/schedule', headers=bob).json() == {'times': []}
-        for subject in ('user_alice', 'user_bob'):
-            with workspace_scope(subject):
-                insert_job('same-opening')
-                if subject == 'user_alice':
-                    insert_job('alice-only')
-        assert client.get('/api/jobs/alice-only', headers=bob).status_code == 404
-        assert client.put('/api/jobs/alice-only/application', headers=bob, json={'status': 'Rejected'}).status_code == 404
-        for subject, headers, status in [('user_alice', alice, 'Submitted'), ('user_bob', bob, 'Interviewing')]:
-            assert client.put('/api/jobs/same-opening/application', headers=headers, json={'status': status}).status_code == 200
-            with workspace_scope(subject), store.db() as conn:
-                assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
-        assert client.get('/api/jobs/same-opening', headers=alice).json()['status'] == 'Submitted'
-        assert client.get('/api/schedule', headers=alice).json() == {'times': ['09:00']}
-        weekly = {'mode': 'weekly', 'weekdays': [0, 2], 'times': ['14:45']}
-        assert client.put('/api/schedule', headers=alice, json=weekly).json() == weekly
-        assert client.put('/api/profile', headers=alice, json={'facts': [], 'languages': ['pt']}).status_code == 200
-        assert client.get('/api/schedule', headers=alice).json() == weekly
-        assert client.get('/api/schedule', headers=bob).json() == {'times': []}
-        date = (datetime.now(timezone.utc) + timedelta(days=3)).date().isoformat()
-        interval = {'mode': 'interval', 'hours': 3, 'date': date, 'times': ['14:15']}
-        assert client.put('/api/schedule', headers=alice, json=interval).json() == interval
-        with workspace_scope('user_alice'), store.db() as conn:
-            anchor = store.search_rule(conn)['anchor']
-        assert client.put('/api/schedule', headers=alice, json=interval).json() == interval
-        with workspace_scope('user_alice'), store.db() as conn:
-            assert store.search_rule(conn)['anchor'] == anchor
-        invalid_cron = {'mode': 'cron', 'expression': '60 9 * * *'}
-        invalid = client.put('/api/schedule', headers=alice, json=invalid_cron)
-        assert invalid.status_code == 422 and 'five-field cron' in invalid.json()['detail']
-        assert client.get('/api/schedule', headers=alice).json() == interval
-        cron = {'mode': 'cron', 'expression': '0 9 * * MON-FRI'}
-        saved_cron = client.put('/api/schedule', headers=alice, json=cron).json()
-        assert saved_cron['expression'] == cron['expression'] and saved_cron['next_run']
-        assert client.get('/api/schedule', headers=alice).json()['expression'] == cron['expression']
-        assert client.get('/api/schedule', headers=bob).json() == {'times': []}
-        assert client.put('/api/schedule', headers=alice, json={'times': []}).json() == {'times': []}
-        with workspace_scope('user_alice'), store.db() as conn:
-            assert store.search_rule(conn) is None
+def test_invite_is_consumed_by_the_verified_subject(pilot_client, token):
+    store.allow_workspace_email('ALICE@example.test')
+    assert pilot_client.get('/api/profile', headers=token(email_verified=False)).status_code == 403
+    alice = token()
+    assert pilot_client.get('/api/profile', headers=alice).status_code == 200
+    assert pilot_client.put('/api/profile', headers=alice, json={'facts': [], 'languages': ['pt']}).status_code == 200
+    assert pilot_client.get('/api/profile', headers=token('user_impostor')).status_code == 403
+    assert store.workspace_id_for_subject('user_impostor') is None
+    changed_email = token(email='changed@example.test', aud='rolewatch-api')
+    assert pilot_client.get('/api/profile', headers=changed_email).json()['languages'] == ['pt']
+
+
+@pytest.fixture
+def pilot_accounts(pilot_client, token):
+    alice = token()
+    bob = token('user_bob', 'bob@example.test')
+    for email, headers in [('alice@example.test', alice), ('bob@example.test', bob)]:
+        store.allow_workspace_email(email)
+        assert pilot_client.get('/api/profile', headers=headers).status_code == 200
+    return alice, bob
+
+
+def test_onboarding_profile_flow(pilot_client, pilot_accounts):
+    alice, bob = pilot_accounts
+    for _ in range(2):
+        assert pilot_client.post('/api/onboarding/dismiss', headers=alice).status_code == 200
+    assert pilot_client.get('/api/runs/latest?include_onboarding=true', headers=alice).json()['onboarding']['hidden']
+    assert 'onboarding_hidden' not in pilot_client.get('/api/profile', headers=alice).json()
+    assert pilot_client.get('/api/profile', headers=bob).json()['languages'] == []
+    profile = {'facts': [{'id': 'skill-manual-rust', 'text': 'Skill: Rust'}], 'languages': [],
+               'missing_skills': ['Python', 'python', 'RUST']}
+    assert pilot_client.put('/api/profile', headers=alice, json=profile).json()['missing_skills'] == ['Python']
+    assert not pilot_client.get('/api/profile', headers=bob).json().get('missing_skills')
+    assert not pilot_client.get('/api/runs/latest?include_onboarding=true', headers=bob).json()['onboarding']['hidden']
+
+
+def test_company_watch_block_isolation(pilot_client, pilot_accounts):
+    alice, bob = pilot_accounts
+    watched = pilot_client.post('/api/companies/watch', headers=alice,
+                          json={'name': 'Example', 'url': 'https://jobs.lever.co/example'}).json()
+    assert watched['url'] == 'https://api.lever.co/v0/postings/example'
+    assert pilot_client.put('/api/companies/block', headers=alice, json={'name': 'Example', 'blocked': True}).status_code == 200
+    assert pilot_client.get('/api/companies', headers=alice).json()['blocked'] == ['example']
+    assert all(row['id'] != watched['id'] for row in pilot_client.get('/api/companies', headers=bob).json()['watched'])
+    assert pilot_client.get('/api/companies', headers=bob).json()['blocked'] == []
+    assert pilot_client.delete(f"/api/sources/{watched['id']}", headers=alice).status_code == 200
+    assert all(row['id'] != watched['id'] for row in pilot_client.get('/api/companies', headers=alice).json()['watched'])
+    assert pilot_client.put('/api/companies/block', headers=alice, json={'name': 'example', 'blocked': False}).status_code == 200
+    assert pilot_client.get('/api/companies', headers=alice).json()['blocked'] == []
+
+
+def test_job_application_isolation(pilot_client, pilot_accounts):
+    alice, bob = pilot_accounts
+    for subject in ('user_alice', 'user_bob'):
+        with workspace_scope(subject):
+            insert_job('same-opening')
+            if subject == 'user_alice':
+                insert_job('alice-only')
+    assert pilot_client.get('/api/jobs/alice-only', headers=bob).status_code == 404
+    assert pilot_client.put('/api/jobs/alice-only/application', headers=bob, json={'status': 'Rejected'}).status_code == 404
+    for subject, headers, status in [('user_alice', alice, 'Submitted'), ('user_bob', bob, 'Interviewing')]:
+        assert pilot_client.put('/api/jobs/same-opening/application', headers=headers, json={'status': status}).status_code == 200
+        with workspace_scope(subject), store.db() as conn:
+            assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
+    assert pilot_client.get('/api/jobs/same-opening', headers=alice).json()['status'] == 'Submitted'
+
+
+def test_schedule_crud(pilot_client, pilot_accounts):
+    alice, bob = pilot_accounts
+    assert pilot_client.put('/api/schedule', headers=alice, json={'times': ['09:00']}).status_code == 200
+    assert pilot_client.get('/api/schedule', headers=alice).json() == {'times': ['09:00']}
+    weekly = {'mode': 'weekly', 'weekdays': [0, 2], 'times': ['14:45']}
+    assert pilot_client.put('/api/schedule', headers=alice, json=weekly).json() == weekly
+    assert pilot_client.put('/api/profile', headers=alice, json={'facts': [], 'languages': ['pt']}).status_code == 200
+    assert pilot_client.get('/api/schedule', headers=alice).json() == weekly
+    assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': []}
+    date = (datetime.now(timezone.utc) + timedelta(days=3)).date().isoformat()
+    interval = {'mode': 'interval', 'hours': 3, 'date': date, 'times': ['14:15']}
+    assert pilot_client.put('/api/schedule', headers=alice, json=interval).json() == interval
+    with workspace_scope('user_alice'), store.db() as conn:
+        anchor = store.search_rule(conn)['anchor']
+    assert pilot_client.put('/api/schedule', headers=alice, json=interval).json() == interval
+    with workspace_scope('user_alice'), store.db() as conn:
+        assert store.search_rule(conn)['anchor'] == anchor
+    invalid_cron = {'mode': 'cron', 'expression': '60 9 * * *'}
+    invalid = pilot_client.put('/api/schedule', headers=alice, json=invalid_cron)
+    assert invalid.status_code == 422 and 'five-field cron' in invalid.json()['detail']
+    assert pilot_client.get('/api/schedule', headers=alice).json() == interval
+    cron = {'mode': 'cron', 'expression': '0 9 * * MON-FRI'}
+    saved_cron = pilot_client.put('/api/schedule', headers=alice, json=cron).json()
+    assert saved_cron['expression'] == cron['expression'] and saved_cron['next_run']
+    assert pilot_client.get('/api/schedule', headers=alice).json()['expression'] == cron['expression']
+    assert pilot_client.get('/api/schedule', headers=bob).json() == {'times': []}
+    assert pilot_client.put('/api/schedule', headers=alice, json={'times': []}).json() == {'times': []}
+    with workspace_scope('user_alice'), store.db() as conn:
+        assert store.search_rule(conn) is None
+
+
+def test_onboarding_reflects_saved_profile_and_search_preferences(disposable_database):
+    workspace_id = new_workspace('user_new')
+    with store.bind_workspace(workspace_id):
+        defaults = api.get_criteria()
+        assert defaults['titles'] == defaults['skills'] == []
+        assert api.latest_run(include_onboarding=True)['onboarding'] == {
+            'brief_saved': False, 'has_evidence': False, 'search_completed': False, 'hidden': False,
+        }
+        api.update_criteria(api.SearchCriteria(**{**defaults, 'skills': ['Build production pipelines']}))
+        assert api.latest_run(include_onboarding=True)['onboarding']['brief_saved']
+        api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
+        assert api.latest_run(include_onboarding=True)['onboarding']['has_evidence']
 
 
 @pytest.mark.parametrize('finished_state', ['complete', 'partial'])
-def test_onboarding_uses_saved_profile_and_discovery_history(pilot_database, finished_state):
+def test_onboarding_uses_saved_profile_and_discovery_history(disposable_database, finished_state):
     workspace_id = new_workspace('user_new')
 
     def overview():
@@ -301,14 +306,8 @@ def test_onboarding_uses_saved_profile_and_discovery_history(pilot_database, fin
 
     with store.bind_workspace(workspace_id):
         defaults = api.get_criteria()
-        assert defaults['titles'] == defaults['skills'] == []
-        assert overview()['onboarding'] == {
-            'brief_saved': False, 'has_evidence': False, 'search_completed': False, 'hidden': False,
-        }
         api.update_criteria(api.SearchCriteria(**{**defaults, 'skills': ['Build production pipelines']}))
-        assert overview()['onboarding']['brief_saved']
         api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
-        assert overview()['onboarding']['has_evidence']
         checked = {'id': 'hn:jobs', 'state': 'ok', 'seen': 0}
         failed = {'id': 'hn:jobs', 'state': 'error'}
         bookkeeping = [{'id': 'agent:done', 'state': 'ok'}, {'id': 'agent:step:02', 'state': 'ok', 'inspected': 1}]
@@ -332,7 +331,7 @@ def test_onboarding_uses_saved_profile_and_discovery_history(pilot_database, fin
         assert overview()['onboarding']['hidden']
 
 
-def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(pilot_database, monkeypatch):
+def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(disposable_database, monkeypatch):
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
 
@@ -356,7 +355,8 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(pil
             assert conn.execute('SELECT kind FROM runs').fetchall() == [{'kind': 'search'}]
 
 
-def test_adopt_legacy_owner_preserves_history_and_schedule(pilot_database):
+@pytest.fixture
+def legacy_owner(disposable_database):
     store.initialize()
     insert_job('owner-opening')
     criteria = {
@@ -376,7 +376,11 @@ def test_adopt_legacy_owner_preserves_history_and_schedule(pilot_database):
         checkpoint = empty_checkpoint()
         checkpoint['channel_values']['private'] = 'saved'
         saver.put(config, checkpoint, {'source': 'input', 'step': -1, 'parents': {}}, {})
+    return database_name, criteria, config
 
+
+def test_adopt_legacy_owner_preserves_history_and_schedule(legacy_owner):
+    database_name, criteria, config = legacy_owner
     with pytest.raises(RuntimeError, match='Expected database'):
         store.adopt_legacy_workspace('user_owner', expected_database='wrong-database')
     workspace_id = store.adopt_legacy_workspace('user_owner', expected_database=database_name)
@@ -402,7 +406,7 @@ def test_adopt_legacy_owner_preserves_history_and_schedule(pilot_database):
         assert not conn.execute("SELECT 1 FROM jobs").fetchone()
 
 
-def test_adopt_refuses_an_unrelated_table_without_moving_data(pilot_database):
+def test_adopt_refuses_an_unrelated_table_without_moving_data(disposable_database):
     store.initialize()
     with pytest.raises(RuntimeError, match='Use a dedicated database'):
         store.initialize_pilot()
@@ -416,7 +420,7 @@ def test_adopt_refuses_an_unrelated_table_without_moving_data(pilot_database):
         assert conn.execute("SELECT to_regnamespace('rolewatch_control') AS namespace").fetchone() == {'namespace': None}
 
 
-def test_pilot_worker_requeues_claims_after_an_unexpected_failure(pilot_database, monkeypatch):
+def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_database, monkeypatch):
     from datetime import datetime, timezone
 
     new_workspace('user_alice')
@@ -445,7 +449,7 @@ def test_pilot_worker_requeues_claims_after_an_unexpected_failure(pilot_database
         assert finished == [run_id]
 
 
-def test_a_blocked_search_does_not_hold_up_the_next_workspace(pilot_database, monkeypatch):
+def test_a_blocked_search_does_not_hold_up_the_next_workspace(disposable_database, monkeypatch):
     from datetime import datetime, timezone
     from threading import Event
 

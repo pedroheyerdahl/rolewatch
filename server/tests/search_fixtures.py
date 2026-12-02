@@ -1,0 +1,89 @@
+import json
+from contextlib import nullcontext
+from types import SimpleNamespace
+
+import pytest
+
+from rolewatch import collector, discovery, exa, web_postings, worker
+from rolewatch.discovery import DiscoveryStep
+from rolewatch.worker import claim
+
+
+@pytest.fixture
+def search_connections(monkeypatch, conn):
+    for module in (discovery, exa, worker):
+        monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
+
+
+POSTING = {
+    "key": "ashby:api.ashbyhq.com:fixture:exact", "title": "AI Engineer", "company": "Fixture",
+    "url": "https://jobs.ashbyhq.com/fixture/exact", "location": "Brazil remote",
+    "description": "Own production agent workflows.", "salary": "Not disclosed", "countries": ["BR"],
+    "location_scope": "brazil", "required_languages": [], "salary_usd_max": None, "raw": {"id": "exact"},
+}
+LEADS = [
+    {"url": POSTING["url"], "title": "Exact opening", "highlight": "Own production agent workflows."},
+    {"url": "https://jobs.ashbyhq.com/fixture/stale", "title": "Stale opening", "highlight": ""},
+]
+
+
+@pytest.fixture
+def search_stack(api_client, monkeypatch, search_connections):
+    """A real database and API with the network replaced by fixed search and board results."""
+
+    monkeypatch.setenv("EXA_API_KEY", "stub")
+    monkeypatch.setenv("ROLEWATCH_MODEL", "stub")
+    calls = {"searches": [], "boards": [], "steps": []}
+    queries = ["Remote Brazil query one", "Remote Brazil query two"]
+
+    def search(query, **kwargs):
+        calls["searches"].append(query)
+        return LEADS, 0.007, {}
+
+    def decide(messages):
+        data = json.loads(messages[-1][1])
+        calls["steps"].append(data)
+        if offers := data.get("jobgether_offers"):
+            resolve = [row["id"] for row in offers if row["title"] == "Engineer, Applied AI"]
+            if resolve:
+                return DiscoveryStep(scope=None, query=None, inspect=[], resolve_jobgether=[*resolve, 999, *resolve])
+        if any("Discovery Fixture" in row["title"] for row in data["leads"]):
+            ids = [row["id"] for row in data["leads"] if row["state"] == "candidate"
+                   and row["title"] == "Staff AI Engineer at Discovery Fixture"]
+            return DiscoveryStep(scope=None, query=None, inspect=ids)
+        remaining = [q for q in queries if q not in {s["query"] for s in data["previous_searches"]}]
+        return DiscoveryStep(scope="web" if remaining else None, query=remaining[0] if remaining else None,
+                             inspect=[r["id"] for r in data["leads"] if r["state"] == "candidate"][:4])
+
+    def read_pages(messages):
+        pages = json.loads(messages[-1][1])
+        return web_postings.Openings(openings=[
+            web_postings.Opening(page=i, title="Data Engineer", employer=p["title"].split(" | ")[1],
+                                 duty="Build " + p["text"].split("Build ", 1)[1].split(".")[0], apply="Apply now", application_link=0, location="Remote, Brazil")
+            for i, p in enumerate(pages) if "Build" in p["text"]
+        ], closures=[web_postings.Closure(page=i, quote="This position is closed.")
+                     for i, p in enumerate(pages) if "This position is closed." in p["text"]])
+
+    monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k:
+                        SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=decide)))
+    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read_pages))
+    monkeypatch.setattr(exa, "hacker_news", lambda _previous: ([], 0, []))
+    monkeypatch.setattr(collector, "_fetch_json", lambda *_args, **_kwargs: {"jobs": []})
+    monkeypatch.setattr(exa, "search", search)
+    monkeypatch.setattr(exa, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
+    monkeypatch.setattr(worker, "collect", lambda _source: [])
+    return api_client, calls
+
+
+def start_search(client, conn):
+    run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
+    run = claim(conn, "runs")
+    assert str(run["id"]) == run_id
+    return run
+
+
+def run_exact_links(conn, *urls):
+    run_id = exa.enqueue_link_run(conn, urls)
+    run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
+    worker.process_run(run)
+    return run_id

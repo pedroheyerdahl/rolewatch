@@ -13,10 +13,10 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "server"))
 from rolewatch.demo import DEMO_LABELS, DEMO_SOURCES, demo_postings
 from rolewatch.store import posting_id
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
