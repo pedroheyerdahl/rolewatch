@@ -25,6 +25,7 @@ COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
 POLICY = "2026-12-grounded-workplace-and-pay"
 WORKSPACE_MIGRATIONS = (Path(__file__).with_name("schema.sql"),)
+WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, "Incomplete", "Unknown",
@@ -43,6 +44,10 @@ _pool = ContextVar[ConnectionPool | None]("rolewatch_pool", default=None)
 
 class WorkspaceNotFound(LookupError):
     """The authenticated account has no usable workspace."""
+
+
+class WorkspaceSchemaPending(RuntimeError):
+    """This API cannot provision a workspace at the target database version."""
 
 
 def _configured_database_url() -> str:
@@ -118,7 +123,7 @@ def bind_workspace(workspace_id: UUID):
 
 
 def _initialize_pilot(conn):
-    conn.execute("SELECT pg_advisory_xact_lock(111916)")
+    conn.execute(WORKSPACE_SCHEMA_LOCK)
     if conn.execute("SELECT to_regclass('public.profile') AS relation").fetchone()["relation"]:
         raise RuntimeError("Use a dedicated database for pilot workspaces")
     conn.execute("""
@@ -129,6 +134,7 @@ def _initialize_pilot(conn):
             id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE);
         CREATE TABLE IF NOT EXISTS rolewatch_control.invitations (
             email text PRIMARY KEY, accepted_by text REFERENCES rolewatch_control.workspaces(auth_subject));
+        CREATE TABLE IF NOT EXISTS rolewatch_control.migration_targets (version integer PRIMARY KEY);
     """)
     extension = conn.execute("SELECT extnamespace::regnamespace::text AS namespace FROM pg_extension "
                              "WHERE extname='vector'").fetchone()
@@ -150,7 +156,7 @@ def provision_workspace(auth_subject: str, invited_email: str) -> UUID:
     if not auth_subject.strip():
         raise ValueError("An authenticated subject is required")
     with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
-        conn.execute("SELECT pg_advisory_xact_lock(111916)")
+        conn.execute(WORKSPACE_SCHEMA_LOCK)
         existing = conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE auth_subject=%s",
                                 (auth_subject,)).fetchone()
         if existing:
@@ -162,6 +168,11 @@ def provision_workspace(auth_subject: str, invited_email: str) -> UUID:
             WHERE email=%s AND accepted_by IS NULL RETURNING email""", (auth_subject, invited_email)).fetchone()
         if not invite:
             raise WorkspaceNotFound("No invitation is available for this account")
+        target = conn.execute(
+            "SELECT COALESCE(max(version), 0) AS version FROM rolewatch_control.migration_targets"
+        ).fetchone()["version"]
+        if target > len(WORKSPACE_MIGRATIONS):
+            raise WorkspaceSchemaPending
         schema = _workspace_schema(workspace_id)
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         conn.execute("SELECT set_config('search_path', %s, true)", (f"{schema},rolewatch_extensions",))
@@ -184,7 +195,7 @@ def adopt_legacy_workspace(auth_subject: str, *, expected_database: str) -> UUID
             raise RuntimeError(f"Expected database {expected_database!r}; connected to {conn.info.dbname!r}")
         if not conn.execute("SELECT pg_try_advisory_xact_lock(111918) AS idle").fetchone()["idle"]:
             raise RuntimeError("Stop the legacy worker before migrating its database")
-        conn.execute("SELECT pg_advisory_xact_lock(111916)")
+        conn.execute(WORKSPACE_SCHEMA_LOCK)
         if conn.execute("SELECT to_regnamespace('rolewatch_control') AS namespace").fetchone()["namespace"]:
             raise RuntimeError("The target database already contains pilot workspaces")
         relations = {row["relname"] for row in conn.execute("""SELECT relname FROM pg_class
@@ -433,7 +444,7 @@ def lead_suppression(conn, url: str, employer: str = "") -> str | None:
 
 def initialize():
     with db() as conn:
-        conn.execute("SELECT pg_advisory_xact_lock(111916)")
+        conn.execute(WORKSPACE_SCHEMA_LOCK)
         workspace_id = _workspace.get()
         if workspace_id is None:
             if conn.execute("SELECT to_regnamespace('rolewatch_control') AS namespace").fetchone()["namespace"]:
@@ -460,7 +471,7 @@ def require_workspace_schema(conn):
 
 
 def _hosted_workspaces(conn) -> list[UUID]:
-    if not conn.execute("SELECT to_regclass('rolewatch_control.workspaces') AS registry").fetchone()["registry"]:
+    if not conn.execute("SELECT to_regclass('rolewatch_control.migration_targets') AS registry").fetchone()["registry"]:
         raise RuntimeError("Hosted database is uninitialized. Run python -m rolewatch.pilot migrate.")
     return [row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces ORDER BY id")]
 
@@ -479,15 +490,23 @@ def require_hosted_schema():
 
 
 def migrate_hosted() -> int:
-    """Apply pending workspace migrations in one transaction under the provisioning lock."""
+    """Publish the target before taking inventory, then commit each workspace separately."""
     with db() as conn:
-        conn.execute("SET LOCAL lock_timeout = '5s'")
-        conn.execute("SET LOCAL statement_timeout = '60s'")
-        _initialize_pilot(conn)
+        with conn.transaction():
+            conn.execute("SET LOCAL lock_timeout = '5s'")
+            _initialize_pilot(conn)
+            conn.execute("INSERT INTO rolewatch_control.migration_targets (version) VALUES (%s) ON CONFLICT DO NOTHING",
+                         (len(WORKSPACE_MIGRATIONS),))
+            workspaces = _hosted_workspaces(conn)
+
         upgraded = 0
-        for workspace_id in _hosted_workspaces(conn):
-            _select_workspace(conn, workspace_id)
-            upgraded += _migrate_workspace(conn)
+        for workspace_id in workspaces:
+            with conn.transaction():
+                conn.execute("SET LOCAL lock_timeout = '5s'")
+                conn.execute("SET LOCAL statement_timeout = '60s'")
+                conn.execute(WORKSPACE_SCHEMA_LOCK)
+                _select_workspace(conn, workspace_id)
+                upgraded += _migrate_workspace(conn)
         return upgraded
 
 

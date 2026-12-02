@@ -142,6 +142,49 @@ def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(dispo
             )
 
 
+def test_older_api_leaves_pending_invite_for_the_new_schema_release(token, monkeypatch, tmp_path):
+    new_workspace('user_existing')
+    store.allow_workspace_email('late@example.test')
+    change = tmp_path / 'add_reviewed_at.sql'
+    change.write_text('ALTER TABLE jobs ADD COLUMN reviewed_at timestamptz')
+    next_version = (*store.WORKSPACE_MIGRATIONS, change)
+    invitation = token('user_late', 'late@example.test')
+
+    with TestClient(api.app) as old_api:
+        with monkeypatch.context() as release:
+            release.setattr(store, 'WORKSPACE_MIGRATIONS', next_version)
+            assert store.migrate_hosted() == 1
+        assert store.migrate_hosted() == 0  # Redeploying the older code leaves the newer target in place.
+        assert old_api.get('/api/profile', headers=token('user_existing', 'existing@example.test')).status_code == 200
+        assert old_api.get('/api/profile', headers=invitation).status_code == 503
+        assert store.workspace_id_for_subject('user_late') is None
+
+    monkeypatch.setattr(store, 'WORKSPACE_MIGRATIONS', next_version)
+    with TestClient(api.app) as new_api:
+        assert new_api.get('/api/profile', headers=invitation).status_code == 200
+    with workspace_scope('user_late'), store.db() as conn:
+        assert conn.execute('SELECT reviewed_at FROM jobs').fetchall() == []
+
+
+def test_hosted_migration_releases_identity_lock_between_workspaces(disposable_database, monkeypatch):
+    first, second = sorted([new_workspace('user_first'), new_workspace('user_second')])
+    for workspace in (first, second):
+        with store.bind_workspace(workspace), store.db() as conn:
+            conn.execute('DROP TABLE schema_migrations')
+
+    migrate = store._migrate_workspace
+
+    def check_before_next_upgrade(conn):
+        if conn.execute('SELECT current_schema() AS schema').fetchone()['schema'] == store._workspace_schema(second):
+            with store.bind_workspace(first), store.db() as observer:
+                assert observer.execute('SELECT pg_try_advisory_xact_lock(111919) AS released').fetchone()['released']
+                assert observer.execute('SELECT version FROM schema_migrations').fetchone() == {'version': 1}
+        return migrate(conn)
+
+    monkeypatch.setattr(store, '_migrate_workspace', check_before_next_upgrade)
+    assert store.migrate_hosted() == 2
+
+
 def test_failed_hosted_migration_does_not_record_a_partial_upgrade(disposable_database, monkeypatch, tmp_path):
     workspace = new_workspace('user_failed_migration')
     change = tmp_path / 'failed.sql'

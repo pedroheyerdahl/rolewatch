@@ -65,6 +65,12 @@ and keep applied files intact. Test upgrades with saved data and workspace
 creation from both versions during deployment. Deploy readers and writers
 compatible with both schemas before removing existing columns or values.
 
+Starting with version 1, an API defers new workspace setup when the migration
+target is newer than it supports. Existing workspaces can still sign in.
+The migration records the target before upgrading any workspace and commits
+each workspace separately. If an upgrade fails, rerun the command to resume
+from the versions already recorded.
+
 Run data backfills from the deployed worker over personal Railway SSH. Confirm
 the environment and workspace, preview the scope, and verify the outcome.
 Keep progress safe to resume. For releases that depend on new stored data,
