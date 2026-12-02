@@ -198,6 +198,95 @@ const runSummary = watching => ({
   latest: { phase: 'ready', created_at: '2026-11-24T12:00:00Z', finished_at: null, source_failure_count: 0 },
 });
 
+test('job decision feedback and Undo stay in the queue that made the decision', async ({ page }) => {
+  let skipped = false;
+  const currentJob = () => ({ ...pollingJob, status: skipped ? 'Decided not to apply' : pollingJob.status });
+  const restoreStarted = Promise.withResolvers();
+  const releaseRestore = Promise.withResolvers();
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/jobs/browse?*', route => {
+    const queue = new URL(route.request().url()).searchParams.get('queue');
+    return route.fulfill({ json: browseResponse(skipped === (queue === 'skipped') ? [currentJob()] : []) });
+  });
+  await page.route(`**/api/jobs/${pollingJob.id}/*`, async route => {
+    const action = new URL(route.request().url()).pathname.split('/').at(-1);
+    if (action === 'restore') {
+      restoreStarted.resolve();
+      await releaseRestore.promise;
+    }
+    skipped = action === 'skip';
+    return route.fulfill({ json: { decision_id: 1 } });
+  });
+  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: currentJob() }));
+  await page.route('**/api/profile', route => route.fulfill({ json: { facts: [], languages: [] } }));
+  await page.goto(origin);
+  const nav = page.getByRole('navigation', { name: 'Workspace' });
+  const moved = page.getByRole('status').filter({ hasText: 'Moved to Skipped.' });
+  const skip = async () => {
+    await page.getByRole('button', { name: 'Skip', exact: true }).click();
+    await page.getByRole('button', { name: 'Skip role', exact: true }).click();
+    await expect(moved).toBeVisible();
+  };
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  await skip();
+  await undo.click();
+  await expect(page.getByRole('status').filter({ hasText: 'Decision undone.' })).toBeVisible();
+  await skip();
+  await nav.getByRole('link', { name: 'Settings' }).click();
+  await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible();
+  await expect(moved).toHaveCount(0);
+  await expect(undo).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'No jobs to review' })).toBeVisible();
+  await expect(undo).toHaveCount(0);
+  await nav.getByRole('link', { name: 'Skipped' }).click();
+  const job = page.getByRole('button', { name: /Data Engineer/ });
+  await expect(job).toBeVisible();
+  await expect(moved).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Restore to inbox', exact: true }).click();
+  await restoreStarted.promise;
+  try {
+    await nav.getByRole('link', { name: 'Job inbox' }).click();
+    await expect(page.getByRole('heading', { name: 'No jobs to review' })).toBeVisible();
+  } finally {
+    releaseRestore.resolve();
+  }
+  await expect(job).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Restored to Job inbox.' })).toHaveCount(0);
+  await expect(undo).toHaveCount(0);
+});
+
+test('search preferences retry their own data and keep feedback and drafts local', async ({ page }) => {
+  let loads = 0;
+  let unavailable = true;
+  await page.route('**/api/criteria', route => {
+    if (route.request().method() === 'PUT') return route.fulfill({ json: route.request().postDataJSON() });
+    loads += 1;
+    if (unavailable) return route.fulfill({ status: 503, json: { detail: 'Search preferences temporarily unavailable.' } });
+    return route.continue();
+  });
+  await page.goto(origin + '/?view=criteria');
+  const tabs = page.getByRole('navigation', { name: 'Settings' });
+  const save = page.getByRole('button', { name: 'Save search preferences' });
+  await expect(page.getByRole('alert').filter({ hasText: 'Search preferences temporarily unavailable.' })).toBeVisible();
+  const failedLoads = loads;
+  unavailable = false;
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(save).toBeVisible({ timeout: 5000 });
+  expect(loads).toBe(failedLoads + 1);
+  await save.click();
+  await expect(page.getByText('Search preferences saved.')).toBeVisible();
+  await tabs.getByRole('link', { name: 'Profile' }).click();
+  await expect(page.getByText('Search preferences saved.')).toBeHidden();
+  await tabs.getByRole('link', { name: 'Search preferences' }).click();
+  await page.getByLabel('Add Role titles').fill('Draft title');
+  await page.getByLabel('Add Role titles').press('Enter');
+  await tabs.getByRole('link', { name: 'Profile' }).click();
+  await tabs.getByRole('link', { name: 'Search preferences' }).click();
+  await expect(page.getByRole('button', { name: 'Remove Draft title from Role titles' })).toBeVisible();
+});
+
 test('Settings keeps the schedule in one place and works on mobile with a keyboard', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let schedule = { times: [] };
