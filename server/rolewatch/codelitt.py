@@ -21,6 +21,10 @@ def places(raw):
     return _clean_places(raw.get('place_labels', []))
 
 
+def screening_locations(raw, labels):
+    return raw.get('screening_locations') or labels
+
+
 def description(raw):
     from .collector import _extended_description
 

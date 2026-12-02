@@ -246,6 +246,33 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
         conn.execute("DELETE FROM runs WHERE id=%s", (run_id,))
 
 
+@pytest.mark.parametrize("old_workplace_gate", [False, True])
+def test_screening_upgrade_revisits_old_workplace_gate_without_reprocessing_other_archives(monkeypatch, old_workplace_gate):
+    from psycopg.types.json import Jsonb
+    from rolewatch import store
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    initialize()
+    posting = {"key": "fixture:archived-geography-policy", "title": "Data Engineer", "company": "Example",
+               "url": "https://example.test/archived-geography-policy", "location": "India - Bengaluru"}
+    result = {"outcome": "excluded"}
+    if old_workplace_gate:
+        posting["raw"] = {"workplaceType": "Hybrid"}
+        result.update(location_scope="excluded", screening_stage="eligibility", remote_evidence={"quote": "hybrid"})
+    profile = {"criteria": {"residence": "BR"}, "facts": [], "languages": []}
+    with db() as conn:
+        run_id = enqueue_run(conn, "live")
+        with monkeypatch.context() as old_policy:
+            old_policy.setattr(store, "POLICY", store.PREVIOUS_POLICY)
+            assert version_posting(conn, posting, profile, "manual", run_id)
+        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s",
+                     (Jsonb(result), run_id))
+        refresh = enqueue_run(conn, "live")
+        assert version_posting(conn, posting, profile, "manual", refresh) is old_workplace_gate
+        assert version_posting(conn, {**posting, "location": "Remote, Brazil"}, profile, "manual", refresh)
+        conn.rollback()
+
+
 def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
     initialize()
@@ -400,6 +427,14 @@ def search_stack(monkeypatch):
     def decide(messages):
         data = json.loads(messages[-1][1])
         calls["steps"].append(data)
+        if offers := data.get("jobgether_offers"):
+            resolve = [row["id"] for row in offers if row["title"] == "Engineer, Applied AI"]
+            if resolve:
+                return DiscoveryStep(scope=None, query=None, inspect=[], resolve_jobgether=[*resolve, 999, *resolve])
+        if any("Discovery Fixture" in row["title"] for row in data["leads"]):
+            ids = [row["id"] for row in data["leads"] if row["state"] == "candidate"
+                   and row["title"] == "Staff AI Engineer at Discovery Fixture"]
+            return DiscoveryStep(scope=None, query=None, inspect=ids)
         remaining = [q for q in queries if q not in {s["query"] for s in data["previous_searches"]}]
         return DiscoveryStep(scope="web" if remaining else None, query=remaining[0] if remaining else None,
                              inspect=[r["id"] for r in data["leads"] if r["state"] == "candidate"][:4])
@@ -410,7 +445,8 @@ def search_stack(monkeypatch):
             web_postings.Opening(page=i, title="Data Engineer", employer=p["title"].split(" | ")[1],
                                  duty="Build " + p["text"].split("Build ", 1)[1].split(".")[0], apply="Apply now", application_link=0, location="Remote, Brazil")
             for i, p in enumerate(pages) if "Build" in p["text"]
-        ])
+        ], closures=[web_postings.Closure(page=i, quote="This position is closed.")
+                     for i, p in enumerate(pages) if "This position is closed." in p["text"]])
 
     monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k:
                         SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=decide)))
@@ -438,7 +474,7 @@ def test_jobgether_search_verifies_original_requisition(search_stack, monkeypatc
     from urllib.parse import parse_qs, urlsplit
 
     client, calls = search_stack
-    offer = {"title": "Staff AI Engineer", "company": "Discovery Fixture"}
+    offer = {"title": "Engineer, Applied AI", "company": "Discovery Fixture"}
     direct = "https://jobs.ashbyhq.com/discovery-fixture/req1"
     queries = []
 
@@ -452,7 +488,9 @@ def test_jobgether_search_verifies_original_requisition(search_stack, monkeypatc
 
     def search(query, **_kwargs):
         calls["searches"].append(query)
-        if query.startswith("Staff AI Engineer"):
+        if query.startswith("Engineer, Applied AI"):
+            if sum(q.startswith("Engineer, Applied AI") for q in calls["searches"]) == 1:
+                raise exa.SearchError("Temporary lookup failure")
             return [
                 {"title": "Staff AI Engineer at Discovery Fixture", "url": "https://jobs.lever.co/jobgether/repost"},
                 {"title": "Staff AI Engineer at Other Company", "url": "https://jobs.ashbyhq.com/other-company/req"},
@@ -473,21 +511,26 @@ def test_jobgether_search_verifies_original_requisition(search_stack, monkeypatc
 
     run = start_search(client)
     worker.process_run(run)
-    assert {q["locations"][0] for q in queries if q["keyword"] == ["AI Engineer"]} == {"brazil", "south-america"}
+    assert {q["locations"][0] for q in queries if q["keyword"] == ["Senior Applied AI Engineer"]} == {"brazil", "south-america"}
+    assert {row["title"] for row in calls["steps"][0]["jobgether_offers"]} == {offer["title"], "Finance Researcher"}
+    assert calls["steps"][0]["brief"]["residence_country"] == "Brazil"
+    assert {"employer_location_mode", "employer_locations", "employment_types", "excluded_posting_languages",
+            "exclude_local_payroll"} <= calls["steps"][0]["brief"].keys()
     assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/discovery-fixture"]
-    assert sum(q.startswith("Staff AI Engineer") for q in calls["searches"]) == 1
+    assert sum(q.startswith("Engineer, Applied AI") for q in calls["searches"]) == 2
     with db() as conn:
         saved = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
-        lead = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s AND query='Jobgether'",
+        lead = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s AND state='verified'",
                             (run["id"],)).fetchone()
         assert lead == {"url": direct, "state": "verified"}
         receipt = next(r for r in saved["sources"] if r["id"] == "jobgether:jobs")
-        assert (receipt["state"], receipt["linked"], receipt["error"]) == (
-            "error", 1, "AI Engineer / brazil: timed out")
+        assert (receipt["state"], receipt["seen"], receipt["error"]) == (
+            "error", 2, "Senior Applied AI Engineer / brazil: timed out")
+        assert [r["id"] for r in saved["sources"] if r["state"] == "error"] == ["jobgether:jobs"]
         assert conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s AND state='queued'",
                             (run["id"],)).rowcount == 1
     worker.process_run(saved)
-    assert sum(q.startswith("Staff AI Engineer") for q in calls["searches"]) == 1
+    assert sum(q.startswith("Engineer, Applied AI") for q in calls["searches"]) == 2
 
 
 def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_history(search_stack, monkeypatch):

@@ -125,6 +125,17 @@ def test_breezy_reads_employer_description_and_resolves_all_remote_locations(mon
     assert opening["location_evidence"] == "Brazil"
 
 
+def test_breezy_remote_details_reach_the_model_without_keyword_interpretation(monkeypatch):
+    public = "https://sample.breezy.hr/p/c4035bc588f101-engineer"
+    board, _ = source(public)
+    monkeypatch.setattr(collector, "_fetch_json", lambda _: [{"id": "c4035bc588f101",
+        "friendly_id": "c4035bc588f101-engineer", "name": "Engineer", "locations": [
+            {"name": "Toronto", "is_remote": True, "remote_details": "Hybrid in Canada, fully remote in Brazil"}]}])
+    monkeypatch.setattr(collector, "_fetch", lambda *_: b'<div class="description">Build systems.</div>')
+    opening, = collector.collect(board, exact_urls=[public])
+    assert opening["location_evidence"] == "Toronto | Hybrid in Canada, fully remote in Brazil"
+
+
 def test_smartrecruiters_fetches_full_ad_and_hybrid_overrides_remote(monkeypatch):
     public = "https://jobs.smartrecruiters.com/Sample/744000000000001-staff-data"
     board, key = source(public)
@@ -189,7 +200,7 @@ def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, 
     opening, = collector.collect(board, exact_urls=[url])
     assert opening["workplace"] == workplace and place in opening["location_evidence"]
     decision = facts_gate(opening, {"criteria": {"residence": "BR"}, "languages": []})
-    assert (decision["outcome"] if decision else None) == ("excluded" if workplace == "hybrid" else None)
+    assert decision is None
 
 
 def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):

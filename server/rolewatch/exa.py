@@ -2,7 +2,6 @@
 import os
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from time import monotonic
 from urllib.parse import urlsplit, urlunsplit
 
 from psycopg.types.json import Jsonb
@@ -12,12 +11,11 @@ from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, _BOARDS, _fetch_json,
                         _parts, ats_lead, collect, greenhouse_embed_url, posting_key)
 from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
-from .web_postings import domain_matches_employer, employer_brand, page_closed, public_url, verify_pages
+from .web_postings import employer_brand, public_url, verify_pages
 from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence)
 
 RESULTS_PER_QUERY = 25
-JOBGETHER_LOOKUPS = 24
 _SEARCH_DOMAINS = [*_BOARDS, *PUBLIC_JOB_DOMAINS]
 _HN_API = "https://hacker-news.firebaseio.com/v0"
 
@@ -79,20 +77,20 @@ def hacker_news(previous_ids):
     return ids, len(fresh), leads
 
 
-def _jobgether_employer_link(offer, leads):
-    company = offer["company"]
-    brand = employer_brand(company)
-    for lead in leads:
-        url = lead["url"]
-        if not jobgether.contains_phrase(lead["title"], offer["title"]):
+def jobgether_employer_leads(offer):
+    """Search for employer pages and leave title and employer matching to the agent."""
+    title, company = offer["title"], offer["company"]
+    hits, cost, _ = search(f"{title} at {company} exact employer job posting", open_web=True, limit=6)
+    leads = []
+    for hit in hits:
+        host = urlsplit(hit["url"]).hostname or ""
+        native = ats_lead(hit["url"])
+        if host == "jobgether.com" or host.endswith(".jobgether.com") or (
+                native and employer_brand(native[0]["name"]) == "jobgether"):
             continue
-        if native := ats_lead(url):
-            tenant = employer_brand(native[0]["name"])
-            if tenant != "jobgether" and (tenant == brand or jobgether.contains_phrase(lead["title"], company)):
-                return lead
-        elif brand != "jobgether" and domain_matches_employer(url, company):
-            return lead
-    return None
+        highlight = f'Jobgether lead: {title} at {company}. Search excerpt: {hit.get("highlight", "")}'
+        leads.append({**hit, "highlight": highlight[:650]})
+    return leads, cost
 
 
 def _jobgether_discovery(run_id, receipts):
@@ -100,30 +98,11 @@ def _jobgether_discovery(run_id, receipts):
         brief = criteria_from(profile_data(conn))
     offers, errors = jobgether.candidates(brief)
     receipt = {"id": "jobgether:jobs", "name": "Jobgether", "state": "ok",
-               "seen": len(offers), "inspected": 0, "linked": 0, "cost_usd": 0, "error": None}
-    leads = {}
-    deadline = monotonic() + 75
-    for offer in offers[:JOBGETHER_LOOKUPS]:
-        if monotonic() >= deadline:
-            break
-        receipt["inspected"] += 1
-        try:
-            hits, cost, _ = search(f'{offer["title"]} at {offer["company"]} exact employer job posting',
-                                   open_web=True, limit=6)
-        except SearchError as error:
-            errors.append(str(error))
-            if error.stop:
-                receipt["stop"] = True
-                break
-            continue
-        receipt["cost_usd"] += cost or 0
-        if lead := _jobgether_employer_link(offer, hits):
-            leads.setdefault(lead["url"], lead)
-    receipt["linked"] = len(leads)
+               "seen": len(offers), "offers": offers, "error": None}
     if errors:
         receipt.update(state="error", error="; ".join(dict.fromkeys(errors))[:250])
     with db() as conn:
-        _save_discovery(conn, run_id, receipts, receipt, leads.values())
+        _save_discovery(conn, run_id, receipts, receipt, ())
 
 
 def _save_discovery(conn, run_id, receipts, receipt, leads, *, candidates=False):
@@ -205,7 +184,7 @@ def discovery_run(run):
         with db() as conn:
             _save_discovery(conn, run["id"], receipts, receipt, leads)
     use_exa = bool(os.getenv("EXA_API_KEY", "").strip())
-    if use_exa and "jobgether:jobs" not in finished:
+    if use_exa and os.getenv("ROLEWATCH_MODEL") and "jobgether:jobs" not in finished:
         _jobgether_discovery(run["id"], receipts)
     with db() as conn:
         if use_exa:
@@ -342,7 +321,7 @@ def _verify_web_leads(run_id, profile, leads, stop_error=None):
             if stop_error:
                 raise ContentsError(stop_error, stop=True)
             pages = get_live_pages([lead["url"] for lead in batch])
-            verified = verify_pages({url: page for url, page in pages.items() if not page_closed(page[0])})
+            verified, closures = verify_pages(pages)
         except Exception as exc:
             stop = isinstance(exc, ContentsError) and exc.stop
             failed = leads[start:] if stop else batch
@@ -358,13 +337,13 @@ def _verify_web_leads(run_id, profile, leads, stop_error=None):
             for lead in batch:
                 url = lead["url"]
                 page = pages.get(url)
-                closed = bool(page and page_closed(page[0]))
+                closed = url in closures
                 posting = verified.get(url)
                 presence = "web:" + digest(url)[:20]
                 if closed:
                     record_presence(conn, presence, [], complete=True)
                 state = "not_listed" if closed else "unverified"
-                reason = "The employer page says the opening is closed." if closed else None
+                reason = closures[url] if closed else None
                 if not closed and not posting:
                     reason = ("Page did not establish a specific employer opening with application evidence."
                               if page else "Fresh page content was unavailable.")

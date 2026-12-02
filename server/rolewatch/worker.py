@@ -18,10 +18,11 @@ from .collector import DETAIL_BOARDS, ats_lead, collect, posting_key
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .exa import discovery_run, verify_leads
 from .graph import build_graph
+from .queues import AUTOMATED, LOCATION_SCOPE, MATCH, NOT_BLOCKED, OPEN, REAL_JOB
 from .schedule import SEARCH_ZONE, due_slot
-from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
-                    initialize, initialize_pilot, posting_id, search_rule, search_times, profile_data, record_presence, record_status,
-                    settle_run, watch_board)
+from .store import (APPLIED_STATUSES, POLICY, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
+                    initialize, initialize_pilot, posting_id, profile_data, queue_rescreen, record_presence, record_status,
+                    search_rule, search_times, settle_run, watch_board)
 
 LOG = logging.getLogger("rolewatch.worker")
 MAX_ATTEMPTS = 3
@@ -252,6 +253,19 @@ def recover_work(conn):
     for lead in conn.execute("""SELECT DISTINCT l.board FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
                                  WHERE l.board IS NOT NULL AND j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
         watch_board(conn, **lead["board"])
+    rescreen_open_recommendations(conn)
+
+
+def rescreen_open_recommendations(conn):
+    mode = assessment_mode("live")
+    if mode != "model":
+        return
+    profile = profile_data(conn, lock=True)
+    candidates = conn.execute(f"""SELECT j.posting FROM jobs j JOIN assessments a ON a.version=j.current_version
+        WHERE {REAL_JOB} AND ({OPEN}) AND ({NOT_BLOCKED}) AND ({AUTOMATED}) AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'
+          AND a.input->>'mode'='model' AND a.input->>'policy' IS DISTINCT FROM %s AND a.review IS NULL
+          AND (({MATCH}) OR a.state IN ('review','queued','running')) FOR UPDATE OF j""", (POLICY,)).fetchall()
+    queue_rescreen(conn, candidates, profile, mode, {"id": "geography", "name": "Location recheck"})
 
 
 @dataclass

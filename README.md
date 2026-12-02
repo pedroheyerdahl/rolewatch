@@ -22,9 +22,9 @@ Use **Settings → Schedule** to pick daily times, weekly days, an hourly interv
 
 ### Enable model assessment and discovery
 
-With the default Compose setup, set `OPENAI_API_KEY` and set `ROLEWATCH_MODEL` to an `openai:` chat model that supports structured output. Set `EXA_API_KEY` to enable Jobgether lead lookup and, with a chat model, adaptive board and web discovery. Set `ROLEWATCH_EMBEDDING_MODEL` for OpenAI embeddings or leave it empty to use local hashed vectors. Apply changes with `docker compose up -d --wait`.
+With the default Compose setup, set `OPENAI_API_KEY` and set `ROLEWATCH_MODEL` to an `openai:` chat model that supports structured output. Set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. Set `ROLEWATCH_EMBEDDING_MODEL` for OpenAI embeddings or leave it empty to use local hashed vectors. Apply changes with `docker compose up -d --wait`.
 
-Model screening sends relevant postings and profile facts to the model provider. When you ask for search target suggestions, the model receives the prompt and relevant profile experience. A configured embedding provider also receives text for retrieval. Provider calls can incur charges.
+When a model is configured, résumé import sends résumé text to the model provider. Screening sends relevant postings and saved profile facts. Search target suggestions send your prompt and relevant profile experience. A configured embedding provider also receives text for retrieval. Provider calls can incur charges.
 
 ## Bring your own sources and history
 
