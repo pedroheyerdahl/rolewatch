@@ -41,11 +41,12 @@ def test_history_orders_inbox_before_pagination(monkeypatch):
                 VALUES (%s,%s,'Test','https://example.test',%s,%s,%s)""",
                 (job_id, title, job_id, Jsonb(posting), status))
             if not decided:
+                result = {"outcome": "plausible", "work_location": {"arrangement": "remote", "places": ["Calibration fixture"]}}
                 conn.execute("""INSERT INTO assessments(version,job_id,input,state,result)
-                    VALUES (%s,%s,'{}','complete','{"outcome":"plausible"}')""", (job_id, job_id))
+                    VALUES (%s,%s,'{}','complete',%s)""", (job_id, job_id, Jsonb(result)))
                 conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES (%s,'rank-test')", (job_id,))
         client = TestClient(api.app)
-        params = {"queue": "review", "place": "Calibration fixture", "limit": 1}
+        params = {"queue": "review", "place": "Remote · Calibration fixture", "limit": 1}
         def page(offset):
             response = client.get("/api/jobs/browse", params={**params, "offset": offset})
             assert response.status_code == 200, response.text

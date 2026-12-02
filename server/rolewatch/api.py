@@ -183,8 +183,26 @@ JOB_DATES = f"""
        {STATUS_CHANGED} AS status_changed_at, {POSTED} AS posted_at, {FOUND} AS found_at
 """
 SALARY = "j.posting->>'salary'"
+
+WORK_LOCATION_JOIN = f"""
+    CROSS JOIN LATERAL (SELECT COALESCE(a.result->'work_location',
+        CASE WHEN {DEMO_JOB} THEN j.posting->'work_location' END) AS finding) saved
+    CROSS JOIN LATERAL (SELECT ARRAY(SELECT jsonb_array_elements_text(saved.finding->'places')) AS names,
+        CASE COALESCE(saved.finding->>'arrangement',
+            CASE WHEN a.result->>'location_scope'='brazil' AND a.result ? 'remote_evidence' THEN 'remote'
+                 ELSE j.posting->>'workplace' END)
+        WHEN 'remote' THEN 'Remote' WHEN 'hybrid' THEN 'Hybrid' WHEN 'onsite' THEN 'On-site' END AS mode) geo
+    CROSS JOIN LATERAL (SELECT
+        CASE WHEN geo.mode='Remote' AND geo.names=ARRAY['Anywhere'] THEN 'Remote anywhere'
+             ELSE concat(geo.mode || ' · ', COALESCE(NULLIF(array_to_string(geo.names, ' / '),''),'Location unclear')) END AS location,
+        CASE WHEN geo.mode='Remote' AND geo.names=ARRAY['Anywhere'] THEN ARRAY['Remote anywhere']
+             ELSE ARRAY(SELECT concat(geo.mode || ' · ', place)
+                   FROM unnest(CASE WHEN cardinality(geo.names)=0 THEN ARRAY['Location unclear'] ELSE geo.names END) AS place) END AS places,
+        saved.finding#>>ARRAY['evidence','source_url'] AS source_url,
+        saved.finding#>>ARRAY['evidence','quote'] AS evidence) work_location
+"""
 JOB_CARD_COLUMNS = f"""
-       j.id,j.title,j.company,j.url,j.posting->>'location' AS location,
+       j.id,j.title,j.company,j.url,work_location.location,
        {SALARY} AS salary,j.status,j.next_action,
        j.posting->>'application_url' AS application_url,
        CASE WHEN a.state IN ('queued','running','error') THEN a.state
@@ -236,11 +254,9 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                      WHEN %(queue)s='screened_out' THEN CASE WHEN a.result->>'outcome'='deferred' THEN 'Deferred' ELSE 'Screened out' END
                      WHEN {NEEDS_REVIEW} THEN 'Needs review'
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
-                ARRAY(SELECT DISTINCT btrim(value) FROM regexp_split_to_table(
-                    COALESCE(NULLIF(btrim(j.posting->>'location'), ''), 'Not disclosed'), '[|;]'
-                ) AS value WHERE btrim(value) <> '') AS places
+                work_location.location, work_location.places
                 {entry_date}
-            {JOBS} WHERE {IN_WORKSPACE} AND ({QUEUE_FILTERS[queue]})
+            {JOBS} {WORK_LOCATION_JOIN} WHERE {IN_WORKSPACE} AND ({QUEUE_FILTERS[queue]})
               AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
                    CASE {LOCATION_SCOPE} WHEN 'brazil' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
               AND strpos(lower(j.title || ' ' || j.company), lower(%(q)s)) > 0
@@ -252,9 +268,9 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                 (cardinality(%(status)s::text[]) = 0 OR display_status = ANY(%(status)s)) AS status_ok
             FROM entries {date_filter}
         ), filtered AS (
-            SELECT id{filtered_date} FROM choices WHERE title_ok AND place_ok AND status_ok
+            SELECT id, location{filtered_date} FROM choices WHERE title_ok AND place_ok AND status_ok
         ), ranked AS (
-            SELECT j.id, {sort_date} AS job_date,
+            SELECT j.id, f.location, {sort_date} AS job_date,
                 CASE WHEN %(sort)s='newest' THEN COALESCE({POSTED}, {FOUND}) END AS newest_at,
                 CASE %(queue)s WHEN 'applications' THEN {STATUS_CHANGED} WHEN 'review' THEN {FOUND} END AS queue_date,
                 COALESCE(%(prefer_outside)s AND COALESCE(a.result->>'employer_hq_country', j.posting->>'employer_hq_country')
@@ -266,7 +282,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
             ORDER BY {JOB_ORDER} LIMIT %(limit)s OFFSET %(offset)s
         ), cards AS (
             SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, hq_preference, preference, queue_date, job_date
-            {JOBS} JOIN page p ON p.id=j.id
+            {JOBS} JOIN page work_location ON work_location.id=j.id
         ), counts AS (
             -- Each facet counts the jobs that pass the other two filters.
             SELECT facet, value, count(*) FILTER (WHERE compatible) AS count
@@ -325,14 +341,15 @@ def job_detail(conn, job_id, workspace):
                    a.result#>>'{{employer_evidence,source_url}}' AS hq_source, j.restore_override AS restored_screening,
                    EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS has_live_source,
                    (a.version IS NOT NULL) AS has_current_assessment,
-                   {LOCATION_SCOPE} AS location_scope, a.result#>>'{{remote_evidence,source_url}}' AS location_source,
-                   COALESCE(a.result#>>'{{remote_evidence,quote}}', j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
-                   COALESCE(a.result, '{{}}') AS result {JOBS} WHERE j.id=%(id)s AND {IN_WORKSPACE}""",
+                   {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
+                   COALESCE(work_location.evidence, j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
+                   COALESCE(a.result, '{{}}') AS result {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {IN_WORKSPACE}""",
         {"id": job_id, "demo": workspace == "demo"}).fetchone()
     if not job:
         return None
     result = job.pop("result")
-    evidence = screening_evidence(result, job["location_scope"], job["location_evidence"])
+    screening_location = (result.get("remote_evidence") or {}).get("quote") or job["location_evidence"]
+    evidence = screening_evidence(result, job["location_scope"], screening_location)
     return {**job, "evidence": evidence, "profile_facts": result.get("profile_facts", []),
             "uncertainties": result.get("uncertainties", []), "review_question": result.get("review_question")}
 

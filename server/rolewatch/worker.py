@@ -1,8 +1,10 @@
 """The single local worker: collects runs and assesses queued posting versions."""
+import argparse
 import logging
 import time
 from collections import defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
+from contextlib import nullcontext
 from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import datetime, time as search_time
@@ -17,8 +19,8 @@ from .criteria import criteria_from
 from .collector import DETAIL_BOARDS, ats_lead, collect, posting_key
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .exa import discovery_run, verify_leads
-from .graph import build_graph
-from .queues import AUTOMATED, LOCATION_SCOPE, MATCH, NOT_BLOCKED, OPEN, REAL_JOB
+from .graph import build_graph, infer_work_location
+from .queues import AUTOMATED, LOCATION_SCOPE, MATCH, NOT_BLOCKED, OPEN, REAL_JOB, TO_REVIEW
 from .schedule import SEARCH_ZONE, due_slot
 from .store import (APPLIED_STATUSES, POLICY, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
                     initialize, initialize_pilot, posting_id, profile_data, queue_rescreen, record_presence, record_status,
@@ -165,7 +167,10 @@ def process_assessment(task, graph):
     if paused:
         data["review_question"] = output["review_question"]
     with db() as conn:
-        conn.execute("UPDATE assessments SET state=%s,result=%s,error=NULL WHERE version=%s",
+        # A paused assessment can predate the saved location while the user finishes reviewing it.
+        conn.execute("""UPDATE assessments SET state=%s, error=NULL,
+                         result=(CASE WHEN result ? 'work_location' THEN jsonb_build_object('work_location', result->'work_location')
+                                      ELSE '{}'::jsonb END) || %s WHERE version=%s""",
                      ("review" if paused else "complete", Jsonb(data), task["version"]))
         if not paused and task["review"] and task["review"]["decision"] == "decline":
             current = conn.execute(
@@ -389,6 +394,23 @@ class PilotDispatcher:
         return tuple(self.active.values())
 
 
+def backfill_work_locations():
+    """Extract missing geography for saved assessments currently in the inbox."""
+    with db() as conn:
+        jobs = conn.execute(f"""SELECT a.version, j.posting FROM jobs j JOIN assessments a ON a.version=j.current_version
+            WHERE {REAL_JOB} AND ({TO_REVIEW}) AND a.state IN ('complete','review')
+              AND a.result IS NOT NULL AND NOT (a.result ? 'work_location') ORDER BY a.version""").fetchall()
+    updated = 0
+    for job in jobs:
+        location = infer_work_location(job["posting"])
+        with db() as conn:
+            updated += conn.execute("""UPDATE assessments a SET result=a.result || %s
+                FROM jobs j WHERE j.id=a.job_id AND j.current_version=a.version AND a.version=%s
+                  AND a.state IN ('complete','review') AND NOT (a.result ? 'work_location')""",
+                (Jsonb({"work_location": location}), job["version"])).rowcount
+    return updated
+
+
 def main():
     logging.basicConfig(level=logging.INFO)
     timezone = SEARCH_ZONE
@@ -417,4 +439,14 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--backfill-work-locations", action="store_true", help="Extract geography for saved inbox jobs once")
+    parser.add_argument("--workspace", type=UUID, help="Workspace ID on a WorkOS deployment")
+    args = parser.parse_args()
+    if args.backfill_work_locations:
+        if pilot_enabled() and args.workspace is None:
+            parser.error("--workspace is required on a WorkOS deployment")
+        with bind_workspace(args.workspace) if args.workspace else nullcontext():
+            print(f"Processed {backfill_work_locations()} saved inbox locations")
+    else:
+        main()
