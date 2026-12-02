@@ -356,7 +356,7 @@ def collect_boards(checks, collect_board):
             yield source, round((monotonic() - started) * 1000), postings, failure
 
 
-def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
+def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=()) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
@@ -365,7 +365,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
         return adapter.collect_board(source)
     if adapter.fetch_detail:
         exact = _exact_routes(source, exact_urls or known_urls, strict=bool(exact_urls))
-        targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls))
+        options = ({"skip_titles": skip_titles, "known_keys": known_keys}
+                   if kind == "workday" and not exact_urls and skip_titles else {})
+        targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
                    if adapter.detail_targets else sorted(exact.values()))
         rows, error = [], None
         with ThreadPoolExecutor(max_workers=3) as pool:
@@ -920,10 +922,11 @@ def _workday_lead(parts, path):
     return None
 
 
-def _workday_targets(source, exact, *, exact_only):
+def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=()):
     targets = {"/job/" + path.split("/job/", 1)[1] for path in exact.values()}
     if not exact_only:
         board = source["url"]
+        candidates = {}
         # Workday reports the board total only on the first page.
         for row in _pages(lambda offset: _fetch_json(board, {"limit": 20, "offset": offset,
                           "searchText": "", "appliedFacets": {}}), "jobPostings", "total",
@@ -931,7 +934,16 @@ def _workday_targets(source, exact, *, exact_only):
             path = row["externalPath"]
             if not isinstance(path, str) or not path.startswith("/job/"):
                 raise ValueError("Invalid Workday listing path")
-            targets.add(path)
+            candidates[path] = row.get("title") if isinstance(row.get("title"), str) else ""
+        skipped = skip_titles(candidates.values()) if skip_titles else set()
+        parts, site = urlsplit(board), board.split("/")[-2]
+        for path, title in candidates.items():
+            if title not in skipped:
+                targets.add(path)
+                continue
+            lead = _workday_lead(parts, f"/{site}{path}")
+            if not lead or posting_key("workday", board, lead[1]) in known_keys:
+                targets.add(path)
     return sorted(targets)
 
 

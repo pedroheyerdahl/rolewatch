@@ -18,6 +18,10 @@ The worker refreshes watched boards and verifies leads against live employer pos
 
 Postings from different sources can resolve to the same opening through the ATS requisition or exact application URL. Successful board reads update presence. Failed reads and drops in search ranking preserve the last known state. For an opening awaiting a decision, changes to the posting, profile, policy, or model configuration can queue a new assessment. Application decisions have their own history.
 
+Watched boards batch unseen titles against the Search Brief and cache decisions for titles on the latest complete listing. Only clearly off-target titles are filtered for new openings. Workday applies this filter before fetching details. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
+
+Each workspace has 100 screening model calls per UTC day, including title triage, follow-ups, and retries. At the limit, known openings still refresh, untriaged new titles wait for the next board refresh, and queued assessments resume after midnight UTC. If the main assessment used the last call, it can finish with pay unconfirmed.
+
 The search brief describes the work the candidate wants. Screening uses their saved work history, education, certifications, languages, and manual facts. The model cites posting text and relevant profile facts and interprets conflicting work modes and location-specific pay terms. Code compares grounded pay with the chosen minimum. A second model check confirms a quoted pay cap before it can screen out an opening. LangGraph can look for eligibility evidence or pause for a candidate answer. The inbox shows separate verdicts for role, requirements, location, and pay. Missing evidence stays marked as unclear. Recommended uses the saved assessment to order openings before paginating them.
 
 ## Recovery and isolation

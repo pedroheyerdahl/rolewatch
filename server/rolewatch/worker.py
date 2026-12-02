@@ -10,20 +10,21 @@ from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
-from openai import APIConnectionError, APIStatusError
+from openai import APIConnectionError, APIError, APIStatusError
 from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
+from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL
 from .criteria import search_setup_error
 from .collector import DETAIL_BOARDS, PartialBoardRead, ats_lead, collect, collect_boards, posting_key, retry_after_seconds
 from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .discovery import discovery_run
 from .exa import verify_leads
-from .graph import build_graph
+from .graph import ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
 from .schedule import due_slot, schedule_zone
-from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_url, db, enqueue_run, ingest_posting,
+from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_url, db, digest, enqueue_run, ingest_posting,
                     initialize, posting_id, profile_data, record_presence, record_status, require_workspace_schema,
-                    saved_criteria, search_rule, settle_run, watch_board)
+                    reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run, watch_board)
 from .telemetry import context, event, failure_reason, source_failure_category, stage
 
 MAX_ATTEMPTS = 3
@@ -31,6 +32,45 @@ MAX_ATTEMPTS = 3
 CONCURRENT_ASSESSMENTS = 4
 CONCURRENT_WORKSPACES = 2
 CHECKPOINT_PRUNE_BATCH_SIZE = 250
+
+
+def reserve_screening_call():
+    day = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    # Commit before calling the provider so retries and worker restarts share the limit.
+    with db() as conn:
+        if not reserve_screening_usage(conn, day.date(), DAILY_SCREENING_CALLS):
+            raise ScreeningBudgetExhausted(day + timedelta(days=1))
+
+
+def board_title_filter(source, brief):
+    context_key = digest([SEARCH_MODEL, brief])
+    saved = source["title_triage"] or {}
+    decisions = dict(saved["titles"]) if saved.get("context") == context_key else {}
+    attempted = False
+
+    def titles_to_skip(titles, *, complete=True):
+        nonlocal attempted
+        titles = set(filter(None, titles))
+        pending = sorted(titles - decisions.keys())
+        if pending and not attempted:
+            attempted = True
+            try:
+                excluded = triage_titles(pending, brief)
+            except ScreeningBudgetExhausted:
+                source["triage_deferred"] = True
+            except (APIError, ValueError, TimeoutError):
+                event("title_triage_unavailable", level="warn", reason="model_or_validation_failed")
+            else:
+                decisions.update({title: title in excluded for title in pending})
+        if complete:
+            active = {title: decisions[title] for title in titles & decisions.keys()}
+            source["title_triage"] = {"context": context_key, "titles": active} if active else None
+        skipped = {title for title in titles if decisions.get(title)}
+        if source.get("triage_deferred"):
+            skipped.update(titles - decisions.keys())
+        return skipped
+
+    return titles_to_skip
 
 
 def claim(conn, table: str):
@@ -75,23 +115,42 @@ def source_run(run):
     kind = run["kind"]
     mode = assessment_mode(kind)
     known = defaultdict(list)
+    workday_keys = defaultdict(set)
     with db() as conn:
         profile = DEMO_PROFILE if kind == "demo" else profile_data(conn)
         sources = DEMO_SOURCES if kind == "demo" else conn.execute("SELECT * FROM sources WHERE watched ORDER BY name").fetchall()
         if kind != "demo":
-            for row in conn.execute("""SELECT s.id,j.url FROM sources s
+            for row in conn.execute("""SELECT s.id,s.kind,j.url,j.status,j.identity_keys,j.posting->>'key' AS key
+                FROM sources s
                 JOIN job_sources p ON p.source_id=s.id AND p.on_board
                 JOIN jobs j ON j.id=p.job_id
                 WHERE s.watched AND s.kind IN ('workday','smartrecruiters')
-                  AND j.status='Not applied yet' AND j.duplicate_of IS NULL"""):
-                known[row["id"]].append(row["url"])
+                  AND (j.status='Not applied yet' OR s.kind='workday') AND j.duplicate_of IS NULL"""):
+                if row["status"] == "Not applied yet":
+                    known[row["id"]].append(row["url"])
+                if row["kind"] == "workday":
+                    workday_keys[row["id"]].add(row["key"])
+                    workday_keys[row["id"]].update(key.removeprefix("ats:") for key in row["identity_keys"] or ()
+                                                   if key.startswith("ats:workday:"))
 
     receipts = list(run["sources"])
     # Resume finished boards after interruption. Each board commits its receipt and queue together.
     finished = {receipt["id"] for receipt in receipts}
     collect_board = demo_postings if kind == "demo" else collect
-    checks = ((source, {"known_urls": known[source["id"]]} if known[source["id"]] else {})
-              for source in sources if source["id"] not in finished)
+    criteria = screening_profile(profile)["criteria"]
+    brief = {key: criteria[key] for key in ("titles", "skills", "avoid")}
+    filters = {}
+    checks = []
+    for source in sources:
+        source_id = source["id"]
+        if source_id in finished:
+            continue
+        options = {"known_urls": known[source_id]} if known[source_id] else {}
+        if mode == "model" and (brief["titles"] or brief["skills"]):
+            filters[source_id] = board_title_filter(source, brief)
+            if source["kind"] == "workday":
+                options.update(skip_titles=filters[source_id], known_keys=workday_keys[source_id])
+        checks.append((source, options))
     for source, duration_ms, postings, failure in collect_boards(checks, collect_board):
         receipt = {"id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
         reason = None
@@ -102,22 +161,32 @@ def source_run(run):
                 receipt.update(state="partial", error=str(failure)[:300],
                                category=source_failure_category(failure_reason(failure)))
             receipt["seen"] = len(postings)
+            title_filter = filters.get(source["id"])
+            complete = failure is None
+            skipped = (title_filter((posting["title"] for posting in postings), complete=complete)
+                       if title_filter and source["kind"] != "workday" else set())
+            if complete and source.get("triage_deferred"):
+                receipt.update(state="partial", error="Daily screening limit reached. New titles will be checked on the next board refresh.")
             with db() as conn:
                 # Removal and collection serialize on the board before changing its presence.
-                if kind != "demo" and conn.execute(
-                    "SELECT id FROM sources WHERE id=%s AND watched FOR UPDATE", (source["id"],),
-                ).fetchone() is None:
-                    continue
+                if kind != "demo":
+                    saved = conn.execute("SELECT title_triage FROM sources WHERE id=%s AND watched FOR UPDATE",
+                                         (source["id"],)).fetchone()
+                    if saved is None:
+                        continue
+                    if source["title_triage"] != saved["title_triage"]:
+                        conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s",
+                                     (Jsonb(source["title_triage"]), source["id"]))
                 new = 0
                 seen_ids = []
-                listed_urls = ({posting["url"] for posting in postings}
-                               if receipt["state"] == "ok" else None)
+                listed_urls = {posting["url"] for posting in postings} if complete else None
                 for posting in postings:
-                    job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"], listed_urls=listed_urls)
+                    job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"], listed_urls=listed_urls,
+                                                       allow_new=posting["title"] not in skipped)
                     new += queued
                     if job_id:
                         seen_ids.append(job_id)
-                record_presence(conn, source["id"], seen_ids, complete=receipt["state"] == "ok")
+                record_presence(conn, source["id"], seen_ids, complete=complete)
                 conn.execute(
                     "UPDATE runs SET sources=%s, seen=seen+%s, new_versions=new_versions+%s WHERE id=%s",
                     (Jsonb(receipts + [receipt]), len(postings), new, run["id"]),
@@ -230,6 +299,10 @@ def assess(task, graph):
         with context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]):
             with stage("assessment", attempt=task["attempts"]):
                 process_assessment(task, graph)
+    except ScreeningBudgetExhausted as exc:
+        with db() as conn:
+            conn.execute("UPDATE assessments SET state='queued',attempts=attempts-1,error=%s,retry_at=%s WHERE version=%s",
+                         (str(exc), exc.retry_at, task["version"]))
     except Exception as exc:
         retry = task["attempts"] < MAX_ATTEMPTS
         delay = assessment_retry_delay(exc, task["attempts"]) if retry else None
@@ -360,23 +433,27 @@ def prepare_workspace(saver, *, hosted=False):
 def work_once(pool, graph=None):
     with db() as conn:
         run, tasks = claim_work(conn)
-    if tasks:
-        if graph is None:
-            with PostgresSaver.from_conn_string(database_url()) as saver:
-                assess_batch(pool, tasks, build_graph(saver))
-        else:
-            assess_batch(pool, tasks, graph)
-    elif run:
-        with context(run_id=str(run["id"])):
-            event("run_claimed", kind=run["kind"],
-                  queue_age_ms=max(0, round((datetime.now(run["created_at"].tzinfo) - run["created_at"]).total_seconds() * 1000)))
-            try:
-                with stage("run", kind=run["kind"]):
-                    process_run(run)
-            except Exception:
-                with db() as conn:
-                    conn.execute("UPDATE runs SET state='error', error='Run could not finish', finished_at=now() "
-                                 "WHERE id=%s", (run["id"],))
+    token = screening_call_guard.set(reserve_screening_call)
+    try:
+        if tasks:
+            if graph is None:
+                with PostgresSaver.from_conn_string(database_url()) as saver:
+                    assess_batch(pool, tasks, build_graph(saver))
+            else:
+                assess_batch(pool, tasks, graph)
+        elif run:
+            with context(run_id=str(run["id"])):
+                event("run_claimed", kind=run["kind"],
+                      queue_age_ms=max(0, round((datetime.now(run["created_at"].tzinfo) - run["created_at"]).total_seconds() * 1000)))
+                try:
+                    with stage("run", kind=run["kind"]):
+                        process_run(run)
+                except Exception:
+                    with db() as conn:
+                        conn.execute("UPDATE runs SET state='error', error='Run could not finish', finished_at=now() "
+                                     "WHERE id=%s", (run["id"],))
+    finally:
+        screening_call_guard.reset(token)
     return bool(run or tasks)
 
 
