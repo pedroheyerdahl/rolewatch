@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from rolewatch.criteria import SearchCriteria, migrate_work_criteria, criteria_from
+from rolewatch.criteria import SearchCriteria, criteria_from
 from rolewatch.resume import ResumeImport, merge, preview, statements
 
 TEXT = """Skills
@@ -384,16 +384,26 @@ def test_unchanged_brazil_posting_without_hq_does_not_requeue(monkeypatch):
         conn.rollback()
 
 
-def test_matching_migration_preserves_custom_briefs_and_drops_only_shipped_tangent():
-    custom = {"titles": ["Senior Data Scientist"], "skills": ["Data platform architecture"], "avoid": []}
-    assert migrate_work_criteria(custom) == custom
-    shipped = {**custom, "skills": ["Senior hands-on data product engineering, including production pipelines and predictive models",
-                                   "Custom data contracts"]}
-    corrected = migrate_work_criteria(shipped)
-    assert corrected["titles"] == [] and corrected["avoid"] == []
-    assert "Custom data contracts" in corrected["skills"]
-    assert all("predictive" not in work for work in corrected["skills"])
-    assert migrate_work_criteria(corrected) == corrected
+def test_workspace_startup_preserves_saved_search_preferences(monkeypatch):
+    from contextlib import nullcontext
+
+    from rolewatch import store
+
+    if not os.getenv("ROLEWATCH_TEST_DB_URL"):
+        pytest.skip("requires a disposable Postgres database")
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    store.initialize()
+    criteria = {"titles": ["Senior Data Scientist"], "avoid": [],
+                "skills": ["Senior hands-on data product engineering, including production pipelines and predictive models",
+                           "Custom data contracts"]}
+    with store.db() as conn:
+        store.save_profile(conn, {**PROFILE, "criteria": criteria})
+        monkeypatch.setattr(store, "db", lambda: nullcontext(conn))
+
+        store.initialize()
+
+        assert store.profile_data(conn)["criteria"] == criteria
+        conn.rollback()
 
 
 def test_structured_resume_import_projects_and_updates_work():
