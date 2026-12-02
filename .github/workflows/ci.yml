@@ -72,10 +72,8 @@ jobs:
             -e ROLEWATCH_AUTH_CALLBACK_URL=http://localhost:3140/auth/callback \
             -e WORKOS_CLIENT_ID=client_test -e WORKOS_ISSUER=https://api.workos.com/ \
             -e WORKOS_COOKIE_PASSWORD=rolewatch-ci-fixture-cookie-password web
-          # Railway must stay locked when a stale password is present.
           docker compose run -d --no-deps -p 127.0.0.1:3141:3000 \
-            -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE= \
-            -e ROLEWATCH_WEB_PASSWORD=rolewatch-ci-obsolete web
+            -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE= web
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
             http://localhost:3140/sign-in --output /dev/null
 

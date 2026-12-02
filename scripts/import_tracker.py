@@ -5,14 +5,13 @@ import hashlib
 import json
 import posixpath
 import re
-import sqlite3
 import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
 from rolewatch.collector import ats_lead, posting_key as ats_posting_key, validate_source
-from rolewatch.store import (STATUSES, add_source, backfill_job_identities, db, digest, find_job_identity,
+from rolewatch.store import (STATUSES, add_source, db, digest, find_job_identity,
                             identity_keys, posting_id, record_status, remember_identities)
 from psycopg.types.json import Jsonb
 
@@ -130,20 +129,6 @@ def curated_sources(path):
     return sources
 
 
-def ledger_keys(path):
-    """Read only previously shown/actioned identities and their exact aliases."""
-    uri = Path(path).resolve().as_uri() + "?mode=ro"
-    with sqlite3.connect(uri, uri=True) as conn:
-        conn.row_factory = sqlite3.Row
-        selected = conn.execute("""SELECT url,company,title FROM jobs
-            WHERE shown_at IS NOT NULL OR decision IN ('tracked','hypothesis','declined','reported')""").fetchall()
-        keys = {posting_key(row["url"], row["company"] or "", row["title"] or "") for row in selected}
-        aliases = conn.execute("""SELECT a.alias_url,j.company,j.title FROM job_aliases a JOIN jobs j ON j.url=a.job_url
-            WHERE j.shown_at IS NOT NULL OR j.decision IN ('tracked','hypothesis','declined','reported')""").fetchall()
-        keys.update(posting_key(row["alias_url"], row["company"] or "", row["title"] or "") for row in aliases)
-    return keys
-
-
 def exclusion_aliases(path):
     data = json.loads(Path(path).read_text())
     aliases = set()
@@ -155,8 +140,8 @@ def exclusion_aliases(path):
     return aliases
 
 
-def apply(rows, sources, exclusions, additional_keys, dry_run):
-    known = {row["id"] for row in rows} | {posting_id({"key": key}) for key in additional_keys}
+def apply(rows, sources, exclusions, dry_run):
+    known = {row["id"] for row in rows}
     counts = {"tracker_rows": len(rows),
               "application_records": sum(r["status"] not in ("Not applied yet", "Decided not to apply") for r in rows),
               "skipped": sum(r["status"] == "Decided not to apply" for r in rows),
@@ -164,7 +149,6 @@ def apply(rows, sources, exclusions, additional_keys, dry_run):
     if dry_run:
         return counts
     with db() as conn:
-        backfill_job_identities(conn)
         for job_id in known:
             conn.execute("INSERT INTO known_jobs(id) VALUES (%s) ON CONFLICT DO NOTHING", (job_id,))
         imported = conn.execute("""SELECT id,url,company,title FROM jobs
@@ -208,14 +192,12 @@ def main():
     parser.add_argument("tracker", type=Path, help="Private XLSX export or JSON tracker snapshot")
     parser.add_argument("--source-catalog", type=Path, help="Original private sources.json; imports only workflow.focused_feeds")
     parser.add_argument("--employer-exclusions", type=Path, help="Private JSON array of exact employer exclusion aliases")
-    parser.add_argument("--ledger", type=Path, help="Optional legacy ledger.sqlite3, read-only; imports shown/actioned IDs and aliases only")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     rows = prepare(load_tracker(args.tracker))
     sources = curated_sources(args.source_catalog) if args.source_catalog else ()
     exclusions = exclusion_aliases(args.employer_exclusions) if args.employer_exclusions else ()
-    keys = ledger_keys(args.ledger) if args.ledger else ()
-    print(json.dumps(apply(rows, sources, exclusions, keys, args.dry_run), indent=2))
+    print(json.dumps(apply(rows, sources, exclusions, args.dry_run), indent=2))
 
 
 if __name__ == "__main__":

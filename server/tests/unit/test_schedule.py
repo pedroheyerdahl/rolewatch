@@ -16,45 +16,9 @@ def test_weekly_slots_respect_weekdays():
     assert due_slot(MONDAY + timedelta(days=1), weekly) == MONDAY.replace(hour=8, minute=30)
 
 
-def test_saved_intervals_keep_their_first_slot():
-    start = datetime(2026, 12, 1, 10, 15, tzinfo=ZONE)
-    interval = {"mode": "interval", "hours": 3, "date": "2026-12-01", "times": ["10:15"],
-                "timezone": ZONE.key, "anchor": start.isoformat()}
-    assert due_slot(start - timedelta(seconds=1), interval) is None
-    assert due_slot(start, interval) == start
-    assert due_slot(start + timedelta(hours=7), interval) == start + timedelta(hours=6)
-
-    old = {"mode": "interval", "hours": 3, "anchor": MONDAY.isoformat()}
-    assert due_slot(MONDAY + timedelta(hours=2), old) is None
-    assert due_slot(MONDAY + timedelta(hours=7), old) == MONDAY + timedelta(hours=6)
-    assert public_schedule(old)["times"] == ["12:00"]
-
-
-def test_cron_reports_next_search_and_matches_the_scheduled_minute():
-    current = datetime(2026, 11, 30, 8, 55, tzinfo=ZONE)
-    rule = {"mode": "cron", "timezone": ZONE.key, "expression": "15 9 * * MON-FRI"}
-    monday = MONDAY.replace(minute=15)
-    assert public_schedule(rule, now=current)["next_run"] == monday.isoformat()
-    assert due_slot(monday, rule) == monday
-    assert due_slot(monday + timedelta(seconds=31), rule) == monday
-    assert due_slot(monday + timedelta(days=6), rule) == monday + timedelta(days=4)
-
-
-def test_cron_does_not_select_a_future_slot_during_daylight_saving_rollback():
-    utc = ZoneInfo("UTC")
-    first_slot = datetime(2026, 11, 1, 5, 30, tzinfo=utc)
-    second_slot = first_slot + timedelta(hours=1)
-    rule = {"mode": "cron", "timezone": "America/New_York", "expression": "30 1 * * *"}
-    assert due_slot(first_slot + timedelta(minutes=29, seconds=30), rule).astimezone(utc) == first_slot
-    assert due_slot(second_slot - timedelta(seconds=1), rule).astimezone(utc) == first_slot
-    assert due_slot(second_slot, rule).astimezone(utc) == second_slot
-
-
-def test_calendar_and_legacy_daily_slots():
-    once = {"mode": "once", "timezone": ZONE.key, "date": "2026-11-30", "times": ["11:00"]}
-    assert due_slot(MONDAY, once) is None
-    assert due_slot(MONDAY + timedelta(hours=4), once) == MONDAY.replace(hour=11)
-    assert due_slot(MONDAY, {"mode": "daily", "times": ["8:00", "10:00"]}) == MONDAY.replace(hour=8)
+def test_daily_slots_and_weekly_validation():
+    daily = SearchSchedule(mode="daily", timezone=ZONE.key, times=["08:00", "10:00"]).stored(MONDAY)
+    assert due_slot(MONDAY, daily) == MONDAY.replace(hour=8)
     with pytest.raises(ValueError):
         SearchSchedule(timezone=ZONE.key, mode="weekly", weekdays=[], times=["08:00"])
 
@@ -62,10 +26,10 @@ def test_calendar_and_legacy_daily_slots():
 def test_saved_zone_controls_daily_and_weekly_wall_times():
     utc = ZoneInfo("UTC")
     configured = datetime(2026, 12, 1, 0, tzinfo=utc)
-    for settings in ({"times": ["09:00"]}, {"mode": "weekly", "times": ["09:00"], "weekdays": [1]}):
+    for settings in ({"mode": "daily", "times": ["09:00"]}, {"mode": "weekly", "times": ["09:00"], "weekdays": [1]}):
         rule = SearchSchedule(**settings, timezone="Asia/Tokyo").stored(configured)
         assert public_schedule(rule)["timezone"] == "Asia/Tokyo"
         now = datetime(2026, 12, 8, 0, tzinfo=utc)
         assert due_slot(now, rule) == now
     with pytest.raises(ValueError, match="time zone"):
-        SearchSchedule(timezone="Not/AZone")
+        SearchSchedule(mode="daily", timezone="Not/AZone")

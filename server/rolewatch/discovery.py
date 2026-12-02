@@ -242,15 +242,12 @@ def run_search_agent(run_id, receipts):
     brief["residence_country"] = _COUNTRIES["names"][residence]
 
     step_receipts = [r for r in receipts if r["id"].startswith("agent:step:")]
-    # Older runs checkpointed a single query at the top level of a turn receipt.
-    previous_searches = [search for r in step_receipts for search in r.get("searches", [r] if r.get("query") else [])]
+    previous_searches = [search for r in step_receipts for search in r.get("searches", [])]
     inspected = sum(r.get("inspected", 0) for r in step_receipts)
     jobgether_offers = next((r.get("offers", []) for r in receipts if r["id"] == "jobgether:jobs"), [])
     lookups = defaultdict(list)
     for receipt in step_receipts:
         for offer_id, failure in receipt.get("jobgether_lookups", {}).items():
-            if isinstance(failure, str):
-                failure = {"error": failure, "category": "failed"} if failure else None
             lookups[int(offer_id)].append(failure)
     for index in range(len(step_receipts), DISCOVERY_MAX_STEPS):
         if monotonic() >= deadline or any(r.get("stop") for r in receipts):

@@ -16,28 +16,21 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .collector import _description, _salary, ats_lead, posting_employment, posting_key, posting_location, validate_source
+from . import schema_v5
+from .collector import ats_lead, posting_employment, posting_key, posting_location, validate_source
 from .config import SEARCH_MODEL, search_ai_enabled
-from .criteria import (
-    BELOW_MINIMUM_REASON, criteria_from, has_retired_employer_exclusions, quoted_pay_below_minimum, screening_criteria,
-    search_setup_error,
-)
-from .schedule import LEGACY_SEARCH_ZONE
+from .criteria import criteria_from, screening_criteria, search_setup_error
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
 POLICY = "2026-12-whole-profile-and-grounded-exclusions"
-WORKSPACE_MIGRATIONS = tuple(
-    Path(__file__).with_name(name) for name in ("schema.sql", "schema_v2.sql", "schema_v3.sql", "schema_v4.sql")
+WORKSPACE_BASELINE_VERSION = 4
+WORKSPACE_MIGRATIONS = (
+    Path(__file__).with_name("schema.sql"),
+    schema_v5.migrate,
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
-# Older assessments recorded the headquarters decision as a fixed reason string.
-RETIRED_HQ_EXCLUSION_REASONS = (
-    "The hiring employer’s headquarters is outside your location preferences.",
-    "The hiring employer is based in your country of residence.",
-    "The employer is headquartered in your country of residence.",
-)
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, "Incomplete", "Unknown",
@@ -166,50 +159,12 @@ def provision_workspace(auth_subject: str, invited_email: str) -> UUID:
         target = conn.execute(
             "SELECT COALESCE(max(version), 0) AS version FROM rolewatch_control.migration_targets"
         ).fetchone()["version"]
-        if target > len(WORKSPACE_MIGRATIONS):
+        if target > workspace_schema_version():
             raise WorkspaceSchemaPending
         schema = _workspace_schema(workspace_id)
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         conn.execute("SELECT set_config('search_path', %s, true)", (schema,))
-        _initialize_workspace(conn, legacy=False)
-        return workspace_id
-
-
-def adopt_legacy_workspace(auth_subject: str, *, expected_database: str) -> UUID:
-    """Move a restored single-user database into the owner workspace, atomically."""
-    if not auth_subject.startswith("user_") or len(auth_subject) <= len("user_"):
-        raise ValueError("Provide the owner's WorkOS user ID")
-    required = {
-        "profile", "sources", "runs", "jobs", "employer_exclusions", "known_jobs", "discovery_leads",
-        "assessments", "run_postings", "job_sources", "application_events", "decision_feedback",
-    }
-    optional = {"checkpoints", "checkpoint_migrations", "checkpoint_blobs", "checkpoint_writes",
-                "baseline_items", "baseline_samples", "schema_migrations", "experience"}
-    with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
-        if conn.info.dbname != expected_database:
-            raise RuntimeError(f"Expected database {expected_database!r}; connected to {conn.info.dbname!r}")
-        if not conn.execute("SELECT pg_try_advisory_xact_lock(111918) AS idle").fetchone()["idle"]:
-            raise RuntimeError("Stop the legacy worker before migrating its database")
-        conn.execute(WORKSPACE_SCHEMA_LOCK)
-        if conn.execute("SELECT to_regnamespace('rolewatch_control') AS namespace").fetchone()["namespace"]:
-            raise RuntimeError("The target database already contains pilot workspaces")
-        relations = {row["relname"] for row in conn.execute("""SELECT relname FROM pg_class
-            WHERE relnamespace='public'::regnamespace AND relkind IN ('r','p','v','m','f')""")}
-        extras = relations - required - optional
-        if extras:
-            raise RuntimeError(f"Unexpected relations in the legacy database: {', '.join(sorted(extras))}")
-        if not required <= relations or conn.execute("SELECT count(*) AS n FROM public.profile").fetchone()["n"] != 1:
-            raise RuntimeError("The target database is missing the restored single-user workspace")
-
-        conn.execute("SET LOCAL search_path TO public")
-        workspace_id = uuid4()
-        schema = sql.Identifier(_workspace_schema(workspace_id))
-        conn.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
-        for table in sorted(relations):
-            conn.execute(sql.SQL("ALTER TABLE {} SET SCHEMA {}").format(sql.Identifier("public", table), schema))
-        _initialize_pilot(conn)
-        conn.execute("INSERT INTO rolewatch_control.workspaces(id, auth_subject) VALUES (%s,%s)",
-                     (workspace_id, auth_subject))
+        _initialize_workspace(conn)
         return workspace_id
 
 
@@ -291,7 +246,7 @@ def find_job_identity(conn, keys):
     if not keys:
         return None
     rows = conn.execute(
-        """SELECT id, status, posting->>'key' AS key, identity_keys FROM jobs
+        """SELECT id, status, posting->>'key' AS key FROM jobs
            WHERE duplicate_of IS NULL AND identity_keys && %s""", (keys,),
     ).fetchall()
     if not rows:
@@ -306,44 +261,9 @@ def remember_identities(conn, job_id, keys):
         WHERE id=%s AND (identity_keys IS NULL OR NOT identity_keys @> %s::text[])""", (keys, job_id, keys))
 
 
-def backfill_job_identities(conn):
-    """Index existing rows in application-first order and retain duplicate rows for history."""
-    conn.execute("SELECT pg_advisory_xact_lock(111919)")
-    rows = conn.execute("""SELECT j.id,j.url,j.company,j.title,j.posting FROM jobs j
-        LEFT JOIN assessments a ON a.version=j.current_version
-        WHERE j.identity_keys IS NULL ORDER BY (j.status<>ALL(%s)), (j.status='Not applied yet'),
-        (SELECT max(e.recorded_at) FROM application_events e WHERE e.job_id=j.id) DESC NULLS LAST,
-        COALESCE(a.state IN ('complete','review'),false) DESC,j.id""", (list(APPLIED_STATUSES),)).fetchall()
-    for row in rows:
-        posting = {**row["posting"], **{key: row[key] for key in ("url", "company", "title")}}
-        keys = identity_keys(posting)
-        match = find_job_identity(conn, keys)
-        if match:
-            canonical = match["id"]
-            mark_duplicate(conn, row["id"], canonical)
-            conn.execute("UPDATE jobs SET identity_keys=%s WHERE id=%s", (keys, row["id"]))
-            remember_identities(conn, canonical, keys)
-        else:
-            remember_identities(conn, row["id"], keys)
-
-
-
-def mark_duplicate(conn, job_id, canonical):
-    conn.execute("UPDATE jobs SET duplicate_of=%s WHERE id=%s", (canonical, job_id))
-    conn.execute("""INSERT INTO job_sources(job_id,source_id,last_seen_at,on_board)
-        SELECT %s,source_id,last_seen_at,on_board FROM job_sources WHERE job_id=%s
-        ON CONFLICT (job_id,source_id) DO UPDATE SET
-        last_seen_at=GREATEST(job_sources.last_seen_at,excluded.last_seen_at),
-        on_board=job_sources.on_board OR excluded.on_board""", (canonical, job_id))
-
-
 def search_rule(conn, *, lock=False):
-    saved = conn.execute("SELECT data->'search_schedule' AS rule, search_times FROM profile" +
-                         (" FOR UPDATE" if lock else "")).fetchone()
-    if saved["rule"]:
-        return saved["rule"]
-    times = saved["search_times"]
-    return {"mode": "daily", "times": times, "timezone": LEGACY_SEARCH_ZONE.key} if times else None
+    return conn.execute("SELECT data->'search_schedule' AS rule FROM profile" +
+                        (" FOR UPDATE" if lock else "")).fetchone()["rule"]
 
 
 def saved_criteria(conn):
@@ -364,7 +284,7 @@ COMPLETED_SEARCH = """EXISTS (
         WHERE receipt->>'state' IN ('ok','partial') AND (
             NOT starts_with(receipt->>'id', 'agent:') OR
             (starts_with(receipt->>'id', 'agent:step:') AND
-                (NULLIF(receipt->>'query', '') IS NOT NULL OR receipt->'searches'->0 IS NOT NULL))
+                receipt->'searches'->0 IS NOT NULL)
         )
     )))
 )"""
@@ -446,7 +366,11 @@ def initialize():
                 raise RuntimeError("Pilot database initialization requires a workspace")
         elif conn.execute("SELECT current_schema() AS schema").fetchone()["schema"] != _workspace_schema(workspace_id):
             raise WorkspaceNotFound("No workspace is registered for this account")
-        _initialize_workspace(conn, legacy=workspace_id is None)
+        _initialize_workspace(conn)
+
+
+def workspace_schema_version() -> int:
+    return WORKSPACE_BASELINE_VERSION + len(WORKSPACE_MIGRATIONS) - 1
 
 
 def _workspace_schema_version(conn) -> int:
@@ -456,8 +380,11 @@ def _workspace_schema_version(conn) -> int:
 
 
 def require_workspace_schema(conn):
-    required = len(WORKSPACE_MIGRATIONS)
-    if _workspace_schema_version(conn) >= required:
+    required = workspace_schema_version()
+    version = _workspace_schema_version(conn)
+    if version > required:
+        raise RuntimeError("Workspace schema requires a newer Rolewatch release.")
+    if version == required:
         return
     raise RuntimeError("Workspace schema needs an upgrade. Run python -m rolewatch.pilot migrate.")
 
@@ -488,38 +415,43 @@ def migrate_hosted() -> int:
         conn.execute("SET statement_timeout = '60s'")
         _initialize_pilot(conn)
         conn.execute("INSERT INTO rolewatch_control.migration_targets (version) VALUES (%s) ON CONFLICT DO NOTHING",
-                     (len(WORKSPACE_MIGRATIONS),))
+                     (workspace_schema_version(),))
         upgraded = 0
         for workspace_id in _hosted_workspaces(conn):
             conn.execute(WORKSPACE_SCHEMA_LOCK)
             _select_workspace(conn, workspace_id)
             upgraded += _migrate_workspace(conn)
             conn.commit()
-        conn.execute(WORKSPACE_SCHEMA_LOCK)
-        conn.execute("DROP EXTENSION IF EXISTS vector")
         return upgraded
 
 
 def _migrate_workspace(conn) -> bool:
     version = _workspace_schema_version(conn)
-    if version >= len(WORKSPACE_MIGRATIONS):
+    if version > workspace_schema_version():
+        raise RuntimeError("Workspace schema requires a newer Rolewatch release.")
+    if version == workspace_schema_version():
         return False
-    conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY)")
-    # Version 2 is the stock PostgreSQL baseline. Version 1 required pgvector.
-    first = max(version + 1, 2)
-    for number, migration in enumerate(WORKSPACE_MIGRATIONS[first - 1:], start=first):
-        conn.execute(migration.read_text())
-        if number == 2 and version == 0:
-            backfill_job_identities(conn)
-        conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (number,))
+    if version < WORKSPACE_BASELINE_VERSION:
+        if version or conn.execute("SELECT to_regclass('profile') AS relation").fetchone()["relation"]:
+            raise RuntimeError("Workspace schema is older than the supported baseline (version 4).")
+        conn.execute("CREATE TABLE schema_migrations (version integer PRIMARY KEY)")
+        conn.execute(WORKSPACE_MIGRATIONS[0].read_text())
+        conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (WORKSPACE_BASELINE_VERSION,))
+        version = WORKSPACE_BASELINE_VERSION
+    for number, migration in enumerate(WORKSPACE_MIGRATIONS[1:], start=WORKSPACE_BASELINE_VERSION + 1):
+        if number > version:
+            if callable(migration):
+                migration(conn)
+            else:
+                conn.execute(migration.read_text())
+            conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (number,))
     return True
 
 
-def _initialize_workspace(conn, *, legacy: bool):
-    if _migrate_workspace(conn) and legacy:
-        conn.execute("DROP EXTENSION IF EXISTS vector")
-    conn.execute("INSERT INTO profile(data,search_times) VALUES (%s,%s) ON CONFLICT DO NOTHING",
-                 (Jsonb({"facts": [], "languages": []}), None if legacy else []))
+def _initialize_workspace(conn):
+    _migrate_workspace(conn)
+    conn.execute("INSERT INTO profile(data) VALUES (%s) ON CONFLICT DO NOTHING",
+                 (Jsonb({"facts": [], "languages": []}),))
 
 
 def assessment_mode(kind: str) -> str:
@@ -534,9 +466,9 @@ def enqueue_run(conn, kind: str):
     return run_id
 
 
-def screening_content(posting: dict, *, ignore=()) -> dict:
+def screening_content(posting: dict) -> dict:
     content = {key: value for key, value in posting.items()
-               if key not in {"countries", "url", "application_url", *ignore}}
+               if key not in {"countries", "url", "application_url"}}
     if "company" in content:
         content["company"] = " ".join(content["company"].casefold().split())
     for key in ("location", "location_evidence"):
@@ -563,26 +495,24 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
     )
 
 
+def assessment_version(posting, profile, policy, mode):
+    model = SEARCH_MODEL if mode == "model" else ""
+    return digest([posting, profile, policy, mode, model])
+
+
 def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
     raw = posting.get("raw") or {}
     kind = posting["key"].split(":", 1)[0]
     if not raw.get("demo"):
         _, workplace, evidence = posting_location(kind, raw)
-        posting = {key: value for key, value in posting.items()
-                   if key not in ("employer_hq_country", "employer_hq_evidence", "required_languages")}
+        posting = dict(posting)
         posting.update(workplace=workplace or posting.get("workplace"),
                        location_evidence=evidence if evidence != "Not disclosed" else
                        (posting.get("location_evidence") or posting.get("location") or evidence),
                        location_scope="unknown")
-        if kind == "ashby" and raw:
-            posting["salary"], posting["salary_usd_max"] = _salary(kind, raw)
-            if raw.get("descriptionPlain") or raw.get("descriptionHtml"):
-                posting["description"] = _description(kind, raw)
     job_id = posting_id(posting)
-    current = conn.execute("""SELECT current_version,status,url,restore_override,posting->>'application_url' AS application_url,
-                              jsonb_build_array(posting#>'{raw,workplaceType}',posting#>'{raw,screening_locations}',
-                                                posting#>'{raw,telecommuting}') AS structured_hiring
+    current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url
                               FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
     if current and current["status"] != "Not applied yet":
         conn.execute("""UPDATE jobs SET title=%s,company=%s,url=%s,posting=%s
@@ -594,8 +524,7 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
     if employment := posting_employment(raw):
         material["board_employment"] = employment
     profile = screening_profile(profile)
-    model = SEARCH_MODEL if mode == "model" else ""
-    version = digest([material, profile, POLICY, mode, model])
+    version = assessment_version(material, profile, POLICY, mode)
     if current and current["current_version"] == version:
         links = {"url": posting["url"], "application_url": posting.get("application_url")}
         if any(current[key] != value for key, value in links.items()):
@@ -610,54 +539,16 @@ def version_posting(conn, posting: dict, profile: dict, mode: str, run_id) -> bo
             record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
             return retry
     if current:
-        previous = conn.execute("""SELECT input,result FROM assessments
-                                WHERE version=%s AND state IN ('queued','running','complete','review')""",
-                                (current["current_version"],)).fetchone()
+        previous = conn.execute("""SELECT input FROM assessments
+                                WHERE version=%s AND input->>'policy'=%s
+                                AND state IN ('queued','running','complete','review')""",
+                                (current["current_version"], POLICY)).fetchone()
         if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
-            old_result = previous["result"] or {}
-            retired_hq_exclusion = (old_result.get("outcome") == "excluded"
-                                    and old_result.get("reason") in RETIRED_HQ_EXCLUSION_REASONS
-                                    and has_retired_employer_exclusions(old_profile.get("criteria", {})))
-            same_profile = not retired_hq_exclusion and screening_profile(old_profile) == profile
-            same_input = same_profile and screening_content(old_posting) == screening_content(material)
-            workplace_gate = (old_posting.get("workplace") in ("onsite", "hybrid")
-                              and (old_result.get("remote_evidence") or {}).get("quote") == old_posting["workplace"]
-                              and old_result.get("screening_stage") == "eligibility")
-            archived = (old_result.get("outcome") == "excluded" and not current["restore_override"]
-                        and not workplace_gate)
-            # Keep unchanged archived decisions when their model and screening input still match.
-            prior_policy = previous["input"].get("policy") if archived else None
-            prior_input = [old_posting, old_profile, prior_policy or POLICY, mode, model]
-            equivalent = same_input and digest(prior_input) == current["current_version"]
-            if (same_input and prior_policy == "2026-12-grounded-workplace-and-pay"
-                    and old_result.get("reason") == BELOW_MINIMUM_REASON
-                    and digest([*prior_input, ""]) == current["current_version"]):
-                # That version included the default embedding setting. The structured pay decision
-                # is independent of retrieval, so reuse it while its quoted cap still applies.
-                quote = material.get("salary")
-                equivalent = (
-                    quoted_pay_below_minimum(material.get("salary_usd_max"), profile["criteria"]["salary_minimum"], quote)
-                    and any(item.get("quote") == quote for item in old_result.get("evidence", []))
-                )
-            legacy_hidden = ("workplace" not in old_posting and "workplace" in material
-                             and archived
-                             and previous["input"]["mode"] == mode
-                             and current["structured_hiring"] == [raw.get(field) for field in
-                                                                  ("workplaceType", "screening_locations", "telecommuting")]
-                             and same_profile)
-            if legacy_hidden:
-                derived = ("location_scope", "workplace", "location_evidence", "required_languages",
-                           "employer_hq_country", "employer_hq_evidence")
-                legacy_hidden = screening_content(old_posting, ignore=derived) == screening_content(material, ignore=derived)
-            if equivalent or legacy_hidden:
-                if equivalent:
-                    conn.execute("UPDATE jobs SET url=%s,posting=%s WHERE id=%s AND posting IS DISTINCT FROM %s",
-                                 (posting["url"], Jsonb(posting), job_id, Jsonb(posting)))
-                else:
-                    conn.execute("UPDATE jobs SET url=%s,posting=posting || %s WHERE id=%s AND url<>%s",
-                                 (posting["url"], Jsonb({"url": posting["url"], "application_url": posting.get("application_url")}),
-                                  job_id, posting["url"]))
+            same_context = assessment_version(old_posting, old_profile, POLICY, mode) == current["current_version"]
+            if same_context and old_profile == profile and screening_content(old_posting) == screening_content(material):
+                conn.execute("UPDATE jobs SET url=%s,posting=%s WHERE id=%s AND posting IS DISTINCT FROM %s",
+                             (posting["url"], Jsonb(posting), job_id, Jsonb(posting)))
                 record_run_posting(conn, run_id, job_id, "reused")
                 return False
     conn.execute(
@@ -688,21 +579,6 @@ def ingest_posting(conn, posting, profile, mode, run_id, *, listed_urls=None):
     if keys:
         conn.execute("SELECT pg_advisory_xact_lock(111919)")
     match = find_job_identity(conn, keys)
-    # Older indexed records predate UUID aliases. Search only matching employer/title rows.
-    uuid_keys = [key for key in keys if key.startswith("uuid:")]
-    if uuid_keys and posting["key"].startswith("web:") and (not match or match["id"] == native):
-        candidates = conn.execute("""SELECT id,status,posting->>'key' AS key,identity_keys,posting,url,company,title
-            FROM jobs WHERE duplicate_of IS NULL AND lower(regexp_replace(trim(company),'\\s+',' ','g'))=%s
-            AND lower(regexp_replace(trim(title),'\\s+',' ','g'))=%s""",
-            (" ".join(posting.get("company", "").casefold().split()),
-             " ".join(posting.get("title", "").casefold().split()))).fetchall()
-        candidates = [row for row in candidates if set(uuid_keys) & set(identity_keys(
-            {**row["posting"], **{name: row[name] for name in ("url", "company", "title")}}))]
-        if match and all(row["id"] != match["id"] for row in candidates):
-            candidates.append(match)
-        if candidates:
-            match = min(candidates, key=lambda row: (row["status"] not in APPLIED_STATUSES,
-                        row["status"] == "Not applied yet", row["key"].startswith("web:"), row["id"]))
     copy = matching_copy(conn, posting) if not match else None
     if copy and copy["id"] != native:
         if copy["status"] != "Not applied yet":

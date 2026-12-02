@@ -218,9 +218,7 @@ def fact_id(source: str) -> str:
 def existing_fact(facts, source):
     target = source.casefold()
     identity = fact_id(source)
-    return next((fact for fact in facts if fact["id"] == identity
-                 or fact["text"].casefold() == target
-                 or (fact["id"].startswith("cv-") and fact["text"].partition(": ")[2].casefold() == target)), None)
+    return next((fact for fact in facts if fact["id"] == identity or fact["text"].casefold() == target), None)
 
 
 def suggested_text(entry):

@@ -47,7 +47,7 @@ def test_rate_limited_assessment_allows_other_work_until_retry_is_due(monkeypatc
 
 def test_cross_source_opening_preserves_existing_application(conn, api_client, profile):
     from rolewatch.collector import _normalize
-    from rolewatch.store import backfill_job_identities, ingest_posting, posting_id, record_status
+    from rolewatch.store import ingest_posting
 
     direct = {"key": "tracker:turing-application-fixture", "company": "Turing", "title": "Data Engineer",
               "url": "https://careers.turing.com/job/apply/6123400004"}
@@ -58,19 +58,12 @@ def test_cross_source_opening_preserves_existing_application(conn, api_client, p
     distinct = _normalize(board, {"id": 6123401004, "title": "Data Engineer",
                                   "absolute_url": "https://job-boards.greenhouse.io/turing/jobs/6123401004"})
     run = enqueue_run(conn, "live")
-    for posting in (ats, direct):
-        assert version_posting(conn, posting, profile, "manual", run)
-    conn.execute("UPDATE jobs SET status='Submitted',next_action='Await reply' WHERE id=%s", (posting_id(direct),))
-    record_status(conn, posting_id(ats), "Decided not to apply")
-    conn.execute("UPDATE assessments SET state='review' WHERE job_id=%s", (posting_id(ats),))
-    conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES (%s,%s)", (posting_id(ats), board["id"]))
-    backfill_job_identities(conn)
-    backfill_job_identities(conn)
+    assert ingest_posting(conn, direct, profile, "manual", run)[:2] == (posting_id(direct), True)
+    record_status(conn, posting_id(direct), "Submitted")
+    conn.execute("UPDATE jobs SET next_action='Await reply' WHERE id=%s", (posting_id(direct),))
     job_id, queued, disposition = ingest_posting(conn, ats, profile, "manual", run)
     assert (job_id, queued, disposition) == (posting_id(direct), False, "tracked")
     assert ingest_posting(conn, distinct, profile, "manual", run)[:2] == (posting_id(distinct), True)
-    assert conn.execute("SELECT 1 FROM job_sources WHERE job_id=%s AND source_id=%s AND on_board",
-                        (job_id, board["id"])).fetchone()
     jobs = api_client.get("/api/jobs/browse?title=Data+Engineer").json()["jobs"]
     turing = [job for job in jobs if job["company"] == "Turing"]
     assert [(job["id"], job["status"], job["next_action"]) for job in turing] == [
@@ -119,7 +112,7 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
 def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reopen_it(conn):
     posting = {"key": "fixture:version", "company": "Fixture", "title": "AI Engineer",
                "url": "https://example.test/job", "location": "Brazil | Remote",
-               "countries": ["BR"], "location_scope": "brazil"}
+               "countries": ["BR"], "location_scope": "eligible"}
     run_id = enqueue_run(conn, "live")
     profile = conn.execute("SELECT data FROM profile").fetchone()["data"]
     assert version_posting(conn, posting, profile, "manual", run_id)
@@ -132,66 +125,25 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
     assert version_posting(conn, {**visible, "location": "Remote", "location_scope": "unknown"}, profile, "manual", run_id)
 
 
-@pytest.mark.parametrize("old_workplace_gate", [False, True])
-def test_screening_upgrade_revisits_old_workplace_gate_without_reprocessing_other_archives(monkeypatch, old_workplace_gate, conn):
-    from psycopg.types.json import Jsonb
+def test_policy_change_reassesses_an_unchanged_screened_out_opening(monkeypatch, conn, profile):
     from rolewatch import store
 
-    posting = {"key": "fixture:archived-geography-policy", "title": "Data Engineer", "company": "Example",
-               "url": "https://example.test/archived-geography-policy", "location": "India - Bengaluru"}
-    result = {"outcome": "excluded"}
-    if old_workplace_gate:
-        posting["raw"] = {"workplaceType": "Hybrid"}
-        result.update(location_scope="excluded", screening_stage="eligibility", remote_evidence={"quote": "hybrid"})
-    profile = {"criteria": {"residence": "BR"}, "facts": [], "languages": []}
-    run_id = enqueue_run(conn, "live")
-    with monkeypatch.context() as old_policy:
-        old_policy.setattr(store, "POLICY", "older-deployed-policy")
-        assert version_posting(conn, posting, profile, "manual", run_id)
-    conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s",
-                 (Jsonb(result), run_id))
-    refresh = enqueue_run(conn, "live")
-    assert version_posting(conn, posting, profile, "manual", refresh) is old_workplace_gate
-    assert version_posting(conn, {**posting, "location": "Remote, Brazil"}, profile, "manual", refresh)
-
-
-@pytest.mark.parametrize(("salary", "quote", "reuse"), [
-    ("USD 80,000 per year", "USD 80,000 per year", True),
-    ("Not disclosed", "Not disclosed", False),
-    ("USD 80,000 per year", "USD 75,000 per year", False),
-])
-def test_retired_embedding_field_does_not_invalidate_a_grounded_structured_pay_exclusion(
-        conn, salary, quote, reuse):
-    from psycopg.types.json import Jsonb
-    from rolewatch import store
-
-    profile = {"facts": [], "languages": [], "criteria": {"residence": "US", "salary_minimum": 100000}}
-    posting = {"key": "fixture:legacy-pay", "title": "Engineer", "company": "Example",
-               "url": "https://example.test/engineer", "location": "Remote",
-               "description": "Build production systems.", "salary": salary, "salary_usd_max": 80000}
     run = enqueue_run(conn, "live")
-    assert version_posting(conn, posting, profile, "model", run)
-    original = conn.execute("SELECT version,input FROM assessments WHERE run_id=%s", (run,)).fetchone()
-    saved = original["input"]
-    legacy_policy = "2026-12-grounded-workplace-and-pay"
-    legacy_version = store.digest([saved["posting"], saved["profile"], legacy_policy, "model", store.SEARCH_MODEL, ""])
-    result = {"outcome": "excluded", "reason": "The published comparable annual maximum is below your minimum.",
-              "evidence": [{"quote": quote, "fact_ids": [], "source_url": posting["url"]}]}
-    conn.execute("UPDATE jobs SET current_version=%s WHERE current_version=%s", (legacy_version, original["version"]))
-    conn.execute("UPDATE assessments SET version=%s,state='complete',input=%s,result=%s WHERE version=%s",
-                 (legacy_version, Jsonb({**saved, "policy": legacy_policy}), Jsonb(result), original["version"]))
+    with monkeypatch.context() as previous:
+        previous.setattr(store, "POLICY", "previous-screening-policy")
+        assert version_posting(conn, POSTING, profile, "manual", run)
+    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}'
+                    WHERE run_id=%s""", (run,))
 
     refresh = enqueue_run(conn, "live")
-    assert version_posting(conn, posting, profile, "model", refresh) is not reuse
-    current = conn.execute("SELECT current_version FROM jobs WHERE id=%s",
-                           (store.posting_id(posting),)).fetchone()["current_version"]
-    assert (current == legacy_version) is reuse
+    assert version_posting(conn, POSTING, profile, "manual", refresh)
+    assert not version_posting(conn, POSTING, profile, "manual", refresh)
 
 
 def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     old = {"key": "fixture:incremental-existing", "company": "Fixture", "title": "AI Engineer",
            "url": "https://example.test/work", "description": "Build agent runtimes.",
-           "location": "Brazil remote", "location_scope": "brazil"}
+           "location": "Brazil remote", "location_scope": "eligible"}
     new = {**old, "key": "fixture:incremental-new", "url": "https://example.test/new"}
     old_id, new_id = (digest(p["key"])[:24] for p in (old, new))
     profile = {"facts": [], "languages": [], "criteria": {"skills": ["RAG", "Evaluation"]}}
@@ -376,55 +328,14 @@ def test_expired_repost_link_does_not_hide_live_replacement(search_stack, monkey
                             (job_id, board["id"])).fetchone()["on_board"]
 
 
-def test_upgrade_reuses_archived_negatives_until_the_posting_changes(search_stack, conn):
-    from rolewatch.store import profile_data
-
-    posting = {**POSTING, "key": "upgrade-negative", "url": "https://example.test/upgrade"}
-    run = enqueue_run(conn, "search")
-    profile = profile_data(conn)
-    assert version_posting(conn, posting, profile, "model", run)
-    job_id = digest(posting["key"])[:24]
-    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}',
-                 input=jsonb_set(input,'{posting}',(input->'posting')-'workplace')
-                 WHERE job_id=%s""", (job_id,))
-    conn.execute("UPDATE jobs SET current_version=%s WHERE id=%s", ("legacy-version", job_id))
-    conn.execute("UPDATE assessments SET version=%s WHERE job_id=%s", ("legacy-version", job_id))
-    assert not version_posting(conn, posting, profile, "model", run)
-    assert version_posting(conn, {**posting, "description": "New responsibilities and hiring terms."},
-                           profile, "model", run)
-
-
-def test_refresh_reassesses_an_exclusion_based_on_a_retired_employment_label(conn):
-    from rolewatch.graph import facts_gate
-
-    posting = {**POSTING, "key": "fixture:old-employment-gate",
-               "description": "Employment type: Full-time. Engaged as an independent contractor."}
-    profile = {"facts": [], "languages": [], "criteria": {"employment_types": ["contract"]}}
-    run = enqueue_run(conn, "search")
-    assert version_posting(conn, posting, profile, "manual", run)
-    job_id = digest(posting["key"])[:24]
-    conn.execute("""UPDATE jobs SET current_version='legacy-employment' WHERE id=%s""", (job_id,))
-    conn.execute("""UPDATE assessments SET version='legacy-employment', state='complete',
-                 result='{"outcome":"excluded","reason":"The advertised employment type is outside your preferences."}',
-                 input=jsonb_set(input, '{posting}', ((input->'posting') - 'workplace') ||
-                     '{"employment":{"types":["full-time"],"quote":"Full-time"}}') WHERE job_id=%s""", (job_id,))
-
-    assert version_posting(conn, posting, profile, "manual", run)
-    current = conn.execute("""SELECT a.input FROM jobs j JOIN assessments a ON j.current_version=a.version
-                              WHERE j.id=%s""", (job_id,)).fetchone()["input"]
-    assert facts_gate(current["posting"], current["profile"]) is None
-
-
 def test_web_duplicate_keeps_active_native_and_tracked_status(conn):
-    from rolewatch.store import enqueue_run, ingest_posting, posting_id, record_presence, version_posting
+    from rolewatch.store import ingest_posting
     uid = '990a102e-3596-49ac-b527-9addc25771c4'
     ats = {'company': 'TRM Labs', 'title': 'Data Engineer', 'key': 'ashby:test:' + uid,
            'url': 'https://jobs.ashbyhq.com/trm-labs/' + uid, 'description': 'Native content'}
     web = {**ats, 'key': 'web:example', 'url': 'https://trmlabs.com/careers/' + uid, 'description': 'Web content'}
     run = enqueue_run(conn, 'live')
-    version_posting(conn, ats, {'facts': [], 'languages': []}, 'manual', run)
-    # Simulate the preexisting index, without the new UUID key.
-    conn.execute('UPDATE jobs SET identity_keys=%s WHERE id=%s', (['old'], posting_id(ats)))
+    assert ingest_posting(conn, ats, {'facts': [], 'languages': []}, 'manual', run)[1]
     record_presence(conn, 'native-board', [posting_id(ats)])
     resolved, queued, _ = ingest_posting(conn, web, {'facts': [], 'languages': []}, 'manual', run)
     assert resolved == posting_id(ats) and not queued
@@ -501,34 +412,6 @@ def test_known_jobs_and_exact_employer_or_domain_exclusions_suppress_without_blo
     assert employer_suppression(conn, posting) == "known"
     conn.execute("DELETE FROM jobs WHERE id=%s", (job_id,))
     assert employer_suppression(conn, posting) == "known"
-
-
-def test_location_backfill_preserves_the_saved_screening(monkeypatch, conn, api_client, profile):
-    from psycopg.types.json import Jsonb
-    from rolewatch import graph
-
-    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    posting = {**POSTING, "key": "fixture:location-backfill", "url": "https://example.test/location-backfill",
-               "location": "Mexico", "workplace": "remote", "description": "We hire remotely across Latin America."}
-    job_id = digest(posting["key"])[:24]
-    run_id = enqueue_run(conn, "live")
-    assert version_posting(conn, posting, profile, "manual", run_id)
-    record_presence(conn, "location-backfill-fixture", [job_id])
-    original = {"outcome": "strong", "reason": "Saved recommendation", "location_scope": "brazil"}
-    conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(original), job_id))
-    location = {"arrangement": "remote", "places": ["Latin America"],
-                "evidence": {"quote": posting["description"], "source_url": posting["url"], "fact_ids": []}}
-    monkeypatch.setattr(graph, "reviewer", lambda *_: object())
-    monkeypatch.setattr(graph, "invoke", lambda _model, _prompt, payload: ({"work_location": {
-        "arrangement": "remote", "places": ["Latin America"], "quote": posting["description"], "source": 0,
-    } if payload["sources"][0]["url"] == posting["url"] else None}, {}))
-    assert api_client.get(f"/api/jobs/{job_id}").json()["location"] == "Remote · Location unclear"
-    assert worker.backfill_work_locations() == 1
-    assert worker.backfill_work_locations() == 0
-    saved = conn.execute("SELECT state,result FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
-    assert saved == {"state": "complete", "result": {**original, "work_location": location}}
-    detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert (detail["location"], detail["location_source"]) == ("Remote · Latin America", posting["url"])
 
 
 def test_worker_recovery_requeues_interrupted_work_only(conn):

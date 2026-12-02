@@ -18,7 +18,7 @@ docker compose up --build -d --wait
 
 Open [Rolewatch](http://localhost:3039). Docker Compose v2 runs the web app, API, worker, and Postgres on your machine. Without model credentials, Rolewatch can refresh watched boards and queue jobs for manual review. `docker compose down` stops the app and keeps the database volume.
 
-For hosted WorkOS setup, pilot invites, and owner migration, see [the operations guide](docs/OPERATIONS.md).
+For hosted WorkOS setup and pilot invites, see [the operations guide](docs/OPERATIONS.md).
 
 ## Search and review jobs
 
@@ -26,7 +26,7 @@ For hosted WorkOS setup, pilot invites, and owner migration, see [the operations
 2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Save your country of residence, minimum pay, and target responsibilities before your first search. Use the company controls on the same page to watch or block employers.
 3. Run a search from the **Job inbox**. Review each role's evidence, then **Mark applied** or **Skip**. Revisit decisions under **Applications**, **Screened out**, and **Skipped**. Open **Screening feedback** from **Screened out** or **Skipped** to see recorded reasons.
 
-Use **Settings → Schedule** to pick daily times or weekly days in your time zone. Automatic searches start after you save a schedule and are stopped by selecting **Paused**. Existing saved interval, one-time, and cron schedules stay active until you replace or pause them. Open **Search runs** from the sidebar to see results and source issues. The first full search of the day checks public discovery sources, and later scheduled refreshes scan watched boards.
+Use **Settings → Schedule** to pick daily times or weekly days in your time zone. Select **Paused** to stop automatic searches. Open **Search runs** from the sidebar to see results and source issues. The first full search of the day checks public discovery sources, and later scheduled refreshes scan watched boards.
 
 ### Enable model assessment and discovery
 
@@ -50,7 +50,7 @@ To check individual employer postings, pass their URLs to the worker. Open-web l
 docker compose exec -T worker python -m rolewatch.import_links 'https://jobs.lever.co/employer/requisition'
 ```
 
-To import application history, export the **Jobs** sheet as an XLSX workbook outside the repository. Preview the import, then repeat without `--dry-run` to save. Reimports preserve decisions you edited in Rolewatch. Run the command with `--help` for the optional source catalog, employer exclusions, and prior posting ledger.
+To import application history, export the **Jobs** sheet as an XLSX workbook outside the repository. Preview the import, then repeat without `--dry-run` to save. Reimports preserve decisions you edited in Rolewatch. Run the command with `--help` for the optional source catalog and employer exclusions.
 
 ```sh
 uv run --locked --project server python scripts/import_tracker.py /path/to/tracker.xlsx --dry-run

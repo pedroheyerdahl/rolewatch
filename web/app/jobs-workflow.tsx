@@ -200,19 +200,7 @@ const restoreReasons = {
   'want-to-consider': "I'd like to consider this role", 'changed-mind': 'I changed my mind',
 };
 
-// Preserve the meaning of earlier decisions whose options were retired.
-const reasonLabels: Record<string, string> = {
-  location: "The location or office attendance didn't work for me", compensation: 'Compensation did not meet my needs',
-  'skill-gap': 'Required experience I did not have',
-  'prefer-not': 'Preferred not to apply', 'eligibility-error': 'Incorrect location or eligibility',
-  'office-required': 'Office attendance required', 'hybrid-required': 'Hybrid role',
-  'work-authorization': 'Missing work authorization', 'pay-undisclosed': 'Pay undisclosed',
-  'pay-error': 'Incorrect pay', 'required-language': 'Missing required language',
-  'job-title': 'Job title mismatch', 'desired-duties': 'Desired work missing',
-  'excluded-duties': 'Includes work I want to avoid', 'years-required': 'Insufficient years of experience',
-  ...skipReasons,
-  ...restoreReasons,
-};
+const reasonLabels: Record<string, string> = { ...skipReasons, ...restoreReasons };
 
 export function ScreeningFeedback() {
   const { data, error, refetch } = useQuery(apiQuery<{ entries: FeedbackEntry[] }>('screening-feedback'));
@@ -316,7 +304,7 @@ function JobPanel({ job, busy, onKeep, onRestore, onSkip, onApplication }: {
     {original?.restored_from === 'skipped' && !job.has_live_source && <p className="uncertain">Restored from your history. The current availability of this posting is unconfirmed.</p>}
     {original?.restored_from === 'skipped' && !job.has_current_assessment && <p>This posting has no saved assessment.</p>}
     {original?.outcome && <details className="posting"><summary>Original screening before restore</summary>
-      <ScreeningDecision title={original.outcome === 'deferred' ? 'Deferred' : 'Screened out'} reason={original.reason}
+      <ScreeningDecision title={original.outcome === 'needs_review' ? 'Screening notes' : 'Screened out'} reason={original.reason}
         stage={original.screening_stage} evidence={original.evidence} /></details>}
     <div className="application-actions" aria-label="Application actions">
       {(job.screened_out || job.status === 'Decided not to apply') && <><button disabled={busy} onClick={() => void onRestore('', job.id, job.version, job.status)}>Restore to inbox</button>
@@ -335,7 +323,7 @@ function JobPanel({ job, busy, onKeep, onRestore, onSkip, onApplication }: {
       {STATUSES.map((status) => <option key={status}>{status}</option>)}
     </select></label>
     <JobFit job={job} />
-    {unacted && !needsReview && !job.screened_out && original?.version !== job.version && job.reason && <section className="outcome"><h3>{['needs_review', 'deferred'].includes(job.outcome) ? 'Screening notes' : 'Why this role matched'}</h3><p>{job.reason}</p></section>}
+    {unacted && !needsReview && !job.screened_out && original?.version !== job.version && job.reason && <section className="outcome"><h3>{job.outcome === 'needs_review' ? 'Screening notes' : 'Why this role matched'}</h3><p>{job.reason}</p></section>}
     {needsReview && job.review_question && <div className="uncertain"><b>Before applying</b><p>{job.review_question}</p>
       <button className="quiet" disabled={busy} onClick={() => void onKeep()}>Keep job</button>
     </div>}

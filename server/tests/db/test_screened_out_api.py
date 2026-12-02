@@ -15,7 +15,7 @@ def version_for(job_id):
 
 @pytest.fixture
 def screened_jobs(conn):
-    def add(job_id, *, scope="brazil", result=None, state="complete", review=None, demo=False, on_board=True):
+    def add(job_id, *, scope="eligible", result=None, state="complete", review=None, demo=False, on_board=True):
         posting = {"location": "US only", "location_evidence": "Must live in the US", "location_scope": scope,
                    "raw": {"demo": demo}}
         conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting) VALUES (%s,'Restore regression role','Test','https://example.test',%s,%s)",
@@ -28,7 +28,7 @@ def screened_jobs(conn):
     add("declined", result={"outcome": "excluded", "reviewed_by_user": True}, review={"decision": "decline"})
     add("offboard", result={"outcome": "excluded"}, on_board=False)
     add("demo", result={"outcome": "excluded", "reason": "No match"}, demo=True)
-    add("oldverify", result={"outcome": "deferred", "reason": "Independent assessment did not establish a shared fit. Missing requirement", "evidence": [{"quote": "Positive match", "fact_ids": ["f"]}]})
+    add("uncertain", result={"outcome": "needs_review", "reason": "Check the requirements.", "evidence": []})
 
     add("remote-unknown", scope="unknown", result={"outcome": "strong", "location_scope": "unknown",
         "uncertainties": ["Remote eligibility from your country of residence is unconfirmed."]})
@@ -39,16 +39,16 @@ def test_screened_queue_only_lists_restorable_jobs(api_client, screened_jobs):
     assert {r["id"] for r in rows} == {"geo"}
     geo = api_client.get("/api/jobs/geo").json()
     assert geo["reason"] and geo["evidence"][0]["quote"] == "Must live in the US"
-    legacy = api_client.get("/api/jobs/oldverify").json()
-    assert legacy["evidence"] == []
-    assert legacy["location_scope"] == "eligible"
+    uncertain = api_client.get("/api/jobs/uncertain").json()
+    assert uncertain["evidence"] == []
+    assert uncertain["location_scope"] == "eligible"
     assert api_client.post("/api/jobs/declined/restore", json={"version": version_for("declined")}).status_code == 409
     assert api_client.post("/api/jobs/offboard/restore", json={"version": version_for("offboard")}).status_code == 409
     assert api_client.post("/api/jobs/demo/restore", json={"version": version_for("demo")}).status_code == 404
     assert api_client.post("/api/jobs/demo/restore?workspace=demo", json={"version": version_for("demo")}).status_code == 200
-    assert api_client.post("/api/jobs/oldverify/restore", json={"version": version_for("oldverify")}).status_code == 409
+    assert api_client.post("/api/jobs/uncertain/restore", json={"version": version_for("uncertain")}).status_code == 409
     inbox = api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]
-    assert {row["id"] for row in inbox} == {"oldverify", "remote-unknown"}
+    assert {row["id"] for row in inbox} == {"uncertain", "remote-unknown"}
     assert api_client.get("/api/jobs/browse?queue=screened_out&status=Deferred").status_code == 422
     assert api_client.get("/api/jobs/remote-unknown").json()["uncertainties"] == [
         "Remote eligibility from your country of residence is unconfirmed."]
@@ -63,7 +63,7 @@ def test_restore_undo_and_later_screening_preserve_the_original_evidence(conn, a
     assert api_client.get("/api/jobs/geo").json()["screened_out"] is True
     assert api_client.post("/api/jobs/geo/restore", json=body).json()["restored"] is True
     assert api_client.post("/api/jobs/geo/restore", json=body).json()["restored"] is True
-    assert {r["id"] for r in api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]} == {"geo", "oldverify", "remote-unknown"}
+    assert {r["id"] for r in api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]} == {"geo", "uncertain", "remote-unknown"}
     snapshot = api_client.get("/api/jobs/geo").json()["restored_screening"]
     assert snapshot["version"] == body["version"] and snapshot["outcome"] == "excluded"
     assert snapshot["evidence"][0]["quote"] == "Must live in the US"
@@ -72,7 +72,7 @@ def test_restore_undo_and_later_screening_preserve_the_original_evidence(conn, a
     conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES (%s,'geo','complete','{}',%s)",
                  (next_version, Jsonb({"outcome": "excluded", "reason": "Still excluded"})))
     assert api_client.get("/api/jobs/geo").json()["restored_screening"] == snapshot
-    assert {r["id"] for r in api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]} == {"geo", "oldverify", "remote-unknown"}
+    assert {r["id"] for r in api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]} == {"geo", "uncertain", "remote-unknown"}
     assert api_client.post("/api/jobs/geo/restore", json=body).status_code == 409
     conn.execute("UPDATE job_sources SET on_board=false WHERE job_id='geo'")
-    assert {r["id"] for r in api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]} == {"oldverify", "remote-unknown"}
+    assert {r["id"] for r in api_client.get("/api/jobs/browse?queue=review&title=Restore+regression+role").json()["jobs"]} == {"uncertain", "remote-unknown"}

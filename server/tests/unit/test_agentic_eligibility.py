@@ -105,7 +105,7 @@ def test_work_location_can_use_an_explicit_board_workplace_and_hiring_area(quote
 def test_employer_countries_and_regions_filter_only_confirmed_headquarters():
     from rolewatch.criteria import SearchCriteria
 
-    brief = SearchCriteria(employer_location_mode="include", employer_locations=["EUROPE", "CA"]).model_dump()
+    brief = SearchCriteria(employer_locations=["EUROPE", "CA"]).model_dump()
     card = result("strong", "Owns the production data platform.")
     quote = "Our headquarters are in Portugal."
     sources = [{"url": "https://jobs.example.com/a", "text": "Remote within Brazil\n" + quote}]
@@ -116,7 +116,7 @@ def test_employer_countries_and_regions_filter_only_confirmed_headquarters():
     assert eligibility_result(card, assessment(), brief, sources)["outcome"] == "strong"
 
 
-def test_employer_location_picker_uses_geographic_groups_and_preserves_saved_filters():
+def test_employer_location_picker_uses_geographic_groups():
     from rolewatch.api import countries
     from rolewatch.criteria import employer_countries
 
@@ -124,12 +124,8 @@ def test_employer_location_picker_uses_geographic_groups_and_preserves_saved_fil
     assert set(catalog["regions"].values()) == {"Africa", "Americas", "Antarctica", "Asia", "Europe", "Oceania"}
     assert catalog["subregions"]["SOUTH_AMERICA"] == "South America"
     assert catalog["subregions"]["NORTHERN_AMERICA"] == "Northern America"
-    for key in ("LATAM", "EMEA", "APAC", "NORTH_AMERICA"):
-        assert key in catalog["legacy_regions"] and key not in catalog["regions"] | catalog["subregions"]
     locations = employer_countries(["SOUTH_AMERICA", "CA"])
     assert {"BR", "CA"} <= locations and "US" not in locations
-    saved = employer_countries(["LATAM"])
-    assert {"BR", "MX"} <= saved and "CA" not in saved
 
 
 def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeypatch):

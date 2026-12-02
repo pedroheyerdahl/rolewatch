@@ -30,26 +30,18 @@ Check the migration log, API health, a signed-in workspace, and the worker.
 Run the same command before starting a local WorkOS API. Plain Compose
 initializes its own database.
 
-Version 2 is the baseline for stock PostgreSQL. It upgrades workspaces with
-version 1 or with no migration ledger and removes the retired embedding cache.
-When upgrading from a worker that still uses the cache, stop that worker
-before running the pre-deploy migration and start the updated worker after it
-succeeds.
+Version 4 is the workspace baseline. Existing workspaces at version 4 or newer
+upgrade in place. For version 5, merge into `main` and let Railway run the
+API's pre-deploy migration after CI. The existing schedule column stays in
+upgraded databases so the running API and worker can finish during rollout.
+The new worker waits for the workspace upgrade. The database rejects saves
+with retired employer regions during rollout. Version 5 pauses retired
+schedule types. Re-enter any affected pay or employer location preferences
+in Settings.
 
-Version 3 records explicit board removals and source failure categories. It also
-marks previously imported tracker links that point directly to application forms.
-Stop the older worker before deploying the new API and restart with the updated
-worker after migration. Older workers still refresh boards that a user removes.
-
-Append SQL files to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
-intact. Test with saved data and both releases creating workspaces. Coordinate
-reader and writer upgrades before removing old tables, columns, or values.
-
-Starting with version 1, an older API defers new workspace setup when it
-cannot provision the target schema. Existing users can still sign in. The
-target commits with the first workspace upgrade, so a failure there leaves
-invitations available. Later workspaces commit separately. Rerun to resume a
-partial upgrade.
+Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
+intact. Test upgrades with saved data. Coordinate reader and writer upgrades
+before removing tables, columns, or values.
 
 Run backfills over personal Railway SSH on the deployed worker. Confirm the
 environment and workspace, preview the scope, and verify the result. Make runs
@@ -61,10 +53,9 @@ existing records behave until then.
 Railway uploads rotating daily PostgreSQL backups. Before changing or removing
 important data, check the latest upload and use
 `pg_restore --exit-on-error --no-owner --no-privileges` to restore it into a
-disposable PostgreSQL database outside production. Use a database with
-pgvector when restoring a backup that includes the retired cache.
-Verify a workspace, a known posting, and its application history. Remove the
-test database and record the archive date and outcome.
+disposable PostgreSQL database outside production. Verify a workspace, a known
+posting, and its application history. Remove the test database and record
+the archive date and outcome.
 
 Fix schema errors with a forward migration. When restoring production, account
 for writes made after the backup.
@@ -75,14 +66,4 @@ To approve an email, point `DATABASE_URL` to the pilot database and run the foll
 
 ```sh
 python -m rolewatch.pilot allow person@example.com
-```
-
-To move an existing single-user workspace, restore a backup to a separate
-database. Point `DATABASE_URL` to the restored copy and run the following
-commands before starting the hosted instance. Use the owner's immutable
-WorkOS user ID for `--subject`.
-
-```sh
-python -m rolewatch.pilot adopt-owner --expect-database restored_db --subject user_REPLACE_ME
-python -m rolewatch.pilot migrate
 ```
