@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from html import unescape
 from html.parser import HTMLParser
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
 _HIDDEN_TAGS = ("script", "style", "noscript", "svg")
@@ -102,6 +102,13 @@ class Adapter:
     merge_openings: Callable | None = None
     detail_targets: Callable | None = None
     fetch_detail: Callable | None = None
+
+    def posting_key(self, kind: str, board_url: str, requisition: str) -> str:
+        board = urlsplit(board_url)
+        slug = unquote(self.route[1].fullmatch(board.path).group(1))
+        if self.fetch_detail:
+            slug = board.hostname.split(".")[0] if kind == "breezy" else slug.lower()
+        return f"{kind}:{board.hostname}:{slug}:{requisition}"
 
 
 def https_parts(value):

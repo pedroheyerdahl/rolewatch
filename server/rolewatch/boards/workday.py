@@ -91,10 +91,11 @@ def _workday_lead(parts, path):
     return None
 
 
-def _workday_targets(source, exact, *, exact_only):
+def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=()):
     targets = {"/job/" + path.split("/job/", 1)[1] for path in exact.values()}
     if not exact_only:
         board = source["url"]
+        candidates = {}
         # Workday reports the board total only on the first page.
         for row in pages(lambda offset: fetch_json(board, {"limit": 20, "offset": offset,
                           "searchText": "", "appliedFacets": {}}), "jobPostings", "total",
@@ -102,7 +103,16 @@ def _workday_targets(source, exact, *, exact_only):
             path = row["externalPath"]
             if not isinstance(path, str) or not path.startswith("/job/"):
                 raise ValueError("Invalid Workday listing path")
-            targets.add(path)
+            candidates[path] = row.get("title") if isinstance(row.get("title"), str) else ""
+        skipped = skip_titles(candidates.values()) if skip_titles else set()
+        parts, site = urlsplit(board), board.split("/")[-2]
+        for path, title in candidates.items():
+            if title not in skipped:
+                targets.add(path)
+                continue
+            lead = _workday_lead(parts, f"/{site}{path}")
+            if not lead or ADAPTER.posting_key("workday", board, lead[2]) in known_keys:
+                targets.add(path)
     return sorted(targets)
 
 

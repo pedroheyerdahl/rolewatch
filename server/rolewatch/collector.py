@@ -37,11 +37,7 @@ def validate_source(kind: str, url: str) -> str:
 
 
 def posting_key(kind: str, board_url: str, requisition: str) -> str:
-    board = urlsplit(board_url)
-    slug = unquote(ADAPTERS[kind].route[1].fullmatch(board.path).group(1))
-    if kind in DETAIL_BOARDS:
-        slug = board.hostname.split(".")[0] if kind == "breezy" else slug.lower()
-    return f"{kind}:{board.hostname}:{slug}:{requisition}"
+    return ADAPTERS[kind].posting_key(kind, board_url, requisition)
 
 
 def _detail_board_lead(parts, path):
@@ -136,7 +132,7 @@ def collect_boards(checks, collect_board):
             yield source, round((monotonic() - started) * 1000), postings, failure
 
 
-def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
+def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=()) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
@@ -148,7 +144,9 @@ def collect(source: dict, *, exact_urls=(), known_urls=()) -> list[dict]:
         return [_normalize(source, row) for row in rows]
     if adapter.fetch_detail:
         exact = exact_routes(source, adapter, exact_urls or known_urls, strict=bool(exact_urls))
-        targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls))
+        options = ({"skip_titles": skip_titles, "known_keys": known_keys}
+                   if kind == "workday" and not exact_urls and skip_titles else {})
+        targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
                    if adapter.detail_targets else sorted(exact.values()))
         rows, error = [], None
         with ThreadPoolExecutor(max_workers=3) as pool:

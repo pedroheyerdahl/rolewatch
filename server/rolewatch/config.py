@@ -4,6 +4,7 @@ import os
 
 RESUME_REVIEW_MODEL = "openai:gpt-6-luna"
 SEARCH_MODEL = "openai:gpt-6.1-terra"
+DAILY_SCREENING_CALLS = 100
 
 # Exact hostnames and normalized employer names, including verified aliases.
 TRUSTED_EMPLOYER_DOMAINS = {
