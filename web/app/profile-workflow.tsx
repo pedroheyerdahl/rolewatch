@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, send } from './api-client';
+import { api, apiQuery, send } from './api-client';
 import { WorkspaceLink } from './workspace-link';
 import { ProfileCredentials, WorkHistory } from './profile-records';
 import type { Fact, ParsedResume, Profile } from './types';
@@ -12,8 +12,7 @@ const editableFact = (fact: Fact) => !fact.id.startsWith('work-') && !fact.id.st
 export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: boolean; active: boolean }) {
   const queryClient = useQueryClient();
   const profileQuery = useQuery({
-    queryKey: ['profile'],
-    queryFn: ({ signal }) => api<Profile>('profile', { signal }),
+    ...apiQuery<Profile>('profile'),
     enabled: active,
     subscribed: active,
   });

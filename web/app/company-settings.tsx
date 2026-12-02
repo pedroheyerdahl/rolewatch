@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, send } from './api-client';
+import { api, apiQuery, send } from './api-client';
 
 type CompanySettingsData = {
   watched: { id: string; name: string; url: string }[];
@@ -9,10 +9,7 @@ type CompanySettingsData = {
 
 export function CompanySettings() {
   const queryClient = useQueryClient();
-  const { data: settings, error: loadError } = useQuery({
-    queryKey: ['companies'],
-    queryFn: ({ signal }) => api<CompanySettingsData>('companies', { signal }),
-  });
+  const { data: settings, error: loadError } = useQuery(apiQuery<CompanySettingsData>('companies'));
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [blockedName, setBlockedName] = useState('');

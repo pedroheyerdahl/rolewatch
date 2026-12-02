@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent, KeyboardEvent } from 'react';
 import type { Criteria } from './types';
-import { api, send } from './api-client';
+import { api, apiQuery, send } from './api-client';
 import { PayRange } from './pay-range';
 
 const employmentTypes = [
@@ -48,8 +48,7 @@ export function CriteriaEditor({ active, continueOnSave, scrollToCompanies }: {
 }) {
   const queryClient = useQueryClient();
   const criteriaQuery = useQuery({
-    queryKey: ['criteria'],
-    queryFn: ({ signal }) => api<Criteria>('criteria', { signal }),
+    ...apiQuery<Criteria>('criteria'),
     enabled: active,
     subscribed: active,
   });

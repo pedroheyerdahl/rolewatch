@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { api } from './api-client';
+import { apiQuery } from './api-client';
 
 type Counts = { total: number; inbox: number; screened_out: number };
 type History = { consider: Counts; skip: Counts };
@@ -11,10 +11,7 @@ type Response = { history: History; ranking: Ranking };
 const percent = (value: number) => (value * 100).toFixed(1) + '%';
 
 export default function RankingHistory() {
-  const { data, error, isFetching, isPending, refetch } = useQuery({
-    queryKey: ['ranking-history'],
-    queryFn: ({ signal }) => api<Response>('baseline', { signal }),
-  });
+  const { data, error, isFetching, isPending, refetch } = useQuery(apiQuery<Response>('baseline', ['ranking-history']));
   const history = data?.history;
   const ranking = data?.ranking;
 

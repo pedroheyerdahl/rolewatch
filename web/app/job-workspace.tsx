@@ -1,7 +1,7 @@
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, displayDate, send } from './api-client';
+import { api, apiQuery, displayDate, send } from './api-client';
 import { STATUSES, type JobBrowse, type JobDetail, type JobFacetName, type Run, type RunSummary } from './types';
 import { JobCard, JobFacet, SelectedJob, RunProgress } from './jobs-workflow';
 import { WorkspaceLink } from './workspace-link';
@@ -51,8 +51,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const runView = section === 'runs' ? 'history'
     : section === 'jobs' && (queue === 'review' || queue === 'screened_out') ? queue : null;
   const historyQuery = useQuery({
-    queryKey: ['runs'],
-    queryFn: ({ signal }) => api<Run[]>('runs', { signal }),
+    ...apiQuery<Run[]>('runs'),
     enabled: runView === 'history',
     subscribed: runView === 'history',
     refetchInterval: (query) => runView !== 'history' ? false
@@ -60,8 +59,9 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   });
   const runs = historyQuery.data;
   const summaryQuery = useQuery({
-    queryKey: runView === 'review' ? ['run-latest', 'onboarding'] : ['run-latest'],
-    queryFn: ({ signal }) => api<RunSummary>(runView === 'review' ? 'runs/latest?include_onboarding=true' : 'runs/latest', { signal }),
+    ...(runView === 'review'
+      ? apiQuery<RunSummary>('runs/latest?include_onboarding=true', ['run-latest', 'onboarding'])
+      : apiQuery<RunSummary>('runs/latest', ['run-latest'])),
     enabled: runView === 'review' || runView === 'screened_out',
     subscribed: runView === 'review' || runView === 'screened_out',
     refetchInterval: (query) => query.state.data?.watching ? POLL_INTERVAL : false,

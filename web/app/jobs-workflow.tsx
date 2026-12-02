@@ -2,7 +2,7 @@
 import type { Evidence, FeedbackEntry, JobDetail, JobFacetOption, JobRow, Run } from './types';
 import { STATUSES } from './types';
 import { useQuery } from '@tanstack/react-query';
-import { api, displayDate } from './api-client';
+import { apiQuery, displayDate } from './api-client';
 import { WorkspaceLink } from './workspace-link';
 import { useEffect, useRef, useState } from 'react';
 
@@ -201,10 +201,7 @@ const reasonLabels: Record<string, string> = {
 };
 
 export function ScreeningFeedback() {
-  const { data, error } = useQuery({
-    queryKey: ['screening-feedback'],
-    queryFn: ({ signal }) => api<{ entries: FeedbackEntry[] }>('screening-feedback', { signal }),
-  });
+  const { data, error } = useQuery(apiQuery<{ entries: FeedbackEntry[] }>('screening-feedback'));
   const entries = data?.entries;
   if (error) return <p role="alert">{error.message}</p>;
   if (!entries) return <p role="status">Loading feedback…</p>;
@@ -231,8 +228,7 @@ export function SelectedJob({ id, prefetched, pollInterval, busy, onClose, onKee
 }) {
   const detail = useRef<HTMLElement>(null);
   const { data: job, error, refetch } = useQuery({
-    queryKey: ['job', id],
-    queryFn: ({ signal }) => api<JobDetail>(`jobs/${id}`, { signal }),
+    ...apiQuery<JobDetail>(`jobs/${id}`, ['job', id]),
     refetchOnMount: !prefetched,
     refetchInterval: pollInterval,
   });

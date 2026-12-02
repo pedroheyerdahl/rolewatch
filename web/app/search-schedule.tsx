@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, send } from './api-client';
+import { apiQuery, send } from './api-client';
 
 type Frequency = 'paused' | 'daily' | 'weekly' | 'interval' | 'once' | 'cron';
 type Schedule = {
@@ -26,10 +26,7 @@ function describe(schedule: Schedule) {
 
 export function SearchSchedule() {
   const queryClient = useQueryClient();
-  const { data: saved, error: loadError } = useQuery({
-    queryKey: ['schedule'],
-    queryFn: ({ signal }) => api<Schedule>('schedule', { signal }),
-  });
+  const { data: saved, error: loadError } = useQuery(apiQuery<Schedule>('schedule'));
   const [draft, setDraft] = useState<Omit<Schedule, 'hours'> & { frequency: Frequency; hours: string }>();
   const form = draft ?? {
     ...saved,

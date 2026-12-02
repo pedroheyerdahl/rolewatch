@@ -27,12 +27,8 @@ _TENANT = r"[a-z0-9][a-z0-9-]{0,62}"
 _WORKDAY_HOST = re.compile(rf"({_TENANT})\.wd[0-9]+\.myworkdayjobs\.com")
 _BREEZY_HOST = re.compile(rf"({_TENANT})\.breezy\.hr")
 _TEAMTAILOR_HOST = re.compile(rf"(?:{_TENANT}\.teamtailor\.com|careers\.flylance\.com)")
-_TEAMTAILOR_POSTING = re.compile(r"/jobs/(\d+)(?:-[A-Za-z0-9-]+)?")
-_STRIDER_POSTING = re.compile(r"/jobs/[a-z0-9-]+-([0-9a-f]{8})")
 _WORKDAY_SITE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
 _WORKDAY_POSTING = re.compile(rf"/(?:[a-z]{{2}}(?:-[A-Za-z]{{2}})?/)?({_WORKDAY_SITE})(/job/(?:[^/?#]+/)*[^/?#]+)")
-_BREEZY_POSTING = re.compile(r"/p/(([0-9a-f]{14})(?:-[A-Za-z0-9-]+)?)")
-_SMART_POSTING = re.compile(rf"/({_WORKDAY_SITE})/(\d+)(?:-[^/]+)?")
 PUBLIC_JOB_DOMAINS = ("myworkdayjobs.com", "breezy.hr", "jobs.smartrecruiters.com", "teamtailor.com", "careers.flylance.com", "www.onstrider.com", "hirelitt.codelitt.dev")
 # Public posting hosts: kind, board API endpoint, path of one opening.
 _OPENING = r"/([^/]+)/([a-zA-Z0-9_-]+)"
@@ -93,7 +89,7 @@ def validate_source(kind: str, url: str) -> str:
     hosts, route, _ = _ROUTES[kind]
     match = route.fullmatch(parts.path)
     slug = unquote(match.group(1)) if match else ""
-    host = hosts.fullmatch(parts.hostname) if isinstance(hosts, re.Pattern) else parts.hostname in hosts
+    host = _matches_host(hosts, parts.hostname)
     if (not host or parts.fragment or not match
             or (kind == "workday" and host.group(1) != slug)
             or not _SLUG.fullmatch(slug) or slug in (".", "..") or "  " in slug):
@@ -111,11 +107,22 @@ def posting_key(kind: str, board_url: str, requisition: str) -> str:
 
 
 def detail_board_lead(parts, path):
-    """Resolve a public job on a board that can fetch a single posting."""
-    for adapter in ADAPTERS.values():
+    for kind, adapter in ADAPTERS.items():
         if adapter.lead and (lead := adapter.lead(parts, path)):
             return lead
+        if not adapter.opening:
+            continue
+        pattern, endpoint, company = adapter.opening
+        hosts = adapter.public_host or adapter.route[0]
+        host = parts.hostname
+        if _matches_host(hosts, host) and (match := re.fullmatch(pattern, path)):
+            name = company or match.groupdict().get("company") or host.split(".")[0]
+            return _board_lead(kind, name, endpoint.format(host=host, name=name), match["req"])
     return None
+
+
+def _matches_host(hosts, host):
+    return hosts.fullmatch(host) if isinstance(hosts, re.Pattern) else host in hosts
 
 
 def _parts(url):
@@ -290,8 +297,21 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), residence="BR") -> li
     if adapter.collect_board and not (exact_urls and adapter.fetch_detail):
         return adapter.collect_board(source)
     if adapter.fetch_detail:
-        return _collect_details(source, adapter, exact_urls, known_urls, residence)
-    return _collect_list(source, adapter)
+        exact = _exact_routes(source, exact_urls or known_urls, strict=bool(exact_urls))
+        targets = (adapter.detail_targets(source, exact, residence, exact_only=bool(exact_urls))
+                   if adapter.detail_targets else sorted(exact.values()))
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            rows = [row for row in pool.map(partial(adapter.fetch_detail, source), targets) if row is not None]
+        return _normalize_board_rows(source, rows)
+
+    payload = _fetch_json(f"{source['url']}?{_ROUTES[source['kind']][2]}")
+    jobs = adapter.list_rows(payload) if adapter.list_rows else payload.get("jobs") if isinstance(payload, dict) else None
+    if not isinstance(jobs, list) or not all(isinstance(raw, dict) for raw in jobs):
+        raise ValueError("Invalid ATS response")
+    jobs = [raw for raw in jobs if raw.get("isListed") is not False]
+    if adapter.merge_openings:
+        jobs = adapter.merge_openings(jobs)
+    return [_normalize(source, raw) for raw in jobs]
 
 
 def _pages(fetch, rows_key, total_key, identity):
@@ -597,26 +617,6 @@ def _board_lead(kind, name, board, req):
     return {"kind": kind, "name": name, "url": validate_source(kind, board)}, req.lower()
 
 
-def _collect_list(source, adapter):
-    payload = _fetch_json(f"{source['url']}?{_ROUTES[source['kind']][2]}")
-    jobs = adapter.list_rows(payload) if adapter.list_rows else payload.get("jobs") if isinstance(payload, dict) else None
-    if not isinstance(jobs, list) or not all(isinstance(raw, dict) for raw in jobs):
-        raise ValueError("Invalid ATS response")
-    jobs = [raw for raw in jobs if raw.get("isListed") is not False]
-    if adapter.merge_openings:
-        jobs = adapter.merge_openings(jobs)
-    return [_normalize(source, raw) for raw in jobs]
-
-
-def _collect_details(source, adapter, exact_urls, known_urls, residence):
-    exact = _exact_routes(source, exact_urls or known_urls, strict=bool(exact_urls))
-    targets = (adapter.detail_targets(source, exact, residence, exact_only=bool(exact_urls))
-               if adapter.detail_targets else sorted(exact.values()))
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        rows = [row for row in pool.map(partial(adapter.fetch_detail, source), targets) if row is not None]
-    return _normalize_board_rows(source, rows)
-
-
 def _board_search_terms(residence):
     return _COUNTRIES["names"].get(residence, residence), "Worldwide remote"
 
@@ -628,6 +628,8 @@ def _structured_pay(raw):
 @dataclass(frozen=True)
 class Adapter:
     route: tuple[tuple[str, ...] | re.Pattern[str], re.Pattern[str], str]
+    opening: tuple[str, str, str | None] | None = None
+    public_host: tuple[str, ...] | None = None
     lead: Callable | None = None
     places: Callable = lambda raw: raw.get("place_labels", [])
     description: Callable = _board_description
@@ -740,13 +742,6 @@ def _workable_openings(rows):
     yield from unkeyed
 
 
-def _smart_lead(parts, path):
-    if parts.hostname == "jobs.smartrecruiters.com" and (match := _SMART_POSTING.fullmatch(path)):
-        name, req = match.groups()
-        return _board_lead("smartrecruiters", name, f"https://api.smartrecruiters.com/v1/companies/{name}/postings", req)
-    return None
-
-
 def _smart_targets(source, exact, residence, *, exact_only):
     targets = set(exact)
     if not exact_only:
@@ -782,13 +777,6 @@ def _smart_detail(source, req):
                  "OnSite" if loc.get("remote") is False else None)
     return {**data, "title": data["name"], "url": data["postingUrl"], "description": description,
             "place_labels": [label], "workplaceType": workplace, "first_published": data.get("releasedDate")}
-
-
-def _breezy_lead(parts, path):
-    host = parts.hostname
-    if (tenant := _BREEZY_HOST.fullmatch(host)) and (match := _BREEZY_POSTING.fullmatch(path)):
-        return _board_lead("breezy", tenant[1], f"https://{host}/json", match[2])
-    return None
 
 
 def _breezy_targets(source, exact, residence, *, exact_only):
@@ -926,13 +914,6 @@ def _workday_detail(source, path):
             "first_published": info.get("startDate"), "timeType": info.get("timeType")}
 
 
-def _teamtailor_lead(parts, path):
-    host = parts.hostname
-    if _TEAMTAILOR_HOST.fullmatch(host) and (match := _TEAMTAILOR_POSTING.fullmatch(path)):
-        return _board_lead("teamtailor", host.split(".")[0], f"https://{host}/jobs", match[1])
-    return None
-
-
 def _teamtailor_feed(source):
     feed_url = source["url"] + ".json"
     page = feed_url
@@ -976,12 +957,6 @@ def _index_targets(source, exact, residence, *, exact_only, suffix=""):
     return sorted(exact.values())
 
 
-def _strider_lead(parts, path):
-    if parts.hostname == "www.onstrider.com" and (match := _STRIDER_POSTING.fullmatch(path)):
-        return _board_lead("strider", "Strider", "https://www.onstrider.com/jobs", match[1])
-    return None
-
-
 def _strider_id(url, job, req, value):
     return value.split("-", 1)[0]
 
@@ -1019,13 +994,6 @@ def _collect_codelitt(source):
     return collect(source)
 
 
-def _codelitt_lead(parts, path):
-    if parts.hostname == "hirelitt.codelitt.dev" and (match := re.fullmatch(
-            r"/careers/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", path)):
-        return _board_lead("codelitt", "Codelitt", "https://hirelitt.codelitt.dev/careers", match[1])
-    return None
-
-
 ADAPTERS = {
     "ashby": Adapter(
         (("api.ashbyhq.com",), re.compile(r"^/posting-api/job-board/([^/]+)/?$"), "includeCompensation=true"),
@@ -1047,25 +1015,29 @@ ADAPTERS = {
     ),
     "breezy": Adapter(
         (_BREEZY_HOST, re.compile(r"/(json)/?"), ""),
-        detail_targets=_breezy_targets, fetch_detail=_breezy_detail, lead=_breezy_lead,
-        salary=_breezy_salary, screening=_breezy_screening,
+        opening=(r"/p/(?P<req>[0-9a-f]{14})(?:-[A-Za-z0-9-]+)?", "https://{host}/json", None),
+        detail_targets=_breezy_targets, fetch_detail=_breezy_detail, salary=_breezy_salary, screening=_breezy_screening,
     ),
     "codelitt": Adapter(
         (("hirelitt.codelitt.dev",), re.compile(r"/(careers)/?"), ""),
-        collect_board=_collect_codelitt, lead=_codelitt_lead, description=_extended_description,
+        opening=(r"/careers/(?P<req>[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", "https://{host}/careers", "Codelitt"),
+        collect_board=_collect_codelitt, description=_extended_description,
     ),
     "strider": Adapter(
         (("www.onstrider.com",), re.compile(r"/(jobs)/?"), ""),
-        detail_targets=_index_targets, fetch_detail=partial(_structured_job_detail, identify=_strider_id),
-        lead=_strider_lead, salary=_structured_pay,
+        opening=(r"/jobs/[a-z0-9-]+-(?P<req>[0-9a-f]{8})", "https://{host}/jobs", "Strider"),
+        detail_targets=_index_targets, fetch_detail=partial(_structured_job_detail, identify=_strider_id), salary=_structured_pay,
     ),
     "teamtailor": Adapter(
         (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?"), ""),
-        collect_board=_teamtailor_feed, fetch_detail=_structured_job_detail, lead=_teamtailor_lead, salary=_structured_pay,
+        opening=(r"/jobs/(?P<req>\d+)(?:-[A-Za-z0-9-]+)?", "https://{host}/jobs", None),
+        collect_board=_teamtailor_feed, fetch_detail=_structured_job_detail, salary=_structured_pay,
     ),
     "smartrecruiters": Adapter(
         (("api.smartrecruiters.com",), re.compile(rf"/v1/companies/({_WORKDAY_SITE})/postings/?"), ""),
-        detail_targets=_smart_targets, fetch_detail=_smart_detail, lead=_smart_lead,
+        opening=(rf"/(?P<company>{_WORKDAY_SITE})/(?P<req>\d+)(?:-[^/]+)?",
+                 "https://api.smartrecruiters.com/v1/companies/{name}/postings", None),
+        public_host=("jobs.smartrecruiters.com",), detail_targets=_smart_targets, fetch_detail=_smart_detail,
     ),
     "agileengine": _career_board("agileengine", "join.agileengine.com", "open-positions", "AgileEngine", r"id\d+",
                                  suffix="/", allow_slug=True),
