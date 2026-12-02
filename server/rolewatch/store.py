@@ -141,9 +141,33 @@ def _initialize_pilot(conn):
         raise RuntimeError("Use a dedicated database with pgvector in rolewatch_extensions")
 
 
+def storage_upgrade_required(conn, schemas=None) -> bool:
+    return conn.execute("""
+        SELECT EXISTS (
+            SELECT FROM unnest(COALESCE(%s::text[], ARRAY[current_schema()::text])) AS workspace(name)
+            WHERE NOT EXISTS (
+                SELECT FROM pg_constraint
+                WHERE conrelid=to_regclass(format('%%I.assessments', workspace.name))
+                  AND conname='assessment_input_without_profile'
+            )
+        ) AS required
+    """, (schemas,)).fetchone()["required"]
+
+
+def _require_upgraded_storage(conn, schemas=None):
+    if storage_upgrade_required(conn, schemas):
+        raise RuntimeError(
+            "Rolewatch storage upgrade required. Run "
+            f"python -m rolewatch.pilot migrate-storage --expect-database {conn.info.dbname} "
+            "before starting the API or worker."
+        )
+
+
 def initialize_pilot():
     with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
         _initialize_pilot(conn)
+        schemas = [_workspace_schema(row["id"]) for row in conn.execute("SELECT id FROM rolewatch_control.workspaces")]
+        _require_upgraded_storage(conn, schemas)
 
 
 def allow_workspace_email(email: str):
@@ -455,6 +479,7 @@ def initialize():
 
 def _initialize_workspace(conn, *, legacy: bool):
     conn.execute(Path(__file__).with_name("schema.sql").read_text())
+    _require_upgraded_storage(conn)
     created = conn.execute("INSERT INTO profile(data,search_times) VALUES (%s,%s) ON CONFLICT DO NOTHING RETURNING singleton",
                            (Jsonb({"facts": [], "languages": []}), None if legacy else [])).fetchone()
     backfill_job_identities(conn)

@@ -6,7 +6,7 @@ from psycopg.types.json import Jsonb
 
 from .baseline import HISTORY
 from .collector import _description, _salary, ats_lead
-from .store import POSTING_DESCRIPTION_FIELDS, _workspace_path, db
+from .store import POSTING_DESCRIPTION_FIELDS, _workspace_path, db, storage_upgrade_required
 
 
 def upgrade_workspace(conn):
@@ -80,10 +80,7 @@ def migrate(expected_database):
             conn.execute("SELECT set_config('search_path', %s, true)", (path,))
             if not conn.execute("SELECT to_regclass('assessments') AS relation").fetchone()["relation"]:
                 raise RuntimeError(f"Missing Rolewatch assessments in {path}")
-            if conn.execute("""
-                SELECT 1 FROM pg_constraint WHERE conrelid='assessments'::regclass
-                AND conname='assessment_input_without_profile'
-            """).fetchone():
+            if not storage_upgrade_required(conn):
                 continue
             conn.execute(schema)
             upgrade_workspace(conn)

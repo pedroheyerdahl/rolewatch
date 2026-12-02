@@ -64,9 +64,10 @@ exact name. Then start the API and worker on the new release.
 python -m rolewatch.pilot migrate-storage --expect-database rolewatch
 ```
 
-The upgrade is transactional across workspaces. It keeps assessment versions,
-results, and resumable reviews, and freezes the raw ATS inputs used by existing
-labeled baseline cases before compacting saved postings.
+The API and worker refuse to start against existing workspaces until the
+upgrade completes. The upgrade preserves assessment versions, results, and
+resumable reviews across workspaces in one transaction. It saves the raw ATS
+inputs used by historical baseline replay before compacting postings.
 
 ### Railway database volume maintenance
 

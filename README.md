@@ -10,6 +10,16 @@ docker compose up --build -d --wait
 
 Open [Rolewatch](http://localhost:3039). Docker Compose v2 runs the web app, API, worker, and Postgres on your machine. The default setup collects live postings without provider keys and queues unresolved assessments for manual review. `docker compose down` stops the app and keeps the database volume. Use [.env.example](.env.example) to find the port and provider settings.
 
+For existing local databases that report a required storage upgrade, back up
+the database and run these commands before restarting Rolewatch.
+
+```sh
+docker compose stop api worker
+docker compose up -d --wait db
+docker compose run --build --rm --no-deps api python -m rolewatch.pilot migrate-storage --expect-database rolewatch
+docker compose up --build -d --wait
+```
+
 For hosted WorkOS setup, pilot invites, and owner migration, see [the architecture](docs/ARCHITECTURE.md#hosted-deployment).
 
 ## Search and review jobs

@@ -47,6 +47,23 @@ def test_company_block_matches_existing_jobs_and_new_leads(disposable_database):
             assert store.lead_suppression(conn, 'https://example.test/job', company) == 'excluded'
 
 
+def test_hosted_api_requires_storage_upgrade_in_every_workspace(token):
+    from fastapi.testclient import TestClient
+    from rolewatch.migrate import migrate
+
+    new_workspace('user_upgraded')
+    with store.bind_workspace(new_workspace('user_needs_upgrade')), store.db() as conn:
+        conn.execute("ALTER TABLE assessments DROP CONSTRAINT assessment_input_without_profile")
+        database = conn.info.dbname
+
+    with pytest.raises(RuntimeError, match="migrate-storage"), TestClient(api.app):
+        pass
+
+    assert migrate(database) == 1
+    with TestClient(api.app) as client:
+        assert client.get('/api/health').status_code == 200
+
+
 def test_workspace_search_path_has_no_public_fallback(disposable_database):
     new_workspace('user_registered')
     with store.db() as conn:
