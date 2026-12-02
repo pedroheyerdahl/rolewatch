@@ -5,7 +5,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
 
-from .collector import OPENER
+from .source_http import OPENER
 from .telemetry import stage, event
 
 

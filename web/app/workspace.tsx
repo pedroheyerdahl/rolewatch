@@ -4,7 +4,7 @@ import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import type { JobMetadata } from './types';
 import { JobWorkspace } from './job-workspace';
-import { ScreeningFeedback } from './jobs-workflow';
+import { ScreeningFeedback } from './screening-feedback';
 import { CriteriaEditor } from './criteria-workflow';
 import { ProfileEditor } from './profile-workflow';
 import { WorkspaceLink } from './workspace-link';
