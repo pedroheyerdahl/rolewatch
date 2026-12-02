@@ -1,7 +1,7 @@
 import pytest
 
 from rolewatch.criteria import criteria_from
-from rolewatch.resume import ResumeImport, merge, preview
+from rolewatch.resume import ResumeImport, merge, preview, resume_reader
 
 TEXT = """Skills
 • Rust, robotics and machine learning benchmarks
@@ -37,6 +37,7 @@ def default_resume_model(monkeypatch):
                     'work_history': [{'title': 'Staff Engineer', 'company': 'Example Company'}],
                     'languages': ['English', 'Portuguese'] if 'Portuguese' in text else []}
     monkeypatch.setenv('ROLEWATCH_MODEL', 'fixture')
+    monkeypatch.delenv('ROLEWATCH_RESUME_MODEL', raising=False)
     monkeypatch.setattr(resume, 'resume_reader', lambda _: Model())
 
 
@@ -184,6 +185,32 @@ def test_model_resume_preview_rewrites_structured_roles_without_duplicate_experi
     assert {fact["text"] for fact in saved["facts"]} == {
         PROFILE["facts"][0]["text"], "Work: Staff Engineer · Example Co · 2020 – Present", rewrite, unrevised,
     }
+
+
+def test_resume_preview_keeps_standalone_experience_after_many_role_rewrites(monkeypatch):
+    from rolewatch import resume
+
+    first_role = [f"Validated records for source system {index}." for index in range(1, 21)]
+    second_role = [f"Built reports for department {index}." for index in range(1, 22)]
+    project = "Built a volunteer data pipeline for the local food bank."
+    text = "\n".join(["Staff Engineer", *first_role, "Data Analyst", *second_role, "Independent Projects", project])
+
+    class Model:
+        def invoke(self, _messages):
+            return {
+                "work_history": [
+                    {"title": "Staff Engineer", "responsibilities": first_role},
+                    {"title": "Data Analyst", "responsibilities": second_role},
+                ],
+                "experience": [
+                    {"source": source, "text": source} for source in [*first_role, *second_role, project]
+                ],
+            }
+
+    monkeypatch.setattr(resume, "resume_reader", lambda _: Model())
+    draft = preview(PROFILE, text, "cv.txt")
+    assert [candidate["source"] for candidate in draft["unassigned_candidates"]] == [project]
+    assert [role["responsibilities"] for role in draft["work_history"]] == [first_role, second_role]
 
 
 def test_model_resume_rewrites_a_complete_sentence_within_a_longer_responsibility(monkeypatch):
@@ -452,3 +479,29 @@ def test_resume_preview_requires_configured_model(monkeypatch):
     monkeypatch.delenv('ROLEWATCH_MODEL')
     with pytest.raises(RuntimeError, match='add your experience manually in Profile'):
         preview(PROFILE, 'Registered Nurse at Central Hospital', 'cv.txt')
+
+
+@pytest.mark.parametrize(("override", "expected_model", "options"), [
+    (" ", "fixture", {}),
+    ("openai:gpt-6-luna", "openai:gpt-6-luna", {"reasoning_effort": "none"}),
+])
+def test_resume_preview_selects_the_configured_draft_model(monkeypatch, override, expected_model, options):
+    from rolewatch import resume
+
+    class Model:
+        def with_structured_output(self, schema):
+            assert schema is resume.ResumeSuggestions
+            return self
+
+        def invoke(self, _messages):
+            return {"skills": ["SQL"]}
+
+    def connect(name, **kwargs):
+        assert name == expected_model
+        assert kwargs == {"timeout": 40, "max_retries": 0, **options}
+        return Model()
+
+    monkeypatch.setenv("ROLEWATCH_RESUME_MODEL", override)
+    monkeypatch.setattr(resume, "resume_reader", resume_reader.__wrapped__)
+    monkeypatch.setattr(resume, "init_chat_model", connect)
+    assert preview(PROFILE, "Skills: SQL", "cv.txt")["skills"] == ["SQL"]

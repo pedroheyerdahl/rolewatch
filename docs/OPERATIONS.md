@@ -8,7 +8,8 @@ Run hosted operator commands inside the Railway environment.
 | --- | --- |
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
 | API, worker | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
-| API, worker | `ROLEWATCH_MODEL` and its provider credentials for model-powered résumé review and job assessment |
+| API, worker | `ROLEWATCH_MODEL` and its provider credentials for model-powered job search and assessment |
+| API | Optional `ROLEWATCH_RESUME_MODEL` for résumé drafts. Set it to `openai:gpt-6-luna` to use Luna with reasoning disabled. An unset value uses `ROLEWATCH_MODEL`. |
 | Worker | Optional `ROLEWATCH_EMPLOYER_DOMAINS` JSON mapping of verified custom hostnames to employer names |
 | Web | `API_ORIGIN` pointing to FastAPI, `ROLEWATCH_AUTH_CALLBACK_URL`, and a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters |
 | Web, API | `WORKOS_CLIENT_ID` and `WORKOS_ISSUER` |
