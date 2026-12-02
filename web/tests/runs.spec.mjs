@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
 test('runs explain partial results and group source failures with expandable details', async ({ page }) => {
   await page.route('**/api/runs', route => route.fulfill({ json: [{
@@ -15,6 +16,8 @@ test('runs explain partial results and group source failures with expandable det
     ],
   }] }));
   await page.goto('/?view=runs');
+  await expect(page.getByText('Completed with issues', { exact: true })).toBeVisible();
+  await expect(page.getByText('Some sources or jobs could not be checked.', { exact: false })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open job inbox' })).toHaveAttribute('href', '/');
   await page.getByText('Run details', { exact: true }).click();
   for (const label of ['1 source rate-limited', '1 source blocked', '2 sources no longer available',
@@ -25,6 +28,33 @@ test('runs explain partial results and group source failures with expandable det
   await expect(raw).toBeHidden();
   await page.getByText('Technical source details', { exact: true }).click();
   await expect(raw).toBeVisible();
+});
+
+test('the inbox shows live search activity and leaves incomplete results in Search runs', async ({ page }) => {
+  await page.clock.install();
+  let phase = 'ready';
+  await page.route('**/api/runs/latest*', route => {
+    const summary = runSummary(phase === 'collecting');
+    return route.fulfill({ json: { ...summary, latest_search: { ...summary.latest, phase } } });
+  });
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([]) }));
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
+  await page.goto('/');
+  await expect(page.getByText('The latest search finished with no roles to review.')).toBeVisible();
+  const activity = page.getByRole('status').filter({ hasText: 'Search in progress' });
+  const runSearch = page.getByRole('button', { name: 'Run search', exact: true });
+  await expect(activity).toHaveCount(0);
+
+  phase = 'collecting';
+  await page.clock.fastForward(30_000);
+  await expect(activity).toBeVisible();
+  await expect(runSearch).toBeDisabled();
+
+  phase = 'partial';
+  await page.clock.fastForward(4_000);
+  await expect(activity).toHaveCount(0);
+  await expect(runSearch).toBeEnabled();
+  await expect(page.getByText(/partial results|latest search was incomplete|completed with issues/i)).toHaveCount(0);
 });
 
 test('Search runs picks up a scheduled search while the page is open', async ({ page }) => {
@@ -50,6 +80,38 @@ test('Search runs picks up a scheduled search while the page is open', async ({ 
   await expect(page.getByRole('button', { name: 'Run search' })).toBeDisabled();
 });
 
+test('a run that finishes between idle polls refreshes the inbox, counts, and open job', async ({ page }) => {
+  await page.clock.install();
+  const job = { ...pollingJob, outcome: 'plausible' };
+  const newJob = { ...job, id: 'new-posting', title: 'Analytics Engineer' };
+  const firstRun = { ...runSummary(false).latest, finished_at: '2026-11-24T12:00:15Z' };
+  let complete = false;
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: {
+    watching: false,
+    latest: complete ? { ...firstRun, created_at: '2026-11-24T13:00:00Z', finished_at: '2026-11-24T13:00:10Z' } : firstRun,
+    latest_search: firstRun,
+  } }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse(complete ? [job, newJob] : [job]) }));
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: {
+    ...emptyMetadata, totals: { review: complete ? 2 : 1 },
+  } }));
+  await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: {
+    ...job, reason: complete ? 'Assessment updated' : 'Original assessment',
+  } }));
+
+  await page.goto('/');
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await expect(detail.getByText('Original assessment', { exact: true })).toBeVisible();
+  const inbox = page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: /Job inbox/ });
+  await expect(inbox).toContainText('1');
+
+  complete = true;
+  await page.clock.fastForward(30_000);
+  await expect(page.getByRole('button', { name: /Analytics Engineer/ })).toBeVisible();
+  await expect(inbox).toContainText('2');
+  await expect(detail.getByText('Assessment updated', { exact: true })).toBeVisible();
+});
+
 test('Search runs shows the outcome of each imported posting link', async ({ page }) => {
   const verified = 'https://jobs.lever.co/acme/imported';
   const unavailable = 'https://example.org/jobs/unavailable';
@@ -69,16 +131,36 @@ test('Search runs shows the outcome of each imported posting link', async ({ pag
   await expect(links.getByText('Fresh page content was unavailable.')).toBeVisible();
 });
 
-test('failed searches are visibly distinct in the inbox and run history', async ({ page }) => {
+test('a failed search shows a temporary link to its history even with jobs in the inbox', async ({ page }) => {
+  await page.clock.install();
   const run = { id: 'failed', kind: 'search', phase: 'error', created_at: '2026-11-26T12:00:00Z', source_failures: [],
-    matches: 0, waiting_for_review: 0, pending_assessments: 0, source_checks: 0, new_versions: 0 };
-  await page.route('**/api/runs/latest*', route => route.fulfill({ json: { watching: false, latest: run } }));
-  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: { jobs: [], total: 0 } }));
-  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: { totals: {}, facets: { title: [], place: [], status: [] } } }));
-  await page.route('**/api/runs', route => route.fulfill({ json: [run] }));
+    finished_at: '2026-11-26T12:00:10Z', matches: 0, waiting_for_review: 0, pending_assessments: 0, source_checks: 0, new_versions: 0 };
+  let phase = 'ready';
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: {
+    watching: phase === 'collecting',
+    latest: phase === 'ready' ? runSummary(false).latest : { ...run, phase, finished_at: phase === 'error' ? run.finished_at : null },
+  } }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([pollingJob]) }));
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
+  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: pollingJob }));
+  await page.route('**/api/runs', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: [run] });
+    phase = 'collecting';
+    return route.fulfill({ status: 202, json: { id: run.id } });
+  });
+
   await page.goto('/');
-  await expect(page.getByText('The latest search failed.', { exact: false })).toHaveClass(/\berror\b/);
-  await page.goto('/?view=runs');
+  await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Run search', exact: true }).click();
+  await expect(page.getByText('Search in progress', { exact: true })).toBeVisible();
+  phase = 'error';
+  await page.clock.fastForward(4_000);
+  const notice = page.getByRole('alert').filter({ hasText: 'Search failed' });
+  await expect(notice.getByRole('link', { name: 'Search runs' })).toHaveAttribute('href', '/?view=runs');
+  await page.clock.fastForward(10_000);
+  await expect(notice).toHaveCount(0);
+
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Search runs' }).click();
   const failed = page.getByText('This search could not finish.', { exact: false });
   await expect(failed).toHaveClass(/\berror\b/);
   await expect(failed.getByRole('link', { name: 'Run search again' })).toBeVisible();

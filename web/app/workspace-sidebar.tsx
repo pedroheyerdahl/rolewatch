@@ -23,6 +23,7 @@ export function WorkspaceSidebar({ section, queue, setup, totals, signOutAction 
           aria-current={section === 'jobs' && queue === id ? 'page' : undefined}>
           {label}{totals && <span className="nav-count">{totals[id]}</span>}
         </WorkspaceLink>)}
+        <WorkspaceLink href="/?view=runs" aria-current={section === 'runs' ? 'page' : undefined}>Search runs</WorkspaceLink>
       </div>
       <WorkspaceLink href="/?view=profile" className="settings-link"
         aria-current={setup ? 'page' : undefined}>Settings</WorkspaceLink>

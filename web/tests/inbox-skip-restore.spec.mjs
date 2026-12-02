@@ -6,6 +6,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('skip and restore dialogs send the chosen reason and offer undo', async ({ page }) => {
+  await page.clock.install();
   const job = { ...pollingJob, outcome: 'plausible' };
   let skipped = false;
   const currentJob = () => ({ ...job, status: skipped ? 'Decided not to apply' : job.status });
@@ -40,7 +41,16 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   await dialog.getByRole('combobox', { name: 'Reason' }).selectOption({ label: 'Possible duplicate' });
   await dialog.getByRole('button', { name: 'Skip role' }).click();
-  await expect(page.getByText('Moved to Skipped.')).toBeVisible();
+  const moved = page.getByRole('status').filter({ hasText: 'Moved to Skipped.' });
+  await expect(moved).toBeVisible();
+  const undo = moved.getByRole('button', { name: 'Undo' });
+  await expect(undo).toBeEnabled();
+  await undo.focus();
+  await page.clock.fastForward(10_000);
+  await expect(undo).toBeFocused();
+  await page.getByRole('button', { name: 'Run search', exact: true }).focus();
+  await page.clock.fastForward(10_000);
+  await expect(moved).toHaveCount(0);
 
   await page.getByRole('link', { name: 'Skipped', exact: true }).click();
   await detail.getByRole('button', { name: 'Restore with reason' }).click();
@@ -53,6 +63,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
 });
 
 test('restores a screened job in one click and shows its original evidence', async ({ page }) => {
+  await page.clock.install();
   const evidence = [{ quote: 'Build billing and account settings', fact_ids: [] }];
   const screening = { outcome: 'excluded', reason: 'The work is outside the target.', evidence };
   const screened = { ...pollingJob, ...screening, screened_out: true };
@@ -73,7 +84,10 @@ test('restores a screened job in one click and shows its original evidence', asy
   await page.goto('/?queue=screened_out');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await detail.getByRole('button', { name: 'Restore to inbox', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Restored to Job inbox.' })).toBeVisible();
+  const restored = page.getByRole('status').filter({ hasText: 'Restored to Job inbox.' });
+  await expect(restored).toBeVisible();
+  await page.clock.fastForward(10_000);
+  await expect(restored.getByRole('button', { name: 'Undo' })).toBeEnabled();
   await page.getByRole('link', { name: 'Job inbox', exact: true }).click();
   await detail.getByText('Original screening before restore').click();
   await expect(detail.getByText(evidence[0].quote, { exact: true })).toBeVisible();
