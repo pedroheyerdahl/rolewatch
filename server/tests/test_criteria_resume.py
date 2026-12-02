@@ -3,7 +3,7 @@ import os
 import pytest
 
 from rolewatch.criteria import SearchCriteria, migrate_work_criteria, criteria_from
-from rolewatch.resume import ResumeImport, merge, preview, profile_facts, statements
+from rolewatch.resume import ResumeImport, merge, preview, statements
 
 TEXT = """Skills
 • Rust, robotics and machine learning benchmarks
@@ -387,12 +387,43 @@ def test_reimport_refreshes_unchanged_work_and_its_matching_evidence():
     assert [fact['text'] for fact in updated['facts'] if fact['id'].startswith('work-')] == [responsibility]
 
 
-def test_work_projection_rejects_extra_responsibilities_instead_of_ignoring_them():
-    facts = [{"id": f"skill-{index}", "text": f"Skill: Fixture {index}"} for index in range(79)]
-    role = {"id": "example", "responsibilities": ["Built the first service.", "Built the second service."]}
-    assert len(profile_facts({"facts": facts, "work_history": [{**role, "responsibilities": role["responsibilities"][:1]}]})) == 80
-    with pytest.raises(ValueError, match="80 skills and experience"):
-        profile_facts({"facts": facts, "work_history": [role]})
+@pytest.mark.skipif(not os.getenv("ROLEWATCH_TEST_DB_URL"), reason="requires a disposable Postgres database")
+def test_resume_import_and_profile_save_keep_more_than_eighty_facts(monkeypatch):
+    from contextlib import nullcontext
+
+    from fastapi.testclient import TestClient
+
+    from rolewatch import api
+    from rolewatch.store import db, initialize
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
+    skills = [f"Tool {index}" for index in range(60)]
+    responsibilities = [f"Built and operated production service number {index}." for index in range(22)]
+    text = "Skills\n" + ", ".join(skills) + "\nWork History\nStaff Engineer | Example Company\n"
+    text += "\n".join(f"• {statement}" for statement in responsibilities)
+
+    initialize()
+    with db() as conn:
+        monkeypatch.setattr(api, "db", lambda: nullcontext(conn))
+        client = TestClient(api.app)
+        preview_response = client.post("/api/profile/resume/preview", content=text.encode(), headers={
+            "Content-Type": "text/plain", "X-Resume-Name": "resume.txt",
+        })
+        assert preview_response.status_code == 200, preview_response.text
+        draft = preview_response.json()
+        response = client.put("/api/profile/resume", json={
+            **draft, "candidates": draft["unassigned_candidates"],
+        })
+        assert response.status_code == 200, response.text
+        profile = response.json()
+        expected = {f"Skill: {skill}" for skill in skills} | set(responsibilities)
+        assert expected <= {fact["text"] for fact in profile["facts"]}
+
+        response = client.put("/api/profile", json=profile)
+        assert response.status_code == 200, response.text
+        assert client.get("/api/profile").json()["facts"] == profile["facts"]
+        conn.rollback()
 
 
 def test_pdf_ligatures_do_not_hide_section_headings():

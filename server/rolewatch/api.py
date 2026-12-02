@@ -86,7 +86,7 @@ class Fact(BaseModel):
 
 
 class Profile(BaseModel):
-    facts: list[Fact] = Field(max_length=80)
+    facts: list[Fact]
     languages: list[str] = Field(max_length=20)
     missing_skills: list[Term] | None = Field(default=None, max_length=80)
     work_history: list[resume.WorkRole] | None = Field(default=None, max_length=40)
@@ -644,10 +644,7 @@ def update_profile(profile: Profile):
             rows = getattr(profile, key)
             if rows is not None:
                 saved[key] = [row.model_dump() for row in rows]
-        try:
-            saved["facts"] = resume.profile_facts(saved)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+        saved["facts"] = resume.profile_facts(saved)
         update_skill_gaps(saved, profile.missing_skills)
         save_profile(conn, saved)
     return public_profile(saved)
