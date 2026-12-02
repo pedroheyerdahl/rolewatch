@@ -158,8 +158,6 @@ def detail_board_lead(parts, path):
         # Some Workday public URLs append the posting revision to a requisition.
         req = re.sub(r"^([A-Za-z]+\d+)-\d+$", r"\1", req)
         kind, name, board = "workday", tenant[1], f"https://{host}/wday/cxs/{tenant[1]}/{site}/jobs"
-    elif (tenant := _BREEZY_HOST.fullmatch(host)) and (match := _BREEZY_POSTING.fullmatch(path)):
-        kind, name, board, req = "breezy", tenant[1], f"https://{host}/json", match[2]
     elif host == "www.onstrider.com" and (match := _STRIDER_POSTING.fullmatch(path)):
         kind, name, board, req = "strider", "Strider", "https://www.onstrider.com/jobs", match[1]
     elif _TEAMTAILOR_HOST.fullmatch(host) and (match := _TEAMTAILOR_POSTING.fullmatch(path)):
@@ -436,50 +434,6 @@ def _workday_detail(source, path):
             "first_published": info.get("startDate"), "timeType": info.get("timeType")}
 
 
-class _BreezyDescription(_VisibleText):
-    def __init__(self):
-        super().__init__()
-        self.depth = 0
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "div" and (self.depth or "description" in (dict(attrs).get("class") or "").split()):
-            self.depth += 1
-        if self.depth:
-            super().handle_starttag(tag, attrs)
-
-    def handle_endtag(self, tag):
-        if self.depth:
-            super().handle_endtag(tag)
-            if tag == "div":
-                self.depth -= 1
-
-    def handle_data(self, data):
-        if self.depth:
-            super().handle_data(data)
-
-
-def _breezy_detail(source, row):
-    slug = row.get("friendly_id")
-    match = _BREEZY_POSTING.fullmatch(f"/p/{slug}")
-    if not match or match[2] != row.get("id") or not row.get("name"):
-        raise ValueError("Invalid Breezy listing identity")
-    url = source["url"][:-len("/json")] + match[0]
-    parser = _BreezyDescription()
-    parser.feed(_fetch(url, "text/html").decode("utf-8", errors="replace"))
-    parser.close()
-    description = _plain("".join(parser.parts))
-    if not description:
-        raise ValueError("Breezy opening lacks a published description")
-    locations = [loc for loc in (row.get("locations") or [row.get("location")]) if isinstance(loc, dict)]
-    places = [_plain(loc.get("name") or (loc.get("country") or {}).get("name")) for loc in locations]
-    remote = [place for place, loc in zip(places, locations)
-              if loc.get("is_remote") is True and not _OFFICE.search(str(loc.get("remote_details")).casefold())]
-    workplace = "Remote" if remote else ("OnSite" if locations and all(loc.get("is_remote") is False for loc in locations) else None)
-    return {**row, "title": row["name"], "url": url, "description": description,
-            "place_labels": places, "screening_locations": remote or places,
-            "workplaceType": workplace, "first_published": row.get("published_date")}
-
-
 class _JobBoardHTML(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -634,12 +588,6 @@ def _collect_detail_board(source, exact_urls, known_urls, residence):
             return _normalize_board_rows(source, _teamtailor_feed(source))
         targets = sorted(exact.values())
         fetch = lambda path: _structured_job_detail(source, path)
-    elif kind == "breezy":
-        rows = _fetch_json(board)
-        if not isinstance(rows, list) or not all(isinstance(row, dict) and row.get("id") for row in rows):
-            raise ValueError("Invalid Breezy board response")
-        targets = [row for row in rows if not exact_urls or row["id"] in exact]
-        fetch = lambda row: _breezy_detail(source, row)
     elif kind == "workday":
         targets = {path.split("/job/", 1)[1] for path in exact.values()}
         if not exact_urls:
@@ -867,8 +815,6 @@ def _salary(kind, raw, residence="BR"):
         return adapter.salary(raw, residence)
     if kind in ("teamtailor", "strider") or kind in _CAREER_INDEXES:
         return _structured_salary(raw.get("baseSalary"))
-    if kind == "breezy" and isinstance(raw.get("salary"), str):
-        return _plain(raw["salary"]) or "Not disclosed", None
     return "Not disclosed", None
 
 
@@ -1079,9 +1025,72 @@ class _SmartRecruitersAdapter(_DetailAdapter):
                 "place_labels": [label], "workplaceType": workplace, "first_published": data.get("releasedDate")}
 
 
+class _BreezyAdapter(_DetailAdapter):
+    kind = "breezy"
+
+    def lead(self, parts, path):
+        host = parts.hostname
+        if (tenant := _BREEZY_HOST.fullmatch(host)) and (match := _BREEZY_POSTING.fullmatch(path)):
+            return _board_lead(self.kind, tenant[1], f"https://{host}/json", match[2])
+        return None
+
+    def detail_targets(self, source, exact, residence, *, exact_only):
+        rows = _fetch_json(source["url"])
+        if not isinstance(rows, list) or not all(isinstance(row, dict) and row.get("id") for row in rows):
+            raise ValueError("Invalid Breezy board response")
+        return [row for row in rows if not exact_only or row["id"] in exact]
+
+    def salary(self, raw, residence):
+        text = _plain(raw["salary"]) if isinstance(raw.get("salary"), str) else ""
+        return text or "Not disclosed", None
+
+    class _Description(_VisibleText):
+        def __init__(self):
+            super().__init__()
+            self.depth = 0
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "div" and (self.depth or "description" in (dict(attrs).get("class") or "").split()):
+                self.depth += 1
+            if self.depth:
+                super().handle_starttag(tag, attrs)
+
+        def handle_endtag(self, tag):
+            if self.depth:
+                super().handle_endtag(tag)
+                if tag == "div":
+                    self.depth -= 1
+
+        def handle_data(self, data):
+            if self.depth:
+                super().handle_data(data)
+
+    def fetch_detail(self, source, row):
+        slug = row.get("friendly_id")
+        match = _BREEZY_POSTING.fullmatch(f"/p/{slug}")
+        if not match or match[2] != row.get("id") or not row.get("name"):
+            raise ValueError("Invalid Breezy listing identity")
+        url = source["url"][:-len("/json")] + match[0]
+        parser = self._Description()
+        parser.feed(_fetch(url, "text/html").decode("utf-8", errors="replace"))
+        parser.close()
+        description = _plain("".join(parser.parts))
+        if not description:
+            raise ValueError("Breezy opening lacks a published description")
+        locations = [loc for loc in (row.get("locations") or [row.get("location")]) if isinstance(loc, dict)]
+        places = [_plain(loc.get("name") or (loc.get("country") or {}).get("name")) for loc in locations]
+        remote = [place for place, loc in zip(places, locations)
+                  if loc.get("is_remote") is True and not _OFFICE.search(str(loc.get("remote_details")).casefold())]
+        workplace = "Remote" if remote else ("OnSite" if locations and all(loc.get("is_remote") is False for loc in locations) else None)
+        return {**row, "title": row["name"], "url": url, "description": description,
+                "place_labels": places, "screening_locations": remote or places,
+                "workplaceType": workplace, "first_published": row.get("published_date")}
+
+
 ADAPTERS: dict[str, Adapter] = {
     adapter.kind: adapter for adapter in (
         _AshbyAdapter(), _GreenhouseAdapter(), _LeverAdapter(), _WorkableAdapter(),
         _SmartRecruitersAdapter(),
+        _BreezyAdapter(),
     )
 }
