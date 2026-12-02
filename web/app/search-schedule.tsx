@@ -70,7 +70,7 @@ export function SearchSchedule() {
           <option value="paused">Paused</option>
           <option value="daily">Daily</option>
           <option value="weekly">Weekly</option>
-          <option value="interval">Every N hours</option>
+          <option value="interval">Every 1–24 hours</option>
           <option value="once">Once</option>
           <option value="cron">Cron</option>
         </select>

@@ -26,7 +26,7 @@ With the default Compose setup, set `OPENAI_API_KEY` and set `ROLEWATCH_MODEL` t
 
 Custom web postings need both quoted evidence and a trusted employer host. Scale AI and dbt Labs have built-in entries. To verify other custom sites, set `ROLEWATCH_EMPLOYER_DOMAINS` on the worker to a JSON object mapping independently verified hostnames to employer names, for example `{"careers.example.com":"Example Company"}`. Supported job boards use their own verification paths. Unknown custom hosts remain unverified.
 
-When a model is configured, résumé import sends résumé text to the model provider. You can review original excerpts and edit the rewritten experience before saving it for job matching. Screening sends the posting and your saved structured profile. Search target suggestions send your prompt and relevant profile experience. Provider calls can incur charges.
+When you choose a résumé file, Rolewatch sends its extracted text, including any contact details, to the configured AI service to draft your profile. You can compare rewritten experience with original excerpts and edit the draft before saving it for job matching. AI screening sends the posting and your saved profile to the service. Search target suggestions send any instructions you enter and relevant profile details. Provider calls can incur charges.
 
 ## Bring your own sources and history
 

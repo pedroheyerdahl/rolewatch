@@ -450,5 +450,5 @@ def test_model_import_accepts_registered_nurse_role(monkeypatch):
 
 def test_resume_preview_requires_configured_model(monkeypatch):
     monkeypatch.delenv('ROLEWATCH_MODEL')
-    with pytest.raises(RuntimeError, match='Configure a model'):
+    with pytest.raises(RuntimeError, match='add your experience manually in Profile'):
         preview(PROFILE, 'Registered Nurse at Central Hospital', 'cv.txt')

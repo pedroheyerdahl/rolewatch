@@ -13,7 +13,6 @@ export function PayRange({ criteria, onChange }: { criteria: Criteria; onChange:
 
   return <section className="criteria-group">
     <h3>Pay range</h3>
-    <p>Set the lowest pay you’d consider and an optional target, in USD.</p>
     <div className="criteria-pay">
       <label>Pay period
         <select value={criteria.pay_period}
@@ -34,6 +33,6 @@ export function PayRange({ criteria, onChange }: { criteria: Criteria; onChange:
         min={0} max={maximum} step={monthly ? 100 : 1000} value={target || 0}
         onChange={event => update('salary_target', Math.min(10_000_000 / divisor, Math.max(minimum || 1, Number(event.target.value))))} />
     </div>
-    <p className="field-help">Rolewatch screens out jobs with a comparable published maximum below your minimum.</p>
+    <p className="field-help">Rolewatch screens out jobs on pay if the highest published base pay that applies to you is below your minimum. Jobs with missing or unclear pay can still appear in your inbox.</p>
   </section>;
 }

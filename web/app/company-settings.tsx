@@ -29,7 +29,7 @@ export function CompanySettings() {
     {settings && <>
       <section className="criteria-group" aria-labelledby="watch-heading">
         <h2 id="watch-heading">Companies to watch</h2>
-        <p>Rolewatch checks these job boards each time it searches. Add a supported careers page or a job link from it.</p>
+        <p>Paste a job board URL or a posting from that board. Rolewatch checks the whole board on each search. Supported boards include Greenhouse, Lever, and Ashby.</p>
         <form className="brief-add" onChange={() => { if (!busy) change.reset(); }} onSubmit={event => {
           event.preventDefault();
           change.mutate({ section: 'watch', action: async () => {
@@ -53,7 +53,7 @@ export function CompanySettings() {
       </section>
       <section className="criteria-group" aria-labelledby="block-heading">
         <h2 id="block-heading">Companies to block</h2>
-        <p>Use the company name as it appears on its jobs. Blocked companies are removed from your review queues.</p>
+        <p>Enter the company name as it appears on the posting to hide its jobs from the Job inbox and Screened out.</p>
         <form className="brief-add" onChange={() => { if (!busy) change.reset(); }} onSubmit={event => {
           event.preventDefault();
           change.mutate({ section: 'block', action: async () => {

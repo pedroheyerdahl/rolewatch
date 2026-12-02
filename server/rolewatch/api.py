@@ -735,7 +735,7 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
     model = os.getenv("ROLEWATCH_MODEL", "").strip()
     if not model:
         http_request.state.reason = "model_unconfigured"
-        raise HTTPException(503, "AI suggestions are unavailable until a search model is configured.")
+        raise HTTPException(503, "AI suggestions are unavailable. You can enter your own titles and responsibilities below.")
     with db() as conn:
         data = profile_data(conn)
     if not any(data.get(key) for key in ("facts", "work_history", "education", "certifications")):
@@ -746,7 +746,7 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
             return suggest_search_targets(model, data, request.prompt)
     except (OpenAIError, ValueError) as exc:
         http_request.state.reason = "suggestions_failed"
-        raise HTTPException(502, "AI could not suggest search targets. Try again.") from exc
+        raise HTTPException(502, "Could not suggest search targets. Try again or enter your own titles and responsibilities.") from exc
 
 
 @app.put("/api/criteria")
@@ -792,7 +792,9 @@ async def create_resume_preview(request: Request):
     async for chunk in request.stream():
         if len(body) + len(chunk) > limit:
             request.state.reason = "resume_too_large"
-            raise HTTPException(413, "The résumé exceeds the import size limit.")
+            detail = ("The résumé exceeds the import size limit." if content_type == "application/json"
+                      else "Choose a résumé file that is 5 MB or smaller.")
+            raise HTTPException(413, detail)
         body.extend(chunk)
     phase = "parse"
     try:
@@ -803,7 +805,10 @@ async def create_resume_preview(request: Request):
             text = await run_in_threadpool(resume.docx_text, bytes(body))
             filename = unquote(request.headers.get("x-resume-name", "Résumé.docx"))
         elif content_type == "text/plain":
-            text = bytes(body).decode("utf-8-sig")
+            try:
+                text = bytes(body).decode("utf-8-sig")
+            except UnicodeDecodeError as exc:
+                raise ValueError("Save the TXT file with UTF-8 encoding and upload it again.") from exc
             filename = unquote(request.headers.get("x-resume-name", "Résumé.txt"))
         else:
             data = json.loads(body)

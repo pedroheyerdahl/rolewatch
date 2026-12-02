@@ -65,7 +65,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
       method: 'POST', headers: { 'Content-Type': mime[extension], 'X-Resume-Name': encodeURIComponent(file.name) }, body: file,
     });
     if (![result.skills, result.languages, result.work_history, result.education, result.certifications, result.unassigned_candidates]
-      .some(values => values?.length)) throw new Error('No profile information could be read from this file.');
+      .some(values => values?.length)) throw new Error('No profile details were found. Try a different file or add your experience manually.');
     setPreview(result);
   }
   async function saveImport(result: ParsedResume) {
@@ -109,8 +109,8 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
       runAction({ section: 'resume', perform: () => saveImport(preview) });
     }}>
       <fieldset className="form-controls" disabled={busy}>
-        <h2>Review résumé</h2><p>{preview.filename}</p>
-        <p>Edit the experience Rolewatch will use for job matching.</p>
+        <h2>Review profile draft</h2><p>{preview.filename}</p>
+        <p>Check that the draft reflects your experience. Open <strong>Original résumé wording</strong> where available to compare it with the draft.</p>
         {([['skills', 'Skills', 'skill'], ['languages', 'Languages', 'language']] as const).map(([field, label, term]) =>
           <div key={field}><h3>{label}</h3>
             {preview[field].length ? <ul className="skill-chips">{preview[field].map(item => <li key={item}>{item}
@@ -133,24 +133,25 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
             {candidate.source !== candidate.text && <ResumeQuotes quotes={[candidate.source]} />}
           </div>)}
         </details>}
-        <button type="submit" aria-describedby={resumeError ? 'resume-save-error' : undefined}>Import résumé</button>{' '}
+        <button type="submit" aria-describedby={resumeError ? 'resume-save-error' : undefined}>Save to profile</button>{' '}
         <button type="button" className="quiet" onClick={() => { resetAction(); setPreview(null); }}>Cancel</button>
         {resumeError && <div id="resume-save-error" className="error" role="alert">{resumeError}</div>}
       </fieldset>
     </form> : <>
+    <p className="field-help">For AI screening, Rolewatch sends your saved profile and job postings to its AI service to assess job fit.</p>
     <section className="resume-import"><h2>Import from your résumé</h2>
-      <p>Choose a PDF, DOCX, or TXT file to review suggested work history, skills, and education. When configured, your résumé is sent to the model provider.</p>
+      <p id="resume-upload-help">Use a PDF with selectable text, a DOCX, or a TXT file. Choosing a file sends its text, including any contact details, to the AI service to draft your work history, skills, and other profile details. You can review the draft before saving or fill in your profile below.</p>
       {profile.resume && <>
         <p className="resume-filename">Last imported · {profile.resume.filename}</p>
         <p><WorkspaceLink href={guidedSetup ? '/?view=criteria&onboarding=1' : '/?view=criteria'}>Review search preferences</WorkspaceLink></p>
       </>}
       {dirty && <p>Save your profile edits before importing a résumé.</p>}
       <label className="button-link resume-file-button">Choose résumé<input className="sr-only" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" disabled={busy || dirty}
-        aria-describedby={resumeError ? 'resume-preview-error' : undefined} onChange={event => {
+        aria-describedby={resumeError ? 'resume-upload-help resume-preview-error' : 'resume-upload-help'} onChange={event => {
           const file = event.currentTarget.files?.[0];
           if (file) runAction({ section: 'resume', perform: () => previewFile(file) });
           event.currentTarget.value = '';
-        }} /></label> {busy && isResumeAction && <span role="status">Working…</span>}
+        }} /></label> {busy && isResumeAction && <span role="status">Preparing your profile draft…</span>}
       {resumeError && <div id="resume-preview-error" className="error" role="alert">{resumeError}</div>}
       {message && isResumeAction && <div className="notice" role="status">{message}</div>}
     </section>
@@ -168,7 +169,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
       </li>)}</ul> : <p>No skills added yet.</p>}
     </section>
     <section className="manual-facts"><h2>Skills you don’t have</h2>
-      <p>List skills you want Rolewatch to flag when a job requires them.</p>
+      <p>Rolewatch can screen out a job if it requires a skill you list here.</p>
       <form onSubmit={event => {
         event.preventDefault();
         const name = missingSkill.trim();
@@ -210,8 +211,8 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
       <details className="manual-facts"><summary>Other experience ({experience.length})</summary>
         <button type="button" className="quiet" onClick={() => editProfile({ facts: [...profile.facts, { id: `manual-${crypto.randomUUID()}`, text: '' }] })}>Add experience</button>
         <div className="fact-editor">{experience.map((fact, index) => <div className="fact-edit-row" key={fact.id}>
-          <label>Fact text<input value={fact.text} required minLength={5} onChange={(event) => editProfile({ facts: profile.facts.map((row) => row.id === fact.id ? { ...row, text: event.target.value } : row) })} /></label>
-          <button className="icon" type="button" aria-label={`Remove fact ${index + 1}`} onClick={() => editProfile({ facts: profile.facts.filter((row) => row.id !== fact.id) })}>×</button>
+          <label>Experience<input value={fact.text} required minLength={5} onChange={(event) => editProfile({ facts: profile.facts.map((row) => row.id === fact.id ? { ...row, text: event.target.value } : row) })} /></label>
+          <button className="icon" type="button" aria-label={`Remove experience ${index + 1}`} onClick={() => editProfile({ facts: profile.facts.filter((row) => row.id !== fact.id) })}>×</button>
         </div>)}</div></details><button type="submit">Save profile</button>
       {sectionError('profile') && <div className="error" role="alert">{sectionError('profile')}</div>}
       {message && action?.section === 'profile' && <p className="notice" role="status">{message}</p>}
