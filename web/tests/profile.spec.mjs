@@ -13,39 +13,69 @@ async function mockResumePreview(page) {
   } }));
 }
 
-test('shows a résumé preview error below the file picker and clears it on retry', async ({ page }) => {
+test('keeps the selected résumé available when autofill fails', async ({ page }) => {
   const message = 'Could not prepare a résumé draft. Try again or add your experience manually in Profile.';
   await page.route(previewURL, route => route.fulfill({ status: 503, json: { detail: message } }));
   await page.goto('/?view=profile');
   const picker = page.getByLabel('Choose résumé');
-  await expect(picker).toHaveAccessibleDescription(/choosing a file sends its text.*to the AI service/i);
+  const disclosure = /autofill profile sends the résumé text, including any contact details, to Rolewatch’s AI service/i;
+  await expect(picker).toHaveAccessibleDescription(disclosure);
   await picker.setInputFiles(resumeText);
-  const error = page.locator('.resume-file-button ~ [role=alert]');
+  const autofill = page.getByRole('button', { name: 'Autofill profile' });
+  await expect(autofill).toHaveAccessibleDescription(disclosure);
+  await autofill.click();
+  const error = page.getByRole('region', { name: 'Résumé', exact: true }).getByRole('alert');
   await expect(error).toHaveText(message);
   await expect(error).toHaveClass(/\berror\b/);
-  await expect(picker).toHaveAccessibleDescription(/Could not prepare a résumé draft.*in Profile\.$/);
+  await expect(autofill).toHaveAccessibleDescription(/Could not prepare a résumé draft.*in Profile\.$/);
   await page.unroute(previewURL);
   await mockResumePreview(page);
-  await picker.setInputFiles(resumeText);
+  await autofill.click();
   await expect(page.getByRole('heading', { name: 'Review profile draft' })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: message })).toHaveCount(0);
 });
 
-test('shows a résumé save error below the import button and clears it on cancel', async ({ page }) => {
+test('shows résumé save progress and keeps the selected file when review is canceled', async ({ page }) => {
   const message = 'Keep at most 40 entries in each résumé section.';
-  await page.route('**/api/profile/resume', route => route.fulfill({ status: 422, json: { detail: message } }));
+  const { promise: saving, resolve: releaseSave } = Promise.withResolvers();
+  await page.route('**/api/profile/resume', async route => {
+    await saving;
+    return route.fulfill({ status: 422, json: { detail: message } });
+  });
   await mockResumePreview(page);
   await page.goto('/?view=profile');
   await page.getByLabel('Choose résumé').setInputFiles(resumeText);
+  await page.getByRole('button', { name: 'Autofill profile' }).click();
   const submit = page.getByRole('button', { name: 'Save to profile' });
   await submit.click();
-  const error = page.locator('.resume-preview button[type=submit] ~ [role=alert]');
+  try {
+    await expect(page.getByRole('status').filter({ hasText: 'Saving résumé details' })).toBeVisible();
+    await expect(submit).toBeDisabled();
+  } finally {
+    releaseSave();
+  }
+  const error = page.getByRole('region', { name: 'Résumé', exact: true }).getByRole('alert');
   await expect(error).toHaveText(message);
   await expect(error).toHaveClass(/\berror\b/);
   await expect(submit).toHaveAccessibleDescription(message);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(page.getByLabel('Choose résumé')).toBeVisible();
+  await expect(page.getByLabel('Choose another résumé')).toBeVisible();
+  await expect(page.getByText('resume.txt', { exact: true })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: message })).toHaveCount(0);
+});
+
+test('saves the dismissed skill by name when the last suggestion is removed', async ({ page }) => {
+  await mockResumePreview(page);
+  await page.route('**/api/profile/resume', route => route.fulfill({ json: { facts: [], languages: [] } }));
+  await page.goto('/?view=profile');
+  await page.getByLabel('Choose résumé').setInputFiles(resumeText);
+  await page.getByRole('button', { name: 'Autofill profile' }).click();
+  await page.getByRole('button', { name: 'Remove suggested skill Python' }).click();
+  const save = page.waitForRequest('**/api/profile/resume');
+  await page.getByRole('button', { name: 'Save to profile' }).click();
+  const payload = (await save).postDataJSON();
+  expect(payload.dismissed_skills).toEqual(['Python']);
+  expect(payload).not.toHaveProperty('skills');
 });
 
 test('imports a PDF résumé into editable profile fields', async ({ page, request }) => {
@@ -56,8 +86,12 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
     expect(reset.ok()).toBe(true);
     await page.goto('/?view=profile&onboarding=1');
     const experience = 'Built production retrieval services and shipped a hybrid search API.';
-    await page.route('**/api/profile/resume/preview', async route => {
+    const { promise: previewReady, resolve: releasePreview } = Promise.withResolvers();
+    let previewRequests = 0;
+    await page.route(previewURL, async route => {
+      previewRequests++;
       expect(route.request().postDataBuffer()?.subarray(0, 4).toString()).toBe('%PDF');
+      await previewReady;
       return route.fulfill({ json: {
         filename: 'resume.pdf', unassigned_candidates: [],
         skills: ['Python', 'Qdrant'], languages: ['English'],
@@ -68,22 +102,44 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
       } });
     });
     const document = await page.context().newPage();
-    await document.setContent(`<main style="font: 14px sans-serif">${[
-      'Work History', 'Staff Engineer', 'Example Co, Remote 2020 – Present', `• ${experience}`,
-      'Developer', 'Example Studio', 'Jan 2018 - Dec 2019', '• Developed data services for the reporting team.',
-      'Skills', 'Data platforms: Python, Qdrant', 'Education', 'Example University', 'BSc Computer Science',
-      'Certifications', 'AWS Solutions Architect', 'Languages: English (fluent)',
-    ].map(line => `<div>${line}</div>`).join('')}</main>`);
+    await document.setContent(`<p>${experience}</p>`);
     const resume = await document.pdf({ format: 'A4' });
     await document.close();
-    await page.locator('input[type=file]').setInputFiles({ name: 'resume.pdf', mimeType: 'application/pdf', buffer: resume });
+    const files = await page.evaluateHandle(bytes => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], 'resume.pdf', { type: 'application/pdf' }));
+      return data;
+    }, [...resume]);
+    await page.locator('.resume-dropzone').dispatchEvent('drop', { dataTransfer: files });
+    await files.dispose();
+    await expect(page.getByText('resume.pdf', { exact: true })).toBeVisible();
+    const currentStep = page.getByRole('list', { name: 'Résumé autofill steps' }).locator('[aria-current=step]');
+    await expect(currentStep).toHaveText('Autofill profile');
+    expect(previewRequests).toBe(0);
+    const autofill = page.getByRole('button', { name: 'Autofill profile' });
+    await autofill.click();
+    try {
+      await expect(page.getByRole('status').filter({ hasText: 'Reading résumé' })).toBeVisible();
+      await expect(autofill).toBeDisabled();
+    } finally {
+      releasePreview();
+    }
     await expect(page.getByRole('heading', { name: 'Review profile draft' })).toBeVisible();
+    await expect(currentStep).toHaveText('Review and save');
+    const pythonChip = page.getByRole('listitem').filter({ hasText: 'Python' });
+    const removePython = pythonChip.getByRole('button', { name: 'Remove suggested skill Python' });
+    await expect(pythonChip).toHaveCSS('list-style-type', 'none');
+    await expect(removePython).toHaveCSS('width', '24px');
+    await expect(removePython).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await removePython.click();
+    await expect(pythonChip).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Work history' }).getByRole('group', { name: 'Staff Engineer', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Save to profile' }).click();
-    await expect(page.locator('.resume-file-button ~ [role=status]').filter({ hasText: 'Résumé imported.' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Résumé imported.' })).toBeVisible();
     const role = page.getByRole('group', { name: 'Staff Engineer', exact: true });
     await expect(role.getByLabel('Responsibilities')).toHaveValue(experience);
     await expect(page.getByRole('button', { name: 'Remove Qdrant', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove Python', exact: true })).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Education' }).getByLabel('School')).toHaveValue('Example University');
     await expect(page.getByRole('region', { name: 'Certifications' }).getByLabel('Certification')).toHaveValue('AWS Solutions Architect');
     await role.getByLabel('Company').fill('Example Co Ltd');
@@ -119,6 +175,7 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
   await page.getByLabel('Choose résumé').setInputFiles({
     name: 'resume.txt', mimeType: 'text/plain', buffer: Buffer.from(original),
   });
+  await page.getByRole('button', { name: 'Autofill profile' }).click();
   const review = page.getByRole('group', { name: role.title, exact: true });
   await expect(review.getByLabel('Responsibilities')).toHaveValue(rewrite);
   await review.getByText('Original résumé wording').click();
@@ -128,6 +185,8 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
   const save = page.waitForRequest(request => new URL(request.url()).pathname === '/api/profile/resume');
   await page.getByRole('button', { name: 'Save to profile' }).click();
   const payload = (await save).postDataJSON();
+  expect(payload).not.toHaveProperty('skills');
+  expect(payload).not.toHaveProperty('dismissed_skills');
   expect(payload.work_history[0].responsibilities).toEqual([edited]);
   expect(payload.work_source_quotes).toEqual({ [role.id]: [original] });
   expect(payload.candidates).toEqual([{ ...candidate, text: 'Maintained our reporting models in dbt.' }]);

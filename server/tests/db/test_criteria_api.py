@@ -83,6 +83,18 @@ def test_resume_txt_and_docx_preview_uploads(api_client, resume_model):
         assert response.json()['skills'] == ['Python', 'SQL']
 
 
+def test_resume_dismissal_preserves_unreviewed_and_manual_skills(api_client):
+    manual = {"id": "skill-manual-fixture", "text": "Skill: Rust"}
+    assert api_client.put("/api/profile", json={"facts": [manual], "languages": []}).status_code == 200
+    path = "/api/profile/resume"
+    assert api_client.put(path, json={"candidates": [], "skills": ["Python", "SQL"]}).status_code == 200
+
+    response = api_client.put(path, json={"candidates": [], "dismissed_skills": ["python", "rust"]})
+    assert response.status_code == 200
+    saved = api_client.get("/api/profile").json()
+    assert {fact["text"] for fact in saved["facts"]} == {"Skill: Rust", "Skill: SQL"}
+
+
 def test_criteria_change_reversions_existing_location_for_new_residence(conn, api_client):
     from rolewatch.store import digest, enqueue_run, record_presence, version_posting
     profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}
