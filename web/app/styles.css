@@ -138,6 +138,7 @@ input,textarea { min-width:0; } textarea { resize:vertical; }
 .list-heading select { border:0; padding:4px; background:transparent; font-weight:600; }
 .workspace { display:grid; grid-template-columns:minmax(230px,.83fr) minmax(300px,1.22fr); border:1px solid var(--line); background:var(--surface); border-radius:var(--radius-frame); }
 .jobs-list { min-width:0; border-right:1px solid var(--line); }
+.jobs-list:only-child { grid-column:1 / -1; border-right:0; }
 .job { display:block; width:100%; text-align:left; color:var(--ink); background:transparent; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:16px 18px; font-weight:400; }
 .job:first-child { border-top-left-radius:var(--radius-frame); }.job.chosen { background:var(--job-selected-surface); box-shadow:inset 3px 0 var(--job-selected-line); }
 .job h3 { font-size:17px; margin:6px 0; letter-spacing:-.02em; }.job>p { font-size:var(--text-meta); margin:6px 0 0; color:var(--muted); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }

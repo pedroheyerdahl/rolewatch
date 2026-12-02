@@ -267,6 +267,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const checklistOwnsSearch = showChecklist && jobs?.length === 0 && !filtered && !onboarding.search_completed;
   const firstRunEmpty = showChecklist && jobs?.length === 0 && !filtered && !latest;
   const activity = activeSearch ? 'Search in progress' : watching ? 'Updates in progress' : '';
+  const caughtUp = summaryQuery.isSuccess && !activity;
+  const emptyInboxTitle = activity ? 'No jobs to review yet' : caughtUp ? 'You’re all caught up' : 'No jobs to review';
   return <>
     <header className="app-toolbar"><div><h1>{section === 'runs' ? 'Search runs' : jobView.label}</h1></div>
       {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
@@ -333,12 +335,11 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
           {jobs === null ? <p className="empty-inline" role="status">Loading jobs…</p> :
             jobs.length ? jobs.map((job) => <JobCard key={job.id} job={job} selected={selectedId === job.id} onOpen={() => { clearError(); setSelection({ viewKey, id: job.id }); }} />) :
             <div className="empty"><h2>{filtered ? 'No jobs match these filters' :
-              queue === 'review' ? 'No jobs to review' : queue === 'applications' ? 'No applications yet' :
+              queue === 'review' ? emptyInboxTitle : queue === 'applications' ? 'No applications yet' :
                 queue === 'screened_out' ? 'No screened-out jobs' : 'No jobs yet'}</h2>
               {filtered ? <WorkspaceLink href={`/?queue=${queue}`} onNavigate={clearSelection}>Clear filters</WorkspaceLink> :
-                queue === 'review' && runSummary && <p role="status">{watching ? 'New results will appear here as screening finishes.'
-                  : latest?.phase === 'ready' ? 'The latest search finished with no roles to review.'
-                  : 'Select Run search to check for new openings.'}</p>}
+                queue === 'review' && (activity || caughtUp) && <p role="status">{activity ? 'New results will appear here as screening finishes.'
+                  : 'No jobs to review right now.'}</p>}
             </div>}
           {pageCount > 1 && <nav className="pagination" aria-label="Job pages">
             <button className="quiet" disabled={page === 0} onClick={() => changePage(page - 1)}>Previous</button>
@@ -348,8 +349,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         </section>
         {activeSelection ? <SelectedJob key={activeSelection.id} id={activeSelection.id}
           pollInterval={watching ? POLL_INTERVAL : false} busy={busy} actionError={action?.target === activeSelection.id ? error : ''} onClose={closeDetails}
-          onKeep={keep} onApplication={application} onDecide={decide} /> :
-          <aside className="jobdetail" aria-label="Job details"><div className="asideempty"><h3>Select a job</h3></div></aside>}
+          onKeep={keep} onApplication={application} onDecide={decide} /> : jobs?.length ?
+          <aside className="jobdetail" aria-label="Job details"><div className="asideempty"><h3>Select a job</h3></div></aside> : null}
       </div>
     </>}
 

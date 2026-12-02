@@ -140,7 +140,7 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
 
   await page.goto('/');
   await page.getByRole('button', { name: 'Keep job' }).click();
-  await expect(page.getByRole('heading', { name: 'No jobs to review' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No jobs to review yet' })).toBeVisible();
   await expect(page.getByText('Updates in progress', { exact: true })).toBeVisible();
 
   try {
@@ -212,7 +212,7 @@ test('Screened out receives new results during an active search', async ({ page 
   }));
 
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'No jobs to review' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
   watching = true;
   const summary = page.waitForResponse('**/api/runs/latest', { timeout: 5000 });
   await page.getByRole('link', { name: 'Screened out' }).click();
