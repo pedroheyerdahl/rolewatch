@@ -29,6 +29,7 @@ MAX_ATTEMPTS = 3
 # Assessments wait on the model, so a few run at once.
 CONCURRENT_ASSESSMENTS = 4
 CONCURRENT_WORKSPACES = 2
+CHECKPOINT_PRUNE_BATCH_SIZE = 250
 
 
 def claim(conn, table: str):
@@ -277,12 +278,32 @@ class WorkerState:
     ready: bool = False
 
 
+def prune_completed_checkpoints(conn):
+    # A completed assessment has its final result in assessments. Other states may still resume.
+    conn.execute("""
+        WITH finished AS (
+            SELECT a.version FROM assessments a
+            WHERE a.state='complete' AND a.result IS NOT NULL
+              AND EXISTS (SELECT FROM checkpoints c WHERE c.thread_id=a.version)
+            ORDER BY a.version
+            LIMIT %s
+            FOR UPDATE OF a SKIP LOCKED
+        ), deleted_writes AS (
+            DELETE FROM checkpoint_writes w USING finished f WHERE w.thread_id=f.version
+        ), deleted_blobs AS (
+            DELETE FROM checkpoint_blobs b USING finished f WHERE b.thread_id=f.version
+        )
+        DELETE FROM checkpoints c USING finished f WHERE c.thread_id=f.version
+    """, (CHECKPOINT_PRUNE_BATCH_SIZE,))
+
+
 def check_schedule(state: WorkerState, now: datetime, tick: float):
     if tick < state.next_check:
         return
     with db() as conn:
         rule = search_rule(conn)
         times = [] if rule else [datetime.strptime(value, "%H:%M").time() for value in search_times(conn)]
+        prune_completed_checkpoints(conn)
     if not rule and state.times is not None and times != state.times:
         state.started_at = now
     state.times = times
