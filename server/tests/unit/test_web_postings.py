@@ -23,7 +23,6 @@ def test_public_url_rejects_unsafe_or_implausible_hosts(url):
     (0, "https://hp.com/apply?id=23"), (1, None), (99, None),
 ], ids=["verified-link", "wrong-link", "out-of-range"])
 def test_page_verification_requires_literal_evidence_and_independent_ownership(monkeypatch, link, apply_url):
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     home = "https://hp.com/"
     index = "https://jobs.hp.co.uk/careers"
@@ -61,7 +60,6 @@ def test_page_verification_requires_literal_evidence_and_independent_ownership(m
 
 
 def test_model_closure_requires_literal_quote(monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     pages = {"https://acme.com/jobs/42": ("We have filled this position.", "Data Engineer"),
              "https://acme.com/jobs/43": ("Applications remain open.", "AI Engineer")}
@@ -76,7 +74,6 @@ def test_model_closure_requires_literal_quote(monkeypatch):
 
 
 def test_conflicting_closure_and_opening_preserves_existing_presence(monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     url = "https://acme.com/jobs/42"
     text = "Acme Data Engineer. Build data pipelines. Apply now. We have filled this position."
@@ -90,7 +87,6 @@ def test_conflicting_closure_and_opening_preserves_existing_presence(monkeypatch
 
 
 def test_page_reader_follows_public_links_to_an_exact_ats_requisition(monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     url = "https://career-reposts.com/data-engineer"
     opening = "https://jobs.ashbyhq.com/employer/req"
@@ -111,7 +107,6 @@ def test_page_reader_follows_public_links_to_an_exact_ats_requisition(monkeypatc
 
 
 def test_branded_same_host_careers_index_can_link_to_the_publisher_opening(monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     home = "https://nordicwidgets.com/"
     index = "https://nordicwidgets.com/careers"

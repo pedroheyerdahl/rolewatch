@@ -126,7 +126,6 @@ def test_hacker_news_keeps_public_leads_when_web_verification_is_available(monke
     active = "https://jobs.ashbyhq.com/employer/requisition"
     new_employer = "https://www.employer.com/careers/role"
     monkeypatch.setenv("EXA_API_KEY", "fixture")
-    monkeypatch.setenv("ROLEWATCH_ENABLE_SEARCH_AI", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     if missing:
         monkeypatch.delenv(missing)

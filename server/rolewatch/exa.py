@@ -9,11 +9,11 @@ from psycopg.types.json import Jsonb
 
 from .collector import (DETAIL_BOARDS, PUBLIC_JOB_DOMAINS, PartialBoardRead, _fetch_json, _opening_path,
                         _parts, ats_lead, collect, collect_boards, greenhouse_embed_url, posting_key)
-from .config import DISCOVERY_MAX_INSPECTIONS, search_ai_enabled
+from .config import DISCOVERY_MAX_INSPECTIONS, model_configured
 from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError as SearchError, get_live_pages, post
 from .web_postings import employer_brand, public_url, verify_pages
-from .store import (assessment_mode, db, digest, enqueue_run, ingest_posting, lead_suppression,
+from .store import (db, digest, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence)
 from .telemetry import failure_reason, source_failure_category
 
@@ -68,7 +68,7 @@ def hacker_news(previous_ids):
     fresh = [item for item in dict.fromkeys(ids) if item not in previous_ids]
     with ThreadPoolExecutor(max_workers=4) as pool:
         stories = list(pool.map(lambda item: _fetch_json(f"{_HN_API}/item/{item}.json"), fresh))
-    use_web = bool(os.getenv("EXA_API_KEY", "").strip()) and search_ai_enabled()
+    use_web = bool(os.getenv("EXA_API_KEY", "").strip()) and model_configured()
     leads = []
     for story in stories:
         if (isinstance(story, dict) and story.get("type") == "job" and not story.get("dead")
@@ -108,10 +108,8 @@ def _save_leads(conn, run_id, query, leads, *, from_agent=False):
                 AND (j.url=%s OR j.identity_keys @> ARRAY[%s]::text[] OR EXISTS (
                     SELECT FROM discovery_leads prior WHERE prior.url=%s AND prior.job_id=j.id))
                 AND (j.status<>'Not applied yet' OR EXISTS (
-                    SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board))
-                UNION ALL SELECT 1 FROM known_jobs WHERE id=%s LIMIT 1""",
-                (lead["url"], native, lead["url"],
-                 posting_id({"key": native[4:]}) if native else None)).fetchone()
+                    SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)) LIMIT 1""",
+                (lead["url"], native, lead["url"])).fetchone()
             if known:
                 state = "known"
             elif not board or lead.get("needs_offer_match"):
@@ -130,7 +128,7 @@ def _update_seen(conn, run_id):
         """UPDATE runs SET
            seen=(SELECT COALESCE(sum((x->>'seen')::int),0) FROM jsonb_array_elements(sources) x
                  WHERE x->>'id' NOT LIKE 'agent:%%' AND x->>'id' NOT LIKE 'exa:%%'
-                   AND x->>'id' NOT IN ('hn:jobs','jobgether:jobs','links:manual'))+
+                   AND x->>'id' NOT IN ('hn:jobs','jobgether:jobs'))+
                 (SELECT count(*) FROM discovery_leads WHERE run_id=%s)
            WHERE id=%s""", (run_id, run_id),
     )
@@ -141,24 +139,6 @@ def _save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False)
     _save_leads(conn, run_id, receipt["id"] if from_agent else receipt["name"], leads, from_agent=from_agent)
     conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
     _update_seen(conn, run_id)
-
-
-def enqueue_link_run(conn, urls):
-    """Queue public opening links for the worker's existing verification pipeline."""
-    leads = {}
-    for original in urls:
-        url = public_url(original)
-        if not url:
-            raise ValueError(f"Invalid public URL: {original}")
-        if ats_lead(url):
-            url = _canonical_ats_url(urlsplit(url))
-        leads[url] = {"url": url, "title": url[:300], "highlight": ""}
-    if not leads:
-        raise ValueError("Provide at least one posting URL")
-    run_id = enqueue_run(conn, "links")
-    receipt = {"id": "links:manual", "name": "Posting links", "state": "ok", "seen": len(leads), "error": None}
-    _save_discovery(conn, run_id, [], receipt, leads.values())
-    return run_id
 
 
 def remaining_inspections(receipts, limit):
@@ -283,7 +263,7 @@ def _record_result(conn, run_id, profile, url, posting, source_id, state, *, err
     """Persist a verified lead and its presence in the same transaction."""
     job_id, queued = None, False
     if posting:
-        job_id, queued, state = ingest_posting(conn, posting, profile, assessment_mode("live"), run_id,
+        job_id, queued, state = ingest_posting(conn, posting, profile, run_id,
                                                listed_urls=listed_urls)
         if job_id:
             record_presence(conn, source_id, [job_id])
@@ -351,8 +331,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             live = {url: page for url, page in pages.items() if page is not None}
             hosts = {urlsplit(url).hostname.removeprefix("www.") for url in live}
             evidence = [search["source_url"] for search in site_searches if search["domains"][0] in hosts]
-            findings = verify_pages(live, fetch=fetch_links, evidence=evidence,
-                                    brief=None if batch[0]["query"] == "Posting links" else brief)
+            findings = verify_pages(live, fetch=fetch_links, evidence=evidence, brief=brief)
         except Exception as exc:
             if _record_web_failure(run_id, exc, batch, leads[start + 10:], stop_failure=stop_failure):
                 return str(exc)[:200]

@@ -14,16 +14,14 @@ from openai import APIConnectionError, APIError, APIStatusError
 from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
-from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL
+from .collector import PartialBoardRead, ats_lead, collect, collect_boards, retry_after_seconds
+from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured
 from .criteria import search_setup_error
-from .collector import DETAIL_BOARDS, PartialBoardRead, ats_lead, collect, collect_boards, posting_key, retry_after_seconds
-from .demo import DEMO_PROFILE, DEMO_SOURCES, demo_postings
 from .discovery import discovery_run
-from .exa import verify_leads
 from .graph import ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
 from .schedule import due_slot, schedule_zone
-from .store import (APPLIED_STATUSES, assessment_mode, bind_workspace, database_url, db, digest, enqueue_run, ingest_posting,
-                    initialize, posting_id, profile_data, record_presence, record_status, require_workspace_schema,
+from .store import (APPLIED_STATUSES, bind_workspace, database_url, db, digest, enqueue_run, ingest_posting,
+                    initialize, profile_data, record_presence, record_status, require_workspace_schema,
                     reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run, watch_board)
 from .telemetry import context, event, failure_reason, source_failure_category, stage
 
@@ -112,31 +110,27 @@ def claim_work(conn):
 
 
 def source_run(run):
-    kind = run["kind"]
-    mode = assessment_mode(kind)
     known = defaultdict(list)
     workday_keys = defaultdict(set)
     with db() as conn:
-        criteria = screening_profile(DEMO_PROFILE if kind == "demo" else profile_data(conn))["criteria"]
-        sources = DEMO_SOURCES if kind == "demo" else conn.execute("SELECT * FROM sources WHERE watched ORDER BY name").fetchall()
-        if kind != "demo":
-            for row in conn.execute("""SELECT s.id,s.kind,j.url,j.status,j.identity_keys,j.posting->>'key' AS key
-                FROM sources s
-                JOIN job_sources p ON p.source_id=s.id AND p.on_board
-                JOIN jobs j ON j.id=p.job_id
-                WHERE s.watched AND s.kind IN ('workday','smartrecruiters')
-                  AND (j.status='Not applied yet' OR s.kind='workday') AND j.duplicate_of IS NULL"""):
-                if row["status"] == "Not applied yet":
-                    known[row["id"]].append(row["url"])
-                if row["kind"] == "workday":
-                    workday_keys[row["id"]].add(row["key"])
-                    workday_keys[row["id"]].update(key.removeprefix("ats:") for key in row["identity_keys"] or ()
-                                                   if key.startswith("ats:workday:"))
+        criteria = screening_profile(profile_data(conn))["criteria"]
+        sources = conn.execute("SELECT * FROM sources WHERE watched ORDER BY name").fetchall()
+        for row in conn.execute("""SELECT s.id,s.kind,j.url,j.status,j.identity_keys,j.posting->>'key' AS key
+            FROM sources s
+            JOIN job_sources p ON p.source_id=s.id AND p.on_board
+            JOIN jobs j ON j.id=p.job_id
+            WHERE s.watched AND s.kind IN ('workday','smartrecruiters')
+              AND (j.status='Not applied yet' OR s.kind='workday') AND j.duplicate_of IS NULL"""):
+            if row["status"] == "Not applied yet":
+                known[row["id"]].append(row["url"])
+            if row["kind"] == "workday":
+                workday_keys[row["id"]].add(row["key"])
+                workday_keys[row["id"]].update(key.removeprefix("ats:") for key in row["identity_keys"] or ()
+                                               if key.startswith("ats:workday:"))
 
     receipts = list(run["sources"])
     # Resume finished boards after interruption. Each board commits its receipt and queue together.
     finished = {receipt["id"] for receipt in receipts}
-    collect_board = demo_postings if kind == "demo" else collect
     brief = {key: criteria[key] for key in ("titles", "skills", "avoid")}
     filters = {}
     checks = []
@@ -145,12 +139,12 @@ def source_run(run):
         if source_id in finished:
             continue
         options = {"known_urls": known[source_id]} if known[source_id] else {}
-        if mode == "model" and (brief["titles"] or brief["skills"]):
+        if brief["titles"] or brief["skills"]:
             filters[source_id] = board_title_filter(source, brief)
             if source["kind"] == "workday":
                 options.update(skip_titles=filters[source_id], known_keys=workday_keys[source_id])
         checks.append((source, options))
-    for source, duration_ms, postings, failure in collect_boards(checks, collect_board):
+    for source, duration_ms, postings, failure in collect_boards(checks, collect):
         receipt = {"id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
         reason = None
         try:
@@ -168,21 +162,20 @@ def source_run(run):
                 receipt.update(state="partial", error="Daily screening limit reached. New titles will be checked on the next board refresh.")
             with db() as conn:
                 # Removal and collection serialize on the board before changing its presence.
-                if kind != "demo":
-                    saved = conn.execute("SELECT title_triage FROM sources WHERE id=%s AND watched FOR UPDATE",
-                                         (source["id"],)).fetchone()
-                    if saved is None:
-                        continue
-                    if source["title_triage"] != saved["title_triage"]:
-                        conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s",
-                                     (Jsonb(source["title_triage"]), source["id"]))
-                # Read the profile after the board fetch and hold it through assessment queueing.
-                profile = DEMO_PROFILE if kind == "demo" else profile_data(conn, lock=True)
+                saved = conn.execute("SELECT title_triage FROM sources WHERE id=%s AND watched FOR UPDATE",
+                                     (source["id"],)).fetchone()
+                if saved is None:
+                    continue
+                if source["title_triage"] != saved["title_triage"]:
+                    conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s",
+                                 (Jsonb(source["title_triage"]), source["id"]))
+                # Read the latest profile after the board fetch and hold it through assessment queueing.
+                profile = profile_data(conn, lock=True)
                 new = 0
                 seen_ids = []
                 listed_urls = {posting["url"] for posting in postings} if complete else None
                 for posting in postings:
-                    job_id, queued, _ = ingest_posting(conn, posting, profile, mode, run["id"], listed_urls=listed_urls,
+                    job_id, queued, _ = ingest_posting(conn, posting, profile, run["id"], listed_urls=listed_urls,
                                                        allow_new=posting["title"] not in skipped)
                     new += queued
                     if job_id:
@@ -207,12 +200,8 @@ def source_run(run):
 
 
 def process_run(run):
-    if run["kind"] == "links":
-        with stage("verify_leads"):
-            verify_leads(run["id"])
-    else:
-        with stage("collection"):
-            source_run(run)
+    with stage("collection"):
+        source_run(run)
     if run["kind"] == "search":
         with db() as conn:
             run = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
@@ -357,18 +346,13 @@ def recover_work(conn):
     assessments = conn.execute("UPDATE assessments SET state='queued' WHERE state='running'").rowcount
     event("worker_recovered", recovered_runs=runs, recovered_assessments=assessments)
     # Employers the candidate applied to demonstrably post wanted roles.
-    for job in conn.execute("""SELECT id,url,company,status FROM jobs
-        WHERE duplicate_of IS NULL AND status<>'Not applied yet'""").fetchall():
+    for job in conn.execute("""SELECT url,company FROM jobs
+        WHERE duplicate_of IS NULL AND status=ANY(%s)""", (list(APPLIED_STATUSES),)).fetchall():
         lead = ats_lead(job["url"])
         if not lead:
             continue
-        board, req = lead
-        if board["kind"] in DETAIL_BOARDS:
-            native_id = posting_id({"key": posting_key(board["kind"], board["url"], req)})
-            if native_id != job["id"]:
-                conn.execute("INSERT INTO known_jobs(id) VALUES (%s) ON CONFLICT DO NOTHING", (native_id,))
-        if job["status"] in APPLIED_STATUSES:
-            watch_board(conn, **{**board, "name": job["company"]})
+        board, _ = lead
+        watch_board(conn, **{**board, "name": job["company"]})
     for lead in conn.execute("""SELECT DISTINCT l.board FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
                                  WHERE l.board IS NOT NULL AND j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
         watch_board(conn, **lead["board"])
@@ -511,6 +495,8 @@ class PilotDispatcher:
 
 
 def main():
+    if not model_configured():
+        raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
     logging.basicConfig(level=logging.WARNING)
     with db() as ownership, ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS) as pool:
         # The session lock outlives commits and dies with this process.
