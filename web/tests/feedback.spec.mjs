@@ -1,0 +1,105 @@
+import { expect, test } from '@playwright/test';
+import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
+
+test('suggestion failures are alerts beside the suggestion action', async ({ page }) => {
+  await page.route('**/api/profile/work-suggestions', route => route.fulfill({ status: 503, json: { detail: 'Suggestions unavailable' } }));
+  await page.goto('/?view=criteria');
+  const section = page.getByRole('button', { name: 'Suggest search targets' }).locator('..');
+  await section.getByRole('button', { name: 'Suggest search targets' }).click();
+  await expect(section.getByRole('alert')).toHaveText('Suggestions unavailable');
+  await expect(section.getByRole('alert')).toHaveClass(/\berror\b/);
+});
+
+test('schedule feedback follows save and clears when the form changes', async ({ page }) => {
+  let fail = true;
+  await page.route('**/api/schedule', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { times: [] } });
+    return fail ? route.fulfill({ status: 422, json: { detail: 'Invalid schedule' } }) : route.fulfill({ json: route.request().postDataJSON() });
+  });
+  await page.goto('/?view=schedule');
+  const form = page.locator('.schedule form');
+  await form.getByRole('button', { name: 'Save schedule' }).click();
+  await expect(form.getByRole('alert')).toHaveText('Invalid schedule');
+  await page.getByLabel('Frequency').selectOption('daily');
+  await expect(form.getByRole('alert')).toHaveCount(0);
+  fail = false;
+  await form.getByRole('button', { name: 'Save schedule' }).click();
+  await expect(form.getByRole('status')).toHaveText('Schedule saved.');
+  await page.getByLabel('Frequency').selectOption('paused');
+  await expect(form.getByRole('status')).toHaveCount(0);
+});
+
+test('company failures appear in the section that failed', async ({ page }) => {
+  await page.route('**/api/companies/watch', route => route.fulfill({ status: 422, json: { detail: 'Watch failed' } }));
+  await page.route('**/api/companies/block', route => route.fulfill({ status: 422, json: { detail: 'Block failed' } }));
+  await page.goto('/?view=criteria');
+  const watch = page.getByRole('region', { name: 'Companies to watch' });
+  const block = page.getByRole('region', { name: 'Companies to block' });
+  await watch.getByLabel('Company name').fill('Example');
+  await watch.getByLabel('Careers or job URL').fill('https://example.com');
+  await watch.getByRole('button', { name: 'Watch company' }).click();
+  await expect(watch.getByRole('alert')).toHaveText('Watch failed');
+  await block.getByLabel('Company to block').fill('Example');
+  await block.getByRole('button', { name: 'Block company' }).click();
+  await expect(block.getByRole('alert')).toHaveText('Block failed');
+});
+
+test('duplicate profile skills show feedback beside the relevant input', async ({ page }) => {
+  await page.route('**/api/profile', async route => {
+    const response = await route.fetch();
+    const profile = await response.json();
+    return route.fulfill({ json: { ...profile, facts: [{ id: 'skill-test', text: 'Skill: Python' }], missing_skills: ['COBOL'] } });
+  });
+  await page.goto('/?view=profile');
+  const skill = page.getByLabel('Add a skill', { exact: true });
+  await skill.fill('Python');
+  await page.getByRole('button', { name: 'Add skill', exact: true }).click();
+  await expect(skill.locator('xpath=ancestor::form').getByRole('alert')).toContainText('already');
+  const missing = page.getByLabel('Add a missing skill');
+  await missing.fill('COBOL');
+  await page.getByRole('button', { name: 'Add missing skill' }).click();
+  await expect(missing.locator('xpath=ancestor::form').getByRole('alert')).toContainText('already');
+});
+
+test('failed job actions show the error in job details without a misleading refresh', async ({ page }) => {
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([pollingJob]) }));
+  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: pollingJob }));
+  await page.route(`**/api/jobs/${pollingJob.id}/skip`, route => route.fulfill({ status: 503, json: { detail: 'Skip failed' } }));
+  await page.goto('/');
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await detail.getByRole('button', { name: 'Skip', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Skip role' }).click();
+  await expect(detail.getByRole('alert')).toHaveText('Skip failed');
+  await expect(detail.getByRole('button', { name: 'Refresh' })).toHaveCount(0);
+});
+
+test('feedback history can recover after a load failure', async ({ page }) => {
+  let unavailable = true;
+  await page.route('**/api/screening-feedback', route => unavailable
+    ? route.fulfill({ status: 503, json: { detail: 'Feedback unavailable' } })
+    : route.fulfill({ json: { entries: [] } }));
+  await page.goto('/?view=feedback');
+  const alert = page.getByRole('alert').filter({ hasText: 'Feedback unavailable' });
+  await expect(alert).toBeVisible();
+  await expect(alert).toHaveClass(/\berror\b/);
+  unavailable = false;
+  await alert.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByText('No reasons added yet.', { exact: false })).toBeVisible();
+});
+
+test('company removal failures appear by the affected row', async ({ page }) => {
+  await page.route('**/api/companies', route => route.fulfill({ json: {
+    watched: [{ id: 'example', name: 'Watched Example', url: 'https://example.com' }], blocked: ['Blocked Example'],
+  } }));
+  await page.route('**/api/sources/example', route => route.fulfill({ status: 503, json: { detail: 'Remove failed' } }));
+  await page.route('**/api/companies/block', route => route.fulfill({ status: 503, json: { detail: 'Unblock failed' } }));
+  await page.goto('/?view=criteria');
+  const watched = page.getByRole('button', { name: 'Stop watching Watched Example' }).locator('xpath=ancestor::li');
+  await watched.getByRole('button').click();
+  await expect(watched.getByRole('alert')).toHaveText('Remove failed');
+  const blocked = page.getByRole('button', { name: 'Unblock Blocked Example' }).locator('xpath=ancestor::li');
+  await blocked.getByRole('button').click();
+  await expect(blocked.getByRole('alert')).toHaveText('Unblock failed');
+});

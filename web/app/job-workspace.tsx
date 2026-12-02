@@ -112,38 +112,39 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   }, [queryClient, runView, watching]);
 
   const [error, setError] = useState('');
+  const [actionTarget, setActionTarget] = useState('workspace');
   const [notice, setNotice] = useState<{ text: string; undo?: { id: string; version: string; decision_id: number } } | null>(null);
   const clearError = () => setError('');
   const invalidate = (...keys: string[][]) => Promise.all(keys.map(queryKey => queryClient.invalidateQueries({ queryKey })));
   const refreshJob = (id: string) => invalidate(['job', id], ['jobs']);
   const { mutate: runAction, isPending: busy } = useMutation({
-    mutationFn: (action: () => Promise<void>) => action(),
-    onMutate: clearError,
+    mutationFn: ({ action }: { target: string; action: () => Promise<void> }) => action(),
+    onMutate: ({ target }) => { clearError(); setActionTarget(target); setNotice(current => current?.undo ? current : null); },
     onError: error => setError(error.message),
   });
 
-  const search = () => runAction(async () => {
+  const search = () => runAction({ target: 'workspace', action: async () => {
     await send('runs', 'POST', { kind: 'search' });
     setNotice({ text: 'Search queued' });
     await invalidate(['runs'], ['run-latest'], ['jobs']);
-  });
+  } });
 
-  const keep = (job: JobDetail) => runAction(async () => {
+  const keep = (job: JobDetail) => runAction({ target: job.id, action: async () => {
     await send(`jobs/${job.id}/review`, 'POST', { decision: 'accept', version: job.version, note: '' });
     setNotice({ text: 'Job kept' });
     await invalidate(['job', job.id], ['jobs'], ['run-latest']);
-  });
+  } });
 
-  const application = (job: JobDetail, status: string) => runAction(async () => {
+  const application = (job: JobDetail, status: string) => runAction({ target: job.id, action: async () => {
     try {
       await send(`jobs/${job.id}/application`, 'PUT', { status, expected_status: job.status });
       setNotice({ text: status === 'Submitted' ? 'Application marked submitted' : 'Application status updated' });
     } finally {
       await refreshJob(job.id);
     }
-  });
+  } });
 
-  const decide = (action: 'skip' | 'restore', reason: string, id: string, version: string, expected_status: string) => runAction(async () => {
+  const decide = (action: 'skip' | 'restore', reason: string, id: string, version: string, expected_status: string) => runAction({ target: id, action: async () => {
     try {
       const { decision_id } = await send<{ decision_id?: number }>(`jobs/${id}/${action}`, 'POST', { version, reason, expected_status });
       setNotice({ text: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
@@ -154,22 +155,22 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     }
     await invalidate(['jobs'], ['job', id], ['screening-feedback'], ['ranking-history']);
     setSelection(current => current?.viewKey === viewKey && current.id === id ? null : current);
-  });
+  } });
 
   const undo = () => {
     if (!notice?.undo) return;
     const { id, version, decision_id } = notice.undo;
-    runAction(async () => {
+    runAction({ target: 'workspace', action: async () => {
       await send(`jobs/${id}/undo`, 'POST', { version, decision_id });
       setNotice({ text: 'Decision undone.' });
       await invalidate(['job', id], ['jobs'], ['screening-feedback'], ['ranking-history']);
-    });
+    } });
   };
 
-  const dismissChecklist = () => runAction(async () => {
+  const dismissChecklist = () => runAction({ target: 'workspace', action: async () => {
     await send('onboarding/dismiss', 'POST', {});
     await invalidate(['run-latest']);
-  });
+  } });
 
   const visibleQueries = section === 'runs' ? [historyQuery]
     : [browseQuery, ...(listing ? [metadataQuery] : []), ...(runView ? [summaryQuery] : [])];
@@ -217,11 +218,11 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         {!checklistOwnsSearch && <button id="run-search" disabled={busy || !!activeSearch} onClick={search}>Run search</button>}
       </div>}
     </header>
-    {(error || queryError) && <div className="error" role="alert"><span>{error || queryError}</span>
+    {error && actionTarget === 'workspace' && <div className="error" role="alert">{error}</div>}
+    {queryError && <div className="error" role="alert"><span>{queryError}</span>
       <button className="quiet" onClick={() => {
-        clearError();
         for (const query of visibleQueries) {
-          if (error || query.error) void query.refetch({ cancelRefetch: false });
+          if (query.error) void query.refetch({ cancelRefetch: false });
         }
       }}>Refresh</button></div>}
     {notice && <div className="notice" role="status">{notice.text}{notice.undo && <button className="quiet" disabled={busy} onClick={undo}>Undo</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button></div>}
@@ -271,7 +272,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
               queue === 'review' ? 'No jobs to review' : queue === 'applications' ? 'No applications yet' :
                 queue === 'screened_out' ? 'No screened-out jobs' : 'No jobs yet'}</h2>
               {filtered ? <WorkspaceLink href={`/?queue=${queue}`} onNavigate={clearSelection}>Clear filters</WorkspaceLink> :
-                queue === 'review' && runSummary && <p role="status">{latest?.phase === 'error'
+                queue === 'review' && runSummary && <p className={latest?.phase === 'error' ? 'error' : undefined} role="status">{latest?.phase === 'error'
                   ? 'The latest search failed. Run search again or open Search runs for details.'
                   : watching ? 'New results will appear here as screening finishes.'
                   : latest?.phase === 'partial' ? 'The latest search was incomplete. See Search runs for details.'
@@ -285,7 +286,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
           </nav>}
         </section>
         {activeSelection ? <SelectedJob key={activeSelection.id} id={activeSelection.id}
-          pollInterval={watching ? POLL_INTERVAL : false} busy={busy} onClose={clearSelection}
+          pollInterval={watching ? POLL_INTERVAL : false} busy={busy} actionError={actionTarget === activeSelection.id ? error : ''} onClose={clearSelection}
           onKeep={keep} onApplication={application} onDecide={decide} /> :
           <aside className="jobdetail" aria-label="Job details"><div className="asideempty"><h3>Select a job</h3></div></aside>}
       </div>

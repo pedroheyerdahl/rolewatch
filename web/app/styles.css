@@ -132,7 +132,8 @@ blockquote { border-left:2px solid #abc2ab; padding-left:10px; margin:10px 0; fo
 .company-settings form { align-items:end; }
 .company-settings input { max-width:100%; }
 .company-list { list-style:none; padding:0; margin:12px 0 0; }
-.company-list li { display:flex; justify-content:space-between; gap:8px; align-items:center; padding:5px 0; border-top:1px solid var(--line); }
+.company-list li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:center; padding:5px 0; border-top:1px solid var(--line); }
+.company-list .error { flex-basis:100%; }
 .inbox-guidance { margin:0 0 10px; color:var(--muted); font-size:13px; }
 .feedback-dialog { border:1px solid var(--line); border-radius:12px; padding:22px; background:var(--paper); color:var(--ink); width:min(440px,calc(100% - 32px)); box-shadow:0 16px 70px #20372b30; }.feedback-dialog::backdrop { background:#1a302650; }.feedback-dialog h2 { font:32px var(--serif); }.feedback-dialog p { margin:8px 0 16px; }.feedback-dialog select { width:100%; }
 @media(max-width:1050px) {
