@@ -10,7 +10,7 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
 from rolewatch import config, discovery, discovery_leads, exa, exa_client, graph, jobgether, source_http, web_postings, worker
-from rolewatch.store import digest, enqueue_run, settle_run, version_posting
+from rolewatch.store import add_source, digest, enqueue_run, settle_run, version_posting
 from rolewatch.worker import claim
 
 from tests.search_fixtures import LEADS, POSTING, employer_pages, queue_discovery_leads, verify_discovery_leads, start_search
@@ -82,6 +82,25 @@ def test_hacker_news_rechecks_a_verified_story_after_cancelled_screening(search_
     assert conn.execute("SELECT state FROM assessments WHERE run_id=%s", (second["id"],)).fetchall() == [
         {"state": "queued"},
     ]
+
+
+def test_hacker_news_recheck_keeps_a_closed_opening_out_of_screening(search_stack, monkeypatch, conn):
+    client, _ = search_stack
+    lead = {**LEADS[0], "hn_id": 42}
+    monkeypatch.delenv("EXA_API_KEY")
+    monkeypatch.setattr(discovery, "hacker_news", lambda seen: ([42], int(42 not in seen), [] if 42 in seen else [lead]))
+    first = start_search(client, conn)
+    worker.process_run(first)
+    assert client.post(f"/api/runs/{first['id']}/cancel").status_code == 200
+
+    monkeypatch.setattr(discovery_leads, "collect", lambda _: [])
+    second = start_search(client, conn)
+    worker.process_run(second)
+
+    assert conn.execute(
+        "SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s", (second["id"], lead["url"]),
+    ).fetchone() == {"state": "not_listed"}
+    assert worker.claim(conn, "assessments") is None
 
 
 def test_uninspected_hacker_news_lead_returns_on_the_next_search(search_stack, monkeypatch, conn):
@@ -405,6 +424,60 @@ def test_discovery_rechecks_an_unwatched_opening_after_cancelled_screening(searc
     assert conn.execute("SELECT state FROM assessments WHERE run_id=%s", (second["id"],)).fetchall() == [
         {"state": "queued"},
     ]
+
+
+def test_watched_board_counts_cancelled_screening_as_a_retry(search_stack, monkeypatch, conn):
+    client, _ = search_stack
+    monkeypatch.delenv("EXA_API_KEY")
+    add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
+    monkeypatch.setattr(worker, "collect", lambda _: [POSTING])
+    first = start_search(client, conn)
+    worker.process_run(first)
+    assert client.post(f"/api/runs/{first['id']}/cancel").status_code == 200
+
+    second = start_search(client, conn)
+    worker.process_run(second)
+
+    progress = next(run for run in client.get("/api/runs").json() if run["id"] == str(second["id"]))
+    assert progress["postings"] == {"updated": 1}
+    assert (progress["new_versions"], progress["pending_assessments"]) == (1, 1)
+
+
+@pytest.mark.parametrize("rediscovered", [False, True], ids=["missing", "unavailable"])
+def test_next_search_screens_a_verified_web_opening_after_cancellation(search_stack, monkeypatch, conn, rediscovered):
+    client, _ = search_stack
+    url = "https://cancel-fixture.com/careers/data-engineer"
+    lead = {"url": url, "title": "Data Engineer", "highlight": ""}
+    page = ("Build data pipelines. [Apply now](/apply)", "Data Engineer | Cancel Fixture")
+    monkeypatch.setattr(exa, "search", lambda *_args, **_kwargs: [lead])
+    monkeypatch.setattr(discovery_leads, "get_live_pages", employer_pages({url: page}))
+    first = start_search(client, conn)
+    worker.process_run(first)
+    assessment = conn.execute(
+        "SELECT version,job_id,state FROM assessments WHERE run_id=%s", (first["id"],),
+    ).fetchone()
+    assert assessment["state"] == "queued"
+    assert client.post(f"/api/runs/{first['id']}/cancel").status_code == 200
+
+    monkeypatch.setattr(exa, "search", lambda *_args, **_kwargs: [lead] if rediscovered else [])
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls: {})
+    second = start_search(client, conn)
+    worker.process_run(second)
+    progress = next(run for run in client.get("/api/runs").json() if run["id"] == str(second["id"]))
+    assert (progress["phase"], progress["new_versions"], progress["pending_assessments"]) == ("screening", 1, 1)
+    assert conn.execute(
+        "SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s", (second["id"], url),
+    ).fetchone() == ({"state": "unverified"} if rediscovered else None)
+
+    matcher = SimpleNamespace(
+        get_state=lambda _: SimpleNamespace(tasks=[], next=[], values={}),
+        invoke=lambda *_: {"result": {"outcome": "strong"}},
+    )
+    task = worker.claim(conn, "assessments")
+    assert task["version"] == assessment["version"] and task["actionable"]
+    worker.assess(task, matcher)
+    assert conn.execute("SELECT state FROM runs WHERE id=%s", (second["id"],)).fetchone()["state"] == "complete"
+    assert [job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]] == [assessment["job_id"]]
 
 
 def test_board_hits_from_search_hacker_news_and_page_links_share_one_read(search_stack, monkeypatch, conn):
