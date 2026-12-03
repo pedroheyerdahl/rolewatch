@@ -1,11 +1,3 @@
-@font-face {
-  font-family: "Exo 2";
-  src: url('./fonts/exo-2-latin-700.woff2') format('woff2');
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-
 .landing {
 --font-display: "Exo 2", var(--font-ui);
 
