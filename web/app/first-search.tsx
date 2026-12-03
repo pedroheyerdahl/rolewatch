@@ -1,0 +1,57 @@
+import type { OnboardingStatus, Run } from './types';
+import { WorkspaceIcon } from './workspace-icon';
+import { WorkspaceLink } from './workspace-link';
+
+const steps = ['Experience', 'Search preferences', 'First search'];
+
+export function FirstSearch({ status, phase, busy, searching, onRun, onDismiss }: {
+  status: OnboardingStatus;
+  phase?: Run['phase'];
+  busy: boolean;
+  searching: boolean;
+  onRun: () => void;
+  onDismiss: () => void;
+}) {
+  const step = searching ? 2 : !status.has_evidence ? 0 : !status.brief_saved ? 1 : 2;
+  const retryMessage = phase === 'error' ? 'Your first search couldn’t finish.'
+    : phase === 'partial' ? 'Your first search finished with incomplete results.'
+    : phase === 'cancelled' ? 'Your first search was cancelled.' : '';
+
+  return <section className="panel first-search" aria-labelledby="first-search-title">
+    <h2 id="first-search-title">Find your first roles</h2>
+    <ol className="first-search-steps" role="list" aria-label="First-search steps">
+      {steps.map((label, index) => {
+        const done = index === 0 ? status.has_evidence : index === 1 && status.brief_saved;
+        return <li key={label} aria-current={step === index ? 'step' : undefined}>
+          <span className="first-search-number" aria-hidden="true">
+            {done ? <WorkspaceIcon name="check" /> : index + 1}
+          </span>
+          {label}{done && <span className="sr-only"> complete</span>}
+        </li>;
+      })}
+    </ol>
+    <div className="first-search-next">
+      {searching ? <>
+        <h3 aria-live="polite">Your first search is running</h3>
+        <p>Openings will appear here as Rolewatch checks their location, pay, and fit.</p>
+        <WorkspaceLink className="button-link quiet" href="/?view=runs">View search progress</WorkspaceLink>
+      </> : step === 0 ? <>
+        <h3>Start with your experience</h3>
+        <p>Import a résumé or add a skill manually so Rolewatch can explain how the work fits your background.</p>
+        <WorkspaceLink className="button-link" href="/?view=profile&onboarding=1">Add your experience</WorkspaceLink>
+      </> : step === 1 ? <>
+        <h3>Tell us what you’re looking for</h3>
+        <p>Confirm the work you want, where you live, and the minimum pay you’d consider.</p>
+        <WorkspaceLink className="button-link" href="/?view=criteria&onboarding=1">Confirm search preferences</WorkspaceLink>
+      </> : <>
+        <h3>{retryMessage || 'Your search is ready'}</h3>
+        <p>{retryMessage ? 'Run it again or open Search runs for details.' : 'Rolewatch will look for openings you can do from where you live.'}</p>
+        <div className="first-search-actions">
+          <button type="button" disabled={busy} onClick={onRun}>{retryMessage ? 'Run search again' : 'Run first search'}</button>
+          {retryMessage && <WorkspaceLink href="/?view=runs">View Search runs</WorkspaceLink>}
+        </div>
+      </>}
+    </div>
+    <button type="button" className="first-search-dismiss" disabled={busy} onClick={onDismiss}>Dismiss setup</button>
+  </section>;
+}

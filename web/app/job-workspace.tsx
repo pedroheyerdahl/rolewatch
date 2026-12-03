@@ -10,7 +10,7 @@ import { RunProgress } from './run-progress';
 import { SelectedJob } from './selected-job';
 import { WorkspaceLink } from './workspace-link';
 import type { JOB_VIEWS } from './workspace-sidebar';
-import { OnboardingChecklist } from './onboarding-checklist';
+import { FirstSearch } from './first-search';
 
 const JOBS_PER_PAGE = 10;
 const POLL_INTERVAL = 3500;
@@ -271,7 +271,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     } });
   };
 
-  const dismissChecklist = () => runAction({ target: 'workspace', action: async () => {
+  const dismissFirstSearch = () => runAction({ target: 'workspace', action: async () => {
     await send('onboarding/dismiss', 'POST', {});
     await invalidate(['run-latest']);
   } });
@@ -328,9 +328,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     latest={run === latestSearch} earlierPending={earlierPending} busy={busy}
     onCancel={ACTIVE_PHASES.includes(run.phase) ? () => cancelRun(run.id) : undefined} />;
   const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
-  const showChecklist = onboarding && !onboarding.hidden && jobs !== null;
-  const checklistOwnsSearch = showChecklist && jobs?.length === 0 && !filtered && !onboarding.search_completed;
-  const firstRunEmpty = showChecklist && jobs?.length === 0 && !filtered && !latest && !activeSelection && !notice;
+  const showFirstSearch = onboarding && !onboarding.hidden && !onboarding.search_completed && jobs !== null;
+  const firstSearchOwnsInbox = showFirstSearch && jobs?.length === 0 && !filtered && !notice;
   const activity = activeSearch ? 'Search in progress' : watching ? 'Updates in progress' : '';
   const caughtUp = summaryQuery.isSuccess && !activity;
   const emptyInboxTitle = activity ? 'No jobs to review yet' : caughtUp ? 'You’re all caught up' : 'No jobs to review';
@@ -345,8 +344,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   return <>
     <header className="app-toolbar"><div><h1>{section === 'runs' ? 'Search runs' : jobView.label}</h1></div>
       {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
-        {section === 'jobs' && <span className={activity ? 'search-activity' : 'sr-only'} role="status">{activity}</span>}
-        {!checklistOwnsSearch && <button id="run-search"
+        {section === 'jobs' && !firstSearchOwnsInbox && <span className={activity ? 'search-activity' : 'sr-only'} role="status">{activity}</span>}
+        {!firstSearchOwnsInbox && <button id="run-search"
           className={secondarySearch ? 'quiet' : undefined} disabled={busy || !!activeSearch}
           onClick={search}>{retrySearch ? 'Run search again' : 'Run search'}</button>}
         {section === 'jobs' && activeInboxRunId && <button type="button" className="quiet" disabled={busy}
@@ -360,13 +359,13 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
           if (query.error) void query.refetch({ cancelRefetch: false });
         }
       }}>Refresh</button></div>}
-    {runView === 'review' && latest?.phase === 'error' && <WorkspaceNotice key={latest.created_at} autoDismiss isError>
+    {runView === 'review' && !firstSearchOwnsInbox && latest?.phase === 'error' && <WorkspaceNotice key={latest.created_at} autoDismiss isError>
       <span>Search failed. <WorkspaceLink href="/?view=runs">Search runs</WorkspaceLink></span>
     </WorkspaceNotice>}
-    {showChecklist && <OnboardingChecklist status={onboarding} busy={busy} searching={!!activeSearch} onRun={search}
-      onDismiss={dismissChecklist} />}
+    {showFirstSearch && <FirstSearch status={onboarding} phase={latest?.phase} busy={busy} searching={!!activeSearch}
+      onRun={search} onDismiss={dismissFirstSearch} />}
 
-    {section === 'jobs' && !firstRunEmpty && <>
+    {section === 'jobs' && !firstSearchOwnsInbox && <>
       <div className="jobs-filters" role="group" aria-label="Filter jobs">
         <form key={queue+q} role="search" onSubmit={event => {
           event.preventDefault();
@@ -424,8 +423,13 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
               queue === 'review' ? emptyInboxTitle : queue === 'applications' ? 'No applications yet' :
                 queue === 'screened_out' ? 'No screened-out jobs' : 'No jobs yet'}</h2>
               {filtered ? <WorkspaceLink href={clearFiltersUrl} onNavigate={clearFilters}>Clear filters</WorkspaceLink> :
-                queue === 'review' && (activity || caughtUp) && <p role="status">{activity ? 'New results will appear here as screening finishes.'
-                  : 'No jobs to review right now.'}</p>}
+                queue === 'review' && (activity || caughtUp) && <>
+                  <p role="status">{activity ? 'New results will appear here as screening finishes.'
+                    : latest?.phase === 'partial' ? 'Some sources or openings couldn’t be checked.'
+                    : 'No jobs to review right now.'}</p>
+                  {caughtUp && latest?.phase === 'partial' && <WorkspaceLink href="/?view=runs">View Search runs</WorkspaceLink>}
+                  {caughtUp && latest?.phase === 'ready' && <WorkspaceLink href="/?view=criteria">Review search preferences</WorkspaceLink>}
+                </>}
             </div>}
           {pageCount > 1 && <nav className="pagination" aria-label="Job pages">
             <button className="quiet" disabled={page === 0} onClick={() => changePage(page - 1)}>Previous</button>
