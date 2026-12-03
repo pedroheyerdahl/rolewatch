@@ -751,6 +751,8 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     import json
     from types import SimpleNamespace
 
+    from psycopg.types.json import Jsonb
+
     from rolewatch import collector, graph, jev, store
 
     board = store.add_source(conn, "Title Fixture", "workday",
@@ -758,6 +760,10 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
     listing = {"Old_Compliance_JR1": "Compliance Lead", "New_Compliance_JR2": "Compliance Lead",
                "Engineer_JR3": "Staff AI Engineer", "Specialist_JR4": "Senior Specialist"}
+    criteria = store.screening_profile(store.profile_data(conn))["criteria"]
+    brief = {key: criteria[key] for key in ("titles", "skills", "avoid")}
+    previous = {"context": digest([worker.SEARCH_MODEL, brief]), "titles": {"Compliance Lead": False}}
+    conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s", (Jsonb(previous), board["id"]))
     old = {**POSTING, "key": collector.posting_key("workday", board["url"], "jr1"),
            "title": "Compliance Lead", "url": "https://title.wd1.myworkdayjobs.com/Careers/job/Old_Compliance_JR1"}
     prior = enqueue_run(conn, "live")
@@ -781,7 +787,8 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     def triage(messages):
         titles = json.loads(messages[-1][1])["titles"]
         triage_calls.append(titles)
-        return {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": [titles.index("Compliance Lead")]}}
+        excluded = [int(title_id) for title_id, title in titles.items() if title == "Compliance Lead"]
+        return {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": excluded}}
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
     monkeypatch.setattr(worker, "collect", collector.collect)
@@ -794,7 +801,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
         runs.append(enqueue_run(conn, "live"))
         assert worker.work_once(None)
     assert sorted(detail_reads) == sorted(["Old_Compliance_JR1", "Engineer_JR3", "Specialist_JR4"] * 2)
-    assert triage_calls == [["Compliance Lead", "Senior Specialist", "Staff AI Engineer"]]
+    assert triage_calls == [{"0": "Compliance Lead", "1": "Senior Specialist", "2": "Staff AI Engineer"}]
     receipts = [conn.execute("SELECT sources FROM runs WHERE id=%s", (run,)).fetchone()["sources"][0] for run in runs]
     assert receipts[0]["title_triage_sample"]["decisions"] == {
         "Compliance Lead": True, "Senior Specialist": False, "Staff AI Engineer": False,

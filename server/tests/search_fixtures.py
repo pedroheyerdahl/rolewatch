@@ -20,8 +20,10 @@ def configure_preferred(search_stack, monkeypatch):
     client, _ = search_stack
     criteria = client.get("/api/criteria").json()
 
-    def configure(companies):
-        assert client.put("/api/criteria", json={**criteria, "preferred_employers": companies}).status_code == 200
+    def configure(companies, **search_targets):
+        assert client.put("/api/criteria", json={
+            **criteria, **search_targets, "preferred_employers": companies,
+        }).status_code == 200
 
     monkeypatch.setattr(preferred, "init_chat_model", lambda *a, **k: SimpleNamespace(
         with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[1]))))

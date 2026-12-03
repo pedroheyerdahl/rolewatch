@@ -38,11 +38,12 @@ def test_jev_compares_the_saved_sample_in_one_request(monkeypatch, failure):
         requests.append(json.loads(payload["state"]))
         assert payload["model"] == "typesafe-ai/jev-1.14.0"
         assert set(payload["questions"]) == {"title_0", "title_1"}
+        assert payload["questions"]["title_0"]["instructions"].startswith("Based on title 0, should we read")
         if failure == "http":
             raise HTTPError(request.full_url, 429, "rate limited", {}, None)
         return json.dumps({"answers": {
-            "title_1": {"probability": True if failure else 0.70},
-            "title_0": {"probability": 0.69},
+            "title_1": {"probability": True if failure else 0.20},
+            "title_0": {"probability": 0.21},
         }})
 
     monkeypatch.setattr(jev, "read_response", respond)
@@ -55,5 +56,6 @@ def test_jev_compares_the_saved_sample_in_one_request(monkeypatch, failure):
         assert report["reason"] == ("rate_limited" if failure == "http" else "validation_error")
     else:
         assert report["scored"] == 2
-        assert report["current_only"] == [{"title": "Account Executive", "jev_probability": 0.69}]
-        assert report["jev_only"] == [{"title": "Applied AI Engineer", "jev_probability": 0.70}]
+        assert report["keep_cutoff"] == 0.20
+        assert report["current_only"] == [{"title": "Account Executive", "jev_keep_probability": 0.21}]
+        assert report["jev_only"] == [{"title": "Applied AI Engineer", "jev_keep_probability": 0.20}]

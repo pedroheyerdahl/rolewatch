@@ -83,9 +83,11 @@ docker compose run --rm --no-deps -e AI_GATEWAY_API_KEY worker python -m rolewat
 python -m rolewatch.jev RUN_ID --workspace WORKSPACE_ID
 ```
 
-The JSON report compares only the saved samples. Review `jev_only` first for
-titles Jev would have dropped. A provider error appears under `reason` in the
-report. Run the command again with the same run ID to retry the same sample.
+The JSON report compares the saved live decisions with Jev's answer to whether
+the posting is worth reading. The title replay marks titles at or below its
+`keep_cutoff` as exclusions. Review `jev_only` first for titles Jev would have
+dropped. Use recent samples to compare against the current live prompt. A provider
+error appears under `reason`. Retry with the same run ID to use the same sample.
 
 Use the same replay command with `--postings` to compare location screening using
 up to eight assessed postings with saved structured evidence. The report shows

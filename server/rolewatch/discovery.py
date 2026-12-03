@@ -19,7 +19,7 @@ from .config import (DISCOVERY_MAX_INSPECTIONS, DISCOVERY_MAX_JOBGETHER_LOOKUPS,
                      DISCOVERY_MAX_SECONDS, DISCOVERY_MAX_STEPS, DISCOVERY_SEARCHES_PER_STEP, SEARCH_MODEL,
                      model_configured)
 from .countries import COUNTRIES
-from .criteria import EMPLOYER_LOCATION_NAMES, Term, criteria_from
+from .criteria import EMPLOYER_LOCATION_NAMES, WORK_BRIEF_FIELDS, Term, criteria_from
 from .exa_client import ExaError
 from .graph import reviewer
 from .store import RETRYABLE_ASSESSMENT_STATES, check_run_cancelled, db, profile_data
@@ -306,7 +306,7 @@ def run_search_agent(run_id, receipts):
     residence = brief["residence"]
     model = init_chat_model(SEARCH_MODEL, timeout=35, max_retries=0)
     decide = model.with_structured_output(DiscoveryStep)
-    brief = {k: brief[k] for k in ("titles", "skills", "avoid", "employer_locations", "employment_types",
+    brief = {k: brief[k] for k in (*WORK_BRIEF_FIELDS, "employer_locations", "employment_types",
                                   "excluded_posting_languages", "exclude_local_payroll")}
     brief["employer_locations"] = [EMPLOYER_LOCATION_NAMES[item] for item in brief["employer_locations"]]
     brief["residence_country"] = COUNTRIES["names"][residence]
