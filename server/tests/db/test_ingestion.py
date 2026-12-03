@@ -340,23 +340,26 @@ def repost_fixture():
 
 
 @pytest.mark.parametrize("status", ["Submitted", "Decided not to apply"])
-def test_exact_reposts_share_the_existing_history_and_distinct_hiring_areas_do_not(search_stack, conn, status):
-    from rolewatch.store import ingest_posting, profile_data
-
+@pytest.mark.parametrize("different_terms", [
+    {"screening_locations": ["Canada"]}, {"employmentType": "PartTime"},
+], ids=["hiring-area", "employment-type"])
+def test_reposts_share_application_history_only_when_terms_match(conn, profile, status, different_terms):
     posting = repost_fixture()
-    main = {**posting, "key": "repost-first", "url": "https://job-boards.greenhouse.io/repostfixture/jobs/81231"}
-    duplicate = {**posting, "key": "repost-copy", "url": "https://job-boards.greenhouse.io/repostfixture/jobs/81232"}
+    posting["raw"]["employmentType"] = "FullTime"
+    main = {**posting, "key": "repost-first", "url": "https://jobs.ashbyhq.com/repostfixture/first"}
+    duplicate = {**posting, "key": "repost-copy", "url": "https://jobs.ashbyhq.com/repostfixture/copy",
+                 "raw": {**posting["raw"], "employmentType": "Full-time"}}
     run = enqueue_run(conn, "search")
-    profile = profile_data(conn)
     job_id, queued, _ = ingest_posting(conn, main, profile, run)
     assert queued
     record_status(conn, job_id, status)
     assert ingest_posting(conn, duplicate, profile, run) == (job_id, False, "tracked")
-    changed = {**duplicate, "location": "Remote Canada",
-               "raw": {**posting["raw"], "screening_locations": ["Canada"]}}
-    other, queued, _ = ingest_posting(conn, changed, profile, run)
-    assert other != job_id and queued
-    assert conn.execute("SELECT status FROM jobs WHERE id=%s", (job_id,)).fetchone()["status"] == status
+    changed = {**duplicate, "key": "repost-different", "url": "https://jobs.ashbyhq.com/repostfixture/different",
+               "raw": {**duplicate["raw"], **different_terms}}
+    other = posting_id(changed)
+    assert ingest_posting(conn, changed, profile, run) == (other, True, "verified")
+    rows = conn.execute("SELECT id, status FROM jobs WHERE id = ANY(%s)", ([job_id, other],))
+    assert {row["id"]: row["status"] for row in rows} == {job_id: status, other: "Not applied yet"}
 
 
 def test_teamtailor_reposts_with_different_locations_stay_separate(search_stack, conn):
