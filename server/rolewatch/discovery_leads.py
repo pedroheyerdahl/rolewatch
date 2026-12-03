@@ -6,16 +6,15 @@ from urllib.parse import urlsplit
 
 from psycopg.types.json import Jsonb
 
-from . import exa
 from .collector import (DETAIL_BOARDS, PartialBoardRead, ats_lead, canonical_ats_url, collect,
                         collect_boards, posting_key)
 from .config import DISCOVERY_MAX_INSPECTIONS
 from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError, get_live_pages
 from .store import (check_run_cancelled, db, digest, ingest_posting, lead_suppression, posting_id, profile_data,
-                    record_presence)
+                    record_presence, web_source_id)
 from .telemetry import failure_reason, source_failure_category
-from .web_postings import employer_brand, registrable_domain, verify_pages
+from .web_postings import verify_pages
 
 _PAGE_INSPECTIONS = "agent:pages"
 
@@ -201,7 +200,7 @@ def _record_result(conn, run_id, profile, url, posting, source_id, state, *,
     """Persist a verified lead and its presence in the same transaction."""
     job_id, queued = None, False
     if posting:
-        redirect_sources = ["web:" + digest(origin)[:20] for origin in redirects]
+        redirect_sources = [web_source_id(origin) for origin in redirects]
         job_id, queued, state = ingest_posting(conn, posting, profile, run_id,
                                                listed_urls=listed_urls, redirect_sources=redirect_sources)
         if job_id:
@@ -211,6 +210,8 @@ def _record_result(conn, run_id, profile, url, posting, source_id, state, *,
                              (job_id, redirect_sources))
         if state == "tracked":
             state = "known"
+        elif state == "unverified":
+            error = "The posting's publisher does not match the saved opening."
     conn.execute("""UPDATE discovery_leads SET state=%s,job_id=%s,error=%s
                     WHERE run_id=%s AND url=%s""",
                  (state, job_id, error, run_id, url))
@@ -222,7 +223,6 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
     site_searches = [search for receipt in receipts for search in receipt.get("searches", [])
                      if search.get("source_url")]
     brief = {key: criteria[key] for key in ("titles", "skills", "avoid", "residence", "preferred_employers")}
-    references = {}
 
     def employer_receipt():
         nonlocal page_receipt
@@ -261,16 +261,6 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
                 crawl_failure = exc
                 return {}
 
-        def confirm_publisher(company, homepage):
-            nonlocal crawl_failure
-            key = employer_brand(company)
-            if key not in references and reserve_inspections(1):
-                try:
-                    references[key] = exa.publisher_sources(company)
-                except ExaError as exc:
-                    crawl_failure = exc
-            return references.get(key, {}).get(registrable_domain(homepage))
-
         try:
             with db() as conn:
                 check_run_cancelled(conn, run_id)
@@ -284,7 +274,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
                     check_run_cancelled(conn, run_id, lock=True)
                     for lead in batch:
                         if (url := lead["url"]) in missing:
-                            presence = "web:" + digest(url)[:20]
+                            presence = web_source_id(url)
                             record_presence(conn, presence, [], complete=True)
                             _record_result(conn, run_id, None, url, None, presence, "not_listed",
                                            error="The posting returned HTTP 404 or 410.")
@@ -296,8 +286,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             evidence = [search["source_url"] for search in site_searches if search["domains"][0] in hosts]
             with db() as conn:
                 check_run_cancelled(conn, run_id)
-            findings = verify_pages(live, confirm_publisher=confirm_publisher, fetch=fetch_links,
-                                    evidence=evidence, brief=brief)
+            findings = verify_pages(live, fetch=fetch_links, evidence=evidence, brief=brief)
             crawl_failure = crawl_failure or findings.reader_error
         except CancelledError:
             raise
@@ -339,13 +328,13 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
                 ).fetchone():
                     continue
                 posting = findings.postings.get(url)
-                presence = "web:" + digest(url)[:20]
+                presence = web_source_id(url)
                 closed = url in findings.closures
                 target = findings.redirects.get(url, url)
                 if closed:
                     record_presence(conn, presence, [], complete=True)
                     if target != url and target in findings.closures:
-                        record_presence(conn, "web:" + digest(target)[:20], [], complete=True)
+                        record_presence(conn, web_source_id(target), [], complete=True)
                     state, reason = "not_listed", findings.closures[url]
                 elif not posting and (target in publisher_pages or target in findings.postings or target in findings.boards):
                     state, reason = "resolved", None
@@ -353,7 +342,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
                     continue
                 else:
                     state = "unverified"
-                    reason = ("Page did not establish a live opening with an independently confirmed employer website."
+                    reason = ("Page did not establish a live opening linked from the employer's careers pages."
                               if url in pages else "Fresh page content was unavailable.") if not posting else None
                 redirects = posting["raw"].get("redirects", ()) if posting else ()
                 queued += _record_result(conn, run_id, profile, url, posting, presence, state,

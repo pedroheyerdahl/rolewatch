@@ -466,7 +466,7 @@ def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(sea
 
 
 @pytest.mark.parametrize("preferred", [False, True])
-def test_search_follows_careers_links_and_saves_only_the_publisher_opening(search_stack, monkeypatch, conn, preferred):
+def test_search_saves_an_opening_with_careers_links_and_no_company_profile(search_stack, monkeypatch, conn, preferred):
     client, _ = search_stack
     if preferred:
         settings = client.get("/api/criteria").json()
@@ -477,14 +477,11 @@ def test_search_follows_careers_links_and_saves_only_the_publisher_opening(searc
     index = "https://tulipsoftware.com/careers"
     url = "https://jobs.tuliphiring.com/careers/engineer"
     copy = "https://job-reposts.com/careers/engineer"
-    copy_home = "https://job-reposts.com/"
     alias = "https://tulipsoftware.com/careers/opening?id=42"
-    reference = "https://en.wikipedia.org/wiki/Tulip_Software"
     body = "Data Engineer at Tulip Software. Build and operate AI data pipelines."
     pages = {
         home: ("Tulip Software builds observability products. [Careers](/careers)", "Tulip Software"),
         index: (f"Browse our openings. [Data Engineer]({alias})", "Tulip Software Careers"),
-        copy_home: (f"Tulip Software builds observability products. [Data Engineer]({copy})", "Tulip Software"),
         copy: (f"{body} [Original posting]({alias}&utm_source=repost)", "Data Engineer | Tulip Software"),
         url: (f"# Data Engineer\n{body}", "Careers | Tulip Software"),
     }
@@ -514,19 +511,19 @@ def test_search_follows_careers_links_and_saves_only_the_publisher_opening(searc
         ids = {page["url"]: i for i, page in enumerate(seen)}
         candidates = [p for p in (copy, url) if p in ids]
         path = [{"page": ids[home], "link": 0}, {"page": ids[index], "link": 0}] if home in ids and index in ids else []
-        copy_path = [{"page": ids[copy_home], "link": 0}] if copy_home in ids else []
         return web_postings.Openings.model_validate({
             "follow": [{"page": ids[p], "link": 0} for p in (index, copy) if p in ids],
             "openings": [
                 {"page": ids[p], "title": "Data Engineer", "employer": "Tulip Software",
                  "duty": "Build and operate AI data pipelines", "apply": None, "application_link": None,
                  "location": None, "publisher_quote": "Tulip Software builds observability products.",
-                 "career_path": path if p == url else copy_path}
+                 "career_path": path}
                 for p in candidates
             ],
         })
 
     monkeypatch.setattr(exa, "search", search)
+    monkeypatch.setattr(exa, "post", lambda *_: {"results": []})
     def fetch(urls):
         return {u: web_postings.PageRedirect(url) if u == alias else web_postings.LivePage(u, *pages[u])
                 for u in urls if u == alias or u in pages}
@@ -541,15 +538,14 @@ def test_search_follows_careers_links_and_saves_only_the_publisher_opening(searc
     assert "AI data pipelines remote Brazil" in observed_queries
     assert any("Fixture" in query for query in observed_queries) is preferred
     leads = {r["url"]: r for r in conn.execute("SELECT * FROM discovery_leads WHERE run_id=%s", (run["id"],))}
+    assert leads[url]["state"] == "verified"
     assert leads[index]["state"] == "resolved" and leads[index]["job_id"] is None
     assert leads[copy]["state"] == "unverified" and leads[copy]["job_id"] is None
-    assert leads[url]["state"] == "verified"
     assert alias not in leads
     assert leads[POSTING["url"]]["state"] == "verified"
     assert conn.execute("SELECT count(*) AS n FROM jobs").fetchone()["n"] == 2
     web = conn.execute("SELECT posting FROM jobs WHERE url=%s", (url,)).fetchone()["posting"]
     assert web["raw"]["publisher"]["homepage"] == home
-    assert web["raw"]["publisher"]["reference"] == reference
     assert [link["url"] for link in web["raw"]["publisher"]["links"]] == [index, alias]
     assert web["raw"]["redirects"] == [alias]
     assessment = graph.build_graph(InMemorySaver())
@@ -731,7 +727,7 @@ def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, mon
     urls = {row["url"] for row in conn.execute(
         "SELECT url FROM discovery_leads WHERE run_id=%s AND query='Open web recheck'", (run["id"],))}
     assert urls == {earlier, *later[:9]}
-    assert calls["steps"][0]["inspections_left"] == config.DISCOVERY_MAX_INSPECTIONS - 2
+    assert calls["steps"][0]["inspections_left"] == config.DISCOVERY_MAX_INSPECTIONS - 1
 
 
 def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch, conn):
@@ -822,14 +818,14 @@ def test_verified_redirect_preserves_tracked_opening_when_title_changes(search_s
 
     intermediate = "https://hiring.movefixture.com/jobs/engineer"
     canonical = POSTING["url"] if ats else "https://movefixturecareers.com/jobs/42"
+    home = "https://movefixture.com/" if ats else "https://movefixturecareers.com/"
     title = "Senior Data Engineer"
     updated = (page[0].replace("Data Engineer", title), f"{title} | MoveFixture")
     pages = {
         url: web_postings.PageRedirect(intermediate),
         intermediate: web_postings.PageRedirect(canonical),
         canonical: web_postings.LivePage(canonical, *updated),
-        "https://movefixture.com/": web_postings.LivePage(
-            "https://movefixture.com/", f"MoveFixture develops software.\n[Open job]({canonical})", "MoveFixture"),
+        home: web_postings.LivePage(home, f"MoveFixture develops software.\n[Open job]({canonical})", "MoveFixture"),
     }
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {u: pages[u] for u in urls if u in pages})
     run = queue_discovery_leads(conn, url)

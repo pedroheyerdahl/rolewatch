@@ -21,6 +21,7 @@ from . import schema_v5, schema_v7
 from .collector import ats_lead, posting_employment, posting_key, posting_location, validate_source
 from .config import SEARCH_MODEL
 from .criteria import criteria_from, screening_criteria, search_setup_error
+from .web_postings import public_url, registrable_domain
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
@@ -183,6 +184,10 @@ def posting_id(posting: dict) -> str:
     return digest(posting["key"])[:24]
 
 
+def web_source_id(url):
+    return "web:" + digest(url)[:20]
+
+
 def identity_keys(posting):
     """Strong opening aliases: the exact requisition and the normalized application link."""
     company = " ".join(posting.get("company", "").casefold().split())
@@ -250,21 +255,39 @@ def matching_copy(conn, posting):
         (posting["company"], posting["title"], posting["description"], list(APPLIED_STATUSES)))
     return next((row for row in rows if copy_identity({**row["posting"], "url": row["url"]}) == fingerprint), None)
 
-def find_job_identity(conn, keys, *, company=None, redirect_sources=()):
+def _publisher_domain(publisher, url):
+    return registrable_domain(public_url((publisher or {}).get("homepage")) or public_url(url))
+
+
+def find_job_identity(conn, keys, *, posting, web_id, redirect_sources):
     rows = conn.execute(
-        """SELECT id, status, posting->>'key' AS key FROM jobs
-           WHERE duplicate_of IS NULL AND identity_keys && %s""", (keys,),
-    ).fetchall() if keys else []
+        """SELECT id, status, url, posting->>'key' AS key, posting #> '{raw,publisher}' AS publisher
+           FROM jobs WHERE duplicate_of IS NULL AND (identity_keys && %s OR id=%s)""", (keys, web_id),
+    ).fetchall() if keys or web_id else []
     if redirect_sources:
-        rows.extend(conn.execute(f"""SELECT j.id, j.status, j.posting->>'key' AS key
+        rows.extend(conn.execute(f"""SELECT j.id, j.status, j.url, j.posting->>'key' AS key,
+                   j.posting #> '{{raw,publisher}}' AS publisher
             FROM jobs j JOIN job_sources s ON s.job_id=j.id
             WHERE j.duplicate_of IS NULL AND s.source_id=ANY(%s)
               AND {COMPANY_NAME_KEY_SQL.format('j.company')}={COMPANY_NAME_KEY_SQL.format('%s')}""",
-            (redirect_sources, company)).fetchall())
-    if not rows:
-        return None
-    return min(rows, key=lambda row: (row["status"] not in APPLIED_STATUSES,
-                                      row["status"] == "Not applied yet", row["id"]))
+            (redirect_sources, posting["company"])).fetchall())
+    blocked_web_id = False
+    if web_id and rows:
+        publisher = (posting.get("raw") or {}).get("publisher")
+        domain = _publisher_domain(publisher, posting["url"])
+        eligible = []
+        for row in rows:
+            custom_web = row["publisher"] or (row["key"] or "").startswith("web:")
+            if (row["url"] == posting["url"] or not custom_web or ats_lead(row["url"])
+                    or (domain and domain == _publisher_domain(row["publisher"], row["url"]))
+                    or web_source_id(row["url"]) in redirect_sources):
+                eligible.append(row)
+            elif row["id"] == web_id:
+                blocked_web_id = True
+        rows = eligible
+    match = min(rows, key=lambda row: (row["status"] not in APPLIED_STATUSES,
+                                      row["status"] == "Not applied yet", row["id"]), default=None)
+    return match, blocked_web_id
 
 
 def remember_identities(conn, job_id, keys):
@@ -611,9 +634,18 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
     if suppression == "excluded":
         return None, False, suppression
     keys = identity_keys(posting)
-    if keys or redirect_sources:
+    web_id = native if posting["key"].startswith("web:") else None
+    if keys or redirect_sources or web_id:
         conn.execute("SELECT pg_advisory_xact_lock(111919)")
-    match = find_job_identity(conn, keys, company=posting["company"], redirect_sources=redirect_sources)
+    match, blocked_web_id = find_job_identity(conn, keys, posting=posting, web_id=web_id,
+                                              redirect_sources=redirect_sources)
+    if blocked_web_id and not match:
+        # The original URL still owns the row's key after a move.
+        return None, False, "unverified"
+    if web_id and match and match["publisher"] and match["url"] == posting["url"]:
+        raw = posting.get("raw") or {}
+        if _publisher_domain(raw.get("publisher"), posting["url"]) != _publisher_domain(match["publisher"], match["url"]):
+            posting = {**posting, "raw": {**raw, "publisher": match["publisher"]}}
     copy = matching_copy(conn, posting) if not match else None
     if copy and copy["id"] != native:
         if copy["status"] != "Not applied yet":
@@ -626,7 +658,7 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
         return copy["id"], queued, "verified"
     # A web sighting must not replace a still-active native board representation,
     # including when the canonical ID was originally created from the web page.
-    active_board = match and posting["key"].startswith("web:") and conn.execute(
+    active_board = match and web_id and conn.execute(
         "SELECT 1 FROM job_sources WHERE job_id=%s AND on_board AND source_id NOT LIKE 'web:%%' LIMIT 1",
         (match["id"],)).fetchone()
     if match and (active_board or match["id"] != native):

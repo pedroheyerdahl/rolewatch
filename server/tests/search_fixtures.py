@@ -44,12 +44,6 @@ def search_stack(api_client, monkeypatch, search_connections):
         calls["searches"].append(query)
         return LEADS
 
-    def company_reference(endpoint, payload):
-        assert endpoint == "search" and payload["includeDomains"] == ["en.wikipedia.org", "sacra.com"]
-        company = payload["query"].split('"')[1]
-        return {"results": [{"url": "https://en.wikipedia.org/wiki/" + company.replace(" ", "_"),
-                             "title": company, "text": f"| Website | {web_postings.employer_brand(company)}.com |"}]}
-
     def decide(messages):
         data = json.loads(messages[-1][1])
         calls["steps"].append(data)
@@ -88,7 +82,6 @@ def search_stack(api_client, monkeypatch, search_connections):
     monkeypatch.setattr(discovery, "hacker_news", lambda _previous: ([], 0, []))
     monkeypatch.setattr(source_http, "fetch_json", lambda *_args, **_kwargs: {"jobs": []})
     monkeypatch.setattr(exa, "search", search)
-    monkeypatch.setattr(exa, "post", company_reference)
     monkeypatch.setattr(discovery_leads, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
     def read_titles(_model, schema):
         assert schema is graph.TitleTriage
