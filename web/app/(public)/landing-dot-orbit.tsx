@@ -1,6 +1,10 @@
 'use client';
 
-import { getShaderColorFromString, getShaderNoiseTexture, ShaderMount } from '@paper-design/shaders';
+import {
+  getShaderColorFromString,
+  getShaderNoiseTexture,
+  ShaderMount,
+} from '@paper-design/shaders';
 import { useEffect, useRef, useState } from 'react';
 import { interactiveDotOrbit } from './interactive-dot-orbit';
 
@@ -72,13 +76,35 @@ export default function LandingDotOrbit() {
         shader.setUniforms(palette);
       } else {
         try {
-          shader = new ShaderMount(artwork, interactiveDotOrbit, {
-            ...palette,
-            u_pointer: offscreen, u_noiseTexture: noise, u_colorBack: [0, 0, 0, 0],
-            u_colorsCount: 3, u_stepsPerColor: 4, u_size: 0.24, u_sizeRange: 0.14, u_spreading: 0.8,
-            u_fit: 0, u_scale: 0.63, u_rotation: 0, u_offsetX: 0, u_offsetY: 0,
-            u_originX: 0.5, u_originY: 0.5, u_worldWidth: 0, u_worldHeight: 0,
-          }, undefined, 0, 2800, 1, 600_000);
+          shader = new ShaderMount(
+            artwork,
+            interactiveDotOrbit,
+            {
+              ...palette,
+              u_pointer: offscreen,
+              u_noiseTexture: noise,
+              u_colorBack: [0, 0, 0, 0],
+              u_colorsCount: 3,
+              u_stepsPerColor: 4,
+              u_size: 0.24,
+              u_sizeRange: 0.14,
+              u_spreading: 0.8,
+              u_fit: 0,
+              u_scale: 0.63,
+              u_rotation: 0,
+              u_offsetX: 0,
+              u_offsetY: 0,
+              u_originX: 0.5,
+              u_originY: 0.5,
+              u_worldWidth: 0,
+              u_worldHeight: 0,
+            },
+            undefined,
+            0,
+            2800,
+            1,
+            600_000,
+          );
         } catch {
           // Construction can fail on browsers without WebGL2.
           artwork.replaceChildren();
@@ -93,7 +119,10 @@ export default function LandingDotOrbit() {
     function followPointer(event: PointerEvent) {
       if (!shader || userPaused || reducedMotion.matches || event.pointerType !== 'mouse') return;
       const rect = artwork.getBoundingClientRect();
-      pointer = [(event.clientX - rect.left) / rect.width, 1 - (event.clientY - rect.top) / rect.height];
+      pointer = [
+        (event.clientX - rect.left) / rect.width,
+        1 - (event.clientY - rect.top) / rect.height,
+      ];
       if (!pointerFrame) {
         pointerFrame = requestAnimationFrame(() => {
           pointerFrame = 0;
@@ -109,22 +138,25 @@ export default function LandingDotOrbit() {
     }
 
     const preferences = [desktop, systemAppearance, reducedMotion];
-    preferences.forEach(query => query.addEventListener('change', update));
+    preferences.forEach((query) => query.addEventListener('change', update));
     hero.addEventListener('pointermove', followPointer, { passive: true });
     hero.addEventListener('pointerleave', clearPointer);
     window.addEventListener('blur', clearPointer);
     button.addEventListener('click', togglePlayback);
-    void noise.decode().then(() => {
-      if (!mounted) return;
-      ready = true;
-      update();
-    }).catch(() => {});
+    void noise
+      .decode()
+      .then(() => {
+        if (!mounted) return;
+        ready = true;
+        update();
+      })
+      .catch(() => {});
 
     return () => {
       mounted = false;
       cancelAnimationFrame(pointerFrame);
       shader?.dispose();
-      preferences.forEach(query => query.removeEventListener('change', update));
+      preferences.forEach((query) => query.removeEventListener('change', update));
       hero.removeEventListener('pointermove', followPointer);
       hero.removeEventListener('pointerleave', clearPointer);
       window.removeEventListener('blur', clearPointer);
@@ -133,9 +165,18 @@ export default function LandingDotOrbit() {
   }, []);
 
   const label = paused ? 'Resume background animation' : 'Pause background animation';
-  return <>
-    <div className="landing-dot-orbit" ref={artworkRef} aria-hidden="true" />
-    <button className="pause orbit-pause" type="button" ref={pauseRef} hidden={!showControl}
-      data-paused={paused} aria-label={label} title={label} />
-  </>;
+  return (
+    <>
+      <div className="landing-dot-orbit" ref={artworkRef} aria-hidden="true" />
+      <button
+        className="pause orbit-pause"
+        type="button"
+        ref={pauseRef}
+        hidden={!showControl}
+        data-paused={paused}
+        aria-label={label}
+        title={label}
+      />
+    </>
+  );
 }

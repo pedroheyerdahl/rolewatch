@@ -2,7 +2,9 @@ import { expect, test } from '@playwright/test';
 import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
 test('suggestion failures are alerts beside the suggestion action', async ({ page }) => {
-  await page.route('**/api/profile/work-suggestions', route => route.fulfill({ status: 503, json: { detail: 'Suggestions unavailable' } }));
+  await page.route('**/api/profile/work-suggestions', (route) =>
+    route.fulfill({ status: 503, json: { detail: 'Suggestions unavailable' } }),
+  );
   await page.goto('/app?view=criteria');
   const section = page.getByRole('button', { name: 'Suggest search targets' }).locator('..');
   await section.getByRole('button', { name: 'Suggest search targets' }).click();
@@ -12,9 +14,12 @@ test('suggestion failures are alerts beside the suggestion action', async ({ pag
 
 test('schedule feedback follows save and clears when the form changes', async ({ page }) => {
   let fail = true;
-  await page.route('**/api/schedule', route => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: { mode: 'daily', times: [], timezone: null } });
-    return fail ? route.fulfill({ status: 422, json: { detail: 'Invalid schedule' } }) : route.fulfill({ json: route.request().postDataJSON() });
+  await page.route('**/api/schedule', (route) => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { mode: 'daily', times: [], timezone: null } });
+    return fail
+      ? route.fulfill({ status: 422, json: { detail: 'Invalid schedule' } })
+      : route.fulfill({ json: route.request().postDataJSON() });
   });
   await page.goto('/app?view=schedule');
   const form = page.locator('.schedule form');
@@ -30,8 +35,12 @@ test('schedule feedback follows save and clears when the form changes', async ({
 });
 
 test('company failures appear in the section that failed', async ({ page }) => {
-  await page.route('**/api/companies/watch', route => route.fulfill({ status: 422, json: { detail: 'Watch failed' } }));
-  await page.route('**/api/companies/block', route => route.fulfill({ status: 422, json: { detail: 'Block failed' } }));
+  await page.route('**/api/companies/watch', (route) =>
+    route.fulfill({ status: 422, json: { detail: 'Watch failed' } }),
+  );
+  await page.route('**/api/companies/block', (route) =>
+    route.fulfill({ status: 422, json: { detail: 'Block failed' } }),
+  );
   await page.goto('/app?view=criteria');
   const watch = page.getByRole('region', { name: 'Companies to watch' });
   const block = page.getByRole('region', { name: 'Companies to avoid' });
@@ -45,10 +54,16 @@ test('company failures appear in the section that failed', async ({ page }) => {
 });
 
 test('duplicate profile skills show feedback beside the relevant input', async ({ page }) => {
-  await page.route('**/api/profile', async route => {
+  await page.route('**/api/profile', async (route) => {
     const response = await route.fetch();
     const profile = await response.json();
-    return route.fulfill({ json: { ...profile, facts: [{ id: 'skill-test', text: 'Skill: Python' }], missing_skills: ['COBOL'] } });
+    return route.fulfill({
+      json: {
+        ...profile,
+        facts: [{ id: 'skill-test', text: 'Skill: Python' }],
+        missing_skills: ['COBOL'],
+      },
+    });
   });
   await page.goto('/app?view=profile');
   const skill = page.getByLabel('Add a skill', { exact: true });
@@ -61,12 +76,18 @@ test('duplicate profile skills show feedback beside the relevant input', async (
   await expect(missing.locator('xpath=ancestor::form').getByRole('alert')).toContainText('already');
 });
 
-test('failed job actions show the error in job details without a misleading refresh', async ({ page }) => {
-  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
-  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
-  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([pollingJob]) }));
-  await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: pollingJob }));
-  await page.route(`**/api/jobs/${pollingJob.id}/skip`, route => route.fulfill({ status: 503, json: { detail: 'Skip failed' } }));
+test('failed job actions show the error in job details without a misleading refresh', async ({
+  page,
+}) => {
+  await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
+  await page.route('**/api/runs/latest*', (route) => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/jobs/browse?*', (route) =>
+    route.fulfill({ json: browseResponse([pollingJob]) }),
+  );
+  await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: pollingJob }));
+  await page.route(`**/api/jobs/${pollingJob.id}/skip`, (route) =>
+    route.fulfill({ status: 503, json: { detail: 'Skip failed' } }),
+  );
   await page.goto('/app');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
@@ -77,9 +98,11 @@ test('failed job actions show the error in job details without a misleading refr
 
 test('feedback history can recover after a load failure', async ({ page }) => {
   let unavailable = true;
-  await page.route('**/api/screening-feedback', route => unavailable
-    ? route.fulfill({ status: 503, json: { detail: 'Feedback unavailable' } })
-    : route.fulfill({ json: { entries: [] } }));
+  await page.route('**/api/screening-feedback', (route) =>
+    unavailable
+      ? route.fulfill({ status: 503, json: { detail: 'Feedback unavailable' } })
+      : route.fulfill({ json: { entries: [] } }),
+  );
   await page.goto('/app?view=feedback');
   const alert = page.getByRole('alert').filter({ hasText: 'Feedback unavailable' });
   await expect(alert).toBeVisible();
@@ -90,16 +113,29 @@ test('feedback history can recover after a load failure', async ({ page }) => {
 });
 
 test('company removal failures appear by the affected row', async ({ page }) => {
-  await page.route('**/api/companies', route => route.fulfill({ json: {
-    watched: [{ id: 'example', name: 'Watched Example', url: 'https://example.com' }], blocked: ['Blocked Example'],
-  } }));
-  await page.route('**/api/sources/example', route => route.fulfill({ status: 503, json: { detail: 'Remove failed' } }));
-  await page.route('**/api/companies/block', route => route.fulfill({ status: 503, json: { detail: 'Unblock failed' } }));
+  await page.route('**/api/companies', (route) =>
+    route.fulfill({
+      json: {
+        watched: [{ id: 'example', name: 'Watched Example', url: 'https://example.com' }],
+        blocked: ['Blocked Example'],
+      },
+    }),
+  );
+  await page.route('**/api/sources/example', (route) =>
+    route.fulfill({ status: 503, json: { detail: 'Remove failed' } }),
+  );
+  await page.route('**/api/companies/block', (route) =>
+    route.fulfill({ status: 503, json: { detail: 'Unblock failed' } }),
+  );
   await page.goto('/app?view=criteria');
-  const watched = page.getByRole('button', { name: 'Stop watching Watched Example' }).locator('xpath=ancestor::li');
+  const watched = page
+    .getByRole('button', { name: 'Stop watching Watched Example' })
+    .locator('xpath=ancestor::li');
   await watched.getByRole('button').click();
   await expect(watched.getByRole('alert')).toHaveText('Remove failed');
-  const blocked = page.getByRole('button', { name: 'Stop avoiding Blocked Example' }).locator('xpath=ancestor::li');
+  const blocked = page
+    .getByRole('button', { name: 'Stop avoiding Blocked Example' })
+    .locator('xpath=ancestor::li');
   await blocked.getByRole('button').click();
   await expect(blocked.getByRole('alert')).toHaveText('Unblock failed');
 });

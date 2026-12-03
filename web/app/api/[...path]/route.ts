@@ -19,7 +19,19 @@ async function proxy(request: NextRequest, context: RouteContext) {
   let route = 'other';
   try {
     const { path } = await context.params;
-    const groups = ['profile', 'runs', 'jobs', 'schedule', 'criteria', 'sources', 'companies', 'health', 'session', 'countries', 'screening-feedback'];
+    const groups = [
+      'profile',
+      'runs',
+      'jobs',
+      'schedule',
+      'criteria',
+      'sources',
+      'companies',
+      'health',
+      'session',
+      'countries',
+      'screening-feedback',
+    ];
     if (groups.includes(path[0])) route = path[0];
     if (path[0] === 'profile' && path[1] === 'resume') route = 'profile/resume';
     if (path[0] === 'profile' && path[1] === 'work-suggestions') route = 'profile/work-suggestions';
@@ -31,15 +43,24 @@ async function proxy(request: NextRequest, context: RouteContext) {
       if (!session.user) {
         status = 401;
         reason = 'unauthenticated';
-        return Response.json({ detail: 'Sign in to Rolewatch' }, { status, headers: responseHeaders });
+        return Response.json(
+          { detail: 'Sign in to Rolewatch' },
+          { status, headers: responseHeaders },
+        );
       }
       headers.set('authorization', `Bearer ${session.accessToken}`);
     }
-    if (request.method === 'POST' && upstreamPath === 'profile/resume/preview'
-        && Number(request.headers.get('content-length')) > MAX_RESUME_BYTES) {
+    if (
+      request.method === 'POST' &&
+      upstreamPath === 'profile/resume/preview' &&
+      Number(request.headers.get('content-length')) > MAX_RESUME_BYTES
+    ) {
       status = 413;
       reason = 'resume_too_large';
-      return Response.json({ detail: 'Choose a résumé file that is 5 MB or smaller.' }, { status, headers: responseHeaders });
+      return Response.json(
+        { detail: 'Choose a résumé file that is 5 MB or smaller.' },
+        { status, headers: responseHeaders },
+      );
     }
     const contentType = request.headers.get('content-type');
     const accept = request.headers.get('accept');
@@ -52,7 +73,10 @@ async function proxy(request: NextRequest, context: RouteContext) {
       const response = await fetch(destination, {
         method: request.method,
         headers,
-        body: request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.arrayBuffer(),
+        body:
+          request.method === 'GET' || request.method === 'HEAD'
+            ? undefined
+            : await request.arrayBuffer(),
         cache: 'no-store',
         signal: request.signal,
       });
@@ -69,15 +93,31 @@ async function proxy(request: NextRequest, context: RouteContext) {
       }
       status = 502;
       reason = 'upstream_unavailable';
-      return Response.json({ detail: 'Rolewatch API is unavailable' }, { status, headers: responseHeaders });
+      return Response.json(
+        { detail: 'Rolewatch API is unavailable' },
+        { status, headers: responseHeaders },
+      );
     }
   } catch {
     status = 500;
     reason = 'proxy_error';
-    return Response.json({ detail: 'Rolewatch is unavailable' }, { status, headers: responseHeaders });
+    return Response.json(
+      { detail: 'Rolewatch is unavailable' },
+      { status, headers: responseHeaders },
+    );
   } finally {
-    console.log(JSON.stringify({ message: 'proxy_completed', level: status >= 500 ? 'error' : 'info',
-      request_id: requestId, method: request.method, route, status, reason, duration_ms: Math.round(performance.now() - started) }));
+    console.log(
+      JSON.stringify({
+        message: 'proxy_completed',
+        level: status >= 500 ? 'error' : 'info',
+        request_id: requestId,
+        method: request.method,
+        route,
+        status,
+        reason,
+        duration_ms: Math.round(performance.now() - started),
+      }),
+    );
   }
 }
 

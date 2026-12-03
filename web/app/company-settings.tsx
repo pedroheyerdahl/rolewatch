@@ -9,73 +9,205 @@ type CompanySettingsData = {
 
 export function CompanySettings({ children }: { children?: ReactNode }) {
   const queryClient = useQueryClient();
-  const { data: settings, error: loadError, refetch } = useQuery(apiQuery<CompanySettingsData>('companies'));
+  const {
+    data: settings,
+    error: loadError,
+    refetch,
+  } = useQuery(apiQuery<CompanySettingsData>('companies'));
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [blockedName, setBlockedName] = useState('');
   const change = useMutation({
-    mutationFn: ({ action }: { section: 'watch' | 'block'; row?: string; action: () => Promise<unknown> }) => action(),
-    onSuccess: () => Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['companies'] }),
-      queryClient.invalidateQueries({ queryKey: ['jobs'] }),
-    ]),
+    mutationFn: ({
+      action,
+    }: {
+      section: 'watch' | 'block';
+      row?: string;
+      action: () => Promise<unknown>;
+    }) => action(),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['companies'] }),
+        queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+      ]),
   });
   const busy = change.isPending;
   const error = loadError;
 
-  return <div id="companies" className="company-settings">
-    {error && <div className="error" role="alert">{error.message}<button type="button" className="quiet" onClick={() => void refetch()}>Retry</button></div>}
-    {!settings && !error && <p role="status">Loading companies…</p>}
-    <section className="criteria-group" aria-labelledby="watch-heading">
-      <h2 id="watch-heading">Companies to watch</h2>
-      {settings && <>
-        <p>Paste a job board URL or a posting from that board. Rolewatch checks the whole board on each search. Supported boards include Greenhouse, Lever, and Ashby.</p>
-        <form className="brief-add" onChange={() => { if (!busy) change.reset(); }} onSubmit={event => {
-          event.preventDefault();
-          change.mutate({ section: 'watch', action: async () => {
-            await send('companies/watch', 'POST', { name, url });
-            setName('');
-            setUrl('');
-          } });
-        }}>
-          <label>Company name<input value={name} maxLength={120} required onChange={event => setName(event.target.value)} /></label>
-          <label>Careers or job URL<input type="url" maxLength={1000} value={url} required onChange={event => setUrl(event.target.value)} /></label>
-          <button disabled={busy}>Watch company</button>
-        </form>
-        {change.variables?.section === 'watch' && !change.variables.row && change.error && <div className="error" role="alert">{change.error.message}</div>}
-        {settings.watched.length ? <ul className="company-list">{settings.watched.map(company => <li key={company.id}>
-          <span>{company.name}</span>
-          <button type="button" className="quiet" disabled={busy} aria-label={`Stop watching ${company.name}`}
-            onClick={() => change.mutate({ section: 'watch', row: company.id, action: () => api(`sources/${company.id}`, { method: 'DELETE' }) })}>Remove</button>
-          {change.variables?.section === 'watch' && change.variables.row === company.id && change.error &&
-            <div className="error" role="alert">{change.error.message}</div>}
-        </li>)}</ul> : <p>No job boards watched.</p>}
-      </>}
-      {children}
-    </section>
-    {settings &&
-      <section className="criteria-group" aria-labelledby="avoid-heading">
-        <h2 id="avoid-heading">Companies to avoid</h2>
-        <p>Enter the company name as it appears on the posting to hide its jobs from the Job inbox and Screened out.</p>
-        <form className="brief-add" onChange={() => { if (!busy) change.reset(); }} onSubmit={event => {
-          event.preventDefault();
-          change.mutate({ section: 'block', action: async () => {
-            await send('companies/block', 'PUT', { name: blockedName, blocked: true });
-            setBlockedName('');
-          } });
-        }}>
-          <label>Company to avoid<input value={blockedName} maxLength={200} required
-            onChange={event => setBlockedName(event.target.value)} /></label>
-          <button disabled={busy}>Avoid company</button>
-        </form>
-        {change.variables?.section === 'block' && !change.variables.row && change.error && <div className="error" role="alert">{change.error.message}</div>}
-        {settings.blocked.length ? <ul className="company-list">{settings.blocked.map(company => <li key={company}>
-          <span>{company}</span>
-          <button type="button" className="quiet" disabled={busy} aria-label={`Stop avoiding ${company}`}
-            onClick={() => change.mutate({ section: 'block', row: company, action: () => send('companies/block', 'PUT', { name: company, blocked: false }) })}>Remove</button>
-          {change.variables?.section === 'block' && change.variables.row === company && change.error &&
-            <div className="error" role="alert">{change.error.message}</div>}
-        </li>)}</ul> : <p>No companies to avoid.</p>}
-      </section>}
-  </div>;
+  return (
+    <div id="companies" className="company-settings">
+      {error && (
+        <div className="error" role="alert">
+          {error.message}
+          <button type="button" className="quiet" onClick={() => void refetch()}>
+            Retry
+          </button>
+        </div>
+      )}
+      {!settings && !error && <p role="status">Loading companies…</p>}
+      <section className="criteria-group" aria-labelledby="watch-heading">
+        <h2 id="watch-heading">Companies to watch</h2>
+        {settings && (
+          <>
+            <p>
+              Paste a job board URL or a posting from that board. Rolewatch checks the whole board
+              on each search. Supported boards include Greenhouse, Lever, and Ashby.
+            </p>
+            <form
+              className="brief-add"
+              onChange={() => {
+                if (!busy) change.reset();
+              }}
+              onSubmit={(event) => {
+                event.preventDefault();
+                change.mutate({
+                  section: 'watch',
+                  action: async () => {
+                    await send('companies/watch', 'POST', { name, url });
+                    setName('');
+                    setUrl('');
+                  },
+                });
+              }}
+            >
+              <label>
+                Company name
+                <input
+                  value={name}
+                  maxLength={120}
+                  required
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </label>
+              <label>
+                Careers or job URL
+                <input
+                  type="url"
+                  maxLength={1000}
+                  value={url}
+                  required
+                  onChange={(event) => setUrl(event.target.value)}
+                />
+              </label>
+              <button disabled={busy}>Watch company</button>
+            </form>
+            {change.variables?.section === 'watch' && !change.variables.row && change.error && (
+              <div className="error" role="alert">
+                {change.error.message}
+              </div>
+            )}
+            {settings.watched.length ? (
+              <ul className="company-list">
+                {settings.watched.map((company) => (
+                  <li key={company.id}>
+                    <span>{company.name}</span>
+                    <button
+                      type="button"
+                      className="quiet"
+                      disabled={busy}
+                      aria-label={`Stop watching ${company.name}`}
+                      onClick={() =>
+                        change.mutate({
+                          section: 'watch',
+                          row: company.id,
+                          action: () => api(`sources/${company.id}`, { method: 'DELETE' }),
+                        })
+                      }
+                    >
+                      Remove
+                    </button>
+                    {change.variables?.section === 'watch' &&
+                      change.variables.row === company.id &&
+                      change.error && (
+                        <div className="error" role="alert">
+                          {change.error.message}
+                        </div>
+                      )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No job boards watched.</p>
+            )}
+          </>
+        )}
+        {children}
+      </section>
+      {settings && (
+        <section className="criteria-group" aria-labelledby="avoid-heading">
+          <h2 id="avoid-heading">Companies to avoid</h2>
+          <p>
+            Enter the company name as it appears on the posting to hide its jobs from the Job inbox
+            and Screened out.
+          </p>
+          <form
+            className="brief-add"
+            onChange={() => {
+              if (!busy) change.reset();
+            }}
+            onSubmit={(event) => {
+              event.preventDefault();
+              change.mutate({
+                section: 'block',
+                action: async () => {
+                  await send('companies/block', 'PUT', { name: blockedName, blocked: true });
+                  setBlockedName('');
+                },
+              });
+            }}
+          >
+            <label>
+              Company to avoid
+              <input
+                value={blockedName}
+                maxLength={200}
+                required
+                onChange={(event) => setBlockedName(event.target.value)}
+              />
+            </label>
+            <button disabled={busy}>Avoid company</button>
+          </form>
+          {change.variables?.section === 'block' && !change.variables.row && change.error && (
+            <div className="error" role="alert">
+              {change.error.message}
+            </div>
+          )}
+          {settings.blocked.length ? (
+            <ul className="company-list">
+              {settings.blocked.map((company) => (
+                <li key={company}>
+                  <span>{company}</span>
+                  <button
+                    type="button"
+                    className="quiet"
+                    disabled={busy}
+                    aria-label={`Stop avoiding ${company}`}
+                    onClick={() =>
+                      change.mutate({
+                        section: 'block',
+                        row: company,
+                        action: () =>
+                          send('companies/block', 'PUT', { name: company, blocked: false }),
+                      })
+                    }
+                  >
+                    Remove
+                  </button>
+                  {change.variables?.section === 'block' &&
+                    change.variables.row === company &&
+                    change.error && (
+                      <div className="error" role="alert">
+                        {change.error.message}
+                      </div>
+                    )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No companies to avoid.</p>
+          )}
+        </section>
+      )}
+    </div>
+  );
 }

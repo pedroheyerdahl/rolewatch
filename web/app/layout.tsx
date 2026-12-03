@@ -7,7 +7,15 @@ export const metadata: Metadata = {
   description: 'A focused inbox for your next role.',
   icons: { icon: '/icon.svg' },
 };
-export default function Layout({ children }: Readonly<{children:React.ReactNode}>) { return <html lang="en" suppressHydrationWarning>
-    <head><script dangerouslySetInnerHTML={{ __html: restoreAppearance }} /></head>
-    <body><QueryProvider>{children}</QueryProvider></body>
-  </html>; }
+export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: restoreAppearance }} />
+      </head>
+      <body>
+        <QueryProvider>{children}</QueryProvider>
+      </body>
+    </html>
+  );
+}

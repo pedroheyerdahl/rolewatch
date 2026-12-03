@@ -15,25 +15,31 @@ export function Popup({ className, ...props }: PopupProps) {
     return () => document.removeEventListener('click', dismissOutside);
   }, []);
 
-  return <details {...props} ref={popup} className={`popup ${className ?? ''}`}
-    onClick={(event) => {
-      const details = event.currentTarget;
-      if (details.open && !details.contains(document.activeElement)) {
-        details.querySelector('summary')?.focus({ preventScroll: true });
-      }
-    }}
-    onKeyDown={(event) => {
-      const details = event.currentTarget;
-      if (!details.open) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        details.open = false;
-        details.querySelector('summary')?.focus();
-      } else if (event.key === 'Tab') {
-        requestAnimationFrame(() => {
-          if (!details.contains(document.activeElement)) details.open = false;
-        });
-      }
-    }} />;
+  return (
+    <details
+      {...props}
+      ref={popup}
+      className={`popup ${className ?? ''}`}
+      onClick={(event) => {
+        const details = event.currentTarget;
+        if (details.open && !details.contains(document.activeElement)) {
+          details.querySelector('summary')?.focus({ preventScroll: true });
+        }
+      }}
+      onKeyDown={(event) => {
+        const details = event.currentTarget;
+        if (!details.open) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          details.open = false;
+          details.querySelector('summary')?.focus();
+        } else if (event.key === 'Tab') {
+          requestAnimationFrame(() => {
+            if (!details.contains(document.activeElement)) details.open = false;
+          });
+        }
+      }}
+    />
+  );
 }

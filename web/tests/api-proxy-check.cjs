@@ -5,7 +5,9 @@ const { NextRequest } = require('next/server');
 const { routeModule } = require('../.next/server/app/api/[...path]/route.js');
 
 test('rejects a declared oversized résumé before reading its body', async ({ mock }) => {
-  mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected upstream request'); });
+  mock.method(globalThis, 'fetch', () => {
+    throw new Error('Unexpected upstream request');
+  });
   const path = ['profile', 'resume', 'preview'];
   const request = new NextRequest(`http://localhost/api/${path.join('/')}`, {
     method: 'POST',

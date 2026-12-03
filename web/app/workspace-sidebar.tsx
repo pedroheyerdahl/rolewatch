@@ -11,9 +11,17 @@ export const JOB_VIEWS = [
   { id: 'screened_out', label: 'Screened out', icon: 'screenedOut' },
 ] as const;
 
-export function WorkspaceSidebar({ section, queue, setup, totals, account, canAdmin, signOutAction }: {
+export function WorkspaceSidebar({
+  section,
+  queue,
+  setup,
+  totals,
+  account,
+  canAdmin,
+  signOutAction,
+}: {
   section: string;
-  queue: typeof JOB_VIEWS[number]['id'];
+  queue: (typeof JOB_VIEWS)[number]['id'];
   setup: boolean;
   totals?: JobMetadata['totals'];
   account?: WorkspaceAccount;
@@ -27,49 +35,108 @@ export function WorkspaceSidebar({ section, queue, setup, totals, account, canAd
     return () => window.removeEventListener('popstate', closeDrawer);
   }, []);
 
-  const navigation = (onNavigate?: () => void) => <nav className="app-nav" aria-label="Workspace">
+  const navigation = (onNavigate?: () => void) => (
+    <nav className="app-nav" aria-label="Workspace">
       <div className="nav-links">
-        {JOB_VIEWS.map(({ id, label, icon }) => <WorkspaceLink key={id} href={id === 'review' ? '/app' : `/app?queue=${id}`}
-          aria-current={section === 'jobs' && queue === id ? 'page' : undefined} onNavigate={onNavigate}>
-          <span className="nav-label"><WorkspaceIcon name={icon} />{label}</span>
-          {totals && <span className="nav-count">{totals[id]}</span>}
-        </WorkspaceLink>)}
+        {JOB_VIEWS.map(({ id, label, icon }) => (
+          <WorkspaceLink
+            key={id}
+            href={id === 'review' ? '/app' : `/app?queue=${id}`}
+            aria-current={section === 'jobs' && queue === id ? 'page' : undefined}
+            onNavigate={onNavigate}
+          >
+            <span className="nav-label">
+              <WorkspaceIcon name={icon} />
+              {label}
+            </span>
+            {totals && <span className="nav-count">{totals[id]}</span>}
+          </WorkspaceLink>
+        ))}
         <hr className="nav-divider" />
-        <WorkspaceLink href="/app?view=runs" aria-current={section === 'runs' ? 'page' : undefined} onNavigate={onNavigate}>
-          <span className="nav-label"><WorkspaceIcon name="history" />Search runs</span>
+        <WorkspaceLink
+          href="/app?view=runs"
+          aria-current={section === 'runs' ? 'page' : undefined}
+          onNavigate={onNavigate}
+        >
+          <span className="nav-label">
+            <WorkspaceIcon name="history" />
+            Search runs
+          </span>
         </WorkspaceLink>
-        <WorkspaceLink href="/app?view=profile" aria-current={setup ? 'page' : undefined} onNavigate={onNavigate}>
-          <span className="nav-label"><WorkspaceIcon name="settings" />Settings</span>
+        <WorkspaceLink
+          href="/app?view=profile"
+          aria-current={setup ? 'page' : undefined}
+          onNavigate={onNavigate}
+        >
+          <span className="nav-label">
+            <WorkspaceIcon name="settings" />
+            Settings
+          </span>
         </WorkspaceLink>
-        {canAdmin && <WorkspaceLink href="/app?view=admin" aria-current={section === 'admin' ? 'page' : undefined} onNavigate={onNavigate}>
-          <span className="nav-label"><WorkspaceIcon name="shield" />Admin</span>
-        </WorkspaceLink>}
+        {canAdmin && (
+          <WorkspaceLink
+            href="/app?view=admin"
+            aria-current={section === 'admin' ? 'page' : undefined}
+            onNavigate={onNavigate}
+          >
+            <span className="nav-label">
+              <WorkspaceIcon name="shield" />
+              Admin
+            </span>
+          </WorkspaceLink>
+        )}
       </div>
-    </nav>;
+    </nav>
+  );
 
-  return <aside className="app-sidebar">
-    <WorkspaceLink className="brand" href="/app"><span className="brand-mark" aria-hidden="true" />Rolewatch</WorkspaceLink>
-    {navigation()}
-    <button type="button" className="quiet workspace-menu-trigger" aria-haspopup="dialog" aria-controls="workspace-menu"
-      onClick={(event) => {
-        event.currentTarget.focus();
-        drawer.current?.showModal();
-      }}><WorkspaceIcon name="menu" />Menu</button>
-    <AccountMenu account={account} signOutAction={signOutAction} />
-    <dialog ref={drawer} id="workspace-menu" className="workspace-drawer" aria-labelledby="workspace-menu-title"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) event.currentTarget.close();
-      }}>
-      <div className="workspace-drawer-body">
-        <header className="workspace-drawer-heading">
-          <h2 id="workspace-menu-title">Menu</h2>
-          <button className="icon" type="button" aria-label="Close menu" onClick={() => drawer.current?.close()}>×</button>
-        </header>
-        {navigation(() => {
-          drawer.current?.close();
-          window.scrollTo(0, 0);
-        })}
-      </div>
-    </dialog>
-  </aside>;
+  return (
+    <aside className="app-sidebar">
+      <WorkspaceLink className="brand" href="/app">
+        <span className="brand-mark" aria-hidden="true" />
+        Rolewatch
+      </WorkspaceLink>
+      {navigation()}
+      <button
+        type="button"
+        className="quiet workspace-menu-trigger"
+        aria-haspopup="dialog"
+        aria-controls="workspace-menu"
+        onClick={(event) => {
+          event.currentTarget.focus();
+          drawer.current?.showModal();
+        }}
+      >
+        <WorkspaceIcon name="menu" />
+        Menu
+      </button>
+      <AccountMenu account={account} signOutAction={signOutAction} />
+      <dialog
+        ref={drawer}
+        id="workspace-menu"
+        className="workspace-drawer"
+        aria-labelledby="workspace-menu-title"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+      >
+        <div className="workspace-drawer-body">
+          <header className="workspace-drawer-heading">
+            <h2 id="workspace-menu-title">Menu</h2>
+            <button
+              className="icon"
+              type="button"
+              aria-label="Close menu"
+              onClick={() => drawer.current?.close()}
+            >
+              ×
+            </button>
+          </header>
+          {navigation(() => {
+            drawer.current?.close();
+            window.scrollTo(0, 0);
+          })}
+        </div>
+      </dialog>
+    </aside>
+  );
 }

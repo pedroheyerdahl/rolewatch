@@ -9,8 +9,18 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   projects: [
-    { name: 'chromium', use: devices['Desktop Chrome'], testIgnore: '**/pilot-auth.spec.mjs', grepInvert: /@mobile/ },
-    { name: 'mobile', use: devices['Pixel 7'], testMatch: ['**/schedule.spec.mjs', '**/inbox.spec.mjs', '**/onboarding.spec.mjs'], grep: /@mobile/ },
+    {
+      name: 'chromium',
+      use: devices['Desktop Chrome'],
+      testIgnore: '**/pilot-auth.spec.mjs',
+      grepInvert: /@mobile/,
+    },
+    {
+      name: 'mobile',
+      use: devices['Pixel 7'],
+      testMatch: ['**/schedule.spec.mjs', '**/inbox.spec.mjs', '**/onboarding.spec.mjs'],
+      grep: /@mobile/,
+    },
     {
       name: 'pilot',
       testMatch: '**/pilot-auth.spec.mjs',

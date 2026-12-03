@@ -6,7 +6,7 @@ test('Dot Orbit keeps moving and can be paused', async ({ page }) => {
   await expect(orbit).toBeVisible({ timeout: 4_000 });
   const pause = page.getByRole('button', { name: 'Pause background animation' });
   await expect(pause).toHaveCSS('opacity', '0');
-  const frame = () => orbit.evaluate(layer => layer.paperShaderMount.getCurrentFrame());
+  const frame = () => orbit.evaluate((layer) => layer.paperShaderMount.getCurrentFrame());
   await page.waitForTimeout(4700);
   const afterIntro = await frame();
   await expect.poll(frame).toBeGreaterThan(afterIntro + 15);
@@ -26,38 +26,56 @@ test('Dot Orbit keeps moving and can be paused', async ({ page }) => {
   await expect(pause).toHaveCSS('opacity', '0');
 });
 
-test('Dot Orbit grows and recolors nearby dots while distant dots stay unchanged', async ({ page }) => {
+test('Dot Orbit grows and recolors nearby dots while distant dots stay unchanged', async ({
+  page,
+}) => {
   await page.goto('/');
   const orbit = page.locator('.hero [data-paper-shader]');
   await expect(orbit).toBeVisible();
   const { x, y, width, height } = await page.locator('.hero').boundingBox();
-  await orbit.evaluate(layer => layer.paperShaderMount.setSpeed(0));
-  const sample = () => orbit.evaluate(layer => {
-    const mount = layer.paperShaderMount;
-    mount.setFrame(2800);
-    const canvas = mount.canvasElement;
-    const context = canvas.getContext('webgl2');
-    const region = (x, y) => {
-      const pixels = new Uint8Array(100 * 100 * 4);
-      context.readPixels(Math.round(x * canvas.width) - 50, Math.round(y * canvas.height) - 50,
-        100, 100, context.RGBA, context.UNSIGNED_BYTE, pixels);
-      let coverage = 0;
-      let bright = 0;
-      let digest = 0;
-      for (let i = 0; i < pixels.length; i += 4) {
-        if (pixels[i + 3] > 40) coverage++;
-        if (pixels[i + 3] > 200 && pixels[i + 1] > pixels[i]) bright++;
-        digest = (Math.imul(digest, 31) + pixels[i] + 3 * pixels[i + 1] + 7 * pixels[i + 2] + 11 * pixels[i + 3]) | 0;
-      }
-      return { coverage, bright, digest };
-    };
-    return { near: region(0.8, 0.3), far: region(0.2, 0.3) };
-  });
+  await orbit.evaluate((layer) => layer.paperShaderMount.setSpeed(0));
+  const sample = () =>
+    orbit.evaluate((layer) => {
+      const mount = layer.paperShaderMount;
+      mount.setFrame(2800);
+      const canvas = mount.canvasElement;
+      const context = canvas.getContext('webgl2');
+      const region = (x, y) => {
+        const pixels = new Uint8Array(100 * 100 * 4);
+        context.readPixels(
+          Math.round(x * canvas.width) - 50,
+          Math.round(y * canvas.height) - 50,
+          100,
+          100,
+          context.RGBA,
+          context.UNSIGNED_BYTE,
+          pixels,
+        );
+        let coverage = 0;
+        let bright = 0;
+        let digest = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i + 3] > 40) coverage++;
+          if (pixels[i + 3] > 200 && pixels[i + 1] > pixels[i]) bright++;
+          digest =
+            (Math.imul(digest, 31) +
+              pixels[i] +
+              3 * pixels[i + 1] +
+              7 * pixels[i + 2] +
+              11 * pixels[i + 3]) |
+            0;
+        }
+        return { coverage, bright, digest };
+      };
+      return { near: region(0.8, 0.3), far: region(0.2, 0.3) };
+    });
 
   const before = await sample();
   expect(before.far.coverage).toBeGreaterThan(0);
   await page.mouse.move(x + width * 0.8, y + height * 0.7);
-  await expect.poll(async () => (await sample()).near.coverage).toBeGreaterThan(before.near.coverage);
+  await expect
+    .poll(async () => (await sample()).near.coverage)
+    .toBeGreaterThan(before.near.coverage);
   const highlighted = await sample();
   expect(highlighted.near.bright).toBeGreaterThan(before.near.bright);
   expect(highlighted.far).toEqual(before.far);
@@ -83,7 +101,7 @@ test('the dot field fades into the landing page background at each edge', async 
   await page.goto('/');
   await expect(page.locator('.landing-dot-orbit canvas')).toBeVisible();
   const screenshot = await page.locator('.hero').screenshot();
-  const edgeDifference = await page.evaluate(async png => {
+  const edgeDifference = await page.evaluate(async (png) => {
     const image = new Image();
     image.src = `data:image/png;base64,${png}`;
     await image.decode();
@@ -93,23 +111,41 @@ test('the dot field fades into the landing page background at each edge', async 
     canvas.height = height;
     const context = canvas.getContext('2d');
     context.drawImage(image, 0, 0);
-    const background = getComputedStyle(document.querySelector('.landing')).backgroundColor.match(/\d+/g).map(Number);
+    const background = getComputedStyle(document.querySelector('.landing'))
+      .backgroundColor.match(/\d+/g)
+      .map(Number);
     // Fractional layout rounding can include the next section's border in the final row.
     const edges = [
-      context.getImageData(0, 0, width, 1), context.getImageData(0, height - 2, width, 1),
-      context.getImageData(0, 0, 1, height - 1), context.getImageData(width - 1, 0, 1, height - 1),
+      context.getImageData(0, 0, width, 1),
+      context.getImageData(0, height - 2, width, 1),
+      context.getImageData(0, 0, 1, height - 1),
+      context.getImageData(width - 1, 0, 1, height - 1),
     ];
-    return Math.max(...edges.map(({ data }) => data.reduce((max, channel, index) => index % 4 === 3
-      ? max : Math.max(max, Math.abs(channel - background[index % 4])), 0)));
+    return Math.max(
+      ...edges.map(({ data }) =>
+        data.reduce(
+          (max, channel, index) =>
+            index % 4 === 3 ? max : Math.max(max, Math.abs(channel - background[index % 4])),
+          0,
+        ),
+      ),
+    );
   }, screenshot.toString('base64'));
   expect(edgeDifference).toBeLessThanOrEqual(1);
 });
 
-test('the root shows the landing page and opens the workspace at /app', async ({ page, baseURL }) => {
+test('the root shows the landing page and opens the workspace at /app', async ({
+  page,
+  baseURL,
+}) => {
   await page.goto('/?utm_source=test');
   await expect(page).toHaveURL(new URL('/?utm_source=test', baseURL).href);
-  await expect(page.getByRole('heading', { name: /Job hunt far beyond the usual boards/ })).toBeVisible();
-  const diagram = page.getByRole('figure', { name: /^Your résumé and search brief guide adaptive search/ });
+  await expect(
+    page.getByRole('heading', { name: /Job hunt far beyond the usual boards/ }),
+  ).toBeVisible();
+  const diagram = page.getByRole('figure', {
+    name: /^Your résumé and search brief guide adaptive search/,
+  });
   await diagram.scrollIntoViewIfNeeded();
   const decisions = diagram.locator('.decisions-node');
   const matchIcon = await diagram.locator('.inbox-node .flow-icon').boundingBox();
@@ -119,9 +155,22 @@ test('the root shows the landing page and opens the workspace at /app', async ({
     width: matchIcon.width,
     height: matchIcon.height,
   });
-  expect(decisionIcon.y + decisionIcon.height, 'the decision icon is above its title').toBeLessThanOrEqual(decisionTitle.y);
-  await expect.poll(() => diagram.locator('.flow-pulse').first().evaluate(path => getComputedStyle(path).animationName)).not.toBe('none');
-  await page.getByRole('navigation', { name: 'Account' }).getByRole('link', { name: 'Open workspace' }).click();
+  expect(
+    decisionIcon.y + decisionIcon.height,
+    'the decision icon is above its title',
+  ).toBeLessThanOrEqual(decisionTitle.y);
+  await expect
+    .poll(() =>
+      diagram
+        .locator('.flow-pulse')
+        .first()
+        .evaluate((path) => getComputedStyle(path).animationName),
+    )
+    .not.toBe('none');
+  await page
+    .getByRole('navigation', { name: 'Account' })
+    .getByRole('link', { name: 'Open workspace' })
+    .click();
   await expect(page).toHaveURL(/\/app$/);
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
@@ -130,35 +179,53 @@ test('walkthroughs autoplay and offer manual playback if blocked', async ({ page
   await page.addInitScript(() => {
     const play = HTMLMediaElement.prototype.play;
     let clicked = false;
-    document.addEventListener('click', () => { clicked = true; }, true);
+    document.addEventListener(
+      'click',
+      () => {
+        clicked = true;
+      },
+      true,
+    );
     HTMLMediaElement.prototype.play = function () {
       return !clicked && this.src.includes('/management-')
-        ? Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError')) : play.call(this);
+        ? Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'))
+        : play.call(this);
     };
   });
   await page.goto('/');
   const setup = page.getByRole('figure', { name: /setup and first search recording/ });
-  const management = page.getByRole('figure', { name: /match and application management recording/ });
+  const management = page.getByRole('figure', {
+    name: /match and application management recording/,
+  });
   await expect(setup.getByText('Rolewatch · Example search')).toHaveCount(0);
   await expect(management.getByText('Rolewatch · Example workspace')).toHaveCount(0);
   const firstVideo = setup.locator('video[loop][playsinline]');
   const video = management.locator('video[loop][playsinline]');
   await firstVideo.scrollIntoViewIfNeeded();
   await expect(firstVideo).toHaveJSProperty('muted', true);
-  await expect.poll(() => firstVideo.evaluate(element => element.currentTime)).toBeGreaterThan(0);
+  await expect.poll(() => firstVideo.evaluate((element) => element.currentTime)).toBeGreaterThan(0);
   await video.scrollIntoViewIfNeeded();
   await management.getByRole('button', { name: 'Play walkthrough', exact: true }).click();
-  await expect.poll(() => video.evaluate(element => element.currentTime)).toBeGreaterThan(0);
+  await expect.poll(() => video.evaluate((element) => element.currentTime)).toBeGreaterThan(0);
   await management.getByRole('button', { name: 'Pause walkthrough', exact: true }).press('Space');
   await expect(video).toHaveJSProperty('paused', true);
-  await expect(management.getByRole('button', { name: 'Resume walkthrough', exact: true })).toBeVisible();
+  await expect(
+    management.getByRole('button', { name: 'Resume walkthrough', exact: true }),
+  ).toBeVisible();
 });
 
-test('old landing and workspace links redirect without losing their query parameters', async ({ request }) => {
-  for (const [from, to] of [['/welcome?utm_source=test', '/?utm_source=test'], ['/?view=criteria&onboarding=1', '/app?view=criteria&onboarding=1']]) {
+test('old landing and workspace links redirect without losing their query parameters', async ({
+  request,
+}) => {
+  for (const [from, to] of [
+    ['/welcome?utm_source=test', '/?utm_source=test'],
+    ['/?view=criteria&onboarding=1', '/app?view=criteria&onboarding=1'],
+  ]) {
     const response = await request.get(from, { maxRedirects: 0 });
     expect(response.status()).toBe(307);
     expect(response.headers()['cache-control']).toContain('no-store');
-    expect(new URL(response.headers().location, response.url()).href).toBe(new URL(to, response.url()).href);
+    expect(new URL(response.headers().location, response.url()).href).toBe(
+      new URL(to, response.url()).href,
+    );
   }
 });
