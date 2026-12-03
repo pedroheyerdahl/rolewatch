@@ -121,18 +121,18 @@ def test_daily_preferred_budget_counts_interrupted_attempts_across_runs(configur
     monkeypatch.setattr(exa, "search", search)
     first = enqueue_run(conn, "live")
     with pytest.raises(RuntimeError, match="interrupted"):
-        worker.process_run(worker.claim(conn, "runs"))
+        worker.process_run(worker.claim_run(conn))
     worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (first,)).fetchone())
     enqueue_run(conn, "live")
-    worker.process_run(worker.claim(conn, "runs"))
+    worker.process_run(worker.claim_run(conn))
     assert len(calls) == 2
 
-    usage = conn.execute("SELECT day,used,preferred_attempts FROM screening_usage").fetchone()
+    usage = conn.execute("SELECT used,preferred_attempts FROM screening_usage").fetchone()
     assert usage["preferred_attempts"] == 2 and usage["used"] == 0
-    assert reserve_screening_usage(conn, usage["day"], 1)
+    assert reserve_screening_usage(conn, 1)
     conn.execute("UPDATE screening_usage SET day=day-1")
     enqueue_run(conn, "live")
-    worker.process_run(worker.claim(conn, "runs"))
+    worker.process_run(worker.claim_run(conn))
     assert len(calls) == 3
 
 
@@ -203,7 +203,7 @@ def test_optional_index_rate_limit_keeps_successful_ats_search(configure_preferr
         _normalize(board, {"id": "engineer", "text": "Data Engineer", "hostedUrl": opening,
                            "descriptionPlain": "Build data pipelines."})])
     run_id = enqueue_run(conn, "live")
-    worker.process_run(worker.claim(conn, "runs"))
+    worker.process_run(worker.claim_run(conn))
 
     assert len(calls) == 1
     assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s",
@@ -243,9 +243,9 @@ def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
         _normalize(source, {"id": "engineer", "text": "Data Engineer", "hostedUrl": opening,
                             "descriptionPlain": "Build data pipelines."})])
     enqueue_run(conn, "live")
-    worker.process_run(worker.claim(conn, "runs"))
+    worker.process_run(worker.claim_run(conn))
 
-    task = worker.claim(conn, "assessments")
+    task, = worker.claim_assessments(conn)
     assert task["input"]["posting"]["url"] == opening
     assert client.get("/api/companies").json()["watched"] == []
     graph = SimpleNamespace(get_state=lambda _: SimpleNamespace(
@@ -289,7 +289,7 @@ def test_preferred_discovery_reuses_only_fresh_exact_openings(configure_preferre
     if not fresh:
         conn.execute("UPDATE runs SET sources=%s WHERE id=%s",
                      (Jsonb([{"id": board["id"], "name": "Alpha", "state": "ok"}]), run_id))
-    worker.process_run(worker.claim(conn, "runs"))
+    worker.process_run(worker.claim_run(conn))
 
     assert reads == [board["url"]]
     lead = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s AND url=%s",

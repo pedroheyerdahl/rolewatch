@@ -7,7 +7,6 @@ import pytest
 
 from rolewatch import discovery, discovery_leads, exa, graph, preferred, source_http, store, web_postings, worker
 from rolewatch.discovery import DiscoveryQuery, DiscoveryStep
-from rolewatch.worker import claim
 
 
 @pytest.fixture
@@ -107,7 +106,7 @@ def search_stack(api_client, monkeypatch, search_connections):
 
 def start_search(client, conn):
     run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
-    run = claim(conn, "runs")
+    run = worker.claim_run(conn)
     assert str(run["id"]) == run_id
     return run
 

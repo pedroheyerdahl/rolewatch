@@ -28,9 +28,10 @@ from .preferred import search_companies as search_preferred_companies
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
 from .source_http import retry_after_seconds
-from .store import (APPLIED_STATUSES, WorkspaceBlocked, bind_workspace, check_run_cancelled, database_url, db, digest, enqueue_run, ingest_posting,
-                    initialize, pilot_control_schema_ready, profile_data, record_presence, record_status,
-                    require_workspace_schema,
+from .store import (APPLIED_STATUSES, SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
+                    WorkspaceBlocked, bind_workspace, check_run_cancelled, database_url, db, digest, enqueue_run,
+                    ingest_posting, initialize, pilot_control_schema_ready, profile_data, record_presence,
+                    record_status, require_workspace_schema,
                     reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run,
                     version_posting, watch_board)
 from .telemetry import context, event, failure_reason, source_failure_category, stage
@@ -45,15 +46,14 @@ GREENHOUSE_PAY_DETAILS_PER_RUN = 5
 
 
 def reserve_screening_call(assessment_version=None):
-    day = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     # Commit before calling the provider so retries and worker restarts share the limit.
     with db() as conn:
         if assessment_version is not None and not conn.execute(
             "SELECT 1 FROM assessments WHERE version=%s AND state='running'", (assessment_version,),
         ).fetchone():
             raise CancelledError
-        if not reserve_screening_usage(conn, day.date(), DAILY_SCREENING_CALLS):
-            raise ScreeningBudgetExhausted(day + timedelta(days=1))
+        if not reserve_screening_usage(conn, DAILY_SCREENING_CALLS):
+            raise ScreeningBudgetExhausted
 
 
 def board_title_filter(source, brief):
@@ -94,42 +94,46 @@ def board_title_filter(source, brief):
     return titles_to_skip
 
 
-def claim(conn, table: str):
-    """Claim a collection or assessment. User reviews and new postings take priority."""
-    if table == "runs":
-        return conn.execute("""
-            UPDATE runs SET state='running', collection_started_at=COALESCE(collection_started_at,now()) WHERE id=(
-                SELECT id FROM runs WHERE state='queued' ORDER BY created_at,id LIMIT 1
-            ) AND state='queued' RETURNING *
-        """).fetchone()
-    if table != "assessments":
-        raise ValueError("Unknown queue")
+def claim_run(conn):
     return conn.execute("""
-        UPDATE assessments task SET state='running',attempts=task.attempts+1,retry_at=NULL FROM (
-            SELECT a.version,
-                   j.duplicate_of IS NULL AND j.current_version=a.version AND j.status='Not applied yet'
-                   AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS actionable
-            FROM assessments a
-            JOIN jobs j ON j.id=a.job_id
-            LEFT JOIN run_postings p ON p.run_id=a.run_id AND p.job_id=a.job_id
-            LEFT JOIN runs r ON r.id=a.run_id
-            WHERE a.state='queued' AND (a.retry_at IS NULL OR a.retry_at <= now())
-            ORDER BY (a.review IS NULL),
-                     COALESCE(p.disposition<>'new', EXISTS (
-                         SELECT FROM assessments prior WHERE prior.job_id=a.job_id AND prior.version<>a.version
-                     )),
-                     r.created_at,a.version
-            LIMIT 1
-        ) candidate WHERE task.version=candidate.version AND task.state='queued'
-        RETURNING task.*,candidate.actionable
+        UPDATE runs SET state='running', collection_started_at=COALESCE(collection_started_at,now()) WHERE id=(
+            SELECT id FROM runs WHERE state='queued' ORDER BY created_at,id LIMIT 1
+        ) AND state='queued' RETURNING *
     """).fetchone()
 
 
+def claim_assessments(conn):
+    """Claim a batch, giving saved user reviews and new postings priority."""
+    return conn.execute(f"""
+        WITH candidates AS (
+            SELECT a.version, a.job_id, a.review IS NULL AS automatic,
+                   COALESCE(p.disposition<>'new', EXISTS (
+                       SELECT FROM assessments prior WHERE prior.job_id=a.job_id AND prior.version<>a.version
+                   )) AS recheck, r.created_at
+            FROM assessments a
+            LEFT JOIN run_postings p ON p.run_id=a.run_id AND p.job_id=a.job_id
+            LEFT JOIN runs r ON r.id=a.run_id
+            WHERE a.state='queued' AND (r.state IS DISTINCT FROM 'paused' OR a.review IS NOT NULL)
+              AND CASE WHEN a.error=%s THEN {SCREENING_CALLS_USED} < %s
+                       ELSE a.retry_at IS NULL OR a.retry_at <= now() END
+            ORDER BY automatic,recheck,r.created_at,a.version
+            LIMIT %s
+        ), claimed AS (
+            UPDATE assessments task SET state='running',attempts=task.attempts+1,retry_at=NULL
+            FROM candidates c JOIN jobs j ON j.id=c.job_id
+            WHERE task.version=c.version AND task.state='queued'
+            RETURNING task.*,
+                j.duplicate_of IS NULL AND j.current_version=task.version AND j.status='Not applied yet'
+                AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS actionable
+        )
+        SELECT claimed.* FROM claimed JOIN candidates c USING (version)
+        ORDER BY c.automatic,c.recheck,c.created_at,claimed.version
+    """, (SCREENING_BUDGET_DEFERRED, DAILY_SCREENING_CALLS, CONCURRENT_ASSESSMENTS)).fetchall()
+
+
 def claim_work(conn):
-    run = claim(conn, "runs")
-    return run, [] if run else [
-        task for _ in range(CONCURRENT_ASSESSMENTS) if (task := claim(conn, "assessments"))
-    ]
+    run = claim_run(conn)
+    return run, [] if run else claim_assessments(conn)
 
 
 def enrich_board_pay(run_id, source, postings, skipped):
@@ -392,11 +396,13 @@ def assess(task, graph):
     except CancelledError:
         return
     except (ScreeningBudgetExhausted, PaidUsageLimit, WorkspaceBlocked) as exc:
+        error = SCREENING_BUDGET_DEFERRED if isinstance(exc, ScreeningBudgetExhausted) else str(exc)
+        retry_at = exc.retry_at if isinstance(exc, PaidUsageLimit) else None
         with db() as conn:
             lock_assessment_run(conn, task)
             conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=%s,retry_at=%s
                             WHERE version=%s AND state='running'""",
-                         (str(exc), getattr(exc, "retry_at", None), task["version"]))
+                         (error, retry_at, task["version"]))
     except Exception as exc:
         retry = task["attempts"] < MAX_ATTEMPTS
         delay = assessment_retry_delay(exc, task["attempts"]) if retry else None
@@ -615,6 +621,7 @@ def main():
         # The session lock outlives commits and dies with this process.
         if not ownership.execute("SELECT pg_try_advisory_lock(111918) AS acquired").fetchone()["acquired"]:
             raise RuntimeError("Another Rolewatch worker owns this database")
+        ownership.execute("SELECT pg_advisory_lock(%s)", (SCREENING_PAUSE_READY_LOCK,))
         ownership.commit()
         if pilot_enabled():
             with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces:

@@ -1,11 +1,14 @@
 from contextlib import nullcontext
 from concurrent.futures import CancelledError
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
-from rolewatch import collector, discovery_leads, worker
+from rolewatch import api, collector, discovery_leads, store, worker
 from rolewatch.boards import workday
+from rolewatch.paid_usage import PaidUsageLimit
 from rolewatch.store import add_source, digest, enqueue_run, profile_data, record_presence, record_status, settle_run, version_posting
 
 from tests.search_fixtures import POSTING, queue_discovery_leads, verify_discovery_leads
@@ -43,11 +46,123 @@ def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(api_cl
         response = api_client.post(f"/api/runs/{run_id}/cancel")
         assert response.status_code == 200, response.text
     worker.recover_work(conn)
-    assert worker.claim(conn, "runs") is None
+    assert worker.claim_run(conn) is None
     latest = api_client.get("/api/runs/latest").json()
     assert latest["latest"]["phase"] == "cancelled"
     assert latest["latest"]["finished_at"]
     assert not latest["watching"]
+
+
+def test_paused_screening_stays_in_history_and_can_resume_or_cancel(api_client, conn, profile):
+    run_id = enqueue_run(conn, "live")
+    assert version_posting(conn, POSTING, profile, run_id)
+    settle_run(conn, run_id, collected=True)
+    conn.execute("""
+        INSERT INTO runs (id, kind, state, created_at)
+        SELECT gen_random_uuid(), 'live', 'complete', now() + n * interval '1 second'
+        FROM generate_series(1, 51) n
+    """)
+
+    path = f"/api/runs/{run_id}"
+    response = api_client.put(f"{path}/screening", json={"paused": True})
+    assert response.status_code == 200, response.text
+    run = next(row for row in api_client.get("/api/runs").json() if row["id"] == str(run_id))
+    assert (run["phase"], run["pending_assessments"]) == ("paused", 1)
+    assert not api_client.get("/api/runs/latest").json()["watching"]
+    worker.recover_work(conn)
+    assert not worker.claim_assessments(conn)
+
+    assert api_client.put(f"{path}/screening", json={"paused": False}).status_code == 200
+    task, = worker.claim_assessments(conn)
+    assert task["run_id"] == run_id
+    assert api_client.put(f"{path}/screening", json={"paused": True}).status_code == 200
+    assert api_client.post(f"{path}/cancel").status_code == 200
+    assert conn.execute("SELECT state,cancelled_after_collection FROM runs WHERE id=%s", (run_id,)).fetchone() == {
+        "state": "cancelled", "cancelled_after_collection": True,
+    }
+
+
+def test_resuming_a_paused_run_with_no_remaining_assessments_closes_it(api_client, conn):
+    run_id = enqueue_run(conn, "search")
+    conn.execute("""UPDATE runs SET state='paused', sources='[{"id":"board","state":"ok"}]'
+                    WHERE id=%s""", (run_id,))
+
+    assert api_client.put(f"/api/runs/{run_id}/screening", json={"paused": False}).status_code == 200
+    run, = api_client.get("/api/runs").json()
+    assert run["phase"] == "ready"
+    assert run["finished_at"]
+    assert api_client.get("/api/runs/latest").json()["active_run_id"] is None
+
+
+def test_hosted_pause_waits_for_the_worker_that_supports_it(disposable_database, monkeypatch):
+    with TestClient(api.app) as client, store.db() as ownership:
+        run_id = enqueue_run(ownership, "search")
+        ownership.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
+        ownership.execute("SELECT pg_advisory_lock(111918)")
+        ownership.commit()
+        monkeypatch.setattr(api, "pilot_enabled", lambda: True)
+
+        path = f"/api/runs/{run_id}/screening"
+        assert client.put(path, json={"paused": True}).status_code == 503
+        assert client.get("/api/runs").json()[0]["phase"] == "screening"
+
+        ownership.execute("SELECT pg_advisory_lock(%s)", (store.SCREENING_PAUSE_READY_LOCK,))
+        assert client.put(path, json={"paused": True}).status_code == 200
+
+
+def test_budget_deferrals_wait_for_capacity_across_utc_days(api_client, conn, profile, search_connections, monkeypatch):
+    run_id = enqueue_run(conn, "live")
+    for suffix in ("budget", "provider"):
+        assert version_posting(conn, {**POSTING, "key": f"fixture:{suffix}"}, profile, run_id)
+    settle_run(conn, run_id, collected=True)
+    conn.execute("INSERT INTO screening_usage VALUES ((now() AT TIME ZONE 'UTC')::date,%s)",
+                 (worker.DAILY_SCREENING_CALLS,))
+    conn.execute("""UPDATE assessments SET retry_at=date_trunc('day', now(), 'UTC'),error=%s
+                    WHERE job_id=%s""", (store.SCREENING_BUDGET_DEFERRED, digest("fixture:budget")[:24]))
+    provider_id = digest("fixture:provider")[:24]
+    record_presence(conn, "budget-board", [provider_id])
+    day = conn.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+    provider_limit = PaidUsageLimit("openai", day)
+
+    def stop_at_provider_limit(_task, _graph):
+        raise provider_limit
+
+    with monkeypatch.context() as provider:
+        provider.setattr(worker, "process_assessment", stop_at_provider_limit)
+        task, = worker.claim_assessments(conn)
+        assert task["job_id"] == provider_id
+        worker.assess(task, None)
+    saved = conn.execute("SELECT state,attempts,error,retry_at FROM assessments WHERE job_id=%s",
+                         (provider_id,)).fetchone()
+    assert saved == {"state": "queued", "attempts": 0, "error": str(provider_limit), "retry_at": provider_limit.retry_at}
+
+    assert worker.claim_work(conn) == (None, [])
+    mixed, = api_client.get("/api/runs").json()
+    assert mixed["phase"] == "screening"
+    assert (mixed["screening_budget_deferred"], mixed["pending_assessments"]) == (1, 2)
+    reset_at = conn.execute("SELECT date_trunc('day', now(), 'UTC')+interval '24 hours' AS at").fetchone()["at"]
+    assert datetime.fromisoformat(mixed["screening_resumes_at"]) == reset_at
+
+    fresh = {**POSTING, "key": "fixture:fresh"}
+    assert version_posting(conn, fresh, profile, run_id)
+    fresh_id = digest(fresh["key"])[:24]
+    record_presence(conn, "budget-board", [fresh_id])
+    monkeypatch.setattr(worker, "process_assessment", lambda task, _: worker.reserve_screening_call(task["version"]))
+    task, = worker.claim_assessments(conn)
+    assert task["job_id"] == fresh_id
+    worker.assess(task, None)
+    deferred = conn.execute("SELECT state,attempts,error,retry_at FROM assessments WHERE job_id=%s",
+                            (fresh_id,)).fetchone()
+    assert deferred == {"state": "queued", "attempts": 0, "error": store.SCREENING_BUDGET_DEFERRED, "retry_at": None}
+
+    raised_limit = worker.DAILY_SCREENING_CALLS + 1
+    monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", raised_limit)
+    monkeypatch.setattr(api, "DAILY_SCREENING_CALLS", raised_limit)
+    available, = api_client.get("/api/runs").json()
+    assert available["screening_budget_deferred"] == 0
+    assert available["screening_resumes_at"] is None
+    _, reclaimable = worker.claim_work(conn)
+    assert {task["job_id"] for task in reclaimable} == {digest("fixture:budget")[:24], fresh_id}
 
 
 def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_client, conn):
@@ -77,7 +192,7 @@ def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_clie
 
     assert api_client.post(f"/api/runs/{rescreen['id']}/cancel").status_code == 200
     settle_run(conn, rescreen["id"], collected=True)
-    assert worker.claim(conn, "assessments") is None
+    assert not worker.claim_assessments(conn)
     jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
     assert [(job["id"], job["outcome"], job["previous_assessment"]) for job in jobs] == [(job_id, "strong", True)]
     assert latest["active_run_id"] == rescreen["id"]
@@ -135,7 +250,7 @@ def test_cancelling_during_screening_discards_the_late_result_or_retry(api_clien
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
     assert version_posting(conn, POSTING, profile, run_id)
     record_presence(conn, "cancel-fixture", [digest(POSTING["key"])[:24]])
-    task = worker.claim(conn, "assessments")
+    task, = worker.claim_assessments(conn)
     assert task["actionable"]
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
 

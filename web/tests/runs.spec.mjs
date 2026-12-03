@@ -20,6 +20,40 @@ test('cancelling a collecting run updates Search runs and hides Cancel', async (
   await expect(page.getByRole('button', { name: 'Run search' })).toBeEnabled();
 });
 
+test('screening shows the budget reset in local time and can be paused and resumed', async ({ page }) => {
+  await page.clock.install();
+  const run = { id: 'recheck', kind: 'live', phase: 'screening', created_at: '2026-12-02T23:38:00Z',
+    finished_at: null, matches: 1, waiting_for_review: 0, failed_assessments: 0, pending_assessments: 10153,
+    source_checks: 1, new_versions: 10421, source_failures: [],
+    screening_budget_deferred: 10000, screening_resumes_at: '2026-12-04T00:00:00Z' };
+  await page.route('**/api/runs', route => route.fulfill({ json: [run] }));
+  await page.route(`**/api/runs/${run.id}/screening`, route => {
+    expect(route.request().method()).toBe('PUT');
+    run.phase = route.request().postDataJSON().paused ? 'paused' : 'screening';
+    return route.fulfill({ json: { paused: run.phase === 'paused' } });
+  });
+  await page.goto('/?view=runs');
+  const progress = page.getByRole('region', { name: 'Search progress' });
+  const notice = progress.getByText(/Daily screening limit reached/);
+  await expect(notice).toContainText('10000 jobs');
+  await expect(progress.getByRole('heading', { name: 'Screening', exact: true })).toBeVisible();
+  await expect(notice.locator('time')).toHaveAttribute('datetime', run.screening_resumes_at);
+  await expect(progress.getByRole('progressbar')).toHaveAccessibleName('268 of 10421 processed');
+  run.screening_budget_deferred = run.pending_assessments;
+  await page.clock.fastForward(4_000);
+  await expect(progress.getByRole('heading', { name: 'Waiting to screen' })).toBeVisible();
+  await progress.getByRole('button', { name: 'Pause screening' }).click();
+  await expect(progress.getByRole('heading', { name: 'Screening paused' })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await expect(progress.getByRole('button', { name: 'Cancel run' })).toBeEnabled();
+  await progress.getByRole('button', { name: 'Resume screening' }).click();
+  await expect(notice).toBeVisible();
+  run.screening_budget_deferred = 0;
+  run.screening_resumes_at = null;
+  await page.clock.fastForward(30_000);
+  await expect(notice).toHaveCount(0);
+});
+
 test('runs explain partial results and group source failures with expandable details', async ({ page }) => {
   await page.clock.install();
   let phase = 'collecting';

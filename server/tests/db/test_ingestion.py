@@ -8,7 +8,6 @@ from openai import RateLimitError
 from rolewatch import discovery_leads, worker
 from rolewatch.boards import workday
 from rolewatch.store import digest, enqueue_run, ingest_posting, posting_id, record_presence, record_status, settle_run, version_posting
-from rolewatch.worker import claim
 
 from tests.search_fixtures import POSTING, verify_discovery_leads
 
@@ -23,7 +22,7 @@ def test_rate_limited_assessment_allows_other_work_until_retry_is_due(monkeypatc
     run_id = enqueue_run(conn, "live")
     assert version_posting(conn, POSTING, profile, run_id)
     record_presence(conn, "retry-test", [posting_id(POSTING)])
-    first = claim(conn, "assessments")
+    first, = worker.claim_assessments(conn)
     assert first["actionable"]
     response = httpx.Response(429, headers=headers, request=httpx.Request("POST", "https://model.example"))
 
@@ -36,13 +35,14 @@ def test_rate_limited_assessment_allows_other_work_until_retry_is_due(monkeypatc
 
     other = {**POSTING, "key": "fixture:unrelated", "title": "Data Engineer", "url": "https://example.test/another-posting"}
     assert version_posting(conn, other, profile, run_id)
-    assert claim(conn, "assessments")["job_id"] == posting_id(other)
-    assert claim(conn, "assessments") is None
+    other_task, = worker.claim_assessments(conn)
+    assert other_task["job_id"] == posting_id(other)
+    assert not worker.claim_assessments(conn)
     saved = conn.execute("SELECT extract(epoch FROM retry_at-now()) AS delay FROM assessments WHERE version=%s",
                          (first["version"],)).fetchone()
     assert saved["delay"] == delay
     conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (first["version"],))
-    retried = claim(conn, "assessments")
+    retried, = worker.claim_assessments(conn)
     assert retried["version"] == first["version"]
     assert retried["attempts"] == 2
     assert retried["retry_at"] is None
@@ -166,6 +166,8 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     profile = {"facts": [], "languages": [], "criteria": {"skills": ["RAG", "Evaluation"]}}
     first, repeat = (enqueue_run(conn, "live") for _ in range(2))
     assert version_posting(conn, old, profile, first)
+    assert not version_posting(conn, old, profile, repeat)
+    assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (repeat,)).fetchall() == []
     conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (old_id,))
     cosmetic = {**old, "url": old["url"] + "?utm_source=board",
                 "application_url": "https://example.test/work/apply-temporary"}
@@ -185,15 +187,14 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert not version_posting(conn, new, changed, repeat)
     assert conn.execute("""SELECT disposition FROM run_postings WHERE run_id=%s
         ORDER BY disposition""", (repeat,)).fetchall() == [{"disposition": "new"}, {"disposition": "updated"}]
-    assert claim(conn, "assessments")["job_id"] == new_id
-    assert claim(conn, "assessments")["job_id"] == old_id
+    assert [task["job_id"] for task in worker.claim_assessments(conn)] == [new_id, old_id]
 
 
 @pytest.mark.parametrize(("central_duty", "outcome", "role_fit"), [
     (POSTING["description"], "strong", "target"),
     ("Build billing systems.", "needs_review", "unclear"),
 ], ids=["verified-duty", "unverified-duty"])
-def test_worker_resumes_screening_and_keeps_unknown_eligibility_in_the_inbox(
+def test_worker_keeps_unknown_eligibility_in_the_inbox(
     api_client, search_connections, conn, monkeypatch, central_duty, outcome, role_fit,
 ):
     import json
@@ -229,21 +230,8 @@ def test_worker_resumes_screening_and_keeps_unknown_eligibility_in_the_inbox(
                         "employer": {"country": None, "quote": None, "source": None}},
     }}
     monkeypatch.setattr(graph, "reviewer", lambda _: model)
-    monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
-    worker.reserve_screening_call()
     screening = graph.build_graph(InMemorySaver())
     with ThreadPoolExecutor(max_workers=1) as pool:
-        assert worker.work_once(pool, screening)
-        model.invoke.assert_not_called()
-        deferred = conn.execute("SELECT state,attempts,retry_at FROM assessments").fetchone()
-        assert (deferred["state"], deferred["attempts"]) == ("queued", 0)
-        assert deferred["retry_at"] == conn.execute(
-            "SELECT date_trunc('day', now(), 'UTC') + interval '24 hours' AS midnight",
-        ).fetchone()["midnight"]
-        assert not worker.work_once(pool, screening)
-
-        conn.execute("UPDATE assessments SET retry_at=now()")
-        conn.execute("UPDATE screening_usage SET day=day-1")
         assert worker.work_once(pool, screening)
 
     model.invoke.assert_called_once()
@@ -325,8 +313,7 @@ def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch
     run, tasks = worker.claim_work(conn)
     assert run["id"] == evening and run["collection_started_at"] and tasks == []
     assert version_posting(conn, changed, profile, evening)
-    first = claim(conn, "assessments")
-    second = claim(conn, "assessments")
+    first, second = worker.claim_assessments(conn)
     obsolete = first if first["run_id"] == morning else second
     current = second if obsolete is first else first
     assert obsolete["actionable"] is False and current["actionable"] is True
@@ -335,7 +322,8 @@ def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch
     assert conn.execute("SELECT state FROM assessments WHERE version=%s",
                         (obsolete["version"],)).fetchone()["state"] == "superseded"
     assert version_posting(conn, old, profile, evening)
-    assert claim(conn, "assessments")["version"] == obsolete["version"]
+    reclaimed, = worker.claim_assessments(conn)
+    assert reclaimed["version"] == obsolete["version"]
 
 
 def repost_fixture():
@@ -670,9 +658,9 @@ def test_greenhouse_pay_read_limit_spans_boards_and_worker_restart(search_stack,
     monkeypatch.setattr(worker, "GREENHOUSE_PAY_DETAILS_PER_RUN", 2)
     run_id = enqueue_run(conn, "live")
     with pytest.raises(KeyboardInterrupt):
-        worker.process_run(worker.claim(conn, "runs"))
+        worker.process_run(worker.claim_run(conn))
     worker.recover_work(conn)
-    worker.process_run(worker.claim(conn, "runs"))
+    worker.process_run(worker.claim_run(conn))
 
     assert len(reads) == 2
     run = conn.execute("SELECT seen,greenhouse_pay_reads FROM runs WHERE id=%s", (run_id,)).fetchone()

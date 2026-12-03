@@ -217,7 +217,7 @@ def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citatio
 @pytest.mark.parametrize(("published", "quote", "maximum", "period", "period_quote", "pay_fit", "budget_error"), [
     ("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "below_minimum", None),
     pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
-                 graph.ScreeningBudgetExhausted(None), id="workspace-budget-exhausted"),
+                 graph.ScreeningBudgetExhausted(), id="workspace-budget-exhausted"),
     pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
                  PaidUsageLimit("openai", date(2026, 1, 1)), id="shared-budget-exhausted"),
     ("The salary range is $4,500 – $6,000 per month (Gross in USD).", None, "6,000", "month", "per month", "below_minimum", None),

@@ -27,9 +27,7 @@ screening_call_guard = ContextVar("screening_call_guard", default=None)
 
 
 class ScreeningBudgetExhausted(Exception):
-    def __init__(self, retry_at):
-        self.retry_at = retry_at
-        super().__init__("Daily screening limit reached. Screening resumes at 00:00 UTC.")
+    """The workspace has used its screening calls for this UTC day."""
 
 
 class Evidence(BaseModel):

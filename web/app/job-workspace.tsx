@@ -91,7 +91,11 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     enabled: runView === 'history',
     subscribed: runView === 'history',
     refetchInterval: (query) => runView !== 'history' ? false
-      : query.state.data?.some(run => ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0) ? POLL_INTERVAL : IDLE_POLL_INTERVAL,
+      : query.state.data?.some(run => run.current_assessment || (
+        run.phase !== 'paused'
+        && !(run.screening_resumes_at && run.screening_budget_deferred === run.pending_assessments)
+        && (ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0)
+      )) ? POLL_INTERVAL : IDLE_POLL_INTERVAL,
   });
   const runs = historyQuery.data;
   const summaryQuery = useQuery({
@@ -176,10 +180,14 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     await invalidate(['runs'], ['run-latest'], ['jobs']);
   } });
 
-  const cancelRun = (id: string) => runAction({ target: 'workspace', action: async () => {
+  const changeRun = (id: string, action: 'cancel' | 'pause' | 'resume') => runAction({ target: 'workspace', action: async () => {
     try {
-      await send(`runs/${id}/cancel`, 'POST', {});
-      if (section === 'jobs') setNotice({ text: 'Run cancelled.' });
+      if (action === 'cancel') {
+        await send(`runs/${id}/cancel`, 'POST', {});
+        if (section === 'jobs') setNotice({ text: 'Run cancelled.' });
+      } else {
+        await send(`runs/${id}/screening`, 'PUT', { paused: action === 'pause' });
+      }
     } finally {
       await invalidate(['runs'], ['run-latest'], ['jobs'], ['job']);
     }
@@ -326,7 +334,9 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const recentRuns = runs?.filter(run => run !== latestSearch) ?? [];
   const runCard = (run: Run, earlierPending = 0) => <RunProgress key={run.id} run={run}
     latest={run === latestSearch} earlierPending={earlierPending} busy={busy}
-    onCancel={ACTIVE_PHASES.includes(run.phase) ? () => cancelRun(run.id) : undefined} />;
+    onCancel={ACTIVE_PHASES.includes(run.phase) || run.phase === 'paused' ? () => changeRun(run.id, 'cancel') : undefined}
+    onScreeningPause={run.phase === 'screening' || run.phase === 'paused'
+      ? paused => changeRun(run.id, paused ? 'pause' : 'resume') : undefined} />;
   const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
   const showFirstSearch = onboarding && !onboarding.hidden && !onboarding.search_completed && jobs !== null;
   const firstSearchOwnsInbox = showFirstSearch && jobs?.length === 0 && !filtered && !notice;
@@ -349,7 +359,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
           className={secondarySearch ? 'quiet' : undefined} disabled={busy || !!activeSearch}
           onClick={search}>{retrySearch ? 'Run search again' : 'Run search'}</button>}
         {section === 'jobs' && activeInboxRunId && <button type="button" className="quiet" disabled={busy}
-          onClick={() => cancelRun(activeInboxRunId)}>Cancel run</button>}
+          onClick={() => changeRun(activeInboxRunId, 'cancel')}>Cancel run</button>}
       </div>}
     </header>
     {error && action?.target === 'workspace' && <div className="error" role="alert">{error}</div>}

@@ -30,6 +30,8 @@ export type Run = {
   finished_at: string | null;
   new_versions: number;
   pending_assessments: number;
+  screening_budget_deferred: number;
+  screening_resumes_at: string | null;
   matches: number;
   waiting_for_review: number;
   failed_assessments: number;
@@ -37,7 +39,7 @@ export type Run = {
   postings: Partial<Record<'new' | 'updated' | 'reused', number>> | null;
   source_failures: { name: string; error: string | null; category: 'rate_limited' | 'blocked' | 'unavailable' | 'temporarily_unavailable' | 'failed' }[];
   current_assessment: { title: string; company: string } | null;
-  phase: 'queued' | 'collecting' | 'screening' | 'ready' | 'partial' | 'error' | 'cancelled';
+  phase: 'queued' | 'collecting' | 'screening' | 'paused' | 'ready' | 'partial' | 'error' | 'cancelled';
 };
 export type OnboardingStatus = {
   brief_saved: boolean;
