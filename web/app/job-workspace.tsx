@@ -1,7 +1,9 @@
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from './api-client';
+import { WorkspaceIcon } from './workspace-icon';
+import { Popup } from './popup';
 import { STATUSES, type JobBrowse, type JobDetail, type JobFacetName, type JobMetadata, type Run, type RunSummary } from './types';
 import { JobCard, JobFacet } from './job-list';
 import { RunProgress } from './run-progress';
@@ -16,25 +18,28 @@ const IDLE_POLL_INTERVAL = 30_000;
 const NOTICE_DURATION = 8_000;
 const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
 
-function WorkspaceNotice({ children, autoDismiss, onExpire, isError }: {
+function WorkspaceNotice({ children, autoDismiss, onExpire, isError, recoverFocus }: {
   children: ReactNode;
   autoDismiss?: boolean;
   onExpire?: () => void;
   isError?: boolean;
+  recoverFocus?: boolean;
 }) {
+  const message = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState(false);
   const [expired, setExpired] = useState(false);
   useEffect(() => {
+    if (recoverFocus && document.activeElement === document.body) message.current?.focus();
+  }, [recoverFocus]);
+  useEffect(() => {
     if (!autoDismiss || focused || expired) return;
-    const timeout = window.setTimeout(() => {
-      setExpired(true);
-      onExpire?.();
-    }, NOTICE_DURATION);
+    const timeout = window.setTimeout(onExpire ?? (() => setExpired(true)), NOTICE_DURATION);
     return () => window.clearTimeout(timeout);
   }, [autoDismiss, expired, focused, onExpire]);
 
   if (expired) return null;
-  return <div className={isError ? 'error' : 'notice'} role={isError ? 'alert' : 'status'}
+  return <div ref={message} className={isError ? 'error' : 'notice job-action-feedback'}
+    role={isError ? 'alert' : 'status'} tabIndex={isError ? undefined : -1}
     onFocus={() => setFocused(true)}
     onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
@@ -76,6 +81,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const activeSelection = selection?.viewKey === viewKey ? selection : null;
   const selectedId = activeSelection?.id;
   const jobList = useRef<HTMLElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
 
   const queryClient = useQueryClient();
   const runView = section === 'runs' ? 'history'
@@ -108,6 +114,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const listing = browseQuery.data;
   const metadataQuery = useQuery({
     ...apiQuery<JobMetadata>(`jobs/metadata?${filtersQuery}`, ['jobs', 'metadata', filtersQuery]),
+    placeholderData: keepPreviousData,
     enabled: section === 'jobs' && !!listing,
     subscribed: section === 'jobs',
     refetchInterval: watching ? POLL_INTERVAL : false,
@@ -147,7 +154,9 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{
     text: string;
+    jobId?: string;
     autoDismiss?: boolean;
+    recoverFocus?: boolean;
     undo?: { kind: 'decision'; id: string; version: string; eventId: number }
       | { kind: 'application'; id: string; eventId: number };
   } | null>(null);
@@ -170,18 +179,20 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const keep = (job: JobDetail) => runAction({ target: job.id, action: async () => {
     try {
       await send(`jobs/${job.id}/review`, 'POST', { decision: 'accept', version: job.version, note: '' });
-      setNotice({ text: 'Job kept' });
+      setNotice({ text: 'Job kept', jobId: job.id });
     } finally {
       await invalidate(['job', job.id], ['jobs'], ['run-latest']);
     }
   } });
 
   const application = (job: JobDetail, status: string) => runAction({ target: job.id, action: async () => {
+    const recoverFocus = document.activeElement?.matches(':focus-visible');
     try {
       const { event_id } = await send<{ event_id?: number | null }>(
         `jobs/${job.id}/application`, 'PUT', { status, expected_status: job.status },
       );
-      setNotice({ text: status === 'Submitted' ? 'Application marked submitted' : 'Application status updated',
+      setNotice({ jobId: job.id, text: status === 'Submitted' ? 'Application marked submitted' : 'Application status updated',
+        recoverFocus,
         undo: event_id != null && status === 'Submitted' && job.status === 'Not applied yet'
           ? { kind: 'application', id: job.id, eventId: event_id } : undefined });
     } finally {
@@ -190,22 +201,25 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   } });
 
   const decide = (action: 'skip' | 'restore', reason: string, id: string, version: string, expected_status: string) => runAction({ target: id, action: async () => {
+    const recoverFocus = document.activeElement?.matches(':focus-visible');
     try {
       const { decision_id } = await send<{ decision_id?: number }>(`jobs/${id}/${action}`, 'POST', { version, reason, expected_status });
+      await invalidate(['jobs'], ['job', id], ['screening-feedback']);
+      setSelection(current => current?.viewKey === viewKey && current.id === id ? null : current);
       setNotice({ text: action === 'skip' ? 'Moved to Skipped.' : 'Restored to Job inbox.',
+        recoverFocus,
         autoDismiss: action === 'skip',
         undo: decision_id ? { kind: 'decision', id, version, eventId: decision_id } : undefined });
     } catch (error) {
       await refreshJob(id);
       throw error;
     }
-    await invalidate(['jobs'], ['job', id], ['screening-feedback']);
-    setSelection(current => current?.viewKey === viewKey && current.id === id ? null : current);
   } });
 
   const undo = () => {
     if (!notice?.undo) return;
     const undo = notice.undo;
+    const recoverFocus = document.activeElement?.matches(':focus-visible');
     runAction({ target: 'workspace', action: async () => {
       try {
         if (undo.kind === 'decision') {
@@ -215,7 +229,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
             status: 'Not applied yet', expected_status: 'Submitted', expected_event_id: undo.eventId,
           });
         }
-        setNotice({ text: undo.kind === 'decision' ? 'Decision undone.' : 'Application status restored.' });
+        setNotice({ text: undo.kind === 'decision' ? 'Decision undone.' : 'Application status restored.',
+          jobId: undo.kind === 'application' ? undo.id : undefined, recoverFocus });
       } finally {
         await invalidate(['job', undo.id], ['jobs'], ['screening-feedback']);
       }
@@ -240,7 +255,12 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     const card = jobList.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
     clearSelection();
     // The card becomes focusable after the phone layout shows the queue again.
-    requestAnimationFrame(() => card?.focus());
+    requestAnimationFrame(() => (card ?? jobList.current)?.focus());
+  }
+
+  function clearFilters() {
+    clearSelection();
+    requestAnimationFrame(() => searchField.current?.focus());
   }
 
   function changePage(index: number) {
@@ -260,6 +280,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
 
   const otherFilters = filters.title.length + filters.place.length + Number(!!pay) + Number(!!eligibility) + Number(!!days);
   const filtered = !!(otherFilters || filters.status.length || q);
+  const clearFiltersUrl = `/?${new URLSearchParams({ queue, sort })}`;
   const latest = runSummary?.latest_search === undefined ? runSummary?.latest : runSummary.latest_search;
   const activeSearch = section === 'runs'
     ? runs?.some(run => run.kind === 'search' && ACTIVE_PHASES.includes(run.phase))
@@ -267,15 +288,25 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
   const showChecklist = onboarding && !onboarding.hidden && jobs !== null;
   const checklistOwnsSearch = showChecklist && jobs?.length === 0 && !filtered && !onboarding.search_completed;
-  const firstRunEmpty = showChecklist && jobs?.length === 0 && !filtered && !latest;
+  const firstRunEmpty = showChecklist && jobs?.length === 0 && !filtered && !latest && !activeSelection && !notice;
   const activity = activeSearch ? 'Search in progress' : watching ? 'Updates in progress' : '';
   const caughtUp = summaryQuery.isSuccess && !activity;
   const emptyInboxTitle = activity ? 'No jobs to review yet' : caughtUp ? 'You’re all caught up' : 'No jobs to review';
+  const showFeedbackInDetails = !!notice?.jobId && notice.jobId === selectedId;
+  const actionFeedback = notice && <WorkspaceNotice key={notice.undo ? `${notice.undo.kind}:${notice.undo.eventId}` : notice.text}
+    recoverFocus={notice.recoverFocus && !busy} autoDismiss={notice.autoDismiss} onExpire={clearNotice}>
+    <span className="feedback-check"><WorkspaceIcon name="check" /></span>
+    <span className="job-feedback-text">{notice.text}</span>
+    {notice.undo && <button className="quiet" disabled={busy} onClick={undo}>Undo</button>}
+    <button className="icon" aria-label="Dismiss message" onClick={clearNotice}>×</button>
+  </WorkspaceNotice>;
   return <>
     <header className="app-toolbar"><div><h1>{section === 'runs' ? 'Search runs' : jobView.label}</h1></div>
       {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
         {section === 'jobs' && <span className={activity ? 'search-activity' : 'sr-only'} role="status">{activity}</span>}
-        {!checklistOwnsSearch && <button id="run-search" disabled={busy || !!activeSearch} onClick={search}>Run search</button>}
+        {!checklistOwnsSearch && <button id="run-search"
+          className={section === 'jobs' && (filtered || jobs?.length) ? 'quiet' : undefined}
+          disabled={busy || !!activeSearch} onClick={search}>Run search</button>}
       </div>}
     </header>
     {error && action?.target === 'workspace' && <div className="error" role="alert">{error}</div>}
@@ -288,13 +319,6 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     {runView === 'review' && latest?.phase === 'error' && <WorkspaceNotice key={latest.created_at} autoDismiss isError>
       <span>Search failed. <WorkspaceLink href="/?view=runs">Search runs</WorkspaceLink></span>
     </WorkspaceNotice>}
-    {notice && <WorkspaceNotice key={notice.undo ? `${notice.undo.kind}:${notice.undo.eventId}` : notice.text}
-      autoDismiss={notice.autoDismiss} onExpire={clearNotice}>
-      {notice.text}
-      {notice.undo && <button className="quiet" disabled={busy} onClick={undo}>Undo</button>}
-      <button className="icon" aria-label="Dismiss message" onClick={clearNotice}>×</button>
-    </WorkspaceNotice>}
-
     {showChecklist && <OnboardingChecklist status={onboarding} busy={busy} searching={!!activeSearch} onRun={search}
       onDismiss={dismissChecklist} />}
 
@@ -304,29 +328,41 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
           event.preventDefault();
           const term = String(new FormData(event.currentTarget).get('q') || '').trim();
           changeFilter('q', term ? [term] : []);
-        }}><input type="search" name="q" defaultValue={q} aria-label="Search titles or companies" placeholder="Search titles or companies" onChange={event=>{
+        }}><input ref={searchField} type="search" name="q" defaultValue={q} aria-label="Search titles or companies" placeholder="Title or company" onChange={event=>{
           if (!event.target.value && q) changeFilter('q', []);
-        }}/><button type="submit" aria-label="Search jobs">⌕</button></form>
+        }}/><button type="submit" aria-label="Search jobs"><WorkspaceIcon name="search" /></button></form>
         <JobFacet label="Status" options={metadata?.facets.status} selected={filters.status} onChange={(values) => changeFilter('status', values)} />
-        <details className="more-filters"><summary>Filters{otherFilters ? ` (${otherFilters})` : ''}</summary><div className="filter-options">
-        <JobFacet label="Title" options={metadata?.facets.title} selected={filters.title} searchable onChange={(values) => changeFilter('title', values)} />
-        <JobFacet label="Location" options={metadata?.facets.place} selected={filters.place} searchable onChange={(values) => changeFilter('place', values)} />
-        <select aria-label="Work eligibility" value={eligibility} onChange={e => changeFilter('eligibility', e.target.value ? [e.target.value] : [])}>
-          <option value="">Any eligibility</option><option value="eligible">Eligible location</option><option value="unknown">Unclear location</option><option value="excluded">Location excluded</option>
-        </select>
-        <select aria-label="Pay disclosure" value={pay} onChange={e=>changeFilter('pay', e.target.value ? [e.target.value] : [])}>
-          <option value="">Any pay</option><option value="published">Published pay</option><option value="undisclosed">Undisclosed pay</option>
-        </select>
-        <select aria-label="Date" value={days}
-          onChange={(event) => changeFilter('days', event.currentTarget.value ? [event.currentTarget.value] : [])}>
-          <option value="">Any date</option>
-          <option value="7">Last 7 days</option>
-          <option value="30">Last 30 days</option>
-        </select>
-        </div></details>
-        {filtered && <WorkspaceLink href={`/?queue=${queue}`} onNavigate={clearSelection}>Clear filters</WorkspaceLink>}
+        <Popup className="more-filters">
+          <summary aria-label={otherFilters ? `Filters, ${otherFilters} selected` : 'Filters'}>
+            <WorkspaceIcon name="filters" /> Filters
+            {otherFilters > 0 && <span className="filter-count" aria-hidden="true">{otherFilters}</span>}
+          </summary>
+          <div className="popup-panel filter-options">
+            <JobFacet label="Title" options={metadata?.facets.title} selected={filters.title} searchable onChange={(values) => changeFilter('title', values)} />
+            <JobFacet label="Location" options={metadata?.facets.place} selected={filters.place} searchable onChange={(values) => changeFilter('place', values)} />
+            <label className="filter-field">Work eligibility
+              <select aria-label="Work eligibility" value={eligibility} onChange={e => changeFilter('eligibility', e.target.value ? [e.target.value] : [])}>
+                <option value="">Any eligibility</option><option value="eligible">Eligible location</option><option value="unknown">Unclear location</option><option value="excluded">Location excluded</option>
+              </select>
+            </label>
+            <label className="filter-field">Pay disclosure
+              <select aria-label="Pay disclosure" value={pay} onChange={e=>changeFilter('pay', e.target.value ? [e.target.value] : [])}>
+                <option value="">Any pay</option><option value="published">Published pay</option><option value="undisclosed">Undisclosed pay</option>
+              </select>
+            </label>
+            <label className="filter-field">Date
+              <select aria-label="Date" value={days}
+                onChange={(event) => changeFilter('days', event.currentTarget.value ? [event.currentTarget.value] : [])}>
+                <option value="">Any date</option>
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+              </select>
+            </label>
+          </div>
+        </Popup>
+        {filtered && <WorkspaceLink className="clear-job-filters" href={clearFiltersUrl} onNavigate={clearFilters}>Clear filters</WorkspaceLink>}
       </div>
-      <div className="list-heading"><span>{listing ? `${listing.total} roles` : 'Loading roles…'}</span>
+      <div className="list-heading"><span>{listing ? `${listing.total} ${listing.total === 1 ? 'role' : 'roles'}` : 'Loading roles…'}</span>
         {queue === 'review' && <div><label>Sort by <select value={sort} aria-describedby={sort === 'recommended' ? 'recommended-sort-help' : undefined}
           onChange={e=>changeFilter('sort', [e.target.value])}>
           <option value="recommended">Recommended</option><option value="newest">Newest posting</option></select></label></div>}
@@ -335,15 +371,15 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
       {queue === 'review' && sort === 'recommended' && <p id="recommended-sort-help" className="inbox-guidance">
         Recommended sorts by overall fit, then by role match, requirements, location eligibility, and pay.
       </p>}
-      {queue === 'review' && jobs && jobs.length > 0 && <p className="inbox-guidance">Open a role to review the evidence behind its assessment.</p>}
       <div className="workspace" data-detail-open={activeSelection ? '' : undefined}>
-        <section ref={jobList} className="jobs-list" aria-label={jobView.label}>
+        <section ref={jobList} className="jobs-list" aria-label={jobView.label} tabIndex={-1}>
+          {!showFeedbackInDetails && actionFeedback}
           {jobs === null ? <p className="empty-inline" role="status">Loading jobs…</p> :
             jobs.length ? jobs.map((job) => <JobCard key={job.id} job={job} selected={selectedId === job.id} onOpen={() => { clearError(); setSelection({ viewKey, id: job.id }); }} />) :
             <div className="empty"><h2>{filtered ? 'No jobs match these filters' :
               queue === 'review' ? emptyInboxTitle : queue === 'applications' ? 'No applications yet' :
                 queue === 'screened_out' ? 'No screened-out jobs' : 'No jobs yet'}</h2>
-              {filtered ? <WorkspaceLink href={`/?queue=${queue}`} onNavigate={clearSelection}>Clear filters</WorkspaceLink> :
+              {filtered ? <WorkspaceLink href={clearFiltersUrl} onNavigate={clearFilters}>Clear filters</WorkspaceLink> :
                 queue === 'review' && (activity || caughtUp) && <p role="status">{activity ? 'New results will appear here as screening finishes.'
                   : 'No jobs to review right now.'}</p>}
             </div>}
@@ -355,6 +391,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         </section>
         {activeSelection ? <SelectedJob key={activeSelection.id} id={activeSelection.id}
           pollInterval={watching ? POLL_INTERVAL : false} busy={busy} actionError={action?.target === activeSelection.id ? error : ''} onClose={closeDetails}
+          actionFeedback={showFeedbackInDetails ? actionFeedback : null}
           onKeep={keep} onApplication={application} onDecide={decide} /> : jobs?.length ?
           <aside className="jobdetail" aria-label="Job details"><div className="asideempty"><h3>Select a job</h3></div></aside> : null}
       </div>

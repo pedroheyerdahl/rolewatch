@@ -40,10 +40,15 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  await detail.getByRole('button', { name: 'Skip', exact: true }).click();
+  const skip = detail.getByRole('button', { name: 'Skip', exact: true });
+  await skip.press('Enter');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(skip).toBeFocused();
+  await skip.click();
   await dialog.getByRole('combobox', { name: 'Reason' }).selectOption({ label: 'Possible duplicate' });
   await dialog.getByRole('button', { name: 'Skip role' }).click();
-  const moved = page.getByRole('status').filter({ hasText: 'Moved to Skipped.' });
+  const moved = page.getByRole('region', { name: 'Job inbox' }).getByRole('status').filter({ hasText: 'Moved to Skipped.' });
   await expect(moved).toBeVisible();
   const undo = moved.getByRole('button', { name: 'Undo' });
   await expect(undo).toBeEnabled();
@@ -65,7 +70,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   const restore = page.getByRole('dialog', { name: 'Restore this role?' });
   await restore.getByRole('combobox', { name: 'Reason' }).selectOption('changed-mind');
   await restore.getByRole('button', { name: 'Restore to inbox' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Restored to Job inbox.' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Skipped' }).getByRole('status').filter({ hasText: 'Restored to Job inbox.' })).toBeVisible();
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Decision undone.' })).toBeVisible();
 });

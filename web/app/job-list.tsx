@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import type { JobFacetOption, JobRow } from './types';
+import { Popup } from './popup';
+import { WorkspaceIcon } from './workspace-icon';
 
 const facetLabel = (value: string) => value === 'Decided not to apply' ? 'Skipped' : value;
 
@@ -11,21 +13,21 @@ export function JobFacet({ label, options, selected, onChange, searchable = fals
   const missing = selected.filter((value) => !options?.some((option) => option.value === value));
   const choices = [...(options ?? []), ...missing.map((value) => ({ value, count: 0 }))]
     .filter(({ value }) => facetLabel(value).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
-  return <details className="job-facet" name="job-facets"
-    onToggle={(event) => { if (!event.currentTarget.open) setSearch(''); }}
-    onBlur={(event) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-    }}
-    onKeyDown={(event) => {
-      if (event.key === 'Escape') {
-        event.currentTarget.open = false;
-        event.currentTarget.querySelector('summary')?.focus();
-      }
-    }}>
+  return <Popup className="job-facet" name="job-facets"
+    onToggle={(event) => { if (!event.currentTarget.open) setSearch(''); }}>
     <summary aria-label={label + (selected.length ? `, ${selected.length} selected` : '')}>
-      <span>{label}{selected.length > 0 && <span> {selected.length}</span>}</span>
+      {label}
+      {selected.length > 0 && <span className="filter-count" aria-hidden="true">{selected.length}</span>}
+      <WorkspaceIcon name="chevronDown" />
     </summary>
-    <div className="facet-menu">
+    <div className="popup-panel facet-menu">
+      <div className="facet-heading">
+        <strong>{label}</strong>
+        {selected.length > 0 && <button type="button" aria-label={`Clear ${label.toLowerCase()} filter`} onClick={(event) => {
+          event.currentTarget.closest('details')?.querySelector('summary')?.focus();
+          onChange([]);
+        }}>Clear</button>}
+      </div>
       {searchable && <input type="search" aria-label={`Search ${label.toLowerCase()} options`} placeholder="Search options"
         value={search} onChange={(event) => setSearch(event.currentTarget.value)} />}
       <div className="facet-options">
@@ -36,7 +38,7 @@ export function JobFacet({ label, options, selected, onChange, searchable = fals
         </label>) : <p>{options ? 'No options' : 'Loading options…'}</p>}
       </div>
     </div>
-  </details>;
+  </Popup>;
 }
 
 export function JobDate({ job }: { job: JobRow }) {
@@ -51,7 +53,7 @@ export function JobDate({ job }: { job: JobRow }) {
 export function StatusBadge({ job }: { job: JobRow }) {
   const label = job.screened_out ? 'Screened out' : job.status !== 'Not applied yet' ? facetLabel(job.status) :
     job.restored ? 'Restored' : job.review_pending ? 'Needs review' : 'Ready to review';
-  return <span className={`tag ${label.toLowerCase().replaceAll(' ', '-')}`}>{label}</span>;
+  return <span className={`tag ${label.toLowerCase().replaceAll(' ', '-')}`}>{label === 'Submitted' && <WorkspaceIcon name="check" />}{label}</span>;
 }
 
 const unclearVerdict = 'Unclear';
