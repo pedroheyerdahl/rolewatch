@@ -107,14 +107,13 @@ def bind_connection_pool(pool: ConnectionPool | None):
 
 
 @contextmanager
-def db():
+def db(*, read_snapshot: bool = False):
     pool = _pool.get()
-    if pool is None:
-        with psycopg.connect(database_url(), row_factory=dict_row) as conn:
-            yield conn
-        return
-    with pool.connection() as conn:
-        if (workspace_id := _workspace.get()) is not None:
+    connection = pool.connection() if pool is not None else psycopg.connect(database_url(), row_factory=dict_row)
+    with connection as conn:
+        if read_snapshot:
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        if pool is not None and (workspace_id := _workspace.get()) is not None:
             # A transaction-local path is discarded before another request can check out this connection.
             conn.execute("SELECT set_config('search_path', %s, true)", (_workspace_schema(workspace_id),))
         yield conn
