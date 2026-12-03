@@ -280,6 +280,13 @@ def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, 
         "additionalLocations": extra}})
     opening, = collector.collect(board, exact_urls=[url])
     assert opening["workplace"] == workplace and place in opening["location_evidence"]
+    assert opening["raw"]["jobPostingInfo"]["jobRequisitionLocation"]["country"]["alpha2Code"] == country
+    assert opening["source_facts"]["worksites"][0]["value"].get("country") == country
+    if extra:
+        assert opening["source_facts"]["worksites"][1]["value"]["label"] == extra[0]
+        assert opening["source_facts"]["workplace"] == [
+            {"value": "hybrid", "source": "jobPostingInfo.remoteType", "scope": "primary_worksite"},
+        ]
     decision = facts_gate(opening, {"criteria": {"residence": "BR"}, "languages": []})
     assert decision is None
 

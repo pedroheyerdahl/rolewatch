@@ -24,18 +24,18 @@ def build_request(url, accept, payload=None):
     return Request(url, headers=headers, data=json.dumps(payload).encode() if payload is not None else None)
 
 
-def fetch(url: str, accept: str, *, timeout=25):
-    return read_response(build_request(url, accept), timeout)
+def fetch(url: str, accept: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
+    return read_response(build_request(url, accept), timeout, max_bytes=max_bytes)
 
 
-def fetch_json(url: str, *, timeout=25):
-    return json.loads(fetch(url, "application/json", timeout=timeout))
+def fetch_json(url: str, *, timeout=25, max_bytes=MAX_RESPONSE_BYTES):
+    return json.loads(fetch(url, "application/json", timeout=timeout, max_bytes=max_bytes))
 
 
-def read_response(request, timeout):
+def read_response(request, timeout, *, max_bytes=MAX_RESPONSE_BYTES):
     with OPENER.open(request, timeout=timeout) as response:
-        body = response.read(MAX_RESPONSE_BYTES + 1)
-    if len(body) > MAX_RESPONSE_BYTES:
+        body = response.read(max_bytes + 1)
+    if len(body) > max_bytes:
         raise ValueError("ATS response exceeded the size limit")
     return body
 

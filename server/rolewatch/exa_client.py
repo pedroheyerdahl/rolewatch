@@ -51,10 +51,13 @@ def post(endpoint, payload, error_type=ExaError):
         raise error_type(f"Exa did not return a readable {endpoint} response.") from None
     if not isinstance(result, dict) or not isinstance(result.get("results"), list):
         raise error_type("Exa did not return a result list.")
-    if call and isinstance(cost := result.get("costDollars"), dict):
-        total = cost.get("total")
-        if type(total) in (float, int) and math.isfinite(total) and total >= 0:
+    cost = result.get("costDollars")
+    total = cost.get("total") if isinstance(cost, dict) else None
+    if type(total) in (float, int) and math.isfinite(total) and total >= 0:
+        if call:
             record_usage(call, estimated_dollars=total)
+        else:
+            event("exa_cost", provider="exa", kind=endpoint, cost_usd=total)
     return result
 
 

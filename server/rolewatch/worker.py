@@ -17,12 +17,14 @@ from openai import APIConnectionError, APIError, APIStatusError
 from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
-from .collector import PartialBoardRead, ats_lead, collect, collect_boards
+from .collector import PartialBoardRead, ats_lead, collect, collect_boards, enrich_greenhouse_pay
 from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, validate_pilot_limits
 from .criteria import search_setup_error
 from .discovery import discovery_run
+from .discovery_leads import verify_board_leads
 from .graph import ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
 from .paid_usage import PaidUsageLimit
+from .preferred import search_companies as search_preferred_companies
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
 from .source_http import retry_after_seconds
@@ -40,6 +42,7 @@ CONCURRENT_ASSESSMENTS = 4
 CONCURRENT_WORKSPACES = 2
 CHECKPOINT_PRUNE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
+GREENHOUSE_PAY_DETAILS_PER_RUN = 5
 
 
 def reserve_screening_call(assessment_version=None):
@@ -133,6 +136,45 @@ def claim_work(conn):
     return run, [] if run else claim_assessments(conn)
 
 
+def enrich_board_pay(run_id, source, postings, skipped):
+    """Read missing pay only for shortlisted Greenhouse revisions."""
+    with db() as conn:
+        cached = {row["id"]: row["revision"] for row in conn.execute("""
+            SELECT j.posting#>>'{raw,id}' AS id, j.posting#>>'{raw,updated_at}' AS revision
+            FROM job_sources s JOIN jobs j ON j.id=s.job_id
+            WHERE s.source_id=%s AND j.duplicate_of IS NULL
+              AND (j.posting->'raw') ? 'pay_input_ranges'
+        """, (source["id"],))}
+    targets = []
+    for posting in postings:
+        raw = posting.get("raw") or {}
+        revision = raw.get("updated_at")
+        if (posting["title"] not in skipped and isinstance(revision, str) and revision
+                and cached.get(str(raw.get("id"))) != revision):
+            targets.append(posting)
+    # Rotate candidates across runs so a bad detail endpoint cannot starve a board.
+    shortlist = nsmallest(GREENHOUSE_PAY_DETAILS_PER_RUN, targets,
+                         key=lambda posting: digest([str(run_id), posting["key"]]))
+    enriched = {}
+    for posting in shortlist:
+        with db() as conn:
+            check_run_cancelled(conn, run_id, lock=True)
+            # A restart still counts reads attempted before the board receipt was saved.
+            reserved = conn.execute("""UPDATE runs SET greenhouse_pay_reads=greenhouse_pay_reads+1
+                WHERE id=%s AND greenhouse_pay_reads < %s RETURNING id""",
+                (run_id, GREENHOUSE_PAY_DETAILS_PER_RUN)).fetchone()
+            if reserved is None:
+                break
+        try:
+            enriched[posting["key"]] = enrich_greenhouse_pay(source, posting)
+        except (OSError, ValueError) as error:
+            reason = failure_reason(error)
+            event("greenhouse_pay_unavailable", level="warn", reason=reason)
+            if reason == "rate_limited":
+                break
+    return [enriched.get(posting["key"], posting) for posting in postings]
+
+
 def source_run(run):
     def check_cancelled():
         with db() as conn:
@@ -187,6 +229,8 @@ def source_run(run):
             complete = failure is None
             skipped = (title_filter((posting["title"] for posting in postings), complete=complete)
                        if title_filter and source["kind"] != "workday" else set())
+            if source["kind"] == "greenhouse" and postings:
+                postings = enrich_board_pay(run["id"], source, postings, skipped)
             if "title_triage_sample" in source:
                 receipt["title_triage_sample"] = source["title_triage_sample"]
             if complete and source.get("triage_deferred"):
@@ -237,6 +281,8 @@ def source_run(run):
 def process_run(run):
     with stage("collection"):
         source_run(run)
+    with stage("preferred_discovery"):
+        search_preferred_companies(run)
     if run["kind"] == "search":
         with db() as conn:
             run = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
@@ -244,6 +290,8 @@ def process_run(run):
             raise CancelledError
         with stage("discovery"):
             discovery_run(run)
+    else:
+        verify_board_leads(run["id"])
     with stage("settle_run"), db() as conn:
         run_id = run["id"]
         check_run_cancelled(conn, run_id, lock=True)
@@ -310,11 +358,6 @@ def process_assessment(task, graph):
             ).fetchone()
             if current["current_version"] == task["version"] and current["status"] == "Not applied yet":
                 record_status(conn, task["job_id"], "Decided not to apply")
-        if not paused and data["outcome"] in ("strong", "plausible"):
-            # An employer with one matching role is worth checking on every search. Discovery
-            # already resolved the board; a public job URL does not always name it.
-            for lead in conn.execute("SELECT DISTINCT board FROM discovery_leads WHERE board IS NOT NULL AND job_id=%s", (task["job_id"],)).fetchall():
-                watch_board(conn, **lead["board"])
         if task["run_id"]:
             settle_run(conn, task["run_id"])
 

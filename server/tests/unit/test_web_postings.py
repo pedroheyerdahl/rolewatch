@@ -128,3 +128,23 @@ def test_branded_same_host_careers_index_can_link_to_the_publisher_opening(monke
     publisher = verify_pages(pages).postings[opening]["raw"]["publisher"]
     assert publisher["homepage"] == home
     assert publisher["links"] == [{"from": index, "label": "Data Engineer", "url": opening}]
+
+
+def test_branded_careers_subdomain_can_link_to_publisher_opening(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "stub")
+    home = "https://nordicwidgets.com/"
+    index = "https://careers.nordicwidgets.com/"
+    opening = "https://careers.nordicwidgets.com/jobs/data-engineer"
+    pages = {
+        home: LivePage(home, "Nordic Widgets makes scientific equipment.", "Nordic Widgets"),
+        index: LivePage(index, "Open positions", "Careers | Nordic Widgets", (("Data Engineer", opening),)),
+        opening: LivePage(opening, "Nordic Widgets. Build data pipelines.", "Data Engineer"),
+    }
+    finding = Opening(page=2, title="Data Engineer", employer="Nordic Widgets", duty="Build data pipelines",
+                      location=None, apply=None, application_link=None, publisher_page=0,
+                      publisher_quote="Nordic Widgets makes scientific equipment.",
+                      career_path=[PageLink(page=1, link=0)])
+    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(
+        invoke=lambda _: Openings(openings=[finding])))
+
+    assert opening in verify_pages(pages).postings

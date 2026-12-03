@@ -157,16 +157,15 @@ def _publisher(item, data, redirects):
     home = data[homepage]
     domain = registrable_domain(home["url"])
     roots = (f"https://{domain}/", f"https://www.{domain}/")
-    if not any(_redirect_target(root, redirects) == home["url"] for root in roots):
-        return None
     quote = item.publisher_quote
-    if (not _headline_names(home, item.employer)
+    if (not domain or not any(_redirect_target(root, redirects) == home["url"] for root in roots)
+            or not _headline_names(home, item.employer)
             or (quote not in home["text"] and quote not in home["title"])
             or not re.search(rf"(?<!\w){re.escape(item.employer)}(?!\w)", quote, re.I)):
         return None
     start_page = data[start]
     if start != homepage and (
-        urlsplit(start_page["url"]).hostname.removeprefix("www.") != urlsplit(home["url"]).hostname.removeprefix("www.")
+        registrable_domain(start_page["url"]) != domain
         or not _headline_names(start_page, item.employer)
     ):
         return None
@@ -205,7 +204,7 @@ application, or listing index cannot itself be an opening.
 Identify the hiring organization's official homepage as publisher_page. The employer must appear in
 its page title or main heading. Quote its name in context as publisher_quote. For career_path, cite
 an ordered list of page and link indexes leading through the employer's own careers navigation to the
-exact posting. Start at the homepage or a branded careers index on the same host as the homepage.
+exact posting. Start at the homepage or a branded careers index on the same registrable domain as the homepage.
 A company can link directly from either to a posting on another domain. A similar domain, employer name on a posting, link
 from an aggregator, or link pointing back to an employer is insufficient. Assess whether the homepage
 represents the organization independently of its recruitment content. Provide an empty career_path if

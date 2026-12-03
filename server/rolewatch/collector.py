@@ -217,6 +217,9 @@ def _normalize(source: dict, raw: dict) -> dict:
         application_url = None
     description = adapter.description(raw)
     labels, workplace, evidence = posting_location(kind, raw)
+    facts = structured_source_facts(kind, raw)
+    if kind == "greenhouse" and not workplace and facts.get("workplace"):
+        workplace = facts["workplace"][0]["value"]
     salary, salary_max = adapter.salary(raw)
     # Workable identifies an opening by its shortcode. Public links vary its case.
     stable_id = str(raw.get("id") or raw.get("shortcode") or "").strip().lower() or url
@@ -224,8 +227,122 @@ def _normalize(source: dict, raw: dict) -> dict:
         "key": posting_key(kind, source["url"], stable_id), "title": title, "company": source.get("company") or source["name"],
         "url": url, "application_url": application_url, "location": " | ".join(labels) or "Not disclosed",
         "location_evidence": evidence, "description": description,
-        "salary": salary, "salary_usd_max": salary_max, "workplace": workplace, "raw": raw,
+        "salary": salary, "salary_usd_max": salary_max, "workplace": workplace, "source_facts": facts, "raw": raw,
     }
+
+
+def structured_source_facts(kind, raw):
+    """Preserve structured source evidence without equating worksites to hiring areas."""
+    facts = {}
+
+    def add(group, path, value, **scope):
+        if value is not None and value != "" and value != [] and value != {}:
+            facts.setdefault(group, []).append({"source": path, "value": value, **scope})
+
+    def place(group, path, label=None, country=None, region=None, city=None):
+        value = {key: item for key, item in (("label", label), ("country", country),
+                                           ("region", region), ("city", city)) if isinstance(item, str) and item}
+        add(group, path, value)
+
+    def mode(path, value, **scope):
+        if isinstance(value, str):
+            cleaned = re.sub(r"[\s_-]", "", value).casefold()
+            normalized = {"remote": "remote", "fullyremote": "remote", "hybrid": "hybrid",
+                          "partiallyremote": "hybrid", "onsite": "onsite"}.get(cleaned)
+            add("workplace", path, normalized, **scope)
+
+    if kind in ("ashby", "lever", "workable"):
+        mode("workplaceType", raw.get("workplaceType"))
+    for key in ("employmentType", "typeOfEmployment", "timeType"):
+        add("employment", key, raw.get(key))
+    if kind == "lever":
+        categories = raw.get("categories") if isinstance(raw.get("categories"), dict) else {}
+        place("worksites", "categories.location, country", categories.get("location"), raw.get("country"))
+        for index, label in enumerate(categories.get("allLocations") or []):
+            if label != categories.get("location"):
+                place("worksites", f"categories.allLocations[{index}]", label)
+        add("employment", "categories.commitment", categories.get("commitment"))
+        add("pay", "salaryRange", raw.get("salaryRange"))
+    elif kind == "ashby":
+        for index, item in enumerate([raw, *(raw.get("secondaryLocations") or [])]):
+            if not isinstance(item, dict):
+                continue
+            postal = feeds.ashby_address(item)
+            path = "address.postalAddress" if index == 0 else f"secondaryLocations[{index - 1}].address"
+            place("worksites", path, item.get("location"), postal.get("addressCountry"),
+                  postal.get("addressRegion"), postal.get("addressLocality"))
+        add("pay", "compensation", raw.get("compensation"))
+    elif kind == "greenhouse":
+        location = raw.get("location") or {}
+        if isinstance(location, dict):
+            place("worksites", "location.name", location.get("name"))
+        for index, field in enumerate(raw.get("metadata") or []):
+            if isinstance(field, dict) and str(field.get("name", "")).strip().casefold() == "workplace type":
+                mode(f"metadata[{index}].value", field.get("value"))
+        add("pay", "pay_input_ranges", raw.get("pay_input_ranges"))
+    elif kind == "workday":
+        info = raw.get("jobPostingInfo") or {}
+        if isinstance(info, dict):
+            primary = info.get("jobRequisitionLocation") or {}
+            country = primary.get("country") if isinstance(primary, dict) else None
+            country = country or info.get("country") or {}
+            name = (country.get("alpha2Code") or country.get("descriptor")) if isinstance(country, dict) else None
+            place("worksites", "jobPostingInfo.location, jobRequisitionLocation.country", info.get("location"), name)
+            for index, label in enumerate(info.get("additionalLocations") or []):
+                place("worksites", f"jobPostingInfo.additionalLocations[{index}]", label)
+            scope = {"scope": "primary_worksite"} if info.get("additionalLocations") else {}
+            mode("jobPostingInfo.remoteType", info.get("remoteType"), **scope)
+    elif kind == "smartrecruiters":
+        location = raw.get("location") or {}
+        if isinstance(location, dict):
+            place("worksites", "location", location.get("fullLocation"), location.get("country"),
+                  location.get("region"), location.get("city"))
+            if location.get("hybrid") is True:
+                add("workplace", "location.hybrid", "hybrid")
+            elif location.get("remote") is True:
+                add("workplace", "location.remote", "remote")
+            elif location.get("remote") is False:
+                add("workplace", "location.remote", "onsite")
+    elif kind == "breezy":
+        for index, location in enumerate(raw.get("locations") or [raw.get("location")]):
+            if isinstance(location, dict):
+                country = location.get("country") or {}
+                place("worksites", f"locations[{index}]", location.get("name"),
+                      country.get("name") if isinstance(country, dict) else None)
+    elif kind == "workable":
+        for index, location in enumerate(raw.get("locations") or []):
+            if isinstance(location, dict):
+                place("worksites", f"locations[{index}]", country=location.get("country"),
+                      region=location.get("region"), city=location.get("city"))
+    elif isinstance(job := raw.get("jobPosting"), dict):
+        for group, field in (("worksites", "jobLocation"), ("applicant_locations", "applicantLocationRequirements")):
+            values = job.get(field) or []
+            for index, location in enumerate(values if isinstance(values, list) else [values]):
+                if not isinstance(location, dict):
+                    continue
+                address = location.get("address") or {}
+                if not isinstance(address, dict):
+                    address = {}
+                place(group, f"jobPosting.{field}[{index}]", location.get("name"), address.get("addressCountry"),
+                      address.get("addressRegion"), address.get("addressLocality"))
+        if job.get("jobLocationType") == "TELECOMMUTE":
+            add("workplace", "jobPosting.jobLocationType", "remote")
+        add("pay", "jobPosting.baseSalary", job.get("baseSalary"))
+    return facts
+
+
+def enrich_greenhouse_pay(source, posting):
+    """Fetch pay for a selected Greenhouse posting and preserve its public fields."""
+    source_url = validate_source("greenhouse", source.get("url"))
+    raw = posting.get("raw") or {}
+    identifier = str(raw.get("id") or "")
+    if not identifier.isdecimal():
+        raise ValueError("Invalid Greenhouse posting ID")
+    detail = source_http.fetch_json(f"{source_url}/{identifier}?pay_transparency=true", timeout=5, max_bytes=2_000_000)
+    if not isinstance(detail, dict) or str(detail.get("id")) != identifier:
+        raise ValueError("Invalid Greenhouse posting detail")
+    merged = {**raw, "pay_input_ranges": detail.get("pay_input_ranges")}
+    return _normalize({**source, "url": source_url}, merged)
 
 
 _TYPES = {

@@ -886,7 +886,9 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
 
     store.initialize()
     with store.db() as conn:
-        assert conn.execute("SELECT used FROM screening_usage").fetchone() == {"used": 3}
+        assert conn.execute("SELECT used,preferred_attempts FROM screening_usage").fetchone() == {
+            "used": 3, "preferred_attempts": 0,
+        }
         assert conn.execute("SELECT to_regclass('known_jobs') AS table_name").fetchone()["table_name"] is None
         assert {row["id"] for row in conn.execute("SELECT id FROM jobs")} == {"imported", pending_id}
         assert conn.execute("SELECT status FROM application_events").fetchall() == [{"status": "Incomplete"}]

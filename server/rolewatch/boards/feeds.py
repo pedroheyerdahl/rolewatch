@@ -61,14 +61,20 @@ def _ashby_description(raw):
     return format_description(fields)
 
 
+def ashby_address(item):
+    address = item.get("address")
+    if not isinstance(address, dict):
+        return {}
+    postal = address.get("postalAddress")
+    return postal if isinstance(postal, dict) else address
+
+
 def _ashby_places(raw):
     places = []
     for item in [raw, *(raw.get("secondaryLocations") or [])]:
         if not isinstance(item, dict) or not isinstance(item.get("location"), str):
             continue
-        address = item.get("address") if isinstance(item.get("address"), dict) else {}
-        postal = address.get("postalAddress") if isinstance(address.get("postalAddress"), dict) else {}
-        label, country = item["location"], str(postal.get("addressCountry") or "")
+        label, country = item["location"], str(ashby_address(item).get("addressCountry") or "")
         # The address resolves a bare city. Beside a bare "Remote" it may only be the employer's.
         if country and country.casefold() not in label.casefold() and not _UNPLACED.fullmatch(label.casefold()):
             label = f"{label}, {country}"
@@ -90,6 +96,22 @@ def _ashby_salary(raw):
 
 def _greenhouse_places(raw):
     return [raw["location"].get("name")] if isinstance(raw.get("location"), dict) else []
+
+
+def _greenhouse_salary(raw):
+    ranges = []
+    for pay in raw.get("pay_input_ranges") or []:
+        if not isinstance(pay, dict):
+            continue
+        currency, low, high = (pay.get(key) for key in ("currency_type", "min_cents", "max_cents"))
+        if not (isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency)
+                and type(low) is int and type(high) is int and 0 < low <= high):
+            continue
+        lower, upper = (f"{cents / 100:,.2f}".removesuffix(".00") for cents in (low, high))
+        amount = lower if low == high else f"{lower}–{upper}"
+        ranges.append(f"{currency} {amount}")
+    # The public range has no dependable period or market field.
+    return " | ".join(dict.fromkeys(ranges)) or "Not disclosed", None
 
 
 def _lever_places(raw):
@@ -145,7 +167,10 @@ ADAPTERS = {
         (("api.ashbyhq.com",), re.compile(r"^/posting-api/job-board/([^/]+)/?$"), "includeCompensation=true"),
         places=_ashby_places, description=_ashby_description, salary=_ashby_salary,
     ),
-    "greenhouse": Adapter((("boards-api.greenhouse.io",), re.compile(r"^/v1/boards/([^/]+)/jobs/?$"), "content=true"), places=_greenhouse_places),
+    "greenhouse": Adapter(
+        (("boards-api.greenhouse.io",), re.compile(r"^/v1/boards/([^/]+)/jobs/?$"), "content=true"),
+        places=_greenhouse_places, salary=_greenhouse_salary,
+    ),
     "lever": Adapter(
         (("api.lever.co", "api.eu.lever.co"), re.compile(r"^/v0/postings/([^/]+)/?$"), "mode=json"),
         list_rows=lambda payload: payload, places=_lever_places,

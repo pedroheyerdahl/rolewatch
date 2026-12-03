@@ -22,7 +22,7 @@ from .countries import COUNTRIES
 from .criteria import EMPLOYER_LOCATION_NAMES, Term, criteria_from
 from .exa_client import ExaError
 from .graph import reviewer
-from .store import RETRYABLE_ASSESSMENT_STATES, check_run_cancelled, db, lead_suppression, profile_data
+from .store import RETRYABLE_ASSESSMENT_STATES, check_run_cancelled, db, profile_data
 from .telemetry import failure_reason, source_failure_category, stage
 from .web_postings import public_url
 
@@ -40,9 +40,8 @@ Pending board postings are verified automatically in a batch after
 the search steps. Use their titles and excerpts to refine queries.
 Use inspections for careers indexes, employer sites, reposts with plausible original links,
 Hacker News leads, and Jobgether matches. The page reader can follow links and verify the actual publisher.
-Rolewatch also schedules some employer-focused queries if preferred_employers is set. Keep your queries
-broad across employers. Prioritize relevant results from preferred employers when selecting leads. Use the last
-searches and inspection states to change queries when results repeat or miss the intended work.
+Keep your queries broad across employers. Use the last searches and inspection states to change queries
+when results repeat or miss the intended work.
 Work sought is defined by skills and avoid. Titles are search vocabulary only.
 Cover the different kinds of wanted work and use role-specific, focused queries.
 Prefer current exact applications on job boards or an employer careers domain. If
@@ -268,14 +267,15 @@ def discovery_run(run):
     stop_failure = next((r for r in receipts if r.get("stop")), None)
     run_agent = use_exa and "agent:done" not in finished
     verification = {"receipts": receipts, "inspection_limit": DISCOVERY_MAX_INSPECTIONS}
-    stopped = discovery_leads.verify_leads(run["id"], stop_failure, include_boards=not run_agent, **verification)
-    if run_agent:
-        try:
-            if not stopped:
-                run_search_agent(run["id"], receipts)
-        finally:
-            # Group independently discovered requisitions into one read per board.
-            discovery_leads.verify_leads(run["id"], stop_failure, **verification)
+    stopped = discovery_leads.verify_web_leads(run["id"], stop_failure, **verification)
+    try:
+        if run_agent and not (stop_failure or stopped):
+            run_search_agent(run["id"], receipts)
+    finally:
+        if run_agent:
+            discovery_leads.verify_web_leads(run["id"], stop_failure, **verification)
+        # Verify exact requisitions from all discovery paths in one pass.
+        discovery_leads.verify_board_leads(run["id"], receipts=receipts)
 
 
 def _jobgether_discovery(run_id, receipts):
@@ -303,7 +303,6 @@ def run_search_agent(run_id, receipts):
     deadline = monotonic() + DISCOVERY_MAX_SECONDS
     with db() as conn:
         brief = criteria_from(profile_data(conn))
-        preferred = [name for name in brief["preferred_employers"] if not lead_suppression(conn, "", name)]
     residence = brief["residence"]
     model = init_chat_model(SEARCH_MODEL, timeout=35, max_retries=0)
     decide = model.with_structured_output(DiscoveryStep)
@@ -311,10 +310,6 @@ def run_search_agent(run_id, receipts):
                                   "excluded_posting_languages", "exclude_local_payroll")}
     brief["employer_locations"] = [EMPLOYER_LOCATION_NAMES[item] for item in brief["employer_locations"]]
     brief["residence_country"] = COUNTRIES["names"][residence]
-    brief["preferred_employers"] = preferred
-    target = (brief["titles"] or brief["skills"] or [""])[0][:180]
-    broad = f'{target} jobs hiring in {brief["residence_country"]}'
-    focus = [DiscoveryQuery(scope="web", query=f'{broad} at "{name}"') for name in preferred[:2]] if target else []
 
     step_receipts = [r for r in receipts if r["id"].startswith("agent:step:")]
     previous_searches = [search for r in step_receipts for search in r.get("searches", [])]
@@ -335,7 +330,8 @@ def run_search_agent(run_id, receipts):
             check_run_cancelled(conn, run_id)
             rows = conn.execute("""SELECT url,title,highlight,state FROM discovery_leads
                 WHERE run_id=%s AND (query LIKE 'agent:step:%%' OR (hn_id IS NOT NULL AND board IS NULL))
-                ORDER BY (hn_id IS NOT NULL), query DESC, (state<>'candidate'), url LIMIT 64""", (run_id,)).fetchall()
+                ORDER BY (state NOT IN ('candidate','pending')), (hn_id IS NOT NULL), query DESC, url LIMIT 64""",
+                (run_id,)).fetchall()
             states = conn.execute("""SELECT state,count(*) AS count FROM discovery_leads
                 WHERE run_id=%s AND (query LIKE 'agent:step:%%' OR hn_id IS NOT NULL
                       OR query='Employer page links') GROUP BY state""", (run_id,)).fetchall()
@@ -367,15 +363,7 @@ def run_search_agent(run_id, receipts):
             check_run_cancelled(conn, run_id)
         urls = choose_leads(rows, step.inspect, inspections_left)
         lookup_ids = [i for i in dict.fromkeys(step.resolve_jobgether) if i in offers][:lookups_left]
-        queries = step.queries
-        if focus and searches_left:
-            used = {search["query"].casefold() for search in previous_searches}
-            pending_focus = next((query for query in focus if query.query.casefold() not in used), None)
-            if not queries and not previous_searches:
-                queries = [DiscoveryQuery(scope="web", query=broad)]
-            if pending_focus and (previous_searches or len(queries) == 1):
-                queries = [*queries[:min(1, searches_left - 1)], pending_focus]
-        searches = next_searches(queries, previous_searches, searches_left, rows=rows)
+        searches = next_searches(step.queries, previous_searches, searches_left, rows=rows)
         receipt = {"id": f"agent:step:{index:02}", "name": "Discovery agent", "state": "ok",
                    "seen": 0, "inspected": len(urls)}
         leads = []
@@ -407,8 +395,9 @@ def run_search_agent(run_id, receipts):
                 WHERE run_id=%s AND url=ANY(%s) AND state='candidate'""", (run_id, urls))
             discovery_leads.save_discovery(conn, run_id, receipts, receipt, leads, from_agent=True)
         previous_searches.extend(searches)
-        if urls and discovery_leads.verify_leads(run_id, receipt if receipt.get("stop") else None, urls=urls,
-                                    receipts=receipts, inspection_limit=DISCOVERY_MAX_INSPECTIONS, deadline=deadline):
+        if urls and discovery_leads.verify_web_leads(run_id, receipt if receipt.get("stop") else None, urls=urls,
+                                                    receipts=receipts, inspection_limit=DISCOVERY_MAX_INSPECTIONS,
+                                                    deadline=deadline):
             break
     done = {"id": "agent:done", "name": "Discovery agent", "state": "ok", "seen": 0}
     if not any(r.get("stop") for r in receipts):

@@ -347,20 +347,55 @@ def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_histo
     assert job_id in {job["id"] for job in listed["jobs"]}
 
 
-def test_recent_board_results_reach_the_agent_with_a_full_web_backlog(search_stack, monkeypatch, conn):
+@pytest.mark.parametrize(("backlog", "backlog_step", "opening", "opening_step"), [
+    ("candidate", "00", "pending", "01"),
+    ("known", "01", "candidate", "00"),
+], ids=["recent-board-opening", "uninspected-lead"])
+def test_discovery_agent_prioritizes_actionable_leads_under_backlog(
+    search_stack, monkeypatch, conn, backlog, backlog_step, opening, opening_step,
+):
     client, calls = search_stack
     run = start_search(client, conn)
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls: {})
     conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
-        SELECT %s,'https://example.test/jobs/' || number,'Older lead','','agent:step:00','candidate'
-        FROM generate_series(1, 66) AS number""", (run["id"],))
+        SELECT %s,'https://example.test/jobs/' || number,'Backlog','','agent:step:' || %s,%s
+        FROM generate_series(1, 66) AS number""", (run["id"], backlog_step, backlog))
     conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
-        VALUES (%s,%s,'Latest board opening','','agent:step:01','pending')""", (run["id"], POSTING["url"]))
+        VALUES (%s,%s,'Actionable opening','','agent:step:' || %s,%s)""",
+        (run["id"], POSTING["url"], opening_step, opening))
 
     discovery.run_search_agent(run["id"], [])
     leads = calls["steps"][0]["leads"]
     assert len(leads) == 64
-    assert any(lead["title"] == "Latest board opening" and lead["state"] == "pending" for lead in leads)
+    assert any(lead["title"] == "Actionable opening" and lead["state"] == opening for lead in leads)
+
+
+def test_preferred_inspection_debits_initial_pages_and_keeps_general_budget(search_stack, monkeypatch, conn):
+    urls = [f"https://example.com/jobs/{number}" for number in range(4)]
+    run_id = enqueue_run(conn, "search")
+    receipt = {"id": "preferred:company", "company": "Example", "name": "Exa", "state": "ok", "seen": len(urls)}
+    receipts = []
+    discovery_leads.save_discovery(conn, run_id, receipts, receipt, [
+        {"url": url, "title": "Opening", "highlight": ""} for url in urls
+    ])
+    assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == len(urls)
+    fetched = []
+
+    def get_pages(batch):
+        fetched.extend(batch)
+        return {}
+
+    monkeypatch.setattr(discovery_leads, "get_live_pages", get_pages)
+    discovery_leads.verify_web_leads(run_id, urls=urls, inspection_limit=3, company_receipt=receipt, receipts=receipts)
+
+    saved = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
+    assert len(fetched) == 3
+    assert saved == [{**receipt, "inspected": 3}]
+    assert discovery_leads.remaining_inspections(saved, 32) == 32
+    discovery_leads.verify_web_leads(run_id)
+    assert len(fetched) == 3
+    assert conn.execute("SELECT count(*) AS n FROM discovery_leads WHERE run_id=%s AND state='pending'",
+                        (run_id,)).fetchone()["n"] == 1
 
 
 def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessments(search_stack, monkeypatch, conn):
@@ -447,9 +482,10 @@ def test_search_recovers_a_web_opening_with_current_criteria(search_stack, monke
     assert (task["version"] != original["version"]) == edit_criteria
 
 
-def test_board_hits_from_search_hacker_news_and_page_links_share_one_read(search_stack, monkeypatch, conn):
+def test_discovery_paths_share_one_read_per_board(search_stack, configure_preferred, monkeypatch, conn):
     client, calls = search_stack
-    board_leads = LEADS + [
+    configure_preferred(["Fixture"])
+    board_leads = LEADS[1:] + [
         {"url": f"https://jobs.ashbyhq.com/fixture/stale-{i}", "title": "Stale opening", "highlight": ""}
         for i in range(20)
     ]
@@ -461,7 +497,8 @@ def test_board_hits_from_search_hacker_news_and_page_links_share_one_read(search
         {"url": hn_url, "title": "HN opening", "highlight": "", "hn_id": 55},
     ]))
     monkeypatch.setattr(discovery, "DISCOVERY_MAX_INSPECTIONS", 1)
-    monkeypatch.setattr(exa, "search", lambda *args, **kwargs: [*board_leads, *web_leads])
+    monkeypatch.setattr(exa, "search", lambda query, **_: LEADS[:1] if '"Fixture"' in query else [
+        *board_leads, *web_leads])
     linked = "https://jobs.ashbyhq.com/fixture/linked"
     page = web_postings.LivePage(web_leads[0]["url"], f"[Open role]({linked})", "Careers")
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {page.url: page} if page.url in urls else {})
@@ -474,7 +511,7 @@ def test_board_hits_from_search_hacker_news_and_page_links_share_one_read(search
         "SELECT url,state FROM discovery_leads WHERE run_id=%s", (run["id"],))}
     assert states[hn_url] == states[linked] == "not_listed"
     assert states[POSTING["url"]] == "verified"
-    assert all(states[lead["url"]] == "not_listed" for lead in board_leads if lead["url"] != POSTING["url"])
+    assert all(states[lead["url"]] == "not_listed" for lead in board_leads)
     assert sorted(states[lead["url"]] for lead in web_leads) == ["candidate", "candidate", "unverified"]
     assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/fixture"]
 
@@ -556,13 +593,8 @@ def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(sea
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize("preferred", [False, True])
-def test_search_saves_an_opening_with_careers_links_and_no_company_profile(search_stack, monkeypatch, conn, preferred):
+def test_search_saves_an_opening_with_careers_links_and_no_company_profile(search_stack, monkeypatch, conn):
     client, _ = search_stack
-    if preferred:
-        settings = client.get("/api/criteria").json()
-        response = client.put("/api/criteria", json={**settings, "preferred_employers": ["Fixture"]})
-        assert response.json().get("preferred_employers") == ["Fixture"]
 
     home = "https://tulipsoftware.com/"
     index = "https://tulipsoftware.com/careers"
@@ -580,15 +612,13 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
 
     def search(query, *, open_web, **kwargs):
         observed_queries.append(query)
-        if "Fixture" in query:
-            return LEADS[:1]
         if open_web:
             return [{"url": u, "title": pages[u][1], "highlight": ""} for u in (index, copy)]
         return LEADS[:1]
 
     def decide(messages):
         data = json.loads(messages[-1][1])
-        assert data["brief"].get("preferred_employers", []) == (["Fixture"] if preferred else [])
+        assert "preferred_employers" not in data["brief"]
         queries = [] if data["previous_searches"] else [
             discovery.DiscoveryQuery(scope="web", query="AI data pipelines remote Brazil"),
             discovery.DiscoveryQuery(scope="boards", query="production AI systems remote Brazil"),
@@ -627,7 +657,6 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
     worker.process_run(run)
 
     assert "AI data pipelines remote Brazil" in observed_queries
-    assert any("Fixture" in query for query in observed_queries) is preferred
     leads = {r["url"]: r for r in conn.execute("SELECT * FROM discovery_leads WHERE run_id=%s", (run["id"],))}
     assert leads[url]["state"] == "verified"
     assert leads[index]["state"] == "resolved" and leads[index]["job_id"] is None
@@ -669,11 +698,11 @@ def test_fresh_careers_evidence_can_verify_a_previously_unverified_lead(search_s
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=follow_index))
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {u: pages[u] for u in urls})
     run_id = queue_discovery_leads(conn, url, index)
-    discovery_leads.verify_leads(run_id, urls=[url])
+    discovery_leads.verify_web_leads(run_id, urls=[url])
     assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s",
                         (run_id, url)).fetchone()["state"] == "unverified"
 
-    discovery_leads.verify_leads(run_id, urls=[index])
+    discovery_leads.verify_web_leads(run_id, urls=[index])
     saved = conn.execute("SELECT id FROM jobs WHERE url=%s", (url,)).fetchone()
     assert saved
     assert conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s AND url=%s",
@@ -732,7 +761,7 @@ def test_search_queries_an_employer_site_discovered_in_the_broad_pass(search_sta
 
     def decide(messages):
         data = json.loads(messages[-1][1])
-        assert data["brief"]["preferred_employers"] == []
+        assert "preferred_employers" not in data["brief"]
         leads = {row["url"]: row for row in data["leads"]}
         if not data["previous_searches"]:
             return discovery.DiscoveryStep(queries=[discovery.DiscoveryQuery(scope="web", query="AI infrastructure in Brazil")],
@@ -921,13 +950,13 @@ def test_verified_redirect_preserves_tracked_opening_when_title_changes(search_s
     }
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {u: pages[u] for u in urls if u in pages})
     run = queue_discovery_leads(conn, url)
-    discovery_leads.verify_leads(run, include_boards=False)
+    discovery_leads.verify_web_leads(run)
     source_id = "web:" + digest(canonical)[:20]
     if ats:
         monkeypatch.setattr(discovery_leads, "collect", lambda _: [
             {**POSTING, "company": "MoveFixture", "title": title}])
         # The board may be verified in a later worker pass.
-        discovery_leads.verify_leads(run)
+        discovery_leads.verify_board_leads(run)
         source_id = digest("https://api.ashbyhq.com/posting-api/job-board/fixture")[:20]
     assert conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s AND url=%s",
                         (run, canonical)).fetchone()["job_id"] == job_id

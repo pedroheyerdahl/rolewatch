@@ -102,6 +102,26 @@ def test_work_location_can_use_an_explicit_board_workplace_and_hiring_area(quote
     assert decision["work_location"]["places"] == places
 
 
+def test_structured_job_facts_keep_worksites_and_applicant_locations_separate():
+    posting = {
+        "url": "https://jobs.example.com/a", "description": "General perk: work from anywhere.",
+        "source_facts": {
+            "workplace": [{"value": "hybrid", "source": "workplaceType"}],
+            "worksites": [{"value": {"label": "Buenos Aires", "country": "AR"}, "source": "location"}],
+            "applicant_locations": [{"value": {"country": "BR"}, "source": "applicantLocationRequirements"}],
+        },
+        "raw": {"irrelevant": "provider payload"},
+    }
+    source, = graph.posting_sources(posting)
+    assert source["source_facts"] == posting["source_facts"]
+    assert "Buenos Aires" in source["text"].splitlines()
+    assert "BR" in source["text"].splitlines()
+    assert graph.citation(assessment(remote_quote="BR").remote, [source])["quote"] == "BR"
+    assert graph.citation(assessment(remote_quote="Buenos Aires").remote, [source])["quote"] == "Buenos Aires"
+    assert graph.citation(assessment(remote_quote="Published applicant locations: Brazil").remote, [source]) is None
+    assert "provider payload" not in str(source)
+
+
 def test_employer_countries_and_regions_filter_only_confirmed_headquarters():
     from rolewatch.criteria import SearchCriteria
 

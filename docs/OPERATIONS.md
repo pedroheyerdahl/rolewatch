@@ -82,6 +82,12 @@ The JSON report compares only the saved samples. Review `jev_only` first for
 titles Jev would have dropped. A provider error appears under `reason` in the
 report. Run the command again with the same run ID to retry the same sample.
 
+Use the same replay command with `--postings` to compare location screening using
+up to eight assessed postings with saved structured evidence. The report shows
+where Jev and the saved assessment disagree about an explicit location conflict.
+The replay sends published posting evidence and the candidate's residence country.
+It excludes resolved location decisions that cite an external research page.
+
 ## Schema upgrades and backfills
 
 On the Railway API service, set **Pre-deploy Command** to
@@ -109,6 +115,9 @@ Version 9 adds the saved assessment used while a recheck is pending or fails.
 The migration uses the most recent result for jobs already awaiting a recheck.
 After the upgrade, Rolewatch remembers the result that was active when it queued
 the new version and records whether cancelled searches finished collection.
+
+Version 10 records preferred-company search attempts in daily usage and
+Greenhouse pay detail reads on each run. Existing screening counts carry forward.
 
 Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades

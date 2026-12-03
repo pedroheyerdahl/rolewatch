@@ -157,7 +157,7 @@ def _workday_detail(source, path):
     places = [plain(value) for value in locations if isinstance(value, str) and value.strip()]
     workplace = {"partially remote": "Hybrid", "hybrid": "Hybrid", "on-site": "OnSite", "onsite": "OnSite",
                  "remote": "Remote", "fully remote": "Remote"}.get(str(info.get("remoteType", "")).casefold())
-    return {"id": str(job_id), "title": info["title"], "url": public_url,
+    return {"jobPostingInfo": info, "id": str(job_id), "title": info["title"], "url": public_url,
             "company": data.get("hiringOrganization"),
             "applyUrl": public_url + "/apply", "description": description,
             "place_labels": places, "screening_locations": places,

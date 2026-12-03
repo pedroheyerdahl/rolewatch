@@ -5,14 +5,27 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from rolewatch import discovery, discovery_leads, exa, graph, source_http, store, web_postings, worker
+from rolewatch import discovery, discovery_leads, exa, graph, preferred, source_http, store, web_postings, worker
 from rolewatch.discovery import DiscoveryQuery, DiscoveryStep
 
 
 @pytest.fixture
 def search_connections(monkeypatch, conn):
-    for module in (discovery, discovery_leads, worker):
+    for module in (discovery, discovery_leads, preferred, worker):
         monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
+
+
+@pytest.fixture
+def configure_preferred(search_stack, monkeypatch):
+    client, _ = search_stack
+    criteria = client.get("/api/criteria").json()
+
+    def configure(companies):
+        assert client.put("/api/criteria", json={**criteria, "preferred_employers": companies}).status_code == 200
+
+    monkeypatch.setattr(preferred, "init_chat_model", lambda *a, **k: SimpleNamespace(
+        with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[1]))))
+    return configure
 
 
 POSTING = {
@@ -108,7 +121,8 @@ def queue_discovery_leads(conn, *urls):
 
 def verify_discovery_leads(conn, *urls):
     run_id = queue_discovery_leads(conn, *urls)
-    discovery_leads.verify_leads(run_id)
+    discovery_leads.verify_web_leads(run_id)
+    discovery_leads.verify_board_leads(run_id)
     store.settle_run(conn, run_id, collected=True)
     return run_id
 

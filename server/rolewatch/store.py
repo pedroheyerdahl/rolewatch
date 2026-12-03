@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from . import schema_v5, schema_v7
-from .collector import ats_lead, posting_employment, posting_key, posting_location, validate_source
+from .collector import ats_lead, posting_employment, posting_key, posting_location, structured_source_facts, validate_source
 from .config import SEARCH_MODEL, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
 from .web_postings import public_url, registrable_domain
@@ -35,6 +35,7 @@ WORKSPACE_MIGRATIONS = (
     schema_v7.migrate,
     Path(__file__).with_name("schema_v8.sql"),
     Path(__file__).with_name("schema_v9.sql"),
+    Path(__file__).with_name("schema_v10.sql"),
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCREENING_PAUSE_READY_LOCK = 111920
@@ -568,6 +569,14 @@ def reserve_screening_usage(conn, limit):
     """, (limit,)).fetchone() is not None
 
 
+def reserve_preferred_discovery(conn, limit):
+    return conn.execute(f"""
+        INSERT INTO screening_usage(day,used,preferred_attempts) VALUES ({SCREENING_DAY},0,1)
+        ON CONFLICT (day) DO UPDATE SET preferred_attempts=screening_usage.preferred_attempts+1
+        WHERE screening_usage.preferred_attempts < %s RETURNING preferred_attempts
+    """, (limit,)).fetchone() is not None
+
+
 def enqueue_run(conn, kind: str):
     run_id = uuid4()
     conn.execute("INSERT INTO runs(id,kind) VALUES (%s,%s)", (run_id, kind))
@@ -645,15 +654,33 @@ def profile_independent_exclusion(result):
 def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     """Insert one assessment per material version and profile/policy context."""
     raw = posting.get("raw") or {}
-    kind = posting["key"].split(":", 1)[0]
+    lead = ats_lead(posting.get("url", ""))
+    kind = lead[0]["kind"] if lead else posting["key"].split(":", 1)[0]
     _, workplace, evidence = posting_location(kind, raw)
     posting = {**posting, "workplace": workplace or posting.get("workplace"),
                "location_evidence": evidence if evidence != "Not disclosed" else
                (posting.get("location_evidence") or posting.get("location") or evidence),
                "location_scope": "unknown"}
     job_id = posting_id(posting)
-    current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url
+    current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url,
+                                     posting->'raw'->'pay_input_ranges' AS pay_input_ranges, posting->>'salary' AS salary,
+                                     posting#>>'{raw,updated_at}' AS revision,
+                                     (posting->'raw') ? 'pay_input_ranges' AS pay_checked
                               FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
+    previous_lead = ats_lead(current["url"]) if current and lead else None
+    if (kind == "greenhouse" and lead and previous_lead == lead
+            and current["pay_checked"] and "pay_input_ranges" not in raw
+            and raw.get("updated_at") and raw["updated_at"] == current["revision"]):
+        raw = {**raw, "pay_input_ranges": current["pay_input_ranges"]}
+        posting.update(raw=raw, salary=current["salary"] or posting["salary"],
+                       source_facts=structured_source_facts(kind, raw))
+    facts = posting.get("source_facts")
+    if facts is None:
+        facts = structured_source_facts(kind, raw)
+    if facts:
+        posting["source_facts"] = facts
+    else:
+        posting.pop("source_facts", None)
     if current and current["status"] != "Not applied yet":
         conn.execute("""UPDATE jobs SET title=%s,company=%s,url=%s,posting=%s
                       WHERE id=%s AND posting IS DISTINCT FROM %s AND NOT (posting @> '{"tracker_import":true}')""",
@@ -668,9 +695,13 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     envelope = {"posting": material, "profile": profile, "policy": POLICY}
     if current and current["current_version"] == version:
         links = {"url": posting["url"], "application_url": posting.get("application_url")}
-        if any(current[key] != value for key, value in links.items()):
+        updates = {key: value for key, value in links.items() if current[key] != value}
+        if (kind == "greenhouse" and "pay_input_ranges" in raw
+                and (not current["pay_checked"] or current["revision"] != raw.get("updated_at"))):
+            updates["raw"] = raw
+        if updates:
             conn.execute("UPDATE jobs SET url=%s,posting=posting || %s WHERE id=%s",
-                         (posting["url"], Jsonb(links), job_id))
+                         (posting["url"], Jsonb(updates), job_id))
         existing = conn.execute("SELECT state FROM assessments WHERE version=%s", (version,)).fetchone()
         if existing:
             retry = existing["state"] in RETRYABLE_ASSESSMENT_STATES and queue_assessment(conn, version, job_id, run_id, envelope)
