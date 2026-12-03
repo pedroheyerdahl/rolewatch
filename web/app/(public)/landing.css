@@ -1,4 +1,5 @@
 .landing {
+--font-display: "Exo 2", var(--font-ui);
 
 * { box-sizing: border-box; }
 & { margin: 0; background: var(--canvas); color: var(--ink); font: var(--text-body)/1.55 var(--font-ui); }

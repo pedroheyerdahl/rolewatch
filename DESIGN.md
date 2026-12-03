@@ -30,6 +30,9 @@ titles at 18px semibold and the selected title at 26–38px bold. Let long
 titles wrap, give evidence prose generous line spacing, and put location,
 pay, and the primary action close to the title.
 
+On the landing page, use Exo 2 for the wordmark and headings. Use DM Sans
+for body copy and controls.
+
 Use predominantly white surfaces in light mode and near-black surfaces in
 dark mode. Distinguish the frame and detail pane with subtle surface colors
 and borders. Use forest green for the primary action and a green tint for
