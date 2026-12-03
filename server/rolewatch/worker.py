@@ -1,5 +1,6 @@
 """The single local worker: collects runs and assesses queued posting versions."""
 import logging
+import os
 import time
 from collections import defaultdict
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
@@ -7,6 +8,7 @@ from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from heapq import nsmallest
 from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -32,6 +34,7 @@ MAX_ATTEMPTS = 3
 CONCURRENT_ASSESSMENTS = 4
 CONCURRENT_WORKSPACES = 2
 CHECKPOINT_PRUNE_BATCH_SIZE = 250
+JEV_SAMPLE_SIZE = 32
 
 
 def reserve_screening_call(assessment_version=None):
@@ -66,6 +69,13 @@ def board_title_filter(source, brief):
                 event("title_triage_unavailable", level="warn", reason="model_or_validation_failed")
             else:
                 decisions.update({title: title in excluded for title in pending})
+                if os.getenv("ROLEWATCH_JEV_SHADOW") == "1":
+                    # Hash order samples across the batch instead of taking an alphabetical prefix.
+                    sample = nsmallest(JEV_SAMPLE_SIZE, pending, key=digest)
+                    source["title_triage_sample"] = {
+                        "brief": brief, "total": len(pending),
+                        "decisions": {title: decisions[title] for title in sample},
+                    }
         if complete:
             active = {title: decisions[title] for title in titles & decisions.keys()}
             source["title_triage"] = {"context": context_key, "titles": active} if active else None
@@ -169,6 +179,8 @@ def source_run(run):
             complete = failure is None
             skipped = (title_filter((posting["title"] for posting in postings), complete=complete)
                        if title_filter and source["kind"] != "workday" else set())
+            if "title_triage_sample" in source:
+                receipt["title_triage_sample"] = source["title_triage_sample"]
             if complete and source.get("triage_deferred"):
                 receipt.update(state="partial", error="Daily screening limit reached. New titles will be checked on the next board refresh.")
             with db() as conn:

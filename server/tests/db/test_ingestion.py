@@ -617,7 +617,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     import json
     from types import SimpleNamespace
 
-    from rolewatch import collector, graph, store
+    from rolewatch import collector, graph, jev, store
 
     board = store.add_source(conn, "Title Fixture", "workday",
                              "https://title.wd1.myworkdayjobs.com/wday/cxs/title/Careers/jobs")
@@ -652,11 +652,20 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     monkeypatch.setattr(workday, "fetch_json", fetch)
     monkeypatch.setattr(worker, "collect", collector.collect)
     monkeypatch.setattr(graph, "reviewer", lambda *_: SimpleNamespace(invoke=triage))
+    monkeypatch.setenv("ROLEWATCH_JEV_SHADOW", "1")
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
+    monkeypatch.setattr(jev, "read_response", lambda *_: pytest.fail("Workday refresh called Jev"))
+    runs = []
     for _ in range(2):
-        enqueue_run(conn, "live")
+        runs.append(enqueue_run(conn, "live"))
         assert worker.work_once(None)
     assert sorted(detail_reads) == sorted(["Old_Compliance_JR1", "Engineer_JR3", "Specialist_JR4"] * 2)
     assert triage_calls == [["Compliance Lead", "Senior Specialist", "Staff AI Engineer"]]
+    receipts = [conn.execute("SELECT sources FROM runs WHERE id=%s", (run,)).fetchone()["sources"][0] for run in runs]
+    assert receipts[0]["title_triage_sample"]["decisions"] == {
+        "Compliance Lead": True, "Senior Specialist": False, "Staff AI Engineer": False,
+    }
+    assert "title_triage_sample" not in receipts[1]
     assert {row["title"] for row in conn.execute("SELECT title FROM jobs")} == set(listing.values())
     assert conn.execute("SELECT used FROM screening_usage").fetchone() == {"used": 1}
 
