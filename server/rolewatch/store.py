@@ -153,6 +153,8 @@ def _initialize_pilot(conn):
             id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE);
         CREATE TABLE IF NOT EXISTS rolewatch_control.invitations (
             email text PRIMARY KEY, accepted_by text REFERENCES rolewatch_control.workspaces(auth_subject));
+        CREATE TABLE IF NOT EXISTS rolewatch_control.invite_requests (
+            email text PRIMARY KEY, requested_at timestamptz NOT NULL DEFAULT now());
         CREATE TABLE IF NOT EXISTS rolewatch_control.migration_targets (version integer PRIMARY KEY);
         ALTER TABLE rolewatch_control.workspaces
             ADD COLUMN IF NOT EXISTS email text,
@@ -192,10 +194,24 @@ def _pilot_at_capacity(conn, cap: int | None) -> bool:
     ).fetchone()["total"] >= cap
 
 
-def allow_workspace_email(email: str, *, initialize_pilot: bool = True) -> dict[str, str | UUID]:
+def _normalize_invite_email(email: str) -> str:
     email = email.strip().casefold()
-    if email.count("@") != 1 or not all(email.split("@")) or any(char.isspace() for char in email):
+    if (email.count("@") != 1 or not all(email.split("@")) or not email.isprintable()
+            or any(char.isspace() for char in email)):
         raise ValueError("An email address is required")
+    return email
+
+
+def record_invite_request(email: str):
+    email = _normalize_invite_email(email)
+    with db() as conn:
+        conn.execute("""
+            INSERT INTO rolewatch_control.invite_requests (email) VALUES (%s) ON CONFLICT DO NOTHING
+        """, (email,))
+
+
+def allow_workspace_email(email: str, *, initialize_pilot: bool = True) -> dict[str, str | UUID]:
+    email = _normalize_invite_email(email)
     with db() as conn:
         if initialize_pilot:
             _initialize_pilot(conn)
@@ -521,7 +537,8 @@ def _select_workspace(conn, workspace_id: UUID):
 
 def pilot_control_schema_ready(conn) -> bool:
     return conn.execute(
-        "SELECT to_regclass('rolewatch_control.workspace_admin_actions') IS NOT NULL AS ready",
+        "SELECT to_regclass('rolewatch_control.workspace_admin_actions') IS NOT NULL "
+        "AND to_regclass('rolewatch_control.invite_requests') IS NOT NULL AS ready",
     ).fetchone()["ready"]
 
 

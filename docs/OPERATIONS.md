@@ -33,6 +33,11 @@ The recipient appears under **Pending invitations** until they first sign in.
 Copy the sign-in link from that section and share it with the recipient. When
 the pilot is full, Rolewatch saves the approval until a slot opens. For a
 blocked account, **View workspace** takes you to the existing access controls.
+In invite-only mode, visitors can request an invite from the sign-in page.
+Review their email addresses in **Admin → Invite requests**. Select **Invite**
+to open the same invitation dialog with the address filled in. Approved
+requests leave the list, and you can share the sign-in link after approval.
+
 The API checks the verified subject on every admin request. Search by email or
 WorkOS ID, open an account, and give a reason to block or unblock it. Each
 change records the admin and timestamp. A block denies workspace access and

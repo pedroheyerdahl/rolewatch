@@ -11,6 +11,7 @@ const payload = encode({ iss: process.env.WORKOS_ISSUER, sub: user.id, sid: 'ses
 const unsigned = `${encode({ alg: jwk.alg, kid: jwk.kid })}.${payload}`;
 const token = `${unsigned}.${sign('sha256', Buffer.from(unsigned), privateKey).toString('base64url')}`;
 const invitations = new Set();
+const requests = new Map();
 
 createServer(async (request, response) => {
   response.setHeader('Content-Type', 'application/json');
@@ -27,19 +28,25 @@ createServer(async (request, response) => {
     }
     return;
   }
+  if (request.method === 'POST' && request.url === '/internal/invite-requests') {
+    const { email } = await json(request);
+    requests.set(email, { email, requested_at: new Date().toISOString() });
+    return response.writeHead(201).end(JSON.stringify({ ok: true }));
+  }
   if (request.headers.authorization === `Bearer ${token}`) {
     if (request.method === 'GET' && (request.url === '/api/session' || request.url === '/api/session/access')) {
       return response.end(JSON.stringify({ is_admin: true }));
     }
     if (request.method === 'GET' && request.url === '/api/admin/workspaces') {
       return response.end(JSON.stringify({
-        workspaces: [], workspace_limit: null, pending_invitations: [...invitations],
+        workspaces: [], workspace_limit: null, pending_invitations: [...invitations], invite_requests: [...requests.values()],
         providers: { openai: { calls: 0, limit: null }, exa: { calls: 0, limit: null } },
       }));
     }
     if (request.method === 'POST' && request.url === '/api/admin/invitations') {
       const { email } = await json(request);
       invitations.add(email);
+      requests.delete(email);
       return response.end(JSON.stringify({ email, status: 'ready' }));
     }
   }

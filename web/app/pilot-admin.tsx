@@ -30,6 +30,7 @@ type AdminOverview = {
   workspaces: Workspace[];
   workspace_limit: number | null;
   pending_invitations?: string[];
+  invite_requests?: { email: string; requested_at: string }[];
   providers: { openai: Usage; exa: Usage };
 };
 type AdminData = AdminOverview & { pending_invitations: string[]; at_capacity: boolean };
@@ -83,13 +84,15 @@ function CopyInviteLink() {
   </>;
 }
 
-function InviteUser({ onSaved, onViewWorkspace }: {
+function InviteUser({ initialEmail, onClose, onSaved, onViewWorkspace }: {
+  initialEmail: string;
+  onClose: () => void;
   onSaved: (result: Invitation) => void;
   onViewWorkspace: (id: string, email: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const message = useRef<HTMLParagraphElement>(null);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const invite = useMutation({
     mutationFn: (email: string) => send<Invitation>('admin/invitations', 'POST', { email }),
     onSuccess: (result) => {
@@ -102,43 +105,38 @@ function InviteUser({ onSaved, onViewWorkspace }: {
   const result = invite.data;
   const feedback = result?.status === 'ready' || result?.status === 'waiting_for_capacity' ? undefined : result;
 
+  useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
     if (feedback) message.current?.focus();
   }, [feedback]);
 
-  return <>
-    <button type="button" onClick={() => dialog.current?.showModal()}>Invite user</button>
-    <dialog ref={dialog} className="feedback-dialog pilot-invite-dialog" aria-labelledby="pilot-invite-title"
-      onCancel={(event) => { if (invite.isPending) event.preventDefault(); }} onClose={() => {
-        invite.reset();
-        setEmail('');
-      }}>
-      <h2 id="pilot-invite-title">Invite user</h2>
-      {feedback ? <>
-        <p ref={message} tabIndex={-1}><strong>{feedback.email}</strong>{inviteMessages[feedback.status]}</p>
-        <div className="application-actions">
-          <button type="button" className="quiet" onClick={() => dialog.current?.close()}>Done</button>
-          {feedback.status === 'already_joined' && <CopyInviteLink />}
-          {feedback.status === 'blocked' && <button type="button" onClick={() => {
-            dialog.current?.close();
-            onViewWorkspace(feedback.workspace_id, feedback.email);
-          }}>View workspace</button>}
-        </div>
-      </> : <form onSubmit={(event) => {
-        event.preventDefault();
-        invite.mutate(email);
-      }}>
-        <p>Enter the email address they use to sign in with Google.</p>
-        <label>Google account email <input type="email" required maxLength={254} autoComplete="off"
-          value={email} readOnly={invite.isPending} onChange={(event) => setEmail(event.target.value)} /></label>
-        {invite.error && <p className="error" role="alert">{invite.error.message}</p>}
-        <div className="application-actions">
-          <button type="button" className="quiet" disabled={invite.isPending} onClick={() => dialog.current?.close()}>Cancel</button>
-          <button type="submit" disabled={invite.isPending}>{invite.isPending ? 'Approving…' : 'Create invitation'}</button>
-        </div>
-      </form>}
-    </dialog>
-  </>;
+  return <dialog ref={dialog} className="feedback-dialog pilot-invite-dialog" aria-labelledby="pilot-invite-title"
+    onCancel={(event) => { if (invite.isPending) event.preventDefault(); }} onClose={onClose}>
+    <h2 id="pilot-invite-title">Invite user</h2>
+    {feedback ? <>
+      <p ref={message} tabIndex={-1}><strong>{feedback.email}</strong>{inviteMessages[feedback.status]}</p>
+      <div className="application-actions">
+        <button type="button" className="quiet" onClick={() => dialog.current?.close()}>Done</button>
+        {feedback.status === 'already_joined' && <CopyInviteLink />}
+        {feedback.status === 'blocked' && <button type="button" onClick={() => {
+          dialog.current?.close();
+          onViewWorkspace(feedback.workspace_id, feedback.email);
+        }}>View workspace</button>}
+      </div>
+    </> : <form onSubmit={(event) => {
+      event.preventDefault();
+      invite.mutate(email);
+    }}>
+      <p>Enter the email address they use to sign in with Google.</p>
+      <label>Google account email <input type="email" required maxLength={254} autoComplete="off"
+        value={email} readOnly={invite.isPending} onChange={(event) => setEmail(event.target.value)} /></label>
+      {invite.error && <p className="error" role="alert">{invite.error.message}</p>}
+      <div className="application-actions">
+        <button type="button" className="quiet" disabled={invite.isPending} onClick={() => dialog.current?.close()}>Cancel</button>
+        <button type="submit" disabled={invite.isPending}>{invite.isPending ? 'Approving…' : 'Create invitation'}</button>
+      </div>
+    </form>}
+  </dialog>;
 }
 
 export function PilotAdmin() {
@@ -167,6 +165,7 @@ export function PilotAdmin() {
   const [selected, setSelected] = useState<string>();
   const [pending, setPending] = useState<Workspace>();
   const [savedInvite, setSavedInvite] = useState<Invitation>();
+  const [inviteEmail, setInviteEmail] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const actionButton = useRef<HTMLButtonElement | null>(null);
@@ -200,7 +199,10 @@ export function PilotAdmin() {
   return <section className="pilot-admin" aria-labelledby="pilot-admin-title">
     <header className="app-toolbar pilot-admin-toolbar">
       <h1 id="pilot-admin-title">Pilot workspaces</h1>
-      {data && <InviteUser onSaved={(result) => {
+      {data && <button type="button" onClick={() => setInviteEmail('')}>Invite user</button>}
+    </header>
+    {inviteEmail !== null && <InviteUser initialEmail={inviteEmail} onClose={() => setInviteEmail(null)}
+      onSaved={(result) => {
         client.setQueryData<AdminData>(adminQueryKey, (current) => current && {
           ...current,
           pending_invitations: [...new Set([result.email, ...current.pending_invitations])],
@@ -215,7 +217,6 @@ export function PilotAdmin() {
         searchInput.current?.focus();
         void refetch();
       }} />}
-    </header>
     {isPending && <p className="panel" role="status">Loading workspaces…</p>}
     {error && <div className="error" role="alert">{error.message} <button className="quiet" type="button" onClick={() => refetch()}>Retry</button></div>}
     {data && <>
@@ -225,6 +226,15 @@ export function PilotAdmin() {
         <div><dt>OpenAI calls today</dt><dd>{limit(data.providers.openai.calls, data.providers.openai.limit)}</dd></div>
         <div><dt>Exa calls today</dt><dd>{limit(data.providers.exa.calls, data.providers.exa.limit)}</dd></div>
       </dl>
+      {data.invite_requests && <section className="panel pilot-invite-requests" aria-labelledby="invite-requests-title">
+        <h2 id="invite-requests-title">Invite requests</h2>
+        {data.invite_requests.length === 0 ? <p>No pending requests.</p> : <ul>
+          {data.invite_requests.map(({ email, requested_at }) => <li key={email}>
+            <div><strong>{email}</strong><time dateTime={requested_at}>{date.format(new Date(requested_at))}</time></div>
+            <button className="quiet" type="button" aria-label={`Invite ${email}`} onClick={() => setInviteEmail(email)}>Invite</button>
+          </li>)}
+        </ul>}
+      </section>}
       {invitations.length > 0 && <section className="panel pilot-pending-invitations" aria-labelledby="pending-invitations-title">
         <h2 id="pending-invitations-title" ref={invitationsHeading} tabIndex={-1}>Pending invitations</h2>
         <ul>{invitations.map(email => <li key={email}>{email}</li>)}</ul>
