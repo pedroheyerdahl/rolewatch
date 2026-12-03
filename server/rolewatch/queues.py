@@ -17,6 +17,7 @@ UNACTED = f"""j.status='Not applied yet'
 REVIEW_RESULT = """(a.state='review' OR (a.version<>j.current_version AND a.result->>'review_question' IS NOT NULL))"""
 NEEDS_REVIEW = f"{UNACTED} AND {REVIEW_RESULT}"
 TO_REVIEW = f"""{UNACTED} AND ({REVIEW_RESULT} OR j.restore_override IS NOT NULL
+    OR (current_assessment.state IN ('queued','running') AND current_assessment.review->>'decision'='accept')
     OR (a.state='complete' AND a.result->>'outcome' IN ('strong','plausible','needs_review')))"""
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""

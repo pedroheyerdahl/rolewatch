@@ -277,7 +277,7 @@ def test_workspace_upgrade_restarts_affected_screening_and_keeps_history_usable(
     with store.bind_workspace(workspace), store.db() as conn:
         historical, = conn.execute(matcher_replay.REPLAY_ROWS).fetchall()
         assert graph.facts_gate(historical["input"]["posting"], historical["input"]["profile"]) is None
-        current = worker.claim(conn, "assessments")
+        current, = worker.claim_assessments(conn)
         assert current["version"] != "b" * 64 and current["job_id"] == "interrupted" and current["actionable"]
         assert graph.facts_gate(current["input"]["posting"], current["input"]["profile"]) is None
         assert conn.execute("SELECT state FROM assessments WHERE version=%s", ("b" * 64,)).fetchone()["state"] == "superseded"
