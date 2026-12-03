@@ -27,6 +27,12 @@ test('the invite sign-in and bad callback screens fit mobile Chrome', async ({ p
   await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Continue with Google' })).toHaveAttribute('href', '/auth/start');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const centerOffset = await page.getByRole('main').evaluate(main => {
+    const { top, bottom } = main.getBoundingClientRect();
+    const headerBottom = document.querySelector('header').getBoundingClientRect().bottom;
+    return Math.abs((top + bottom) / 2 - (headerBottom + innerHeight) / 2);
+  });
+  expect(centerOffset, 'sign-in content is centered below the header').toBeLessThanOrEqual(2);
   await page.goto('/auth/callback?code=untrusted&state=untrusted');
   await expect(page.getByRole('alert').filter({ hasText: 'couldn’t sign you in' })).toBeVisible();
   await page.goto('/sign-in?problem=invite');
