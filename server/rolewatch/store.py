@@ -35,6 +35,7 @@ WORKSPACE_MIGRATIONS = (
     schema_v7.migrate,
     Path(__file__).with_name("schema_v8.sql"),
     Path(__file__).with_name("schema_v9.sql"),
+    Path(__file__).with_name("schema_v10.sql"),
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
@@ -494,6 +495,14 @@ def reserve_screening_usage(conn, day, limit):
         ON CONFLICT (day) DO UPDATE SET used=screening_usage.used+1
         WHERE screening_usage.used < %s RETURNING used
     """, (day, limit)).fetchone() is not None
+
+
+def reserve_preferred_discovery(conn, limit):
+    return conn.execute("""
+        INSERT INTO screening_usage(day,used,preferred_attempts) VALUES ((now() AT TIME ZONE 'UTC')::date,0,1)
+        ON CONFLICT (day) DO UPDATE SET preferred_attempts=screening_usage.preferred_attempts+1
+        WHERE screening_usage.preferred_attempts < %s RETURNING preferred_attempts
+    """, (limit,)).fetchone() is not None
 
 
 def enqueue_run(conn, kind: str):

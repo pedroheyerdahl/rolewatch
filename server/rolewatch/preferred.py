@@ -12,12 +12,13 @@ from .config import SEARCH_MODEL, model_configured
 from .countries import COUNTRIES
 from .criteria import criteria_from
 from .exa_client import ExaError
-from .store import check_run_cancelled, db, digest, lead_suppression, profile_data
+from .store import check_run_cancelled, db, digest, lead_suppression, profile_data, reserve_preferred_discovery
 from .telemetry import failure_reason, source_failure_category
 from .web_postings import public_url, registrable_domain
 
 
 MAX_COMPANIES_PER_RUN = 5
+MAX_ATTEMPTS_PER_DAY = 10
 
 
 class CompanySelection(BaseModel):
@@ -68,7 +69,9 @@ def search_companies(run):
             if stopped:
                 break
             with db() as conn:
-                check_run_cancelled(conn, run["id"])
+                check_run_cancelled(conn, run["id"], lock=True)
+                if not reserve_preferred_discovery(conn, MAX_ATTEMPTS_PER_DAY):
+                    break
                 known = conn.execute("""SELECT posting#>'{raw,publisher}' AS publisher FROM jobs
                     WHERE lower(company)=lower(%s) AND posting->>'key' LIKE 'web:%%'
                     AND posting#>>'{raw,publisher,homepage}' IS NOT NULL

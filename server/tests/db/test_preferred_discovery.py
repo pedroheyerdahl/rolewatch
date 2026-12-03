@@ -105,6 +105,37 @@ def test_company_budget_rotates_to_unsearched_employers(configure_preferred, mon
     assert all(any(f'"{name}"' in query for query in queries) for name in names)
 
 
+def test_daily_preferred_budget_counts_interrupted_attempts_across_runs(configure_preferred, monkeypatch, conn):
+    from rolewatch.store import reserve_screening_usage
+
+    configure_preferred(["Alpha"])
+    monkeypatch.setattr(preferred, "MAX_ATTEMPTS_PER_DAY", 2)
+    calls = []
+
+    def search(query, **_):
+        calls.append(query)
+        if len(calls) == 1:
+            raise RuntimeError("Worker interrupted")
+        return []
+
+    monkeypatch.setattr(exa, "search", search)
+    first = enqueue_run(conn, "live")
+    with pytest.raises(RuntimeError, match="interrupted"):
+        worker.process_run(worker.claim(conn, "runs"))
+    worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (first,)).fetchone())
+    enqueue_run(conn, "live")
+    worker.process_run(worker.claim(conn, "runs"))
+    assert len(calls) == 2
+
+    usage = conn.execute("SELECT day,used,preferred_attempts FROM screening_usage").fetchone()
+    assert usage["preferred_attempts"] == 2 and usage["used"] == 0
+    assert reserve_screening_usage(conn, usage["day"], 1)
+    conn.execute("UPDATE screening_usage SET day=day-1")
+    enqueue_run(conn, "live")
+    worker.process_run(worker.claim(conn, "runs"))
+    assert len(calls) == 3
+
+
 @pytest.mark.parametrize("stage", ["search", "verification"])
 def test_provider_stop_keeps_unattempted_companies_due(configure_preferred, monkeypatch, conn, stage):
     from rolewatch.exa_client import ContentsError, ExaError
