@@ -24,11 +24,18 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
 
     path = "/api/admin/invitations"
     workspaces = "/api/admin/workspaces"
+    requests = "/internal/invite-requests"
     invite = {"email": "  New.User@Example.test  "}
     newcomer = token("user_new", "new.user@example.test")
     assert pilot_client.post(path, json=invite).status_code == 401
     assert pilot_client.post(path, headers=bob, json=invite).status_code == 403
+    assert pilot_client.post(requests, json={"email": "invalid address"}).status_code == 422
+    for address in (invite["email"], "new.user@example.test", "bob@example.test", "legacy@example.test"):
+        assert pilot_client.post(requests, json={"email": address}).json() == {"ok": True}
     assert pilot_client.get("/api/session", headers=newcomer).status_code == 403
+    assert [row["email"] for row in pilot_client.get(workspaces, headers=alice).json()["invite_requests"]] == [
+        "new.user@example.test",
+    ]
 
     invalid = pilot_client.post(path, headers=alice, json={"email": "new user@example.test"})
     assert invalid.status_code == 422
@@ -37,9 +44,9 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
         assert response.status_code == 200
         assert response.json() == {"email": "new.user@example.test", "status": "ready"}
 
-    assert pilot_client.get(workspaces, headers=alice).json()["pending_invitations"] == [
-        "legacy@example.test", "new.user@example.test",
-    ]
+    overview = pilot_client.get(workspaces, headers=alice).json()
+    assert overview["invite_requests"] == []
+    assert overview["pending_invitations"] == ["legacy@example.test", "new.user@example.test"]
     assert pilot_client.get("/api/session", headers=newcomer).status_code == 200
     assert pilot_client.get(workspaces, headers=alice).json()["pending_invitations"] == ["legacy@example.test"]
     assert pilot_client.post(path, headers=alice, json=invite).json()["status"] == "already_joined"
@@ -55,6 +62,7 @@ def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch
     monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "2")
     with pytest.raises(RuntimeError, match="both OpenAI and Exa"):
         validate_pilot_limits()
+    assert pilot_client.post("/internal/invite-requests", json={"email": "visitor@example.test"}).status_code == 404
     monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "100")
     monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "50")
     validate_pilot_limits()
