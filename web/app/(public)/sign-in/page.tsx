@@ -17,7 +17,7 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
   return <div className="public-shell">
     <a className="skip-link" href="#public-content">Skip to content</a>
     <header className="public-header">
-      <a className="brand" href="/"><span className="brand-mark" aria-hidden="true">◎</span>Rolewatch</a>
+      <a className="brand" href="/"><span className="brand-mark" aria-hidden="true" />Rolewatch</a>
     </header>
     <main id="public-content" className="sign-in" tabIndex={-1}>
       <div className="sign-in-panel">

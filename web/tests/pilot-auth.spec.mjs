@@ -26,6 +26,10 @@ test('pilot protects private pages and APIs before any browser session', async (
   const video = await request.get(clip, { headers: { Range: 'bytes=0-31' }, maxRedirects: 0 });
   expect(video.status()).toBe(206);
   expect(video.headers()['content-type']).toBe('video/mp4');
+
+  const icon = await request.get('/icon.svg', { maxRedirects: 0 });
+  expect(icon.status()).toBe(200);
+  expect(icon.headers()['content-type']).toContain('image/svg+xml');
 });
 
 test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', async ({ page }) => {

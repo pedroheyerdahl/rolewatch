@@ -21,7 +21,7 @@ export default async function Landing() {
   return <div className="landing">
     <a className="skip-link" href="#public-content">Skip to content</a>
     <header className="public-header page-width">
-      <Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">◎</span>Rolewatch</Link>
+      <Link className="brand" href="/"><span className="brand-mark" aria-hidden="true" />Rolewatch</Link>
       <nav className="auth-links" aria-label="Account">
         {destination === '/app' ? <Link className="primary" href="/app">Open workspace</Link> : <>
           <Link className="sign-in-link" href="/sign-in">Sign in</Link>
