@@ -23,7 +23,8 @@ POSTING_SAMPLE_SIZE = 8
 TITLE_INSTRUCTIONS = (
     "Based on title {index}, should we read this posting to look for the work described in the Search Brief? "
     f"{TITLE_REVIEW_RULES} "
-    "Answer yes for titles worth reading."
+    "Answer yes for titles worth reading. Use the primary job function as the strongest evidence. "
+    "A team, product, technology, or subject area alone provides weak evidence about what the person does."
 )
 
 
