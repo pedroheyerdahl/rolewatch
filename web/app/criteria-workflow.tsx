@@ -82,7 +82,10 @@ export function CriteriaEditor({ active, continueOnSave }: {
       setDraft(null);
       setEmployerDraft(null);
       await Promise.all(['jobs', 'runs', 'run-latest'].map(key => queryClient.invalidateQueries({ queryKey: [key] })));
-      if (returnAfterSave && window.location.search === submittedFrom) window.history.pushState(null, '', '/');
+      if (returnAfterSave && window.location.search === submittedFrom) {
+        window.history.pushState(null, '', '/');
+        window.scrollTo(0, 0);
+      }
     },
   });
   const suggestions = useMutation({

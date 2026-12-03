@@ -2,6 +2,8 @@
 
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { jobMetadataQuery } from './api-client';
 import type { JobMetadata } from './types';
 import { JobWorkspace } from './job-workspace';
 import { ScreeningFeedback } from './screening-feedback';
@@ -26,6 +28,10 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const guidedSetup = searchParams.get('onboarding') === '1';
   const [totals, setTotals] = useState<JobMetadata['totals']>();
+  const { data: metadata } = useQuery({
+    ...jobMetadataQuery(),
+    enabled: section !== 'jobs' && !totals,
+  });
   const [visitedProfile, setVisitedProfile] = useState(section === 'profile');
   const [visitedCriteria, setVisitedCriteria] = useState(section === 'criteria');
 
@@ -37,7 +43,7 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
 
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
-    <WorkspaceSidebar section={section} queue={jobView.id} setup={!!settingsTab} totals={totals}
+    <WorkspaceSidebar section={section} queue={jobView.id} setup={!!settingsTab} totals={totals ?? metadata?.totals}
       account={account} signOutAction={signOutAction} />
     <main id="main-content" className="app-main" tabIndex={-1}>
       {section === 'jobs' || section === 'runs' ? (

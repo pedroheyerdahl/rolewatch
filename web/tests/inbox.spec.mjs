@@ -38,11 +38,14 @@ test('the phone inbox opens and closes details with screening verdicts @mobile',
   const detail = page.getByRole('complementary', { name: 'Job details' });
 
   await expect(card).toBeVisible();
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  await expect(menu).toBeVisible();
   await expect(detail).toBeHidden();
   await card.focus();
   await card.press('Enter');
   await expect(detail.getByText('Pay · Unclear', { exact: true })).toBeVisible();
   await expect(card).toBeHidden();
+  await expect(menu).toBeHidden();
   await expect(detail).toBeFocused();
   await page.keyboard.press('Tab');
   const close = detail.getByRole('button', { name: 'Close details' });
@@ -50,6 +53,7 @@ test('the phone inbox opens and closes details with screening verdicts @mobile',
   await close.press('Enter');
   await expect(card).toBeVisible();
   await expect(card).toBeFocused();
+  await expect(menu).toBeVisible();
   await expect(detail).toBeHidden();
 });
 

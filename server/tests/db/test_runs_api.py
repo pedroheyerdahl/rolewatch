@@ -22,6 +22,21 @@ def test_search_requires_model_credentials_and_rejects_retired_run_types(api_cli
     assert conn.execute("SELECT count(*) AS total FROM runs").fetchone()["total"] == 0
 
 
+def test_run_history_keeps_latest_full_search_after_newer_live_updates(api_client, conn):
+    search_id = enqueue_run(conn, "search")
+    conn.execute("""
+        INSERT INTO runs (id, kind, state, created_at)
+        SELECT gen_random_uuid(), 'live', 'complete', now() + n * interval '1 second'
+        FROM generate_series(1, 51) n
+    """)
+
+    history = api_client.get("/api/runs").json()
+
+    assert len(history) == 51
+    assert all(run["kind"] == "live" for run in history[:-1])
+    assert history[-1]["id"] == str(search_id)
+
+
 def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(api_client, conn):
     run_id = enqueue_run(conn, "search")
     for _ in range(2):

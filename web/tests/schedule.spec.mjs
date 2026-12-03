@@ -1,16 +1,36 @@
 import { expect, test } from '@playwright/test';
+import { emptyMetadata } from './responses.mjs';
 
 test('opens the schedule from search runs and saves with a keyboard on mobile', { tag: '@mobile' }, async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
   await page.route('**/api/schedule', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { mode: 'daily', times: [], timezone: null } });
     const schedule = route.request().postDataJSON();
     expect(schedule).toEqual({ mode: 'daily', times: ['09:00', '17:30'], timezone: 'Europe/Lisbon' });
     return route.fulfill({ json: schedule });
   });
-  await page.goto('/');
-  const searchRuns = page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Search runs', exact: true });
-  await searchRuns.click();
+  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: {
+    ...emptyMetadata, totals: { review: 2, applications: 1, skipped: 0, screened_out: 0 },
+  } }));
+  await page.goto('/?view=runs');
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  const drawer = page.getByRole('dialog', { name: 'Menu', exact: true });
+  const searchRuns = drawer.getByRole('link', { name: 'Search runs', exact: true });
+  const inbox = drawer.getByRole('link', { name: /^Job inbox/ });
+  await menu.press('Enter');
+  await expect(inbox).toHaveAccessibleName('Job inbox 2');
   await expect(searchRuns).toHaveAttribute('aria-current', 'page');
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+  await expect(menu).toBeFocused();
+  await menu.press('Enter');
+  await inbox.press('Enter');
+  await expect(drawer).toBeHidden();
+  await menu.press('Enter');
+  await expect(inbox).toHaveAttribute('aria-current', 'page');
+  await page.goBack();
+  await expect(drawer).toBeHidden();
+  await expect(menu).toBeFocused();
   await page.getByRole('link', { name: 'Manage schedule' }).click();
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   await expect(tabs.getByRole('link', { name: 'Schedule' })).toHaveAttribute('aria-current', 'page');
