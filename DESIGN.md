@@ -18,7 +18,8 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 
 The approved Job inbox is the visual reference for Rolewatch. Use a framed
 workspace with a distinct, rounded detail pane on desktop. Give the detail
-pane more width than the queue, and align location and pay across queue rows.
+pane more width than the queue, and show location and pay together with a dot
+separator.
 Keep the phone queue and the opened detail view as separate steps, and
 return focus to the opening when details close.
 On phones, keep the logo, Menu, and Account in one header row. Open the

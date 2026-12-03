@@ -6,9 +6,10 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function mockJobWithVerdicts(page) {
-  const job = { ...pollingJob, outcome: 'strong', salary: null, reason: 'Own the analytics warehouse.', fit: {
-    role: 'target', requirements: 'gaps', location: 'eligible', pay: 'unknown',
-  } };
+  const job = { ...pollingJob, outcome: 'strong', salary: null, location: 'Remote · Brazil',
+    reason: 'Own the analytics warehouse.', fit: {
+      role: 'target', requirements: 'gaps', location: 'eligible', pay: 'unknown',
+    } };
   await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
   await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([job]) }));
   await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
@@ -30,8 +31,8 @@ test('the inbox card leaves the screening verdicts and explanation to the detail
   await expect(card).toHaveAttribute('aria-pressed', 'true');
   await expect(card.getByText('Selected', { exact: true })).toHaveCount(0);
   await expect(card.getByText('Ready to review', { exact: true })).toHaveCount(0);
-  await expect(card.getByText('Pay not disclosed', { exact: true })).toBeVisible();
-  await expect(detail.getByText('Pay not disclosed', { exact: true })).toBeVisible();
+  await expect(card.getByText('Remote · Brazil · Pay not disclosed', { exact: true })).toBeVisible();
+  await expect(detail.getByText('Remote · Brazil · Pay not disclosed', { exact: true })).toBeVisible();
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveCount(0);
   for (const text of ['Strong fit', 'Role · Matches brief', 'Requirements · Some gaps',
     'Location · Eligible', 'Pay · Unclear', 'Own the analytics warehouse.']) {
@@ -46,7 +47,7 @@ test('the phone inbox opens and closes details with screening verdicts @mobile',
   const card = page.getByRole('button', { name: /Data Engineer.*Example/ });
   const detail = page.getByRole('complementary', { name: 'Job details' });
 
-  await expect(card).toBeVisible();
+  await expect(card.getByText('Remote · Brazil · Pay not disclosed', { exact: true })).toBeVisible();
   const menu = page.getByRole('button', { name: 'Menu', exact: true });
   await expect(menu).toBeVisible();
   await expect(detail).toBeHidden();
