@@ -1,5 +1,38 @@
 import { expect, test } from '@playwright/test';
 
+test('Paper’s Dot Orbit moves behind the landing hero without pointer input', async ({ page }) => {
+  await page.goto('/');
+  const orbit = page.locator('.landing-dot-orbit [data-paper-shader] canvas');
+  await expect(orbit).toBeVisible({ timeout: 4_000 });
+  const initial = await orbit.screenshot();
+  await expect.poll(async () => (await orbit.screenshot()).equals(initial)).toBe(false);
+});
+
+test('Dot Orbit follows the pointer and recenters when it leaves the hero', async ({ page }) => {
+  await page.goto('/');
+  const orbit = page.locator('.landing-dot-orbit [data-paper-shader]');
+  await expect(orbit).toBeVisible();
+  const { x, y, width, height } = await page.locator('.hero').boundingBox();
+  const offset = () => orbit.evaluate(layer => new DOMMatrix(getComputedStyle(layer).transform).m41);
+
+  await page.mouse.move(x + width * 0.82, y + height / 2);
+  await expect.poll(offset).toBeGreaterThan(5);
+  await page.mouse.move(x + width * 0.18, y + height / 2);
+  await expect.poll(offset).toBeLessThan(-5);
+  await page.mouse.move(x + width / 2, y - 10);
+  await expect.poll(offset).toBe(0);
+});
+
+test('reduced motion keeps Dot Orbit still while the pointer moves', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const orbit = page.locator('.landing-dot-orbit [data-paper-shader]');
+  await expect(orbit).toBeVisible();
+  const { x, y, width, height } = await page.locator('.hero').boundingBox();
+  await page.mouse.move(x + width * 0.82, y + height / 2);
+  await expect(orbit).toHaveCSS('transform', 'none');
+});
+
 test('the root shows the landing page and opens the workspace at /app', async ({ page, baseURL }) => {
   await page.goto('/?utm_source=test');
   await expect(page).toHaveURL(new URL('/?utm_source=test', baseURL).href);
