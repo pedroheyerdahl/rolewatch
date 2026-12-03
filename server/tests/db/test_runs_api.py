@@ -1,6 +1,6 @@
 from contextlib import nullcontext
 from concurrent.futures import CancelledError
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -110,7 +110,10 @@ def test_hosted_pause_waits_for_the_worker_that_supports_it(disposable_database,
         assert client.put(path, json={"paused": True}).status_code == 200
 
 
-def test_budget_deferrals_wait_for_capacity_across_utc_days(api_client, conn, profile, search_connections, monkeypatch):
+@pytest.mark.parametrize("workspace_share", [False, True], ids=["pilot", "workspace"])
+def test_budget_deferrals_wait_for_capacity_across_utc_days(
+    api_client, conn, profile, search_connections, monkeypatch, workspace_share,
+):
     run_id = enqueue_run(conn, "live")
     for suffix in ("budget", "provider"):
         assert version_posting(conn, {**POSTING, "key": f"fixture:{suffix}"}, profile, run_id)
@@ -122,7 +125,8 @@ def test_budget_deferrals_wait_for_capacity_across_utc_days(api_client, conn, pr
     provider_id = digest("fixture:provider")[:24]
     record_presence(conn, "budget-board", [provider_id])
     day = conn.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
-    provider_limit = PaidUsageLimit("openai", day)
+    provider_limit = PaidUsageLimit("openai", day, workspace_share=workspace_share)
+    provider_limit.retry_at += timedelta(minutes=5)  # Distinguish it from the screening counter's reset.
 
     def stop_at_provider_limit(_task, _graph):
         raise provider_limit
@@ -139,7 +143,7 @@ def test_budget_deferrals_wait_for_capacity_across_utc_days(api_client, conn, pr
     assert worker.claim_work(conn) == (None, [])
     mixed, = api_client.get("/api/runs").json()
     assert mixed["phase"] == "screening"
-    assert (mixed["screening_budget_deferred"], mixed["pending_assessments"]) == (1, 2)
+    assert (mixed["screening_budget_deferred"], mixed["pending_assessments"]) == (2, 2)
     reset_at = conn.execute("SELECT date_trunc('day', now(), 'UTC')+interval '24 hours' AS at").fetchone()["at"]
     assert datetime.fromisoformat(mixed["screening_resumes_at"]) == reset_at
 
@@ -159,10 +163,18 @@ def test_budget_deferrals_wait_for_capacity_across_utc_days(api_client, conn, pr
     monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", raised_limit)
     monkeypatch.setattr(api, "DAILY_SCREENING_CALLS", raised_limit)
     available, = api_client.get("/api/runs").json()
-    assert available["screening_budget_deferred"] == 0
-    assert available["screening_resumes_at"] is None
+    assert available["screening_budget_deferred"] == 1
+    assert datetime.fromisoformat(available["screening_resumes_at"]) == provider_limit.retry_at
     _, reclaimable = worker.claim_work(conn)
     assert {task["job_id"] for task in reclaimable} == {digest("fixture:budget")[:24], fresh_id}
+
+
+    conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (provider_id,))
+    conn.execute("""UPDATE assessments SET state='queued',error='TimeoutError: request timed out',
+                    retry_at=now()+interval '15 seconds' WHERE job_id=%s""", (fresh_id,))
+    run, = api_client.get("/api/runs").json()
+    assert run["screening_budget_deferred"] == 0
+    assert run["screening_resumes_at"] is None
 
 
 def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_client, conn):
