@@ -8,6 +8,7 @@ const paths = {
   filters: 'M3 7h18M3 17h18M8 4v6M16 14v6',
   back: 'm10 6-6 6 6 6M4 12h16',
   check: 'm5 12 4 4L19 6',
+  externalLink: 'M13 5h6v6m0-6-8 8m-2-6H5v12h12v-4',
   inbox: 'm3 13 3.5-8h11L21 13v6H3Zm0 0h5l2 3h4l2-3h5',
   applications: 'M4 7h16a1 1 0 0 1 1 1v11H3V8a1 1 0 0 1 1-1Zm4 0V4h8v3m-13 5h18m-10 0v2h2v-2',
   skipped: 'm5 5 10 7-10 7Zm13 0v14',
