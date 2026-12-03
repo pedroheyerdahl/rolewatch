@@ -580,6 +580,8 @@ def check_eligibility(state: State):
                     and (location["places"] or "work_location" not in decision)):
                 decision["work_location"] = location
         updates = {"result": decision}
+    except (ScreeningBudgetExhausted, PaidUsageLimit):
+        return {}  # The main assessment already records the unresolved eligibility questions.
     except (APIError, ValueError):
         event("eligibility_followup_unavailable", level="warn", reason="model_or_validation_failed")
     return {**updates, **{key: count + state.get(key, 0) for key, count in usage.items()}}

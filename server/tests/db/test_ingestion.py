@@ -190,12 +190,14 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert [task["job_id"] for task in worker.claim_assessments(conn)] == [new_id, old_id]
 
 
-@pytest.mark.parametrize(("central_duty", "outcome", "role_fit"), [
-    (POSTING["description"], "strong", "target"),
-    ("Build billing systems.", "needs_review", "unclear"),
-], ids=["verified-duty", "unverified-duty"])
+@pytest.mark.parametrize(("central_duty", "outcome", "role_fit", "quota"), [
+    pytest.param(POSTING["description"], "strong", "target", None, id="verified-duty"),
+    pytest.param("Build billing systems.", "needs_review", "unclear", None, id="unverified-duty"),
+    pytest.param(POSTING["description"], "strong", "target", "workspace", id="workspace-limit"),
+    pytest.param(POSTING["description"], "strong", "target", "shared", id="shared-limit"),
+])
 def test_worker_keeps_unknown_eligibility_in_the_inbox(
-    api_client, search_connections, conn, monkeypatch, central_duty, outcome, role_fit,
+    api_client, search_connections, conn, monkeypatch, central_duty, outcome, role_fit, quota,
 ):
     import json
     from concurrent.futures import ThreadPoolExecutor
@@ -203,9 +205,18 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     from unittest.mock import Mock
 
     from langgraph.checkpoint.memory import InMemorySaver
-    from rolewatch import graph, store
+    from rolewatch import graph, paid_usage, store
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
+    if quota:
+        monkeypatch.setenv("EXA_API_KEY", "stub")
+        research = Mock(return_value=[{"url": "https://example.test/careers", "text": "We hire in Brazil."}])
+        monkeypatch.setattr(graph, "research", research)
+        if quota == "workspace":
+            monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
+        else:
+            limit = paid_usage.PaidUsageLimit("openai", date(2026, 1, 1))
+            monkeypatch.setattr(paid_usage, "reserve_call", Mock(side_effect=[None, limit]))
     assert api_client.put("/api/criteria", json={
         "residence": "BR", "salary_minimum": 110_000, "skills": ["Build production agent systems"],
     }).status_code == 200
@@ -229,12 +240,14 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         "eligibility": {"remote": {"status": "unknown", "quote": None, "source": None},
                         "employer": {"country": None, "quote": None, "source": None}},
     }}
-    monkeypatch.setattr(graph, "reviewer", lambda _: model)
+    monkeypatch.setattr(graph, "reviewer", lambda *_: model)
     screening = graph.build_graph(InMemorySaver())
     with ThreadPoolExecutor(max_workers=1) as pool:
         assert worker.work_once(pool, screening)
 
     model.invoke.assert_called_once()
+    if quota:
+        research.assert_called_once()
     payload = json.loads(model.invoke.call_args.args[0][-1][1])
     assert payload["residence_country"] == "Brazil"
     assert payload["search_criteria"]["salary_minimum"] == 110_000
