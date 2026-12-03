@@ -69,6 +69,36 @@ test('the phone inbox can close details after a load failure @mobile', async ({ 
   await expect(card).toBeFocused();
 });
 
+test('company actions watch the selected employer and hide its jobs when avoided @mobile', async ({ page }) => {
+  const otherRole = { ...pollingJob, id: 'other-role', title: 'Analytics Engineer', company: 'Other employer' };
+  let avoided = false;
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({
+    json: browseResponse(avoided ? [otherRole] : [pollingJob, otherRole]),
+  }));
+  for (const job of [pollingJob, otherRole]) {
+    await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
+  }
+  await page.route(`**/api/jobs/${pollingJob.id}/watch-company`, route => route.fulfill({ json: { mode: 'board' } }));
+  await page.route('**/api/companies/block', route => {
+    expect(route.request().postDataJSON()).toEqual({ name: pollingJob.company, blocked: true });
+    avoided = true;
+    return route.fulfill({ json: { name: 'example', blocked: true } });
+  });
+
+  await page.goto('/');
+  const card = page.getByRole('button', { name: /Example.*Data Engineer/ });
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await card.click();
+  const watch = page.waitForRequest(`**/api/jobs/${pollingJob.id}/watch-company`);
+  await detail.getByRole('button', { name: 'Watch company' }).click();
+  expect((await watch).method()).toBe('POST');
+  await expect(page.getByRole('status').filter({ hasText: 'Watching Example' })).toBeVisible();
+  await detail.getByRole('button', { name: 'Avoid company' }).click();
+  await expect(card).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Other employer.*Analytics Engineer/ })).toBeVisible();
+});
+
 test('workspace navigation only loads data shown in the destination', async ({ page }) => {
   const requested = [];
   page.on('request', request => requested.push(new URL(request.url())));

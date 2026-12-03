@@ -24,6 +24,10 @@ test('suggested targets remain editable drafts until preferences are saved', asy
   await expect(tabs.getByRole('link')).toHaveText(['Profile', 'Search preferences', 'Schedule']);
   await expect(tabs.getByRole('link', { name: 'Search preferences' })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'Companies to watch' })).toBeVisible();
+  const save = page.getByRole('button', { name: 'Save search preferences' });
+  await expect(page.getByRole('region', { name: 'Companies to avoid' })).toBeVisible();
+  expect(await save.evaluate(button => ['watch-heading', 'avoid-heading'].every(id =>
+    document.getElementById(id)?.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   await page.getByRole('button', { name: 'Suggest search targets' }).click();
   try {
     await expect(page.getByLabel('Add Role titles')).toBeDisabled();
@@ -37,7 +41,7 @@ test('suggested targets remain editable drafts until preferences are saved', asy
   await page.getByRole('button', { name: 'Remove Suggested work from Target responsibilities' }).click();
   await page.getByLabel('Add Target responsibilities').fill('Reviewed work');
   await page.getByLabel('Add Target responsibilities').press('Enter');
-  await page.getByRole('button', { name: 'Save search preferences' }).click();
+  await save.click();
   await expect.poll(() => saves).toBe(1);
   expect(saved.skills).toEqual(['Reviewed work']);
   expect(saved.avoid).toEqual(['Sales']);
@@ -117,11 +121,11 @@ test('watches and blocks companies from search preferences', async ({ page, requ
     await page.getByLabel('Careers or job URL').fill('https://jobs.lever.co/example-hiring-fixture');
     await page.getByRole('button', { name: 'Watch company' }).click();
     await expect(page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' })).toBeVisible();
-    await page.getByLabel('Company to block').fill('Example Blocked Fixture');
-    await page.getByRole('button', { name: 'Block company' }).click();
-    await expect(page.getByRole('button', { name: 'Unblock example blocked fixture' })).toBeVisible();
+    await page.getByLabel('Company to avoid').fill('Example Blocked Fixture');
+    await page.getByRole('button', { name: 'Avoid company' }).click();
+    await expect(page.getByRole('button', { name: 'Stop avoiding example blocked fixture' })).toBeVisible();
     await page.reload();
-    await expect(page.getByRole('button', { name: 'Unblock example blocked fixture' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Stop avoiding example blocked fixture' })).toBeVisible();
     await page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' }).click();
     await expect(page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' })).toHaveCount(0);
   } finally {

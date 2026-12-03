@@ -1,6 +1,25 @@
 import { expect, test } from '@playwright/test';
 import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
+test('cancelling a collecting run updates Search runs and hides Cancel', async ({ page }) => {
+  const run = { id: 'active-search', kind: 'search', phase: 'collecting', created_at: '2026-11-26T12:00:00Z',
+    finished_at: null, matches: 0, waiting_for_review: 0, failed_assessments: 0, pending_assessments: 0,
+    source_checks: 0, new_versions: 0, source_failures: [] };
+  await page.route('**/api/runs', route => route.fulfill({ json: [run] }));
+  await page.route(`**/api/runs/${run.id}/cancel`, route => {
+    expect(route.request().method()).toBe('POST');
+    run.phase = 'cancelled';
+    run.finished_at = '2026-11-26T12:00:15Z';
+    return route.fulfill({ json: { cancelled: true } });
+  });
+  await page.goto('/?view=runs');
+  const progress = page.getByRole('region', { name: 'Search progress' });
+  await progress.getByRole('button', { name: 'Cancel run' }).click();
+  await expect(progress.getByText(/^Cancelled/)).toBeVisible();
+  await expect(progress.getByRole('button', { name: 'Cancel run' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Run search' })).toBeEnabled();
+});
+
 test('runs explain partial results and group source failures with expandable details', async ({ page }) => {
   await page.clock.install();
   let phase = 'collecting';
@@ -40,11 +59,17 @@ test('runs explain partial results and group source failures with expandable det
 test('the inbox shows live search activity and leaves incomplete results in Search runs', async ({ page }) => {
   await page.clock.install();
   let phase = 'ready';
+  let activeRun = null;
   const initialStatus = Promise.withResolvers();
   await page.route('**/api/runs/latest*', async route => {
     await initialStatus.promise;
-    const summary = runSummary(phase === 'collecting');
-    return route.fulfill({ json: { ...summary, latest_search: { ...summary.latest, phase } } });
+    const summary = runSummary(activeRun !== null);
+    return route.fulfill({ json: { ...summary, active_run_id: activeRun, latest_search: { ...summary.latest, phase } } });
+  });
+  await page.route('**/api/runs/older-refresh/cancel', route => {
+    expect(route.request().method()).toBe('POST');
+    activeRun = null;
+    return route.fulfill({ json: { cancelled: true } });
   });
   await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([]) }));
   await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
@@ -61,14 +86,20 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   await expect(activity).toHaveCount(0);
 
   phase = 'collecting';
+  activeRun = 'active-search';
   await page.clock.fastForward(30_000);
   await expect(activity).toBeVisible();
   await expect(runSearch).toBeDisabled();
   await expect(page.getByRole('heading', { name: 'No jobs to review yet' })).toBeVisible();
 
   phase = 'partial';
+  activeRun = 'older-refresh';
   await page.clock.fastForward(4_000);
   await expect(activity).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'Updates in progress' })).toBeVisible();
+  const cancel = page.getByRole('button', { name: 'Cancel run' });
+  await cancel.click();
+  await expect(cancel).toHaveCount(0);
   await expect(runSearch).toBeEnabled();
   await expect(page.getByText(/partial results|latest search was incomplete|completed with issues/i)).toHaveCount(0);
 });

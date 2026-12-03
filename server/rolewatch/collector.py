@@ -106,11 +106,13 @@ def _board_result(future):
     return ((), failure) if failure else (future.result(), None)
 
 
-def collect_boards(checks, collect_board):
+def collect_boards(checks, collect_board, *, check_cancelled=None):
     """Finish other board checks before giving throttled Workday boards a second pass."""
     deferred = []
     with ThreadPoolExecutor(max_workers=4) as pool:
         for batch in batched(checks, 4):
+            if check_cancelled:
+                check_cancelled()
             fetching = {pool.submit(copy_context().run, collect_board, source, **options):
                         (source, options, monotonic()) for source, options in batch}
             for future in as_completed(fetching):
@@ -125,6 +127,8 @@ def collect_boards(checks, collect_board):
         retry = workday.retry_context()
         # Check boards that were blocked by the shared cooldown before retrying its cause.
         for _, source, options, started, earlier in sorted(deferred, key=lambda item: item[0]):
+            if check_cancelled:
+                check_cancelled()
             postings, failure = _board_result(pool.submit(retry.run, collect_board, source, **options))
             if earlier and isinstance(failure, (OSError, ValueError, PartialBoardRead)):
                 # An incomplete retry cannot invalidate openings verified before the cooldown.

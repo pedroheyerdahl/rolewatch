@@ -46,6 +46,33 @@ def test_retired_employer_exclusion_is_rejected(api_client):
     assert api_client.get("/api/criteria").json()["employer_locations"] == []
 
 
+@pytest.mark.parametrize("supported_board", [True, False], ids=["board", "discovery"])
+def test_watch_company_from_job(conn, api_client, supported_board):
+    from rolewatch import store
+    from tests.search_fixtures import POSTING
+
+    assert api_client.put("/api/criteria", json={"residence": "BR", "salary_minimum": 90000,
+                                                "skills": ["Build data platforms"],
+                                                "preferred_employers": ["Existing"]}).status_code == 200
+    url = POSTING["url"] if supported_board else "https://fixture.example/jobs/engineer"
+    posting = {**POSTING, "url": url}
+    assert store.version_posting(conn, posting, store.profile_data(conn), store.enqueue_run(conn, "live"))
+    path = f"/api/jobs/{store.posting_id(posting)}/watch-company"
+    for _ in range(2):
+        response = api_client.post(path)
+        assert response.status_code == 200, response.text
+        assert response.json()["mode"] == ("board" if supported_board else "discovery")
+    companies = api_client.get("/api/companies").json()["watched"]
+    preferences = api_client.get("/api/criteria").json()
+    if supported_board:
+        assert [row["url"] for row in companies] == ["https://api.ashbyhq.com/posting-api/job-board/fixture"]
+        assert preferences["preferred_employers"] == ["Existing"]
+    else:
+        assert companies == []
+        assert preferences["preferred_employers"] == ["Existing", "Fixture"]
+    assert preferences["skills"] == ["Build data platforms"]
+
+
 def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
     initial = api_client.get("/api/profile").json()
     assert "criteria" not in initial

@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from openai import OpenAIError
 from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .telemetry import context, event, stage
 from . import resume
@@ -190,7 +190,15 @@ def session():
     return {"ok": True}
 
 
-JOBS = "FROM jobs j LEFT JOIN assessments a ON a.version=j.current_version"
+JOBS = """FROM jobs j
+LEFT JOIN assessments current_assessment ON current_assessment.version=j.current_version
+LEFT JOIN LATERAL (
+    SELECT current_assessment.* WHERE current_assessment.state IS DISTINCT FROM 'cancelled'
+    UNION ALL
+    (SELECT previous.* FROM assessments previous LEFT JOIN runs r ON r.id=previous.run_id
+     WHERE current_assessment.state='cancelled' AND previous.job_id=j.id AND previous.state='complete'
+     ORDER BY r.created_at DESC NULLS LAST, previous.version LIMIT 1)
+) a ON true"""
 APPLICATIONS = "j.status NOT IN ('Not applied yet','Decided not to apply')"
 SKIPPED = "j.status='Decided not to apply'"
 QUEUE_FILTERS = {"review": TO_REVIEW, "applications": APPLICATIONS, "screened_out": SCREENED_OUT,
@@ -253,6 +261,7 @@ JOB_CARD_COLUMNS = f"""
        COALESCE(a.state='review', false) AS review_pending,
        COALESCE(({SCREENED_OUT}), false) AS screened_out,
        (j.restore_override IS NOT NULL) AS restored, j.current_version AS version,
+       COALESCE(a.version<>j.current_version,false) AS previous_assessment,
        CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'geography'
             ELSE a.result->>'screening_stage' END AS screening_stage
 """
@@ -381,7 +390,7 @@ def job_detail(conn, job_id):
                    a.result#>>'{{employer_evidence,quote}}' AS hq_evidence,
                    a.result#>>'{{employer_evidence,source_url}}' AS hq_source, j.restore_override AS restored_screening,
                    EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS has_live_source,
-                   (a.version IS NOT NULL) AS has_current_assessment,
+                   (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    COALESCE(work_location.evidence, j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
                    COALESCE(a.result, '{{}}') AS result {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {CANONICAL_JOB}""",
@@ -548,6 +557,23 @@ def run(request: RunRequest):
         return {"id": run_id}
 
 
+@app.post("/api/runs/{run_id}/cancel")
+def cancel_run(run_id: UUID):
+    with db() as conn:
+        row = conn.execute("SELECT state FROM runs WHERE id=%s AND kind IN ('search','live') FOR UPDATE",
+                           (run_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Run not found")
+        if row["state"] == "cancelled":
+            return {"cancelled": True}
+        if row["state"] not in ("queued", "running", "screening"):
+            raise HTTPException(409, "This run has already finished.")
+        conn.execute("UPDATE runs SET state='cancelled',finished_at=now(),error=NULL WHERE id=%s", (run_id,))
+        conn.execute("""UPDATE assessments SET state='cancelled',retry_at=NULL,error=NULL
+                        WHERE run_id=%s AND state IN ('queued','running')""", (run_id,))
+    return {"cancelled": True}
+
+
 RECENT_RUNS = "FROM runs WHERE kind IN ('search','live') ORDER BY created_at DESC, id DESC"
 RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
 RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
@@ -566,15 +592,19 @@ def latest_run(include_onboarding: bool = False):
         row = conn.execute(f"""
             SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase,
                    jsonb_array_length({RUN_SOURCE_FAILURES}) AS source_failure_count,
+                   (SELECT id FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running','screening')
+                    ORDER BY (kind='search') DESC, created_at DESC, id DESC LIMIT 1) AS active_run_id,
                    EXISTS (
-                        SELECT FROM (SELECT id,state {RECENT_RUNS} LIMIT 50) recent
-                        WHERE recent.state IN ('queued','running','screening') OR EXISTS (
+                        SELECT FROM (SELECT id {RECENT_RUNS} LIMIT 50) recent
+                        WHERE EXISTS (
                             SELECT FROM assessments a WHERE a.run_id=recent.id AND a.state IN ('queued','running')
                         )
-                   ) AS watching
+                   ) AS pending_assessments
             FROM (SELECT id,created_at,finished_at,state,sources {RECENT_RUNS} LIMIT 1) r
         """).fetchone()
-        summary = {"latest": row, "watching": row.pop("watching") if row else False}
+        active_run_id = row.pop("active_run_id") if row else None
+        pending_assessments = row.pop("pending_assessments") if row else False
+        summary = {"latest": row, "active_run_id": active_run_id, "watching": bool(active_run_id or pending_assessments)}
         if include_onboarding:
             summary["latest_search"] = conn.execute(f"""
                 SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase
@@ -641,6 +671,36 @@ def watch_company(company: WatchCompanyRequest):
             return add_source(conn, name, kind, url)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/jobs/{job_id}/watch-company")
+def watch_job_company(job_id: str):
+    with db() as conn:
+        job = conn.execute(f"SELECT j.company, j.url FROM jobs j WHERE j.id=%s AND {CANONICAL_JOB}",
+                           (job_id,)).fetchone()
+        if not job:
+            raise HTTPException(404, "Job not found")
+        name = " ".join(job["company"].split())
+        if not name:
+            raise HTTPException(422, "This posting has no company name.")
+        try:
+            kind, url = watchable_board(job["url"])
+        except ValueError:
+            pass
+        else:
+            add_source(conn, name, kind, url)
+            return {"mode": "board"}
+
+        profile = profile_data(conn, lock=True)
+        settings = SearchCriteria.model_validate(profile.get("criteria") or {}).model_dump()
+        employers = settings["preferred_employers"]
+        if name.casefold() not in {employer.casefold() for employer in employers}:
+            try:
+                settings = SearchCriteria(**{**settings, "preferred_employers": [*employers, name]}).model_dump()
+            except ValidationError as exc:
+                raise HTTPException(422, exc.errors()[0]["msg"]) from exc
+            save_profile(conn, {**profile, "criteria": settings})
+        return {"mode": "discovery", "criteria": settings}
 
 
 @app.delete("/api/sources/{source_id}")

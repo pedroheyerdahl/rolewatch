@@ -34,13 +34,13 @@ test('company failures appear in the section that failed', async ({ page }) => {
   await page.route('**/api/companies/block', route => route.fulfill({ status: 422, json: { detail: 'Block failed' } }));
   await page.goto('/?view=criteria');
   const watch = page.getByRole('region', { name: 'Companies to watch' });
-  const block = page.getByRole('region', { name: 'Companies to block' });
+  const block = page.getByRole('region', { name: 'Companies to avoid' });
   await watch.getByLabel('Company name').fill('Example');
   await watch.getByLabel('Careers or job URL').fill('https://example.com');
   await watch.getByRole('button', { name: 'Watch company' }).click();
   await expect(watch.getByRole('alert')).toHaveText('Watch failed');
-  await block.getByLabel('Company to block').fill('Example');
-  await block.getByRole('button', { name: 'Block company' }).click();
+  await block.getByLabel('Company to avoid').fill('Example');
+  await block.getByRole('button', { name: 'Avoid company' }).click();
   await expect(block.getByRole('alert')).toHaveText('Block failed');
 });
 
@@ -99,7 +99,7 @@ test('company removal failures appear by the affected row', async ({ page }) => 
   const watched = page.getByRole('button', { name: 'Stop watching Watched Example' }).locator('xpath=ancestor::li');
   await watched.getByRole('button').click();
   await expect(watched.getByRole('alert')).toHaveText('Remove failed');
-  const blocked = page.getByRole('button', { name: 'Unblock Blocked Example' }).locator('xpath=ancestor::li');
+  const blocked = page.getByRole('button', { name: 'Stop avoiding Blocked Example' }).locator('xpath=ancestor::li');
   await blocked.getByRole('button').click();
   await expect(blocked.getByRole('alert')).toHaveText('Unblock failed');
 });

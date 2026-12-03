@@ -69,6 +69,7 @@ export function JobFit({ job }: { job: JobRow }) {
   return <div className="job-fit">
     {job.outcome === 'strong' && <strong>Strong fit</strong>}
     {job.outcome === 'plausible' && <strong>Plausible fit</strong>}
+    {job.previous_assessment && <span>Previous assessment</span>}
     <span>Role · {fitLabels.role[role]}</span>
     <span>Requirements · {fitLabels.requirements[requirements]}</span>
     <span>Location · {fitLabels.location[location]}</span>

@@ -10,7 +10,6 @@ import { ProfileEditor } from './profile-workflow';
 import { WorkspaceLink } from './workspace-link';
 import { JOB_VIEWS, WorkspaceSidebar } from './workspace-sidebar';
 import { SearchSchedule } from './search-schedule';
-import { CompanySettings } from './company-settings';
 import type { WorkspaceAccount } from './account-menu';
 
 const SETTINGS_TABS = [
@@ -56,7 +55,6 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
       </div>}
       {(visitedCriteria || section === 'criteria') && <div hidden={section !== 'criteria'}>
         <CriteriaEditor active={section === 'criteria'} continueOnSave={guidedSetup} />
-        {section === 'criteria' && <div id="companies"><CompanySettings /></div>}
       </div>}
       {section === 'schedule' && <>
         <SearchSchedule />

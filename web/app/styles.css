@@ -115,6 +115,7 @@ input::placeholder,textarea::placeholder { color:var(--muted); opacity:1; } text
 .app-nav a[aria-current] { background:var(--nav-current-surface); color:var(--nav-current-ink); font-weight:700; }
 .app-main { width:100%; max-width:1600px; min-width:0; padding:36px clamp(24px,3vw,48px); }
 .app-toolbar,.top,.list-heading,.list-heading>div,.jobtop,.detailhead,.run-progress-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.app-toolbar .top { flex-wrap:wrap; }
 .app-toolbar { margin:0 0 30px; }
 .sign-in { width:min(100% - 48px, 420px); margin:clamp(48px, 15vh, 150px) auto; }
 .sign-in p { margin:12px 0 18px; color:var(--muted); }
