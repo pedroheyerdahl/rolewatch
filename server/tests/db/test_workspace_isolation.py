@@ -349,7 +349,8 @@ def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(dispo
             )
 
 
-def test_workspace_upgrade_uses_recorded_stage_for_legacy_rejections(disposable_database, monkeypatch):
+@pytest.mark.parametrize("legacy_undos", [0, 2])
+def test_workspace_upgrade_uses_recorded_stage_for_legacy_rejections(disposable_database, monkeypatch, legacy_undos):
     version = 'a' * 64
     with monkeypatch.context() as previous:
         previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:4])  # Through v7.
@@ -361,6 +362,12 @@ def test_workspace_upgrade_uses_recorded_stage_for_legacy_rejections(disposable_
                 record_legacy_status(conn, 'recorded-stage', 'Interviewing')
                 record_legacy_status(conn, 'recorded-stage', 'Rejected')
                 conn.execute("UPDATE jobs SET current_version=%s WHERE id='recorded-stage'", (version,))
+                for _ in range(legacy_undos):
+                    record_legacy_status(conn, 'recorded-stage', 'Decided not to apply')
+                    api.record_decision(conn, 'recorded-stage', version, 'skip', 'review', '',
+                                        {'previous_status': 'Rejected'})
+                    record_legacy_status(conn, 'recorded-stage', 'Rejected')
+                    api.record_decision(conn, 'recorded-stage', version, 'undo', 'review', '', {})
                 record_legacy_status(conn, 'recorded-stage', 'Decided not to apply')
                 skipped = api.record_decision(conn, 'recorded-stage', version, 'skip', 'review', '',
                                               {'previous_status': 'Rejected'})
@@ -369,8 +376,8 @@ def test_workspace_upgrade_uses_recorded_stage_for_legacy_rejections(disposable_
     assert store.migrate_hosted() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         assert conn.execute("""SELECT job_id, closed_at_stage FROM application_events
-            WHERE status='Rejected' ORDER BY job_id""").fetchall() == [
-            {'job_id': 'recorded-stage', 'closed_at_stage': 'Interviewing'},
+            WHERE status='Rejected' ORDER BY job_id, id""").fetchall() == [
+            *[{'job_id': 'recorded-stage', 'closed_at_stage': 'Interviewing'}] * (legacy_undos + 1),
             {'job_id': 'unknown-stage', 'closed_at_stage': None},
         ]
     with store.bind_workspace(workspace):
