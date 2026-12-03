@@ -25,10 +25,11 @@ On phones, keep the logo, Menu, and Account in one header row. Open the
 workspace destinations in a drawer with the current page and queue counts
 visible. Close the drawer when navigating with Back or Forward.
 
-Use DM Sans for interface text, the wordmark, and job titles. Set queue
-titles at 18px semibold and the selected title at 26–38px bold. Let long
-titles wrap, give evidence prose generous line spacing, and put location,
-pay, and the primary action close to the title.
+Use Bricolage Grotesque for the wordmark, display headings, and job titles.
+Use DM Sans for body text, controls, and job metadata. Set queue titles at
+18px semibold and the selected title at 26–38px bold. Let long titles wrap,
+give evidence prose generous line spacing, and put location, pay, and the
+primary action close to the title.
 
 Use predominantly white surfaces in light mode and near-black surfaces in
 dark mode. Distinguish the frame and detail pane with subtle surface colors
