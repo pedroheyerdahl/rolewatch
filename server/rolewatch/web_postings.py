@@ -9,6 +9,7 @@ from langchain.chat_models import init_chat_model
 from publicsuffixlist import PublicSuffixList
 from pydantic import BaseModel, Field
 
+from .paid_usage import invoke_openai
 from .collector import ats_lead
 from .config import SEARCH_MODEL, model_configured
 
@@ -274,7 +275,7 @@ def verify_pages(pages, *, fetch=None, brief=None, evidence=()):
             ("human", json.dumps({"brief": brief, "pages": model_pages}, ensure_ascii=False)),
         ]
         try:
-            findings = opening_reader(SEARCH_MODEL).invoke(messages)
+            findings = invoke_openai(opening_reader(SEARCH_MODEL), messages)
         except Exception as exc:
             result.reader_error = exc
             break

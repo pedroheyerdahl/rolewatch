@@ -3,7 +3,7 @@ import time
 from uuid import UUID, uuid4
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -11,34 +11,37 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse
+from psycopg import sql
 from openai import OpenAIError
 from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 from .telemetry import context, event, stage
 from . import resume
-from .auth import authenticated_workspace, pilot_enabled, workos_config
+from .auth import authenticated_workspace, is_admin, pilot_enabled, workos_config
 from .collector import watchable_board
-from .config import SEARCH_MODEL, model_configured
+from .config import SEARCH_MODEL, model_configured, open_signup_cap, provider_call_limit, validate_pilot_limits
 from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, search_setup_error,
 )
 from .discovery import suggest_search_targets
+from .paid_usage import PaidUsageLimit
 from .queues import (CANONICAL_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED, OPEN, REVIEW_RESULT,
                      SCREENED_OUT, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
-from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, STATUSES,
+from .store import (APPLICATION_STAGES, WorkspaceBlocked, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, STATUSES,
                     add_source, bind_connection_pool, connection_pool,
                     db, enqueue_run, inbox_onboarding, initialize, profile_data, record_presence, record_status,
                     require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule, settle_run,
-                    version_posting)
+                    version_posting, _workspace_schema)
 
 
 @asynccontextmanager
 async def lifespan(app):
     if pilot_enabled():
+        validate_pilot_limits()
         workos_config()
         require_hosted_schema()
     else:
@@ -57,7 +60,8 @@ async def use_connection_pool(request: Request):
 
 
 app = FastAPI(title="Rolewatch", lifespan=lifespan,
-              dependencies=[Depends(use_connection_pool), Depends(authenticated_workspace)])
+              dependencies=[Depends(use_connection_pool, scope="function"),
+                            Depends(authenticated_workspace, scope="function")])
 
 
 @app.middleware("http")
@@ -81,6 +85,17 @@ async def observe_request(request: Request, call_next):
               reason=getattr(request.state, "reason", None),
               duration_ms=round((time.monotonic() - started) * 1000))
         return response
+
+
+@app.exception_handler(PaidUsageLimit)
+async def provider_budget_exhausted(request: Request, exc: PaidUsageLimit):
+    request.state.reason = "rate_limited"
+    return JSONResponse({"detail": str(exc)}, status_code=429)
+
+
+@app.exception_handler(WorkspaceBlocked)
+async def workspace_blocked(_request: Request, exc: WorkspaceBlocked):
+    return JSONResponse({"detail": str(exc)}, status_code=423)
 
 
 @app.exception_handler(RequestValidationError)
@@ -191,6 +206,13 @@ def session():
     if not pilot_enabled():
         raise HTTPException(404)
     return {"ok": True}
+
+
+@app.get("/api/session/access")
+def session_access(request: Request):
+    if not pilot_enabled():
+        raise HTTPException(404)
+    return {"is_admin": is_admin(request)}
 
 
 JOBS = """FROM jobs j
@@ -605,6 +627,81 @@ RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
     UNION ALL SELECT COALESCE(board->>'name','Exa page verification'),error,failure_category
     FROM discovery_leads WHERE run_id=r.id AND state='board_unavailable'
 ) failures)"""
+
+
+def require_admin(request: Request):
+    if not is_admin(request):
+        raise HTTPException(403, "This page is only available to the Rolewatch admin.")
+
+
+@app.get("/api/admin/workspaces", dependencies=[Depends(require_admin)])
+def admin_workspaces(request: Request):
+    with db() as conn:
+        workspaces = conn.execute("""
+            SELECT w.id, w.auth_subject, w.email, w.joined_at, w.last_activity_at, w.blocked_at,
+                COALESCE(sum(u.calls) FILTER (WHERE u.provider='openai'),0)::bigint AS openai_calls,
+                COALESCE(sum(u.input_tokens),0)::bigint AS input_tokens,
+                COALESCE(sum(u.output_tokens),0)::bigint AS output_tokens,
+                COALESCE(sum(u.calls) FILTER (WHERE u.provider='exa'),0)::bigint AS exa_calls,
+                sum(u.estimated_dollars) AS exa_estimated_dollars
+            FROM rolewatch_control.workspaces w
+            LEFT JOIN rolewatch_control.provider_usage u ON u.workspace_id=w.id
+            GROUP BY w.id ORDER BY w.joined_at DESC NULLS LAST, w.auth_subject
+        """).fetchall()
+        usage_today = {row["provider"]: row["calls"] for row in conn.execute("""
+            SELECT provider,sum(calls)::bigint AS calls FROM rolewatch_control.provider_usage
+            WHERE day=(now() AT TIME ZONE 'UTC')::date GROUP BY provider
+        """)}
+        for workspace in workspaces:
+            schema = sql.Identifier(_workspace_schema(workspace["id"]))
+            workspace["is_self"] = workspace["auth_subject"] == request.state.auth_subject
+            workspace["last_admin_action"] = conn.execute("""
+                SELECT admin_subject,reason,recorded_at,blocked FROM rolewatch_control.workspace_admin_actions
+                WHERE workspace_id=%s ORDER BY id DESC LIMIT 1
+            """, (workspace["id"],)).fetchone()
+            workspace["applications"] = conn.execute(
+                sql.SQL(f"""SELECT count(*) AS total FROM {{}}.jobs j
+                    WHERE {CANONICAL_JOB} AND {APPLICATIONS}""").format(schema),
+            ).fetchone()["total"]
+            searches = conn.execute(sql.SQL(f"""
+                SELECT {RUN_PHASE} AS phase, r.created_at,
+                    (SELECT count(*) FROM {{0}}.assessments a WHERE a.run_id=r.id AND {MATCH}) AS matches
+                FROM {{0}}.runs r WHERE r.id IN (
+                    (SELECT id FROM {{0}}.runs WHERE kind='search' ORDER BY created_at,id LIMIT 1),
+                    (SELECT id FROM {{0}}.runs WHERE kind='search' ORDER BY created_at DESC,id DESC LIMIT 1)
+                ) ORDER BY r.created_at,r.id
+            """).format(schema)).fetchall()
+            workspace["first_search"] = searches[0] if searches else None
+            workspace["latest_search"] = searches[-1] if searches else None
+    return {
+        "workspaces": workspaces,
+        "workspace_limit": open_signup_cap(),
+        "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}
+                      for provider in ("openai", "exa")},
+    }
+
+
+class WorkspaceBlockRequest(BaseModel):
+    blocked: bool
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=280)]
+
+
+@app.patch("/api/admin/workspaces/{workspace_id}", dependencies=[Depends(require_admin)])
+def update_workspace_access(workspace_id: UUID, change: WorkspaceBlockRequest, request: Request):
+    with db() as conn:
+        row = conn.execute("""SELECT auth_subject,blocked_at FROM rolewatch_control.workspaces
+            WHERE id=%s FOR UPDATE""", (workspace_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Workspace not found.")
+        if row["auth_subject"] == request.state.auth_subject:
+            raise HTTPException(409, "You cannot block your own workspace.")
+        if change.blocked != (row["blocked_at"] is not None):
+            conn.execute("""UPDATE rolewatch_control.workspaces SET blocked_at=CASE WHEN %s THEN now() END
+                WHERE id=%s""", (change.blocked, workspace_id))
+            conn.execute("""INSERT INTO rolewatch_control.workspace_admin_actions
+                (workspace_id, admin_subject, blocked, reason, recorded_at) VALUES (%s,%s,%s,%s,now())""",
+                         (workspace_id, request.state.auth_subject, change.blocked, change.reason))
+    return {"blocked": change.blocked}
 
 
 @app.get("/api/runs/latest")

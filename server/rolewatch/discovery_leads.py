@@ -11,6 +11,7 @@ from .collector import (DETAIL_BOARDS, PartialBoardRead, ats_lead, canonical_ats
 from .config import DISCOVERY_MAX_INSPECTIONS
 from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError, get_live_pages
+from .paid_usage import PaidUsageLimit
 from .store import (RETRYABLE_ASSESSMENT_STATES, check_run_cancelled, db, digest, ingest_posting, lead_suppression,
                     posting_id, profile_data, record_presence, web_source_id)
 from .telemetry import failure_reason, source_failure_category
@@ -412,7 +413,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
 
 
 def _record_web_failure(run_id, exc, batch, remaining, receipts, company_receipt, *, stop_failure=None):
-    stop = isinstance(exc, ExaError) and exc.stop
+    stop = isinstance(exc, PaidUsageLimit) or (isinstance(exc, ExaError) and exc.stop)
     failed = [*batch, *remaining] if stop else batch
     category = stop_failure.get("category", "failed") if stop_failure else source_failure_category(failure_reason(exc))
     error = str(exc)[:200]

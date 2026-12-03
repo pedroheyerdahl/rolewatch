@@ -9,11 +9,17 @@ test('pilot protects private pages and APIs before any browser session', async (
   expect(new URL(home.headers().location, home.url()).pathname).toBe('/sign-in');
   expect(home.headers()['cache-control']).toContain('no-store');
 
-  const profile = await request.get('/api/profile', {
-    headers: { Authorization: 'Bearer untrusted', 'x-workos-session': 'untrusted', 'x-workos-middleware': 'true' },
-  });
-  expect(profile.status()).toBe(401);
-  expect(profile.headers()['cache-control']).toContain('no-store');
+  const admin = await request.get('/admin', { maxRedirects: 0 });
+  expect(admin.status()).toBe(307);
+  expect(new URL(admin.headers().location, admin.url()).pathname).toBe('/sign-in');
+
+  for (const path of ['/api/profile', '/api/session/access', '/api/admin/workspaces']) {
+    const response = await request.get(path, {
+      headers: { Authorization: 'Bearer untrusted', 'x-workos-session': 'untrusted', 'x-workos-middleware': 'true' },
+    });
+    expect(response.status()).toBe(401);
+    expect(response.headers()['cache-control']).toContain('no-store');
+  }
   const logout = await request.post('/', { headers: { Origin: 'https://other.example' } });
   expect(logout.status()).toBe(403);
 });

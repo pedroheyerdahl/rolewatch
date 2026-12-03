@@ -136,9 +136,12 @@ def test_daily_preferred_budget_counts_interrupted_attempts_across_runs(configur
     assert len(calls) == 3
 
 
-@pytest.mark.parametrize("stage", ["search", "verification"])
+@pytest.mark.parametrize("stage", ["search", "selection", "verification"])
 def test_provider_stop_keeps_unattempted_companies_due(configure_preferred, monkeypatch, conn, stage):
+    from datetime import date
+
     from rolewatch.exa_client import ContentsError, ExaError
+    from rolewatch.paid_usage import PaidUsageLimit
 
     configure_preferred(["Alpha", "Beta", "Gamma"])
     calls = []
@@ -152,6 +155,11 @@ def test_provider_stop_keeps_unattempted_companies_due(configure_preferred, monk
     def verify(_urls):
         raise ContentsError("Rate limit", stop=True)
 
+    if stage == "selection":
+        def capped(*_):
+            raise PaidUsageLimit("openai", date(2026, 12, 3))
+
+        monkeypatch.setattr(preferred, "invoke_openai", capped)
     monkeypatch.setattr(exa, "search", search)
     monkeypatch.setattr(discovery_leads, "get_live_pages", verify)
     run_id = enqueue_run(conn, "live")
@@ -163,7 +171,7 @@ def test_provider_stop_keeps_unattempted_companies_due(configure_preferred, monk
     assert len(calls) == 1
     alpha, = receipts
     assert alpha["company"] == "Alpha" and alpha["stop"]
-    assert alpha["state"] == ("error" if stage == "search" else "partial")
+    assert alpha["state"] == ("partial" if stage == "verification" else "error")
 
 
 def test_optional_index_rate_limit_keeps_successful_ats_search(configure_preferred, monkeypatch, conn):

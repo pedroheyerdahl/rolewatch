@@ -12,6 +12,7 @@ from .config import SEARCH_MODEL, model_configured
 from .countries import COUNTRIES
 from .criteria import criteria_from
 from .exa_client import ExaError
+from .paid_usage import PaidUsageLimit, invoke_openai
 from .store import check_run_cancelled, db, digest, lead_suppression, profile_data, reserve_preferred_discovery
 from .telemetry import failure_reason, source_failure_category
 from .web_postings import public_url, registrable_domain
@@ -102,14 +103,18 @@ def search_companies(run):
                 if results:
                     payload = {"company": company, "work": work, "results": [
                         {"id": i, **result} for i, result in enumerate(results, 1)]}
-                    selected = model.invoke([("system", _PROMPT), ("human", json.dumps(payload, ensure_ascii=False))])
+                    selected = invoke_openai(model, [("system", _PROMPT),
+                                                     ("human", json.dumps(payload, ensure_ascii=False))])
                     ids = list(dict.fromkeys(index for index in selected.ids if 0 < index <= len(results)))
                     leads = [results[index - 1] for index in ids]
                     receipt["urls"] = [lead["url"] for lead in leads]
-            except (APIError, ValueError, TimeoutError) as error:
+            except (APIError, PaidUsageLimit, ValueError, TimeoutError) as error:
                 receipt["state"] = "error"
                 if not receipt.get("stop"):
                     receipt.update(error=str(error)[:250], category=source_failure_category(failure_reason(error)))
+                if isinstance(error, PaidUsageLimit):
+                    receipt["stop"] = True
+                    stopped = receipt
             with db() as conn:
                 discovery_leads.save_discovery(conn, run["id"], receipts, receipt, leads)
         if receipt["urls"]:

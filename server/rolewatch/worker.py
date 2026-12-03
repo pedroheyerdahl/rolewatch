@@ -18,17 +18,19 @@ from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
 from .collector import PartialBoardRead, ats_lead, collect, collect_boards, enrich_greenhouse_pay
-from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured
+from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, validate_pilot_limits
 from .criteria import search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import verify_board_leads
 from .graph import ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
+from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
 from .source_http import retry_after_seconds
-from .store import (APPLIED_STATUSES, bind_workspace, check_run_cancelled, database_url, db, digest, enqueue_run, ingest_posting,
-                    initialize, profile_data, record_presence, record_status, require_workspace_schema,
+from .store import (APPLIED_STATUSES, WorkspaceBlocked, bind_workspace, check_run_cancelled, database_url, db, digest, enqueue_run, ingest_posting,
+                    initialize, pilot_control_schema_ready, profile_data, record_presence, record_status,
+                    require_workspace_schema,
                     reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run,
                     version_posting, watch_board)
 from .telemetry import context, event, failure_reason, source_failure_category, stage
@@ -68,7 +70,7 @@ def board_title_filter(source, brief):
             attempted = True
             try:
                 excluded = triage_titles(pending, brief)
-            except ScreeningBudgetExhausted:
+            except (ScreeningBudgetExhausted, PaidUsageLimit):
                 source["triage_deferred"] = True
             except (APIError, ValueError, TimeoutError):
                 event("title_triage_unavailable", level="warn", reason="model_or_validation_failed")
@@ -383,12 +385,12 @@ def assess(task, graph):
                 process_assessment(task, graph)
     except CancelledError:
         return
-    except ScreeningBudgetExhausted as exc:
+    except (ScreeningBudgetExhausted, PaidUsageLimit, WorkspaceBlocked) as exc:
         with db() as conn:
             lock_assessment_run(conn, task)
             conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=%s,retry_at=%s
                             WHERE version=%s AND state='running'""",
-                         (str(exc), exc.retry_at, task["version"]))
+                         (str(exc), getattr(exc, "retry_at", None), task["version"]))
     except Exception as exc:
         retry = task["attempts"] < MAX_ATTEMPTS
         delay = assessment_retry_delay(exc, task["attempts"]) if retry else None
@@ -578,9 +580,9 @@ class PilotDispatcher:
             return tuple(self.active.values())
 
         with db() as conn:
-            if not conn.execute("SELECT to_regclass('rolewatch_control.workspaces') AS registry").fetchone()["registry"]:
+            if not pilot_control_schema_ready(conn):
                 return tuple(self.active.values())
-            workspace_ids = {row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces")}
+            workspace_ids = {row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL")}
 
         # Resume after the last workspace served so a busy queue can't monopolize a slot.
         for workspace_id in sorted(workspace_ids, key=lambda item: (self.last is not None and item <= self.last, item)):
@@ -600,6 +602,8 @@ class PilotDispatcher:
 def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
+    if pilot_enabled():
+        validate_pilot_limits()
     logging.basicConfig(level=logging.WARNING)
     with db() as ownership, ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS) as pool:
         # The session lock outlives commits and dies with this process.
