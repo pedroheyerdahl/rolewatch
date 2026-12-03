@@ -43,6 +43,25 @@ def test_a_missed_daily_search_runs_once_after_worker_restart(conn):
     assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "search"}]
 
 
+@pytest.mark.parametrize(("state", "next_kind"), [
+    ("queued", "search"),
+    ("running", "search"),
+    ("screening", "live"),
+])
+def test_cancelled_search_only_counts_as_the_days_search_after_collection(conn, api_client, state, next_kind):
+    zone = ZoneInfo("America/Sao_Paulo")
+    slot = datetime(2026, 11, 19, 8, tzinfo=zone)
+    rule = SearchSchedule(mode="daily", timezone=zone.key, times=["08:00"]).stored(slot - timedelta(hours=1))
+    run_id = store.enqueue_run(conn, "search")
+    conn.execute("UPDATE runs SET created_at=%s WHERE id=%s", (slot - timedelta(minutes=5), run_id))
+    if state != "queued":
+        conn.execute("""UPDATE runs SET state=%s,collection_started_at=created_at,
+                        sources='[{"id":"hn:jobs"},{"id":"agent:done"}]' WHERE id=%s""", (state, run_id))
+    assert api_client.post(f"/api/runs/{run_id}/cancel").status_code == 200
+    worker.scheduled_run(conn, slot, rule)
+    assert conn.execute("SELECT kind FROM runs WHERE state='queued'").fetchall() == [{"kind": next_kind}]
+
+
 @pytest.mark.parametrize(("searched_yesterday", "kind"), [(False, "search"), (True, "live")])
 def test_recurring_search_catches_up_across_midnight_once_after_restart(conn, searched_yesterday, kind):
     zone = ZoneInfo("America/Sao_Paulo")

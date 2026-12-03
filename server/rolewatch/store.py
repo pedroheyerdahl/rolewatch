@@ -34,6 +34,7 @@ WORKSPACE_MIGRATIONS = (
     Path(__file__).with_name("schema_v6.sql"),
     schema_v7.migrate,
     Path(__file__).with_name("schema_v8.sql"),
+    Path(__file__).with_name("schema_v9.sql"),
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
@@ -618,7 +619,11 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
         """INSERT INTO jobs(id,title,company,url,current_version,posting)
            VALUES (%s,%s,%s,%s,%s,%s)
            ON CONFLICT (id) DO UPDATE SET title=excluded.title,company=excluded.company,
-           url=excluded.url,current_version=excluded.current_version,posting=excluded.posting""",
+           url=excluded.url,current_version=excluded.current_version,posting=excluded.posting,
+           previous_assessment_version=COALESCE((
+               SELECT version FROM assessments WHERE version=jobs.current_version
+                 AND result IS NOT NULL AND (state IN ('complete','review') OR result->>'review_question' IS NOT NULL)
+           ), jobs.previous_assessment_version)""",
         (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)),
     )
     inserted = queue_assessment(conn, version, job_id, run_id, envelope)

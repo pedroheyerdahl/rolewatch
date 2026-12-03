@@ -18,7 +18,9 @@ The worker refreshes watched boards and verifies leads against live employer pos
 
 For custom web leads, the page reader checks the cited job text and follows observed careers links and redirects to the exact opening. The path starts at the employer homepage or a branded careers index on the same host. It can lead to a posting on another domain. A verified posting can have no confirmed application URL. Preferred employer names can steer lead selection and two of the search queries. A confirmed closure requires HTTP absence or a quote about the exact opening.
 
-Postings from different sources can resolve to the same opening through the ATS requisition or exact application URL. Employer-site postings on distinct URLs also need the same publisher domain or an observed redirect from the saved posting. Successful board reads update presence. Failed reads and drops in search ranking preserve the last known state. For an opening awaiting a decision, changes to the posting, profile, policy, or model configuration can queue a new assessment. Application decisions have their own history.
+Postings from different sources can resolve to the same opening through the ATS requisition or exact application URL. Employer-site postings on distinct URLs also need the same publisher domain or an observed redirect from the saved posting. Successful board reads update presence. Failed reads and drops in search ranking preserve the last known state.
+
+For an opening awaiting a decision, changes to the posting, profile, policy, or model configuration can queue a new assessment. The inbox labels and keeps the previous result visible while a recheck is pending, failed, or cancelled. A screening answer applies to the current assessment. Application decisions have their own history.
 
 Watched boards batch unseen titles against the Search Brief and cache decisions for titles on the latest complete listing. Only clearly off-target titles are filtered for new openings. Workday applies this filter before fetching details. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
 

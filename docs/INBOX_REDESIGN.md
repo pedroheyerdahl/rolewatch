@@ -36,8 +36,7 @@ Reuse the existing queue, job details, and CSS roles when extending them.
 2. **Application follow-up and outcomes.** Make it easy to see which active
    applications need attention. Show status history so the user can tell which
    jobs they skipped, which reached interviews or offers, and where rejections
-   occurred. Replace the Stats and trends placeholder once that history is
-   useful enough to summarize.
+   occurred. Add a summary once that history is useful enough to show trends.
 
 ## Daily new-match digest
 

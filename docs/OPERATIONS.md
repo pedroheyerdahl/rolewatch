@@ -63,6 +63,11 @@ For version 7, stop the previous worker before the API migrates the database.
 The migration removes demo fixtures and the importer's known-opening list.
 Verify `OPENAI_API_KEY` is set on both services before restarting the worker.
 
+Version 9 adds the saved assessment used while a recheck is pending or fails.
+The migration uses the most recent result for jobs already awaiting a recheck.
+After the upgrade, Rolewatch remembers the result that was active when it queued
+the new version and records whether cancelled searches finished collection.
+
 Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades
 before removing tables, columns, or values.

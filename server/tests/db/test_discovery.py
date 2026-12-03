@@ -48,6 +48,42 @@ def test_hacker_news_lead_retries_after_a_transient_board_failure(search_connect
 
 
 
+@pytest.mark.parametrize("redirect", [None, "board", "employer_page"])
+def test_hacker_news_rechecks_a_verified_story_after_cancelled_screening(search_stack, monkeypatch, conn, redirect):
+    client, calls = search_stack
+    lead = {**LEADS[0], "hn_id": 42}
+    if redirect:
+        lead["url"] = "https://fixture.com/careers/opening"
+        target = POSTING["url"] if redirect == "board" else "https://fixture.com/careers/engineer"
+        employer_page = employer_pages({target: ("Build data pipelines. [Apply now](/apply)", "Data Engineer | Fixture")})
+
+        def live_pages(urls):
+            redirects = {lead["url"]: web_postings.PageRedirect(target)} if lead["url"] in urls else {}
+            return redirects | (employer_page(urls) if redirect == "employer_page" else {})
+
+        def inspect_story(messages):
+            leads = json.loads(messages[-1][1])["leads"]
+            return discovery.DiscoveryStep(queries=[], inspect=[item["id"] for item in leads if item["state"] == "candidate"])
+
+        monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k: SimpleNamespace(
+            with_structured_output=lambda _: SimpleNamespace(invoke=inspect_story)))
+        monkeypatch.setattr(discovery_leads, "get_live_pages", live_pages)
+    else:
+        monkeypatch.delenv("EXA_API_KEY")
+    monkeypatch.setattr(discovery, "hacker_news", lambda seen: ([42], int(42 not in seen), [] if 42 in seen else [lead]))
+    first = start_search(client, conn)
+    worker.process_run(first)
+    assert conn.execute("SELECT state FROM assessments WHERE run_id=%s", (first["id"],)).fetchall() == [{"state": "queued"}]
+    assert client.post(f"/api/runs/{first['id']}/cancel").status_code == 200
+
+    second = start_search(client, conn)
+    worker.process_run(second)
+    assert len(calls["boards"]) == (0 if redirect == "employer_page" else 2)
+    assert conn.execute("SELECT state FROM assessments WHERE run_id=%s", (second["id"],)).fetchall() == [
+        {"state": "queued"},
+    ]
+
+
 def test_uninspected_hacker_news_lead_returns_on_the_next_search(search_stack, monkeypatch, conn):
     client, _ = search_stack
     url = "https://tulipsoftware.com/careers/engineer"
@@ -354,6 +390,21 @@ def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessm
     assert retried == {"state": "queued", "attempts": 0, "error": None}
     conn.execute("DELETE FROM assessments WHERE version=%s", (task["version"],))
     conn.execute("DELETE FROM jobs WHERE id=%s", (task["job_id"],))
+
+
+def test_discovery_rechecks_an_unwatched_opening_after_cancelled_screening(search_stack, conn):
+    client, calls = search_stack
+    first = start_search(client, conn)
+    worker.process_run(first)
+    assert len(calls["boards"]) == 1
+    assert client.post(f"/api/runs/{first['id']}/cancel").status_code == 200
+
+    second = start_search(client, conn)
+    worker.process_run(second)
+    assert len(calls["boards"]) == 2
+    assert conn.execute("SELECT state FROM assessments WHERE run_id=%s", (second["id"],)).fetchall() == [
+        {"state": "queued"},
+    ]
 
 
 def test_board_hits_from_search_hacker_news_and_page_links_share_one_read(search_stack, monkeypatch, conn):

@@ -10,7 +10,8 @@ const sourceFailureLabels = {
 export function RunProgress({ run, latest, earlierPending, onCancel, busy }: {
   run: Run; latest: boolean; earlierPending: number; onCancel?: () => void; busy: boolean;
 }) {
-  const hasResults = run.matches > 0 || run.waiting_for_review > 0;
+  const reused = run.postings?.reused ?? 0;
+  const hasResults = run.matches > 0 || run.waiting_for_review > 0 || reused > 0;
   const phases = {
     queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening',
     ready: run.kind === 'live' ? 'Update complete' : hasResults ? 'Search complete' : 'No matches',
@@ -36,7 +37,8 @@ export function RunProgress({ run, latest, earlierPending, onCancel, busy }: {
       <time dateTime={timestamp}>{new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
     </div>
     {(hasResults || run.phase === 'screening' || run.phase === 'partial') && <p className="search-outcomes">
-      <strong>{run.matches}</strong> {run.matches === 1 ? 'match' : 'matches'} · <strong>{run.waiting_for_review}</strong> need review
+      <strong>{run.matches}</strong> newly screened {run.matches === 1 ? 'match' : 'matches'} · <strong>{run.waiting_for_review}</strong> need review
+      {reused > 0 && <> · <strong>{reused}</strong> {reused === 1 ? 'assessment' : 'assessments'} reused</>}
     </p>}
     {run.phase === 'partial' && <p className="search-outcomes">
       Some sources or jobs could not be checked. See Run details.
@@ -60,7 +62,6 @@ export function RunProgress({ run, latest, earlierPending, onCancel, busy }: {
         {run.postings && <>
           <div><dt>New postings</dt><dd>{run.postings.new ?? 0}</dd></div>
           <div><dt>Rechecks</dt><dd>{run.postings.updated ?? 0}</dd></div>
-          <div><dt>Assessments reused</dt><dd>{run.postings.reused ?? 0}</dd></div>
         </>}
         {run.failed_assessments > 0 && <div><dt>Jobs we couldn't check</dt><dd>{run.failed_assessments}</dd></div>}
       </dl>

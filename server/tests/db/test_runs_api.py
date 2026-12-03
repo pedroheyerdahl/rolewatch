@@ -50,7 +50,7 @@ def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(api_cl
     assert not latest["watching"]
 
 
-def test_cancelling_an_older_rescreen_keeps_the_prior_match_in_the_inbox(api_client, conn):
+def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_client, conn):
     criteria = {"residence": "BR", "salary_minimum": 90000, "skills": ["Build data platforms"]}
     assert api_client.put("/api/criteria", json=criteria).status_code == 200
     initial_run = enqueue_run(conn, "search")
@@ -59,11 +59,17 @@ def test_cancelling_an_older_rescreen_keeps_the_prior_match_in_the_inbox(api_cli
     record_presence(conn, "cancel-fixture", [job_id])
     conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
                     WHERE run_id=%s""", (initial_run,))
-    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (initial_run,))
+    conn.execute("UPDATE runs SET state='complete',created_at=now()-interval '1 day' WHERE id=%s", (initial_run,))
 
+    # Reverting preferences reuses the older match. The more recent exclusion is no longer active.
+    assert api_client.put("/api/criteria", json={**criteria, "salary_minimum": 150000}).status_code == 200
+    exclusion_run = conn.execute("SELECT id FROM runs WHERE kind='live'").fetchone()["id"]
+    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}' WHERE run_id=%s""", (exclusion_run,))
+    settle_run(conn, exclusion_run)
+    assert api_client.put("/api/criteria", json=criteria).status_code == 200
+    assert api_client.get(f"/api/jobs/{job_id}").json()["outcome"] == "strong"
     assert api_client.put("/api/criteria", json={**criteria, "skills": ["Design data platforms"]}).status_code == 200
-    rescreen = next(run for run in api_client.get("/api/runs").json() if run["kind"] == "live")
-    assert rescreen["phase"] == "screening"
+    rescreen, = [run for run in api_client.get("/api/runs").json() if run["phase"] == "screening"]
     newer_search = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='complete', created_at=now()+interval '1 second' WHERE id=%s", (newer_search,))
     latest = api_client.get("/api/runs/latest?include_onboarding=true").json()
@@ -77,6 +83,32 @@ def test_cancelling_an_older_rescreen_keeps_the_prior_match_in_the_inbox(api_cli
     assert latest["active_run_id"] == rescreen["id"]
     assert api_client.get("/api/runs/latest").json()["active_run_id"] is None
     assert version_posting(conn, POSTING, profile_data(conn), enqueue_run(conn, "search"))
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(api_client, conn, profile, answered):
+    initial = enqueue_run(conn, "search")
+    assert version_posting(conn, POSTING, profile, initial)
+    job_id = digest(POSTING["key"])[:24]
+    record_presence(conn, "review-source", [job_id])
+    question = "Did you lead this work?"
+    result = '{"outcome":"needs_review","review_question":"Did you lead this work?"}'
+    original = conn.execute("UPDATE assessments SET state='review',result=%s WHERE run_id=%s RETURNING version",
+                            (result, initial)).fetchone()["version"]
+    if answered:
+        assert api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": original}).status_code == 200
+    assert api_client.put("/api/criteria", json={
+        "residence": "BR", "salary_minimum": 95000, "skills": ["Build data platforms"],
+    }).status_code == 200
+    job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+    assert (job["id"], job["outcome"], job["previous_assessment"]) == (job_id, "needs_review", True)
+    detail = api_client.get(f"/api/jobs/{job_id}").json()
+    assert detail["review_question"] == question and not detail["review_pending"]
+    assert api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": detail["version"]}).status_code == 409
+    conn.execute("UPDATE assessments SET state='review',result=%s WHERE version=%s", (result, detail["version"]))
+    detail = api_client.get(f"/api/jobs/{job_id}").json()
+    assert detail["review_pending"] and not detail["previous_assessment"]
+    assert api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": detail["version"]}).status_code == 200
 
 
 def test_cancelling_during_a_board_read_discards_the_late_postings(api_client, conn, monkeypatch):

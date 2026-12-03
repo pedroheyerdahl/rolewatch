@@ -24,7 +24,7 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
   const searchParams = useSearchParams();
   const view = searchParams.get('view');
   const settingsTab = SETTINGS_TABS.find(({ id }) => id === view);
-  const section = settingsTab?.id ?? (view === 'runs' || view === 'feedback' || view === 'stats' ? view : 'jobs');
+  const section = settingsTab?.id ?? (view === 'runs' || view === 'feedback' ? view : 'jobs');
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const guidedSetup = searchParams.get('onboarding') === '1';
   const [totals, setTotals] = useState<JobMetadata['totals']>();
@@ -51,7 +51,7 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
           onTotalsChange={setTotals} />
       ) : (
         <header className="app-toolbar"><div><h1>
-          {settingsTab?.label ?? (section === 'stats' ? 'Stats and trends' : 'Screening feedback')}
+          {settingsTab?.label ?? 'Screening feedback'}
         </h1></div></header>
       )}
       {settingsTab && <nav className="setup-tabs" aria-label="Settings">{SETTINGS_TABS.map(({ id, label }) =>
@@ -67,7 +67,6 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
         <WorkspaceLink href="/?view=runs">View search runs</WorkspaceLink>
       </>}
       {section === 'feedback' && <ScreeningFeedback />}
-      {section === 'stats' && <p className="section-intro">Application activity and outcomes will appear here.</p>}
     </main>
   </div>;
 }
