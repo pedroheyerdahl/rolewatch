@@ -12,7 +12,7 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 | [Search runs](web/app/job-workspace.tsx) | Feature the latest full search above recent runs. Lead with its state and next action. Distinguish no matches from a partial result or a failed search. Put technical source details behind disclosure. |
 | [First search](web/app/first-search.tsx) | Show one setup action at a time and keep progress in view. Reuse résumé import and manual profile entry. Ask for target work, residence, and minimum pay in guided Search preferences. Show progress in the inbox and let users retry an incomplete search. |
 | [Settings](web/app/workspace.tsx) | Keep Profile, Search preferences, and Schedule distinct. Make imported or suggested values editable and show when changes are saved. |
-| [Account](web/app/account-menu.tsx) | Use the avatar for Theme, Log out, and the Stats and trends placeholder. Keep the theme choice per browser and follow the system by default. |
+| [Account](web/app/account-menu.tsx) | Use the avatar for Theme and Log out. Keep the theme choice per browser and follow the system by default. |
 
 ## Style defaults
 

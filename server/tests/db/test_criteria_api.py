@@ -146,7 +146,8 @@ def test_profile_edit_queues_rescreening_during_board_refresh(conn, api_client, 
 
     def fetch(_board):
         assert api_client.put("/api/profile", json={"facts": facts, "languages": []}).status_code == 200
-        assert api_client.get(f"/api/jobs/{job_id}").json()["outcome"] == "queued"
+        card, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+        assert (card["id"], card["outcome"], card["previous_assessment"]) == (job_id, "plausible", True)
         return [POSTING]
 
     monkeypatch.setattr(worker, "collect", fetch)
@@ -160,6 +161,13 @@ def test_profile_edit_queues_rescreening_during_board_refresh(conn, api_client, 
     assert task["actionable"] and task["job_id"] == job_id
     assert task["version"] != original["version"]
     assert task["input"]["profile"]["facts"] == facts
+
+    for state in ("running", "error", "complete"):
+        conn.execute("UPDATE assessments SET state=%s,result='{\"outcome\":\"strong\"}' WHERE version=%s",
+                     (state, task["version"]))
+        card, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+        expected = ("strong", False) if state == "complete" else ("plausible", True)
+        assert (card["outcome"], card["previous_assessment"]) == expected
 
 
 def test_profile_edit_leaves_blocked_employers_out_of_rescreening(conn, api_client):

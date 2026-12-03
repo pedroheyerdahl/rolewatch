@@ -178,10 +178,10 @@ function JobPanel({ job, busy, actionFeedback, onKeep, onRestore, onSkip, onAppl
     {actionFeedback}
     {!unacted && !isClosedApplication(job.status) && job.next_action && <p className="job-activity"><strong>Next action</strong> · {job.next_action}</p>}
     <JobFit job={job} />
-    {job.previous_assessment && <p className="field-help">The latest screening was cancelled. This assessment may reflect earlier search preferences.</p>}
+    {job.previous_assessment && <p className="field-help">This is the previous screening result. It may reflect earlier search preferences or posting details.</p>}
     {unacted && !needsReview && !job.screened_out && original?.version !== job.version && job.reason && <section className="outcome"><h3>{job.outcome === 'needs_review' ? 'Screening notes' : 'Why this role matched'}</h3><p>{job.reason}</p></section>}
-    {needsReview && job.review_question && <div className="uncertain"><b>Before applying</b><p>{job.review_question}</p>
-      <button className="quiet" disabled={busy} onClick={() => void onKeep()}>Keep job</button>
+    {unacted && job.review_question && (needsReview || job.previous_assessment) && <div className="uncertain"><b>Before applying</b><p>{job.review_question}</p>
+      {needsReview && <button className="quiet" disabled={busy} onClick={() => void onKeep()}>Keep job</button>}
     </div>}
     {unacted && job.uncertainties.length > 0 && <details className="posting"><summary>Things to confirm</summary>
       {job.uncertainties.map((item, index) => <p key={index}>{item}</p>)}

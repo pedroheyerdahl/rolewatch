@@ -1,5 +1,6 @@
 import json
 from collections import deque
+from concurrent.futures import CancelledError
 from io import BytesIO
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
@@ -47,6 +48,27 @@ _WORKDAY_DETAIL = "https://other.wd3.myworkdayjobs.com/wday/cxs/other/Careers/jo
 _ASHBY_LIST = "https://api.ashbyhq.com/posting-api/job-board/sample"
 
 
+@pytest.mark.parametrize("cancel_during", ["listings", "details"])
+def test_cancelled_workday_collection_stops_sending_requests(workday_http, cancel_during):
+    responses, calls, _ = workday_http
+    expected_methods = ["POST"] if cancel_during == "listings" else ["POST", "GET"]
+    total = 40 if cancel_during == "listings" else 12
+    responses.append(json.dumps({"total": total, "jobPostings": [
+        {"externalPath": f"/job/Engineer_JR{index}", "title": "Engineer"} for index in range(min(total, 20))
+    ]}).encode())
+    if cancel_during == "details":
+        responses.append(b'{"jobPostingInfo":{"jobReqId":"JR1","title":"Engineer","jobDescription":"Build pipelines."}}')
+
+    def check_cancelled():
+        if len(calls) >= len(expected_methods):
+            raise CancelledError
+
+    board, _ = source("https://first.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1")
+    (_, _, _, failure), = collector.collect_boards([(board, {})], collector.collect, check_cancelled=check_cancelled)
+    assert isinstance(failure, CancelledError)
+    assert [method for _, method, _ in calls] == expected_methods
+
+
 @pytest.mark.parametrize("retry_after", ["7", "Thu, 01 Jan 1970 00:00:07 GMT"])
 def test_workday_retries_then_paces_requests_across_tenants(workday_http, retry_after):
     responses, calls, _ = workday_http
@@ -59,6 +81,27 @@ def test_workday_retries_then_paces_requests_across_tenants(workday_http, retry_
         ("first.wd1.myworkdayjobs.com", "POST", 107.0),
         ("other.wd3.myworkdayjobs.com", "GET", 107.5),
     ]
+
+
+def test_cancelled_workday_cooldown_does_not_send_a_retry(workday_http, monkeypatch):
+    responses, calls, advance = workday_http
+    responses.extend([{"Retry-After": "90"}, b'{"total":0,"jobPostings":[]}'])
+    sleeps = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        advance(seconds)
+
+    def check_cancelled():
+        if sleeps:
+            raise CancelledError
+
+    monkeypatch.setattr(workday, "sleep", sleep)
+    board, _ = source("https://first.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1")
+    (_, _, _, failure), = collector.collect_boards([(board, {})], collector.collect, check_cancelled=check_cancelled)
+    assert isinstance(failure, CancelledError)
+    assert len(calls) == 1
+    assert 0 < sum(sleeps) <= 1
 
 
 @pytest.mark.parametrize(("rate_limits", "request_times", "cooldown"), [

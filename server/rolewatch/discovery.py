@@ -21,7 +21,7 @@ from .countries import COUNTRIES
 from .criteria import EMPLOYER_LOCATION_NAMES, Term, criteria_from
 from .exa_client import ExaError
 from .graph import reviewer
-from .store import check_run_cancelled, db, lead_suppression, profile_data
+from .store import RETRYABLE_ASSESSMENT_STATES, check_run_cancelled, db, lead_suppression, profile_data
 from .telemetry import failure_reason, source_failure_category, stage
 from .web_postings import public_url
 
@@ -204,10 +204,31 @@ def discovery_run(run):
                    WHERE r.id<>%s AND x->>'id'='hn:jobs' AND x->>'state'='ok'
                    ORDER BY r.created_at DESC LIMIT 1""", (run["id"],),
             ).fetchone()
-            # Reconsider unread stories and leads whose employer source was unavailable.
+            # Revisit stories whose verification or screening still needs a retry.
             unresolved = {row["hn_id"] for row in conn.execute(
-                """SELECT hn_id FROM discovery_leads WHERE run_id=%s AND hn_id IS NOT NULL
-                   AND state IN ('board_unavailable','pending','candidate')""", (previous["id"],),
+                """WITH redirects AS (
+                       SELECT origin, target FROM runs r,
+                           jsonb_array_elements(r.sources) receipt,
+                           jsonb_each(receipt->'ats_redirects') AS destinations(target, origins),
+                           jsonb_array_elements_text(origins) AS origin
+                       WHERE r.id=%(run)s
+                       UNION ALL
+                       SELECT origin, l.url FROM discovery_leads l
+                           JOIN jobs j ON j.id=l.job_id,
+                           jsonb_array_elements_text(CASE WHEN jsonb_typeof(j.posting#>'{raw,redirects}')='array'
+                                                        THEN j.posting#>'{raw,redirects}' END) AS origin
+                       WHERE l.run_id=%(run)s AND l.state='verified' AND l.board IS NULL
+                   )
+                   SELECT l.hn_id FROM discovery_leads l
+                   LEFT JOIN redirects ON l.state='resolved' AND redirects.origin=l.url
+                   LEFT JOIN discovery_leads destination ON destination.run_id=l.run_id AND destination.url=redirects.target
+                   LEFT JOIN jobs j ON j.id=COALESCE(l.job_id,destination.job_id)
+                   LEFT JOIN assessments a ON a.version=j.current_version
+                   WHERE l.run_id=%(run)s AND l.hn_id IS NOT NULL AND (
+                       COALESCE(destination.state,l.state) IN ('board_unavailable','pending','candidate')
+                       OR (COALESCE(destination.state,l.state)='verified' AND j.status='Not applied yet'
+                           AND (a.state IS NULL OR a.state=ANY(%(retryable)s)))
+                   )""", {"run": previous["id"], "retryable": list(RETRYABLE_ASSESSMENT_STATES)},
             )} if previous else set()
         try:
             seen_ids = set(previous["items"]) - unresolved if previous else set()

@@ -24,7 +24,7 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
   const searchParams = useSearchParams();
   const view = searchParams.get('view');
   const settingsTab = SETTINGS_TABS.find(({ id }) => id === view);
-  const section = settingsTab?.id ?? (view === 'runs' || view === 'feedback' || view === 'stats' ? view : 'jobs');
+  const section = settingsTab?.id ?? (view === 'runs' || view === 'feedback' ? view : 'jobs');
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const guidedSetup = (section === 'profile' || section === 'criteria') && searchParams.get('onboarding') === '1';
   const setupHeading = useRef<HTMLHeadingElement>(null);
@@ -60,7 +60,7 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
             onNavigate={() => window.scrollTo(0, 0)}>Back to first search</WorkspaceLink>}
           <h1 ref={setupHeading} tabIndex={guidedSetup ? -1 : undefined}>{guidedSetup && section === 'profile' ? 'Add your experience'
             : guidedSetup && section === 'criteria' ? 'Confirm your search preferences'
-            : settingsTab?.label ?? (section === 'stats' ? 'Stats and trends' : 'Screening feedback')}</h1>
+            : settingsTab?.label ?? 'Screening feedback'}</h1>
         </div></header>
       )}
       {settingsTab && !guidedSetup && <nav className="setup-tabs" aria-label="Settings">{SETTINGS_TABS.map(({ id, label }) =>
@@ -76,7 +76,6 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
         <WorkspaceLink href="/?view=runs">View search runs</WorkspaceLink>
       </>}
       {section === 'feedback' && <ScreeningFeedback />}
-      {section === 'stats' && <p className="section-intro">Application activity and outcomes will appear here.</p>}
     </main>
   </div>;
 }

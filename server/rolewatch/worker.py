@@ -379,6 +379,7 @@ def scheduled_run(conn, now, rule):
         SELECT NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
             AND (state IN ('queued','running') OR COALESCE(collection_started_at, created_at) >= %s)) AS due,
             EXISTS (SELECT FROM runs WHERE kind='search'
+                AND (state<>'cancelled' OR cancelled_after_collection)
                 AND COALESCE(collection_started_at, created_at) >= %s) AS searched_today
     """, (slot, midnight)).fetchone()
     if due["due"]:

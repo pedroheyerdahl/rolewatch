@@ -26,7 +26,8 @@ from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, search_setup_error,
 )
 from .discovery import suggest_search_targets
-from .queues import CANONICAL_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED, OPEN, SCREENED_OUT, TO_REVIEW, VISIBLE
+from .queues import (CANONICAL_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED, OPEN, REVIEW_RESULT,
+                     SCREENED_OUT, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, STATUSES,
                     add_source, bind_connection_pool, connection_pool,
@@ -194,13 +195,11 @@ def session():
 
 JOBS = """FROM jobs j
 LEFT JOIN assessments current_assessment ON current_assessment.version=j.current_version
-LEFT JOIN LATERAL (
-    SELECT current_assessment.* WHERE current_assessment.state IS DISTINCT FROM 'cancelled'
-    UNION ALL
-    (SELECT previous.* FROM assessments previous LEFT JOIN runs r ON r.id=previous.run_id
-     WHERE current_assessment.state='cancelled' AND previous.job_id=j.id AND previous.state='complete'
-     ORDER BY r.created_at DESC NULLS LAST, previous.version LIMIT 1)
-) a ON true"""
+LEFT JOIN assessments a ON a.version=CASE
+    WHEN current_assessment.state='cancelled' THEN j.previous_assessment_version
+    WHEN current_assessment.state IN ('queued','running','error','superseded')
+        THEN COALESCE(j.previous_assessment_version,j.current_version)
+    ELSE j.current_version END"""
 APPLICATIONS = "j.status NOT IN ('Not applied yet','Decided not to apply')"
 SKIPPED = "j.status='Decided not to apply'"
 QUEUE_FILTERS = {"review": TO_REVIEW, "applications": APPLICATIONS, "screened_out": SCREENED_OUT,
@@ -223,7 +222,7 @@ JOB_DATES = f"""
        {STATUS_CHANGED} AS status_changed_at, {POSTED} AS posted_at, {FOUND} AS found_at
 """
 SALARY = "j.posting->>'salary'"
-ASSESSED = "a.state IN ('complete','review')"
+ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT})"
 ASSESSED_RESULT = f"(CASE WHEN {ASSESSED} THEN a.result END)"
 ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
@@ -258,12 +257,12 @@ JOB_CARD_COLUMNS = f"""
        j.id,j.title,j.company,j.url,work_location.location,
        {SALARY} AS salary,j.status,j.next_action, {CLOSED_STAGE} AS closed_at_stage,
        j.posting->>'application_url' AS application_url,
-       CASE WHEN a.state IN ('queued','running','error') THEN a.state
+       CASE WHEN a.version=j.current_version AND a.state IN ('queued','running','error') THEN a.state
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
        CASE WHEN {ASSESSED_RESULT} IS NOT NULL OR {LOCATION_SCOPE} IN ('eligible','excluded') THEN jsonb_build_object(
             'role', {ROLE_FIT}, 'requirements', {REQUIREMENTS_FIT}, 'location', {LOCATION_FIT}, 'pay', {PAY_FIT}) END AS fit,
        COALESCE(a.result->>'reason', a.error, CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
-       COALESCE(a.state='review', false) AS review_pending,
+       COALESCE(a.state='review' AND a.version=j.current_version, false) AS review_pending,
        COALESCE(({SCREENED_OUT}), false) AS screened_out,
        (j.restore_override IS NOT NULL) AS restored, j.current_version AS version,
        COALESCE(a.version<>j.current_version,false) AS previous_assessment,
@@ -450,10 +449,11 @@ def feedback():
 
 @app.post("/api/jobs/{job_id}/restore")
 def restore(job_id: str, request: DecisionRequest):
-    params = {"id": job_id, "version": request.version}
+    params = {"id": job_id}
     with db() as conn:
         job = conn.execute(
             f"""SELECT j.current_version, j.status, j.restore_override, ({SCREENED_OUT}) AS eligible,
+                       ({NOT_BLOCKED}) AS employer_allowed,
                        {LOCATION_SCOPE} AS location_scope,
                        COALESCE(a.result#>>'{{remote_evidence,quote}}', j.posting->>'location_evidence', j.posting->>'location') AS location, a.result
                 {JOBS} WHERE j.id=%(id)s AND {CANONICAL_JOB} FOR UPDATE OF j""", params).fetchone()
@@ -461,6 +461,8 @@ def restore(job_id: str, request: DecisionRequest):
             raise HTTPException(404, "Job not found")
         if job["current_version"] != request.version or (request.expected_status and job["status"] != request.expected_status):
             raise HTTPException(409, "This job has changed. Refresh and try again.")
+        if not job["employer_allowed"]:
+            raise HTTPException(409, "Unblock this employer in Search preferences before restoring the job.")
 
         result = job["result"] or {}
         geography = job["location_scope"] == "excluded"
@@ -585,7 +587,8 @@ def cancel_run(run_id: UUID):
             return {"cancelled": True}
         if row["state"] not in ("queued", "running", "screening"):
             raise HTTPException(409, "This run has already finished.")
-        conn.execute("UPDATE runs SET state='cancelled',finished_at=now(),error=NULL WHERE id=%s", (run_id,))
+        conn.execute("""UPDATE runs SET cancelled_after_collection=(state='screening'),
+                        state='cancelled',finished_at=now(),error=NULL WHERE id=%s""", (run_id,))
         conn.execute("""UPDATE assessments SET state='cancelled',retry_at=NULL,error=NULL
                         WHERE run_id=%s AND state IN ('queued','running')""", (run_id,))
     return {"cancelled": True}

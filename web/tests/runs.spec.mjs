@@ -62,8 +62,20 @@ test('runs explain partial results and group source failures with expandable det
 
   matches = 0;
   await page.clock.fastForward(30_000);
-  await expect(featured).toContainText('0 matches · 0 need review');
+  await expect(featured).toContainText('0 newly screened matches · 0 need review');
   await expect(featured.getByRole('heading', { name: 'Completed with issues' })).toBeVisible();
+});
+
+test('a repeat search shows reused assessments alongside newly screened matches', async ({ page }) => {
+  await page.route('**/api/runs', route => route.fulfill({ json: [{
+    id: 'repeat-search', kind: 'search', phase: 'ready', created_at: '2026-11-26T12:00:00Z',
+    finished_at: '2026-11-26T12:00:10Z', matches: 0, waiting_for_review: 0,
+    pending_assessments: 0, source_checks: 1, new_versions: 0, source_failures: [], postings: { reused: 2 },
+  }] }));
+  await page.goto('/?view=runs');
+  const progress = page.getByRole('region', { name: 'Search progress' });
+  await expect(progress.getByRole('heading', { name: 'Search complete' })).toBeVisible();
+  await expect(progress.getByText('0 newly screened matches · 0 need review · 2 assessments reused')).toBeVisible();
 });
 
 test('the inbox shows live search activity and leaves incomplete results in Search runs', async ({ page }) => {

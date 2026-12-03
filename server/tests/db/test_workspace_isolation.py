@@ -315,11 +315,11 @@ def test_current_workspace_upgrade_keeps_tracked_posting_identity(disposable_dat
         previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:1])
         workspace = new_workspace('user_tracked')
         with store.bind_workspace(workspace), store.db() as conn:
-            run = store.enqueue_run(conn, 'live')
-            job_id, _, _ = store.ingest_posting(conn, native, store.profile_data(conn), run)
+            job_id = store.posting_id(native)
+            conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,identity_keys)
+                VALUES (%s,%s,%s,%s,'legacy',%s,%s)""", (job_id, native['title'], native['company'], native['url'],
+                Jsonb(native), [key for key in store.identity_keys(native) if not key.startswith('uuid:')]))
             record_legacy_status(conn, job_id, 'Submitted')
-            conn.execute("UPDATE jobs SET identity_keys=array_remove(identity_keys, %s) WHERE id=%s",
-                         (next(key for key in store.identity_keys(native) if key.startswith('uuid:')), job_id))
     assert store.migrate_hosted() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         discovery = store.enqueue_run(conn, 'search')
@@ -380,6 +380,28 @@ def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(dispo
             assert conn.execute('SELECT status FROM application_events').fetchall() == (
                 [{'status': 'Submitted'}] if workspace == alice else []
             )
+
+
+@pytest.mark.parametrize(('state', 'result'), [
+    ('complete', {'outcome': 'plausible'}),
+    ('queued', {'outcome': 'needs_review', 'review_question': 'Did you lead this work?'}),
+])
+def test_workspace_upgrade_keeps_the_available_result_for_a_pending_assessment(disposable_database, monkeypatch, state, result):
+    with monkeypatch.context() as previous:
+        previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:5])  # Through v8.
+        workspace = new_workspace('user_previous_assessment')
+        with store.bind_workspace(workspace):
+            insert_job('recheck')
+            with store.db() as conn:
+                conn.execute("""INSERT INTO assessments(version,job_id,state,input,result) VALUES
+                    ('older','recheck',%s,'{}',%s), ('v1','recheck','queued','{}',NULL)""", (state, Jsonb(result)))
+                store.record_presence(conn, 'migration-source', ['recheck'])
+
+    assert store.migrate_hosted() == 1
+    with store.bind_workspace(workspace):
+        detail = api.detail('recheck')
+        assert (detail['version'], detail['outcome'], detail['previous_assessment']) == ('v1', result['outcome'], True)
+        assert detail['review_question'] == result.get('review_question') and not detail['review_pending']
 
 
 @pytest.mark.parametrize("legacy_undos", [0, 2])
@@ -815,14 +837,17 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
         search_run = store.enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='complete',finished_at=now() WHERE id=%s", (search_run,))
         profile = store.profile_data(conn)
-        store.version_posting(conn, POSTING, profile, search_run)
-        pending = conn.execute("SELECT version,input FROM assessments WHERE job_id=%s", (pending_id,)).fetchone()
-        model_version = pending["version"]
-        envelope = pending["input"]
-        manual_version = store.digest([envelope["posting"], envelope["profile"], envelope["policy"], "manual", ""])
-        conn.execute("UPDATE jobs SET current_version=%s WHERE id=%s", (manual_version, pending_id))
-        conn.execute("""UPDATE assessments SET version=%s,input=%s,state='review' WHERE version=%s""",
-                     (manual_version, Jsonb({**envelope, "mode": "manual"}), model_version))
+        posting = {**POSTING, "workplace": None, "location_evidence": POSTING["location"], "location_scope": "unknown"}
+        material = {key: value for key, value in posting.items() if key != "raw"}
+        screened_profile = store.screening_profile(profile)
+        model_version = store.assessment_version(material, screened_profile, store.POLICY)
+        manual_version = store.digest([material, screened_profile, store.POLICY, "manual", ""])
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+            VALUES (%s,%s,%s,%s,%s,%s)""",
+                     (pending_id, posting["title"], posting["company"], posting["url"], manual_version, Jsonb(posting)))
+        conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input) VALUES (%s,%s,%s,'review',%s)""",
+                     (manual_version, pending_id, search_run, Jsonb({"posting": material, "profile": screened_profile,
+                                                                    "policy": store.POLICY, "mode": "manual"})))
         conn.execute("INSERT INTO checkpoint_blobs VALUES (%s,'','result','old','empty',NULL)", (manual_version,))
         history_version, demo_version = "a" * 64, "b" * 64
         for job_id, version, run, posting, mode in (
