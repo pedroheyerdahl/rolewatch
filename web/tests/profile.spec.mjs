@@ -159,7 +159,8 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
     await role.getByLabel('Company').fill('Example Co Ltd');
     await page.getByRole('button', { name: 'Save profile' }).click();
     await expect(page.getByText('Profile saved.')).toBeVisible();
-    await page.reload();
+    await page.goto('/?view=profile&onboarding=1');
+    await expect(page).toHaveURL(/\/app\?view=profile&onboarding=1$/);
     await expect(role.getByLabel('Company')).toHaveValue('Example Co Ltd');
   } finally {
     const restored = await request.put('/api/profile', { data: { ...emptyProfile, ...initial } });

@@ -2,7 +2,7 @@ import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { openSignupEnabled, pilotEnabled } from '../../auth-mode';
-import { LandingPlayback } from './landing-playback';
+import { SearchFlowMotion, Walkthrough } from './landing-playback';
 import './landing.css';
 
 export const dynamic = 'force-dynamic';
@@ -52,21 +52,11 @@ export default async function Landing() {
               <li><strong>Run your first search</strong><br />Open a match and see the evidence.</li>
             </ol>
           </div>
-          <figure className="demo-window" data-demo="setup" aria-label="Rolewatch setup and first search recording">
-            <figcaption className="window-bar">
-              <span>Rolewatch · Example search</span>
-              <button className="pause" type="button" aria-label="Pause walkthrough" title="Pause walkthrough" hidden></button>
-            </figcaption>
-            <div className="demo-media">
-              <picture>
-                <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcSet="/landing/dark-phone-poster.webp" />
-                <source media="(max-width: 600px)" srcSet="/landing/light-phone-poster.webp" />
-                <source media="(prefers-color-scheme: dark)" srcSet="/landing/dark-desktop-poster.webp" />
-                <img alt="The Rolewatch résumé import screen" src="/landing/light-desktop-poster.webp" />
-              </picture>
-              <video muted loop playsInline preload="none" aria-label="Résumé import, search preferences, and the first match in the Rolewatch inbox"></video>
-            </div>
-          </figure>
+          <Walkthrough recording="setup"
+            label="Rolewatch setup and first search recording"
+            caption="Rolewatch · Example search"
+            posterAlt="The Rolewatch résumé import screen"
+            videoLabel="Résumé import, search preferences, and the first match in the Rolewatch inbox" />
         </div>
       </section>
       <section className="demo page-width" aria-labelledby="manage-title">
@@ -79,21 +69,11 @@ export default async function Landing() {
               <li><strong>Track every stage</strong><br />Update the role as the hiring process moves forward.</li>
             </ol>
           </div>
-          <figure className="demo-window" data-demo="management" aria-label="Rolewatch match and application management recording">
-            <figcaption className="window-bar">
-              <span>Rolewatch · Example workspace</span>
-              <button className="pause" type="button" aria-label="Pause walkthrough" title="Pause walkthrough" hidden></button>
-            </figcaption>
-            <div className="demo-media">
-              <picture>
-                <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcSet="/landing/management-dark-phone.webp" />
-                <source media="(max-width: 600px)" srcSet="/landing/management-light-phone.webp" />
-                <source media="(prefers-color-scheme: dark)" srcSet="/landing/management-dark-desktop.webp" />
-                <img alt="The Rolewatch job inbox with two example matches" src="/landing/management-light-desktop.webp" />
-              </picture>
-              <video muted loop playsInline preload="none" aria-label="Skipping a match with a reason, marking a role as applied, and updating the application to Technical interview"></video>
-            </div>
-          </figure>
+          <Walkthrough recording="management"
+            label="Rolewatch match and application management recording"
+            caption="Rolewatch · Example workspace"
+            posterAlt="The Rolewatch job inbox with two example matches"
+            videoLabel="Skipping a match with a reason, marking a role as applied, and updating the application to Technical interview" />
         </div>
       </section>
       <section className="engine page-width" aria-labelledby="engine-title">
@@ -149,6 +129,7 @@ export default async function Landing() {
           </div>
           <figcaption className="flow-return-label">Feedback for future searches</figcaption>
         </figure>
+        <SearchFlowMotion />
         <p className="engine-feedback">Rolewatch saves what you apply to and skip. Using those decisions to refine future searches is planned.</p>
       </section>
 
@@ -157,6 +138,5 @@ export default async function Landing() {
         <a className="primary" href={destination}>Find my matches</a>
       </section>
     </main>
-    <LandingPlayback />
   </div>;
 }

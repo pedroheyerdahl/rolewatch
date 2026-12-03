@@ -15,6 +15,7 @@ export async function proxy(request: NextRequest) {
 
   const path = request.nextUrl.pathname;
   if (request.method === 'GET' || request.method === 'HEAD') {
+    if (path.startsWith('/landing/')) return NextResponse.next();
     const workspaceLink = path === '/' && WORKSPACE_QUERY_KEYS.some(key => request.nextUrl.searchParams.has(key));
     if (path === '/welcome' || workspaceLink) {
       const destination = new URL(workspaceLink ? '/app' : '/', pilot ? pilotCallback() : request.nextUrl.origin);
@@ -24,7 +25,7 @@ export async function proxy(request: NextRequest) {
       return response;
     }
   }
-  if (!pilot || path.startsWith('/_next/static/') || path.startsWith('/landing/')) return NextResponse.next();
+  if (!pilot || path.startsWith('/_next/static/')) return NextResponse.next();
   const callback = pilotCallback();
   if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && request.headers.get('origin') !== callback.origin) {
     return new NextResponse('Cross-origin writes are forbidden.', { status: 403, headers: { 'Cache-Control': 'no-store' } });

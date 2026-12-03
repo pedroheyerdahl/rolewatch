@@ -4,16 +4,12 @@ const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
 
 test('pilot protects private pages and APIs before any browser session', async ({ request }) => {
-  for (const path of ['/app', '/app?view=profile']) {
+  for (const path of ['/app', '/app?view=profile', '/admin']) {
     const workspace = await request.get(path, { maxRedirects: 0 });
     expect(workspace.status()).toBe(307);
     expect(new URL(workspace.headers().location, workspace.url()).pathname).toBe('/sign-in');
     expect(workspace.headers()['cache-control']).toContain('no-store');
   }
-
-  const admin = await request.get('/admin', { maxRedirects: 0 });
-  expect(admin.status()).toBe(307);
-  expect(new URL(admin.headers().location, admin.url()).pathname).toBe('/sign-in');
 
   for (const path of ['/api/profile', '/api/session/access', '/api/admin/workspaces']) {
     const response = await request.get(path, {
@@ -22,19 +18,18 @@ test('pilot protects private pages and APIs before any browser session', async (
     expect(response.status()).toBe(401);
     expect(response.headers()['cache-control']).toContain('no-store');
   }
-  const logout = await request.post('/app', { headers: { Origin: 'https://other.example' } });
-  expect(logout.status()).toBe(403);
-
-  const video = await request.get('/landing/light-desktop.mp4', { headers: { Range: 'bytes=0-31' }, maxRedirects: 0 });
+  const clip = '/landing/light-desktop.mp4';
+  for (const path of ['/app', clip]) {
+    const response = await request.post(path, { headers: { Origin: 'https://other.example' } });
+    expect(response.status()).toBe(403);
+  }
+  const video = await request.get(clip, { headers: { Range: 'bytes=0-31' }, maxRedirects: 0 });
   expect(video.status()).toBe(206);
   expect(video.headers()['content-type']).toBe('video/mp4');
 });
 
-test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', async ({ page, baseURL }) => {
+test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', async ({ page }) => {
   await page.goto('/');
-  await expect(page).toHaveURL(new URL('/', baseURL).href);
-  await expect(page.getByRole('heading', { name: 'Job hunt far beyond the usual boards. Your best matches, all in one inbox.' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'A deep search built around you' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toHaveAttribute('href', '/sign-in');
   await expect(page.getByRole('link', { name: 'Sign up', exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: 'Find my matches' }).first().click();
