@@ -309,12 +309,12 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     query.delete(name);
     values.forEach((value) => query.append(name, value));
     clearSelection();
-    window.history.pushState(null, '', `/?${query}`);
+    window.history.pushState(null, '', `/app?${query}`);
   }
 
   const otherFilters = filters.title.length + filters.place.length + Number(!!pay) + Number(!!eligibility) + Number(!!days);
   const filtered = !!(otherFilters || filters.status.length || q);
-  const clearFiltersUrl = `/?${new URLSearchParams({ queue, sort })}`;
+  const clearFiltersUrl = `/app?${new URLSearchParams({ queue, sort })}`;
   const latest = runSummary?.latest_search === undefined ? runSummary?.latest : runSummary.latest_search;
   const activeSearch = section === 'runs'
     ? runs?.some(run => run.kind === 'search' && ACTIVE_PHASES.includes(run.phase))
@@ -360,7 +360,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         }
       }}>Refresh</button></div>}
     {runView === 'review' && !firstSearchOwnsInbox && latest?.phase === 'error' && <WorkspaceNotice key={latest.created_at} autoDismiss isError>
-      <span>Search failed. <WorkspaceLink href="/?view=runs">Search runs</WorkspaceLink></span>
+      <span>Search failed. <WorkspaceLink href="/app?view=runs">Search runs</WorkspaceLink></span>
     </WorkspaceNotice>}
     {showFirstSearch && <FirstSearch status={onboarding} phase={latest?.phase} busy={busy} searching={!!activeSearch}
       onRun={search} onDismiss={dismissFirstSearch} />}
@@ -409,7 +409,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         {queue === 'review' && <div><label>Sort by <select value={sort} aria-describedby={sort === 'recommended' ? 'recommended-sort-help' : undefined}
           onChange={e=>changeFilter('sort', [e.target.value])}>
           <option value="recommended">Recommended</option><option value="newest">Newest posting</option></select></label></div>}
-        {(queue === 'screened_out' || queue === 'skipped') && <WorkspaceLink href="/?view=feedback">Screening feedback</WorkspaceLink>}
+        {(queue === 'screened_out' || queue === 'skipped') && <WorkspaceLink href="/app?view=feedback">Screening feedback</WorkspaceLink>}
       </div>
       {queue === 'review' && sort === 'recommended' && <p id="recommended-sort-help" className="inbox-guidance">
         Recommended sorts by overall fit, then by role match, requirements, location eligibility, and pay.
@@ -427,8 +427,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
                   <p role="status">{activity ? 'New results will appear here as screening finishes.'
                     : latest?.phase === 'partial' ? 'Some sources or openings couldn’t be checked.'
                     : 'No jobs to review right now.'}</p>
-                  {caughtUp && latest?.phase === 'partial' && <WorkspaceLink href="/?view=runs">View Search runs</WorkspaceLink>}
-                  {caughtUp && latest?.phase === 'ready' && <WorkspaceLink href="/?view=criteria">Review search preferences</WorkspaceLink>}
+                  {caughtUp && latest?.phase === 'partial' && <WorkspaceLink href="/app?view=runs">View Search runs</WorkspaceLink>}
+                  {caughtUp && latest?.phase === 'ready' && <WorkspaceLink href="/app?view=criteria">Review search preferences</WorkspaceLink>}
                 </>}
             </div>}
           {pageCount > 1 && <nav className="pagination" aria-label="Job pages">
@@ -449,7 +449,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     {section === 'runs' && <section className="runs-page">
       <div className="run-history-heading">
         <h2>{latestSearch ? 'Latest search' : 'Recent runs'}</h2>
-        <WorkspaceLink className="button-link quiet" href="/?view=schedule">Manage schedule</WorkspaceLink>
+        <WorkspaceLink className="button-link quiet" href="/app?view=schedule">Manage schedule</WorkspaceLink>
       </div>
       {historyQuery.isPending && !queryError && <p role="status">Loading search runs…</p>}
       {runs?.length === 0 && <p className="panel">No searches yet.</p>}

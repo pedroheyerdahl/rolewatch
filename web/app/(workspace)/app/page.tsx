@@ -1,9 +1,9 @@
 import { signOut, withAuth } from '@workos-inc/authkit-nextjs';
 import { notFound, redirect } from 'next/navigation';
 import { Suspense } from 'react';
-import { apiOrigin } from '../../api-upstream';
-import { pilotCallback, pilotEnabled } from '../../auth-mode';
-import Workspace from '../workspace';
+import { apiOrigin } from '../../../api-upstream';
+import { pilotCallback, pilotEnabled } from '../../../auth-mode';
+import Workspace from '../../workspace';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +13,7 @@ async function signOutAction() {
   await signOut({ returnTo: new URL('/sign-in', pilotCallback()).href });
 }
 
-export default async function Home() {
+export default async function WorkspacePage() {
   const signedInMode = pilotEnabled();
   const session = signedInMode ? await withAuth() : null;
   const user = session?.user;

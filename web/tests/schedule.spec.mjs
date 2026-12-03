@@ -12,7 +12,7 @@ test('opens the schedule from search runs and saves with a keyboard on mobile', 
   await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: {
     ...emptyMetadata, totals: { review: 2, applications: 1, skipped: 0, screened_out: 0 },
   } }));
-  await page.goto('/?view=runs');
+  await page.goto('/app?view=runs');
   const menu = page.getByRole('button', { name: 'Menu', exact: true });
   const drawer = page.getByRole('dialog', { name: 'Menu', exact: true });
   const searchRuns = drawer.getByRole('link', { name: 'Search runs', exact: true });
@@ -47,7 +47,7 @@ test('opens the schedule from search runs and saves with a keyboard on mobile', 
 test('loads a saved weekly schedule with the standard frequency options', async ({ page }) => {
   const schedule = { mode: 'weekly', weekdays: [0, 2], times: ['09:00'], timezone: 'UTC' };
   await page.route('**/api/schedule', route => route.fulfill({ json: schedule }));
-  await page.goto('/?view=schedule');
+  await page.goto('/app?view=schedule');
   await expect(page.getByLabel('Time', { exact: true })).toHaveValue('09:00');
   await expect(page.getByLabel('Monday')).toBeChecked();
   await expect(page.getByLabel('Frequency').locator('option')).toHaveText(['Paused', 'Daily', 'Weekly']);

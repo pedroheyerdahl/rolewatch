@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
   const callback = pilotCallback();
   return handleAuth({
     baseURL: callback.origin,
-    returnPathname: '/',
+    returnPathname: '/app',
     onSuccess: async ({ accessToken }) => {
       const response = await fetch(`${apiOrigin()}/api/session`, {
         headers: { authorization: `Bearer ${accessToken}` },

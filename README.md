@@ -16,7 +16,7 @@ Copy `.env.example` to `.env` and set `OPENAI_API_KEY`. Add `EXA_API_KEY` for br
 docker compose up --build -d --wait
 ```
 
-Open [Rolewatch](http://localhost:3039). Docker Compose v2 runs the web app, API, worker, and Postgres on your machine. `docker compose down` stops the app and keeps the database volume.
+Open the [Rolewatch workspace](http://localhost:3039/app) or [public landing page](http://localhost:3039). Docker Compose v2 runs the web app, API, worker, and Postgres on your machine. `docker compose down` stops the app and keeps the database volume.
 
 For hosted WorkOS setup and pilot invites, see [the operations guide](docs/OPERATIONS.md).
 

@@ -34,21 +34,21 @@ export function FirstSearch({ status, phase, busy, searching, onRun, onDismiss }
       {searching ? <>
         <h3 aria-live="polite">Your first search is running</h3>
         <p>Openings will appear here as Rolewatch checks their location, pay, and fit.</p>
-        <WorkspaceLink className="button-link quiet" href="/?view=runs">View search progress</WorkspaceLink>
+        <WorkspaceLink className="button-link quiet" href="/app?view=runs">View search progress</WorkspaceLink>
       </> : step === 0 ? <>
         <h3>Start with your experience</h3>
         <p>Import a résumé or add a skill manually so Rolewatch can explain how the work fits your background.</p>
-        <WorkspaceLink className="button-link" href="/?view=profile&onboarding=1">Add your experience</WorkspaceLink>
+        <WorkspaceLink className="button-link" href="/app?view=profile&onboarding=1">Add your experience</WorkspaceLink>
       </> : step === 1 ? <>
         <h3>Tell us what you’re looking for</h3>
         <p>Confirm the work you want, where you live, and the minimum pay you’d consider.</p>
-        <WorkspaceLink className="button-link" href="/?view=criteria&onboarding=1">Confirm search preferences</WorkspaceLink>
+        <WorkspaceLink className="button-link" href="/app?view=criteria&onboarding=1">Confirm search preferences</WorkspaceLink>
       </> : <>
         <h3>{retryMessage || 'Your search is ready'}</h3>
         <p>{retryMessage ? 'Run it again or open Search runs for details.' : 'Rolewatch will look for openings you can do from where you live.'}</p>
         <div className="first-search-actions">
           <button type="button" disabled={busy} onClick={onRun}>{retryMessage ? 'Run search again' : 'Run first search'}</button>
-          {retryMessage && <WorkspaceLink href="/?view=runs">View Search runs</WorkspaceLink>}
+          {retryMessage && <WorkspaceLink href="/app?view=runs">View Search runs</WorkspaceLink>}
         </div>
       </>}
     </div>

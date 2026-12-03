@@ -84,7 +84,7 @@ export function CriteriaEditor({ active, continueOnSave }: {
       setEmployerDraft(null);
       await Promise.all(['jobs', 'runs', 'run-latest'].map(key => queryClient.invalidateQueries({ queryKey: [key] })));
       if (returnAfterSave && window.location.search === submittedFrom) {
-        window.history.pushState(null, '', '/');
+        window.history.pushState(null, '', '/app');
         window.scrollTo(0, 0);
       }
     },

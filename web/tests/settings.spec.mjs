@@ -19,7 +19,7 @@ test('suggested targets remain editable drafts until preferences are saved', asy
     await pendingSuggestions;
     return route.fulfill({ json: { titles: ['Suggested title'], work: ['Suggested work'] } });
   });
-  await page.goto('/?view=criteria');
+  await page.goto('/app?view=criteria');
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   await expect(tabs.getByRole('link')).toHaveText(['Profile', 'Search preferences', 'Schedule']);
   await expect(tabs.getByRole('link', { name: 'Search preferences' })).toHaveAttribute('aria-current', 'page');
@@ -53,7 +53,7 @@ test('search preferences edit and reload authorization and location controls', a
     if (route.request().method() === 'PUT') saved = route.request().postDataJSON();
     return saved ? route.fulfill({ json: saved }) : route.continue();
   });
-  await page.goto('/?view=criteria');
+  await page.goto('/app?view=criteria');
   await page.getByLabel('Country of residence').selectOption('BR');
   const country = page.getByRole('combobox', { name: 'Choose an authorized country' });
   const minimumPay = page.getByLabel('Minimum · USD');
@@ -102,7 +102,7 @@ test('search preferences edit and reload authorization and location controls', a
 });
 
 test('profile adds skills and removes a skill gap', async ({ page }) => {
-  await page.goto('/?view=profile');
+  await page.goto('/app?view=profile');
   await page.getByLabel('Add a skill', { exact: true }).fill('TypeScript');
   await page.getByRole('button', { name: 'Add skill', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Remove TypeScript', exact: true })).toBeVisible();
@@ -115,7 +115,7 @@ test('profile adds skills and removes a skill gap', async ({ page }) => {
 });
 
 test('watches and blocks companies from search preferences', async ({ page, request }) => {
-  await page.goto('/?view=criteria');
+  await page.goto('/app?view=criteria');
   try {
     await page.getByLabel('Company name').fill('Example Hiring Fixture');
     await page.getByLabel('Careers or job URL').fill('https://jobs.lever.co/example-hiring-fixture');
@@ -142,7 +142,7 @@ test('search preferences retry their own data and keep feedback and drafts local
     if (unavailable) return route.fulfill({ status: 503, json: { detail: 'Search preferences temporarily unavailable.' } });
     return route.continue();
   });
-  await page.goto('/?view=criteria');
+  await page.goto('/app?view=criteria');
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   const save = page.getByRole('button', { name: 'Save search preferences' });
   await expect(page.getByRole('alert').filter({ hasText: 'Search preferences temporarily unavailable.' })).toBeVisible();

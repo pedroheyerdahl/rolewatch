@@ -16,7 +16,7 @@ async function mockResumePreview(page) {
 test('keeps the selected résumé available when autofill fails', async ({ page }) => {
   const message = 'Could not prepare a résumé draft. Try again or add your experience manually in Profile.';
   await page.route(previewURL, route => route.fulfill({ status: 503, json: { detail: message } }));
-  await page.goto('/?view=profile');
+  await page.goto('/app?view=profile');
   const picker = page.getByLabel('Choose résumé');
   const disclosure = /autofill profile sends the résumé text, including any contact details, to Rolewatch’s AI service/i;
   await expect(picker).toHaveAccessibleDescription(disclosure);
@@ -43,7 +43,7 @@ test('shows résumé save progress and keeps the selected file when review is ca
     return route.fulfill({ status: 422, json: { detail: message } });
   });
   await mockResumePreview(page);
-  await page.goto('/?view=profile');
+  await page.goto('/app?view=profile');
   await page.getByLabel('Choose résumé').setInputFiles(resumeText);
   await page.getByRole('button', { name: 'Autofill profile' }).click();
   const submit = page.getByRole('button', { name: 'Save to profile' });
@@ -67,7 +67,7 @@ test('shows résumé save progress and keeps the selected file when review is ca
 test('saves the dismissed skill by name when the last suggestion is removed', async ({ page }) => {
   await mockResumePreview(page);
   await page.route('**/api/profile/resume', route => route.fulfill({ json: { facts: [], languages: [] } }));
-  await page.goto('/?view=profile');
+  await page.goto('/app?view=profile');
   await page.getByLabel('Choose résumé').setInputFiles(resumeText);
   await page.getByRole('button', { name: 'Autofill profile' }).click();
   await page.getByRole('button', { name: 'Remove suggested skill Python' }).click();
@@ -85,7 +85,7 @@ test('shows every server validation message', async ({ page }) => {
     detail: messages.map((msg) => ({ msg })),
   } }));
   await mockResumePreview(page);
-  await page.goto('/?view=profile');
+  await page.goto('/app?view=profile');
   await page.getByLabel('Choose résumé').setInputFiles(resumeText);
   await page.getByRole('button', { name: 'Autofill profile' }).click();
   await page.getByRole('button', { name: 'Save to profile' }).click();
@@ -98,7 +98,7 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
   try {
     const reset = await request.put('/api/profile', { data: emptyProfile });
     expect(reset.ok()).toBe(true);
-    await page.goto('/?view=profile&onboarding=1');
+    await page.goto('/app?view=profile&onboarding=1');
     const experience = 'Built production retrieval services and shipped a hybrid search API.';
     const { promise: previewReady, resolve: releasePreview } = Promise.withResolvers();
     let previewRequests = 0;
@@ -185,7 +185,7 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
     work_history: [role], work_source_quotes: { [role.id]: [original] }, unassigned_candidates: [candidate],
   } }));
   await page.route('**/api/profile/resume', route => route.fulfill({ json: { facts: [], languages: [] } }));
-  await page.goto('/?view=profile');
+  await page.goto('/app?view=profile');
   await page.getByLabel('Choose résumé').setInputFiles({
     name: 'resume.txt', mimeType: 'text/plain', buffer: Buffer.from(original),
   });

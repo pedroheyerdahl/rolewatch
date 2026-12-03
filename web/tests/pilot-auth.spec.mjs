@@ -4,10 +4,12 @@ const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
 
 test('pilot protects private pages and APIs before any browser session', async ({ request }) => {
-  const home = await request.get('/?view=profile', { maxRedirects: 0 });
-  expect(home.status()).toBe(307);
-  expect(new URL(home.headers().location, home.url()).pathname).toBe('/sign-in');
-  expect(home.headers()['cache-control']).toContain('no-store');
+  for (const path of ['/app', '/app?view=profile']) {
+    const workspace = await request.get(path, { maxRedirects: 0 });
+    expect(workspace.status()).toBe(307);
+    expect(new URL(workspace.headers().location, workspace.url()).pathname).toBe('/sign-in');
+    expect(workspace.headers()['cache-control']).toContain('no-store');
+  }
 
   const admin = await request.get('/admin', { maxRedirects: 0 });
   expect(admin.status()).toBe(307);
@@ -20,16 +22,22 @@ test('pilot protects private pages and APIs before any browser session', async (
     expect(response.status()).toBe(401);
     expect(response.headers()['cache-control']).toContain('no-store');
   }
-  const logout = await request.post('/', { headers: { Origin: 'https://other.example' } });
+  const logout = await request.post('/app', { headers: { Origin: 'https://other.example' } });
   expect(logout.status()).toBe(403);
+
+  const video = await request.get('/landing/light-desktop.mp4', { headers: { Range: 'bytes=0-31' }, maxRedirects: 0 });
+  expect(video.status()).toBe(206);
+  expect(video.headers()['content-type']).toBe('video/mp4');
 });
 
-test('the invite sign-in and bad callback screens fit mobile Chrome', async ({ page }) => {
+test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', async ({ page, baseURL }) => {
   await page.goto('/');
-  await expect(page).toHaveURL(/\/welcome$/);
+  await expect(page).toHaveURL(new URL('/', baseURL).href);
   await expect(page.getByRole('heading', { name: 'Job hunt far beyond the usual boards. Your best matches, all in one inbox.' })).toBeVisible();
-  await expect(page.getByText('Example AI match', { exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Find my matches' }).click();
+  await expect(page.getByRole('heading', { name: 'A deep search built around you' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toHaveAttribute('href', '/sign-in');
+  await expect(page.getByRole('link', { name: 'Sign up', exact: true })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Find my matches' }).first().click();
   await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Continue with Google' })).toHaveAttribute('href', '/auth/start');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

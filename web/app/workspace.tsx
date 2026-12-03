@@ -66,7 +66,7 @@ export default function Workspace({ account, canAdmin, signOutAction }: {
         </div>
       ) : (
         <header className="app-toolbar"><div>
-          {guidedSetup && <WorkspaceLink className="setup-back" href="/"
+          {guidedSetup && <WorkspaceLink className="setup-back" href="/app"
             onNavigate={() => window.scrollTo(0, 0)}>Back to first search</WorkspaceLink>}
           <h1 ref={setupHeading} tabIndex={guidedSetup ? -1 : undefined}>{guidedSetup && section === 'profile' ? 'Add your experience'
             : guidedSetup && section === 'criteria' ? 'Confirm your search preferences'
@@ -74,7 +74,7 @@ export default function Workspace({ account, canAdmin, signOutAction }: {
         </div></header>
       )}
       {settingsTab && !guidedSetup && <nav className="setup-tabs" aria-label="Settings">{SETTINGS_TABS.map(({ id, label }) =>
-        <WorkspaceLink key={id} href={`/?view=${id}`} aria-current={section === id ? 'page' : undefined}>{label}</WorkspaceLink>)}</nav>}
+        <WorkspaceLink key={id} href={`/app?view=${id}`} aria-current={section === id ? 'page' : undefined}>{label}</WorkspaceLink>)}</nav>}
       {(visitedProfile || section === 'profile') && <div id="experience" hidden={section !== 'profile'}>
         <ProfileEditor guidedSetup={guidedSetup} active={section === 'profile'} />
       </div>}
@@ -83,7 +83,7 @@ export default function Workspace({ account, canAdmin, signOutAction }: {
       </div>}
       {section === 'schedule' && <>
         <SearchSchedule />
-        <WorkspaceLink href="/?view=runs">View search runs</WorkspaceLink>
+        <WorkspaceLink href="/app?view=runs">View search runs</WorkspaceLink>
       </>}
       {section === 'feedback' && <ScreeningFeedback />}
     </main>

@@ -49,8 +49,8 @@ export function RunProgress({ run, latest, earlierPending, onCancel, busy }: {
       <span>{processed} of {run.new_versions} processed</span>
       <progress max={run.new_versions} value={processed} />
     </label>}
-    {latest && finishedSearch && hasResults && <WorkspaceLink className="button-link" href="/">Open job inbox</WorkspaceLink>}
-    {latest && run.phase === 'ready' && !hasResults && <WorkspaceLink className="button-link quiet" href="/?view=criteria">
+    {latest && finishedSearch && hasResults && <WorkspaceLink className="button-link" href="/app">Open job inbox</WorkspaceLink>}
+    {latest && run.phase === 'ready' && !hasResults && <WorkspaceLink className="button-link quiet" href="/app?view=criteria">
       Review search preferences
     </WorkspaceLink>}
     <details className="run-details">
