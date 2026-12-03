@@ -22,11 +22,13 @@ from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured
 from .criteria import search_setup_error
 from .discovery import discovery_run
 from .graph import ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
+from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
 from .source_http import retry_after_seconds
 from .store import (APPLIED_STATUSES, bind_workspace, check_run_cancelled, database_url, db, digest, enqueue_run, ingest_posting,
                     initialize, profile_data, record_presence, record_status, require_workspace_schema,
-                    reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run, watch_board)
+                    reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run,
+                    version_posting, watch_board)
 from .telemetry import context, event, failure_reason, source_failure_category, stage
 
 MAX_ATTEMPTS = 3
@@ -237,7 +239,20 @@ def process_run(run):
         with stage("discovery"):
             discovery_run(run)
     with stage("settle_run"), db() as conn:
-        settle_run(conn, run["id"], collected=True)
+        run_id = run["id"]
+        check_run_cancelled(conn, run_id, lock=True)
+        # Collection can confirm closures and retry screenings for jobs it finds again.
+        profile = profile_data(conn, lock=True)
+        jobs = conn.execute(f"""
+            SELECT j.posting FROM jobs j
+            JOIN assessments a ON a.job_id=j.id AND a.version=j.current_version
+            WHERE a.state='cancelled'
+              AND {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}
+        """).fetchall()
+        recovered = sum(version_posting(conn, job["posting"], profile, run_id) for job in jobs)
+        if recovered:
+            conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (recovered, run_id))
+        settle_run(conn, run_id, collected=True)
 
 
 def screening_stage(output):

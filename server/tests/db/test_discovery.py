@@ -10,7 +10,7 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
 from rolewatch import config, discovery, discovery_leads, exa, exa_client, graph, jobgether, source_http, web_postings, worker
-from rolewatch.store import digest, enqueue_run, settle_run, version_posting
+from rolewatch.store import add_source, digest, enqueue_run, settle_run, version_posting
 from rolewatch.worker import claim
 
 from tests.search_fixtures import LEADS, POSTING, employer_pages, queue_discovery_leads, verify_discovery_leads, start_search
@@ -48,8 +48,10 @@ def test_hacker_news_lead_retries_after_a_transient_board_failure(search_connect
 
 
 
-@pytest.mark.parametrize("redirect", [None, "board", "employer_page"])
-def test_hacker_news_rechecks_a_verified_story_after_cancelled_screening(search_stack, monkeypatch, conn, redirect):
+@pytest.mark.parametrize(("redirect", "listed"), [
+    (None, True), ("board", True), ("employer_page", True), (None, False),
+])
+def test_hacker_news_rechecks_a_verified_story_after_cancelled_screening(search_stack, monkeypatch, conn, redirect, listed):
     client, calls = search_stack
     lead = {**LEADS[0], "hn_id": 42}
     if redirect:
@@ -76,12 +78,13 @@ def test_hacker_news_rechecks_a_verified_story_after_cancelled_screening(search_
     assert conn.execute("SELECT state FROM assessments WHERE run_id=%s", (first["id"],)).fetchall() == [{"state": "queued"}]
     assert client.post(f"/api/runs/{first['id']}/cancel").status_code == 200
 
+    if not listed:
+        monkeypatch.setattr(discovery_leads, "collect", lambda board: calls["boards"].append(board["url"]) or [])
     second = start_search(client, conn)
     worker.process_run(second)
     assert len(calls["boards"]) == (0 if redirect == "employer_page" else 2)
-    assert conn.execute("SELECT state FROM assessments WHERE run_id=%s", (second["id"],)).fetchall() == [
-        {"state": "queued"},
-    ]
+    assessments = conn.execute("SELECT state FROM assessments WHERE run_id=%s", (second["id"],)).fetchall()
+    assert assessments == ([{"state": "queued"}] if listed else [])
 
 
 def test_uninspected_hacker_news_lead_returns_on_the_next_search(search_stack, monkeypatch, conn):
@@ -392,19 +395,57 @@ def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessm
     conn.execute("DELETE FROM jobs WHERE id=%s", (task["job_id"],))
 
 
-def test_discovery_rechecks_an_unwatched_opening_after_cancelled_screening(search_stack, conn):
+@pytest.mark.parametrize("watched", [False, True], ids=["unwatched", "watched"])
+def test_board_counts_cancelled_screening_as_a_retry(search_stack, monkeypatch, conn, watched):
     client, calls = search_stack
+    if watched:
+        monkeypatch.delenv("EXA_API_KEY")
+        add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
+        monkeypatch.setattr(worker, "collect", lambda _: [POSTING])
     first = start_search(client, conn)
     worker.process_run(first)
-    assert len(calls["boards"]) == 1
+    assert len(calls["boards"]) == (0 if watched else 1)
     assert client.post(f"/api/runs/{first['id']}/cancel").status_code == 200
 
     second = start_search(client, conn)
     worker.process_run(second)
-    assert len(calls["boards"]) == 2
-    assert conn.execute("SELECT state FROM assessments WHERE run_id=%s", (second["id"],)).fetchall() == [
-        {"state": "queued"},
-    ]
+    assert len(calls["boards"]) == (0 if watched else 2)
+    progress = next(run for run in client.get("/api/runs").json() if run["id"] == str(second["id"]))
+    assert progress["postings"] == {"updated": 1}
+    assert (progress["new_versions"], progress["pending_assessments"]) == (1, 1)
+
+
+@pytest.mark.parametrize("edit_criteria", [False, True], ids=["saved-criteria", "edited-while-blocked"])
+def test_search_recovers_a_web_opening_with_current_criteria(search_stack, monkeypatch, conn, edit_criteria):
+    client, _ = search_stack
+    url = "https://cancel-fixture.com/careers/data-engineer"
+    page = ("Build data pipelines. [Apply now](/apply)", "Data Engineer | Cancel Fixture")
+    monkeypatch.setattr(discovery_leads, "get_live_pages", employer_pages({url: page}))
+    first_run = verify_discovery_leads(conn, url)
+    original = conn.execute("SELECT version FROM assessments WHERE run_id=%s", (first_run,)).fetchone()
+    assert client.post(f"/api/runs/{first_run}/cancel").status_code == 200
+
+    monkeypatch.setattr(exa, "search", lambda *_args, **_kwargs: [])
+    minimum = 90000
+    if edit_criteria:
+        employer = {"name": "Cancel Fixture"}
+        assert client.put("/api/companies/block", json={**employer, "blocked": True}).status_code == 200
+        minimum = 120000
+        criteria = {"residence": "BR", "salary_minimum": minimum, "skills": ["Build production AI systems"]}
+        assert client.put("/api/criteria", json=criteria).status_code == 200
+        worker.process_run(start_search(client, conn))
+        assert worker.claim(conn, "assessments") is None
+        assert client.put("/api/companies/block", json={**employer, "blocked": False}).status_code == 200
+
+    second = start_search(client, conn)
+    worker.process_run(second)
+
+    progress = next(run for run in client.get("/api/runs").json() if run["id"] == str(second["id"]))
+    assert (progress["phase"], progress["new_versions"], progress["pending_assessments"]) == ("screening", 1, 1)
+    task = worker.claim(conn, "assessments")
+    assert task["actionable"] and task["run_id"] == second["id"]
+    assert task["input"]["profile"]["criteria"]["salary_minimum"] == minimum
+    assert (task["version"] != original["version"]) == edit_criteria
 
 
 def test_board_hits_from_search_hacker_news_and_page_links_share_one_read(search_stack, monkeypatch, conn):
