@@ -29,22 +29,15 @@ test('the account menu saves an appearance override and can follow the system ag
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 16, 18)');
 });
 
-test('the account menu opens Stats and trends and keeps workspace Settings separate', async ({ page }) => {
+test('the account menu keeps workspace Settings separate', async ({ page }) => {
   await page.goto('/');
   const account = page.locator('.account-menu > summary');
   await account.press('Enter');
   const panel = page.locator('.account-panel');
   await expect(panel.getByRole('button', { name: 'Log out' })).toBeDisabled();
   await expect(panel.getByRole('link', { name: /settings|profile/i })).toHaveCount(0);
-  await panel.locator('.account-theme > summary').click();
-  await panel.getByRole('link', { name: 'Stats and trends' }).click();
-  await expect(page).toHaveURL(/view=stats$/);
-  await expect(page.getByRole('heading', { name: 'Stats and trends', exact: true })).toBeVisible();
-  await expect(panel).toBeHidden();
-  await expect(account).toBeFocused();
 
-  await account.click();
-  await page.getByRole('heading', { name: 'Stats and trends', exact: true }).click();
+  await page.getByRole('heading', { name: 'Job inbox', exact: true }).click();
   await expect(panel).toBeHidden();
 
   const settings = page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Settings', exact: true });

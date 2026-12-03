@@ -60,3 +60,21 @@ def test_skipped_restore_preserves_screening_snapshot_and_offboard_screened_rest
     assert api_client.get('/api/jobs/history-screened').json()['restored_screening'] == snapshot
     conn.execute("UPDATE jobs SET status='Not applied yet' WHERE id='history-screened'")
     assert 'history-screened' not in {job['id'] for job in api_client.get('/api/jobs/browse?queue=review').json()['jobs']}
+
+
+def test_restoring_a_skipped_job_requires_unblocking_its_employer(conn, api_client):
+    version = 'a' * 64
+    conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
+        VALUES ('blocked-job','Role','Blocked Company','https://example.test',%s,'{}','Decided not to apply')""", (version,))
+    company = {'name': 'Blocked Company'}
+    assert api_client.put('/api/companies/block', json={**company, 'blocked': True}).status_code == 200
+    restore = '/api/jobs/blocked-job/restore'
+    response = api_client.post(restore, json={'version': version})
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'Unblock this employer in Search preferences before restoring the job.'
+    skipped, = api_client.get('/api/jobs/browse?queue=skipped').json()['jobs']
+    assert skipped['id'] == 'blocked-job'
+    assert api_client.put('/api/companies/block', json={**company, 'blocked': False}).status_code == 200
+    assert api_client.post(restore, json={'version': version}).status_code == 200
+    restored, = api_client.get('/api/jobs/browse?queue=review').json()['jobs']
+    assert restored['id'] == 'blocked-job'

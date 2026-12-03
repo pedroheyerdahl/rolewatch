@@ -147,6 +147,20 @@ test('returning to the inbox refreshes auto-opened job details', async ({ page }
   await expect(detail.getByRole('heading', { name: job.title })).toBeVisible();
 });
 
+test('a previous screening question stays visible without a Keep job action', async ({ page }) => {
+  const job = { ...pollingJob, outcome: 'needs_review', previous_assessment: true,
+    review_pending: false, review_question: 'Did you lead this work?' };
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(true) }));
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([job]) }));
+  await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
+  await page.goto('/');
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await expect(page.getByRole('button', { name: /Example.*Data Engineer/ }).getByText('Previous assessment')).toBeVisible();
+  await expect(detail.getByText('This is the previous screening result.', { exact: false })).toBeVisible();
+  await expect(detail.getByText('Did you lead this work?', { exact: true })).toBeVisible();
+  await expect(detail.getByRole('button', { name: 'Keep job' })).toHaveCount(0);
+});
+
 test('reassessment completion refreshes the inbox during an earlier poll', async ({ page }) => {
   await page.clock.install();
   let state = 'review';

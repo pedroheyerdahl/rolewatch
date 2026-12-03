@@ -1,6 +1,5 @@
 const paths = {
   person: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM5 20v-1a7 7 0 0 1 14 0v1',
-  trend: 'm3 17 6-6 4 4 7-8m-5 0h5v5',
   theme: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 3v18',
   logout: 'M11 4H4v16h7m-1-8h11m-4-4 4 4-4 4',
   chevronDown: 'm6 9 6 6 6-6',

@@ -1,10 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { appearanceKey, appearanceModes, type Appearance } from './browser-theme';
 import { Popup } from './popup';
 import { WorkspaceIcon } from './workspace-icon';
-import { WorkspaceLink } from './workspace-link';
 
 export type WorkspaceAccount = {
   name: string;
@@ -17,7 +16,6 @@ export function AccountMenu({ account, signOutAction }: {
   signOutAction?: () => Promise<void>;
 }) {
   const [appearance, setAppearance] = useState<Appearance>('system');
-  const trigger = useRef<HTMLElement>(null);
   const label = account?.name ?? 'Account';
   const initials = account?.name.split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
   const themeLabel = appearanceModes.find(({ value }) => value === appearance)?.label;
@@ -42,7 +40,7 @@ export function AccountMenu({ account, signOutAction }: {
   }
 
   return <Popup className="account-menu">
-    <summary ref={trigger} aria-label={account ? `${account.name}, account menu` : 'Account menu'}>
+    <summary aria-label={account ? `${account.name}, account menu` : 'Account menu'}>
       <span className="account-avatar" aria-hidden="true">
         {initials || <WorkspaceIcon name="person" />}
         {account?.photoUrl && <img src={account.photoUrl} alt="" referrerPolicy="no-referrer"
@@ -56,13 +54,6 @@ export function AccountMenu({ account, signOutAction }: {
         <strong>{label}</strong>
         {account ? (account.email !== label && <small>{account.email}</small>) : <small>Local workspace</small>}
       </div>
-      <WorkspaceLink href="/?view=stats" className="account-item" onNavigate={() => {
-        const menu = trigger.current?.closest('details');
-        if (menu) menu.open = false;
-        trigger.current?.focus();
-      }}>
-        <WorkspaceIcon name="trend" />Stats and trends
-      </WorkspaceLink>
       <Popup className="account-theme">
         <summary className="account-item">
           <WorkspaceIcon name="theme" />Theme

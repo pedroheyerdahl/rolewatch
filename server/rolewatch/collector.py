@@ -1,6 +1,6 @@
 """Resolve public board URLs and collect normalized postings."""
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from contextvars import copy_context
 from itertools import batched
 from time import monotonic
@@ -113,8 +113,14 @@ def collect_boards(checks, collect_board, *, check_cancelled=None):
         for batch in batched(checks, 4):
             if check_cancelled:
                 check_cancelled()
-            fetching = {pool.submit(copy_context().run, collect_board, source, **options):
-                        (source, options, monotonic()) for source, options in batch}
+            fetching = {}
+            for source, options in batch:
+                if check_cancelled and source["kind"] == "workday":
+                    call_context = workday.request_context(check_cancelled)
+                else:
+                    call_context = copy_context()
+                future = pool.submit(call_context.run, collect_board, source, **options)
+                fetching[future] = source, options, monotonic()
             for future in as_completed(fetching):
                 source, options, started = fetching[future]
                 postings, failure = _board_result(future)
@@ -124,7 +130,7 @@ def collect_boards(checks, collect_board, *, check_cancelled=None):
                 else:
                     yield source, round((monotonic() - started) * 1000), postings, failure
 
-        retry = workday.retry_context()
+        retry = workday.request_context(check_cancelled, retry=True)
         # Check boards that were blocked by the shared cooldown before retrying its cause.
         for _, source, options, started, earlier in sorted(deferred, key=lambda item: item[0]):
             if check_cancelled:
@@ -155,15 +161,19 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
         rows, error = [], None
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in targets]
-            for future in futures:
-                try:
-                    row = future.result()
-                    if row is not None:
-                        rows.append(row)
-                except (OSError, ValueError) as exc:
-                    if error is None or (isinstance(exc, workday.WorkdayRateLimited)
-                                         and (exc.attempted or not isinstance(error, workday.WorkdayRateLimited))):
-                        error = exc
+            try:
+                for future in futures:
+                    try:
+                        row = future.result()
+                        if row is not None:
+                            rows.append(row)
+                    except (OSError, ValueError) as exc:
+                        if error is None or (isinstance(exc, workday.WorkdayRateLimited)
+                                             and (exc.attempted or not isinstance(error, workday.WorkdayRateLimited))):
+                            error = exc
+            except CancelledError:
+                pool.shutdown(cancel_futures=True)
+                raise
         postings = _normalize_board_rows(source, rows)
         if error:
             if not postings:

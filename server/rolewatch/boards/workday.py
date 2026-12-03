@@ -23,6 +23,7 @@ _WORKDAY_INLINE_RETRY = 15
 _WORKDAY_COOLDOWN = 60
 _WORKDAY_RETRY_WINDOW = 120
 _workday_retry_until = ContextVar("workday_retry_until", default=0.0)
+_check_cancelled = ContextVar("workday_check_cancelled", default=None)
 _workday_ready_at = 0.0
 
 
@@ -34,14 +35,15 @@ class WorkdayRateLimited(HTTPError):
 
 def _fetch_workday(request, timeout):
     global _workday_ready_at
+    check_cancelled = _check_cancelled.get()
     retrying = False
     while True:
         with _WORKDAY_LOCK:
+            if check_cancelled:
+                check_cancelled()
             wait = _workday_ready_at - monotonic()
             inline_wait = _WORKDAY_INLINE_RETRY if retrying else _WORKDAY_INTERVAL
-            if wait <= inline_wait:
-                if wait > 0:
-                    sleep(wait)
+            if wait <= 0:
                 _workday_ready_at = monotonic() + _WORKDAY_INTERVAL
                 try:
                     return source_http.read_response(request, timeout)
@@ -57,10 +59,10 @@ def _fetch_workday(request, timeout):
                         break
                     retrying = True
                     continue
-            if retrying or _workday_ready_at > _workday_retry_until.get():
+            if wait > inline_wait and (retrying or _workday_ready_at > _workday_retry_until.get()):
                 break
-        # A long cooldown shouldn't keep another workspace from deferring its own checks.
-        sleep(wait)
+        # Release the shared request slot while waiting and allow a cancelled run to leave early.
+        sleep(min(wait, 1) if check_cancelled else wait)
     raise WorkdayRateLimited(request.full_url, wait, attempted=retrying)
 
 
@@ -69,9 +71,11 @@ def fetch_json(url, payload=None, *, timeout=25):
     return json.loads(_fetch_workday(request, timeout))
 
 
-def retry_context():
+def request_context(check_cancelled, *, retry=False):
     context = copy_context()
-    context.run(_workday_retry_until.set, monotonic() + _WORKDAY_RETRY_WINDOW)
+    context.run(_check_cancelled.set, check_cancelled)
+    if retry:
+        context.run(_workday_retry_until.set, monotonic() + _WORKDAY_RETRY_WINDOW)
     return context
 
 
@@ -104,6 +108,8 @@ def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=
             if not isinstance(path, str) or not path.startswith("/job/"):
                 raise ValueError("Invalid Workday listing path")
             candidates[path] = row.get("title") if isinstance(row.get("title"), str) else ""
+        if check_cancelled := _check_cancelled.get():
+            check_cancelled()
         skipped = skip_titles(candidates.values()) if skip_titles else set()
         parts, site = urlsplit(board), board.split("/")[-2]
         for path, title in candidates.items():

@@ -11,8 +11,8 @@ from .collector import (DETAIL_BOARDS, PartialBoardRead, ats_lead, canonical_ats
 from .config import DISCOVERY_MAX_INSPECTIONS
 from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError, get_live_pages
-from .store import (check_run_cancelled, db, digest, ingest_posting, lead_suppression, posting_id, profile_data,
-                    record_presence, web_source_id)
+from .store import (RETRYABLE_ASSESSMENT_STATES, check_run_cancelled, db, digest, ingest_posting, lead_suppression,
+                    posting_id, profile_data, record_presence, web_source_id)
 from .telemetry import failure_reason, source_failure_category
 from .web_postings import verify_pages
 
@@ -28,12 +28,14 @@ def _save_leads(conn, run_id, query, leads, *, from_agent=False):
             state = "candidate"
         if from_agent and not suppressed:
             native = "ats:" + posting_key(board["kind"], board["url"], requisition).casefold() if board else None
-            known = conn.execute("""SELECT 1 FROM jobs j WHERE j.duplicate_of IS NULL
+            known = conn.execute("""SELECT 1 FROM jobs j
+                LEFT JOIN assessments a ON a.version=j.current_version
+                WHERE j.duplicate_of IS NULL
                 AND (j.url=%s OR j.identity_keys @> ARRAY[%s]::text[] OR EXISTS (
                     SELECT FROM discovery_leads prior WHERE prior.url=%s AND prior.job_id=j.id))
-                AND (j.status<>'Not applied yet' OR EXISTS (
-                    SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)) LIMIT 1""",
-                (lead["url"], native, lead["url"])).fetchone()
+                AND (j.status<>'Not applied yet' OR (a.state<>ALL(%s) AND EXISTS (
+                    SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board))) LIMIT 1""",
+                (lead["url"], native, lead["url"], list(RETRYABLE_ASSESSMENT_STATES))).fetchone()
             if known:
                 state = "known"
             elif not board or lead.get("needs_offer_match"):
