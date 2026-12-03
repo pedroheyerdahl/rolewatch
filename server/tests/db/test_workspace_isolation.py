@@ -721,6 +721,21 @@ def test_onboarding_uses_saved_profile_and_discovery_history(disposable_database
         assert overview()['onboarding']['hidden']
 
 
+def test_pilot_worker_waits_for_control_schema_upgrade(disposable_database, monkeypatch):
+    with store.db() as conn:
+        conn.execute("""CREATE SCHEMA rolewatch_control;
+            CREATE TABLE rolewatch_control.workspaces (id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)""")
+    monkeypatch.setattr(worker, 'workspace_turn', lambda workspace_id, *_: workspace_id)
+    now = datetime.now(timezone.utc)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        dispatcher = worker.PilotDispatcher(pool, pool)
+        assert dispatcher.dispatch(now, tick=0) == ()
+        store.migrate_hosted()
+        workspace = new_workspace('user_after_control_upgrade')
+        (turn,) = dispatcher.dispatch(now, tick=1)
+        assert turn.result(timeout=8) == workspace
+
+
 def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(disposable_database, monkeypatch):
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo

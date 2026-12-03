@@ -1,6 +1,7 @@
 import { signOut, withAuth } from '@workos-inc/authkit-nextjs';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { Suspense } from 'react';
+import { apiOrigin } from '../../api-upstream';
 import { pilotCallback, pilotEnabled } from '../../auth-mode';
 import Workspace from '../workspace';
 
@@ -14,13 +15,24 @@ async function signOutAction() {
 
 export default async function Home() {
   const signedInMode = pilotEnabled();
-  const user = signedInMode ? (await withAuth()).user : null;
+  const session = signedInMode ? await withAuth() : null;
+  const user = session?.user;
+  let canAdmin = false;
+  if (session?.accessToken) {
+    const access = await fetch(`${apiOrigin()}/api/session/access`, {
+      headers: { authorization: `Bearer ${session.accessToken}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5_000),
+    }).catch(() => null);
+    if (access?.status === 423) redirect('/sign-in?problem=blocked');
+    if (access?.ok) canAdmin = (await access.json()).is_admin === true;
+  }
   const account = user ? {
     name: [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email,
     email: user.email,
     photoUrl: user.profilePictureUrl,
   } : undefined;
   return <Suspense fallback={<main>Loading Rolewatch…</main>}>
-    <Workspace account={account} signOutAction={signedInMode ? signOutAction : undefined} />
+    <Workspace account={account} canAdmin={canAdmin} signOutAction={signedInMode ? signOutAction : undefined} />
   </Suspense>;
 }

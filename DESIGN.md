@@ -55,6 +55,14 @@ and keep native control semantics and visible keyboard focus. Show active
 filter counts and preserve sort when clearing filters. Use brief motion and
 honor reduced-motion preferences.
 
+## Pilot admin
+
+Show Admin in the workspace menu for the pilot admin. Present activity and
+usage in one framed table, with a labeled two-column layout per account on
+phones. Open account details under the selected row. Confirm blocking and
+unblocking in a dialog with a reason. Use the workspace's appearance, type,
+and focus roles.
+
 ## Review the changed flow
 
 Use Impeccable for substantial visual changes or design reviews. For a redesign,

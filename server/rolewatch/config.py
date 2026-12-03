@@ -16,3 +16,30 @@ DISCOVERY_MAX_SECONDS = 240
 
 def model_configured():
     return bool(os.getenv("OPENAI_API_KEY", "").strip())
+
+
+def positive_limit(name):
+    value = os.getenv(name, "")
+    if not value:
+        return None
+    try:
+        limit = int(value)
+    except ValueError:
+        limit = 0
+    if limit <= 0:
+        raise RuntimeError(f"{name} must be a positive integer")
+    return limit
+
+
+def open_signup_cap():
+    return positive_limit("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES")
+
+
+def provider_call_limit(provider):
+    return positive_limit(f"ROLEWATCH_{provider.upper()}_DAILY_CALL_LIMIT")
+
+
+def validate_pilot_limits():
+    limits = [provider_call_limit(provider) for provider in ("openai", "exa")]
+    if open_signup_cap() is not None and None in limits:
+        raise RuntimeError("Open signup requires both OpenAI and Exa daily call limits")
