@@ -71,6 +71,7 @@ export function CriteriaEditor({ active, continueOnSave }: {
   const [addingCountry, setAddingCountry] = useState(false);
   const [suggestionPrompt, setSuggestionPrompt] = useState('');
   const [locationSearch, setLocationSearch] = useState('');
+  const [showTargetError, setShowTargetError] = useState(false);
 
   const save = useMutation({
     mutationFn: ({ criteria }: { criteria: Criteria; returnAfterSave: boolean; submittedFrom: string }) => send<Criteria>('criteria', 'PUT', {
@@ -89,7 +90,9 @@ export function CriteriaEditor({ active, continueOnSave }: {
     },
   });
   const suggestions = useMutation({
-    mutationFn: () => send<{ work: string[]; titles: string[] }>('profile/work-suggestions', 'POST', { prompt: suggestionPrompt }),
+    mutationFn: () => send<{ work: string[]; titles: string[] }>('profile/work-suggestions', 'POST', {
+      prompt: continueOnSave ? '' : suggestionPrompt,
+    }),
     onSuccess: ({ work, titles }) => {
       setDraft(previous => {
         const current = previous ?? queryClient.getQueryData<Criteria>(['criteria']);
@@ -108,7 +111,7 @@ export function CriteriaEditor({ active, continueOnSave }: {
       if (criteriaQuery.isError) void criteriaQuery.refetch();
       if (countries.isError) void countries.refetch();
     }}>Retry</button></> : <p role="status">Loading search preferences…</p>}
-    {active && <CompanySettings />}
+    {active && !continueOnSave && <CompanySettings />}
   </section>;
 
   function onChange(next: Criteria) {
@@ -118,6 +121,11 @@ export function CriteriaEditor({ active, continueOnSave }: {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!busy && !loadingSuggestions) {
+      if (continueOnSave && !terms(criteria.skills).length) {
+        setShowTargetError(true);
+        return;
+      }
+      setShowTargetError(false);
       save.mutate({ criteria, returnAfterSave: !!continueOnSave, submittedFrom: window.location.search });
     }
   };
@@ -139,15 +147,16 @@ export function CriteriaEditor({ active, continueOnSave }: {
     code.toLowerCase() === query || name.toLowerCase().includes(nameQuery)) })).filter(({ matches }) => matches.length);
   const languageOptions = languageCodes.map(code => [code, languageNames.of(code) || code] as const)
     .sort((a, b) => a[1].localeCompare(b[1]));
-  return <section className="page-section">
+  return <section className={continueOnSave ? 'page-section guided-preferences' : 'page-section'}>
     <form id="search-preferences-form" onSubmit={submit}>
       <section className="criteria-group">
         <h3>Search targets</h3>
-        <p>Enter your own targets below or ask AI for suggestions. Rolewatch sends relevant parts of your saved profile and any instructions you enter here to its AI service.</p>
-        <label>What kind of work would you like? (optional)
+        <p>{continueOnSave ? 'Add your own targets or get suggestions. Rolewatch sends relevant parts of your saved profile to its AI service for suggestions.'
+          : 'Enter your own targets below or ask AI for suggestions. Rolewatch sends relevant parts of your saved profile and any instructions you enter here to its AI service.'}</p>
+        {!continueOnSave && <label>What kind of work would you like? (optional)
           <textarea maxLength={2000} disabled={loadingSuggestions} value={suggestionPrompt}
             onChange={event => setSuggestionPrompt(event.target.value)} />
-        </label>
+        </label>}
         <button type="button" className="quiet" disabled={busy || loadingSuggestions} aria-describedby="suggestion-help"
           onClick={() => suggestions.mutate()}>{loadingSuggestions ? 'Generating…' : 'Suggest search targets'}</button>
         <p id="suggestion-help" className="field-help">Suggestions replace the titles and responsibilities in this form. You can edit them before saving.</p>
@@ -157,7 +166,8 @@ export function CriteriaEditor({ active, continueOnSave }: {
           ['titles', 'Role titles', 'Use titles you’d expect to see in a job posting.'],
           ['skills', 'Target responsibilities', 'Add at least one kind of work you want to do, such as building data pipelines.'],
           ['avoid', 'Work to avoid', 'Add duties you’d rule out if they were the main focus of a job.'],
-        ] as const).map(([field, label, help]) => <Tags key={field} label={label} help={help} values={criteria[field]}
+        ] as const).filter(([field]) => !continueOnSave || field !== 'avoid')
+          .map(([field, label, help]) => <Tags key={field} label={label} help={help} values={criteria[field]}
           disabled={loadingSuggestions && field !== 'avoid'}
           onChange={values => onChange({ ...criteria, [field]: values })} />)}</div>
       </section>
@@ -171,26 +181,28 @@ export function CriteriaEditor({ active, continueOnSave }: {
             </select>
           </label>
         </div>
-        <h3>Other countries where you’re authorized to work</h3>
-        {addingCountry ? <div className="brief-add">
-          <select aria-label="Choose an authorized country" autoFocus value="" onChange={event => {
-            if (!event.target.value) return;
-            onChange({ ...criteria, authorized: [...authorized, event.target.value] });
-            setAddingCountry(false);
-          }}>
-            <option value="">Choose a country</option>
-            {availableCountries.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
-          </select>
-          <button type="button" className="quiet" onClick={() => setAddingCountry(false)}>Cancel</button>
-        </div> : <button type="button" className="quiet" disabled={!availableCountries.length}
-          onClick={() => setAddingCountry(true)}>Add country</button>}
-        <div className="brief-chips">{authorized.map(code => <span className="brief-chip" key={code}>
-          {countryNames[code]}<button type="button" aria-label={`Remove ${code} authorization`}
-            onClick={() => onChange({ ...criteria, authorized: authorized.filter(item => item !== code) })}>×</button>
-        </span>)}</div>
+        {!continueOnSave && <>
+          <h3>Other countries where you’re authorized to work</h3>
+          {addingCountry ? <div className="brief-add">
+            <select aria-label="Choose an authorized country" autoFocus value="" onChange={event => {
+              if (!event.target.value) return;
+              onChange({ ...criteria, authorized: [...authorized, event.target.value] });
+              setAddingCountry(false);
+            }}>
+              <option value="">Choose a country</option>
+              {availableCountries.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+            </select>
+            <button type="button" className="quiet" onClick={() => setAddingCountry(false)}>Cancel</button>
+          </div> : <button type="button" className="quiet" disabled={!availableCountries.length}
+            onClick={() => setAddingCountry(true)}>Add country</button>}
+          <div className="brief-chips">{authorized.map(code => <span className="brief-chip" key={code}>
+            {countryNames[code]}<button type="button" aria-label={`Remove ${code} authorization`}
+              onClick={() => onChange({ ...criteria, authorized: authorized.filter(item => item !== code) })}>×</button>
+          </span>)}</div>
+        </>}
         <p className="field-help">For remote roles, Rolewatch checks whether you can work from your country of residence. Jobs with unclear location rules can still appear in your inbox.</p>
       </section>
-      <section className="criteria-group" aria-labelledby="employer-location-heading">
+      {!continueOnSave && <section className="criteria-group" aria-labelledby="employer-location-heading">
         <h3 id="employer-location-heading">Employer headquarters</h3>
         <p>Use this filter to choose where the employer is based. Jobs with unconfirmed headquarters can still appear in your inbox.</p>
         <Popup className="location-picker">
@@ -212,8 +224,8 @@ export function CriteriaEditor({ active, continueOnSave }: {
             </div>
           </div>
         </Popup>
-      </section>
-      <section className="criteria-group">
+      </section>}
+      {!continueOnSave && <section className="criteria-group">
         <h3>Employment and job postings</h3>
         <fieldset className="criteria-checkboxes"><legend>Employment types</legend>
           <p>Leave all unchecked to include every type. Jobs with unclear employment terms can still appear in your inbox.</p>
@@ -239,10 +251,10 @@ export function CriteriaEditor({ active, continueOnSave }: {
           onChange={event => onChange({ ...criteria, exclude_local_payroll: event.target.checked })} />
           Hide jobs requiring local payroll in my country</label>
         <p id="local-payroll-help" className="field-help">AI screening applies this filter when the posting explicitly requires local payroll. Jobs that also offer a contract option in your country can still appear.</p>
-      </section>
-      <PayRange criteria={criteria} onChange={onChange} />
+      </section>}
+      <PayRange criteria={criteria} onChange={onChange} compact={continueOnSave} />
     </form>
-    {active && <CompanySettings>
+    {active && !continueOnSave && <CompanySettings>
       <Tags label="Preferred employers" help="Give companies extra attention in discovery. Use Save search preferences to apply these changes."
         values={preferredEmployers} disabled={busy} onChange={values => {
           setEmployerDraft({ base: savedEmployers, values });
@@ -252,6 +264,8 @@ export function CriteriaEditor({ active, continueOnSave }: {
     <button form="search-preferences-form" disabled={busy || loadingSuggestions} type="submit">
       {busy ? 'Saving…' : continueOnSave ? 'Save and continue' : 'Save search preferences'}
     </button>
+    {continueOnSave && showTargetError && !terms(criteria.skills).length &&
+      <p className="error" role="alert">Add at least one target responsibility before continuing.</p>}
     {save.error && <p className="error" role="alert">{save.error.message}</p>}
     {save.isSuccess && <p className="notice save-feedback" role="status">
       <span className="feedback-check"><WorkspaceIcon name="check" /></span>Search preferences saved.

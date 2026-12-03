@@ -242,6 +242,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
         </div>}
         {busy && action?.section === 'resume-preview' && <p className="resume-progress" role="status">Reading résumé and preparing profile suggestions…</p>}
         {resumeError && <div id="resume-preview-error" className="error" role="alert">{resumeError}</div>}
+        {guidedSetup && !profile.facts.length && !selectedResume && <a className="setup-manual" href="#profile-skills">Add a skill manually</a>}
         {profile.resume && <div className="resume-last-import">
           <span className="resume-filename">Last imported · {profile.resume.filename}</span>
           {!guidedSetup && <WorkspaceLink href="/?view=criteria">Review search preferences</WorkspaceLink>}
@@ -250,7 +251,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
       </>}
     </section>
     {!preview && <>
-    <section className="manual-facts"><h2>Skills you have</h2>
+    <section className="manual-facts"><h2 id="profile-skills" tabIndex={-1}>Skills you have</h2>
       {skills.length ? <ul className="skill-chips" role="list">{skills.map(item =>
         <ProfileChip key={item.id} label={item.name} removeLabel={`Remove ${item.name}`} disabled={busy || dirty}
           onRemove={() => save(profile.facts.filter(fact => fact.id !== item.id), undefined, undefined, 'skills')} />

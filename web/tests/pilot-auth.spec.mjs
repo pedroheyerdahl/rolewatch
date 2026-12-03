@@ -4,7 +4,7 @@ const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
 
 test('pilot protects private pages and APIs before any browser session', async ({ request }) => {
-  const home = await request.get('/', { maxRedirects: 0 });
+  const home = await request.get('/?view=profile', { maxRedirects: 0 });
   expect(home.status()).toBe(307);
   expect(new URL(home.headers().location, home.url()).pathname).toBe('/sign-in');
   expect(home.headers()['cache-control']).toContain('no-store');
@@ -20,11 +20,17 @@ test('pilot protects private pages and APIs before any browser session', async (
 
 test('the invite sign-in and bad callback screens fit mobile Chrome', async ({ page }) => {
   await page.goto('/');
+  await expect(page).toHaveURL(/\/welcome$/);
+  await expect(page.getByRole('heading', { name: 'Job hunt far beyond the usual boards. Your best matches, all in one inbox.' })).toBeVisible();
+  await expect(page.getByText('Example AI match', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Find my matches' }).click();
   await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Continue to sign in' })).toHaveAttribute('href', '/auth/start');
+  await expect(page.getByRole('link', { name: 'Continue with Google' })).toHaveAttribute('href', '/auth/start');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.goto('/auth/callback?code=untrusted&state=untrusted');
   await expect(page.getByRole('alert').filter({ hasText: 'couldn’t sign you in' })).toBeVisible();
+  await page.goto('/sign-in?problem=invite');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Use the Google account that received your Rolewatch invitation.');
 });
 
 test('Railway returns 503 when WorkOS is disabled', async ({ request }) => {

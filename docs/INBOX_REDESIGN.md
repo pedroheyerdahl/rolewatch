@@ -50,7 +50,7 @@ workspace isolation hold and retries avoid duplicate delivery.
 
 The app already has a [workspace sidebar](../web/app/workspace-sidebar.tsx),
 separate [Settings tabs](../web/app/workspace.tsx), a dismissible
-[first-run checklist](../web/app/onboarding-checklist.tsx), and
+[first-search guide](../web/app/first-search.tsx), and
 [grouped source issues](../web/tests/runs.spec.mjs) with technical details
 available on demand. Keep these flows in the regression checks as the design
 changes. Use [screening feedback](../web/app/screening-feedback.tsx) for review of

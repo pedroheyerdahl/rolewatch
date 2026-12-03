@@ -1,7 +1,7 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { jobMetadataQuery } from './api-client';
 import type { JobMetadata } from './types';
@@ -26,7 +26,8 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
   const settingsTab = SETTINGS_TABS.find(({ id }) => id === view);
   const section = settingsTab?.id ?? (view === 'runs' || view === 'feedback' ? view : 'jobs');
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
-  const guidedSetup = searchParams.get('onboarding') === '1';
+  const guidedSetup = (section === 'profile' || section === 'criteria') && searchParams.get('onboarding') === '1';
+  const setupHeading = useRef<HTMLHeadingElement>(null);
   const [totals, setTotals] = useState<JobMetadata['totals']>();
   const { data: metadata } = useQuery({
     ...jobMetadataQuery(),
@@ -41,6 +42,10 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
     if (section === 'criteria') setVisitedCriteria(true);
   }, [section]);
 
+  useEffect(() => {
+    if (guidedSetup) setupHeading.current?.focus();
+  }, [guidedSetup, section]);
+
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
     <WorkspaceSidebar section={section} queue={jobView.id} setup={!!settingsTab} totals={totals ?? metadata?.totals}
@@ -50,11 +55,15 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
         <JobWorkspace key={section === 'jobs' ? jobView.id : section} section={section} jobView={jobView}
           onTotalsChange={setTotals} />
       ) : (
-        <header className="app-toolbar"><div><h1>
-          {settingsTab?.label ?? 'Screening feedback'}
-        </h1></div></header>
+        <header className="app-toolbar"><div>
+          {guidedSetup && <WorkspaceLink className="setup-back" href="/"
+            onNavigate={() => window.scrollTo(0, 0)}>Back to first search</WorkspaceLink>}
+          <h1 ref={setupHeading} tabIndex={guidedSetup ? -1 : undefined}>{guidedSetup && section === 'profile' ? 'Add your experience'
+            : guidedSetup && section === 'criteria' ? 'Confirm your search preferences'
+            : settingsTab?.label ?? 'Screening feedback'}</h1>
+        </div></header>
       )}
-      {settingsTab && <nav className="setup-tabs" aria-label="Settings">{SETTINGS_TABS.map(({ id, label }) =>
+      {settingsTab && !guidedSetup && <nav className="setup-tabs" aria-label="Settings">{SETTINGS_TABS.map(({ id, label }) =>
         <WorkspaceLink key={id} href={`/?view=${id}`} aria-current={section === id ? 'page' : undefined}>{label}</WorkspaceLink>)}</nav>}
       {(visitedProfile || section === 'profile') && <div id="experience" hidden={section !== 'profile'}>
         <ProfileEditor guidedSetup={guidedSetup} active={section === 'profile'} />

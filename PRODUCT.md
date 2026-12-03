@@ -48,6 +48,11 @@ to watch or block.
 Keep the professional Profile, Search preferences, and Schedule in Settings.
 Use the Account menu for appearance and session actions.
 
+Give visitors a clear example of what Rolewatch finds before they sign in.
+Hosted access is by invitation during the pilot. After signing in, guide new
+users through adding experience, confirming their search preferences, and
+running their first search.
+
 **Assess the work and explain the fit.**
 
 Use the full profile and search preferences to explain what the job involves,
