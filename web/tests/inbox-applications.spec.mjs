@@ -35,7 +35,7 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
     return route.fulfill({ json: { status: update.status, event_id: application ? submissionEvent : 43 } });
   });
 
-  await page.goto('/');
+  await page.goto('/app');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   const jobPost = detail.getByRole('link', { name: 'View job post (opens in a new tab)' });
   await expect(jobPost).toHaveAttribute('href', job.posting_url);
@@ -74,7 +74,7 @@ test('a pending application update refreshes the job list and open details after
     return route.fulfill({ json: {} });
   });
   await page.route('**/api/profile', route => route.fulfill({ json: { facts: [], languages: [] } }));
-  await page.goto('/?queue=applications');
+  await page.goto('/app?queue=applications');
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   const statusField = page.getByRole('combobox', { name: 'Job status' });
   await expect(statusField).toHaveValue('Submitted');
@@ -106,7 +106,7 @@ test('shows the current round and keeps the closing stage with a declined applic
     return route.fulfill({ json: { status: job.status, event_id: job.application_event_id } });
   });
 
-  await page.goto('/?queue=applications');
+  await page.goto('/app?queue=applications');
   const card = page.getByRole('button', { name: /Data Engineer/ });
   const status = page.getByRole('combobox', { name: 'Job status' });
   await status.selectOption('Technical interview');
@@ -141,7 +141,7 @@ test('keeps legacy application controls until the API supports closing stages', 
     return route.fulfill({ json: { status: 'Rejected', event_id: 41 } });
   });
 
-  await page.goto('/?queue=applications');
+  await page.goto('/app?queue=applications');
   const status = page.getByRole('combobox', { name: 'Job status' });
   await expect(status).toHaveValue('Submitted');
   await expect(status.getByRole('option', { name: 'Technical interview' })).toHaveCount(0);

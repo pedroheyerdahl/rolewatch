@@ -37,7 +37,7 @@ test('guides a phone user from résumé import through their first search', { ta
     return route.fulfill({ json: { id: 'first-search' } });
   });
 
-  await page.goto('/');
+  await page.goto('/app');
   const checklist = page.getByRole('region', { name: 'Find your first roles' });
   await expect(checklist.getByRole('button', { name: 'Run first search' })).toHaveCount(0);
   await checklist.getByRole('link', { name: 'Add your experience' }).click();
@@ -64,7 +64,7 @@ test('guides a phone user from résumé import through their first search', { ta
   await expect(firstSearch).toBeInViewport();
   await firstSearch.press('Enter');
   await expect(checklist.getByRole('heading', { name: 'Your first search is running' })).toBeVisible();
-  await expect(checklist.getByRole('link', { name: 'View search progress' })).toHaveAttribute('href', '/?view=runs');
+  await expect(checklist.getByRole('link', { name: 'View search progress' })).toHaveAttribute('href', '/app?view=runs');
   phase = 'error';
   await expect(checklist.getByRole('heading', { name: 'Your first search couldn’t finish.' })).toBeVisible({ timeout: 10_000 });
   await checklist.getByRole('button', { name: 'Run search again' }).click();
@@ -75,7 +75,7 @@ test('guides a phone user from résumé import through their first search', { ta
 });
 
 test('clears filters when the inbox has no matches', async ({ page }) => {
-  await page.goto('/?q=filtered');
+  await page.goto('/app?q=filtered');
   const empty = page.getByRole('heading', { name: 'No jobs match these filters' }).locator('..');
   await empty.getByRole('link', { name: 'Clear filters' }).click();
   await expect(page).not.toHaveURL(/q=filtered/);

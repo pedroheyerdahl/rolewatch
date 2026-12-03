@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test('the account menu saves an appearance override and can follow the system again', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
+  await page.goto('/app');
   const account = page.locator('.account-menu > summary');
   const theme = page.locator('.account-theme > summary');
   const root = page.locator('html');
@@ -30,7 +30,7 @@ test('the account menu saves an appearance override and can follow the system ag
 });
 
 test('the account menu keeps workspace Settings separate', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/app');
   const account = page.locator('.account-menu > summary');
   await account.press('Enter');
   const panel = page.locator('.account-panel');

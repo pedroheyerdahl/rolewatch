@@ -134,7 +134,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
     {profileError ? <div className="error" role="alert">{profileError}<button type="button" className="quiet" onClick={() => void profileQuery.refetch()}>Retry</button></div> : <p role="status">Loading profile…</p>}
   </section>;
   const continueSetup = guidedSetup && !dirty && profile.facts.length > 0 && <WorkspaceLink className="button-link"
-    href="/?view=criteria&onboarding=1" onNavigate={() => window.scrollTo(0, 0)}>Review search preferences</WorkspaceLink>;
+    href="/app?view=criteria&onboarding=1" onNavigate={() => window.scrollTo(0, 0)}>Review search preferences</WorkspaceLink>;
   const manualSaveMessage = message && (action?.section === 'skills' || action?.section === 'profile');
   const showGuidedNext = continueSetup && !selectedResume && !manualSaveMessage;
   const skills = profile.facts.filter(fact => fact.id.startsWith('skill-'))
@@ -245,7 +245,7 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
         {guidedSetup && !profile.facts.length && !selectedResume && <a className="setup-manual" href="#profile-skills">Add a skill manually</a>}
         {profile.resume && <div className="resume-last-import">
           <span className="resume-filename">Last imported · {profile.resume.filename}</span>
-          {!guidedSetup && <WorkspaceLink href="/?view=criteria">Review search preferences</WorkspaceLink>}
+          {!guidedSetup && <WorkspaceLink href="/app?view=criteria">Review search preferences</WorkspaceLink>}
         </div>}
         {dirty && <p>Save your profile edits before importing a résumé.</p>}
       </>}

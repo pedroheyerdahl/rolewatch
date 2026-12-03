@@ -3,7 +3,7 @@ import { browseResponse, emptyMetadata, pollingJob, runSummary } from './respons
 
 test('suggestion failures are alerts beside the suggestion action', async ({ page }) => {
   await page.route('**/api/profile/work-suggestions', route => route.fulfill({ status: 503, json: { detail: 'Suggestions unavailable' } }));
-  await page.goto('/?view=criteria');
+  await page.goto('/app?view=criteria');
   const section = page.getByRole('button', { name: 'Suggest search targets' }).locator('..');
   await section.getByRole('button', { name: 'Suggest search targets' }).click();
   await expect(section.getByRole('alert')).toHaveText('Suggestions unavailable');
@@ -16,7 +16,7 @@ test('schedule feedback follows save and clears when the form changes', async ({
     if (route.request().method() === 'GET') return route.fulfill({ json: { mode: 'daily', times: [], timezone: null } });
     return fail ? route.fulfill({ status: 422, json: { detail: 'Invalid schedule' } }) : route.fulfill({ json: route.request().postDataJSON() });
   });
-  await page.goto('/?view=schedule');
+  await page.goto('/app?view=schedule');
   const form = page.locator('.schedule form');
   await form.getByRole('button', { name: 'Save schedule' }).click();
   await expect(form.getByRole('alert')).toHaveText('Invalid schedule');
@@ -32,7 +32,7 @@ test('schedule feedback follows save and clears when the form changes', async ({
 test('company failures appear in the section that failed', async ({ page }) => {
   await page.route('**/api/companies/watch', route => route.fulfill({ status: 422, json: { detail: 'Watch failed' } }));
   await page.route('**/api/companies/block', route => route.fulfill({ status: 422, json: { detail: 'Block failed' } }));
-  await page.goto('/?view=criteria');
+  await page.goto('/app?view=criteria');
   const watch = page.getByRole('region', { name: 'Companies to watch' });
   const block = page.getByRole('region', { name: 'Companies to avoid' });
   await watch.getByLabel('Company name').fill('Example');
@@ -50,7 +50,7 @@ test('duplicate profile skills show feedback beside the relevant input', async (
     const profile = await response.json();
     return route.fulfill({ json: { ...profile, facts: [{ id: 'skill-test', text: 'Skill: Python' }], missing_skills: ['COBOL'] } });
   });
-  await page.goto('/?view=profile');
+  await page.goto('/app?view=profile');
   const skill = page.getByLabel('Add a skill', { exact: true });
   await skill.fill('Python');
   await page.getByRole('button', { name: 'Add skill', exact: true }).click();
@@ -67,7 +67,7 @@ test('failed job actions show the error in job details without a misleading refr
   await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([pollingJob]) }));
   await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: pollingJob }));
   await page.route(`**/api/jobs/${pollingJob.id}/skip`, route => route.fulfill({ status: 503, json: { detail: 'Skip failed' } }));
-  await page.goto('/');
+  await page.goto('/app');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Skip role' }).click();
@@ -80,7 +80,7 @@ test('feedback history can recover after a load failure', async ({ page }) => {
   await page.route('**/api/screening-feedback', route => unavailable
     ? route.fulfill({ status: 503, json: { detail: 'Feedback unavailable' } })
     : route.fulfill({ json: { entries: [] } }));
-  await page.goto('/?view=feedback');
+  await page.goto('/app?view=feedback');
   const alert = page.getByRole('alert').filter({ hasText: 'Feedback unavailable' });
   await expect(alert).toBeVisible();
   await expect(alert).toHaveClass(/\berror\b/);
@@ -95,7 +95,7 @@ test('company removal failures appear by the affected row', async ({ page }) => 
   } }));
   await page.route('**/api/sources/example', route => route.fulfill({ status: 503, json: { detail: 'Remove failed' } }));
   await page.route('**/api/companies/block', route => route.fulfill({ status: 503, json: { detail: 'Unblock failed' } }));
-  await page.goto('/?view=criteria');
+  await page.goto('/app?view=criteria');
   const watched = page.getByRole('button', { name: 'Stop watching Watched Example' }).locator('xpath=ancestor::li');
   await watched.getByRole('button').click();
   await expect(watched.getByRole('alert')).toHaveText('Remove failed');

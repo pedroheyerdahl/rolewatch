@@ -29,26 +29,26 @@ export function WorkspaceSidebar({ section, queue, setup, totals, account, canAd
 
   const navigation = (onNavigate?: () => void) => <nav className="app-nav" aria-label="Workspace">
       <div className="nav-links">
-        {JOB_VIEWS.map(({ id, label, icon }) => <WorkspaceLink key={id} href={id === 'review' ? '/' : `/?queue=${id}`}
+        {JOB_VIEWS.map(({ id, label, icon }) => <WorkspaceLink key={id} href={id === 'review' ? '/app' : `/app?queue=${id}`}
           aria-current={section === 'jobs' && queue === id ? 'page' : undefined} onNavigate={onNavigate}>
           <span className="nav-label"><WorkspaceIcon name={icon} />{label}</span>
           {totals && <span className="nav-count">{totals[id]}</span>}
         </WorkspaceLink>)}
         <hr className="nav-divider" />
-        <WorkspaceLink href="/?view=runs" aria-current={section === 'runs' ? 'page' : undefined} onNavigate={onNavigate}>
+        <WorkspaceLink href="/app?view=runs" aria-current={section === 'runs' ? 'page' : undefined} onNavigate={onNavigate}>
           <span className="nav-label"><WorkspaceIcon name="history" />Search runs</span>
         </WorkspaceLink>
-        <WorkspaceLink href="/?view=profile" aria-current={setup ? 'page' : undefined} onNavigate={onNavigate}>
+        <WorkspaceLink href="/app?view=profile" aria-current={setup ? 'page' : undefined} onNavigate={onNavigate}>
           <span className="nav-label"><WorkspaceIcon name="settings" />Settings</span>
         </WorkspaceLink>
-        {canAdmin && <WorkspaceLink href="/?view=admin" aria-current={section === 'admin' ? 'page' : undefined} onNavigate={onNavigate}>
+        {canAdmin && <WorkspaceLink href="/app?view=admin" aria-current={section === 'admin' ? 'page' : undefined} onNavigate={onNavigate}>
           <span className="nav-label"><WorkspaceIcon name="shield" />Admin</span>
         </WorkspaceLink>}
       </div>
     </nav>;
 
   return <aside className="app-sidebar">
-    <WorkspaceLink className="brand" href="/"><span className="brand-mark" aria-hidden="true">◎</span>Rolewatch</WorkspaceLink>
+    <WorkspaceLink className="brand" href="/app"><span className="brand-mark" aria-hidden="true">◎</span>Rolewatch</WorkspaceLink>
     {navigation()}
     <button type="button" className="quiet workspace-menu-trigger" aria-haspopup="dialog" aria-controls="workspace-menu"
       onClick={(event) => {

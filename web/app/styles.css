@@ -140,29 +140,8 @@ body:has(.workspace-drawer[open]) { overflow:hidden; }
 .public-header { display:flex; align-items:center; min-height:72px; border-bottom:1px solid var(--line); }
 .public-header .brand { margin:0; }
 .public-header .brand-mark { width:32px; height:32px; font-size:25px; }
-.welcome {
-  display:grid; grid-template-columns:minmax(0,1.08fr) minmax(0,1fr); align-items:center;
-  gap:clamp(28px,6vw,88px); padding-block:clamp(56px,10vw,136px);
-}
-.welcome h1 { font-size:clamp(38px,4.1vw,58px); line-height:1.02; letter-spacing:-.04em; text-wrap:balance; }
-.welcome h1 em { display:block; color:var(--accent); font-style:normal; }
-.welcome-intro > p,.sign-in-panel > p { color:var(--muted); line-height:1.6; }
-.welcome-intro > p { font-size:clamp(16px,1.5vw,19px); max-width:43ch; margin:20px 0 26px; }
+.sign-in-panel > p { color:var(--muted); line-height:1.6; }
 .public-shell .button-link { min-height:44px; padding-inline:18px; }
-.welcome-intro > .entry-note { margin:10px 0 0; font-size:var(--text-control); }
-.welcome-example { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-panel); overflow:hidden; }
-.welcome-example-label { display:flex; align-items:center; gap:8px; padding:12px 20px; background:var(--sidebar); border-bottom:1px solid var(--line); font-weight:650; font-size:var(--text-control); }
-.welcome-example .workspace-icon { flex:none; color:var(--accent); }
-.welcome-example-body { padding:clamp(20px,3vw,32px); }
-.welcome-example-body > p { color:var(--muted); font-weight:650; }
-.welcome-example-body h2 { margin-top:5px; font-size:clamp(24px,3vw,35px); line-height:1.12; text-wrap:balance; }
-.welcome-example dl { margin:18px 0 0; }
-.welcome-example dl > div { border-top:1px solid var(--line); padding:11px 0; }
-.welcome-example dt { display:flex; gap:6px; align-items:center; font-weight:700; }
-.welcome-example dd { margin:2px 0 0 22px; color:var(--muted); font-size:var(--text-control); }
-.welcome-example-fit { border-top:1px solid var(--line); padding-top:16px; }
-.welcome-example-fit h3 { font-size:var(--text-control); }
-.welcome-example-fit p { margin-top:4px; color:var(--muted); font-size:var(--text-control); }
 .public-shell:has(> .sign-in) { display:flex; flex-direction:column; min-height:100dvh; }
 .sign-in { width:min(100%,416px); margin:auto; padding-block:clamp(16px,4dvh,32px); text-align:center; }
 .sign-in-panel {
@@ -176,10 +155,6 @@ body:has(.workspace-drawer[open]) { overflow:hidden; }
 .sign-in-back {
   display:inline-flex; align-items:center; min-height:44px; margin-top:8px;
   font-size:var(--text-control); text-underline-offset:3px;
-}
-@media(max-width:760px) {
-  .welcome { grid-template-columns:1fr; padding-block:36px; }
-  .welcome h1 { max-width:16ch; }
 }
 .account-menu { position:relative; z-index:5; margin-top:12px; --popup-offset:4px; }
 .account-menu > summary {

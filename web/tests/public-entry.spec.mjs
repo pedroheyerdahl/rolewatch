@@ -1,0 +1,47 @@
+import { expect, test } from '@playwright/test';
+
+test('the root shows the landing page and opens the workspace at /app', async ({ page, baseURL }) => {
+  await page.goto('/?utm_source=test');
+  await expect(page).toHaveURL(new URL('/?utm_source=test', baseURL).href);
+  await expect(page.getByRole('heading', { name: /Job hunt far beyond the usual boards/ })).toBeVisible();
+  const diagram = page.getByRole('figure', { name: /^Your résumé and search brief guide adaptive search/ });
+  await diagram.scrollIntoViewIfNeeded();
+  await expect.poll(() => diagram.locator('.flow-pulse').first().evaluate(path => getComputedStyle(path).animationName)).not.toBe('none');
+  await page.getByRole('navigation', { name: 'Account' }).getByRole('link', { name: 'Open workspace' }).click();
+  await expect(page).toHaveURL(/\/app$/);
+  await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+});
+
+test('walkthroughs autoplay and offer manual playback if blocked', async ({ page }) => {
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    let clicked = false;
+    document.addEventListener('click', () => { clicked = true; }, true);
+    HTMLMediaElement.prototype.play = function () {
+      return !clicked && this.src.includes('/management-')
+        ? Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError')) : play.call(this);
+    };
+  });
+  await page.goto('/');
+  const setup = page.getByRole('figure', { name: /setup and first search recording/ }).locator('video[loop][playsinline]');
+  const management = page.getByRole('figure', { name: /match and application management recording/ });
+  const video = management.locator('video[loop][playsinline]');
+  await setup.scrollIntoViewIfNeeded();
+  await expect(setup).toHaveJSProperty('muted', true);
+  await expect.poll(() => setup.evaluate(element => element.currentTime)).toBeGreaterThan(0);
+  await video.scrollIntoViewIfNeeded();
+  await management.getByRole('button', { name: 'Play walkthrough', exact: true }).click();
+  await expect.poll(() => video.evaluate(element => element.currentTime)).toBeGreaterThan(0);
+  await management.getByRole('button', { name: 'Pause walkthrough', exact: true }).click();
+  await expect(video).toHaveJSProperty('paused', true);
+  await expect(management.getByRole('button', { name: 'Resume walkthrough', exact: true })).toBeVisible();
+});
+
+test('old landing and workspace links redirect without losing their query parameters', async ({ request }) => {
+  for (const [from, to] of [['/welcome?utm_source=test', '/?utm_source=test'], ['/?view=criteria&onboarding=1', '/app?view=criteria&onboarding=1']]) {
+    const response = await request.get(from, { maxRedirects: 0 });
+    expect(response.status()).toBe(307);
+    expect(response.headers()['cache-control']).toContain('no-store');
+    expect(new URL(response.headers().location, response.url()).href).toBe(new URL(to, response.url()).href);
+  }
+});

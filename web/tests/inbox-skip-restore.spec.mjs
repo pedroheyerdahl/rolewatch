@@ -33,7 +33,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
     skipped = decision_id === 3;
     return route.fulfill({ json: { undone: true } });
   });
-  await page.goto('/');
+  await page.goto('/app');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   const dialog = page.getByRole('dialog', { name: 'Skip this role?' });
   await detail.getByRole('combobox', { name: 'Job status' }).selectOption('Decided not to apply');
@@ -94,7 +94,7 @@ test('restores a screened job in one click and shows its original evidence', asy
     job = inReview;
     return route.fulfill({ json: { decision_id: 1 } });
   });
-  await page.goto('/?queue=screened_out');
+  await page.goto('/app?queue=screened_out');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await detail.getByRole('button', { name: 'Restore to inbox', exact: true }).click();
   const restored = page.getByRole('status').filter({ hasText: 'Restored to Job inbox.' });
@@ -111,7 +111,7 @@ test('screening feedback displays the reason and evidence', async ({ page }) => 
   await page.route('**/api/screening-feedback', route => route.fulfill({ json: { entries: [
     { id: 1, title: 'Data Engineer', company: 'Example', action: 'skip', source: 'review', reason: 'possible-duplicate', evidence },
   ] } }));
-  await page.goto('/?queue=skipped');
+  await page.goto('/app?queue=skipped');
   await page.getByRole('link', { name: 'Screening feedback' }).click();
   await expect(page.getByText('Skipped · Possible duplicate')).toBeVisible();
   await expect(page.getByText(`Decision evidence: ${evidence.reason}`)).toBeVisible();
@@ -139,7 +139,7 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   });
   await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: currentJob() }));
   await page.route('**/api/profile', route => route.fulfill({ json: { facts: [], languages: [] } }));
-  await page.goto('/');
+  await page.goto('/app');
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   const moved = page.getByRole('status').filter({ hasText: 'Moved to Skipped.' });
   await page.getByRole('button', { name: 'Skip', exact: true }).click();

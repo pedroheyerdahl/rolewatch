@@ -4,5 +4,5 @@ import { pilotCallback, pilotEnabled } from '../../../auth-mode';
 
 export async function GET() {
   if (!pilotEnabled()) notFound();
-  redirect(await getSignInUrl({ redirectUri: pilotCallback().href, returnTo: '/' }));
+  redirect(await getSignInUrl({ redirectUri: pilotCallback().href }));
 }

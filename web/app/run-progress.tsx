@@ -64,8 +64,8 @@ export function RunProgress({ run, latest, earlierPending, onCancel, onScreening
       </button>}
       {onCancel && <button type="button" className="quiet" disabled={busy} onClick={onCancel}>Cancel run</button>}
     </div>}
-    {latest && finishedSearch && hasResults && <WorkspaceLink className="button-link" href="/">Open job inbox</WorkspaceLink>}
-    {latest && run.phase === 'ready' && !hasResults && <WorkspaceLink className="button-link quiet" href="/?view=criteria">
+    {latest && finishedSearch && hasResults && <WorkspaceLink className="button-link" href="/app">Open job inbox</WorkspaceLink>}
+    {latest && run.phase === 'ready' && !hasResults && <WorkspaceLink className="button-link quiet" href="/app?view=criteria">
       Review search preferences
     </WorkspaceLink>}
     <details className="run-details">
