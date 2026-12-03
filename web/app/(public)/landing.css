@@ -9,13 +9,16 @@
 .public-header { justify-content: space-between; gap: 10px; }
 .auth-links { display: flex; align-items: center; gap: clamp(5px,1.6vw,15px); }
 .auth-links a { white-space: nowrap; }
-.sign-in-link { display: inline-flex; align-items: center; min-height: 44px; padding: 6px 7px; color: var(--ink); text-decoration: none; font-weight: 650; }
-.sign-in-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+.auth-links .sign-in-link { background: transparent; border-color: var(--control-line); color: var(--ink); }
+.auth-links .sign-in-link:hover { background: var(--hover-surface); }
 .hero { position: relative; isolation: isolate; padding: clamp(45px,6.4vw,100px) 0 clamp(50px,6.7vw,105px); }
-.hero::before { content: ''; position: absolute; z-index: -1; inset: 19% 0 0; background: linear-gradient(180deg,transparent,var(--sidebar)); }
 .landing-dot-orbit {
-  position: absolute; z-index: -1; inset: 0; pointer-events: none; overflow: clip;
-  mask-image: radial-gradient(ellipse 54% 43% at 50% 46%,#0004 27%,#000 100%);
+  position: absolute; z-index: -1; inset: 0; max-width: 100rem; margin-inline: auto;
+  pointer-events: none; overflow: clip;
+  mask-image: linear-gradient(to right,transparent,#000 16% 84%,transparent),
+    linear-gradient(to bottom,transparent,#000 18% 76%,transparent),
+    radial-gradient(ellipse 54% 43% at 50% 46%,#0004 27%,#000 100%);
+  mask-composite: intersect;
 }
 .orbit-pause { position: absolute; right: clamp(16px,4.5vw,72px); bottom: 10px; }
 @media (max-width: 600px) {
@@ -55,7 +58,9 @@
   .demo-steps { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 12px; margin-top: 14px; }
 }
 @media (max-width: 600px) {
-  .public-header { min-height: 61px; }
+  .public-header { min-height: 61px; gap: 8px; }
+  .public-header .brand { gap: 7px; font-size: 20px; }
+  .public-header .brand-mark { width: 28px; height: 28px; font-size: 22px; }
   .auth-links .primary { padding-inline: 10px; }
   .auth-links { font-size: var(--text-meta); }
   .hero-copy { text-align: left; }

@@ -70,6 +70,33 @@ test('reduced motion keeps Dot Orbit still while the pointer moves', async ({ pa
   await expect(page.getByRole('button', { name: 'Pause background animation' })).toBeHidden();
 });
 
+test('the dot field fades into the landing page background at each edge', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await page.goto('/');
+  await expect(page.locator('.landing-dot-orbit canvas')).toBeVisible();
+  const screenshot = await page.locator('.hero').screenshot();
+  const edgeDifference = await page.evaluate(async png => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    const { width, height } = image;
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const background = getComputedStyle(document.querySelector('.landing')).backgroundColor.match(/\d+/g).map(Number);
+    // Fractional layout rounding can include the next section's border in the final row.
+    const edges = [
+      context.getImageData(0, 0, width, 1), context.getImageData(0, height - 2, width, 1),
+      context.getImageData(0, 0, 1, height - 1), context.getImageData(width - 1, 0, 1, height - 1),
+    ];
+    return Math.max(...edges.map(({ data }) => data.reduce((max, channel, index) => index % 4 === 3
+      ? max : Math.max(max, Math.abs(channel - background[index % 4])), 0)));
+  }, screenshot.toString('base64'));
+  expect(edgeDifference).toBeLessThanOrEqual(1);
+});
+
 test('the root shows the landing page and opens the workspace at /app', async ({ page, baseURL }) => {
   await page.goto('/?utm_source=test');
   await expect(page).toHaveURL(new URL('/?utm_source=test', baseURL).href);
