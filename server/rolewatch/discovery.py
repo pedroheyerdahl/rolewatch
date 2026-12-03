@@ -263,6 +263,7 @@ def discovery_run(run):
                             ON CONFLICT DO NOTHING""", (run["id"], run["id"])).rowcount
             if rechecks:
                 conn.execute("UPDATE runs SET seen=seen+%s WHERE id=%s", (rechecks, run["id"]))
+    discovery_leads.queue_board_rechecks(run["id"])
     # Resume interrupted inspections and process independent source refreshes.
     stop_failure = next((r for r in receipts if r.get("stop")), None)
     run_agent = use_exa and "agent:done" not in finished

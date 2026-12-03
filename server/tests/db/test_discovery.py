@@ -492,7 +492,18 @@ def test_search_recovers_a_web_opening_with_current_criteria(search_stack, monke
 def test_discovery_paths_share_one_read_per_board(search_stack, configure_preferred, monkeypatch, conn):
     client, calls = search_stack
     configure_preferred(["Fixture"])
-    board_leads = LEADS[1:] + [
+    closed_url = "https://jobs.ashbyhq.com/fixture/closed"
+    closed = dict(POSTING, url=closed_url, key="ashby:api.ashbyhq.com:fixture:closed", raw={"id": "closed"})
+    with monkeypatch.context() as seed:
+        seed.setattr(discovery_leads, "collect", lambda _: [closed])
+        original = verify_discovery_leads(conn, closed_url)
+    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}' WHERE run_id=%s""",
+                 (original,))
+    settle_run(conn, original)
+    conn.execute("UPDATE job_sources SET last_seen_at=now()-interval '8 days'")
+    assert client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
+
+    board_leads = [dict(LEADS[0], url=closed_url), *LEADS[1:]] + [
         {"url": f"https://jobs.ashbyhq.com/fixture/stale-{i}", "title": "Stale opening", "highlight": ""}
         for i in range(20)
     ]
@@ -520,6 +531,7 @@ def test_discovery_paths_share_one_read_per_board(search_stack, configure_prefer
     assert states[POSTING["url"]] == "verified"
     assert all(states[lead["url"]] == "not_listed" for lead in board_leads)
     assert sorted(states[lead["url"]] for lead in web_leads) == ["candidate", "candidate", "unverified"]
+    assert not client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
     assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/fixture"]
 
 
@@ -832,6 +844,56 @@ def test_exa_stop_skips_remaining_web_requests_and_still_checks_boards(search_st
     assert len(states) == 11 and inspected
     assert all(row == {"state": "board_unavailable", "error": "Rate limited", "failure_category": "rate_limited"}
                for row in inspected)
+
+
+def test_board_rechecks_limit_the_batch_and_rotate_after_failed_reads(search_stack, monkeypatch, conn):
+    client, _ = search_stack
+    postings = [{**POSTING, "url": f"{POSTING['url']}-{i:02}", "key": f"{POSTING['key']}-{i:02}",
+                 "title": f"AI Engineer {i}",
+                 "raw": {"id": f"exact-{i:02}"}} for i in range(12)]
+    monkeypatch.setattr(discovery_leads, "collect", lambda _: postings)
+    original = verify_discovery_leads(conn, *(posting["url"] for posting in postings))
+    conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (original,))
+    settle_run(conn, original)
+    fresh = digest(postings[-1]["key"])[:24]
+    conn.execute("UPDATE job_sources SET last_seen_at=now()-interval '8 days' WHERE job_id<>%s", (fresh,))
+
+    monkeypatch.delenv("EXA_API_KEY")
+    monkeypatch.setattr(discovery_leads, "collect", lambda _: _raise(OSError("Board unavailable")))
+    first = start_search(client, conn)
+    worker.process_run(first)
+    worker.process_run(first)  # Reloading a finished batch must not add more rechecks to the same run.
+    second = start_search(client, conn)
+    worker.process_run(second)
+
+    for run, batch in [(first, postings[:10]), (second, postings[10:11])]:
+        rows = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s", (run["id"],)).fetchall()
+        assert {row["url"]: row["state"] for row in rows} == dict.fromkeys((p["url"] for p in batch), "board_unavailable")
+    assert conn.execute("SELECT count(*) AS count FROM job_sources WHERE on_board").fetchone()["count"] == len(postings)
+
+
+def test_search_rechecks_each_unwatched_source_after_an_opening_moves(search_stack, monkeypatch, conn):
+    client, _ = search_stack
+    posting = {**POSTING, "application_url": "https://fixture.example/apply/engineer"}
+    moved_url = "https://jobs.ashbyhq.com/moved-fixture/new"
+    moved = {**posting, "key": "ashby:api.ashbyhq.com:moved-fixture:new",
+             "url": "https://fixture.example/careers/engineer", "raw": {"id": "new"}}
+    for lead, listed in [(POSTING["url"], posting), (moved_url, moved)]:
+        monkeypatch.setattr(discovery_leads, "collect", lambda _, listed=listed: [listed])
+        original = verify_discovery_leads(conn, lead)
+        conn.execute("UPDATE assessments SET state='complete'")
+        settle_run(conn, original)
+    assert conn.execute("SELECT url FROM jobs").fetchall() == [{"url": moved["url"]}]
+    conn.execute("UPDATE job_sources SET last_seen_at=now()-interval '8 days'")
+
+    monkeypatch.delenv("EXA_API_KEY")
+    monkeypatch.setattr(discovery_leads, "collect", lambda _: [])
+    run = start_search(client, conn)
+    worker.process_run(run)
+
+    rows = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s", (run["id"],)).fetchall()
+    assert {row["url"]: row["state"] for row in rows} == dict.fromkeys([POSTING["url"], moved_url], "not_listed")
+    assert not conn.execute("SELECT 1 FROM job_sources WHERE on_board").fetchone()
 
 
 def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, monkeypatch, conn):

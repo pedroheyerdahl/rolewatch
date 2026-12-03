@@ -78,6 +78,57 @@ def remaining_inspections(receipts, limit):
                               if not receipt["id"].startswith("preferred:")))
 
 
+def queue_board_rechecks(run_id):
+    with db() as conn:
+        check_run_cancelled(conn, run_id, lock=True)
+        # Materialize aging sources so a small sources table cannot lead to repeated history scans.
+        rows = conn.execute("""WITH aging AS MATERIALIZED (
+                SELECT j.id,j.url,j.title,j.company,js.source_id,js.last_seen_at,
+                       lower(COALESCE(j.posting#>>'{raw,id}',j.posting#>>'{raw,shortcode}')) AS requisition
+                FROM job_sources js JOIN jobs j ON j.id=js.job_id
+                LEFT JOIN sources s ON s.id=js.source_id
+                WHERE js.on_board AND js.source_id NOT LIKE 'web:%%' AND s.id IS NULL
+                  AND j.status='Not applied yet' AND j.duplicate_of IS NULL
+                  AND js.last_seen_at<=now()-interval '7 days'
+                  AND NOT EXISTS (SELECT FROM discovery_leads
+                    WHERE run_id=%s AND query='Unwatched board recheck')
+            ), origins AS (
+                SELECT DISTINCT ON (j.id,j.source_id,l.board->>'url')
+                       l.url,l.board,l.requisition,j.title,j.company,j.source_id,j.last_seen_at
+                FROM aging j JOIN discovery_leads l ON l.job_id=j.id JOIN runs r ON r.id=l.run_id
+                WHERE l.board IS NOT NULL AND l.state IN ('verified','known')
+                ORDER BY j.id,j.source_id,l.board->>'url', (l.url=j.url) DESC,
+                         (l.requisition=j.requisition) DESC NULLS LAST, r.created_at DESC,l.url
+            ), rechecks AS (
+                SELECT l.board->>'url' AS board_url,l.requisition,
+                       max(COALESCE(r.collection_started_at,r.created_at)) AS attempted_at
+                FROM discovery_leads l JOIN runs r ON r.id=l.run_id
+                WHERE l.query='Unwatched board recheck' GROUP BY l.board->>'url',l.requisition
+            )
+            SELECT o.url,o.title,o.company,o.board,o.requisition,o.source_id
+            FROM origins o
+            LEFT JOIN rechecks a ON a.board_url=o.board->>'url' AND a.requisition=o.requisition
+            WHERE GREATEST(o.last_seen_at,a.attempted_at)<=now()-interval '7 days'
+              AND NOT EXISTS (SELECT FROM discovery_leads current WHERE current.run_id=%s AND current.url=o.url)
+            ORDER BY GREATEST(o.last_seen_at,a.attempted_at),o.url""", (run_id, run_id))
+        # Use each board's saved requisition, including when the job now links elsewhere.
+        leads = {}
+        for row in rows:
+            url, board = row["url"], row["board"]
+            if url in leads or digest(board["url"])[:20] != row["source_id"]:
+                continue
+            if lead_suppression(conn, url, row["company"]):
+                continue
+            leads[url] = (run_id, url, row["title"], Jsonb(board), row["requisition"])
+            if len(leads) == 10:
+                break
+        if leads:
+            with conn.cursor() as cursor:
+                cursor.executemany("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state)
+                    VALUES (%s,%s,%s,'','Unwatched board recheck',%s,%s,'pending')""", list(leads.values()))
+            _update_seen(conn, run_id)
+
+
 def verify_web_leads(run_id, stop_failure=None, *, urls=None, receipts=None, deadline=None,
                      inspection_limit=DISCOVERY_MAX_INSPECTIONS, company_receipt=None):
     with db() as conn:
