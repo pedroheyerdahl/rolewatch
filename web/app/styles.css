@@ -146,7 +146,7 @@ body:has(.workspace-drawer[open]) { overflow:hidden; }
 }
 .welcome h1 { font-size:clamp(38px,4.1vw,58px); line-height:1.02; letter-spacing:-.04em; text-wrap:balance; }
 .welcome h1 em { display:block; color:var(--accent); font-style:normal; }
-.welcome-intro > p,.sign-in > p { color:var(--muted); line-height:1.6; }
+.welcome-intro > p,.sign-in-panel > p { color:var(--muted); line-height:1.6; }
 .welcome-intro > p { font-size:clamp(16px,1.5vw,19px); max-width:43ch; margin:20px 0 26px; }
 .public-shell .button-link { min-height:44px; padding-inline:18px; }
 .welcome-intro > .entry-note { margin:10px 0 0; font-size:var(--text-control); }
@@ -163,12 +163,20 @@ body:has(.workspace-drawer[open]) { overflow:hidden; }
 .welcome-example-fit { border-top:1px solid var(--line); padding-top:16px; }
 .welcome-example-fit h3 { font-size:var(--text-control); }
 .welcome-example-fit p { margin-top:4px; color:var(--muted); font-size:var(--text-control); }
-.sign-in { width:min(100%,440px); margin:clamp(48px,11vh,112px) auto; }
-.sign-in h1 { font-size:clamp(32px,5vw,46px); line-height:1.08; }
-.sign-in > p { margin:14px 0 24px; }
-.sign-in > .error { color:var(--error-ink); }
-.sign-in > .entry-note { margin:10px 0 0; font-size:var(--text-control); }
-.sign-in-back { display:block; width:fit-content; margin-top:16px; padding-block:8px; }
+.public-shell:has(> .sign-in) { display:flex; flex-direction:column; min-height:100dvh; }
+.sign-in { width:min(100%,416px); margin:auto; padding-block:clamp(16px,4dvh,32px); text-align:center; }
+.sign-in-panel {
+  padding:clamp(24px,5vw,40px); border:1px solid var(--line);
+  border-radius:var(--radius-frame); background:var(--surface);
+}
+.sign-in h1 { font-size:clamp(26px,5vw,32px); text-wrap:balance; }
+.sign-in-panel > p { margin-top:12px; text-wrap:balance; }
+.sign-in-panel > .error { display:block; margin-bottom:0; color:var(--error-ink); }
+.sign-in-panel .button-link { width:100%; margin-top:24px; }
+.sign-in-back {
+  display:inline-flex; align-items:center; min-height:44px; margin-top:8px;
+  font-size:var(--text-control); text-underline-offset:3px;
+}
 @media(max-width:760px) {
   .welcome { grid-template-columns:1fr; padding-block:36px; }
   .welcome h1 { max-width:16ch; }
