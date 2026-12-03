@@ -77,7 +77,9 @@ def _resolve_token(header: str):
 
 
 async def authenticated_workspace(request: Request):
-    if not pilot_enabled() or (request.method == "GET" and request.url.path == "/api/health"):
+    if not pilot_enabled() or (request.method, request.url.path) in {
+        ("GET", "/api/health"), ("POST", "/internal/invite-requests"),
+    }:
         yield
         return
     try:

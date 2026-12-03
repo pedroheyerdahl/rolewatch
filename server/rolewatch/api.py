@@ -35,7 +35,7 @@ from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, SCREENING_BUDGET_DEFERRED,
                     SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK, STATUSES, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, connection_pool,
-                    db, enqueue_run, inbox_onboarding, initialize, profile_data, record_presence, record_status,
+                    db, enqueue_run, inbox_onboarding, initialize, profile_data, record_invite_request, record_presence, record_status,
                     require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule, settle_run,
                     version_posting, _workspace_schema)
 
@@ -669,6 +669,17 @@ class WorkspaceInvitationRequest(BaseModel):
     email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)]
 
 
+@app.post("/internal/invite-requests", status_code=201)
+def request_pilot_invitation(invitation: WorkspaceInvitationRequest):
+    if not pilot_enabled() or open_signup_cap() is not None:
+        raise HTTPException(404)
+    try:
+        record_invite_request(invitation.email)
+    except ValueError:
+        raise HTTPException(422, "Enter a valid email address.") from None
+    return {"ok": True}
+
+
 @app.post("/api/admin/invitations", dependencies=[Depends(require_admin)])
 def invite_workspace_user(invitation: WorkspaceInvitationRequest):
     try:
@@ -722,8 +733,15 @@ def admin_workspaces(request: Request):
                 SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=i.email
             ) ORDER BY i.email
         """)]
+        invite_requests = conn.execute("""
+            SELECT r.email, r.requested_at FROM rolewatch_control.invite_requests r
+            WHERE NOT EXISTS (SELECT 1 FROM rolewatch_control.invitations i WHERE i.email=r.email)
+              AND NOT EXISTS (SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=r.email)
+            ORDER BY r.requested_at, r.email
+        """).fetchall()
     return {
         "workspaces": workspaces,
+        "invite_requests": invite_requests,
         "workspace_limit": open_signup_cap(),
         "pending_invitations": pending_invitations,
         "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}
