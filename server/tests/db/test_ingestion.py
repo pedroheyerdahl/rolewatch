@@ -458,6 +458,45 @@ def test_web_first_then_active_board_does_not_thrash(conn, profile):
     assert conn.execute('SELECT posting FROM jobs WHERE id=%s', (canonical,)).fetchone()['posting']['description'] == 'Native content'
 
 
+def test_greenhouse_pay_survives_unchanged_refresh_after_web_first_ingestion(conn, profile):
+    from rolewatch import collector
+    from rolewatch.store import add_source
+
+    board = add_source(conn, "Fixture", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/pay-fixture/jobs")
+    raw = {"id": 100, "title": "Engineer",
+           "absolute_url": "https://job-boards.greenhouse.io/pay-fixture/jobs/100",
+           "content": "Build data systems.", "updated_at": "2026-12-01T00:00:00Z"}
+    ranges = [{"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD"}]
+    web = {"company": "Fixture", "title": "Engineer", "key": "web:pay-fixture",
+           "url": "https://fixture.com/careers/100", "application_url": raw["absolute_url"],
+           "description": "Build data systems."}
+    run = enqueue_run(conn, "live")
+    canonical, _, _ = ingest_posting(conn, web, profile, run)
+
+    def ingest(raw_data):
+        posting = collector._normalize(board, raw_data)
+        run_id = enqueue_run(conn, "live")
+        job, queued, _ = ingest_posting(conn, posting, profile, run_id)
+        record_presence(conn, board["id"], [job])
+        saved = conn.execute("SELECT current_version,posting FROM jobs WHERE id=%s", (job,)).fetchone()
+        return job, queued, saved
+
+    job, queued, initial = ingest({**raw, "pay_input_ranges": ranges})
+    assert job == canonical and queued
+    job, queued, unchanged = ingest(raw)
+    assert job == canonical and not queued
+    assert unchanged["current_version"] == initial["current_version"]
+    assert unchanged["posting"]["salary"] == "USD 100,000–120,000"
+    assert unchanged["posting"]["raw"]["pay_input_ranges"] == ranges
+    assert unchanged["posting"]["source_facts"]["pay"][0]["value"] == ranges
+    changed_raw = {**raw, "updated_at": "2026-12-02T00:00:00Z"}
+    _, queued, changed = ingest(changed_raw)
+    assert queued
+    assert changed["posting"]["salary"] == "Not disclosed"
+    assert "pay_input_ranges" not in changed["posting"]["raw"]
+    assert "pay" not in changed["posting"].get("source_facts", {})
+
+
 @pytest.fixture
 def web_posting():
     def opening(url, home):
@@ -588,6 +627,41 @@ def test_worker_recovery_requeues_interrupted_work_only(conn):
         {"version": "interrupted", "state": "queued"},
         {"version": "saved-result", "state": "complete"},
     ]
+
+
+def test_watched_greenhouse_probes_pay_after_title_triage_and_reuses_unchanged_details(search_stack, monkeypatch, conn):
+    from rolewatch import collector
+    from rolewatch.store import add_source
+
+    board = add_source(conn, "Fixture", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/fixture/jobs")
+    raw = {"id": 100, "title": "AI Engineer", "absolute_url": "https://job-boards.greenhouse.io/fixture/jobs/100",
+           "content": "Build production AI systems.", "updated_at": "2026-12-02T00:00:00Z"}
+    other = {**raw, "id": 101, "title": "Sales Manager",
+             "absolute_url": "https://job-boards.greenhouse.io/fixture/jobs/101"}
+    ranges = [{"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD"}]
+    calls = []
+
+    def enrich(source, posting):
+        calls.append(posting["raw"]["updated_at"])
+        return collector._normalize(source, {**posting["raw"], "pay_input_ranges": ranges})
+
+    monkeypatch.setattr(worker, "collect", lambda source, **_: [collector._normalize(source, row) for row in (raw, other)])
+    monkeypatch.setattr(worker, "triage_titles", lambda *_: {"Sales Manager"})
+    monkeypatch.setattr(worker, "enrich_greenhouse_pay", enrich)
+    for revision in ("2026-12-02T00:00:00Z", "2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z"):
+        raw["updated_at"] = revision
+        run_id = enqueue_run(conn, "live")
+        worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+
+    assert calls == ["2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z"]
+    saved = conn.execute("""SELECT j.posting, a.input FROM jobs j JOIN assessments a ON j.current_version=a.version
+                            JOIN job_sources s ON j.id=s.job_id WHERE s.source_id=%s""", (board["id"],)).fetchone()
+    assert saved["posting"]["raw"]["updated_at"] == "2026-12-03T00:00:00Z"
+    posting = saved["input"]["posting"]
+    assert posting["source_facts"]["pay"] == [{"source": "pay_input_ranges", "value": ranges}]
+    assert posting["salary"] == "USD 100,000–120,000"
+    assert posting["salary_usd_max"] is None
+    assert "raw" not in posting
 
 
 @pytest.mark.parametrize("whole_board", [False, True], ids=["partial", "full"])
@@ -765,3 +839,39 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
         {"job_id": posting_id(known), "on_board": True},
     ]
     assert conn.execute("SELECT id FROM jobs").fetchall() == [{"id": posting_id(known)}]
+
+
+def test_jev_location_replay_compares_only_posting_evidence(monkeypatch, conn, capsys):
+    import json
+    import sys
+
+    from psycopg.types.json import Jsonb
+    from rolewatch import jev
+
+    run_id = enqueue_run(conn, "search")
+    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
+    source_facts = {"worksites": [{"value": {"country": "AR"}, "source": "location.country"}]}
+    for index, (scope, evidence_url) in enumerate([
+        ("excluded", "https://employer.com/eligibility"),
+        ("excluded", "https://jobs.example.com/1"),
+        ("unknown", None),
+    ]):
+        url = f"https://jobs.example.com/{index}"
+        posting = {**POSTING, "key": f"fixture:jev:{index}", "url": url,
+                   "source_facts": source_facts}
+        assert version_posting(conn, posting, {"facts": [], "languages": [], "criteria": {"residence": "BR"}}, run_id)
+        result = {"location_scope": scope, "remote_evidence": {"source_url": evidence_url}}
+        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
+                     (Jsonb(result), posting_id(posting)))
+
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
+    monkeypatch.setattr(jev, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(jev, "probabilities", lambda *_: {"location_conflict": 0.1})
+    monkeypatch.setattr(sys, "argv", ["jev", str(run_id), "--postings"])
+    jev.main()
+
+    report = json.loads(capsys.readouterr().out)["postings"]
+    assert report["sampled"] == report["scored"] == 2
+    assert [item["job_id"] for item in report["disagreements"]] == [posting_id({
+        **POSTING, "key": "fixture:jev:1", "url": "https://jobs.example.com/1", "source_facts": source_facts,
+    })]

@@ -1,4 +1,17 @@
 from rolewatch.discovery import DiscoveryQuery, choose_leads, next_searches
+from rolewatch.discovery_leads import remaining_inspections
+
+
+def test_preferred_company_inspection_budgets_are_separate_from_broad_discovery():
+    receipts = [
+        {"id": "agent:step:00", "inspected": 2},
+        {"id": "agent:pages", "inspected": 3},
+        {"id": "preferred:pages:one", "inspected": 4},
+        {"id": "preferred:pages:two", "inspected": 1},
+    ]
+    assert remaining_inspections(receipts, 32) == 27
+    assert remaining_inspections(receipts, 8, inspection_receipt_id="preferred:pages:one") == 4
+    assert remaining_inspections(receipts, 8, inspection_receipt_id="preferred:pages:two") == 7
 
 
 def test_agent_can_choose_only_fresh_observed_leads():

@@ -12,7 +12,7 @@ from .config import DISCOVERY_MAX_INSPECTIONS
 from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError, get_live_pages
 from .store import (RETRYABLE_ASSESSMENT_STATES, check_run_cancelled, db, digest, ingest_posting, lead_suppression,
-                    posting_id, profile_data, record_presence, web_source_id)
+                    posting_id, profile_data, record_presence, watch_board, web_source_id)
 from .telemetry import failure_reason, source_failure_category
 from .web_postings import verify_pages
 
@@ -56,7 +56,7 @@ def _update_seen(conn, run_id):
     conn.execute(
         """UPDATE runs SET
            seen=(SELECT COALESCE(sum((x->>'seen')::int),0) FROM jsonb_array_elements(sources) x
-                 WHERE x->>'id' NOT LIKE 'agent:%%' AND x->>'id' NOT LIKE 'exa:%%'
+                 WHERE x->>'id' NOT LIKE 'agent:%%' AND x->>'id' NOT LIKE 'exa:%%' AND x->>'id' NOT LIKE 'preferred:%%'
                    AND x->>'id' NOT IN ('hn:jobs','jobgether:jobs'))+
                 (SELECT count(*) FROM discovery_leads WHERE run_id=%s)
            WHERE id=%s""", (run_id, run_id),
@@ -66,32 +66,39 @@ def _update_seen(conn, run_id):
 def save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False):
     check_run_cancelled(conn, run_id, lock=True)
     receipts.append(receipt)
-    _save_leads(conn, run_id, receipt["id"] if from_agent else receipt["name"], leads, from_agent=from_agent)
+    query = receipt["id"] if from_agent or receipt["id"].startswith("preferred:") else receipt["name"]
+    _save_leads(conn, run_id, query, leads, from_agent=from_agent)
     conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
     _update_seen(conn, run_id)
 
 
-def remaining_inspections(receipts, limit):
-    return max(0, limit - sum(receipt.get("inspected", 0) for receipt in receipts))
+def remaining_inspections(receipts, limit, *, inspection_receipt_id=None):
+    if inspection_receipt_id:
+        relevant = (receipt for receipt in receipts if receipt["id"] == inspection_receipt_id)
+    else:
+        relevant = (receipt for receipt in receipts if not receipt["id"].startswith("preferred:"))
+    return max(0, limit - sum(receipt.get("inspected", 0) for receipt in relevant))
 
 
 def verify_leads(run_id, stop_failure=None, *, urls=None, include_boards=True,
-                 receipts=None, inspection_limit=DISCOVERY_MAX_INSPECTIONS, deadline=None):
+                 receipts=None, inspection_limit=DISCOVERY_MAX_INSPECTIONS, deadline=None,
+                 inspection_receipt_id=None, preferred_company=None):
     with db() as conn:
         web_leads = conn.execute(
             """SELECT * FROM discovery_leads WHERE run_id=%s AND state='pending' AND board IS NULL
-                AND (%s::text[] IS NULL OR url=ANY(%s::text[]))""", (run_id, urls, urls),
+                AND (%s::text[] IS NULL AND query NOT LIKE 'preferred:%%' OR url=ANY(%s::text[]))""", (run_id, urls, urls),
         ).fetchall()
         if receipts is None and (web_leads or include_boards):
             receipts = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
         criteria = criteria_from(profile_data(conn)) if web_leads else None
     stopped = _verify_web_leads(run_id, criteria, web_leads, stop_failure,
-                                receipts, inspection_limit, deadline) if web_leads else None
+                                receipts, inspection_limit, deadline, inspection_receipt_id,
+                                preferred_company) if web_leads else None
     if include_boards:
         with db() as conn:
             board_leads = conn.execute(
                 """SELECT * FROM discovery_leads WHERE run_id=%s AND state='pending' AND board IS NOT NULL
-                    AND (%s::text[] IS NULL OR url=ANY(%s::text[]))""",
+                    AND (%s::text[] IS NULL AND query NOT LIKE 'preferred:%%' OR url=ANY(%s::text[]))""",
                 (run_id, urls, urls),
             ).fetchall()
             sources = {row["url"]: row for row in conn.execute(
@@ -101,12 +108,16 @@ def verify_leads(run_id, stop_failure=None, *, urls=None, include_boards=True,
         for lead in board_leads:
             by_board[lead["board"]["url"]].append(lead)
         if by_board:
-            ats_redirects = next((r.get("ats_redirects", {}) for r in receipts if r["id"] == _PAGE_INSPECTIONS), {})
-            _verify_boards(run_id, sources, by_board, ats_redirects)
+            ats_redirects = defaultdict(list)
+            for receipt in receipts:
+                for target, origins in receipt.get("ats_redirects", {}).items():
+                    ats_redirects[target].extend(origins)
+            refreshed = {receipt["id"] for receipt in receipts if receipt.get("state") == "ok"}
+            _verify_boards(run_id, sources, by_board, ats_redirects, refreshed)
     return stopped
 
 
-def _verify_boards(run_id, sources, by_board, ats_redirects):
+def _verify_boards(run_id, sources, by_board, ats_redirects, refreshed):
     def check_cancelled():
         with db() as conn:
             check_run_cancelled(conn, run_id)
@@ -119,6 +130,11 @@ def _verify_boards(run_id, sources, by_board, ats_redirects):
                 check_run_cancelled(conn, run_id, lock=True)
                 _record_removed_board(conn, run_id, leads)
             continue
+        if board["id"] in refreshed:
+            leads = _reuse_refreshed_openings(run_id, board, leads, ats_redirects)
+            if not leads:
+                continue
+            by_board[board_url] = leads
         kwargs = {"exact_urls": [lead["url"] for lead in leads]} if board["kind"] in DETAIL_BOARDS else {}
         checks.append((board, kwargs))
     for board, _, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled):
@@ -126,6 +142,37 @@ def _verify_boards(run_id, sources, by_board, ats_redirects):
             raise failure
         _record_board_results(run_id, board, by_board[board["url"]], postings,
                               failure=failure, ats_redirects=ats_redirects)
+
+
+def _reuse_refreshed_openings(run_id, board, leads, ats_redirects):
+    # Redirects still need normal ingestion to reconcile the original web posting.
+    candidates = [lead for lead in leads if not ats_redirects.get(lead["url"])]
+    if not candidates:
+        return leads
+    with db() as conn:
+        check_run_cancelled(conn, run_id, lock=True)
+        saved = conn.execute("SELECT watched FROM sources WHERE id=%s FOR UPDATE", (board["id"],)).fetchone()
+        if not saved or not saved["watched"]:
+            _record_removed_board(conn, run_id, leads)
+            return []
+        present = conn.execute("""SELECT j.id,j.url
+            FROM job_sources js JOIN jobs j ON j.id=js.job_id
+            JOIN runs r ON r.id=%s
+            WHERE js.source_id=%s AND js.on_board AND j.duplicate_of IS NULL
+              AND js.last_seen_at >= COALESCE(r.collection_started_at,r.created_at)
+              AND (j.url=ANY(%s) OR lower(COALESCE(j.posting#>>'{raw,id}',j.posting#>>'{raw,shortcode}'))=ANY(%s))
+            """, (run_id, board["id"], [lead["url"] for lead in candidates],
+                  [lead["requisition"] for lead in candidates])).fetchall()
+        verified = {}
+        for job in present:
+            if (origin := ats_lead(job["url"])) and origin[0]["url"] == board["url"]:
+                verified[origin[1]] = job["id"]
+        reused = {lead["url"]: verified[lead["requisition"]] for lead in candidates if lead["requisition"] in verified}
+        for url, job_id in reused.items():
+            conn.execute("""UPDATE discovery_leads SET state='verified',job_id=%s,error=NULL,failure_category=NULL
+                            WHERE run_id=%s AND url=%s AND state='pending'""", (job_id, run_id, url))
+    return [lead for lead in leads if lead["url"] not in reused]
+
 
 
 def _record_removed_board(conn, run_id, leads):
@@ -220,16 +267,18 @@ def _record_result(conn, run_id, profile, url, posting, source_id, state, *,
     return queued
 
 
-def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspection_limit, deadline):
-    page_receipt = next((r for r in receipts if r["id"] == _PAGE_INSPECTIONS), None)
+def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspection_limit, deadline,
+                      inspection_receipt_id, preferred_company):
+    page_id = inspection_receipt_id or _PAGE_INSPECTIONS
+    page_receipt = next((r for r in receipts if r["id"] == page_id), None)
     site_searches = [search for receipt in receipts for search in receipt.get("searches", [])
                      if search.get("source_url")]
-    brief = {key: criteria[key] for key in ("titles", "skills", "avoid", "residence", "preferred_employers")}
+    brief = {key: criteria[key] for key in ("titles", "skills", "avoid", "residence")}
 
     def employer_receipt():
         nonlocal page_receipt
         if page_receipt is None:
-            page_receipt = {"id": _PAGE_INSPECTIONS, "name": "Employer verification",
+            page_receipt = {"id": page_id, "name": "Employer verification",
                             "state": "ok", "seen": 0, "inspected": 0}
             receipts.append(page_receipt)
         return page_receipt
@@ -238,12 +287,21 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
     handled = set()
     for start in range(0, len(leads), 10):
         batch = [lead for lead in leads[start:start + 10] if lead["url"] not in handled]
+        if inspection_receipt_id:
+            available = remaining_inspections(receipts, inspection_limit, inspection_receipt_id=page_id)
+            batch = batch[:available]
+            if batch:
+                employer_receipt()["inspected"] += len(batch)
+                with db() as conn:
+                    check_run_cancelled(conn, run_id, lock=True)
+                    conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
         if not batch:
             continue
         crawl_failure = None
 
         def reserve_inspections(count):
-            count = min(count, remaining_inspections(receipts, inspection_limit))
+            count = min(count, remaining_inspections(receipts, inspection_limit,
+                                                    inspection_receipt_id=inspection_receipt_id))
             if not count or crawl_failure or (deadline is not None and monotonic() >= deadline):
                 return 0
             # Debit the run before the provider call so retries share the same budget.
@@ -288,7 +346,8 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             evidence = [search["source_url"] for search in site_searches if search["domains"][0] in hosts]
             with db() as conn:
                 check_run_cancelled(conn, run_id)
-            findings = verify_pages(live, fetch=fetch_links, evidence=evidence, brief=brief)
+            findings = verify_pages(live, fetch=fetch_links, evidence=evidence, brief=brief,
+                                    preferred_company=preferred_company)
             crawl_failure = crawl_failure or findings.reader_error
         except CancelledError:
             raise
@@ -312,6 +371,10 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             if board_redirects or crawl_failure:
                 conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
             profile = profile_data(conn, lock=True)
+            if findings.publisher_boards and preferred_company in criteria_from(profile)["preferred_employers"]:
+                if not lead_suppression(conn, "", preferred_company):
+                    for kind, board_url in sorted(findings.publisher_boards):
+                        watch_board(conn, preferred_company, kind, board_url)
             queued = 0
             original = [lead["url"] for lead in batch]
             board_urls = {canonical_ats_url(urlsplit(url)) for url in findings.boards}

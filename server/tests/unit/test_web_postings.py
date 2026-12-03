@@ -128,3 +128,89 @@ def test_branded_same_host_careers_index_can_link_to_the_publisher_opening(monke
     publisher = verify_pages(pages).postings[opening]["raw"]["publisher"]
     assert publisher["homepage"] == home
     assert publisher["links"] == [{"from": index, "label": "Data Engineer", "url": opening}]
+
+
+def test_branded_careers_subdomain_can_link_to_publisher_opening(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "stub")
+    home = "https://nordicwidgets.com/"
+    index = "https://careers.nordicwidgets.com/"
+    opening = "https://careers.nordicwidgets.com/jobs/data-engineer"
+    pages = {
+        home: LivePage(home, "Nordic Widgets makes scientific equipment.", "Nordic Widgets"),
+        index: LivePage(index, "Open positions", "Careers | Nordic Widgets", (("Data Engineer", opening),)),
+        opening: LivePage(opening, "Nordic Widgets. Build data pipelines.", "Data Engineer"),
+    }
+    finding = Opening(page=2, title="Data Engineer", employer="Nordic Widgets", duty="Build data pipelines",
+                      location=None, apply=None, application_link=None, publisher_page=0,
+                      publisher_quote="Nordic Widgets makes scientific equipment.",
+                      career_path=[PageLink(page=1, link=0)])
+    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(
+        invoke=lambda _: Openings(openings=[finding])))
+
+    assert opening in verify_pages(pages).postings
+
+
+@pytest.mark.parametrize(("homepage_title", "index_link", "expected"), [
+    ("Acme", "https://acme.com/careers", True),
+    ("Different company", "https://acme.com/careers", False),
+    ("Acme", "https://acme.com/unrelated", False),
+])
+def test_preferred_employer_board_requires_an_observed_homepage_path(monkeypatch, homepage_title, index_link, expected):
+    monkeypatch.setenv("OPENAI_API_KEY", "stub")
+    home = "https://acme.com/"
+    careers = "https://acme.com/careers"
+    board = "https://jobs.lever.co/acme"
+    pages = {
+        home: LivePage(home, "Acme builds systems.", homepage_title, (("Careers", index_link),)),
+        careers: LivePage(careers, "Open roles", "Careers", (("View jobs", board),)),
+    }
+    response = {
+        "openings": [],
+        "publisher_boards": [{
+            "publisher_page": 0, "publisher_quote": "Acme builds systems.",
+            "career_path": [{"page": 0, "link": 0}, {"page": 1, "link": 0}],
+        }],
+    }
+    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(
+        invoke=lambda _: Openings.model_validate(response)))
+
+    result = verify_pages(pages, preferred_company="Acme")
+
+    assert result.publisher_boards == ({("lever", "https://api.lever.co/v0/postings/acme")} if expected else set())
+    assert result.postings == {}
+
+
+def test_preferred_employer_board_rejects_cross_domain_intermediate(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "stub")
+    home = "https://acme.com/"
+    unrelated = "https://elsewhere.com/careers"
+    board = "https://jobs.lever.co/acme/job-1"
+    pages = {
+        home: LivePage(home, "Acme builds systems.", "Acme", (("Careers", unrelated),)),
+        unrelated: LivePage(unrelated, "Jobs", "Careers", (("Engineer", board),)),
+    }
+    response = {"openings": [], "publisher_boards": [{
+        "publisher_page": 0, "publisher_quote": "Acme builds systems.",
+        "career_path": [{"page": 0, "link": 0}, {"page": 1, "link": 0}],
+    }]}
+    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(
+        invoke=lambda _: Openings.model_validate(response)))
+
+    assert verify_pages(pages, preferred_company="Acme").publisher_boards == set()
+
+
+def test_preferred_employer_board_accepts_an_exact_opening_link(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "stub")
+    home = "https://acme.com/"
+    pages = {home: LivePage(home, "Acme builds systems.", "Acme",
+                            (("Engineer", "https://jobs.lever.co/acme/job-1"),))}
+    response = {"openings": [], "publisher_boards": [{
+        "publisher_page": 0, "publisher_quote": "Acme builds systems.",
+        "career_path": [{"page": 0, "link": 0}],
+    }]}
+    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(
+        invoke=lambda _: Openings.model_validate(response)))
+
+    assert verify_pages(pages, preferred_company="Acme").publisher_boards == {
+        ("lever", "https://api.lever.co/v0/postings/acme"),
+    }

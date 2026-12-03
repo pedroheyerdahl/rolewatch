@@ -67,6 +67,28 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
     assert leads[0]["highlight"] == "Own context retrieval."
 
 
+def test_verified_careers_subpages_keep_employer_and_supported_ats_leads(exa_transport, monkeypatch):
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    exa_transport.body = json.dumps({"results": [{
+        "url": "https://alpha.com/careers",
+        "subpages": [
+            {"url": "https://jobs.alpha.com/jobs/engineer", "title": "Data Engineer"},
+            {"url": "https://jobs.lever.co/alpha/a", "title": "Applied AI Engineer"},
+            {"url": "https://unrelated.com/jobs/engineer", "title": "An unrelated opening"},
+        ],
+    }]}).encode()
+
+    leads = exa.career_subpages("https://alpha.com/careers", ["Data Engineer"])
+
+    payload = json.loads(exa_transport.requests[0].data)
+    assert payload["maxAgeHours"] == 6
+    assert payload["subpages"] == 5
+    assert payload["subpageTarget"] == ["Data Engineer", "job openings"]
+    assert [lead["url"] for lead in leads] == [
+        "https://jobs.alpha.com/jobs/engineer", "https://jobs.lever.co/alpha/a",
+    ]
+
+
 def test_no_key_fails_before_network(monkeypatch, exa_transport):
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     with pytest.raises(exa_client.ExaError, match="EXA_API_KEY"):
@@ -172,14 +194,26 @@ def test_search_resolves_employer_greenhouse_alias(monkeypatch):
     ]
 
 
-def test_site_search_filters_on_the_observed_host_and_keeps_custom_openings(monkeypatch, exa_transport):
+def test_site_search_includes_employer_subdomains_but_rejects_lookalikes(monkeypatch, exa_transport):
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     url = "https://www.tulipsoftware.com/careers/engineer"
     exa_transport.body = json.dumps({"results": [
         {"url": url + "?utm_source=search"},
+        {"url": "https://careers.tulipsoftware.com/jobs/42"},
         {"url": "https://tulipsoftware.com.lookalike.net/careers/engineer"},
         {"url": "https://jobs.ashbyhq.com/other/engineer"},
     ]}).encode()
     leads = exa.search("Data Engineer openings", site="tulipsoftware.com")
-    assert json.loads(exa_transport.requests[0].data)["includeDomains"] == ["tulipsoftware.com"]
-    assert [lead["url"] for lead in leads] == [url]
+    assert json.loads(exa_transport.requests[0].data)["includeDomains"] == ["tulipsoftware.com", "*.tulipsoftware.com"]
+    assert [lead["url"] for lead in leads] == [url, "https://careers.tulipsoftware.com/jobs/42"]
+
+
+def test_search_records_provider_cost_without_search_content(monkeypatch, exa_transport):
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    exa_transport.body = json.dumps({"results": [], "costDollars": {"total": 0.003}}).encode()
+    events = []
+    monkeypatch.setattr(exa_client, "event", lambda message, **fields: events.append((message, fields)))
+
+    exa.search("private job search")
+
+    assert ("exa_cost", {"provider": "exa", "kind": "search", "cost_usd": 0.003}) in events

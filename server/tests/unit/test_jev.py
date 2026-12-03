@@ -57,3 +57,33 @@ def test_jev_compares_the_saved_sample_in_one_request(monkeypatch, failure):
         assert report["scored"] == 2
         assert report["current_only"] == [{"title": "Account Executive", "jev_probability": 0.69}]
         assert report["jev_only"] == [{"title": "Applied AI Engineer", "jev_probability": 0.70}]
+
+
+
+def test_jev_posting_replay_uses_structured_evidence_without_the_candidate_profile(monkeypatch):
+    facts = {"worksites": [{"value": {"country": "AR"}, "source": "country"}]}
+    row = {
+        "job_id": "fixture", "location_scope": "eligible",
+        "input": {"posting": {"title": "Data Engineer", "company": "Example", "url": "https://example.test/jobs/1",
+                              "description": "Attend the Buenos Aires office weekly.", "source_facts": facts,
+                              "raw": {"irrelevant": "provider payload"}},
+                  "profile": {"criteria": {"residence": "BR"}, "facts": ["private candidate evidence"]}},
+    }
+
+    def respond(request, _timeout):
+        payload = json.loads(request.data)
+        state = json.loads(payload["state"])
+        assert state["residence_country"] == "Brazil"
+        assert state["posting"]["source_facts"] == facts
+        assert "private candidate evidence" not in payload["state"]
+        assert "provider payload" not in payload["state"]
+        assert list(payload["questions"]) == ["location_conflict"]
+        return json.dumps({"answers": {"location_conflict": {"probability": 0.85}}})
+
+    monkeypatch.setattr(jev, "read_response", respond)
+    report = jev.compare_posting_locations([row], "fixture")
+    assert report["scored"] == 1
+    assert report["disagreements"] == [{
+        "job_id": "fixture", "title": "Data Engineer", "current_location_scope": "eligible",
+        "jev_probability": 0.85, "jev_excluded": True,
+    }]

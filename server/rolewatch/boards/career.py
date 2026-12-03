@@ -91,7 +91,7 @@ def _structured_job(source, url, job, *, identify=None):
                 label = ", ".join(str(address[k]) for k in ("addressLocality", "addressRegion", "addressCountry") if address.get(k))
                 if label:
                     places.append(label)
-    return {"id": req, "title": job["title"], "url": url, "description": job["description"],
+    return {"jobPosting": job, "id": req, "title": job["title"], "url": url, "description": job["description"],
             "company": job.get("hiringOrganization"), "place_labels": places, "screening_locations": screening,
             "workplaceType": "Remote" if job.get("jobLocationType") == "TELECOMMUTE" else None,
             "first_published": job.get("datePosted"), "baseSalary": job.get("baseSalary"),

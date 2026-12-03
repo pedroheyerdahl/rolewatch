@@ -41,6 +41,12 @@ The JSON report compares only the saved samples. Review `jev_only` first for
 titles Jev would have dropped. A provider error appears under `reason` in the
 report. Run the command again with the same run ID to retry the same sample.
 
+Use the same replay command with `--postings` to compare location screening using
+up to eight assessed postings with saved structured evidence. The report shows
+where Jev and the saved assessment disagree about an explicit location conflict.
+The replay sends published posting evidence and the candidate's residence country.
+It excludes resolved location decisions that cite an external research page.
+
 ## Schema upgrades and backfills
 
 On the Railway API service, set **Pre-deploy Command** to

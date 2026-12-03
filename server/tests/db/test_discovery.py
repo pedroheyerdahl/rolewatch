@@ -364,6 +364,50 @@ def test_recent_board_results_reach_the_agent_with_a_full_web_backlog(search_sta
     assert any(lead["title"] == "Latest board opening" and lead["state"] == "pending" for lead in leads)
 
 
+def test_uninspected_candidates_remain_visible_when_recent_results_are_already_known(search_stack, monkeypatch, conn):
+    client, calls = search_stack
+    run = start_search(client, conn)
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls: {})
+    conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
+        SELECT %s,'https://example.test/jobs/' || number,'Already known','','agent:step:01','known'
+        FROM generate_series(1, 66) AS number""", (run["id"],))
+    conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
+        VALUES (%s,'https://example.test/interesting','Uninspected opening','','agent:step:00','candidate')""",
+        (run["id"],))
+
+    discovery.run_search_agent(run["id"], [])
+
+    assert any(lead["title"] == "Uninspected opening" for lead in calls["steps"][0]["leads"])
+
+
+def test_preferred_inspection_debits_initial_pages_and_keeps_general_budget(search_stack, monkeypatch, conn):
+    urls = [f"https://example.com/jobs/{number}" for number in range(4)]
+    run_id = enqueue_run(conn, "search")
+    receipt = {"id": "preferred:company", "name": "Example", "state": "ok", "seen": len(urls)}
+    discovery_leads.save_discovery(conn, run_id, [], receipt, [
+        {"url": url, "title": "Opening", "highlight": ""} for url in urls
+    ])
+    assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == len(urls)
+    fetched = []
+
+    def get_pages(batch):
+        fetched.extend(batch)
+        return {}
+
+    monkeypatch.setattr(discovery_leads, "get_live_pages", get_pages)
+    discovery_leads.verify_leads(run_id, urls=urls, include_boards=False, inspection_limit=3,
+                                 inspection_receipt_id="preferred:pages:company")
+
+    receipts = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
+    assert len(fetched) == 3
+    assert discovery_leads.remaining_inspections(receipts, 3, inspection_receipt_id="preferred:pages:company") == 0
+    assert discovery_leads.remaining_inspections(receipts, 32) == 32
+    discovery_leads.verify_leads(run_id, include_boards=False)
+    assert len(fetched) == 3
+    assert conn.execute("SELECT count(*) AS n FROM discovery_leads WHERE run_id=%s AND state='pending'",
+                        (run_id,)).fetchone()["n"] == 1
+
+
 def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessments(search_stack, monkeypatch, conn):
     from urllib.error import HTTPError
 
@@ -589,7 +633,7 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
 
     def decide(messages):
         data = json.loads(messages[-1][1])
-        assert data["brief"].get("preferred_employers", []) == (["Fixture"] if preferred else [])
+        assert "preferred_employers" not in data["brief"]
         queries = [] if data["previous_searches"] else [
             discovery.DiscoveryQuery(scope="web", query="AI data pipelines remote Brazil"),
             discovery.DiscoveryQuery(scope="boards", query="production AI systems remote Brazil"),
@@ -732,7 +776,7 @@ def test_search_queries_an_employer_site_discovered_in_the_broad_pass(search_sta
 
     def decide(messages):
         data = json.loads(messages[-1][1])
-        assert data["brief"]["preferred_employers"] == []
+        assert "preferred_employers" not in data["brief"]
         leads = {row["url"]: row for row in data["leads"]}
         if not data["previous_searches"]:
             return discovery.DiscoveryStep(queries=[discovery.DiscoveryQuery(scope="web", query="AI infrastructure in Brazil")],

@@ -1,35 +1,60 @@
 """Search Exa for published job posting leads."""
 from .boards.common import url_parts
 from .collector import PUBLIC_JOB_DOMAINS, ats_lead, canonical_ats_url, posting_key
-from .exa_client import post
-from .web_postings import public_url
+from .exa_client import ContentsError, post
+from .web_postings import public_url, registrable_domain
 
 RESULTS_PER_QUERY = 25
 
 
 def search(query: str, *, open_web=False, limit=RESULTS_PER_QUERY,
-           residence=None, site=None) -> list[dict]:
+           residence=None, site=None, include_job_boards=False) -> list[dict]:
     """Search supported job boards, the open web, or an observed employer host."""
     payload = {"query": query, "type": "auto", "numResults": limit,
                "contents": {"highlights": True}}
+    domain = None
     if site:
-        payload["includeDomains"] = [site]
+        domain = registrable_domain("https://" + site)
+        if not domain:
+            return []
+        payload["includeDomains"] = [domain, "*." + domain]
+        if include_job_boards:
+            payload["includeDomains"].extend(PUBLIC_JOB_DOMAINS)
     elif not open_web:
         payload["includeDomains"] = PUBLIC_JOB_DOMAINS
         if residence:
             payload["userLocation"] = residence
     result = post("search", payload)
+    return _posting_leads(result["results"][:limit], open_web=open_web, domain=domain,
+                          include_job_boards=include_job_boards)
+
+
+def career_subpages(url, terms):
+    """Find candidates from a verified careers index. Exact openings are fetched live later."""
+    result = post("contents", {
+        "urls": [url], "maxAgeHours": 6, "subpages": 5,
+        "subpageTarget": [*(term[:100] for term in terms[:3]), "job openings"], "highlights": True,
+    }, ContentsError)
+    pages = (page for row in result["results"] if isinstance(row, dict)
+             for page in (row.get("subpages") or []))
+    return _posting_leads(pages, domain=registrable_domain(url), include_job_boards=True)
+
+
+def _posting_leads(results, *, open_web=False, domain=None, include_job_boards=False):
     leads = {}
-    for item in result["results"][:payload["numResults"]]:
+    for item in results:
         parts = url_parts(item.get("url")) if isinstance(item, dict) else None
-        if not parts or (site and parts.hostname.removeprefix("www.") != site):
+        if not parts:
             continue
         lead = ats_lead(item["url"])
+        if (domain and parts.hostname != domain and not parts.hostname.endswith("." + domain)
+                and not (include_job_boards and lead)):
+            continue
         if lead:
             url = canonical_ats_url(parts)
             source, req = lead
             key = posting_key(source["kind"], source["url"], req)
-        elif (open_web or site) and (url := public_url(item["url"])):
+        elif (open_web or domain) and (url := public_url(item["url"])):
             key = url
         else:
             continue

@@ -5,14 +5,14 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from rolewatch import discovery, discovery_leads, exa, graph, source_http, store, web_postings, worker
+from rolewatch import discovery, discovery_leads, exa, graph, preferred, source_http, store, web_postings, worker
 from rolewatch.discovery import DiscoveryQuery, DiscoveryStep
 from rolewatch.worker import claim
 
 
 @pytest.fixture
 def search_connections(monkeypatch, conn):
-    for module in (discovery, discovery_leads, worker):
+    for module in (discovery, discovery_leads, preferred, worker):
         monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
 
 
@@ -82,6 +82,8 @@ def search_stack(api_client, monkeypatch, search_connections):
     monkeypatch.setattr(discovery, "hacker_news", lambda _previous: ([], 0, []))
     monkeypatch.setattr(source_http, "fetch_json", lambda *_args, **_kwargs: {"jobs": []})
     monkeypatch.setattr(exa, "search", search)
+    monkeypatch.setattr(preferred, "init_chat_model", lambda *_a, **_k: SimpleNamespace(
+        with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[]))))
     monkeypatch.setattr(discovery_leads, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
     def read_titles(_model, schema):
         assert schema is graph.TitleTriage

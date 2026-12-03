@@ -203,3 +203,46 @@ def test_board_requests_are_never_redirected_off_the_allowlisted_host():
 
     handler = next(item for item in OPENER.handlers if isinstance(item, _NoRedirect))
     assert handler.redirect_request(None, None, 302, "Found", {}, "https://evil.example/") is None
+
+
+def test_structured_facts_preserve_lever_and_ashby_location_scope():
+    lever = {"id": "1", "title": "Engineer", "hostedUrl": "https://jobs.lever.co/acme/1",
+             "country": "AR", "categories": {"location": "Buenos Aires"}, "workplaceType": "hybrid"}
+    normalized = _normalize({"kind": "lever", "url": "https://api.lever.co/v0/postings/acme", "name": "Acme"}, lever)
+    assert {"value": {"label": "Buenos Aires", "country": "AR"}, "source": "categories.location, country"} in normalized["source_facts"]["worksites"]
+    assert normalized["workplace"] == "hybrid"
+    ashby = {"id": "2", "title": "Engineer", "jobUrl": "https://jobs.ashbyhq.com/acme/2",
+             "location": "Remote", "address": {"postalAddress": {"addressCountry": "US"}},
+             "secondaryLocations": [{"location": "São Paulo", "address": {"addressCountry": "BR"}}]}
+    normalized = _normalize({"kind": "ashby", "url": "https://api.ashbyhq.com/posting-api/job-board/acme", "name": "Acme"}, ashby)
+    assert "São Paulo, BR" in normalized["location"]
+    assert {"value": {"label": "São Paulo", "country": "BR"}, "source": "secondaryLocations[0].address"} in normalized["source_facts"]["worksites"]
+    assert "applicant_locations" not in normalized["source_facts"]
+
+
+def test_greenhouse_opted_in_workplace_and_pay_enrichment(mock_fetch):
+    source = {"kind": "greenhouse", "url": "https://boards-api.greenhouse.io/v1/boards/acme/jobs", "name": "Acme"}
+    raw = {"id": 7, "title": "Engineer", "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/7",
+           "metadata": [{"name": "Workplace Type", "value": "Remote"}]}
+    posting = _normalize(source, raw)
+    assert posting["workplace"] == "remote"
+    fetch = mock_fetch({**raw, "pay_input_ranges": [{"min_cents": 10000000, "max_cents": 15000000,
+                                                       "currency_type": "USD", "title": "Base pay"}]})
+    enriched = collector.enrich_greenhouse_pay(source, posting)
+    assert fetch.calls == [source["url"] + "/7?pay_transparency=true"]
+    assert enriched["source_facts"]["pay"][0]["value"][0]["max_cents"] == 15000000
+    assert enriched["salary_usd_max"] is None
+
+
+def test_structured_careers_fields_keep_remote_eligibility_separate_from_office():
+    raw = {"id": "1", "title": "Engineer", "url": "https://www.onstrider.com/jobs/engineer-12345678",
+           "jobPosting": {"jobLocationType": "TELECOMMUTE", "jobLocation": {
+               "address": {"addressLocality": "New York", "addressCountry": "US"}},
+               "applicantLocationRequirements": [{"name": "Brazil"}],
+               "baseSalary": {"currency": "USD", "value": {"minValue": 100000, "unitText": "YEAR"}}}}
+    source = {"kind": "strider", "url": "https://www.onstrider.com/jobs", "name": "Strider"}
+    facts = _normalize(source, raw)["source_facts"]
+    assert facts["worksites"][0]["value"] == {"city": "New York", "country": "US"}
+    assert facts["applicant_locations"][0]["value"] == {"label": "Brazil"}
+    assert facts["workplace"][0]["value"] == "remote"
+    assert facts["pay"][0]["value"]["currency"] == "USD"

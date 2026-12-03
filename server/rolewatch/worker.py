@@ -17,11 +17,12 @@ from openai import APIConnectionError, APIError, APIStatusError
 from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
-from .collector import PartialBoardRead, ats_lead, collect, collect_boards
+from .collector import PartialBoardRead, ats_lead, collect, collect_boards, enrich_greenhouse_pay
 from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured
 from .criteria import search_setup_error
 from .discovery import discovery_run
 from .graph import ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
+from .preferred import search_companies as search_preferred_companies
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
 from .source_http import retry_after_seconds
@@ -37,6 +38,7 @@ CONCURRENT_ASSESSMENTS = 4
 CONCURRENT_WORKSPACES = 2
 CHECKPOINT_PRUNE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
+GREENHOUSE_PAY_DETAILS_PER_BOARD = 5
 
 
 def reserve_screening_call(assessment_version=None):
@@ -127,6 +129,39 @@ def claim_work(conn):
     ]
 
 
+def enrich_board_pay(run_id, source, postings, skipped):
+    """Read missing pay only for shortlisted Greenhouse revisions."""
+    with db() as conn:
+        cached = {row["id"]: row["revision"] for row in conn.execute("""
+            SELECT j.posting#>>'{raw,id}' AS id, j.posting#>>'{raw,updated_at}' AS revision
+            FROM job_sources s JOIN jobs j ON j.id=s.job_id
+            WHERE s.source_id=%s AND j.duplicate_of IS NULL
+              AND (j.posting->'raw') ? 'pay_input_ranges'
+        """, (source["id"],))}
+    targets = []
+    for posting in postings:
+        raw = posting.get("raw") or {}
+        revision = raw.get("updated_at")
+        if (posting["title"] not in skipped and isinstance(revision, str) and revision
+                and cached.get(str(raw.get("id"))) != revision):
+            targets.append(posting)
+    # Rotate candidates across runs so a bad detail endpoint cannot starve a board.
+    shortlist = nsmallest(GREENHOUSE_PAY_DETAILS_PER_BOARD, targets,
+                         key=lambda posting: digest([str(run_id), posting["key"]]))
+    enriched = {}
+    for posting in shortlist:
+        with db() as conn:
+            check_run_cancelled(conn, run_id)
+        try:
+            enriched[posting["key"]] = enrich_greenhouse_pay(source, posting)
+        except (OSError, ValueError) as error:
+            reason = failure_reason(error)
+            event("greenhouse_pay_unavailable", level="warn", reason=reason)
+            if reason == "rate_limited":
+                break
+    return [enriched.get(posting["key"], posting) for posting in postings]
+
+
 def source_run(run):
     def check_cancelled():
         with db() as conn:
@@ -181,6 +216,8 @@ def source_run(run):
             complete = failure is None
             skipped = (title_filter((posting["title"] for posting in postings), complete=complete)
                        if title_filter and source["kind"] != "workday" else set())
+            if source["kind"] == "greenhouse" and postings:
+                postings = enrich_board_pay(run["id"], source, postings, skipped)
             if "title_triage_sample" in source:
                 receipt["title_triage_sample"] = source["title_triage_sample"]
             if complete and source.get("triage_deferred"):
@@ -231,6 +268,8 @@ def source_run(run):
 def process_run(run):
     with stage("collection"):
         source_run(run)
+    with stage("preferred_discovery"):
+        search_preferred_companies(run)
     if run["kind"] == "search":
         with db() as conn:
             run = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()

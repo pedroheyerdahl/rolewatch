@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 
 _context = ContextVar('telemetry_context', default={})
 _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'method', 'status',
-           'reason', 'stage', 'outcome', 'duration_ms', 'seen', 'attempt',
+           'reason', 'stage', 'outcome', 'duration_ms', 'seen', 'attempt', 'cost_usd',
            'kind', 'queue_age_ms', 'recovered_runs', 'recovered_assessments', 'provider',
            'queued_runs', 'queued_assessments', 'last_successful_search_at', 'source_length_count', 'source_not_found_count',
            'rewrite_length_count', 'skill_length_count', 'skill_not_found_count'}
