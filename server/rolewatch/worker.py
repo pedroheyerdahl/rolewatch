@@ -19,10 +19,10 @@ from psycopg.types.json import Jsonb
 from .auth import pilot_enabled
 from .collector import PartialBoardRead, ats_lead, collect, collect_boards, enrich_greenhouse_pay
 from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, validate_pilot_limits
-from .criteria import search_setup_error
+from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import verify_board_leads
-from .graph import ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
+from .graph import TITLE_TRIAGE_PROMPT, ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
 from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
@@ -57,7 +57,7 @@ def reserve_screening_call(assessment_version=None):
 
 
 def board_title_filter(source, brief):
-    context_key = digest([SEARCH_MODEL, brief])
+    context_key = digest([SEARCH_MODEL, TITLE_TRIAGE_PROMPT, brief])
     saved = source["title_triage"] or {}
     decisions = dict(saved["titles"]) if saved.get("context") == context_key else {}
     attempted = False
@@ -201,7 +201,7 @@ def source_run(run):
     receipts = list(run["sources"])
     # Resume finished boards after interruption. Each board commits its receipt and queue together.
     finished = {receipt["id"] for receipt in receipts}
-    brief = {key: criteria[key] for key in ("titles", "skills", "avoid")}
+    brief = {key: criteria[key] for key in WORK_BRIEF_FIELDS}
     filters = {}
     checks = []
     for source in sources:

@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -57,25 +58,36 @@ def test_preferred_employer_opening_reaches_screening(configure_preferred, monke
     from psycopg.types.json import Jsonb
     from tests.search_fixtures import employer_pages
 
-    configure_preferred(["Alpha"])
+    brief = {"titles": ["Data Engineer"], "skills": ["Build streaming data pipelines"], "avoid": ["Presales"]}
+    configure_preferred(["Alpha"], **brief)
+
     url = 'https://alpha.com/jobs/data-engineer'
     leads = [{'url': url, 'title': 'Data Engineer at Alpha', 'highlight': 'Build data pipelines.'}]
+    def select_from_brief(_model, messages):
+        payload = json.loads(messages[-1][1])
+        assert payload["company"] == "Alpha" and payload["search_brief"] == brief
+        return preferred.CompanySelection(ids=[1])
+
+    def search(query, **kwargs):
+        assert 'at "Alpha"' in query
+        assert query.index(brief["skills"][0]) < query.index(brief["titles"][0])
+        if discovery_path == "careers_subpages":
+            assert kwargs == {"open_web": False, "site": "alpha.com", "include_job_boards": True}
+            return []
+        return leads
+
+    monkeypatch.setattr(preferred, 'invoke_openai', select_from_brief)
+    monkeypatch.setattr(exa, 'search', search)
     if discovery_path == "careers_subpages":
         conn.execute("""INSERT INTO jobs (id,title,company,url,current_version,posting)
             VALUES ('prior-alpha', 'Engineer', 'Alpha', 'https://alpha.com/jobs/prior', 'v1', %s)""",
             (Jsonb({"key": "web:prior", "raw": {"publisher": {"homepage": "https://alpha.com/", "links": [
                 {"from": "https://alpha.com/jobs", "url": "https://alpha.com/jobs/prior"}]}}}),))
-        def search(query, **kwargs):
-            assert kwargs == {"open_web": False, "site": "alpha.com", "include_job_boards": True}
-            return []
-        monkeypatch.setattr(exa, 'search', search)
         def browse_index(index, terms):
             assert index == "https://alpha.com/jobs"
-            assert terms
+            assert terms == [*brief["skills"], *brief["titles"]]
             return leads
         monkeypatch.setattr(exa, 'career_subpages', browse_index)
-    else:
-        monkeypatch.setattr(exa, 'search', lambda *a, **kw: leads)
     monkeypatch.setattr(discovery_leads, 'get_live_pages', employer_pages({
         url: ('Build data pipelines. [Apply now](/apply)', 'Data Engineer | Alpha')}))
     run_id = enqueue_run(conn, 'search')

@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from .collector import (DETAIL_BOARDS, PartialBoardRead, ats_lead, canonical_ats_url, collect,
                         collect_boards, posting_key)
 from .config import DISCOVERY_MAX_INSPECTIONS
-from .criteria import criteria_from
+from .criteria import WORK_BRIEF_FIELDS, criteria_from
 from .exa_client import ContentsError, ExaError, get_live_pages
 from .paid_usage import PaidUsageLimit
 from .store import (RETRYABLE_ASSESSMENT_STATES, check_run_cancelled, db, digest, ingest_posting, lead_suppression,
@@ -320,7 +320,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
                     else next((r for r in receipts if r["id"] == _PAGE_INSPECTIONS), None))
     site_searches = [search for receipt in receipts for search in receipt.get("searches", [])
                      if search.get("source_url")]
-    brief = {key: criteria[key] for key in ("titles", "skills", "avoid", "residence")}
+    brief = {key: criteria[key] for key in (*WORK_BRIEF_FIELDS, "residence")}
     if company_receipt is not None:
         brief["preferred_employer"] = company_receipt["company"]
 
