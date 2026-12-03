@@ -39,53 +39,43 @@ export function JobFacet({ label, options, selected, onChange, searchable = fals
   </Popup>;
 }
 
-export function JobDate({ job }: { job: JobRow }) {
+const yearOnly = { year: 'numeric' } as const;
+
+function JobDate({ job, compact }: { job: JobRow; compact: boolean }) {
   const date = job.status_changed_at || job.posted_at || job.found_at;
   if (!date) return null;
   const label = job.status_changed_at ? 'Status updated' : job.posted_at ? 'Posted' : 'Found';
-  return <time dateTime={date}>{label} {new Date(date).toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric', year: 'numeric',
+  const timestamp = new Date(date);
+  const showYear = !compact ||
+    timestamp.toLocaleDateString(undefined, yearOnly) !== new Date().toLocaleDateString(undefined, yearOnly);
+  return <time dateTime={date}>{label} {timestamp.toLocaleDateString(undefined, {
+    month: 'short', day: 'numeric', year: showYear ? 'numeric' : undefined,
   })}</time>;
 }
 
 export function StatusBadge({ job }: { job: JobRow }) {
   const closed = isClosedApplication(job.status);
   const label = job.screened_out ? 'Screened out' : job.status !== 'Not applied yet' ? jobStatusLabel(job.status) :
-    job.restored ? 'Restored' : job.review_pending ? 'Needs review' : 'Ready to review';
+    job.restored ? 'Restored' : job.review_pending ? 'Needs review' : null;
+  if (!label) return null;
   const style = (closed ? job.status : label).toLowerCase().replaceAll(' ', '-');
   return <span className={`tag ${style}`}>{label === 'Submitted' && <WorkspaceIcon name="check" />}{label}{closed && job.closed_at_stage !== undefined && ` · ${job.closed_at_stage ?? 'Stage unknown'}`}</span>;
 }
 
-const unclearVerdict = 'Unclear';
-const fitLabels = {
-  role: { target: 'Matches brief', other: 'Outside brief', unclear: unclearVerdict },
-  requirements: { met: 'Met', gaps: 'Some gaps', unknown: unclearVerdict, conflict: 'Conflict' },
-  location: { eligible: 'Eligible', excluded: 'Ineligible', unknown: unclearVerdict },
-  pay: { at_or_above_minimum: 'Cap meets minimum', at_or_above_target: 'Cap meets target',
-    preferred_currency: 'In preferred currency', below_minimum: 'Below minimum', unknown: unclearVerdict },
-};
-
-export function JobFit({ job }: { job: JobRow }) {
-  const { role = 'unclear', requirements = 'unknown', location = 'unknown', pay = 'unknown' } = job.fit ?? {};
-  return <div className="job-fit">
-    {job.outcome === 'strong' && <strong>Strong fit</strong>}
-    {job.outcome === 'plausible' && <strong>Plausible fit</strong>}
-    {job.previous_assessment && <span>Previous assessment</span>}
-    <span>Role · {fitLabels.role[role]}</span>
-    <span>Requirements · {fitLabels.requirements[requirements]}</span>
-    <span>Location · {fitLabels.location[location]}</span>
-    <span>Pay · {fitLabels.pay[pay]}</span>
+export function JobFacts({ job, compact = false }: { job: JobRow; compact?: boolean }) {
+  return <div className="jobmeta">
+    <span>{job.location || 'Location unknown'}</span>
+    <span>{job.salary ?? 'Pay not disclosed'}</span>
+    <JobDate job={job} compact={compact} />
   </div>;
 }
 
 export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: boolean; onOpen: () => void }) {
   const unacted = job.status === 'Not applied yet';
-  const needsReview = unacted && job.review_pending;
   return <button className={`job ${selected ? 'chosen' : ''}`} aria-pressed={selected} onClick={onOpen}>
+    <h3>{job.title}</h3>
     <div className="jobtop"><span>{job.company}</span><StatusBadge job={job} /></div>
-    <h3>{job.title}</h3><div className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></div>
-    <JobFit job={job} />
-    {unacted && !needsReview && job.reason && <p>{job.reason}</p>}
+    <JobFacts job={job} compact />
     {!unacted && !isClosedApplication(job.status) && job.next_action && <small className="job-activity">Next action · {job.next_action}</small>}
   </button>;
 }

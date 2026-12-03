@@ -1,8 +1,27 @@
 import { expect, test } from '@playwright/test';
-import { browseResponse, emptyMetadata, pollingJob } from './responses.mjs';
+import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
+});
+
+test.describe('application dates in the Persian calendar', () => {
+  test.use({ locale: 'fa-IR', timezoneId: 'Asia/Tehran' });
+
+  test('cards keep the year for dates from the previous calendar year', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-03T12:00:00Z'));
+    const previousYear = { ...pollingJob, status: 'Submitted', status_changed_at: '2026-03-18T12:00:00Z' };
+    const currentYear = { ...previousYear, id: 'current-year', title: 'Analytics Engineer',
+      status_changed_at: '2026-03-22T12:00:00Z' };
+    await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([previousYear, currentYear]) }));
+    await page.route(`**/api/jobs/${previousYear.id}`, route => route.fulfill({ json: previousYear }));
+
+    await page.goto('/app?queue=applications');
+    await expect(page.getByRole('button', { name: /Data Engineer/ }).locator('time')).toContainText('۱۴۰۴');
+    const currentDate = page.getByRole('button', { name: /Analytics Engineer/ }).locator('time');
+    await expect(currentDate).toBeVisible();
+    await expect(currentDate).not.toContainText('۱۴۰۵');
+  });
 });
 
 test('opens the first job and refreshes the inbox after a submission', async ({ page }) => {
@@ -57,7 +76,9 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Applications' }).click();
   await expect(card).toContainText('Status updated');
-  await expect(card).toContainText('Role · Unclear');
+  await expect(card).toContainText('Submitted');
+  await expect(card).not.toContainText('Role · Unclear');
+  await expect(detail.getByText('Role · Unclear', { exact: true })).toBeVisible();
 });
 
 test('a pending application update refreshes the job list and open details after navigation', async ({ page }) => {
@@ -92,24 +113,33 @@ test('a pending application update refreshes the job list and open details after
   await expect(statusField).toHaveValue('Interviewing');
 });
 
-test('shows the current round and keeps the closing stage with a declined application', async ({ page }) => {
-  let job = { ...pollingJob, status: 'Submitted', closed_at_stage: null, application_event_id: 40 };
-  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([job]) }));
+test('records an interview directly from the inbox and keeps the stage when declined', async ({ page }) => {
+  let job = { ...pollingJob, closed_at_stage: null, application_event_id: null };
+  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/jobs/browse?*', route => {
+    const inInbox = new URL(route.request().url()).searchParams.get('queue') === 'review';
+    return route.fulfill({ json: browseResponse(inInbox === (job.status === pollingJob.status) ? [job] : []) });
+  });
   await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
   await page.route(`**/api/jobs/${job.id}/application`, route => {
     const update = route.request().postDataJSON();
+    if (job.status === pollingJob.status) expect(update.status).toBe('Technical interview');
     expect(update.expected_status).toBe(job.status);
     expect(update.expected_event_id).toBe(job.application_event_id);
     expect(route.request().method()).toBe(update.status === 'Declined' ? 'PATCH' : 'PUT');
     job = { ...job, status: update.status, closed_at_stage: update.closed_at_stage ?? null,
-      application_event_id: job.application_event_id + 1 };
+      application_event_id: (job.application_event_id ?? 40) + 1 };
     return route.fulfill({ json: { status: job.status, event_id: job.application_event_id } });
   });
 
-  await page.goto('/app?queue=applications');
+  await page.goto('/app');
   const card = page.getByRole('button', { name: /Data Engineer/ });
   const status = page.getByRole('combobox', { name: 'Job status' });
+  await expect(status).toHaveCount(0);
+  await page.getByText('Set application status', { exact: true }).press('Enter');
   await status.selectOption('Technical interview');
+  await expect(page.getByText('Application status updated', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Applications' }).click();
   await expect(card).toContainText('Technical interview');
   await status.selectOption('Declined');
   const dialog = page.getByRole('dialog', { name: 'Declined by you' });

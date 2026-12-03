@@ -321,7 +321,10 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   }
 
   const otherFilters = filters.title.length + filters.place.length + Number(!!pay) + Number(!!eligibility) + Number(!!days);
+  const menuFilterCount = otherFilters + (queue === 'review' ? filters.status.length : 0);
   const filtered = !!(otherFilters || filters.status.length || q);
+  const statusFilter = <JobFacet label="Status" options={metadata?.facets.status} selected={filters.status}
+    onChange={(values) => changeFilter('status', values)} />;
   const clearFiltersUrl = `/app?${new URLSearchParams({ queue, sort })}`;
   const latest = runSummary?.latest_search === undefined ? runSummary?.latest : runSummary.latest_search;
   const activeSearch = section === 'runs'
@@ -384,13 +387,14 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         }}><input ref={searchField} type="search" name="q" defaultValue={q} aria-label="Search titles or companies" placeholder="Title or company" onChange={event=>{
           if (!event.target.value && q) changeFilter('q', []);
         }}/><button type="submit" aria-label="Search jobs"><WorkspaceIcon name="search" /></button></form>
-        <JobFacet label="Status" options={metadata?.facets.status} selected={filters.status} onChange={(values) => changeFilter('status', values)} />
+        {queue !== 'review' && statusFilter}
         <Popup className="more-filters">
-          <summary aria-label={otherFilters ? `Filters, ${otherFilters} selected` : 'Filters'}>
+          <summary aria-label={menuFilterCount ? `Filters, ${menuFilterCount} selected` : 'Filters'}>
             <WorkspaceIcon name="filters" /> Filters
-            {otherFilters > 0 && <span className="filter-count" aria-hidden="true">{otherFilters}</span>}
+            {menuFilterCount > 0 && <span className="filter-count" aria-hidden="true">{menuFilterCount}</span>}
           </summary>
           <div className="popup-panel filter-options">
+            {queue === 'review' && statusFilter}
             <JobFacet label="Title" options={metadata?.facets.title} selected={filters.title} searchable onChange={(values) => changeFilter('title', values)} />
             <JobFacet label="Location" options={metadata?.facets.place} selected={filters.place} searchable onChange={(values) => changeFilter('place', values)} />
             <label className="filter-field">Work eligibility
@@ -416,14 +420,20 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         {filtered && <WorkspaceLink className="clear-job-filters" href={clearFiltersUrl} onNavigate={clearFilters}>Clear filters</WorkspaceLink>}
       </div>
       <div className="list-heading"><span>{listing ? `${listing.total} ${listing.total === 1 ? 'role' : 'roles'}` : 'Loading roles…'}</span>
-        {queue === 'review' && <div><label>Sort by <select value={sort} aria-describedby={sort === 'recommended' ? 'recommended-sort-help' : undefined}
-          onChange={e=>changeFilter('sort', [e.target.value])}>
-          <option value="recommended">Recommended</option><option value="newest">Newest posting</option></select></label></div>}
+        {queue === 'review' && <div className="sort-controls">
+          <label>Sort by <select value={sort} aria-describedby={sort === 'recommended' ? 'recommended-sort-help' : undefined}
+            onChange={e=>changeFilter('sort', [e.target.value])}>
+            <option value="recommended">Recommended</option><option value="newest">Newest posting</option>
+          </select></label>
+          {sort === 'recommended' && <Popup className="sort-help">
+            <summary aria-label="How Recommended sorting works"><WorkspaceIcon name="info" /></summary>
+            <p id="recommended-sort-help" className="popup-panel">
+              Recommended sorts by overall fit, then by role match, requirements, location eligibility, and pay.
+            </p>
+          </Popup>}
+        </div>}
         {(queue === 'screened_out' || queue === 'skipped') && <WorkspaceLink href="/app?view=feedback">Screening feedback</WorkspaceLink>}
       </div>
-      {queue === 'review' && sort === 'recommended' && <p id="recommended-sort-help" className="inbox-guidance">
-        Recommended sorts by overall fit, then by role match, requirements, location eligibility, and pay.
-      </p>}
       <div className="workspace" data-detail-open={activeSelection ? '' : undefined}>
         <section ref={jobList} className="jobs-list" aria-label={jobView.label} tabIndex={-1}>
           {!showFeedbackInDetails && actionFeedback}

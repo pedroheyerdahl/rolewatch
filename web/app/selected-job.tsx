@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { apiQuery } from './api-client';
-import { JobDate, JobFit, StatusBadge } from './job-list';
+import { JobFacts, StatusBadge } from './job-list';
 import { restoreReasons, skipReasons } from './screening-reasons';
 import { WorkspaceIcon } from './workspace-icon';
 import { APPLICATION_STAGES, STATUSES, isClosedApplication, jobStatusLabel,
@@ -12,6 +12,28 @@ type PendingDecision = { job: JobDetail } & (
   { action: 'skip' | 'restore' } | { action: 'close'; outcome: ClosedApplicationStatus }
 );
 const LEGACY_STATUSES = ['Not applied yet', 'Submitted', 'Interviewing', 'Offer', 'Rejected', 'Decided not to apply'];
+
+const unclearVerdict = 'Unclear';
+const fitLabels = {
+  role: { target: 'Matches brief', other: 'Outside brief', unclear: unclearVerdict },
+  requirements: { met: 'Met', gaps: 'Some gaps', unknown: unclearVerdict, conflict: 'Conflict' },
+  location: { eligible: 'Eligible', excluded: 'Ineligible', unknown: unclearVerdict },
+  pay: { at_or_above_minimum: 'Cap meets minimum', at_or_above_target: 'Cap meets target',
+    preferred_currency: 'In preferred currency', below_minimum: 'Below minimum', unknown: unclearVerdict },
+};
+
+function JobFit({ job }: { job: JobDetail }) {
+  const { role = 'unclear', requirements = 'unknown', location = 'unknown', pay = 'unknown' } = job.fit ?? {};
+  return <div className="job-fit">
+    {job.outcome === 'strong' && <strong>Strong fit</strong>}
+    {job.outcome === 'plausible' && <strong>Plausible fit</strong>}
+    {job.previous_assessment && <span>Previous assessment</span>}
+    <span>Role · {fitLabels.role[role]}</span>
+    <span>Requirements · {fitLabels.requirements[requirements]}</span>
+    <span>Location · {fitLabels.location[location]}</span>
+    <span>Pay · {fitLabels.pay[pay]}</span>
+  </div>;
+}
 
 function ScreeningDecision({ title, reason, stage, evidence }: {
   title: string; reason: string; stage: string | null; evidence: Evidence[];
@@ -70,8 +92,11 @@ export function SelectedJob({ id, pollInterval, busy, actionError, actionFeedbac
     {error && <div className="error" role="alert"><span>{error.message}</span>
       <button className="quiet" onClick={() => void refetch({ cancelRefetch: false })}>Retry</button></div>}
     <div className="detailhead">
-      {job && <><span className="company">{job.company}</span><StatusBadge job={job} /></>}
       <button className="icon mobile-close" aria-label="Close details" onClick={onClose}><WorkspaceIcon name="back" /></button>
+      {job && <>
+        <span className="company">{job.company}</span>
+        <StatusBadge job={job} />
+      </>}
     </div>
     {job ? <JobPanel job={job} busy={busy} actionFeedback={actionFeedback}
       onKeep={() => onKeep(job)} onApplication={onApplication}
@@ -107,6 +132,7 @@ function JobPanel({ job, busy, actionFeedback, onKeep, onRestore, onSkip, onAppl
   }
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
   const unacted = job.status === 'Not applied yet';
+  const inReview = unacted && !job.screened_out;
   const evidence = job.evidence.filter((item) => item.fact_ids.some((id) => factNames.has(id)));
   const needsReview = unacted && job.review_pending;
   const canRestore = job.screened_out || job.status === 'Decided not to apply';
@@ -116,6 +142,17 @@ function JobPanel({ job, busy, actionFeedback, onKeep, onRestore, onSkip, onAppl
   const statuses = supportsStages
     ? STATUSES.filter(status => status !== 'Decided not to apply' || unacted || job.status === status)
     : LEGACY_STATUSES;
+  const statusPicker = <label className="status">Job status<select className="control-picker" value={job.status} disabled={busy}
+    onChange={(event) => {
+      const status = event.target.value;
+      if (supportsStages && isClosedApplication(status)) promptOutcome(status);
+      else if (status === 'Decided not to apply') prompt('skip');
+      else if (job.status === 'Decided not to apply' && status === 'Not applied yet') prompt('restore');
+      else onApplication(job, status);
+    }}>
+    {!statuses.includes(job.status) && <option disabled>{job.status}</option>}
+    {statuses.map((status) => <option key={status} value={status}>{jobStatusLabel(status)}</option>)}
+  </select></label>;
   return <>
     {pending && pending.job.id === job.id && pending.job.version === job.version && <dialog ref={dialog} aria-labelledby="decision-title" className="feedback-dialog" onCancel={(event) => { event.preventDefault(); closeDecision(); }}>
       <form onSubmit={(event) => {
@@ -140,7 +177,7 @@ function JobPanel({ job, busy, actionFeedback, onKeep, onRestore, onSkip, onAppl
         </div>
       </form></dialog>}
     <h2>{job.title}</h2>
-    <p className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></p>
+    <JobFacts job={job} />
     {job.screened_out && <ScreeningDecision title="Screened out" reason={job.reason}
       stage={job.screening_stage} evidence={job.evidence} />}
     {original?.restored_from === 'skipped' && !job.has_live_source && <p className="uncertain">Restored from your history. The current availability of this posting is unconfirmed.</p>}
@@ -156,7 +193,7 @@ function JobPanel({ job, busy, actionFeedback, onKeep, onRestore, onSkip, onAppl
         View job post <WorkspaceIcon name="externalLink" />
         <span className="sr-only"> (opens in a new tab)</span>
       </a>}
-      {unacted && !job.screened_out && <>
+      {inReview && <>
         <button className="quiet" disabled={busy} onClick={() => onApplication(job, 'Submitted')}>Mark applied</button>
         <button className="quiet" disabled={busy}
           onClick={() => prompt('skip')}>Skip</button>
@@ -164,21 +201,11 @@ function JobPanel({ job, busy, actionFeedback, onKeep, onRestore, onSkip, onAppl
       {closingOutcome && <button className="quiet" disabled={busy}
         onClick={() => promptOutcome(closingOutcome)}>Edit closing stage</button>}
     </div>
-    {onCompanyAction && job.company.trim() && <div className="application-actions" role="group" aria-label={`Actions for ${job.company}`}>
-      <button type="button" className="quiet" disabled={busy} onClick={() => onCompanyAction(job, 'watch')}>Watch company</button>
-      <button type="button" className="quiet" disabled={busy} onClick={() => onCompanyAction(job, 'avoid')}>Avoid company</button>
+    {onCompanyAction && job.company.trim() && <div className="company-actions" role="group" aria-label={`Company actions for ${job.company}`}>
+      <button type="button" disabled={busy} onClick={() => onCompanyAction(job, 'watch')}>Watch company</button>
+      <button type="button" disabled={busy} onClick={() => onCompanyAction(job, 'avoid')}>Avoid company</button>
     </div>}
-    <label className="status">Job status<select className="control-picker" value={job.status} disabled={busy}
-      onChange={(event) => {
-        const status = event.target.value;
-        if (supportsStages && isClosedApplication(status)) promptOutcome(status);
-        else if (status === 'Decided not to apply') prompt('skip');
-        else if (job.status === 'Decided not to apply' && status === 'Not applied yet') prompt('restore');
-        else onApplication(job, status);
-      }}>
-      {!statuses.includes(job.status) && <option disabled>{job.status}</option>}
-      {statuses.map((status) => <option key={status} value={status}>{jobStatusLabel(status)}</option>)}
-    </select></label>
+    {!inReview && statusPicker}
     {actionFeedback}
     {!unacted && !isClosedApplication(job.status) && job.next_action && <p className="job-activity"><strong>Next action</strong> · {job.next_action}</p>}
     <JobFit job={job} />
@@ -193,9 +220,10 @@ function JobPanel({ job, busy, actionFeedback, onKeep, onRestore, onSkip, onAppl
     {unacted && !job.screened_out && evidence.length > 0 && <details className="posting"><summary>Relevant experience</summary>{evidence.map((item, index) => <blockquote key={`${index}-${item.quote}`}>
       <p>“{item.quote}”</p><small>{item.fact_ids.map((id) => factNames.get(id)).filter(Boolean).join(' · ')}</small>
     </blockquote>)}</details>}
+    {inReview && <details className="posting"><summary>Set application status</summary>{statusPicker}</details>}
     <details className="posting" open><summary>Location and compensation</summary>
       <dl className="posting-facts"><dt>Work location</dt><dd>{job.location || 'Location unclear'}{job.location_source && <> <a href={job.location_source} target="_blank" rel="noreferrer" aria-label="Work location source">Source</a></>}</dd>
-        <dt>Published compensation</dt><dd>{job.salary || 'Not disclosed'}</dd>
+        <dt>Published compensation</dt><dd>{job.salary ?? 'Not disclosed'}</dd>
         {job.hq_evidence && <><dt>Employer headquarters</dt><dd>{job.hq_evidence}{job.hq_source && <> <a href={job.hq_source} target="_blank" rel="noreferrer">Source</a></>}</dd></>}
       </dl>
     </details>

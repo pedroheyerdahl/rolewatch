@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function mockJobWithVerdicts(page) {
-  const job = { ...pollingJob, outcome: 'strong', fit: {
+  const job = { ...pollingJob, outcome: 'strong', salary: null, reason: 'Own the analytics warehouse.', fit: {
     role: 'target', requirements: 'gaps', location: 'eligible', pay: 'unknown',
   } };
   await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
@@ -14,27 +14,36 @@ async function mockJobWithVerdicts(page) {
   await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
 }
 
-test('the inbox card and details show the screening verdicts', async ({ page }) => {
+test('the inbox card leaves the screening verdicts and explanation to the details', async ({ page }) => {
   await mockJobWithVerdicts(page);
   await page.goto('/app');
-  await expect(page.getByRole('combobox', { name: 'Sort by' })).toHaveAccessibleDescription(/Recommended sorts by overall fit/);
-  const card = page.getByRole('button', { name: /Example.*Data Engineer/ });
+  const sortHelpText = /Recommended sorts by overall fit/;
+  await expect(page.getByRole('combobox', { name: 'Sort by' })).toHaveAccessibleDescription(sortHelpText);
+  await expect(page.getByText(sortHelpText)).toBeHidden();
+  const sortHelp = page.locator('summary[aria-label="How Recommended sorting works"]');
+  await sortHelp.press('Enter');
+  await expect(page.getByText(sortHelpText)).toBeVisible();
+  await sortHelp.press('Escape');
+  await expect(page.getByText(sortHelpText)).toBeHidden();
+  const card = page.getByRole('button', { name: /Data Engineer.*Example/ });
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await expect(card).toHaveAttribute('aria-pressed', 'true');
   await expect(card.getByText('Selected', { exact: true })).toHaveCount(0);
-  for (const panel of [card, detail]) {
-    await expect(panel.getByText('Strong fit', { exact: true })).toBeVisible();
-    await expect(panel.getByText('Role · Matches brief', { exact: true })).toBeVisible();
-    await expect(panel.getByText('Requirements · Some gaps', { exact: true })).toBeVisible();
-    await expect(panel.getByText('Location · Eligible', { exact: true })).toBeVisible();
-    await expect(panel.getByText('Pay · Unclear', { exact: true })).toBeVisible();
+  await expect(card.getByText('Ready to review', { exact: true })).toHaveCount(0);
+  await expect(card.getByText('Pay not disclosed', { exact: true })).toBeVisible();
+  await expect(detail.getByText('Pay not disclosed', { exact: true })).toBeVisible();
+  await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveCount(0);
+  for (const text of ['Strong fit', 'Role · Matches brief', 'Requirements · Some gaps',
+    'Location · Eligible', 'Pay · Unclear', 'Own the analytics warehouse.']) {
+    await expect(card.getByText(text, { exact: true })).toHaveCount(0);
+    await expect(detail.getByText(text, { exact: true })).toBeVisible();
   }
 });
 
 test('the phone inbox opens and closes details with screening verdicts @mobile', async ({ page }) => {
   await mockJobWithVerdicts(page);
   await page.goto('/app');
-  const card = page.getByRole('button', { name: /Example.*Data Engineer/ });
+  const card = page.getByRole('button', { name: /Data Engineer.*Example/ });
   const detail = page.getByRole('complementary', { name: 'Job details' });
 
   await expect(card).toBeVisible();
@@ -63,7 +72,7 @@ test('the phone inbox can close details after a load failure @mobile', async ({ 
     status: 503, json: { detail: 'Job details unavailable' },
   }));
   await page.goto('/app');
-  const card = page.getByRole('button', { name: /Example.*Data Engineer/ });
+  const card = page.getByRole('button', { name: /Data Engineer.*Example/ });
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await card.click();
   await expect(detail.getByRole('alert')).toHaveText(/Job details unavailable/);
@@ -91,16 +100,23 @@ test('company actions watch the selected employer and hide its jobs when avoided
   });
 
   await page.goto('/app');
-  const card = page.getByRole('button', { name: /Example.*Data Engineer/ });
+  const card = page.getByRole('button', { name: /Data Engineer.*Example/ });
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await card.click();
+  const companyActions = detail.getByRole('group', { name: 'Company actions for Example' });
+  const watchButton = companyActions.getByRole('button', { name: 'Watch company' });
+  const avoidButton = companyActions.getByRole('button', { name: 'Avoid company' });
+  await expect(watchButton).toBeVisible();
+  await expect(avoidButton).toBeVisible();
+  const skip = await detail.getByRole('button', { name: 'Skip', exact: true }).boundingBox();
+  expect((await companyActions.boundingBox()).y).toBeGreaterThanOrEqual(skip.y + skip.height);
   const watch = page.waitForRequest(`**/api/jobs/${pollingJob.id}/watch-company`);
-  await detail.getByRole('button', { name: 'Watch company' }).click();
+  await watchButton.press('Enter');
   expect((await watch).method()).toBe('POST');
   await expect(page.getByRole('status').filter({ hasText: 'Watching Example' })).toBeVisible();
-  await detail.getByRole('button', { name: 'Avoid company' }).click();
+  await avoidButton.click();
   await expect(card).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /Other employer.*Analytics Engineer/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Analytics Engineer.*Other employer/ })).toBeVisible();
 });
 
 test('workspace navigation only loads data shown in the destination', async ({ page }) => {
@@ -155,7 +171,7 @@ test('a previous screening question stays visible without a Keep job action', as
   await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
   await page.goto('/app');
   const detail = page.getByRole('complementary', { name: 'Job details' });
-  await expect(page.getByRole('button', { name: /Example.*Data Engineer/ }).getByText('Previous assessment')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Data Engineer.*Example/ }).getByText('Previous assessment')).toHaveCount(0);
   await expect(detail.getByText('This is the previous screening result.', { exact: false })).toBeVisible();
   await expect(detail.getByText('Did you lead this work?', { exact: true })).toBeVisible();
   await expect(detail.getByRole('button', { name: 'Keep job' })).toHaveCount(0);
@@ -282,7 +298,8 @@ test('focusing the inbox refreshes an application changed elsewhere', async ({ p
   }));
   await page.goto('/app');
   const status = page.getByRole('combobox', { name: 'Job status' });
-  await expect(status).toHaveValue('Not applied yet');
+  await expect(page.getByRole('button', { name: 'Mark applied' })).toBeVisible();
+  await expect(status).toHaveCount(0);
   submitted = true;
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
   await expect(status).toHaveValue('Submitted');
@@ -301,9 +318,12 @@ test('a stale keep decision reloads the job', async ({ page }) => {
     return route.fulfill({ status: 409, json: { detail: 'This version no longer needs a review. Refresh the job.' } });
   });
   await page.goto('/app');
+  const card = page.getByRole('button', { name: /Data Engineer/ });
+  await expect(card).toContainText('Needs review');
   await page.getByRole('button', { name: 'Keep job' }).click();
   await expect(page.getByRole('button', { name: 'Keep job' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /Data Engineer/ })).toContainText('Ready to review');
+  await expect(card).toBeVisible();
+  await expect(card).not.toContainText(/Needs review|Ready to review/);
 });
 
 test('Escape closes the innermost filter menu and restores focus', async ({ page }) => {
@@ -335,13 +355,17 @@ test('status choices stay visible while counts refresh and can be cleared by key
     ] } } });
   });
   await page.goto('/app?sort=newest');
+  const filters = page.locator('.more-filters > summary');
   const trigger = page.locator('.job-facet > summary').filter({ hasText: 'Status' });
+  await expect(trigger).toBeHidden();
+  await filters.press('Enter');
   await trigger.press('Enter');
   const notApplied = page.getByRole('checkbox', { name: /Not applied yet/ });
   const submitted = page.getByRole('checkbox', { name: /Submitted/ });
   try {
     await notApplied.press('Space');
     await expect(trigger).toHaveAccessibleName('Status, 1 selected');
+    await expect(filters).toHaveAccessibleName('Filters, 1 selected');
     await expect(notApplied).toBeChecked();
     await expect(notApplied).toBeFocused();
     await expect(submitted).toBeVisible();

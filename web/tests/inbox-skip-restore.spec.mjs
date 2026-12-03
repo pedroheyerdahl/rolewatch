@@ -36,10 +36,6 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await page.goto('/app');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   const dialog = page.getByRole('dialog', { name: 'Skip this role?' });
-  await detail.getByRole('combobox', { name: 'Job status' }).selectOption('Decided not to apply');
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
   const skip = detail.getByRole('button', { name: 'Skip', exact: true });
   await skip.press('Enter');
   await expect(dialog).toBeVisible();
@@ -155,7 +151,7 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   await expect(undo).toHaveCount(0);
   await nav.getByRole('link', { name: 'Skipped' }).click();
   const job = page.getByRole('button', { name: /Data Engineer/ });
-  await expect(job.getByText('Pay · Unclear', { exact: true })).toBeVisible();
+  await expect(job).toContainText('Skipped');
   await expect(moved).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Restore to inbox', exact: true }).click();
