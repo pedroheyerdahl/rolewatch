@@ -23,12 +23,13 @@ test('cancelling a collecting run updates Search runs and hides Cancel', async (
 test('runs explain partial results and group source failures with expandable details', async ({ page }) => {
   await page.clock.install();
   let phase = 'collecting';
+  let matches = 1;
   await page.route('**/api/runs', route => route.fulfill({ json: [{
     id: 'live-update', kind: 'live', phase: 'ready', created_at: '2026-11-26T13:00:00Z',
     matches: 0, waiting_for_review: 0, pending_assessments: 0, new_versions: 0, source_failures: [],
   }, {
     id: 'partial-search', kind: 'search', phase, created_at: '2026-11-26T12:00:00Z',
-    matches: 1, waiting_for_review: 0, failed_assessments: 1, pending_assessments: 0, source_checks: 8, new_versions: 2,
+    matches, waiting_for_review: 0, failed_assessments: 1, pending_assessments: 0, source_checks: 8, new_versions: 2,
     source_failures: [
       { name: 'A', category: 'rate_limited', error: 'HTTPError: HTTP Error 429: Too Many Requests' },
       { name: 'B', category: 'blocked', error: 'Forbidden' },
@@ -58,6 +59,11 @@ test('runs explain partial results and group source failures with expandable det
   await page.getByText('Technical source details', { exact: true }).click();
   await expect(page.getByText(/HTTPError: HTTP Error 429: Too Many Requests/)).toHaveCount(0);
   await expect(page.getByText('B: Forbidden')).toBeVisible();
+
+  matches = 0;
+  await page.clock.fastForward(30_000);
+  await expect(featured).toContainText('0 matches · 0 need review');
+  await expect(featured.getByRole('heading', { name: 'Completed with issues' })).toBeVisible();
 });
 
 test('the inbox shows live search activity and leaves incomplete results in Search runs', async ({ page }) => {
@@ -176,7 +182,8 @@ test('a failed search shows a temporary link to its history even with jobs in th
   await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
   await page.route(`**/api/jobs/${pollingJob.id}`, route => route.fulfill({ json: pollingJob }));
   await page.route('**/api/runs', route => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: [run] });
+    if (route.request().method() === 'GET') return route.fulfill({ json: [{ ...run, phase }] });
+    expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
     phase = 'collecting';
     return route.fulfill({ status: 202, json: { id: run.id } });
   });
@@ -193,8 +200,9 @@ test('a failed search shows a temporary link to its history even with jobs in th
   await expect(notice).toHaveCount(0);
 
   await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Search runs' }).click();
-  const failed = page.getByText('This search could not finish.', { exact: false });
-  await expect(failed).toHaveClass(/\berror\b/);
-  await expect(failed.getByRole('link', { name: 'Run search again' })).toBeVisible();
-  await expect(failed).not.toHaveAttribute('role', 'alert');
+  await expect(page.getByRole('heading', { name: 'Search failed' })).toBeVisible();
+  const retry = page.getByRole('button', { name: 'Run search again', exact: true });
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(page.getByRole('heading', { name: 'Collecting openings' })).toBeVisible();
 });

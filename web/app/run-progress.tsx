@@ -35,14 +35,11 @@ export function RunProgress({ run, latest, earlierPending, onCancel, busy }: {
       <h3 className="run-phase" data-phase={run.phase} aria-live="polite">{phases[run.phase]}</h3>
       <time dateTime={timestamp}>{new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
     </div>
-    {(hasResults || run.phase === 'screening') && <p className="search-outcomes">
+    {(hasResults || run.phase === 'screening' || run.phase === 'partial') && <p className="search-outcomes">
       <strong>{run.matches}</strong> {run.matches === 1 ? 'match' : 'matches'} · <strong>{run.waiting_for_review}</strong> need review
     </p>}
     {run.phase === 'partial' && <p className="search-outcomes">
       Some sources or jobs could not be checked. See Run details.
-    </p>}
-    {run.kind === 'search' && run.phase === 'error' && <p className="error">
-      This search could not finish.{latest && <> <a href="#run-search">Run search again</a></>}
     </p>}
     {onCancel && <button type="button" className="quiet" disabled={busy} onClick={onCancel}>Cancel run</button>}
     {earlierPending > 0 && <p className="search-outcomes">{earlierPending} jobs still screening from earlier searches</p>}

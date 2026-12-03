@@ -4,6 +4,7 @@ const paths = {
   theme: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 3v18',
   logout: 'M11 4H4v16h7m-1-8h11m-4-4 4 4-4 4',
   chevronDown: 'm6 9 6 6 6-6',
+  menu: 'M4 6h16M4 12h16M4 18h16',
   search: 'M21 21l-4.35-4.35M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z',
   filters: 'M3 7h18M3 17h18M8 4v6M16 14v6',
   back: 'm10 6-6 6 6 6M4 12h16',

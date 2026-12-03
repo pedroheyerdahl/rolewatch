@@ -1,7 +1,7 @@
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiQuery, send } from './api-client';
+import { apiQuery, jobMetadataQuery, send } from './api-client';
 import { WorkspaceIcon } from './workspace-icon';
 import { Popup } from './popup';
 import { STATUSES, type Criteria, type JobBrowse, type JobDetail, type JobFacetName, type JobMetadata, type Run, type RunSummary } from './types';
@@ -113,7 +113,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   });
   const listing = browseQuery.data;
   const metadataQuery = useQuery({
-    ...apiQuery<JobMetadata>(`jobs/metadata?${filtersQuery}`, ['jobs', 'metadata', filtersQuery]),
+    ...jobMetadataQuery(filtersQuery),
     placeholderData: keepPreviousData,
     enabled: section === 'jobs' && !!listing,
     subscribed: section === 'jobs',
@@ -321,6 +321,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     : latest && ACTIVE_PHASES.includes(latest.phase);
   const activeInboxRunId = runSummary?.active_run_id;
   const latestSearch = runs?.find(run => run.kind === 'search');
+  const retrySearch = latestSearch?.phase === 'error';
+  const secondarySearch = section === 'jobs' ? filtered || !!jobs?.length : !!latestSearch && !retrySearch;
   const recentRuns = runs?.filter(run => run !== latestSearch) ?? [];
   const runCard = (run: Run, earlierPending = 0) => <RunProgress key={run.id} run={run}
     latest={run === latestSearch} earlierPending={earlierPending} busy={busy}
@@ -345,8 +347,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
       {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
         {section === 'jobs' && <span className={activity ? 'search-activity' : 'sr-only'} role="status">{activity}</span>}
         {!checklistOwnsSearch && <button id="run-search"
-          className={(section === 'jobs' ? filtered || jobs?.length : latestSearch && latestSearch.phase !== 'error') ? 'quiet' : undefined}
-          disabled={busy || !!activeSearch} onClick={search}>Run search</button>}
+          className={secondarySearch ? 'quiet' : undefined} disabled={busy || !!activeSearch}
+          onClick={search}>{retrySearch ? 'Run search again' : 'Run search'}</button>}
         {section === 'jobs' && activeInboxRunId && <button type="button" className="quiet" disabled={busy}
           onClick={() => cancelRun(activeInboxRunId)}>Cancel run</button>}
       </div>}

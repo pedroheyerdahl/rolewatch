@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { AccountMenu, type WorkspaceAccount } from './account-menu';
 import type { JobMetadata } from './types';
 import { WorkspaceIcon } from './workspace-icon';
@@ -18,24 +19,53 @@ export function WorkspaceSidebar({ section, queue, setup, totals, account, signO
   account?: WorkspaceAccount;
   signOutAction?: () => Promise<void>;
 }) {
-  return <aside className="app-sidebar">
-    <WorkspaceLink className="brand" href="/"><span className="brand-mark" aria-hidden="true">◎</span>Rolewatch</WorkspaceLink>
-    <nav className="app-nav" aria-label="Workspace">
+  const drawer = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const closeDrawer = () => drawer.current?.close();
+    window.addEventListener('popstate', closeDrawer);
+    return () => window.removeEventListener('popstate', closeDrawer);
+  }, []);
+
+  const navigation = (onNavigate?: () => void) => <nav className="app-nav" aria-label="Workspace">
       <div className="nav-links">
         {JOB_VIEWS.map(({ id, label, icon }) => <WorkspaceLink key={id} href={id === 'review' ? '/' : `/?queue=${id}`}
-          aria-current={section === 'jobs' && queue === id ? 'page' : undefined}>
+          aria-current={section === 'jobs' && queue === id ? 'page' : undefined} onNavigate={onNavigate}>
           <span className="nav-label"><WorkspaceIcon name={icon} />{label}</span>
           {totals && <span className="nav-count">{totals[id]}</span>}
         </WorkspaceLink>)}
         <hr className="nav-divider" />
-        <WorkspaceLink href="/?view=runs" aria-current={section === 'runs' ? 'page' : undefined}>
+        <WorkspaceLink href="/?view=runs" aria-current={section === 'runs' ? 'page' : undefined} onNavigate={onNavigate}>
           <span className="nav-label"><WorkspaceIcon name="history" />Search runs</span>
         </WorkspaceLink>
-        <WorkspaceLink href="/?view=profile" aria-current={setup ? 'page' : undefined}>
+        <WorkspaceLink href="/?view=profile" aria-current={setup ? 'page' : undefined} onNavigate={onNavigate}>
           <span className="nav-label"><WorkspaceIcon name="settings" />Settings</span>
         </WorkspaceLink>
       </div>
-    </nav>
+    </nav>;
+
+  return <aside className="app-sidebar">
+    <WorkspaceLink className="brand" href="/"><span className="brand-mark" aria-hidden="true">◎</span>Rolewatch</WorkspaceLink>
+    {navigation()}
+    <button type="button" className="quiet workspace-menu-trigger" aria-haspopup="dialog" aria-controls="workspace-menu"
+      onClick={(event) => {
+        event.currentTarget.focus();
+        drawer.current?.showModal();
+      }}><WorkspaceIcon name="menu" />Menu</button>
     <AccountMenu account={account} signOutAction={signOutAction} />
+    <dialog ref={drawer} id="workspace-menu" className="workspace-drawer" aria-labelledby="workspace-menu-title"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) event.currentTarget.close();
+      }}>
+      <div className="workspace-drawer-body">
+        <header className="workspace-drawer-heading">
+          <h2 id="workspace-menu-title">Menu</h2>
+          <button className="icon" type="button" aria-label="Close menu" onClick={() => drawer.current?.close()}>×</button>
+        </header>
+        {navigation(() => {
+          drawer.current?.close();
+          window.scrollTo(0, 0);
+        })}
+      </div>
+    </dialog>
   </aside>;
 }

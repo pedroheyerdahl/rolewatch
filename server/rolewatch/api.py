@@ -592,6 +592,7 @@ def cancel_run(run_id: UUID):
 
 
 RECENT_RUNS = "FROM runs WHERE kind IN ('search','live') ORDER BY created_at DESC, id DESC"
+LATEST_SEARCH = "FROM runs r WHERE kind='search' ORDER BY created_at DESC, id DESC LIMIT 1"
 RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
 RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
     'name', name, 'error', CASE WHEN category IS DISTINCT FROM 'rate_limited' THEN error END,
@@ -625,7 +626,7 @@ def latest_run(include_onboarding: bool = False):
         if include_onboarding:
             summary["latest_search"] = conn.execute(f"""
                 SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase
-                FROM runs r WHERE r.kind='search' ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+                {LATEST_SEARCH}
             """).fetchone()
             summary["onboarding"] = inbox_onboarding(conn)
         return summary
@@ -658,7 +659,11 @@ def runs():
                     FROM assessments a JOIN jobs j ON j.id=a.job_id
                     WHERE a.run_id=r.id AND a.state='running' LIMIT 1) AS current_assessment,
                    {RUN_SOURCE_FAILURES} AS source_failures
-            FROM (SELECT * {RECENT_RUNS} LIMIT 50) r
+            FROM runs r JOIN (
+                (SELECT id {RECENT_RUNS} LIMIT 50)
+                UNION
+                (SELECT id {LATEST_SEARCH})
+            ) history USING (id)
             CROSS JOIN LATERAL (
               SELECT count(*) FILTER (WHERE state IN ('queued','running')) AS pending,
                      count(*) FILTER (WHERE state='review') AS review,

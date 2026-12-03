@@ -20,6 +20,9 @@ workspace with a distinct, rounded detail pane on desktop. Give the detail
 pane more width than the queue, and align location and pay across queue rows.
 Keep the phone queue and the opened detail view as separate steps, and
 return focus to the opening when details close.
+On phones, keep the logo, Menu, and Account in one header row. Open the
+workspace destinations in a drawer with the current page and queue counts
+visible. Close the drawer when navigating with Back or Forward.
 
 Use DM Sans for interface text, the wordmark, and job titles. Set queue
 titles at 18px semibold and the selected title at 26–38px bold. Let long
