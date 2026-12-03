@@ -54,8 +54,12 @@ Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. The unit l
 uv run --locked --python 3.12 --directory server python -m pytest tests/unit
 uv run --locked --python 3.12 --directory server python -m pytest tests/db
 npm --prefix web ci
+npm --prefix web run lint
+npm --prefix web run format:check
 npm --prefix web run build
 ```
+
+Run `npm --prefix web run format` to apply Prettier to the frontend.
 
 Run Playwright against a disposable Compose instance. Set `ROLEWATCH_BROWSER_URL` to its web address (Compose defaults to port 3039). The pilot specs run when `ROLEWATCH_TEST_PILOT_URL` and `ROLEWATCH_TEST_UNCONFIGURED_URL` point to the WorkOS and unconfigured Railway fixtures used in CI.
 

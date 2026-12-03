@@ -181,7 +181,7 @@ export function RunProgress({
           )}
           {run.failed_assessments > 0 && (
             <div>
-              <dt>Jobs we couldn't check</dt>
+              <dt>Jobs we couldn&apos;t check</dt>
               <dd>{run.failed_assessments}</dd>
             </div>
           )}

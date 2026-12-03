@@ -239,6 +239,7 @@ function JobPanel({
     if (pending && dialog.current && !dialog.current.open) dialog.current.showModal();
   }, [pending]);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Discard dialog state when the saved job version changes.
     setPending(null);
   }, [job.id, job.version]);
   const prompt = (action: 'skip' | 'restore') => {

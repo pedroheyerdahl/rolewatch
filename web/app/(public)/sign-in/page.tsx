@@ -83,6 +83,7 @@ export default async function SignIn({
         Skip to content
       </a>
       <header className="public-header">
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Leaving sign-in uses a full page navigation. */}
         <a className="brand" href="/">
           <span className="brand-mark" aria-hidden="true" />
           Rolewatch

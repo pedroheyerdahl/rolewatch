@@ -195,6 +195,7 @@ export function JobWorkspace({
   useEffect(() => {
     if (!listing) return;
     const lastPage = Math.max(0, pageCount - 1);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Correct pagination after the server reports a smaller result set.
     if (page > lastPage) setPagination({ viewKey, index: lastPage });
   }, [listing, page, pageCount, viewKey]);
 
@@ -205,6 +206,7 @@ export function JobWorkspace({
       !selectedId &&
       window.matchMedia('(min-width: 761px)').matches
     ) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Select the first result for the desktop split view after loading.
       setSelection({ viewKey, id: firstId });
     }
   }, [firstId, section, selectedId, viewKey]);

@@ -30,15 +30,16 @@ export function AccountMenu({
 
   useEffect(() => {
     const selected = document.documentElement.dataset.appearance;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Read the browser-restored theme after hydration.
     if (selected === 'light' || selected === 'dark') setAppearance(selected);
   }, []);
 
   function changeAppearance(next: Appearance) {
     setAppearance(next);
     if (next === 'system') {
-      delete document.documentElement.dataset.appearance;
+      document.documentElement.removeAttribute('data-appearance');
     } else {
-      document.documentElement.dataset.appearance = next;
+      document.documentElement.setAttribute('data-appearance', next);
     }
     try {
       localStorage.setItem(appearanceKey, next);
@@ -53,6 +54,7 @@ export function AccountMenu({
         <span className="account-avatar" aria-hidden="true">
           {initials || <WorkspaceIcon name="person" />}
           {account?.photoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element -- Load the identity provider's avatar directly with no referrer.
             <img
               src={account.photoUrl}
               alt=""

@@ -131,6 +131,7 @@ export function WorkspaceSidebar({
               ×
             </button>
           </header>
+          {/* eslint-disable-next-line react-hooks/refs -- The ref is read only when a link invokes the navigation callback. */}
           {navigation(() => {
             drawer.current?.close();
             window.scrollTo(0, 0);

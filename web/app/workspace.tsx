@@ -49,6 +49,7 @@ export default function Workspace({
 
   // Keep the editors mounted after their first visit so drafts survive navigation.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Keep the editor and its draft mounted after leaving this tab.
     if (section === 'profile') setVisitedProfile(true);
     if (section === 'criteria') setVisitedCriteria(true);
   }, [section]);
