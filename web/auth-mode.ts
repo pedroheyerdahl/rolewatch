@@ -4,6 +4,10 @@ export function pilotEnabled() {
   return mode === 'workos';
 }
 
+export function openSignupEnabled() {
+  return Boolean(process.env.ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES);
+}
+
 export function pilotCallback() {
   let url: URL;
   try {

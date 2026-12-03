@@ -21,6 +21,42 @@ Models and discovery budgets live in [Rolewatch config](../server/rolewatch/conf
 
 Before upgrading an installation that uses `ROLEWATCH_SEARCH_TIMES`, save those times in **Settings → Schedule** for each workspace that should keep running automatically. Workspaces without a saved schedule start paused after the upgrade.
 
+### Pilot access and usage
+
+Invite-only is the default. Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
+operator's immutable WorkOS user ID (`user_…`). After signing in to a
+registered workspace, choose **Admin** in the workspace menu. The API checks
+the verified subject on every admin request. Search by email or WorkOS ID,
+open an account, and give a reason to block or unblock it. Each change records
+the admin and timestamp. A block denies workspace access and stops new paid
+requests. Requests already reserved may finish. Unblocking restores access
+and allows queued work to resume.
+
+When ready for limited signup:
+
+1. Run the hosted migration and deploy the updated API and worker. Set
+   `ROLEWATCH_OPENAI_DAILY_CALL_LIMIT` and `ROLEWATCH_EXA_DAILY_CALL_LIMIT`
+   to the same positive values on both services. Set these values while
+   signup is still closed.
+2. Confirm the WorkOS environment offers [Google sign-in](https://workos.com/docs/authkit/social-login)
+   and returns a verified email claim. Set `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive
+   value on the web, API, and worker. The cap includes existing workspaces.
+   Test with a fresh account in staging before turning it on in production.
+3. Clear `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` on all three services to return
+   to invitations. People who already joined can still sign in.
+
+Each limit counts request attempts across all workspaces on that UTC day.
+An Exa Contents request may include multiple pages. These limits cap calls,
+not the provider bill. At the OpenAI limit, queued screening waits until the
+next UTC day. Provider limits can leave discovery results partial.
+
+The admin page counts current applications and shows the first search's
+latest outcome. Last active updates on sign-in or successful user writes.
+Old workspaces can have unknown signup dates. OpenAI tokens and Exa's
+[estimated costs](https://exa.ai/docs/reference/search) reflect usage reported
+since metering began. Jev replays use the operator's Gateway key and run
+outside this ledger.
+
 ### Review Jev shadow comparisons
 
 Set `ROLEWATCH_JEV_SHADOW=1` on the worker or in the local Compose `.env`.

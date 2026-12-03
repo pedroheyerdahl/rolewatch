@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { jobMetadataQuery } from './api-client';
 import type { JobMetadata } from './types';
+import { PilotAdmin } from './pilot-admin';
 import { JobWorkspace } from './job-workspace';
 import { ScreeningFeedback } from './screening-feedback';
 import { CriteriaEditor } from './criteria-workflow';
@@ -20,18 +21,22 @@ const SETTINGS_TABS = [
   { id: 'schedule', label: 'Schedule' },
 ] as const;
 
-export default function Workspace({ account, signOutAction }: { account?: WorkspaceAccount; signOutAction?: () => Promise<void> }) {
+export default function Workspace({ account, canAdmin, signOutAction }: {
+  account?: WorkspaceAccount;
+  canAdmin: boolean;
+  signOutAction?: () => Promise<void>;
+}) {
   const searchParams = useSearchParams();
   const view = searchParams.get('view');
   const settingsTab = SETTINGS_TABS.find(({ id }) => id === view);
-  const section = settingsTab?.id ?? (view === 'runs' || view === 'feedback' ? view : 'jobs');
+  const section = settingsTab?.id ?? (view === 'runs' || view === 'feedback' || view === 'admin' ? view : 'jobs');
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const guidedSetup = (section === 'profile' || section === 'criteria') && searchParams.get('onboarding') === '1';
   const setupHeading = useRef<HTMLHeadingElement>(null);
   const [totals, setTotals] = useState<JobMetadata['totals']>();
   const { data: metadata } = useQuery({
     ...jobMetadataQuery(),
-    enabled: section !== 'jobs' && !totals,
+    enabled: section !== 'jobs' && section !== 'admin' && !totals,
   });
   const [visitedProfile, setVisitedProfile] = useState(section === 'profile');
   const [visitedCriteria, setVisitedCriteria] = useState(section === 'criteria');
@@ -49,11 +54,16 @@ export default function Workspace({ account, signOutAction }: { account?: Worksp
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
     <WorkspaceSidebar section={section} queue={jobView.id} setup={!!settingsTab} totals={totals ?? metadata?.totals}
-      account={account} signOutAction={signOutAction} />
+      account={account} canAdmin={canAdmin} signOutAction={signOutAction} />
     <main id="main-content" className="app-main" tabIndex={-1}>
       {section === 'jobs' || section === 'runs' ? (
         <JobWorkspace key={section === 'jobs' ? jobView.id : section} section={section} jobView={jobView}
           onTotalsChange={setTotals} />
+      ) : section === 'admin' ? (
+        canAdmin ? <PilotAdmin /> : <div className="panel">
+          <h1>Admin</h1>
+          <p>This page is only available to the Rolewatch admin.</p>
+        </div>
       ) : (
         <header className="app-toolbar"><div>
           {guidedSetup && <WorkspaceLink className="setup-back" href="/"

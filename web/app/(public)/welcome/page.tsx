@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { pilotEnabled } from '../../../auth-mode';
+import { openSignupEnabled, pilotEnabled } from '../../../auth-mode';
 import { WorkspaceIcon } from '../../workspace-icon';
 
 export const dynamic = 'force-dynamic';
@@ -16,7 +16,7 @@ export default function Welcome() {
       <h1>Job hunt far beyond the usual boards. <em>Your best matches, all in one inbox.</em></h1>
       <p>Share your résumé and describe what you’re looking for in your next role. Rolewatch’s AI runs a deep, adaptive search to find and screen openings, so you can focus on applying to the roles that fit you best.</p>
       <a className="button-link" href={pilot ? '/sign-in' : '/'}>{pilot ? 'Find my matches' : 'Open workspace'}</a>
-      {pilot && <p className="entry-note">Invite-only during the pilot.</p>}
+      {pilot && <p className="entry-note">{openSignupEnabled() ? 'Limited pilot places available.' : 'Invite-only during the pilot.'}</p>}
     </div>
     <article className="welcome-example" aria-labelledby="example-role">
       <div className="welcome-example-label"><WorkspaceIcon name="search" />Example AI match</div>

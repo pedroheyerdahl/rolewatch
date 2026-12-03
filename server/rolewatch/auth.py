@@ -1,4 +1,4 @@
-"""Authenticate invited pilot requests before selecting their database schema."""
+"""Authenticate pilot requests before selecting their database schema."""
 import os
 from functools import lru_cache
 from urllib.parse import urlsplit
@@ -6,15 +6,25 @@ from urllib.parse import urlsplit
 import jwt
 from fastapi import HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from psycopg import Error as DatabaseError
 
-from .store import WorkspaceNotFound, WorkspaceSchemaPending, bind_workspace, provision_workspace, workspace_id_for_subject
-from .telemetry import context
+from .store import (
+    SignupCapacityReached, WorkspaceBlocked, WorkspaceNotFound, WorkspaceSchemaPending, bind_workspace, provision_workspace,
+    record_workspace_activity, workspace_id_for_subject,
+)
+from .telemetry import context, event
+
 
 def pilot_enabled() -> bool:
     mode = os.environ.get("ROLEWATCH_AUTH_MODE", "")
     if mode not in ("", "workos"):
         raise RuntimeError("ROLEWATCH_AUTH_MODE must be empty or workos")
     return mode == "workos"
+
+
+def is_admin(request: Request) -> bool:
+    subject = os.getenv("ROLEWATCH_ADMIN_SUBJECT")
+    return bool(subject and getattr(request.state, "auth_subject", None) == subject)
 
 
 def workos_config() -> tuple[str, str, str]:
@@ -56,13 +66,14 @@ def _resolve_token(header: str):
             or claims.get("sub_profile", "user") != "user" or "sub_type" in claims):
         raise unauthorized()
 
-    workspace_id = workspace_id_for_subject(subject)
-    if workspace_id is not None:
-        return workspace_id
     email = claims.get("email")
-    if claims.get("email_verified") is not True or not isinstance(email, str) or not email.strip():
-        raise WorkspaceNotFound("A verified invitation is required")
-    return provision_workspace(subject, invited_email=email.strip().casefold())
+    email = email.strip().casefold() if claims.get("email_verified") is True and isinstance(email, str) else ""
+    workspace_id = workspace_id_for_subject(subject)
+    if workspace_id is None:
+        if not email:
+            raise WorkspaceNotFound("A verified email address is required")
+        workspace_id = provision_workspace(subject, email)
+    return workspace_id, subject, email
 
 
 async def authenticated_workspace(request: Request):
@@ -70,10 +81,21 @@ async def authenticated_workspace(request: Request):
         yield
         return
     try:
-        workspace_id = await run_in_threadpool(_resolve_token, request.headers.get("authorization", ""))
+        workspace_id, subject, email = await run_in_threadpool(_resolve_token, request.headers.get("authorization", ""))
     except WorkspaceNotFound:
         raise HTTPException(403, "An invitation is required to use Rolewatch") from None
+    except WorkspaceBlocked as exc:
+        raise HTTPException(423, str(exc)) from None
+    except SignupCapacityReached:
+        raise HTTPException(409, "The Rolewatch pilot is full") from None
     except WorkspaceSchemaPending:
         raise HTTPException(503, "Rolewatch is updating. Try signing in again shortly.") from None
+    request.state.auth_subject = subject
     with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
         yield
+        sign_in = request.url.path == "/api/session"
+        if sign_in or request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            try:
+                await run_in_threadpool(record_workspace_activity, workspace_id, email if sign_in and email else None)
+            except DatabaseError:
+                event("workspace_activity_failed", level="warn", reason="database_error")

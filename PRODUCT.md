@@ -49,9 +49,15 @@ Keep the professional Profile, Search preferences, and Schedule in Settings.
 Use the Account menu for appearance and session actions.
 
 Give visitors a clear example of what Rolewatch finds before they sign in.
-Hosted access is by invitation during the pilot. After signing in, guide new
-users through adding experience, confirming their search preferences, and
-running their first search.
+Hosted access starts with invitations. The pilot can open a limited number of
+places to verified accounts with shared daily provider limits. After signing
+in, guide new users through adding experience, confirming their search
+preferences, and running their first search.
+
+A private pilot admin page shows workspace signup, activity, search outcomes,
+applications, and provider usage. The admin can find, block, and unblock an
+account with a recorded reason. Résumé and job content stay in the person's
+workspace.
 
 **Assess the work and explain the fit.**
 

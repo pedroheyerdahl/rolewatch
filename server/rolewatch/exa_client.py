@@ -1,10 +1,12 @@
 """Exa search and live page retrieval."""
 import json
+import math
 import os
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
 
+from .paid_usage import PaidUsageLimit, record_usage, reserve_call
 from .source_http import OPENER
 from .telemetry import stage, event
 from .web_postings import LivePage, PageRedirect, public_url
@@ -28,6 +30,10 @@ def post(endpoint, payload, error_type=ExaError):
     request = Request(f"https://api.exa.ai/{endpoint}", data=json.dumps(payload).encode(),
                       headers={"Content-Type": "application/json", "x-api-key": key}, method="POST")
     try:
+        call = reserve_call("exa")
+    except PaidUsageLimit as error:
+        raise error_type(str(error), stop=True) from error
+    try:
         with stage("exa_request", provider="exa"):
             with OPENER.open(request, timeout=25) as response:
                 body = response.read(2_000_001)
@@ -45,6 +51,10 @@ def post(endpoint, payload, error_type=ExaError):
         raise error_type(f"Exa did not return a readable {endpoint} response.") from None
     if not isinstance(result, dict) or not isinstance(result.get("results"), list):
         raise error_type("Exa did not return a result list.")
+    if call and isinstance(cost := result.get("costDollars"), dict):
+        total = cost.get("total")
+        if type(total) in (float, int) and math.isfinite(total) and total >= 0:
+            record_usage(call, estimated_dollars=total)
     return result
 
 

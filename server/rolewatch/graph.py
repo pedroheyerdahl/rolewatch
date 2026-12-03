@@ -15,6 +15,7 @@ from langgraph.types import interrupt
 from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
+from .paid_usage import invoke_openai
 from .config import SEARCH_MODEL
 from .countries import COUNTRIES
 from .criteria import BELOW_MINIMUM_REASON, criteria_from, employer_countries, quoted_pay_below_minimum, screening_criteria
@@ -425,7 +426,7 @@ def invoke(model, prompt, data):
     if guard := screening_call_guard.get():
         guard()
     with stage("model_call", provider="model"):
-        response = model.invoke([("system", prompt), ("human", json.dumps(data, ensure_ascii=False))])
+        response = invoke_openai(model, [("system", prompt), ("human", json.dumps(data, ensure_ascii=False))])
     tokens = response["raw"].usage_metadata or {}
     return response["parsed"], {"model_calls": 1, "input_tokens": tokens.get("input_tokens", 0),
                                 "output_tokens": tokens.get("output_tokens", 0)}
