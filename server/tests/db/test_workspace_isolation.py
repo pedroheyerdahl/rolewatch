@@ -54,6 +54,39 @@ def test_company_block_matches_existing_jobs_and_new_leads(disposable_database):
             assert store.lead_suppression(conn, 'https://example.test/job', company) == 'excluded'
 
 
+def test_jev_replays_only_the_selected_workspace(disposable_database, monkeypatch, capsys):
+    import json
+    from uuid import uuid4
+
+    from rolewatch import jev
+
+    run_id = uuid4()
+    for name in ("selected", "other"):
+        workspace_id = new_workspace(f"user_{name}")
+        sample = {"brief": {}, "total": 1, "decisions": {name: False}}
+        receipt = {"id": name, "name": name, "title_triage_sample": sample}
+        with store.bind_workspace(workspace_id), store.db() as conn:
+            conn.execute("INSERT INTO runs(id,kind,state,sources) VALUES (%s,'live','complete',%s)",
+                         (run_id, Jsonb([receipt])))
+
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
+    monkeypatch.setattr(jev, "compare_title_triage", lambda sample, _key: {"decisions": sample["decisions"]})
+    args = ["jev", str(run_id)]
+    monkeypatch.setattr("sys.argv", args)
+    with pytest.raises(SystemExit) as error:
+        jev.main()
+    assert error.value.code == 2
+    assert "requires --workspace" in capsys.readouterr().err
+
+    selected = store.workspace_id_for_subject("user_selected")
+    monkeypatch.setattr("sys.argv", [*args, "--workspace", str(selected)])
+    jev.main()
+    assert json.loads(capsys.readouterr().out)["boards"] == [
+        {"id": "selected", "name": "selected", "decisions": {"selected": False}},
+    ]
+
+
 def test_workspace_search_path_has_no_public_fallback(disposable_database):
     new_workspace('user_registered')
     with store.db() as conn:

@@ -10,6 +10,7 @@ Run hosted operator commands inside the Railway environment.
 | API, worker | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
+| Worker | Optional `ROLEWATCH_JEV_SHADOW=1` to capture samples for Jev replay |
 | Web | `API_ORIGIN` pointing to FastAPI, `ROLEWATCH_AUTH_CALLBACK_URL`, and a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters |
 | Web, API | `WORKOS_CLIENT_ID` and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL` |
@@ -19,6 +20,26 @@ Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `R
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
 Before upgrading an installation that uses `ROLEWATCH_SEARCH_TIMES`, save those times in **Settings → Schedule** for each workspace that should keep running automatically. Workspaces without a saved schedule start paused after the upgrade.
+
+### Review Jev shadow comparisons
+
+Set `ROLEWATCH_JEV_SHADOW=1` on the worker or in the local Compose `.env`.
+When the current filter evaluates unseen titles, the worker saves up to 32 titles
+sampled across the batch, the current decisions, and the Search Brief in the
+workspace's run record. The current filter decides which openings enter the inbox.
+
+Once a run finishes collecting, set `AI_GATEWAY_API_KEY` for the replay command.
+The command sends that run's saved samples and Search Briefs to Vercel AI Gateway.
+Run locally with Compose or in the hosted worker environment, respectively.
+
+```sh
+docker compose run --rm --no-deps -e AI_GATEWAY_API_KEY worker python -m rolewatch.jev RUN_ID
+python -m rolewatch.jev RUN_ID --workspace WORKSPACE_ID
+```
+
+The JSON report compares only the saved samples. Review `jev_only` first for
+titles Jev would have dropped. A provider error appears under `reason` in the
+report. Run the command again with the same run ID to retry the same sample.
 
 ## Schema upgrades and backfills
 

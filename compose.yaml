@@ -46,6 +46,7 @@ services:
       ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       EXA_API_KEY: ${EXA_API_KEY:-}
+      ROLEWATCH_JEV_SHADOW: ${ROLEWATCH_JEV_SHADOW:-}
     depends_on:
       api:
         condition: service_healthy
