@@ -16,8 +16,13 @@
 .hero { position: relative; isolation: isolate; padding: clamp(45px,6.4vw,100px) 0 clamp(50px,6.7vw,105px); }
 .hero::before { content: ''; position: absolute; z-index: -1; inset: 19% 0 0; background: linear-gradient(180deg,transparent,var(--sidebar)); }
 .landing-dot-orbit {
-  position: absolute; z-index: -1; inset: 0; pointer-events: none;
+  position: absolute; z-index: -1; inset: 0; pointer-events: none; overflow: clip;
   mask-image: radial-gradient(ellipse 54% 43% at 50% 46%,transparent 27%,#000 100%);
+}
+.landing-dot-orbit > div { position: absolute; inset: -16px; }
+@media (prefers-reduced-motion: no-preference) {
+  .landing-dot-orbit > div { transition: transform 160ms ease-out; }
+  .hero:hover .landing-dot-orbit > div { transform: translate(var(--orbit-shift, 0px, 0px)); }
 }
 @media (max-width: 600px) {
   .landing-dot-orbit { display: none; }
