@@ -249,7 +249,8 @@ JOB_DATE = f"COALESCE({STATUS_CHANGED}, {POSTED}, {FOUND})"
 JOB_DATES = f"""
        {STATUS_CHANGED} AS status_changed_at, {POSTED} AS posted_at, {FOUND} AS found_at
 """
-SALARY = "j.posting->>'salary'"
+SALARY = """CASE WHEN lower(trim(j.posting->>'salary')) NOT IN ('', 'not disclosed', 'undisclosed')
+              THEN j.posting->>'salary' END"""
 ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT})"
 ASSESSED_RESULT = f"(CASE WHEN {ASSESSED} THEN a.result END)"
 ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
@@ -329,7 +330,7 @@ def job_choices(params):
               AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
                    CASE {LOCATION_SCOPE} WHEN 'eligible' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
               AND strpos(lower(j.title || ' ' || j.company), lower(%(q)s)) > 0
-              AND (%(pay)s::text IS NULL OR (lower(trim(coalesce({SALARY},''))) NOT IN ('','not disclosed','undisclosed')) = (%(pay)s='published'))
+              AND (%(pay)s::text IS NULL OR ({SALARY} IS NOT NULL) = (%(pay)s='published'))
         ), choices AS (
             SELECT *,
                 (cardinality(%(title)s::text[]) = 0 OR title = ANY(%(title)s)) AS title_ok,

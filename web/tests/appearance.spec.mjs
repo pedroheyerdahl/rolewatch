@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('the account menu saves an appearance override and can follow the system again', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/app');
   const account = page.locator('.account-menu > summary');
@@ -11,6 +12,8 @@ test('the account menu saves an appearance override and can follow the system ag
 
   await account.press('Enter');
   const light = page.getByRole('radio', { name: 'Light' });
+  await expect(theme).toHaveCSS('min-height', '44px');
+  await expect(page.getByRole('button', { name: 'Log out' })).toHaveCSS('min-height', '44px');
   await expect(theme).toHaveAccessibleName('Theme System');
   await expect(light).toBeHidden();
   await theme.press('Enter');

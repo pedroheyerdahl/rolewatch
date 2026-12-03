@@ -306,10 +306,12 @@ def preset_jobs(conn, profile):
                    "location": "US" if name == "open" else "Mexico", "workplace": "remote"}
         result = {"outcome": "plausible", "location_scope": "eligible"}
         if name == "submitted":
+            posting["salary"] = "US$120,000 per year"
             result["work_location"] = {"arrangement": "remote", "places": ["São Paulo", "Rio de Janeiro"],
                                        "evidence": {"quote": "Remote from São Paulo or Rio de Janeiro",
                                                     "source_url": "https://example.test/remote-cities"}}
         elif name == "skipped":
+            posting["salary"] = "Not disclosed"
             result["work_location"] = {"arrangement": "remote", "places": ["Latin America"]}
         elif name == "review":
             posting["location_evidence"] = "Brazil"
@@ -337,7 +339,13 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert total("review", status="Needs review", title="AI Engineer", place="Remote · Location unclear") == 1
     assert total("applications") == 1
     assert total("all") == 4
-    assert total("skipped", q="Preset test", pay="undisclosed") == 1
+    undisclosed = api_client.get("/api/jobs/browse", params={
+        "queue": "skipped", "q": "Preset test", "pay": "undisclosed",
+    }).json()["jobs"]
+    assert [job["salary"] for job in undisclosed] == [None]
+    assert api_client.get(f"/api/jobs/{undisclosed[0]['id']}").json()["salary"] is None
+    published = api_client.get("/api/jobs/browse", params={"queue": "applications", "pay": "published"}).json()
+    assert [job["salary"] for job in published["jobs"]] == ["US$120,000 per year"]
     assert total("review", pay="published") == 0
     assert total("review", eligibility="eligible") == 2
     assert total("review", eligibility="unknown") == 0

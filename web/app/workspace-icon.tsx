@@ -7,6 +7,7 @@ const paths = {
   menu: 'M4 6h16M4 12h16M4 18h16',
   search: 'M21 21l-4.35-4.35M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z',
   filters: 'M3 7h18M3 17h18M8 4v6M16 14v6',
+  info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 11v5m0-8h.01',
   back: 'm10 6-6 6 6 6M4 12h16',
   check: 'm5 12 4 4L19 6',
   externalLink: 'M13 5h6v6m0-6-8 8m-2-6H5v12h12v-4',
