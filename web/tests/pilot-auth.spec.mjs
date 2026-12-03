@@ -35,6 +35,8 @@ test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', a
   await page.getByRole('link', { name: 'Find my matches' }).first().click();
   await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Continue with Google' })).toHaveAttribute('href', '/auth/start');
+  await expect(page.getByText('Rolewatch is invite-only during beta.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'About Rolewatch' })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const centerOffset = await page.getByRole('main').evaluate(main => {
     const { top, bottom } = main.getBoundingClientRect();
@@ -99,6 +101,32 @@ test('a saved invitation stays visible while the API is on the previous release'
   await page.unroute(workspaces);
   await page.reload();
   await expect(pending.getByText(email, { exact: true })).toBeVisible();
+});
+
+test('a visitor’s request can be approved from Pilot Admin', async ({ page, baseURL }) => {
+  const email = `request-${Date.now()}@example.test`;
+  await page.goto('/sign-in');
+  await page.getByRole('link', { name: 'Request an invite' }).click();
+  await page.getByRole('textbox', { name: 'Google account email' }).fill(email);
+  await page.getByRole('button', { name: 'Submit request' }).click();
+  await expect(page.getByRole('status')).toContainText('Request received.');
+
+  await signIn(page, baseURL);
+  const direct = await page.request.post('/api/invite-requests', {
+    headers: { Origin: baseURL }, data: { email },
+  });
+  expect(direct.status()).toBe(404);
+  await page.goto('/admin');
+  const requests = page.getByRole('region', { name: 'Invite requests' });
+  const approve = requests.getByRole('button', { name: `Invite ${email}` });
+  await approve.click();
+  const dialog = page.getByRole('dialog', { name: 'Invite user' });
+  await expect(dialog.getByRole('textbox', { name: 'Google account email' })).toHaveValue(email);
+  await dialog.getByRole('button', { name: 'Create invitation' }).click();
+  await expect(approve).toHaveCount(0);
+  const pending = page.getByRole('region', { name: 'Pending invitations' });
+  await expect(pending.getByText(email, { exact: true })).toBeVisible();
+  await expect(pending.getByRole('button', { name: 'Copy invite link' })).toBeVisible();
 });
 
 test('Railway returns 503 when WorkOS is disabled', async ({ request }) => {
