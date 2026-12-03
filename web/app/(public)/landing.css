@@ -6,13 +6,11 @@
 :where(button) { color: inherit; font: inherit; }
 :where(a,button):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 .page-width { width: min(1250px,calc(100% - clamp(32px,9vw,145px))); margin-inline: auto; }
-.public-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 72px; border-bottom: 1px solid var(--line); }
+.public-header { justify-content: space-between; gap: 10px; }
 .auth-links { display: flex; align-items: center; gap: clamp(5px,1.6vw,15px); }
 .auth-links a { white-space: nowrap; }
 .sign-in-link { display: inline-flex; align-items: center; min-height: 44px; padding: 6px 7px; color: var(--ink); text-decoration: none; font-weight: 650; }
 .sign-in-link:hover { text-decoration: underline; text-underline-offset: 4px; }
-.brand { display: inline-flex; gap: 10px; align-items: center; color: var(--ink); font: 700 23px/1 var(--font-ui); letter-spacing: -.04em; }
-.brand-mark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--radius-tile); background: var(--accent); color: var(--brand-mark-ink); font: 25px/1 var(--font-mark); }
 .hero { position: relative; isolation: isolate; padding: clamp(45px,6.4vw,100px) 0 clamp(50px,6.7vw,105px); }
 .hero::before { content: ''; position: absolute; z-index: -1; inset: 19% 0 0; background: linear-gradient(180deg,transparent,var(--sidebar)); }
 .landing-dot-orbit {
