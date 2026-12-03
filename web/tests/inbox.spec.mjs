@@ -287,3 +287,55 @@ test('a stale keep decision reloads the job', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Keep job' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Data Engineer/ })).toContainText('Ready to review');
 });
+
+test('Escape closes the innermost filter menu and restores focus', async ({ page }) => {
+  await mockJobWithVerdicts(page);
+  await page.goto('/');
+  const filters = page.locator('.more-filters > summary');
+  const title = page.locator('.filter-options .job-facet > summary[aria-label="Title"]');
+  await filters.press('Enter');
+  await expect(title).toBeVisible();
+  await title.press('Enter');
+  const search = page.getByRole('searchbox', { name: 'Search title options' });
+  await search.focus();
+  await search.press('Escape');
+  await expect(title).toBeFocused();
+  await expect(search).toBeHidden();
+  await title.press('Escape');
+  await expect(filters).toBeFocused();
+  await expect(title).toBeHidden();
+});
+
+test('status choices stay visible while counts refresh and can be cleared by keyboard', async ({ page }) => {
+  await mockJobWithVerdicts(page);
+  const refresh = Promise.withResolvers();
+  await page.route('**/api/jobs/metadata?*', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.has('status')) await refresh.promise;
+    return route.fulfill({ json: { ...emptyMetadata, facets: { ...emptyMetadata.facets, status: [
+      { value: 'Not applied yet', count: 1 }, { value: 'Submitted', count: 1 },
+    ] } } });
+  });
+  await page.goto('/?sort=newest');
+  const trigger = page.locator('.job-facet > summary').filter({ hasText: 'Status' });
+  await trigger.press('Enter');
+  const notApplied = page.getByRole('checkbox', { name: /Not applied yet/ });
+  const submitted = page.getByRole('checkbox', { name: /Submitted/ });
+  try {
+    await notApplied.press('Space');
+    await expect(trigger).toHaveAccessibleName('Status, 1 selected');
+    await expect(notApplied).toBeChecked();
+    await expect(notApplied).toBeFocused();
+    await expect(submitted).toBeVisible();
+  } finally {
+    refresh.resolve();
+  }
+
+  await page.getByRole('button', { name: 'Clear status filter' }).press('Enter');
+  await expect(notApplied).not.toBeChecked();
+  await expect(trigger).toBeFocused();
+  await notApplied.press('Space');
+  await page.getByRole('link', { name: 'Clear filters' }).press('Enter');
+  await expect(page.getByRole('combobox', { name: 'Sort by' })).toHaveValue('newest');
+  await expect(page.getByRole('searchbox', { name: 'Search titles or companies' })).toBeFocused();
+});

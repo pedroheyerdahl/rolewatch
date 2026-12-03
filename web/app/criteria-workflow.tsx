@@ -6,6 +6,8 @@ import type { Criteria } from './types';
 import { apiQuery, send } from './api-client';
 import { CompanySettings } from './company-settings';
 import { PayRange } from './pay-range';
+import { Popup } from './popup';
+import { WorkspaceIcon } from './workspace-icon';
 
 const employmentTypes = [
   ['full-time', 'Full-time'], ['part-time', 'Part-time'], ['contract', 'Contract'],
@@ -188,8 +190,10 @@ export function CriteriaEditor({ active, continueOnSave }: {
       <section className="criteria-group" aria-labelledby="employer-location-heading">
         <h3 id="employer-location-heading">Employer headquarters</h3>
         <p>Use this filter to choose where the employer is based. Jobs with unconfirmed headquarters can still appear in your inbox.</p>
-        <details className="location-picker">
-          <summary>{locations.length ? locations.map(code => locationNames[code]).join(', ') : 'Any headquarters'}</summary>
+        <Popup className="location-picker">
+          <summary>{locations.length ? locations.map(code => locationNames[code]).join(', ') : 'Any headquarters'}
+            <WorkspaceIcon name="chevronDown" />
+          </summary>
           <div className="location-picker-options">
             <label>Search countries or regions
               <input type="search" value={locationSearch} onChange={event => setLocationSearch(event.target.value)}
@@ -204,7 +208,7 @@ export function CriteriaEditor({ active, continueOnSave }: {
               {!locationResults.length && <p className="field-help">No matching countries or regions.</p>}
             </div>
           </div>
-        </details>
+        </Popup>
       </section>
       <section className="criteria-group">
         <h3>Employment and job postings</h3>
@@ -243,9 +247,11 @@ export function CriteriaEditor({ active, continueOnSave }: {
         }} />
     </CompanySettings>}
     <button form="search-preferences-form" disabled={busy || loadingSuggestions} type="submit">
-      {continueOnSave ? 'Save and continue' : 'Save search preferences'}
+      {busy ? 'Saving…' : continueOnSave ? 'Save and continue' : 'Save search preferences'}
     </button>
     {save.error && <p className="error" role="alert">{save.error.message}</p>}
-    {save.isSuccess && <p className="notice" role="status">Search preferences saved.</p>}
+    {save.isSuccess && <p className="notice save-feedback" role="status">
+      <span className="feedback-check"><WorkspaceIcon name="check" /></span>Search preferences saved.
+    </p>}
   </section>;
 }

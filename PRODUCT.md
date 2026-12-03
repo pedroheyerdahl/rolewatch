@@ -45,6 +45,9 @@ from where they want employers to be based. Let users set preferences for pay,
 work arrangement, employment type, and posting language, and choose companies
 to watch or block.
 
+Keep the professional Profile, Search preferences, and Schedule in Settings.
+Use the Account menu for appearance and session actions.
+
 **Assess the work and explain the fit.**
 
 Use the full profile and search preferences to explain what the job involves,
@@ -60,10 +63,10 @@ other gaps visible under **Things to confirm**.
 
 Use one inbox for openings that still need a decision. Make the actual work,
 location, pay, and reasons for the match easy to scan on desktop and mobile.
-**Apply** opens the original job description. Users record an application
-separately, can pass with an optional reason, and can restore screened-out jobs.
-Carry those decisions across searches and reposts, and use them alongside
-feedback to improve future matching.
+**View job description** opens the original posting. Users record an
+application with **Mark applied**, skip a role with an optional reason, and can
+restore skipped or screened-out roles. Carry those decisions across searches
+and reposts. Use them alongside feedback to improve future matching.
 
 **Track applications and outcomes.**
 

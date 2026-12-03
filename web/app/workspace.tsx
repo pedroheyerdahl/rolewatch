@@ -10,6 +10,7 @@ import { ProfileEditor } from './profile-workflow';
 import { WorkspaceLink } from './workspace-link';
 import { JOB_VIEWS, WorkspaceSidebar } from './workspace-sidebar';
 import { SearchSchedule } from './search-schedule';
+import type { WorkspaceAccount } from './account-menu';
 
 const SETTINGS_TABS = [
   { id: 'profile', label: 'Profile' },
@@ -17,12 +18,11 @@ const SETTINGS_TABS = [
   { id: 'schedule', label: 'Schedule' },
 ] as const;
 
-export default function Workspace({ signOutAction }: { signOutAction?: () => Promise<void> }) {
+export default function Workspace({ account, signOutAction }: { account?: WorkspaceAccount; signOutAction?: () => Promise<void> }) {
   const searchParams = useSearchParams();
   const view = searchParams.get('view');
   const settingsTab = SETTINGS_TABS.find(({ id }) => id === view);
-  const section = settingsTab?.id ?? (view === 'runs' ? 'runs'
-    : view === 'feedback' ? view : 'jobs');
+  const section = settingsTab?.id ?? (view === 'runs' || view === 'feedback' || view === 'stats' ? view : 'jobs');
   const jobView = JOB_VIEWS.find(({ id }) => id === searchParams.get('queue')) ?? JOB_VIEWS[0];
   const guidedSetup = searchParams.get('onboarding') === '1';
   const [totals, setTotals] = useState<JobMetadata['totals']>();
@@ -38,14 +38,14 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">Skip to content</a>
     <WorkspaceSidebar section={section} queue={jobView.id} setup={!!settingsTab} totals={totals}
-      signOutAction={signOutAction} />
+      account={account} signOutAction={signOutAction} />
     <main id="main-content" className="app-main" tabIndex={-1}>
       {section === 'jobs' || section === 'runs' ? (
         <JobWorkspace key={section === 'jobs' ? jobView.id : section} section={section} jobView={jobView}
           onTotalsChange={setTotals} />
       ) : (
         <header className="app-toolbar"><div><h1>
-          {settingsTab?.label ?? 'Screening feedback'}
+          {settingsTab?.label ?? (section === 'stats' ? 'Stats and trends' : 'Screening feedback')}
         </h1></div></header>
       )}
       {settingsTab && <nav className="setup-tabs" aria-label="Settings">{SETTINGS_TABS.map(({ id, label }) =>
@@ -61,6 +61,7 @@ export default function Workspace({ signOutAction }: { signOutAction?: () => Pro
         <WorkspaceLink href="/?view=runs">View search runs</WorkspaceLink>
       </>}
       {section === 'feedback' && <ScreeningFeedback />}
+      {section === 'stats' && <p className="section-intro">Application activity and outcomes will appear here.</p>}
     </main>
   </div>;
 }

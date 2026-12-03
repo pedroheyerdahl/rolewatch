@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import type { Criteria } from './types';
 
 export function PayRange({ criteria, onChange }: { criteria: Criteria; onChange: (value: Criteria) => void }) {
@@ -7,6 +8,10 @@ export function PayRange({ criteria, onChange }: { criteria: Criteria; onChange:
   const target = criteria.salary_target === null ? '' : Number((criteria.salary_target / divisor).toFixed(2));
   const bucket = monthly ? 5_000 : 60_000;
   const maximum = Math.max(bucket * 6, Math.ceil(Math.max(minimum || 0, target || 0) / bucket) * bucket);
+  const rangeFill = {
+    '--pay-start': `${(minimum || 0) / maximum * 100}%`,
+    '--pay-end': `${Math.max(minimum || 0, target || 0) / maximum * 100}%`,
+  } as CSSProperties;
   const update = (key: 'salary_minimum' | 'salary_target', value: string | number) =>
     onChange({ ...criteria, [key]: value === '' ? null : Math.round(Number(value) * divisor) });
   const money = (value: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
@@ -15,7 +20,7 @@ export function PayRange({ criteria, onChange }: { criteria: Criteria; onChange:
     <h3>Pay range</h3>
     <div className="criteria-pay">
       <label>Pay period
-        <select value={criteria.pay_period}
+        <select className="control-picker" value={criteria.pay_period}
           onChange={event => onChange({ ...criteria, pay_period: event.target.value as Criteria['pay_period'] })}>
           <option value="annual">Per year</option><option value="monthly">Per month</option>
         </select>
@@ -25,7 +30,7 @@ export function PayRange({ criteria, onChange }: { criteria: Criteria; onChange:
       <label>Target · USD (optional)<input type="number" min={minimum || 1 / divisor} max={10_000_000 / divisor} step="any"
         value={target} onChange={event => update('salary_target', event.target.value)} /></label>
     </div>
-    <div className="pay-range" role="group" aria-label="Adjust pay range">
+    <div className="pay-range" role="group" aria-label="Adjust pay range" style={rangeFill}>
       <input type="range" aria-label="Adjust minimum pay" aria-valuetext={minimum === '' ? 'Unset' : money(minimum)}
         min={0} max={maximum} step={monthly ? 100 : 1000} value={minimum || 0}
         onChange={event => update('salary_minimum', Math.max(1, Math.min(target || maximum, Number(event.target.value))))} />

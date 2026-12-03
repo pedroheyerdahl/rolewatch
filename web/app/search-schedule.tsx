@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from './api-client';
+import { WorkspaceIcon } from './workspace-icon';
 
 type Frequency = 'paused' | 'daily' | 'weekly';
 type Schedule = {
@@ -51,7 +52,7 @@ export function SearchSchedule() {
     {error && <div className="error" role="alert">{error.message}<button type="button" className="quiet" onClick={() => void refetch()}>Retry</button></div>}
     {saved && <form onChange={() => save.reset()} onSubmit={event => { event.preventDefault(); save.mutate(); }}><fieldset className="form-controls" disabled={save.isPending}>
       <label>Frequency
-        <select value={frequency} onChange={event => setDraft({ ...form, frequency: event.target.value as Frequency })}>
+        <select className="control-picker" value={frequency} onChange={event => setDraft({ ...form, frequency: event.target.value as Frequency })}>
           <option value="paused">Paused</option>
           <option value="daily">Daily</option>
           <option value="weekly">Weekly</option>
@@ -64,7 +65,7 @@ export function SearchSchedule() {
       </label>
       {frequency === 'weekly' && <fieldset className="schedule-days">
         <legend>Days of the week</legend>
-        {days.map((day, index) => <label key={day}>
+        {days.map((day, index) => <label className="check-option" key={day}>
           <input type="checkbox" checked={weekdays.includes(index)} onChange={event =>
             setDraft({ ...form, weekdays: event.target.checked ? [...weekdays, index] : weekdays.filter(value => value !== index) })} />
           {day}
@@ -82,9 +83,11 @@ export function SearchSchedule() {
       {frequency === 'daily' && <button type="button" className="quiet" disabled={times.length >= 24}
         onClick={() => setDraft({ ...form, times: [...times, ''] })}>Add time</button>}
       <div className="schedule-actions">
-        <button disabled={frequency === 'weekly' && !weekdays.length}>Save schedule</button>
+        <button disabled={frequency === 'weekly' && !weekdays.length}>{save.isPending ? 'Saving…' : 'Save schedule'}</button>
         {save.error && <span className="error" role="alert">{save.error.message}</span>}
-        {save.isSuccess && <span className="notice" role="status">Schedule saved.</span>}
+        {save.isSuccess && <p className="notice save-feedback" role="status">
+          <span className="feedback-check"><WorkspaceIcon name="check" /></span>Schedule saved.
+        </p>}
       </div>
     </fieldset></form>}
   </section>;
