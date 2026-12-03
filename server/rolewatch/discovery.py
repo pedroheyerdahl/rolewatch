@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from langchain.chat_models import init_chat_model
 from langchain_core.runnables import RunnableLambda
-from openai import APITimeoutError
+from openai import APIError
 from pydantic import BaseModel, Field
 
 from .paid_usage import PaidUsageLimit, invoke_openai
@@ -356,8 +356,10 @@ def run_search_agent(run_id, receipts):
         except PaidUsageLimit as exc:
             failures.append({"error": str(exc), "category": "rate_limited"})
             break
-        except APITimeoutError:
-            failures.append({"error": "Discovery model timed out.", "category": source_failure_category("timeout")})
+        except APIError as exc:
+            reason = failure_reason(exc)
+            message = "Discovery model timed out." if reason == "timeout" else "Discovery model request failed."
+            failures.append({"error": message, "category": source_failure_category(reason)})
             break
         with db() as conn:
             check_run_cancelled(conn, run_id)
