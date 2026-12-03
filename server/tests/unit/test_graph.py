@@ -38,10 +38,10 @@ def test_hybrid_label_does_not_preempt_explicit_remote_alternative():
 def test_quoted_cap_uses_the_full_numeric_unit(amount, maximum):
     line = f"Base salary is USD {amount} per year."
     pay = graph.PayFinding(quote=line, maximum=amount, period="year", period_quote="per year")
-    assert graph.quoted_annual_usd_maximum(pay, line) == maximum
+    assert graph.quoted_annual_maximum(pay, line, "USD") == maximum
     incomplete = pay.model_copy(update={"maximum": amount.split()[0]})
     if incomplete.maximum != amount:
-        assert graph.quoted_annual_usd_maximum(incomplete, line) is None
+        assert graph.quoted_annual_maximum(incomplete, line, "USD") is None
 
 
 def test_model_selects_the_applicable_ashby_pay_tier(monkeypatch, postings):
@@ -127,7 +127,7 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
     (system, prompt), (_, payload) = sent[0]
     assert payload.count(json.dumps(posting["description"])[1:-1]) == 1
     context = json.loads(payload)
-    assert context["search_criteria"] == wanted.model_dump(exclude={"salary_target", "pay_period", "preferred_employers"})
+    assert context["search_criteria"] == wanted.model_dump(exclude={"pay_period", "preferred_employers"})
     assert context["advertised_employment"] == employment
     # The instructions stay generic. Any role named in them would override the criteria.
     for term in wanted.titles + wanted.skills + SearchCriteria().titles + SearchCriteria().avoid:
@@ -305,3 +305,35 @@ def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
     output = graph.assess({"input": {"posting": posting, "profile": profile, "mode": "model"}})
     assert output["result"]["outcome"] == "strong"
     assert output["profile_facts"][0]["text"] == "Work: Data Engineer · Example · Remote · 2016 – 2025"
+
+
+@pytest.mark.parametrize(("currency", "expected"), [("EUR", True), ("USD", False), (None, False)])
+def test_structured_pay_must_match_the_selected_currency(postings, currency, expected):
+    posting = {**postings["data"], "salary": "EUR 70,000–80,000 per year",
+               "salary_cap": {"currency": "EUR", "annual_maximum": 80000}}
+    profile = {"criteria": {"pay_currency": currency, "salary_minimum": 90000}}
+    assert bool(facts_gate(posting, profile)) is expected
+
+
+def test_selected_currency_uses_localized_published_amounts_only():
+    line = "Salaire de 5.000,50 € par mois"
+    pay = graph.PayFinding(quote=line, maximum="5.000,50", period="month", period_quote="par mois")
+    assert graph.quoted_annual_maximum(pay, line, "EUR") == 60006
+    assert graph.quoted_annual_maximum(pay, line, "USD") is None
+    assert graph.quoted_annual_maximum(pay, line, None) is None
+
+
+def test_currency_and_target_influence_pay_fit_without_a_minimum(monkeypatch, postings):
+    duty = "Build and own production agent orchestration"
+    posting = {**postings["agent"], "salary": "EUR 92,000 per year",
+               "salary_cap": {"currency": "EUR", "annual_maximum": 92000}}
+    _, reviewer = model_reply(dict(outcome="strong", reason="Central production agent ownership.", uncertainties=[],
+        evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met",
+        central_duty=duty, review_question=None, eligibility=UNKNOWN_ELIGIBILITY))
+    monkeypatch.setattr(graph, "reviewer", reviewer)
+    profile = {**DEMO_PROFILE, "criteria": {"pay_currency": "EUR"}}
+    for target, expected in ((None, "preferred_currency"), (90000, "at_or_above_target"), (95000, "preferred_currency")):
+        profile["criteria"]["salary_target"] = target
+        output = graph.evaluate({"input": {"posting": posting, "profile": profile}, "profile_facts": profile["facts"]})
+        assert output["assessment"]["pay_fit"] == expected
+        assert output["assessment"]["outcome"] == "strong"

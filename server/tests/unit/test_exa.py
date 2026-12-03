@@ -59,9 +59,7 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
     assert body["numResults"] == 25 and body["type"] == "auto" and body["userLocation"] == "PT"
     assert set(body["includeDomains"]) == {"jobs.ashbyhq.com", "jobs.lever.co", "jobs.eu.lever.co", "apply.workable.com",
                                            "job-boards.greenhouse.io", "boards.greenhouse.io", "myworkdayjobs.com",
-                                           "breezy.hr", "jobs.smartrecruiters.com", "teamtailor.com", "careers.flylance.com",
-                                           "www.onstrider.com", "hirelitt.codelitt.dev", "join.agileengine.com",
-                                           "www.howdylatam.com", "careers.turing.com", "www.phdata.io", "careers.cookunity.com"}
+                                           "breezy.hr", "jobs.smartrecruiters.com", "teamtailor.com"}
     assert sent.full_url == "https://api.exa.ai/search"
     assert [lead["url"] for lead in leads] == ["https://jobs.lever.co/acme/abc", "https://job-boards.greenhouse.io/acme/jobs/42"]
     assert leads[0]["highlight"] == "Own context retrieval."

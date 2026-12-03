@@ -73,6 +73,28 @@ def test_watch_company_from_job(conn, api_client, supported_board):
     assert preferences["skills"] == ["Build data platforms"]
 
 
+def test_board_watch_is_independent_of_the_preferred_employer_limit(api_client):
+    preferred = [f"Company {i}" for i in range(25)]
+    response = api_client.put("/api/criteria", json={
+        "residence": "BR", "skills": ["Build data platforms"], "preferred_employers": preferred,
+    })
+    assert response.status_code == 200
+    watch = api_client.post("/api/companies/watch", json={
+        "name": "Company 26", "url": "https://jobs.lever.co/company-26",
+    })
+    assert watch.status_code == 201, watch.text
+    assert api_client.delete(f"/api/sources/{watch.json()['id']}").status_code == 200
+    assert api_client.get("/api/criteria").json()["preferred_employers"] == preferred
+
+
+def test_pay_settings_accept_large_local_currency_amounts(api_client):
+    payload = {"residence": "VN", "skills": ["Build software"], "pay_currency": "VND",
+               "pay_period": "monthly", "salary_minimum": 180_000_000, "salary_target": 240_000_000}
+    assert api_client.put("/api/criteria", json=payload).status_code == 200
+    saved = api_client.get("/api/criteria").json()
+    assert {key: saved[key] for key in payload} == payload
+
+
 def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
     initial = api_client.get("/api/profile").json()
     assert "criteria" not in initial
@@ -211,8 +233,13 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
 
 
 @pytest.mark.parametrize("state", ["queued", "complete"])
-@pytest.mark.parametrize("preference", [{"pay_period": "monthly"}, {"salary_target": 180000}])
-def test_pay_display_and_target_changes_do_not_requeue_screening(conn, api_client, state, preference):
+@pytest.mark.parametrize(("preference", "rescreen"), [
+    ({"pay_period": "monthly"}, False),
+    ({"salary_target": 180000}, True),
+    ({"work_arrangements": ["remote", "hybrid"]}, True),
+    ({"pay_currency": None, "salary_minimum": None}, True),
+])
+def test_screening_refreshes_when_search_preferences_change(conn, api_client, state, preference, rescreen):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
@@ -227,10 +254,14 @@ def test_pay_display_and_target_changes_do_not_requeue_screening(conn, api_clien
 
     settings = {**criteria, **preference}
     assert api_client.put("/api/criteria", json=settings).json() == settings
-    assert conn.execute("SELECT count(*) AS count FROM runs").fetchone()["count"] == 1
-    refreshed = store.enqueue_run(conn, "live")
-    assert not store.version_posting(conn, POSTING, store.profile_data(conn), refreshed)
-    assert conn.execute("SELECT state FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == [{"state": state}]
+    assert conn.execute("SELECT count(*) AS count FROM runs").fetchone()["count"] == 1 + rescreen
+    current = conn.execute("""SELECT a.state, a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
+                              WHERE j.id=%s""", (job_id,)).fetchone()
+    assert current["state"] == ("queued" if rescreen else state)
+    if rescreen:
+        effective = current["input"]["profile"]["criteria"]
+        expected = store.screening_profile({"criteria": settings})["criteria"]
+        assert all(effective[key] == expected[key] for key in preference)
 
 
 def test_screening_settings_change_preserves_submitted_job(conn, api_client):
@@ -287,15 +318,15 @@ def test_workspace_startup_preserves_saved_search_preferences(disposable_databas
         assert store.profile_data(conn)["criteria"] == criteria
 
 
-def test_first_search_requires_saved_residence_pay_and_work(api_client):
+def test_first_search_requires_residence_and_work_but_accepts_optional_pay(api_client):
     criteria = api_client.get("/api/criteria").json()
     assert criteria["residence"] is None
     assert criteria["salary_minimum"] is None
     assert criteria["salary_target"] is None
     assert api_client.post("/api/runs", json={"kind": "search"}).status_code == 422
     assert api_client.post("/api/runs", json={"kind": "live"}).status_code == 422
-    ready = {**criteria, "residence": "PT", "salary_minimum": 72000, "skills": ["Build data platforms"]}
-    for field, missing in (("residence", None), ("salary_minimum", None), ("skills", [])):
+    ready = {**criteria, "residence": "PT", "work_arrangements": ["hybrid", "onsite"], "skills": ["Build data platforms"]}
+    for field, missing in (("residence", None), ("skills", [])):
         assert api_client.put("/api/criteria", json={**ready, field: missing}).status_code == 422
-    assert api_client.put("/api/criteria", json=ready).status_code == 200
+    assert api_client.put("/api/criteria", json=ready).json() == ready
     assert api_client.post("/api/runs", json={"kind": "search"}).status_code == 202

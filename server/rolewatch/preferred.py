@@ -67,7 +67,13 @@ def search_companies(run):
     terms = [term[:140] for term in query_terms[:3]]
     work = ", ".join(terms)
     country = COUNTRIES["names"].get(brief["residence"])
-    geography = f"hiring in {country}, regional or worldwide remote" if country else "remote"
+    arrangements = brief["work_arrangements"]
+    modes = " or ".join("on-site" if mode == "onsite" else mode for mode in arrangements)
+    geography = f"hiring in {country}" if country else ""
+    if "remote" in arrangements:
+        geography += ", including regional or worldwide remote"
+    if modes:
+        geography += f", {modes} roles"
     for company in companies:
         receipt_id = company_ids[company]
         receipt = completed.get(receipt_id)

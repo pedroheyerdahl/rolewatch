@@ -22,11 +22,13 @@ def words(value):
     return " ".join(re.findall(r"[^\W_]+", value.casefold()))
 
 
-def _search(keyword, location):
+def _search(keyword, location, remote_only):
     matches = []
     for page in (1, 2):
-        params = urlencode({"keyword": keyword, "locations": location, "sort": "relevance",
-                            "remoteType": "full-remote", "limit": PAGE_SIZE, "page": page})
+        filters = {"keyword": keyword, "locations": location, "sort": "relevance", "limit": PAGE_SIZE, "page": page}
+        if remote_only:
+            filters["remoteType"] = "full-remote"
+        params = urlencode(filters)
         try:
             data = source_http.fetch_json(f"{API}?{params}", timeout=10)
             if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
@@ -59,8 +61,9 @@ def candidates(brief):
     residence = brief["residence"]
     country = unicodedata.normalize("NFKD", COUNTRIES["names"][residence])
     slug = "-".join(re.findall(r"[a-z0-9]+", country.encode("ascii", "ignore").decode().lower()))
+    arrangements = brief["work_arrangements"]
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda keyword: _search(keyword, slug), keywords.values()))
+        results = list(pool.map(lambda keyword: _search(keyword, slug, arrangements == ["remote"]), keywords.values()))
     groups = [matches for matches, _ in results]
     offers = {}
     for batch in zip_longest(*groups):

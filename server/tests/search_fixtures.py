@@ -97,11 +97,22 @@ def search_stack(api_client, monkeypatch, search_connections):
     monkeypatch.setattr(source_http, "fetch_json", lambda *_args, **_kwargs: {"jobs": []})
     monkeypatch.setattr(exa, "search", search)
     monkeypatch.setattr(discovery_leads, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
-    def read_titles(_model, schema):
-        assert schema is graph.TitleTriage
-        return SimpleNamespace(invoke=lambda _: {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": []}})
+    def review(_model, schema=graph.ModelAssessment):
+        reply = lambda parsed: {"raw": SimpleNamespace(usage_metadata={}), "parsed": parsed}
+        if schema is graph.TitleTriage:
+            return SimpleNamespace(invoke=lambda _: reply({"excluded": []}))
+        eligibility = {"remote": {"status": "unknown", "quote": None, "source": None},
+                       "employer": {"country": None, "quote": None, "source": None}}
+        if schema is graph.Eligibility:
+            return SimpleNamespace(invoke=lambda _: reply(eligibility))
+        assert schema is graph.ModelAssessment
+        return SimpleNamespace(invoke=lambda _: reply({
+            "outcome": "needs_review", "reason": "Check the work against your experience.",
+            "evidence": [], "uncertainties": [], "primary_work": "unclear", "requirements_fit": "unknown",
+            "central_duty": None, "review_question": None, "eligibility": eligibility,
+        }))
 
-    monkeypatch.setattr(graph, "reviewer", read_titles)
+    monkeypatch.setattr(graph, "reviewer", review)
     monkeypatch.setattr(worker, "collect", lambda _source: [])
     return api_client, calls
 

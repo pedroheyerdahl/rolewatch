@@ -160,7 +160,8 @@ def jobgether_search(search_stack, monkeypatch):
     posting = {**POSTING, "key": "ashby:api.ashbyhq.com:discovery-fixture:req1",
                "url": direct, "title": offer["title"], "company": offer["company"], "raw": {"id": "req1"}}
     monkeypatch.setattr(discovery, "profile_data", lambda _conn: {
-        "criteria": {"titles": ["Senior Applied AI Engineer"], "residence": "BR"},
+        "criteria": {"titles": ["Senior Applied AI Engineer"], "residence": "BR",
+                     "work_arrangements": ["remote", "hybrid"]},
         "facts": [], "languages": [],
     })
     monkeypatch.setattr(source_http, "fetch_json", jobgether_api)
@@ -176,6 +177,8 @@ def test_jobgether_search_verifies_original_requisition(search_stack, jobgether_
     run = start_search(client, conn)
     worker.process_run(run)
     assert {tuple(q["locations"]) for q in queries} == {("brazil",)}
+    assert all("remoteType" not in query for query in queries)
+    assert calls["steps"][0]["brief"]["work_arrangements"] == ["remote", "hybrid"]
     assert {row["title"] for row in calls["steps"][0]["jobgether_offers"]} == {offer["title"], "Finance Researcher"}
     assert calls["steps"][0]["brief"]["residence_country"] == "Brazil"
     assert {"employer_locations", "employment_types", "excluded_posting_languages",
@@ -346,7 +349,10 @@ def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_histo
     repeat = start_search(client, conn)
     worker.process_run(repeat)
     assert len(calls["searches"]) == 4
-    assert any(lead["state"] == "known" for step in calls["steps"] for lead in step["leads"])
+    tracked = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s AND query='tracked'",
+                           (repeat["id"],)).fetchone()
+    assert tracked == {"state": "known", "job_id": job_id}
+    assert len(calls["boards"]) == 2
     result = next(row for row in client.get("/api/runs").json() if row["id"] == str(repeat["id"]))
     assert result["new_versions"] == 0
     assert client.get("/api/jobs/" + job_id).json()["status"] == "Submitted"

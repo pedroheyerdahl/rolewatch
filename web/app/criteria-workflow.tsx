@@ -14,6 +14,8 @@ const employmentTypes = [
   ['temporary', 'Temporary'], ['internship', 'Internship'], ['volunteer', 'Volunteer'], ['other', 'Other'],
 ] as const;
 
+const workArrangements = [['remote', 'Remote'], ['hybrid', 'Hybrid'], ['onsite', 'On-site']] as const;
+
 const languageCodes = ['af', 'ar', 'bg', 'bn', 'ca', 'cs', 'cy', 'da', 'de', 'el', 'en', 'es', 'et', 'fa',
   'fi', 'fr', 'gu', 'he', 'hi', 'hr', 'hu', 'id', 'it', 'ja', 'kn', 'ko', 'lt', 'lv', 'mk', 'ml', 'mr',
   'ne', 'nl', 'no', 'pa', 'pl', 'pt', 'ro', 'ru', 'sk', 'sl', 'so', 'sq', 'sv', 'sw', 'ta', 'te', 'th',
@@ -63,8 +65,15 @@ export function CriteriaEditor({ active, continueOnSave }: {
   const [draft, setDraft] = useState<Criteria | null>(null);
   const [employerDraft, setEmployerDraft] = useState<{ base: string[]; values: string[] } | null>(null);
   const savedEmployers = criteriaQuery.data?.preferred_employers ?? [];
-  const preferredEmployers = employerDraft ? [...employerDraft.values, ...savedEmployers.filter(name =>
-    !employerDraft.base.includes(name) && !employerDraft.values.includes(name))] : savedEmployers;
+  let preferredEmployers = savedEmployers;
+  if (employerDraft) {
+    const base = new Set(employerDraft.base.map(name => name.toLowerCase()));
+    const edited = new Set(employerDraft.values.map(name => name.toLowerCase()));
+    const saved = new Set(savedEmployers.map(name => name.toLowerCase()));
+    const kept = savedEmployers.filter(name => !base.has(name.toLowerCase()) || edited.has(name.toLowerCase()));
+    const added = employerDraft.values.filter(name => !base.has(name.toLowerCase()) && !saved.has(name.toLowerCase()));
+    preferredEmployers = [...kept, ...added];
+  }
   const base = draft ?? criteriaQuery.data;
   const criteria = base && { ...base, preferred_employers: preferredEmployers };
   const locationCatalog = countries.data;
@@ -134,6 +143,7 @@ export function CriteriaEditor({ active, continueOnSave }: {
   const countryOptions = Object.entries(countryNames).sort((a, b) => a[1].localeCompare(b[1]));
   const { authorized, employer_locations: locations, employment_types: selectedEmploymentTypes,
     excluded_posting_languages: selectedLanguages } = criteria;
+  const selectedArrangements = criteria.work_arrangements ?? [];
   const availableCountries = countryOptions.filter(([code]) => code !== criteria.residence && !authorized.includes(code));
   const locationNames = { ...countryNames, ...regions, ...subregions };
   const query = locationSearch.trim().toLowerCase();
@@ -200,7 +210,17 @@ export function CriteriaEditor({ active, continueOnSave }: {
               onClick={() => onChange({ ...criteria, authorized: authorized.filter(item => item !== code) })}>×</button>
           </span>)}</div>
         </>}
-        <p className="field-help">For remote roles, Rolewatch checks whether you can work from your country of residence. Jobs with unclear location rules can still appear in your inbox.</p>
+        <p className="field-help">Rolewatch checks whether the role can be worked from your country of residence. Jobs with unclear location rules can still appear in your inbox.</p>
+      </section>
+      <section className="criteria-group">
+        <fieldset className="criteria-checkboxes"><legend>Work arrangement</legend>
+          <p>Choose the arrangements you want. Leave all unchecked to include every arrangement. Jobs with unclear arrangements can still appear in your inbox.</p>
+          {workArrangements.map(([value, label]) => <label className="check-option" key={value}>
+            <input type="checkbox" checked={selectedArrangements.includes(value)} onChange={event => onChange({ ...criteria,
+              work_arrangements: event.target.checked ? [...selectedArrangements, value]
+                : selectedArrangements.filter(item => item !== value) })} />{label}
+          </label>)}
+        </fieldset>
       </section>
       {!continueOnSave && <section className="criteria-group" aria-labelledby="employer-location-heading">
         <h3 id="employer-location-heading">Employer headquarters</h3>

@@ -25,7 +25,7 @@ from .config import (DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, open
                      provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES
 from .criteria import (
-    EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, search_setup_error,
+    EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
 )
 from .discovery import suggest_search_targets
 from .paid_usage import PaidUsageLimit
@@ -262,14 +262,16 @@ FIT_RANK = f"""ARRAY[
     CASE {ROLE_FIT} WHEN 'target' THEN 2 WHEN 'other' THEN 0 ELSE 1 END,
     CASE {REQUIREMENTS_FIT} WHEN 'met' THEN 3 WHEN 'gaps' THEN 2 WHEN 'conflict' THEN 0 ELSE 1 END,
     CASE {LOCATION_FIT} WHEN 'eligible' THEN 2 WHEN 'excluded' THEN 0 ELSE 1 END,
-    CASE {PAY_FIT} WHEN 'at_or_above_minimum' THEN 2 WHEN 'below_minimum' THEN 0 ELSE 1 END
+    CASE {PAY_FIT} WHEN 'at_or_above_target' THEN 3 WHEN 'at_or_above_minimum' THEN 2
+         WHEN 'preferred_currency' THEN 2 WHEN 'below_minimum' THEN 0 ELSE 1 END
 ]"""
 
 WORK_LOCATION_JOIN = f"""
     CROSS JOIN LATERAL (SELECT a.result->'work_location' AS finding) saved
     CROSS JOIN LATERAL (SELECT ARRAY(SELECT jsonb_array_elements_text(saved.finding->'places')) AS names,
         CASE COALESCE(saved.finding->>'arrangement',
-            CASE WHEN {LOCATION_SCOPE}='eligible' AND a.result ? 'remote_evidence' THEN 'remote'
+            CASE WHEN a.input#>'{{profile,criteria,work_arrangements}}' IS NULL
+                      AND {LOCATION_SCOPE}='eligible' AND a.result ? 'remote_evidence' THEN 'remote'
                  ELSE j.posting->>'workplace' END)
         WHEN 'remote' THEN 'Remote' WHEN 'hybrid' THEN 'Hybrid' WHEN 'onsite' THEN 'On-site' END AS mode) geo
     CROSS JOIN LATERAL (SELECT
@@ -876,7 +878,7 @@ def watch_job_company(job_id: str):
             return {"mode": "board"}
 
         profile = profile_data(conn, lock=True)
-        settings = SearchCriteria.model_validate(profile.get("criteria") or {}).model_dump()
+        settings = criteria_from(profile)
         employers = settings["preferred_employers"]
         if name.casefold() not in {employer.casefold() for employer in employers}:
             try:

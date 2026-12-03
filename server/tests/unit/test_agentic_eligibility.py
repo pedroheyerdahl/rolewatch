@@ -40,13 +40,13 @@ def test_unknown_remote_scope_is_kept_and_confirmed_conflict_is_excluded():
     denied = assessment(remote="excluded", remote_quote="U.S. only")
     kept = eligibility_result(card, unknown, criteria, sources)
     assert kept["outcome"] == "plausible" and kept["location_scope"] == "unknown"
-    assert kept["uncertainties"] == ["Remote eligibility from your country of residence is unconfirmed."]
+    assert kept["uncertainties"] == ["Eligibility from your country of residence is unconfirmed."]
     assert eligibility_result(card, denied, criteria, sources)["outcome"] == "excluded"
     unsupported = denied.model_copy(update={"remote": denied.remote.model_copy(update={"quote": "Invented"})})
     assert eligibility_result(card, unsupported, criteria, sources) == kept
     unconfigured = eligibility_result(card, denied, {}, sources)
     assert unconfigured["outcome"] == "plausible" and unconfigured["location_scope"] == "unknown"
-    assert unconfigured["uncertainties"] == ["Set your country of residence to confirm remote eligibility."]
+    assert unconfigured["uncertainties"] == ["Set your country of residence to confirm location eligibility."]
 
 
 def test_work_location_preserves_all_cited_cities_independently_of_eligibility():
@@ -189,7 +189,7 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
     assert output["result"]["outcome"] == "strong"
     if proof == "missing":
         assert output["result"]["uncertainties"] == [
-            "Remote eligibility from your country of residence is unconfirmed."
+            "Eligibility from your country of residence is unconfirmed."
         ]
     if proof != "missing":
         url = posting["url"] if proof == "posting" else source["url"]
@@ -227,7 +227,7 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
     workflow = graph.build_graph(MemorySaver())
     output = workflow.invoke({"input": {"posting": posting, "profile": profile, "mode": "model"}},
                              {"configurable": {"thread_id": "eligible"}})
-    assert calls == [{"need_remote": False, "need_employer": True, "employer_name": None}]
+    assert calls == [{"need_remote": False, "need_employer": True, "employer_name": None, "work_arrangements": []}]
     confirmed_local = employer_country == "BR" and usable
     assert output["result"]["outcome"] == ("excluded" if confirmed_local else "needs_review")
     assert ("__interrupt__" in output) == (not confirmed_local)
@@ -238,3 +238,20 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
         assert output["result"]["uncertainties"] == ["The hiring employer’s home country is unconfirmed."]
     assert output["result"]["remote_evidence"]["quote"] == remote
     assert output["model_calls"] == 2
+
+
+@pytest.mark.parametrize(("choices", "conflict", "expected"), [
+    (["onsite", "remote"], "This role is hybrid only.", "excluded"),
+    (["onsite", "hybrid"], None, "strong"),
+    (["onsite"], "Unpublished arrangement requirement.", "strong"),
+    ([], "This role is hybrid only.", "strong"),
+])
+def test_work_arrangement_conflict_requires_a_selection_and_posting_evidence(choices, conflict, expected):
+    quote = "This role is hybrid only."
+    sources = [{"url": "https://jobs.example.com/a", "text": f"{quote} Work from London three days a week."}]
+    eligibility = assessment("unknown", None).model_dump()
+    eligibility["arrangement_conflict"] = {"quote": conflict, "source": 0} if conflict else None
+    card = result("strong", "Owns the production data platform.")
+    decision = eligibility_result(card, Eligibility.model_validate(eligibility),
+                                  {"residence": "GB", "work_arrangements": choices}, sources)
+    assert decision["outcome"] == expected

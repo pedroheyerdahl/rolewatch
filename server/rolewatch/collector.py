@@ -220,15 +220,27 @@ def _normalize(source: dict, raw: dict) -> dict:
     facts = structured_source_facts(kind, raw)
     if kind == "greenhouse" and not workplace and facts.get("workplace"):
         workplace = facts["workplace"][0]["value"]
-    salary, salary_max = adapter.salary(raw)
+    salary, cap = adapter.salary(raw)
+    if cap and salary == "Not disclosed":
+        salary = f"{cap[0]} {cap[1]:,.2f}".removesuffix(".00") + " maximum per year"
     # Workable identifies an opening by its shortcode. Public links vary its case.
     stable_id = str(raw.get("id") or raw.get("shortcode") or "").strip().lower() or url
     return {
         "key": posting_key(kind, source["url"], stable_id), "title": title, "company": source.get("company") or source["name"],
         "url": url, "application_url": application_url, "location": " | ".join(labels) or "Not disclosed",
         "location_evidence": evidence, "description": description,
-        "salary": salary, "salary_usd_max": salary_max, "workplace": workplace, "source_facts": facts, "raw": raw,
+        "salary": salary, "salary_cap": {"currency": cap[0], "annual_maximum": cap[1]} if cap else None,
+        "workplace": workplace, "source_facts": facts, "raw": raw,
     }
+
+
+def posting_pay_cap(posting):
+    cap = posting.get("salary_cap")
+    if cap:
+        return cap
+    if (legacy := posting.get("salary_usd_max")) is not None:
+        return {"currency": "USD", "annual_maximum": legacy}
+    return None
 
 
 def structured_source_facts(kind, raw):
@@ -405,7 +417,6 @@ ADAPTERS = {
 SOURCE_KINDS = tuple(ADAPTERS)
 DETAIL_BOARDS = frozenset(kind for kind, adapter in ADAPTERS.items() if adapter.fetch_detail)
 PUBLIC_JOB_DOMAINS = [
-    *feeds.PUBLIC_FEEDS, *feeds.CUSTOM_JOB_DOMAINS,
-    *(host for adapter in ADAPTERS.values() if adapter.opening or adapter.lead
-      for host in (adapter.search_domains or adapter.public_host or adapter.route[0])),
+    *feeds.PUBLIC_FEEDS,
+    *(domain for adapter in ADAPTERS.values() for domain in adapter.search_domains),
 ]

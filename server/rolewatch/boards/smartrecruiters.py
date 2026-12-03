@@ -43,9 +43,12 @@ def _smart_detail(source, req):
             "place_labels": [label], "workplaceType": workplace, "first_published": data.get("releasedDate")}
 
 
+_JOB_HOSTS = ("jobs.smartrecruiters.com",)
+
+
 ADAPTER = Adapter(
     (("api.smartrecruiters.com",), re.compile(rf"/v1/companies/({SITE_SLUG})/postings/?"), ""),
     opening=(rf"/(?P<company>{SITE_SLUG})/(?P<req>\d+)(?:-[^/]+)?",
              "https://api.smartrecruiters.com/v1/companies/{name}/postings", None),
-    public_host=("jobs.smartrecruiters.com",), detail_targets=_smart_targets, fetch_detail=_smart_detail,
+    public_host=_JOB_HOSTS, search_domains=_JOB_HOSTS, detail_targets=_smart_targets, fetch_detail=_smart_detail,
 )
