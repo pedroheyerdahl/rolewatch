@@ -83,6 +83,7 @@ On the Railway API service, set **Pre-deploy Command** to
 `python -m rolewatch.pilot migrate` and **Pre-deploy Timeout** to 120 seconds.
 If the first deployment ran without the command, redeploy with it enabled.
 Check the migration log, API health, a signed-in workspace, and the worker.
+The hosted worker waits for the pilot control schema before dispatching work.
 Run the same command before starting a local WorkOS API. Plain Compose
 initializes its own database.
 

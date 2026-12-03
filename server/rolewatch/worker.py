@@ -27,7 +27,8 @@ from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
 from .source_http import retry_after_seconds
 from .store import (APPLIED_STATUSES, WorkspaceBlocked, bind_workspace, check_run_cancelled, database_url, db, digest, enqueue_run, ingest_posting,
-                    initialize, profile_data, record_presence, record_status, require_workspace_schema,
+                    initialize, pilot_control_schema_ready, profile_data, record_presence, record_status,
+                    require_workspace_schema,
                     reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run,
                     version_posting, watch_board)
 from .telemetry import context, event, failure_reason, source_failure_category, stage
@@ -66,7 +67,7 @@ def board_title_filter(source, brief):
             attempted = True
             try:
                 excluded = triage_titles(pending, brief)
-            except ScreeningBudgetExhausted:
+            except (ScreeningBudgetExhausted, PaidUsageLimit):
                 source["triage_deferred"] = True
             except (APIError, ValueError, TimeoutError):
                 event("title_triage_unavailable", level="warn", reason="model_or_validation_failed")
@@ -542,7 +543,7 @@ class PilotDispatcher:
             return tuple(self.active.values())
 
         with db() as conn:
-            if not conn.execute("SELECT to_regclass('rolewatch_control.workspaces') AS registry").fetchone()["registry"]:
+            if not pilot_control_schema_ready(conn):
                 return tuple(self.active.values())
             workspace_ids = {row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL")}
 

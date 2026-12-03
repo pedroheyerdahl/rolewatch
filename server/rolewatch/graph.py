@@ -15,7 +15,7 @@ from langgraph.types import interrupt
 from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
-from .paid_usage import invoke_openai
+from .paid_usage import PaidUsageLimit, invoke_openai
 from .config import SEARCH_MODEL
 from .countries import COUNTRIES
 from .criteria import BELOW_MINIMUM_REASON, criteria_from, employer_countries, quoted_pay_below_minimum, screening_criteria
@@ -483,7 +483,7 @@ def evaluate(state: State):
                 confirmed = PayConfirmation.model_validate(proof)
                 if confirmed.maximum == assessment.pay.maximum and confirmed.period == assessment.pay.period:
                     pay_gate = below_minimum(maximum, minimum, assessment.pay.quote, posting["url"])
-            except ScreeningBudgetExhausted:
+            except (ScreeningBudgetExhausted, PaidUsageLimit):
                 pass  # Keep the main assessment with unconfirmed pay.
             except (APIError, ValueError):
                 event("pay_confirmation_unavailable", level="warn", reason="model_or_validation_failed")

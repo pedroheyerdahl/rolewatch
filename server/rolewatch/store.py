@@ -494,9 +494,15 @@ def _select_workspace(conn, workspace_id: UUID):
         raise WorkspaceNotFound(f"No database schema for workspace {workspace_id}")
 
 
+def pilot_control_schema_ready(conn) -> bool:
+    return conn.execute(
+        "SELECT to_regclass('rolewatch_control.workspace_admin_actions') IS NOT NULL AS ready",
+    ).fetchone()["ready"]
+
+
 def require_hosted_schema():
     with db() as conn:
-        if not conn.execute("SELECT to_regclass('rolewatch_control.workspace_admin_actions') AS ledger").fetchone()["ledger"]:
+        if not pilot_control_schema_ready(conn):
             raise RuntimeError("Pilot database needs an upgrade. Run python -m rolewatch.pilot migrate.")
         for workspace_id in _hosted_workspaces(conn):
             _select_workspace(conn, workspace_id)
