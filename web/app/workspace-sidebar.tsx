@@ -48,7 +48,7 @@ export function WorkspaceSidebar({ section, queue, setup, totals, account, canAd
     </nav>;
 
   return <aside className="app-sidebar">
-    <WorkspaceLink className="brand" href="/app"><span className="brand-mark" aria-hidden="true">◎</span>Rolewatch</WorkspaceLink>
+    <WorkspaceLink className="brand" href="/app"><span className="brand-mark" aria-hidden="true" />Rolewatch</WorkspaceLink>
     {navigation()}
     <button type="button" className="quiet workspace-menu-trigger" aria-haspopup="dialog" aria-controls="workspace-menu"
       onClick={(event) => {

@@ -15,7 +15,7 @@ export async function proxy(request: NextRequest) {
 
   const path = request.nextUrl.pathname;
   if (request.method === 'GET' || request.method === 'HEAD') {
-    if (path.startsWith('/landing/')) return NextResponse.next();
+    if (path === '/icon.svg' || path.startsWith('/landing/')) return NextResponse.next();
     const workspaceLink = path === '/' && WORKSPACE_QUERY_KEYS.some(key => request.nextUrl.searchParams.has(key));
     if (path === '/welcome' || workspaceLink) {
       const destination = new URL(workspaceLink ? '/app' : '/', pilot ? pilotCallback() : request.nextUrl.origin);
