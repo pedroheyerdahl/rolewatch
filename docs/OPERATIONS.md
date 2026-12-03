@@ -50,8 +50,8 @@ An Exa Contents request may include multiple pages. These limits cap calls,
 not the provider bill. At the OpenAI limit, queued screening waits until the
 next UTC day. Provider limits can leave discovery results partial.
 
-The admin page counts current applications and shows the first search's
-latest outcome. Last active updates on sign-in or successful user writes.
+The admin page counts current applications and shows the outcomes of the first
+and latest searches. Last active updates on sign-in or successful user writes.
 Old workspaces can have unknown signup dates. OpenAI tokens and Exa's
 [estimated costs](https://exa.ai/docs/reference/search) reflect usage reported
 since metering began. Jev replays use the operator's Gateway key and run
