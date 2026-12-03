@@ -43,7 +43,7 @@ def _research(query, official_domain, board_url, company, _day):
     return tuple(sources)
 
 
-def research(posting, residence_country, *, need_remote, need_employer, employer_name=None):
+def research(posting, residence_country, *, need_remote, need_employer, employer_name=None, work_arrangements=()):
     url = public_url(posting["url"])
     board = ats_lead(url)
     official = None
@@ -57,7 +57,8 @@ def research(posting, residence_country, *, need_remote, need_employer, employer
     if need_employer:
         questions.append(f'{company} official company headquarters main office address corporate contact')
     if need_remote:
-        questions.append(f'{company} careers {posting["title"]} hiring locations remote work from {residence_country}')
+        modes = " or ".join("on-site" if mode == "onsite" else mode for mode in work_arrangements)
+        questions.append(f'{company} careers {posting["title"]} hiring locations in {residence_country} {modes}'.strip())
     sources = {}
     day = int(time()) // 86400
     board_url = board[0]["url"] if board else None

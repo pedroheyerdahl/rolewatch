@@ -12,6 +12,8 @@ from .countries import COUNTRIES
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 WorkStatement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 EmploymentType = Literal["full-time", "part-time", "contract", "temporary", "internship", "volunteer", "other"]
+WorkArrangement = Literal["remote", "hybrid", "onsite"]
+MAX_PAY_AMOUNT = 2**53 - 1  # The browser sends salary amounts as JSON numbers.
 BELOW_MINIMUM_REASON = "The published comparable annual maximum is below your minimum."
 WORK_BRIEF_FIELDS = ("titles", "skills", "avoid")
 TITLE_REVIEW_RULES = (
@@ -48,11 +50,28 @@ class SearchCriteria(BaseModel):
     authorized: list[str] = Field(default_factory=list)
     employer_locations: list[str] = Field(default_factory=list)
     employment_types: list[EmploymentType] = Field(default_factory=list)
+    work_arrangements: list[WorkArrangement] = Field(default_factory=list, max_length=3)
     excluded_posting_languages: list[Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z]{2})?$")]] = Field(default_factory=list)
     exclude_local_payroll: bool = False
-    salary_minimum: int | None = Field(default=None, gt=0, le=10_000_000)
-    salary_target: int | None = Field(default=None, gt=0, le=10_000_000)
+    salary_minimum: int | None = Field(default=None, gt=0, le=MAX_PAY_AMOUNT)
+    salary_target: int | None = Field(default=None, gt=0, le=MAX_PAY_AMOUNT)
+    pay_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     pay_period: Literal["annual", "monthly"] = "annual"
+
+    @model_validator(mode="before")
+    @classmethod
+    def preserve_legacy_pay_currency(cls, data):
+        if isinstance(data, dict) and "pay_currency" not in data and (
+            data.get("salary_minimum") or data.get("salary_target")
+        ):
+            return {**data, "pay_currency": "USD"}
+        return data
+
+    @field_validator("salary_minimum", mode="before")
+    @classmethod
+    def zero_minimum_is_unset(cls, value):
+        return None if type(value) is int and value == 0 else value
+
     @field_validator("residence")
     @classmethod
     def valid_residence(cls, country):
@@ -74,7 +93,7 @@ class SearchCriteria(BaseModel):
             raise ValueError("Unknown employer country or region")
         return list(dict.fromkeys(locations))
 
-    @field_validator("employment_types", "excluded_posting_languages")
+    @field_validator("employment_types", "excluded_posting_languages", "work_arrangements")
     @classmethod
     def unique_filters(cls, values):
         return list(dict.fromkeys(values))
@@ -105,7 +124,7 @@ def criteria_from(profile: dict) -> dict:
 
 def screening_criteria(profile: dict) -> dict:
     return {key: value for key, value in criteria_from(profile).items()
-            if key not in ("pay_period", "salary_target", "preferred_employers")}
+            if key not in ("pay_period", "preferred_employers")}
 
 
 def quoted_pay_below_minimum(maximum, minimum, quote) -> bool:
@@ -116,8 +135,6 @@ def quoted_pay_below_minimum(maximum, minimum, quote) -> bool:
 def search_setup_error(criteria: dict) -> str | None:
     if not criteria["residence"]:
         return "Choose your country of residence in Search preferences."
-    if criteria["salary_minimum"] is None:
-        return "Set your minimum pay in Search preferences."
     if not criteria["skills"]:
         return "Add the work you want in Search preferences."
     return None

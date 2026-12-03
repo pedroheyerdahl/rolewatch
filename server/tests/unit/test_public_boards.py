@@ -316,7 +316,7 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):
     posting, other = collector.collect(board)
     assert calls == list(pages)
     assert other["url"] == url.replace("123", "124")
-    assert posting["salary_usd_max"] == 60000 and "60,000" in posting["salary"]
+    assert posting["salary_cap"] == {"currency": "USD", "annual_maximum": 60000} and "60,000" in posting["salary"]
     assert posting["location_evidence"] == "United States" and posting["workplace"] == "remote"
     assert collector.collect(board, exact_urls=[url]) == [posting]
     assert calls[-1] == url
@@ -340,8 +340,8 @@ def test_teamtailor_feed_rejects_invalid_or_repeated_pagination(monkeypatch, nex
 
 @pytest.mark.parametrize(("currency", "value", "expected"), [
     ("USD", {"minValue": 60000, "unitText": "YEAR"}, None),
-    ("EUR", {"maxValue": 60000, "unitText": "YEAR"}, None),
-    ("USD", {"value": "5000", "unitText": "MONTH"}, 60000),
+    ("EUR", {"maxValue": 60000, "unitText": "YEAR"}, ("EUR", 60000)),
+    ("USD", {"value": "5000", "unitText": "MONTH"}, ("USD", 60000)),
     ("USD", {"maxValue": 50, "unitText": "HOUR"}, None),
 ])
 def test_structured_pay_keeps_published_terms(currency, value, expected):

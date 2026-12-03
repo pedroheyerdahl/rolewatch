@@ -620,6 +620,8 @@ def test_company_watch_block_isolation(pilot_client, pilot_accounts):
     watched = pilot_client.post('/api/companies/watch', headers=alice,
                           json={'name': 'Example', 'url': 'https://jobs.lever.co/example'}).json()
     assert watched['url'] == 'https://api.lever.co/v0/postings/example'
+    assert pilot_client.get('/api/criteria', headers=alice).json()['preferred_employers'] == []
+    assert pilot_client.get('/api/criteria', headers=bob).json()['preferred_employers'] == []
     assert pilot_client.put('/api/companies/block', headers=alice, json={'name': 'Example', 'blocked': True}).status_code == 200
     assert pilot_client.get('/api/companies', headers=alice).json()['blocked'] == ['example']
     assert all(row['id'] != watched['id'] for row in pilot_client.get('/api/companies', headers=bob).json()['watched'])

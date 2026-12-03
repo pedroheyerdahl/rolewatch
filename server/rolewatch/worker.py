@@ -17,23 +17,23 @@ from openai import APIConnectionError, APIError, APIStatusError
 from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
-from .collector import PartialBoardRead, ats_lead, collect, collect_boards, enrich_greenhouse_pay
+from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, validate_pilot_limits
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
-from .discovery_leads import verify_board_leads
+from .discovery_leads import queue_tracked_board_rechecks, verify_board_leads
 from .graph import TITLE_TRIAGE_PROMPT, ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
 from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
 from .source_http import retry_after_seconds
-from .store import (APPLIED_STATUSES, SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
+from .store import (SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
                     WorkspaceBlocked, bind_workspace, check_run_cancelled, database_url, db, digest, enqueue_run,
                     ingest_posting, initialize, pilot_control_schema_ready, profile_data, record_presence,
                     record_status, require_workspace_schema,
                     reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run,
-                    version_posting, watch_board)
+                    version_posting)
 from .telemetry import context, event, failure_reason, source_failure_category, stage
 
 MAX_ATTEMPTS = 3
@@ -281,6 +281,7 @@ def source_run(run):
 def process_run(run):
     with stage("collection"):
         source_run(run)
+    queue_tracked_board_rechecks(run["id"])
     with stage("preferred_discovery"):
         search_preferred_companies(run)
     if run["kind"] == "search":
@@ -460,17 +461,6 @@ def recover_work(conn):
     runs = conn.execute("UPDATE runs SET state='queued' WHERE state='running'").rowcount
     assessments = conn.execute("UPDATE assessments SET state='queued' WHERE state='running'").rowcount
     event("worker_recovered", recovered_runs=runs, recovered_assessments=assessments)
-    # Employers the candidate applied to demonstrably post wanted roles.
-    for job in conn.execute("""SELECT url,company FROM jobs
-        WHERE duplicate_of IS NULL AND status=ANY(%s)""", (list(APPLIED_STATUSES),)).fetchall():
-        lead = ats_lead(job["url"])
-        if not lead:
-            continue
-        board, _ = lead
-        watch_board(conn, **{**board, "name": job["company"]})
-    for lead in conn.execute("""SELECT DISTINCT l.board FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
-                                 WHERE l.board IS NOT NULL AND j.status=ANY(%s)""", (list(APPLIED_STATUSES),)).fetchall():
-        watch_board(conn, **lead["board"])
 
 
 @dataclass

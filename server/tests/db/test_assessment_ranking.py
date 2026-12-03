@@ -5,6 +5,7 @@ from psycopg.types.json import Jsonb
 @pytest.fixture
 def ranked_jobs(conn):
     versions = [
+        ("above-target", "strong", "target", "met", "eligible", "at_or_above_target"),
         ("above-minimum", "strong", "target", "met", "eligible", "at_or_above_minimum"),
         ("pay-unknown", "strong", "target", "met", "eligible", None),
         ("location-unknown", "strong", "target", "met", "unknown", None),
@@ -27,19 +28,19 @@ def ranked_jobs(conn):
 
 def test_recommended_uses_assessment_verdicts_before_paginating(api_client, ranked_jobs):
     params = {"queue": "review", "q": "Assessment ranking fixture", "limit": 2}
-    first, second, final = [api_client.get("/api/jobs/browse", params={**params, "offset": offset}).json()
-                            for offset in (0, 2, 4)]
-    assert first["total"] == 6
-    assert [job["id"] for page in (first, second, final) for job in page["jobs"]] == [
-        "above-minimum", "pay-unknown", "location-unknown", "requirements-gap", "role-unknown", "legacy-plausible",
+    first, second, third, final = [api_client.get("/api/jobs/browse", params={**params, "offset": offset}).json()
+                            for offset in (0, 2, 4, 6)]
+    assert first["total"] == 7
+    assert [job["id"] for page in (first, second, third, final) for job in page["jobs"]] == [
+        "above-target", "above-minimum", "pay-unknown", "location-unknown", "requirements-gap", "role-unknown", "legacy-plausible",
     ]
-    assert first["jobs"][0]["fit"] == {
+    assert first["jobs"][1]["fit"] == {
         "role": "target", "requirements": "met", "location": "eligible", "pay": "at_or_above_minimum",
     }
     assert final["jobs"][-1]["fit"] == {
         "role": "unclear", "requirements": "unknown", "location": "unknown", "pay": "unknown",
     }
-    assert api_client.get("/api/jobs/above-minimum").json()["fit"] == first["jobs"][0]["fit"]
+    assert api_client.get("/api/jobs/above-minimum").json()["fit"] == first["jobs"][1]["fit"]
 
 
 def test_newest_keeps_posting_order_regardless_of_assessment(api_client, ranked_jobs):

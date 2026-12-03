@@ -27,9 +27,17 @@ test('guides a phone user from résumé import through their first search', { ta
     onboarding: { brief_saved: briefSaved, has_evidence: profile.facts.length > 0, search_completed: phase === 'ready', hidden: phase === 'ready' },
   } }));
   await page.route('**/api/criteria', route => {
-    if (route.request().method() !== 'PUT') return route.continue();
+    if (route.request().method() !== 'PUT') return route.fulfill({ json: {
+      titles: [], skills: [], avoid: [], preferred_employers: [], residence: null, authorized: [],
+      employer_locations: [], employment_types: [], excluded_posting_languages: [], exclude_local_payroll: false,
+      pay_period: 'annual', pay_currency: null, salary_minimum: null, salary_target: null, work_arrangements: [],
+    } });
+    const brief = route.request().postDataJSON();
+    expect(brief.salary_minimum).toBeNull();
+    expect(brief.pay_currency).toBeNull();
+    expect(brief.work_arrangements).toEqual(['hybrid']);
     briefSaved = true;
-    return route.fulfill({ json: route.request().postDataJSON() });
+    return route.fulfill({ json: brief });
   });
   await page.route('**/api/runs', route => {
     expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
@@ -53,11 +61,11 @@ test('guides a phone user from résumé import through their first search', { ta
   await next.click();
   await expect(page.getByRole('heading', { name: 'Confirm your search preferences' })).toBeFocused();
   await expect(page.getByLabel('Country of residence')).toHaveValue('');
-  await expect(page.getByLabel('Minimum · USD')).toHaveValue('');
+  await expect(page.getByLabel('Minimum pay', { exact: true })).toHaveValue('');
   await page.getByLabel('Add Target responsibilities').fill('Build retrieval services');
   await page.getByLabel('Add Target responsibilities').press('Enter');
   await page.getByLabel('Country of residence').selectOption('PT');
-  await page.getByLabel('Minimum · USD').fill('60000');
+  await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
   await page.getByRole('button', { name: 'Save and continue' }).click();
   const firstSearch = checklist.getByRole('button', { name: 'Run first search' });
   await expect(checklist.locator('[aria-current="step"]')).toContainText('First search');

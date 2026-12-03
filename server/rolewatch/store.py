@@ -18,7 +18,8 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from . import schema_v5, schema_v7
-from .collector import ats_lead, posting_employment, posting_key, posting_location, structured_source_facts, validate_source
+from .collector import (ats_lead, posting_employment, posting_key, posting_location, posting_pay_cap,
+                        structured_source_facts, validate_source)
 from .config import SEARCH_MODEL, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
 from .web_postings import public_url, registrable_domain
@@ -26,7 +27,7 @@ from .web_postings import public_url, registrable_domain
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
-POLICY = "2026-12-opening-specific-work-location"
+POLICY = "2026-12-search-preferences"
 WORKSPACE_BASELINE_VERSION = 4
 WORKSPACE_MIGRATIONS = (
     Path(__file__).with_name("schema.sql"),
@@ -45,6 +46,7 @@ SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
 SCREENING_CALLS_USED = f"COALESCE((SELECT used FROM screening_usage WHERE day={SCREENING_DAY}), 0)"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
+TRACKED_BOARD_RECHECK = "tracked"
 APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
 RETRYABLE_ASSESSMENT_STATES = ("error", "superseded", "cancelled")
 STATUSES = (
@@ -340,7 +342,14 @@ def matching_copy(conn, posting):
           AND md5(posting->>'description')=md5(%s)
         ORDER BY (status='Not applied yet'), (status <> ALL(%s)), id""",
         (posting["company"], posting["title"], posting["description"], list(APPLIED_STATUSES)))
-    return next((row for row in rows if copy_identity({**row["posting"], "url": row["url"]}) == fingerprint), None)
+    cap = posting_pay_cap(posting)
+    for row in rows:
+        other_cap = posting_pay_cap(row["posting"])
+        if cap and other_cap and cap != other_cap:
+            continue
+        if copy_identity({**row["posting"], "url": row["url"]}) == fingerprint:
+            return row
+    return None
 
 def _publisher_domain(publisher, url):
     return registrable_domain(public_url((publisher or {}).get("homepage")) or public_url(url))
@@ -446,13 +455,6 @@ def add_source(conn, name: str, kind: str, url: str) -> dict:
            ON CONFLICT (url) DO UPDATE SET name=excluded.name,watched=true RETURNING id,name,kind,url""",
         (digest(url)[:20], name, kind, url),
     ).fetchone()
-
-
-def watch_board(conn, name: str, kind: str, url: str):
-    """Automatically watch a new board without overriding a saved watch decision."""
-    url = validate_source(kind, url)
-    conn.execute("INSERT INTO sources(id,name,kind,url) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                 (digest(url)[:20], name, kind, url))
 
 
 def employer_suppression(conn, posting: dict) -> str | None:
@@ -624,7 +626,8 @@ def screening_content(posting: dict) -> dict:
 
 def screening_profile(profile: dict) -> dict:
     criteria = screening_criteria(profile)
-    for field in ("titles", "skills", "avoid", "authorized", "employer_locations", "excluded_posting_languages", "employment_types"):
+    for field in ("titles", "skills", "avoid", "authorized", "employer_locations", "excluded_posting_languages", "employment_types",
+                  "work_arrangements"):
         criteria[field] = sorted(criteria[field], key=str.casefold)
     saved = {key: value for key, value in profile.items() if key not in ("resume", "resume_evidence")}
     return {**saved, "criteria": criteria}
@@ -856,7 +859,13 @@ def settle_run(conn, run_id, *, collected=False):
     ).fetchone()
     if pending and row["state"] == "paused":
         return
-    failures = not row["sources"] or any(x.get("state") in ("error", "partial") for x in row["sources"])
+    failures = any(x.get("state") in ("error", "partial") for x in row["sources"])
+    if not row["sources"]:
+        failures = not conn.execute(
+            """SELECT 1 FROM discovery_leads WHERE run_id=%s AND query=%s
+               AND state IN ('verified','known','not_listed') LIMIT 1""",
+            (run_id, TRACKED_BOARD_RECHECK),
+        ).fetchone()
     failures |= bool(conn.execute(
         """SELECT 1 FROM discovery_leads WHERE run_id=%s
            AND state='board_unavailable' LIMIT 1""",

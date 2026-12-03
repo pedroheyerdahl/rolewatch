@@ -41,11 +41,11 @@ export function FirstSearch({ status, phase, busy, searching, onRun, onDismiss }
         <WorkspaceLink className="button-link" href="/app?view=profile&onboarding=1">Add your experience</WorkspaceLink>
       </> : step === 1 ? <>
         <h3>Tell us what you’re looking for</h3>
-        <p>Confirm the work you want, where you live, and the minimum pay you’d consider.</p>
+        <p>Confirm the work you want and where you live, then add any other preferences.</p>
         <WorkspaceLink className="button-link" href="/app?view=criteria&onboarding=1">Confirm search preferences</WorkspaceLink>
       </> : <>
         <h3>{retryMessage || 'Your search is ready'}</h3>
-        <p>{retryMessage ? 'Run it again or open Search runs for details.' : 'Rolewatch will look for openings you can do from where you live.'}</p>
+        <p>{retryMessage ? 'Run it again or open Search runs for details.' : 'Rolewatch will look for openings that match your search preferences.'}</p>
         <div className="first-search-actions">
           <button type="button" disabled={busy} onClick={onRun}>{retryMessage ? 'Run search again' : 'Run first search'}</button>
           {retryMessage && <WorkspaceLink href="/app?view=runs">View Search runs</WorkspaceLink>}

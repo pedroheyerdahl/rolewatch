@@ -88,6 +88,43 @@ def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, prof
     }
 
 
+@pytest.mark.parametrize("outcome", ["open", "closed", "unavailable"])
+def test_tracked_application_is_refreshed_without_watching_the_employer(search_stack, monkeypatch, conn, outcome):
+    from rolewatch import collector
+
+    client, calls = search_stack
+    run_id = enqueue_run(conn, "live")
+    job_id, _, _ = ingest_posting(conn, POSTING, {"facts": [], "languages": []}, run_id)
+    board, _ = collector.ats_lead(POSTING["url"])
+    board_id = digest(board["url"])[:20]
+    record_presence(conn, board_id, [job_id])
+    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
+    worker.recover_work(conn)
+
+    if outcome != "open":
+        def collect(source):
+            calls["boards"].append(source["url"])
+            if outcome == "unavailable":
+                raise OSError("Temporary failure")
+            return []
+        monkeypatch.setattr(discovery_leads, "collect", collect)
+
+    run_id = enqueue_run(conn, "live")
+    worker.process_run(worker.claim_run(conn))
+    assert board["url"] in calls["boards"]
+    assert client.get("/api/companies").json()["watched"] == []
+    assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s",
+                        (run_id, POSTING["url"])).fetchone()["state"] == {
+        "open": "known", "closed": "not_listed", "unavailable": "board_unavailable",
+    }[outcome]
+    assert conn.execute("SELECT on_board FROM job_sources WHERE source_id=%s AND job_id=%s",
+                        (board_id, job_id)).fetchone()["on_board"] == (outcome != "closed")
+    run = conn.execute("SELECT state,error FROM runs WHERE id=%s", (run_id,)).fetchone()
+    assert run == ({"state": "partial", "error": "Some sources or assessments failed."}
+                   if outcome == "unavailable" else {"state": "complete", "error": None})
+
+
 def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(conn, profile):
     from rolewatch.store import ingest_posting, posting_id
 
@@ -259,7 +296,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     assert opening["fit"]["location"] == "unknown"
     assert opening["screening_stage"] == "assessment"
     detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert "Remote eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
+    assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
 def test_profile_edit_reuses_role_exclusion_but_rechecks_qualification_conflict(conn, api_client):
@@ -353,11 +390,13 @@ def repost_fixture():
 
 
 @pytest.mark.parametrize("status", ["Submitted", "Decided not to apply"])
-@pytest.mark.parametrize("different_terms", [
-    {"screening_locations": ["Canada"]}, {"employmentType": "PartTime"},
-], ids=["hiring-area", "employment-type"])
-def test_reposts_share_application_history_only_when_terms_match(conn, profile, status, different_terms):
-    posting = repost_fixture()
+@pytest.mark.parametrize(("field", "change"), [
+    ("raw", {"screening_locations": ["Canada"]}), ("raw", {"employmentType": "PartTime"}),
+    ("salary_cap", {"currency": "CAD"}),
+], ids=["hiring-area", "employment-type", "pay-currency"])
+def test_reposts_share_application_history_only_when_terms_match(conn, profile, status, field, change):
+    posting = {**repost_fixture(), "salary": "$120k per year",
+               "salary_cap": {"currency": "USD", "annual_maximum": 120000}}
     posting["raw"]["employmentType"] = "FullTime"
     main = {**posting, "key": "repost-first", "url": "https://jobs.ashbyhq.com/repostfixture/first"}
     duplicate = {**posting, "key": "repost-copy", "url": "https://jobs.ashbyhq.com/repostfixture/copy",
@@ -368,7 +407,7 @@ def test_reposts_share_application_history_only_when_terms_match(conn, profile, 
     record_status(conn, job_id, status)
     assert ingest_posting(conn, duplicate, profile, run) == (job_id, False, "tracked")
     changed = {**duplicate, "key": "repost-different", "url": "https://jobs.ashbyhq.com/repostfixture/different",
-               "raw": {**duplicate["raw"], **different_terms}}
+               field: {**duplicate[field], **change}}
     other = posting_id(changed)
     assert ingest_posting(conn, changed, profile, run) == (other, True, "verified")
     rows = conn.execute("SELECT id, status FROM jobs WHERE id = ANY(%s)", ([job_id, other],))
@@ -633,7 +672,7 @@ def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(
         versions.append(saved["version"])
         posting = saved["input"]["posting"]
         assert posting["url"] == raw["absolute_url"]
-        assert posting["workplace"] == "remote" and posting["salary_usd_max"] is None
+        assert posting["workplace"] == "remote" and posting["salary_cap"] is None
         assert "raw" not in posting
         if revision.startswith("2026-12-02"):
             assert posting["salary"] == "USD 100,000–120,000"

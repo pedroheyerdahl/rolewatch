@@ -157,12 +157,12 @@ def test_nested_greenhouse_markup_is_decoded_without_splashing_text_into_locatio
     assert posting["location_evidence"] == "Latin America - Remote"
 
 
-def test_salary_is_comparable_only_as_structured_annual_usd_that_applies_to_the_role():
+def test_structured_pay_retains_currency_and_annualizes_applicable_amounts():
     ashby_salary = collector.ADAPTERS["ashby"].salary
     part = lambda **fields: {"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "USD", "minValue": 150000, "maxValue": 190000, **fields}
     ashby = lambda *tiers: {"compensation": {"compensationTierSummary": "$150K – $190K", "compensationTiers": list(tiers)}}
-    assert ashby_salary(ashby({"title": None, "components": [part()]})) == ("$150K – $190K", 190000)
-    assert ashby_salary(ashby({"components": [part(currencyCode="EUR")]}))[1] is None
+    assert ashby_salary(ashby({"title": None, "components": [part()]})) == ("$150K – $190K", ("USD", 190000))
+    assert ashby_salary(ashby({"components": [part(currencyCode="EUR")]}))[1] == ("EUR", 190000)
     assert ashby_salary(ashby({"components": [part(interval="1 HOUR")]}))[1] is None
     assert ashby_salary(ashby({"components": [part(compensationType="Commission")]}))[1] is None
     regional = [{"title": "US", "components": [part(maxValue=225000)]}, {"title": "LATAM", "components": [part(maxValue=146250)]}]
@@ -173,8 +173,8 @@ def test_salary_is_comparable_only_as_structured_annual_usd_that_applies_to_the_
         assert ashby_salary(ashby({"title": title, "components": [part()]}))[1] is None
     lever_salary = collector.ADAPTERS["lever"].salary
     lever = lambda **pay: {"salaryRange": pay, "salaryDescriptionPlain": "About us. " * 60}
-    assert lever_salary(lever(min=150000, max=190000, currency="USD", interval="per-year-salary")) == ("USD 150,000 – 190,000 per year", 190000)
-    assert lever_salary(lever(min=3000, max=4000, currency="USD", interval="per-month-salary")) == ("USD 3,000 – 4,000 per month", None)
+    assert lever_salary(lever(min=150000, max=190000, currency="USD", interval="per-year-salary")) == ("USD 150,000 – 190,000 per year", ("USD", 190000))
+    assert lever_salary(lever(min=3000, max=4000, currency="USD", interval="per-month-salary")) == ("USD 3,000 – 4,000 per month", ("USD", 48000))
     # Placeholder ranges and company boilerplate in the pay field are not pay.
     assert lever_salary(lever(min=1, max=1, currency="USD", interval="per-month-salary")) == ("Not disclosed", None)
     assert collector.ADAPTERS["greenhouse"].salary({}) == ("Not disclosed", None)
@@ -189,7 +189,7 @@ def test_ashby_tiers_are_given_to_model_without_automatically_selecting_a_market
                {"title": "Brazil - Remote", "components": [{"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "USD", "minValue": 130000, "maxValue": 160000}]},
            ]}}
     posting = _normalize({"kind": "ashby", "url": "https://api.ashbyhq.com/posting-api/job-board/test", "name": "Test"}, raw)
-    assert posting["salary_usd_max"] is None
+    assert posting["salary_cap"] is None
     assert "LATAM: USD 80000 - 95000 per year" in posting["description"]
     assert "Brazil - Remote: USD 130000 - 160000 per year" in posting["description"]
 

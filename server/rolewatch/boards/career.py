@@ -200,7 +200,7 @@ def structured_salary(salary):
         return "Not disclosed", None
     maximum = high or fixed
     annual = {"YEAR": 1, "MONTH": 12}.get(period)
-    top = float(maximum * annual) if maximum and annual and currency == "USD" else None
+    top = (currency, float(maximum * annual)) if maximum and annual and re.fullmatch(r"[A-Z]{3}", currency) else None
     return " ".join(filter(None, (currency, label, period.lower()))), top
 
 
@@ -218,7 +218,7 @@ ADAPTERS = {
         (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?"), ""),
         opening=(r"/jobs/(?P<req>\d+)(?:-[A-Za-z0-9-]+)?", "https://{host}/jobs", None),
         read_board=_teamtailor_feed, fetch_detail=_structured_job_detail, salary=_salary,
-        search_domains=(_TEAMTAILOR_DOMAIN, _FLYLANCE_HOST),
+        search_domains=(_TEAMTAILOR_DOMAIN,),
     ),
     "agileengine": _career_board("agileengine", "join.agileengine.com", "open-positions", "AgileEngine", r"id\d+",
                                  suffix="/", allow_slug=True),

@@ -22,7 +22,6 @@ _GREENHOUSE_EMBEDDERS = {
     ("www.phdata.io", "/jobs"): "phdata",
     ("careers.cookunity.com", "/open-roles"): "cookunity",
 }
-CUSTOM_JOB_DOMAINS = (_TURING_HOST, *(host for host, _ in _GREENHOUSE_EMBEDDERS))
 
 
 def greenhouse_embed_url(parts):
@@ -52,12 +51,14 @@ def _ashby_description(raw):
                 continue
             period = {"1 YEAR": "per year", "1 MONTH": "per month"}.get(part.get("interval"))
             low, high = part.get("minValue"), part.get("maxValue")
-            if not (period and part.get("currencyCode") == "USD" and isinstance(high, (int, float)) and high > 0):
+            currency = part.get("currencyCode")
+            if not (period and isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency)
+                    and type(high) in (int, float) and 0 < high < 10**12):
                 continue
             if low is None:
-                fields.append(("", f"{title}: up to USD {high} {period}"))
+                fields.append(("", f"{title}: up to {currency} {high} {period}"))
             elif isinstance(low, (int, float)) and 0 < low <= high:
-                fields.append(("", f"{title}: USD {low} - {high} {period}"))
+                fields.append(("", f"{title}: {currency} {low} - {high} {period}"))
     return format_description(fields)
 
 
@@ -87,11 +88,17 @@ def _ashby_salary(raw):
     tiers = [tier for tier in pay.get("compensationTiers") or [] if isinstance(tier, dict)]
     # Named markets need the assessment model to compare every applicable tier.
     tiers = [tier for tier in tiers if not tier.get("title")] if len(tiers) == 1 else []
-    amounts = [part["maxValue"] for tier in tiers for part in tier.get("components") or []
-               if isinstance(part, dict) and part.get("compensationType") == "Salary"
-               and part.get("interval") == "1 YEAR" and part.get("currencyCode") == "USD"
-               and isinstance(part.get("maxValue"), (int, float))]
-    return plain(pay.get("compensationTierSummary")) or "Not disclosed", max(amounts, default=None)
+    parts = [part for tier in tiers for part in tier.get("components") or []
+             if isinstance(part, dict) and part.get("compensationType") == "Salary"]
+    top = None
+    if len(parts) == 1:
+        part = parts[0]
+        currency, amount = part.get("currencyCode"), part.get("maxValue")
+        multiplier = {"1 YEAR": 1, "1 MONTH": 12}.get(part.get("interval"))
+        if (isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency)
+                and type(amount) in (int, float) and 0 < amount < 10**12 and multiplier):
+            top = (currency, amount * multiplier)
+    return plain(pay.get("compensationTierSummary")) or "Not disclosed", top
 
 
 def _greenhouse_places(raw):
@@ -123,11 +130,13 @@ def _lever_salary(raw):
     top = None
     pay = raw.get("salaryRange") if isinstance(raw.get("salaryRange"), dict) else {}
     low, high = pay.get("min"), pay.get("max")
-    if isinstance(low, (int, float)) and isinstance(high, (int, float)) and high > 1:
+    if type(low) in (int, float) and type(high) in (int, float) and 0 < low <= high < 10**12 and high > 1:
         interval = str(pay.get("interval") or "").replace("-salary", "").replace("-", " ")
         text = f"{pay.get('currency') or ''} {low:,.0f} – {high:,.0f} {interval}".strip()
-        if pay.get("currency") == "USD" and pay.get("interval") == "per-year-salary":
-            top = high
+        currency = pay.get("currency")
+        multiplier = {"per-year-salary": 1, "per-month-salary": 12}.get(pay.get("interval"))
+        if isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency) and multiplier:
+            top = (currency, high * multiplier)
     else:
         text = plain(raw.get("salaryDescriptionPlain") or raw.get("salaryDescription"))
         # Some employers fill the pay field with company boilerplate.

@@ -301,7 +301,7 @@ def verify_pages(pages, *, fetch=None, brief=None, evidence=()):
             result.postings[url] = {
                 "key": "web:" + url, "title": item.title, "company": item.employer, "url": url,
                 "application_url": apply, "location": location, "location_evidence": location,
-                "description": text, "salary": "Not disclosed", "salary_usd_max": None,
+                "description": text, "salary": "Not disclosed", "salary_cap": None,
                 "raw": {"title": item.title, "place_labels": [location], "publisher": publisher},
             }
         if not fetch:

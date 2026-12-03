@@ -307,3 +307,20 @@ def test_preferred_discovery_reuses_only_fresh_exact_openings(configure_preferre
     lead = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s AND url=%s",
                         (run_id, opening)).fetchone()
     assert lead["state"] == "verified" and lead["job_id"]
+
+
+def test_company_watches_scan_boards_without_adding_preferred_web_queries(search_stack, configure_preferred, monkeypatch, conn):
+    client, _ = search_stack
+    configure_preferred(["Alpha"])
+    watch = client.post("/api/companies/watch", json={"name": "Beta", "url": "https://jobs.lever.co/beta"})
+    assert watch.status_code == 201
+    board_urls = []
+    company_queries = []
+    monkeypatch.setattr(worker, "collect", lambda board: board_urls.append(board["url"]) or [])
+    monkeypatch.setattr(exa, "search", lambda query, **kwargs: company_queries.append(query.split('"')[1]) or [])
+
+    run_id = enqueue_run(conn, "live")
+    worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+
+    assert board_urls == [watch.json()["url"]]
+    assert company_queries == ["Alpha"]

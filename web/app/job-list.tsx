@@ -61,7 +61,8 @@ const fitLabels = {
   role: { target: 'Matches brief', other: 'Outside brief', unclear: unclearVerdict },
   requirements: { met: 'Met', gaps: 'Some gaps', unknown: unclearVerdict, conflict: 'Conflict' },
   location: { eligible: 'Eligible', excluded: 'Ineligible', unknown: unclearVerdict },
-  pay: { at_or_above_minimum: 'Cap meets minimum', below_minimum: 'Below minimum', unknown: unclearVerdict },
+  pay: { at_or_above_minimum: 'Cap meets minimum', at_or_above_target: 'Cap meets target',
+    preferred_currency: 'In preferred currency', below_minimum: 'Below minimum', unknown: unclearVerdict },
 };
 
 export function JobFit({ job }: { job: JobRow }) {

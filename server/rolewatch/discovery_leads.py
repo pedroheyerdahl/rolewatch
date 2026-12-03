@@ -12,8 +12,9 @@ from .config import DISCOVERY_MAX_INSPECTIONS
 from .criteria import WORK_BRIEF_FIELDS, criteria_from
 from .exa_client import ContentsError, ExaError, get_live_pages
 from .paid_usage import PaidUsageLimit
-from .store import (RETRYABLE_ASSESSMENT_STATES, check_run_cancelled, db, digest, ingest_posting, lead_suppression,
-                    posting_id, profile_data, record_presence, web_source_id)
+from .store import (APPLICATION_STAGES, RETRYABLE_ASSESSMENT_STATES, TRACKED_BOARD_RECHECK,
+                    check_run_cancelled, db, digest, ingest_posting, lead_suppression, posting_id,
+                    profile_data, record_presence, web_source_id)
 from .telemetry import failure_reason, source_failure_category
 from .web_postings import verify_pages
 
@@ -78,6 +79,44 @@ def remaining_inspections(receipts, limit):
                               if not receipt["id"].startswith("preferred:")))
 
 
+def _queue_board_rechecks(conn, run_id, query, leads):
+    if leads:
+        with conn.cursor() as cursor:
+            cursor.executemany("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state)
+                VALUES (%s,%s,%s,'',%s,%s,%s,'pending') ON CONFLICT (run_id,url) DO NOTHING""",
+                [(run_id, url, title, query, Jsonb(board), req) for url, (title, board, req) in leads.items()])
+        _update_seen(conn, run_id)
+
+
+def queue_tracked_board_rechecks(run_id):
+    with db() as conn:
+        check_run_cancelled(conn, run_id, lock=True)
+        jobs = conn.execute("""SELECT id,url,title,company FROM jobs
+            WHERE duplicate_of IS NULL AND status=ANY(%s)""", (list(APPLICATION_STAGES),)).fetchall()
+        if not jobs:
+            return
+        boards = {row["url"] for row in conn.execute("SELECT url FROM sources")}
+        leads, non_native = {}, []
+        for job in jobs:
+            if not (lead := ats_lead(job["url"])):
+                non_native.append(job["id"])
+                continue
+            board, req = lead
+            if board["url"] not in boards:
+                board["name"] = job["company"]
+                leads[job["url"]] = (job["title"], board, req)
+
+        if non_native:
+            # Older records can have an employer URL and a verified board origin.
+            for row in conn.execute("""SELECT DISTINCT ON (l.job_id) l.url,l.board,l.requisition,j.title
+                FROM discovery_leads l JOIN jobs j ON j.id=l.job_id JOIN runs r ON r.id=l.run_id
+                WHERE l.job_id=ANY(%s) AND l.board IS NOT NULL AND l.state IN ('verified','known')
+                  AND NOT (l.board->>'url'=ANY(%s))
+                ORDER BY l.job_id,r.created_at DESC,l.url""", (non_native, list(boards))):
+                leads[row["url"]] = (row["title"], row["board"], row["requisition"])
+        _queue_board_rechecks(conn, run_id, TRACKED_BOARD_RECHECK, leads)
+
+
 def queue_board_rechecks(run_id):
     with db() as conn:
         check_run_cancelled(conn, run_id, lock=True)
@@ -119,15 +158,10 @@ def queue_board_rechecks(run_id):
                 continue
             if lead_suppression(conn, url, row["company"]):
                 continue
-            leads[url] = (run_id, url, row["title"], Jsonb(board), row["requisition"])
+            leads[url] = (row["title"], board, row["requisition"])
             if len(leads) == 10:
                 break
-        if leads:
-            with conn.cursor() as cursor:
-                cursor.executemany("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state)
-                    VALUES (%s,%s,%s,'','Unwatched board recheck',%s,%s,'pending')""", list(leads.values()))
-            _update_seen(conn, run_id)
-
+        _queue_board_rechecks(conn, run_id, "Unwatched board recheck", leads)
 
 def verify_web_leads(run_id, stop_failure=None, *, urls=None, receipts=None, deadline=None,
                      inspection_limit=DISCOVERY_MAX_INSPECTIONS, company_receipt=None):
