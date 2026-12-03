@@ -5,10 +5,9 @@ import { useEffect, useRef } from 'react';
 const PHONE = '(max-width: 600px)';
 const DARK = '(prefers-color-scheme: dark)';
 
-export function Walkthrough({ recording, label, caption, posterAlt, videoLabel }: {
+export function Walkthrough({ recording, label, posterAlt, videoLabel }: {
   recording: 'setup' | 'management';
   label: string;
-  caption: string;
   posterAlt: string;
   videoLabel: string;
 }) {
@@ -20,9 +19,9 @@ export function Walkthrough({ recording, label, caption, posterAlt, videoLabel }
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
     const theme = matchMedia(DARK);
     const narrow = matchMedia(PHONE);
-    const media = frame.current!.querySelector<HTMLElement>('.demo-media')!;
+    const media = frame.current!;
     const video = media.querySelector('video')!;
-    const pause = frame.current!.querySelector<HTMLButtonElement>('.pause')!;
+    const pause = media.querySelector('button')!;
     const appearance = document.documentElement.dataset.appearance;
     if (appearance === 'light' || appearance === 'dark') {
       for (const source of media.querySelectorAll<HTMLSourceElement>('source[data-dark-media]')) {
@@ -35,11 +34,9 @@ export function Walkthrough({ recording, label, caption, posterAlt, videoLabel }
 
     function setControl(next: NonNullable<typeof control>) {
       control = next;
-      pause.dataset.paused = String(next !== 'playing');
       const label = next === 'blocked' ? 'Play walkthrough'
         : next === 'paused' ? 'Resume walkthrough' : 'Pause walkthrough';
       pause.setAttribute('aria-label', label);
-      pause.title = label;
       pause.hidden = motion.matches;
     }
 
@@ -92,20 +89,15 @@ export function Walkthrough({ recording, label, caption, posterAlt, videoLabel }
     };
   }, [asset]);
 
-  return <figure ref={frame} className="demo-window" aria-label={label}>
-    <figcaption className="window-bar">
-      <span>{caption}</span>
-      <button className="pause" type="button" aria-label="Pause walkthrough" title="Pause walkthrough" hidden />
-    </figcaption>
-    <div className="demo-media">
-      <picture>
-        <source data-dark-media={PHONE} media={`${PHONE} and ${DARK}`} srcSet={poster('dark-phone')} />
-        <source media={PHONE} srcSet={poster('light-phone')} />
-        <source data-dark-media="all" media={`all and ${DARK}`} srcSet={poster('dark-desktop')} />
-        <img alt={posterAlt} src={poster('light-desktop')} />
-      </picture>
-      <video muted loop playsInline preload="none" aria-label={videoLabel} />
-    </div>
+  return <figure ref={frame} className="demo-media" aria-label={label}>
+    <picture>
+      <source data-dark-media={PHONE} media={`${PHONE} and ${DARK}`} srcSet={poster('dark-phone')} />
+      <source media={PHONE} srcSet={poster('light-phone')} />
+      <source data-dark-media="all" media={`all and ${DARK}`} srcSet={poster('dark-desktop')} />
+      <img alt={posterAlt} src={poster('light-desktop')} />
+    </picture>
+    <video muted loop playsInline preload="none" aria-label={videoLabel} />
+    <button className="demo-toggle" type="button" aria-label="Pause walkthrough" hidden />
   </figure>;
 }
 
