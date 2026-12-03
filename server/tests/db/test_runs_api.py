@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from rolewatch import api, collector, discovery_leads, store, worker
 from rolewatch.boards import workday
+from rolewatch.paid_usage import PaidUsageLimit
 from rolewatch.store import add_source, digest, enqueue_run, profile_data, record_presence, record_status, settle_run, version_posting
 
 from tests.search_fixtures import POSTING, queue_discovery_leads, verify_discovery_leads
@@ -118,8 +119,22 @@ def test_budget_deferrals_wait_for_capacity_across_utc_days(api_client, conn, pr
                  (worker.DAILY_SCREENING_CALLS,))
     conn.execute("""UPDATE assessments SET retry_at=date_trunc('day', now(), 'UTC'),error=%s
                     WHERE job_id=%s""", (store.SCREENING_BUDGET_DEFERRED, digest("fixture:budget")[:24]))
-    conn.execute("""UPDATE assessments SET retry_at=now()+interval '5 minutes',error='Provider retry'
-                    WHERE job_id=%s""", (digest("fixture:provider")[:24],))
+    provider_id = digest("fixture:provider")[:24]
+    record_presence(conn, "budget-board", [provider_id])
+    day = conn.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+    provider_limit = PaidUsageLimit("openai", day)
+
+    def stop_at_provider_limit(_task, _graph):
+        raise provider_limit
+
+    with monkeypatch.context() as provider:
+        provider.setattr(worker, "process_assessment", stop_at_provider_limit)
+        task, = worker.claim_assessments(conn)
+        assert task["job_id"] == provider_id
+        worker.assess(task, None)
+    saved = conn.execute("SELECT state,attempts,error,retry_at FROM assessments WHERE job_id=%s",
+                         (provider_id,)).fetchone()
+    assert saved == {"state": "queued", "attempts": 0, "error": str(provider_limit), "retry_at": provider_limit.retry_at}
 
     assert worker.claim_work(conn) == (None, [])
     mixed, = api_client.get("/api/runs").json()

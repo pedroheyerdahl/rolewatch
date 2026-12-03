@@ -19,7 +19,7 @@ from psycopg_pool import ConnectionPool
 
 from . import schema_v5, schema_v7
 from .collector import ats_lead, posting_employment, posting_key, posting_location, validate_source
-from .config import SEARCH_MODEL
+from .config import SEARCH_MODEL, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
 from .web_postings import public_url, registrable_domain
 
@@ -56,6 +56,17 @@ _pool = ContextVar[ConnectionPool | None]("rolewatch_pool", default=None)
 
 class WorkspaceNotFound(LookupError):
     """The authenticated account has no usable workspace."""
+
+
+class WorkspaceBlocked(RuntimeError):
+    """Pilot access was suspended by an admin."""
+
+    def __init__(self):
+        super().__init__("This workspace is blocked.")
+
+
+class SignupCapacityReached(RuntimeError):
+    """The open pilot has reached its workspace cap."""
 
 
 class WorkspaceSchemaPending(RuntimeError):
@@ -110,10 +121,12 @@ def db():
 
 def workspace_id_for_subject(auth_subject: str) -> UUID | None:
     with db() as conn:
-        row = conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE auth_subject=%s",
+        row = conn.execute("SELECT id,blocked_at FROM rolewatch_control.workspaces WHERE auth_subject=%s",
                            (auth_subject,)).fetchone()
         if row is None:
             return None
+        if row["blocked_at"] is not None:
+            raise WorkspaceBlocked
         workspace_id = row["id"]
         schema = conn.execute("SELECT to_regnamespace(%s) AS name", (_workspace_schema(workspace_id),)).fetchone()
         if schema["name"] is None:
@@ -141,6 +154,35 @@ def _initialize_pilot(conn):
         CREATE TABLE IF NOT EXISTS rolewatch_control.invitations (
             email text PRIMARY KEY, accepted_by text REFERENCES rolewatch_control.workspaces(auth_subject));
         CREATE TABLE IF NOT EXISTS rolewatch_control.migration_targets (version integer PRIMARY KEY);
+        ALTER TABLE rolewatch_control.workspaces
+            ADD COLUMN IF NOT EXISTS email text,
+            ADD COLUMN IF NOT EXISTS joined_at timestamptz,
+            ADD COLUMN IF NOT EXISTS blocked_at timestamptz,
+            ADD COLUMN IF NOT EXISTS last_activity_at timestamptz;
+        ALTER TABLE rolewatch_control.workspaces ALTER COLUMN joined_at SET DEFAULT now();
+        UPDATE rolewatch_control.workspaces w SET email=i.email
+            FROM rolewatch_control.invitations i WHERE i.accepted_by=w.auth_subject AND w.email IS NULL;
+        CREATE TABLE IF NOT EXISTS rolewatch_control.provider_usage (
+            workspace_id uuid REFERENCES rolewatch_control.workspaces(id),
+            day date,
+            provider text,
+            calls bigint NOT NULL DEFAULT 0,
+            input_tokens bigint NOT NULL DEFAULT 0,
+            output_tokens bigint NOT NULL DEFAULT 0,
+            estimated_dollars numeric,
+            PRIMARY KEY (workspace_id, day, provider)
+        );
+        CREATE INDEX IF NOT EXISTS provider_usage_day_provider ON rolewatch_control.provider_usage(day, provider);
+        CREATE TABLE IF NOT EXISTS rolewatch_control.workspace_admin_actions (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            workspace_id uuid NOT NULL REFERENCES rolewatch_control.workspaces(id),
+            admin_subject text NOT NULL,
+            blocked boolean NOT NULL,
+            reason text NOT NULL,
+            recorded_at timestamptz NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS workspace_admin_actions_latest
+            ON rolewatch_control.workspace_admin_actions(workspace_id, id DESC);
     """)
 
 
@@ -153,22 +195,29 @@ def allow_workspace_email(email: str):
         conn.execute("INSERT INTO rolewatch_control.invitations(email) VALUES (%s) ON CONFLICT DO NOTHING", (email,))
 
 
-def provision_workspace(auth_subject: str, invited_email: str) -> UUID:
-    """Create an empty workspace for an invited account in the pilot database."""
+def provision_workspace(auth_subject: str, email: str) -> UUID:
+    """Create a pilot workspace for a verified account if admission is available."""
     if not auth_subject.strip():
         raise ValueError("An authenticated subject is required")
     with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
         conn.execute(WORKSPACE_SCHEMA_LOCK)
-        existing = conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE auth_subject=%s",
+        existing = conn.execute("SELECT id,blocked_at FROM rolewatch_control.workspaces WHERE auth_subject=%s",
                                 (auth_subject,)).fetchone()
         if existing:
+            if existing["blocked_at"] is not None:
+                raise WorkspaceBlocked
             return existing["id"]
+        cap = open_signup_cap()
+        if cap is not None and conn.execute(
+            "SELECT count(*) AS total FROM rolewatch_control.workspaces"
+        ).fetchone()["total"] >= cap:
+            raise SignupCapacityReached
         workspace_id = uuid4()
-        conn.execute("INSERT INTO rolewatch_control.workspaces(id,auth_subject) VALUES (%s,%s)",
-                     (workspace_id, auth_subject))
+        conn.execute("INSERT INTO rolewatch_control.workspaces(id,auth_subject,email) VALUES (%s,%s,%s)",
+                     (workspace_id, auth_subject, email))
         invite = conn.execute("""UPDATE rolewatch_control.invitations SET accepted_by=%s
-            WHERE email=%s AND accepted_by IS NULL RETURNING email""", (auth_subject, invited_email)).fetchone()
-        if not invite:
+            WHERE email=%s AND accepted_by IS NULL RETURNING email""", (auth_subject, email)).fetchone()
+        if cap is None and not invite:
             raise WorkspaceNotFound("No invitation is available for this account")
         target = conn.execute(
             "SELECT COALESCE(max(version), 0) AS version FROM rolewatch_control.migration_targets"
@@ -180,6 +229,16 @@ def provision_workspace(auth_subject: str, invited_email: str) -> UUID:
         conn.execute("SELECT set_config('search_path', %s, true)", (schema,))
         _initialize_workspace(conn)
         return workspace_id
+
+
+def current_workspace_id() -> UUID | None:
+    return _workspace.get()
+
+
+def record_workspace_activity(workspace_id: UUID, email: str | None):
+    with db() as conn:
+        conn.execute("""UPDATE rolewatch_control.workspaces
+            SET last_activity_at=now(),email=COALESCE(%s,email) WHERE id=%s""", (email, workspace_id))
 
 
 def digest(data) -> str:
@@ -440,8 +499,16 @@ def _select_workspace(conn, workspace_id: UUID):
         raise WorkspaceNotFound(f"No database schema for workspace {workspace_id}")
 
 
+def pilot_control_schema_ready(conn) -> bool:
+    return conn.execute(
+        "SELECT to_regclass('rolewatch_control.workspace_admin_actions') IS NOT NULL AS ready",
+    ).fetchone()["ready"]
+
+
 def require_hosted_schema():
     with db() as conn:
+        if not pilot_control_schema_ready(conn):
+            raise RuntimeError("Pilot database needs an upgrade. Run python -m rolewatch.pilot migrate.")
         for workspace_id in _hosted_workspaces(conn):
             _select_workspace(conn, workspace_id)
             require_workspace_schema(conn)

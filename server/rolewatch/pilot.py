@@ -1,4 +1,4 @@
-"""Operator commands for the invite-only Rolewatch pilot."""
+"""Operator commands for the hosted Rolewatch pilot."""
 import argparse
 
 from .auth import pilot_enabled

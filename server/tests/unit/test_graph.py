@@ -1,11 +1,13 @@
 import json
 from contextvars import ContextVar
+from datetime import date
 
 import pytest
 
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 from rolewatch import graph
 from rolewatch.graph import facts_gate
+from rolewatch.paid_usage import PaidUsageLimit
 from rolewatch.collector import posting_employment
 
 
@@ -212,25 +214,28 @@ def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citatio
     assert card["evidence"] == [{"quote": duty, "fact_ids": ["context"]}]
 
 
-@pytest.mark.parametrize(("published", "quote", "maximum", "period", "period_quote", "pay_fit", "budget_exhausted"), [
-    ("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "below_minimum", False),
-    pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown", True, id="budget-exhausted"),
-    ("The salary range is $4,500 – $6,000 per month (Gross in USD).", None, "6,000", "month", "per month", "below_minimum", False),
-    ("Base salary is USD 80k to 105k annually.", None, "105k", "year", "annually", "below_minimum", False),
-    ("Base salary is 105,000 US dollars per year.", None, "105,000", "year", "per year", "below_minimum", False),
-    ("Salary of $8,000 to $11,000 USD per month.", None, "11,000", "month", "per month", "at_or_above_minimum", False),
-    ("The total compensation range is $90,000 - $105,000 annually.", None, "105,000", "year", "annually", "unknown", False),
-    ("Base salary is EUR 95,000 per year.", None, "95,000", "year", "per year", "unknown", False),
-    ("Salary starts at USD 4,500 per month.", None, "4,500", "month", "per month", "unknown", False),
-    ("Base salary is USD 5,000+ monthly.", None, None, None, None, "unknown", False),
-    ("Base salary is more than USD 5,000 per month.", None, None, None, None, "unknown", False),
-    ("Base salary is up to US$8,000 monthly.", None, "8,000", "month", "monthly", "below_minimum", False),
-    ("Salary range is $5,000–$12,000 USD per month.", "$5,000–$6,000 USD per month", "6,000", "month", "per month", "unknown", False),
-    ("Salary range is $5,000–$12,000 USD per month.", None, "5,000", "month", "per month", "unknown", False),
-    ("Base salary is USD 5,000.", None, "5,000", "month", "per month", "unknown", False),
+@pytest.mark.parametrize(("published", "quote", "maximum", "period", "period_quote", "pay_fit", "budget_error"), [
+    ("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "below_minimum", None),
+    pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
+                 graph.ScreeningBudgetExhausted(), id="workspace-budget-exhausted"),
+    pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
+                 PaidUsageLimit("openai", date(2026, 1, 1)), id="shared-budget-exhausted"),
+    ("The salary range is $4,500 – $6,000 per month (Gross in USD).", None, "6,000", "month", "per month", "below_minimum", None),
+    ("Base salary is USD 80k to 105k annually.", None, "105k", "year", "annually", "below_minimum", None),
+    ("Base salary is 105,000 US dollars per year.", None, "105,000", "year", "per year", "below_minimum", None),
+    ("Salary of $8,000 to $11,000 USD per month.", None, "11,000", "month", "per month", "at_or_above_minimum", None),
+    ("The total compensation range is $90,000 - $105,000 annually.", None, "105,000", "year", "annually", "unknown", None),
+    ("Base salary is EUR 95,000 per year.", None, "95,000", "year", "per year", "unknown", None),
+    ("Salary starts at USD 4,500 per month.", None, "4,500", "month", "per month", "unknown", None),
+    ("Base salary is USD 5,000+ monthly.", None, None, None, None, "unknown", None),
+    ("Base salary is more than USD 5,000 per month.", None, None, None, None, "unknown", None),
+    ("Base salary is up to US$8,000 monthly.", None, "8,000", "month", "monthly", "below_minimum", None),
+    ("Salary range is $5,000–$12,000 USD per month.", "$5,000–$6,000 USD per month", "6,000", "month", "per month", "unknown", None),
+    ("Salary range is $5,000–$12,000 USD per month.", None, "5,000", "month", "per month", "unknown", None),
+    ("Base salary is USD 5,000.", None, "5,000", "month", "per month", "unknown", None),
 ])
 def test_grounded_prose_salary_is_compared_in_annual_usd(
-    monkeypatch, postings, published, quote, maximum, period, period_quote, pay_fit, budget_exhausted,
+    monkeypatch, postings, published, quote, maximum, period, period_quote, pay_fit, budget_error,
 ):
     import json
 
@@ -246,16 +251,16 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
         pay={"quote": quote or published, "maximum": maximum, "period": period, "period_quote": period_quote} if maximum else None),
         confirmed=not published.startswith("Salary starts at"))
     monkeypatch.setattr(graph, "reviewer", reviewer)
-    if budget_exhausted:
+    if budget_error:
         def reserve():
             if seen:
-                raise graph.ScreeningBudgetExhausted
+                raise budget_error
 
         monkeypatch.setattr(graph, "screening_call_guard", ContextVar("screening_call_guard", default=reserve))
     state = {"input": {"mode": "model", "posting": posting, "profile": DEMO_PROFILE},
              "profile_facts": DEMO_PROFILE["facts"]}
     output = graph.evaluate(state)
-    if budget_exhausted:
+    if budget_error:
         assert len(seen) == 1
     excluded = pay_fit == "below_minimum"
     assert output["assessment"]["outcome"] == ("excluded" if excluded else "strong")

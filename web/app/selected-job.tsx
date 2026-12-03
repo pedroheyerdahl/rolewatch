@@ -151,7 +151,11 @@ function JobPanel({ job, busy, actionFeedback, onKeep, onRestore, onSkip, onAppl
     <div className="application-actions" aria-label="Application actions">
       {canRestore && <><button disabled={busy} onClick={() => void onRestore('', job.id, job.version, job.status)}>Restore to inbox</button>
         <button className="quiet" disabled={busy} onClick={() => prompt('restore')}>Restore with reason</button></>}
-      {job.posting_url && <a className={canRestore ? 'button-link quiet' : 'button-link'} href={job.posting_url} target="_blank" rel="noreferrer">View job description</a>}
+      {job.posting_url && <a className={canRestore ? 'button-link quiet' : 'button-link'}
+        href={job.posting_url} target="_blank" rel="noreferrer">
+        View job post <WorkspaceIcon name="externalLink" />
+        <span className="sr-only"> (opens in a new tab)</span>
+      </a>}
       {unacted && !job.screened_out && <>
         <button className="quiet" disabled={busy} onClick={() => onApplication(job, 'Submitted')}>Mark applied</button>
         <button className="quiet" disabled={busy}

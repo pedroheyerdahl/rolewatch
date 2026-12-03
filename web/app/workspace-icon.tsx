@@ -1,4 +1,5 @@
 const paths = {
+  shield: 'M12 3 5 6v5c0 4 2.7 7.5 7 10 4.3-2.5 7-6 7-10V6l-7-3Zm-3 9 2 2 4-4',
   person: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM5 20v-1a7 7 0 0 1 14 0v1',
   theme: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 3v18',
   logout: 'M11 4H4v16h7m-1-8h11m-4-4 4 4-4 4',
@@ -8,6 +9,7 @@ const paths = {
   filters: 'M3 7h18M3 17h18M8 4v6M16 14v6',
   back: 'm10 6-6 6 6 6M4 12h16',
   check: 'm5 12 4 4L19 6',
+  externalLink: 'M13 5h6v6m0-6-8 8m-2-6H5v12h12v-4',
   inbox: 'm3 13 3.5-8h11L21 13v6H3Zm0 0h5l2 3h4l2-3h5',
   applications: 'M4 7h16a1 1 0 0 1 1 1v11H3V8a1 1 0 0 1 1-1Zm4 0V4h8v3m-13 5h18m-10 0v2h2v-2',
   skipped: 'm5 5 10 7-10 7Zm13 0v14',

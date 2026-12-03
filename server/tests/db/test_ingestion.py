@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from datetime import date
 
 import httpx
 import pytest
@@ -712,9 +713,10 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     assert conn.execute("SELECT used FROM screening_usage").fetchone() == {"used": 1}
 
 
-def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack, monkeypatch, conn):
+@pytest.mark.parametrize("quota", ["workspace", "shared"])
+def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack, monkeypatch, conn, quota):
     from types import SimpleNamespace
-    from rolewatch import graph, store
+    from rolewatch import graph, paid_usage, store
 
     board = store.add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
     conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
@@ -728,16 +730,23 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
     monkeypatch.setattr(worker, "collect", lambda source: postings)
     reply = {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": [0, 1]}}
     monkeypatch.setattr(graph, "reviewer", lambda *_: SimpleNamespace(invoke=lambda _: reply))
-    monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
-    worker.reserve_screening_call()
-
     def refresh():
         run = enqueue_run(conn, "live")
         assert worker.work_once(None)
         return conn.execute("SELECT state,sources FROM runs WHERE id=%s", (run,)).fetchone()
 
-    capped = refresh()
+    def shared_limit(_provider):
+        raise paid_usage.PaidUsageLimit("openai", date(2026, 1, 1))
+
+    with monkeypatch.context() as budget:
+        if quota == "shared":
+            budget.setattr(paid_usage, "reserve_call", shared_limit)
+        else:
+            budget.setattr(worker, "DAILY_SCREENING_CALLS", 1)
+            worker.reserve_screening_call()
+        capped = refresh()
     assert capped["state"] == "partial" and "Daily screening limit" in capped["sources"][0]["error"]
+    assert capped["sources"][0]["seen"] == len(postings)
     assert conn.execute("SELECT id FROM jobs").fetchall() == [{"id": posting_id(known)}]
 
     conn.execute("UPDATE screening_usage SET day=day-1")

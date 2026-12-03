@@ -37,7 +37,9 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
 
   await page.goto('/');
   const detail = page.getByRole('complementary', { name: 'Job details' });
-  await expect(detail.getByRole('link', { name: 'View job description' })).toHaveAttribute('href', job.url);
+  const jobPost = detail.getByRole('link', { name: 'View job post (opens in a new tab)' });
+  await expect(jobPost).toHaveAttribute('href', job.posting_url);
+  await expect(jobPost).toHaveAttribute('target', '_blank');
   const submittedMessage = detail.getByRole('status').filter({ hasText: 'Application marked submitted' });
   await detail.getByRole('button', { name: 'Mark applied' }).press('Enter');
   const card = page.getByRole('button', { name: /Data Engineer/ });
@@ -76,7 +78,7 @@ test('a pending application update refreshes the job list and open details after
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   const statusField = page.getByRole('combobox', { name: 'Job status' });
   await expect(statusField).toHaveValue('Submitted');
-  await expect(page.getByRole('link', { name: 'View job description' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /View job post/ })).toHaveCount(0);
   await statusField.selectOption('Interviewing');
   await updateStarted.promise;
   try {

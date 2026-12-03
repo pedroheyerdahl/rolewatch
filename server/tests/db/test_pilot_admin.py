@@ -1,0 +1,187 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+from langchain_core.messages import AIMessage
+from psycopg.types.json import Jsonb
+
+from rolewatch import discovery, exa_client, store, worker
+from rolewatch.config import validate_pilot_limits
+from rolewatch.paid_usage import PaidUsageLimit, invoke_openai, reserve_call
+
+
+def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch):
+    store.allow_workspace_email("alice@example.test")
+    assert pilot_client.get("/api/session", headers=token()).status_code == 200
+    monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "2")
+    with pytest.raises(RuntimeError, match="both OpenAI and Exa"):
+        validate_pilot_limits()
+    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "100")
+    monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "50")
+    validate_pilot_limits()
+    assert pilot_client.get("/api/session", headers=token("user_unverified", email_verified=False)).status_code == 403
+
+    def sign_in(name):
+        return pilot_client.get("/api/session", headers=token(f"user_{name}", f"{name}@example.test")).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = dict(zip(("bob", "chris"), pool.map(sign_in, ("bob", "chris"))))
+    assert sorted(attempts.values()) == [200, 409]
+
+    monkeypatch.delenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES")
+    for name, status in attempts.items():
+        assert sign_in(name) == (200 if status == 200 else 403)
+
+
+def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token, monkeypatch):
+    alice, bob = token(), token("user_bob", "bob@example.test")
+    path = "/api/admin/workspaces"
+    assert pilot_client.get(path).status_code == 401
+    for email, headers in (("alice@example.test", alice), ("bob@example.test", bob)):
+        store.allow_workspace_email(email)
+        assert pilot_client.get("/api/session", headers=headers).status_code == 200
+    assert pilot_client.get(path, headers=alice).status_code == 403
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    assert pilot_client.get(path, headers=token("user_bob")).status_code == 403
+
+    workspace_id = store.workspace_id_for_subject("user_bob")
+    with store.bind_workspace(workspace_id), store.db() as conn:
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
+            VALUES ('private-job','Private title','Example','https://example.test/job','v1',%s,'Not applied yet'),
+                   ('legacy-job','Imported title','Example','https://example.test/imported','v2',%s,'Incomplete')""",
+                     (Jsonb({}), Jsonb({})))
+        first = store.enqueue_run(conn, "search")
+        conn.execute("UPDATE runs SET state='partial', created_at='2026-01-01' WHERE id=%s", (first,))
+        store.enqueue_run(conn, "search")
+    assert pilot_client.put("/api/jobs/private-job/application", headers=bob, json={"status": "Submitted"}).status_code == 200
+    rows = {row["auth_subject"]: row for row in pilot_client.get(path, headers=alice).json()["workspaces"]}
+    assert rows["user_alice"]["applications"] == 0
+    assert rows["user_alice"]["first_search"] is None
+    row = rows["user_bob"]
+    assert row["email"] == "bob@example.test"
+    assert row["joined_at"] < row["last_activity_at"]
+    assert row["applications"] == 2
+    assert (row["first_search"]["phase"], row["first_search"]["matches"]) == ("partial", 0)
+    assert row["latest_search"]["phase"] == "queued"
+    assert "Private title" not in str(rows)
+    assert pilot_client.get("/api/runs/latest", headers=bob).status_code == 200
+    assert not pilot_client.get("/api/session/access", headers=bob).json()["is_admin"]
+    assert pilot_client.get("/api/session/access", headers=alice).json()["is_admin"]
+    after = pilot_client.get(path, headers=alice).json()["workspaces"]
+    assert next(item for item in after if item["auth_subject"] == "user_bob") == row
+
+
+def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client, token, monkeypatch, exa_transport):
+    alice, bob = token(), token("user_bob", "bob@example.test")
+    for email, headers in (("alice@example.test", alice), ("bob@example.test", bob)):
+        store.allow_workspace_email(email)
+        assert pilot_client.get("/api/session", headers=headers).status_code == 200
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "1")
+    monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "1")
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    model = FakeMessagesListChatModel(responses=[
+        AIMessage(content="Example", response_metadata={"model_name": "test"},
+                  usage_metadata={"input_tokens": 12, "output_tokens": 4, "total_tokens": 16}),
+    ])
+    exa_transport.body = b'{"results":[],"costDollars":{"total":0.005}}'
+
+    alice_id = store.workspace_id_for_subject("user_alice")
+    bob_id = store.workspace_id_for_subject("user_bob")
+    with store.bind_workspace(alice_id):
+        invoke_openai(model, [("human", "test")])
+
+    def search(workspace_id):
+        with store.bind_workspace(workspace_id):
+            try:
+                exa_client.post("search", {})
+                return True
+            except exa_client.ExaError as exc:
+                assert exc.stop and isinstance(exc.__cause__, PaidUsageLimit)
+                return False
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        allowed = dict(zip((alice_id, bob_id), pool.map(search, (alice_id, bob_id))))
+    assert sum(allowed.values()) == len(exa_transport.requests) == 1
+    with store.bind_workspace(bob_id), pytest.raises(PaidUsageLimit) as error:
+        invoke_openai(model, [("human", "test")])
+    assert error.value.retry_at > datetime.now(timezone.utc)
+
+    admin = pilot_client.get("/api/admin/workspaces", headers=alice).json()
+    assert admin["providers"] == {"openai": {"calls": 1, "limit": 1}, "exa": {"calls": 1, "limit": 1}}
+    rows = {row["auth_subject"]: row for row in admin["workspaces"]}
+    assert [(row["openai_calls"], row["input_tokens"], row["output_tokens"])
+            for row in (rows["user_alice"], rows["user_bob"])] == [(1, 12, 4), (0, 0, 0)]
+    for workspace_id, row in zip((alice_id, bob_id), (rows["user_alice"], rows["user_bob"])):
+        assert row["exa_calls"] == int(allowed[workspace_id])
+        assert row["exa_estimated_dollars"] == (0.005 if allowed[workspace_id] else None)
+
+
+def test_capped_signup_preserves_provider_capacity_for_other_workspaces(pilot_client, token, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "3")
+    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "3")
+    monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "3")
+    suggestions = {"parsed": {"titles": ["Data Engineer"], "work": ["Build data pipelines"]}}
+    monkeypatch.setattr(discovery, "reviewer", lambda *_: SimpleNamespace(invoke=lambda *_a, **_k: suggestions))
+
+    def join(headers):
+        assert pilot_client.get("/api/session", headers=headers).status_code == 200
+        profile = {"facts": [{"id": "skill-python", "text": "Skill: Python"}], "languages": []}
+        assert pilot_client.put("/api/profile", headers=headers, json=profile).status_code == 200
+
+    path = "/api/profile/work-suggestions"
+    alice = token()
+    join(alice)
+    assert pilot_client.post(path, headers=alice, json={"prompt": "Data roles"}).status_code == 200
+    denied = pilot_client.post(path, headers=alice, json={"prompt": "More data roles"})
+    assert denied.status_code == 429
+    assert "This workspace" in denied.json()["detail"]
+
+    bob = token("user_bob", "bob@example.test")
+    join(bob)
+    assert pilot_client.post(path, headers=bob, json={"prompt": "Data roles"}).status_code == 200
+
+
+def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, token, monkeypatch):
+    alice, bob = token(), token("user_bob", "bob@example.test")
+    for email, headers in (("alice@example.test", alice), ("bob@example.test", bob)):
+        store.allow_workspace_email(email)
+        assert pilot_client.get("/api/session", headers=headers).status_code == 200
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    alice_id = store.workspace_id_for_subject("user_alice")
+    bob_id = store.workspace_id_for_subject("user_bob")
+    path = f"/api/admin/workspaces/{bob_id}"
+    block = {"blocked": True, "reason": "  Pilot abuse  "}
+    assert pilot_client.patch(path, headers=bob, json=block).status_code == 403
+    assert pilot_client.patch(f"/api/admin/workspaces/{alice_id}", headers=alice, json=block).status_code == 409
+    assert pilot_client.patch(path, headers=alice, json={**block, "reason": " "}).status_code == 422
+    assert pilot_client.patch(path, headers=alice, json=block).json() == {"blocked": True}
+    assert pilot_client.patch(path, headers=alice, json=block).status_code == 200
+    assert pilot_client.get("/api/profile", headers=bob).status_code == 423
+    assert pilot_client.get("/api/session", headers=bob).status_code == 423
+
+    with store.bind_workspace(bob_id), pytest.raises(store.WorkspaceBlocked):
+        reserve_call("openai")
+
+    monkeypatch.setattr(worker, "workspace_turn", lambda workspace_id, *_: workspace_id)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert [turn.result() for turn in worker.PilotDispatcher(pool, pool).dispatch(
+            datetime.now(timezone.utc), 0)] == [alice_id]
+
+    rows = pilot_client.get("/api/admin/workspaces", headers=alice).json()["workspaces"]
+    blocked = next(row for row in rows if row["auth_subject"] == "user_bob")
+    assert blocked["blocked_at"]
+    assert blocked["last_admin_action"]["reason"] == "Pilot abuse"
+    assert pilot_client.patch(path, headers=alice, json={"blocked": False, "reason": "Reviewed"}).status_code == 200
+    assert pilot_client.get("/api/profile", headers=bob).status_code == 200
+    with store.bind_workspace(bob_id):
+        assert reserve_call("openai")
+    with store.db() as conn:
+        actions = conn.execute("""SELECT blocked,reason,admin_subject FROM rolewatch_control.workspace_admin_actions
+            WHERE workspace_id=%s ORDER BY id""", (bob_id,)).fetchall()
+    assert actions == [
+        {"blocked": True, "reason": "Pilot abuse", "admin_subject": "user_alice"},
+        {"blocked": False, "reason": "Reviewed", "admin_subject": "user_alice"},
+    ]

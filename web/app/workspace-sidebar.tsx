@@ -11,12 +11,13 @@ export const JOB_VIEWS = [
   { id: 'screened_out', label: 'Screened out', icon: 'screenedOut' },
 ] as const;
 
-export function WorkspaceSidebar({ section, queue, setup, totals, account, signOutAction }: {
+export function WorkspaceSidebar({ section, queue, setup, totals, account, canAdmin, signOutAction }: {
   section: string;
   queue: typeof JOB_VIEWS[number]['id'];
   setup: boolean;
   totals?: JobMetadata['totals'];
   account?: WorkspaceAccount;
+  canAdmin: boolean;
   signOutAction?: () => Promise<void>;
 }) {
   const drawer = useRef<HTMLDialogElement>(null);
@@ -40,6 +41,9 @@ export function WorkspaceSidebar({ section, queue, setup, totals, account, signO
         <WorkspaceLink href="/?view=profile" aria-current={setup ? 'page' : undefined} onNavigate={onNavigate}>
           <span className="nav-label"><WorkspaceIcon name="settings" />Settings</span>
         </WorkspaceLink>
+        {canAdmin && <WorkspaceLink href="/?view=admin" aria-current={section === 'admin' ? 'page' : undefined} onNavigate={onNavigate}>
+          <span className="nav-label"><WorkspaceIcon name="shield" />Admin</span>
+        </WorkspaceLink>}
       </div>
     </nav>;
 
