@@ -85,19 +85,19 @@ export default async function Landing() {
           </div>
         </div>
 
-        <figure className="engine-flow" aria-label="Your résumé and search brief guide adaptive search. Verified matches go to your inbox, where you can apply or skip. A planned feedback loop uses those decisions to improve future searches.">
-          <svg className="flow-edges" viewBox="0 0 1000 390" preserveAspectRatio="none" aria-hidden="true">
+        <figure className="engine-flow" aria-label="Your résumé and search brief guide adaptive search. Verified matches go to your inbox, where you can decide which roles to pursue and track your applications. A planned feedback loop uses those decisions to improve future searches.">
+          <svg className="flow-edges" viewBox="0 0 1000 430" preserveAspectRatio="none" aria-hidden="true">
             <defs>
               <marker id="flow-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1l5 3-5 3" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round"/></marker>
             </defs>
             <path className="flow-edge" d="M280 152H379" markerEnd="url(#flow-arrow)"/>
             <path className="flow-edge" d="M620 152H719" markerEnd="url(#flow-arrow)"/>
             <path className="flow-edge" d="M840 220V275" markerEnd="url(#flow-arrow)"/>
-            <path className="flow-edge secondary" d="M719 312H530Q500 312 500 282V221" markerEnd="url(#flow-arrow)"/>
+            <path className="flow-edge secondary" d="M719 342H530Q500 342 500 312V221" markerEnd="url(#flow-arrow)"/>
             <path className="flow-pulse" pathLength="100" d="M281 152H375"/>
             <path className="flow-pulse pulse-match" pathLength="100" d="M621 152H715"/>
             <path className="flow-pulse pulse-decision" pathLength="100" d="M840 221V271"/>
-            <path className="flow-pulse pulse-return" pathLength="100" d="M718 312H530Q500 312 500 282V226"/>
+            <path className="flow-pulse pulse-return" pathLength="100" d="M718 342H530Q500 342 500 312V226"/>
           </svg>
 
           <div className="flow-node brief-node">
@@ -114,11 +114,8 @@ export default async function Landing() {
             <strong>Verified matches</strong><small>Screened and ranked by AI</small>
           </div>
           <div className="flow-node decisions-node">
-            <div className="decision-title">
-              <svg className="flow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m2 12 3 3 5-6m5 0 6 6m0-6-6 6"/></svg>
-              <strong>Apply or skip</strong>
-            </div>
-            <small>Feedback on your matches</small>
+            <svg className="flow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 2 2 4-4m4 2h8M4 15l4 4m0-4-4 4m9-2h8"/></svg>
+            <strong>Apply or skip</strong><small>Pick roles and track applications</small>
           </div>
           <div className="flow-return-line" aria-hidden="true">
             <svg viewBox="0 0 23 175" preserveAspectRatio="none">
@@ -127,10 +124,9 @@ export default async function Landing() {
               <path className="flow-pulse pulse-return" pathLength="100" d="M1 174H12Q22 174 22 164V11Q22 1 12 1H3"/>
             </svg>
           </div>
-          <figcaption className="flow-return-label">Feedback for future searches</figcaption>
+          <figcaption className="flow-return-label">Planned feedback to improve future searches</figcaption>
         </figure>
         <SearchFlowMotion />
-        <p className="engine-feedback">Rolewatch saves what you apply to and skip. Using those decisions to refine future searches is planned.</p>
       </section>
 
       <section className="closing page-width" aria-labelledby="closing-title">

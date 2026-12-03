@@ -6,6 +6,15 @@ test('the root shows the landing page and opens the workspace at /app', async ({
   await expect(page.getByRole('heading', { name: /Job hunt far beyond the usual boards/ })).toBeVisible();
   const diagram = page.getByRole('figure', { name: /^Your résumé and search brief guide adaptive search/ });
   await diagram.scrollIntoViewIfNeeded();
+  const decisions = diagram.locator('.decisions-node');
+  const matchIcon = await diagram.locator('.inbox-node .flow-icon').boundingBox();
+  const decisionIcon = await decisions.locator('.flow-icon').boundingBox();
+  const decisionTitle = await decisions.getByText('Apply or skip', { exact: true }).boundingBox();
+  expect(decisionIcon, 'the decision and match icons are the same size').toMatchObject({
+    width: matchIcon.width,
+    height: matchIcon.height,
+  });
+  expect(decisionIcon.y + decisionIcon.height, 'the decision icon is above its title').toBeLessThanOrEqual(decisionTitle.y);
   await expect.poll(() => diagram.locator('.flow-pulse').first().evaluate(path => getComputedStyle(path).animationName)).not.toBe('none');
   await page.getByRole('navigation', { name: 'Account' }).getByRole('link', { name: 'Open workspace' }).click();
   await expect(page).toHaveURL(/\/app$/);
