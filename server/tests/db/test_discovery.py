@@ -480,6 +480,29 @@ def test_next_search_screens_a_verified_web_opening_after_cancellation(search_st
     assert [job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]] == [assessment["job_id"]]
 
 
+def test_recovery_uses_criteria_edited_while_employer_was_blocked(search_stack, monkeypatch, conn):
+    client, _ = search_stack
+    url = "https://cancel-fixture.com/careers/data-engineer"
+    page = ("Build data pipelines. [Apply now](/apply)", "Data Engineer | Cancel Fixture")
+    monkeypatch.setattr(discovery_leads, "get_live_pages", employer_pages({url: page}))
+    first_run = verify_discovery_leads(conn, url)
+    assert client.post(f"/api/runs/{first_run}/cancel").status_code == 200
+
+    employer = {"name": "Cancel Fixture"}
+    assert client.put("/api/companies/block", json={**employer, "blocked": True}).status_code == 200
+    criteria = {"residence": "BR", "salary_minimum": 120000, "skills": ["Build production AI systems"]}
+    assert client.put("/api/criteria", json=criteria).status_code == 200
+    assert client.put("/api/companies/block", json={**employer, "blocked": False}).status_code == 200
+
+    monkeypatch.setattr(exa, "search", lambda *_args, **_kwargs: [])
+    second = start_search(client, conn)
+    worker.process_run(second)
+
+    task = worker.claim(conn, "assessments")
+    assert task["actionable"] and task["run_id"] == second["id"]
+    assert task["input"]["profile"]["criteria"]["salary_minimum"] == 120000
+
+
 def test_board_hits_from_search_hacker_news_and_page_links_share_one_read(search_stack, monkeypatch, conn):
     client, calls = search_stack
     board_leads = LEADS + [
