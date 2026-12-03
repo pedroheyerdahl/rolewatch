@@ -6,7 +6,7 @@ from openai import RateLimitError
 
 from rolewatch import discovery_leads, worker
 from rolewatch.boards import workday
-from rolewatch.store import digest, enqueue_run, posting_id, record_presence, record_status, settle_run, version_posting
+from rolewatch.store import digest, enqueue_run, ingest_posting, posting_id, record_presence, record_status, settle_run, version_posting
 from rolewatch.worker import claim
 
 from tests.search_fixtures import POSTING, verify_discovery_leads
@@ -456,6 +456,60 @@ def test_web_first_then_active_board_does_not_thrash(conn, profile):
     record_presence(conn, 'native-board', [canonical])
     assert ingest_posting(conn, web, profile, run)[:2] == (canonical, False)
     assert conn.execute('SELECT posting FROM jobs WHERE id=%s', (canonical,)).fetchone()['posting']['description'] == 'Native content'
+
+
+@pytest.fixture
+def web_posting():
+    def opening(url, home):
+        return {"key": "web:" + url, "url": url, "company": "Fixture Employer", "title": "Data Engineer",
+                "description": "Build and maintain data pipelines.",
+                "application_url": "https://jobs.ashbyhq.com/fixture-employer/req",
+                "raw": {"publisher": {"homepage": home}}}
+    return opening
+
+
+@pytest.mark.parametrize("same_publisher", [True, False], ids=["same-publisher", "different-publishers"])
+def test_web_requisition_matches_respect_publisher_domain(conn, profile, web_posting, same_publisher):
+    original = web_posting("https://fixture-employer.com/jobs/engineer", "https://fixture-employer.com/")
+    new_home = "https://www.fixture-employer.com/" if same_publisher else "https://other-fixture.com/"
+    incoming = web_posting("https://fixture-careers.com/jobs/engineer", new_home)
+    run = enqueue_run(conn, "search")
+    original_id, _, _ = ingest_posting(conn, original, profile, run)
+    incoming_id, _, _ = ingest_posting(conn, incoming, profile, run)
+
+    if same_publisher:
+        assert incoming_id == original_id
+        expected = {original_id: incoming["url"]}
+    else:
+        assert incoming_id != original_id
+        expected = {original_id: original["url"], incoming_id: incoming["url"]}
+    assert {row["id"]: row["url"] for row in conn.execute("SELECT id,url FROM jobs")} == expected
+
+
+def test_web_refresh_keeps_publisher_evidence_for_the_same_posting_url(conn, profile, web_posting):
+    url = "https://fixture-careers.com/jobs/engineer"
+    original = web_posting(url, "https://fixture-employer.com/")
+    incoming = web_posting(url, "https://other-fixture.com/")
+    incoming["description"] = "Build data pipelines and monitor their reliability."
+    run = enqueue_run(conn, "search")
+    job_id, _, _ = ingest_posting(conn, original, profile, run)
+    assert ingest_posting(conn, incoming, profile, run)[0] == job_id
+    saved = conn.execute("SELECT posting FROM jobs WHERE id=%s", (job_id,)).fetchone()["posting"]
+    assert saved["description"] == incoming["description"]
+    assert saved["raw"]["publisher"] == original["raw"]["publisher"]
+
+
+def test_old_web_key_cannot_reclaim_opening_after_publisher_redirect(conn, profile, web_posting):
+    original = web_posting("https://fixture-employer.com/jobs/engineer", "https://fixture-employer.com/")
+    moved = web_posting("https://fixture-careers.com/jobs/engineer", "https://fixture-careers.com/")
+    run = enqueue_run(conn, "search")
+    job_id, _, _ = ingest_posting(conn, original, profile, run)
+    source = "web:" + digest(original["url"])[:20]
+    record_presence(conn, source, [job_id])
+    assert ingest_posting(conn, moved, profile, run, redirect_sources=[source])[0] == job_id
+
+    assert ingest_posting(conn, original, profile, run) == (None, False, "unverified")
+    assert conn.execute("SELECT id,url FROM jobs").fetchall() == [{"id": job_id, "url": moved["url"]}]
 
 
 def test_status_events_are_recorded_only_for_a_change_to_a_known_job(conn):
