@@ -12,7 +12,7 @@ from .config import DISCOVERY_MAX_INSPECTIONS
 from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError, get_live_pages
 from .store import (RETRYABLE_ASSESSMENT_STATES, check_run_cancelled, db, digest, ingest_posting, lead_suppression,
-                    posting_id, profile_data, record_presence, watch_board, web_source_id)
+                    posting_id, profile_data, record_presence, web_source_id)
 from .telemetry import failure_reason, source_failure_category
 from .web_postings import verify_pages
 
@@ -264,12 +264,13 @@ def _record_result(conn, run_id, profile, url, posting, source_id, state, *,
 
 
 def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspection_limit, deadline, company_receipt):
-    preferred_company = company_receipt["company"] if company_receipt is not None else None
     page_receipt = (company_receipt if company_receipt is not None
                     else next((r for r in receipts if r["id"] == _PAGE_INSPECTIONS), None))
     site_searches = [search for receipt in receipts for search in receipt.get("searches", [])
                      if search.get("source_url")]
     brief = {key: criteria[key] for key in ("titles", "skills", "avoid", "residence")}
+    if company_receipt is not None:
+        brief["preferred_employer"] = company_receipt["company"]
 
     def employer_receipt():
         nonlocal page_receipt
@@ -339,8 +340,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             evidence = [search["source_url"] for search in site_searches if search["domains"][0] in hosts]
             with db() as conn:
                 check_run_cancelled(conn, run_id)
-            findings = verify_pages(live, fetch=fetch_links, evidence=evidence, brief=brief,
-                                    preferred_company=preferred_company)
+            findings = verify_pages(live, fetch=fetch_links, evidence=evidence, brief=brief)
             crawl_failure = crawl_failure or findings.reader_error
         except CancelledError:
             raise
@@ -365,10 +365,6 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             if board_redirects or crawl_failure:
                 conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
             profile = profile_data(conn, lock=True)
-            if findings.publisher_boards and preferred_company in criteria_from(profile)["preferred_employers"]:
-                if not lead_suppression(conn, "", preferred_company):
-                    for kind, board_url in sorted(findings.publisher_boards):
-                        watch_board(conn, preferred_company, kind, board_url)
             queued = 0
             original = [lead["url"] for lead in batch]
             board_urls = {canonical_ats_url(urlsplit(url)) for url in findings.boards}

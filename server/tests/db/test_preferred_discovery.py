@@ -204,45 +204,49 @@ def test_optional_index_rate_limit_keeps_successful_ats_search(configure_preferr
     assert (alpha["state"], alpha["category"], alpha["urls"]) == ("partial", "rate_limited", [opening])
 
 
-@pytest.mark.parametrize("removed", [False, True], ids=["new-board", "removed-board"])
-def test_preferred_discovery_watches_ats_only_employer_from_live_publisher_path(search_stack, configure_preferred, monkeypatch, conn, removed):
+def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
+        search_stack, configure_preferred, monkeypatch, conn):
     import json
 
     from rolewatch import web_postings
-    from rolewatch.store import add_source
+    from rolewatch.collector import _normalize
 
     client, _ = search_stack
     configure_preferred(["Alpha"])
-    home, careers = "https://alpha.com/", "https://alpha.com/careers"
-    board = "https://jobs.lever.co/alpha"
-    board_url = "https://api.lever.co/v0/postings/alpha"
-    if removed:
-        source = add_source(conn, "Alpha", "lever", board_url)
-        conn.execute("UPDATE sources SET watched=false WHERE id=%s", (source["id"],))
+    home = "https://careers-example.test/"
+    careers, board = home + "careers", "https://jobs.lever.co/fixture"
+    opening = board + "/engineer"
     pages = {
         home: web_postings.LivePage(home, "Alpha builds systems.", "Alpha", (("Careers", careers),)),
         careers: web_postings.LivePage(careers, "Open positions", "Alpha Careers", (("View jobs", board),)),
+        board: web_postings.LivePage(board, "Current openings", "Open jobs", (("Engineer", opening),)),
     }
     monkeypatch.setattr(exa, "search", lambda *a, **kw: [{"url": home, "title": "Alpha", "highlight": ""}])
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {u: pages[u] for u in urls if u in pages})
 
     def read(messages):
-        data = json.loads(messages[-1][1])["pages"]
-        indexes = {page["url"]: i for i, page in enumerate(data)}
-        if careers not in indexes:
-            return web_postings.Openings(openings=[], follow=[web_postings.PageLink(page=indexes[home], link=0)])
-        return web_postings.Openings(openings=[], publisher_boards=[web_postings.PublisherBoard(
-            publisher_page=indexes[home], publisher_quote="Alpha builds systems.",
-            career_path=[web_postings.PageLink(page=indexes[url], link=0) for url in (home, careers)],
-        )])
+        data = json.loads(messages[-1][1])
+        assert data["brief"]["preferred_employer"] == "Alpha"
+        return web_postings.Openings(openings=[], follow=[
+            web_postings.PageLink(page=len(data["pages"]) - 1, link=0)])
 
     monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read))
-    run_id = enqueue_run(conn, "live")
-    preferred.search_companies(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+    monkeypatch.setattr(discovery_leads, "collect", lambda source: [
+        _normalize(source, {"id": "engineer", "text": "Data Engineer", "hostedUrl": opening,
+                            "descriptionPlain": "Build data pipelines."})])
+    enqueue_run(conn, "live")
+    worker.process_run(worker.claim(conn, "runs"))
 
-    assert conn.execute("SELECT count(*) AS n FROM jobs").fetchone()["n"] == 0
-    watched = client.get("/api/companies").json()["watched"]
-    assert [(source["name"], source["url"]) for source in watched] == ([] if removed else [("Alpha", board_url)])
+    task = worker.claim(conn, "assessments")
+    assert task["input"]["posting"]["url"] == opening
+    assert client.get("/api/companies").json()["watched"] == []
+    graph = SimpleNamespace(get_state=lambda _: SimpleNamespace(
+        tasks=[], next=(), values={"result": {"outcome": "plausible"}}))
+    worker.process_assessment(task, graph)
+    assert client.get("/api/companies").json()["watched"] == []
+    assert client.post(f"/api/jobs/{task['job_id']}/watch-company").json() == {"mode": "board"}
+    watched, = client.get("/api/companies").json()["watched"]
+    assert watched["url"] == "https://api.lever.co/v0/postings/fixture"
 
 
 @pytest.mark.parametrize("fresh", [True, False], ids=["current-refresh", "stale-presence"])

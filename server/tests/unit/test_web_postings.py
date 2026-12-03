@@ -148,38 +148,3 @@ def test_branded_careers_subdomain_can_link_to_publisher_opening(monkeypatch):
         invoke=lambda _: Openings(openings=[finding])))
 
     assert opening in verify_pages(pages).postings
-
-
-@pytest.mark.parametrize(("homepage_title", "index_link", "index_url", "board", "expected"), [
-    ("Acme", "https://acme.com/careers", "https://acme.com/careers", "https://jobs.lever.co/acme", True),
-    ("Acme", "https://acme.com/careers", "https://acme.com/careers", "https://jobs.lever.co/acme/job-1", True),
-    ("Acme", "https://jobs.lever.co/acme/job-1", None, "https://jobs.lever.co/acme/job-1", True),
-    ("Different company", "https://acme.com/careers", "https://acme.com/careers", "https://jobs.lever.co/acme", False),
-    ("Acme", "https://acme.com/unrelated", "https://acme.com/careers", "https://jobs.lever.co/acme", False),
-    ("Acme", "https://elsewhere.com/careers", "https://elsewhere.com/careers", "https://jobs.lever.co/acme", False),
-], ids=["board", "opening", "direct-opening", "wrong-company", "unlinked-page", "cross-domain"])
-def test_preferred_employer_board_requires_an_observed_homepage_path(
-    monkeypatch, homepage_title, index_link, index_url, board, expected,
-):
-    monkeypatch.setenv("OPENAI_API_KEY", "stub")
-    home = "https://acme.com/"
-    pages = {home: LivePage(home, "Acme builds systems.", homepage_title, (("Careers", index_link),))}
-    if index_url:
-        pages[index_url] = LivePage(index_url, "Open roles", "Careers", (("View jobs", board),))
-    path = [{"page": 0, "link": 0}]
-    if index_url:
-        path.append({"page": 1, "link": 0})
-    response = {
-        "openings": [],
-        "publisher_boards": [{
-            "publisher_page": 0, "publisher_quote": "Acme builds systems.",
-            "career_path": path,
-        }],
-    }
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(
-        invoke=lambda _: Openings.model_validate(response)))
-
-    result = verify_pages(pages, preferred_company="Acme")
-
-    assert result.publisher_boards == ({("lever", "https://api.lever.co/v0/postings/acme")} if expected else set())
-    assert result.postings == {}

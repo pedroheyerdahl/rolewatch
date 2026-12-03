@@ -346,11 +346,6 @@ def process_assessment(task, graph):
             ).fetchone()
             if current["current_version"] == task["version"] and current["status"] == "Not applied yet":
                 record_status(conn, task["job_id"], "Decided not to apply")
-        if not paused and data["outcome"] in ("strong", "plausible"):
-            # An employer with one matching role is worth checking on every search. Discovery
-            # already resolved the board; a public job URL does not always name it.
-            for lead in conn.execute("SELECT DISTINCT board FROM discovery_leads WHERE board IS NOT NULL AND job_id=%s", (task["job_id"],)).fetchall():
-                watch_board(conn, **lead["board"])
         if task["run_id"]:
             settle_run(conn, task["run_id"])
 
