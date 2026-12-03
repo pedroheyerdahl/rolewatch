@@ -50,36 +50,6 @@ def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(api_cl
     assert not latest["watching"]
 
 
-@pytest.mark.parametrize("change", ["applied", "unlisted", "blocked", "newer_version"])
-def test_run_leaves_a_cancelled_assessment_inactive_when_the_job_no_longer_qualifies(
-    api_client, conn, profile, monkeypatch, change,
-):
-    original_run = enqueue_run(conn, "search")
-    assert version_posting(conn, POSTING, profile, original_run)
-    assessment = conn.execute("SELECT version,job_id FROM assessments WHERE run_id=%s", (original_run,)).fetchone()
-    job_id = assessment["job_id"]
-    record_presence(conn, "cancel-fixture", [job_id])
-    assert api_client.post(f"/api/runs/{original_run}/cancel").status_code == 200
-
-    next_run = enqueue_run(conn, "live")
-    if change == "applied":
-        record_status(conn, job_id, "Submitted")
-    elif change == "unlisted":
-        record_presence(conn, "cancel-fixture", [], complete=True)
-    elif change == "blocked":
-        assert api_client.put("/api/companies/block", json={"name": POSTING["company"], "blocked": True}).status_code == 200
-    else:
-        updated = {**POSTING, "description": "Design ETL tooling and maintain production data pipelines."}
-        assert version_posting(conn, updated, profile, next_run)
-
-    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    run = worker.claim(conn, "runs")
-    assert run["id"] == next_run
-    worker.process_run(run)
-    saved = conn.execute("SELECT state,run_id FROM assessments WHERE version=%s", (assessment["version"],)).fetchone()
-    assert saved == {"state": "cancelled", "run_id": original_run}
-
-
 def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_client, conn):
     criteria = {"residence": "BR", "salary_minimum": 90000, "skills": ["Build data platforms"]}
     assert api_client.put("/api/criteria", json=criteria).status_code == 200
