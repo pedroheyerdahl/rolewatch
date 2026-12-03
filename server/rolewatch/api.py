@@ -28,7 +28,8 @@ from .criteria import (
 from .discovery import suggest_search_targets
 from .queues import CANONICAL_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED, OPEN, SCREENED_OUT, TO_REVIEW, VISIBLE
 from .schedule import SearchSchedule, public_schedule
-from .store import (COMPANY_NAME_KEY_SQL, STATUSES, add_source, bind_connection_pool, connection_pool,
+from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, STATUSES,
+                    add_source, bind_connection_pool, connection_pool,
                     db, enqueue_run, inbox_onboarding, initialize, profile_data, record_presence, record_status,
                     require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule, settle_run,
                     version_posting)
@@ -114,6 +115,7 @@ class UndoRequest(BaseModel):
 
 class ApplicationRequest(BaseModel):
     status: Literal[STATUSES]
+    closed_at_stage: Literal[APPLICATION_STAGES] | None = None
     expected_status: Literal[READABLE_STATUSES] | None = None
     expected_event_id: int | None = Field(default=None, gt=0)
 
@@ -210,6 +212,9 @@ JOB_ORDER = """
 PUBLISHED = "COALESCE(j.posting#>>'{raw,publishedAt}',j.posting#>>'{raw,first_published}')"
 STATUS_CHANGED = """(SELECT e.recorded_at FROM application_events e WHERE e.job_id=j.id AND e.status=j.status
                      ORDER BY e.id DESC LIMIT 1)"""
+CLOSED_STAGE = """CASE WHEN j.status IN ('Rejected','Declined') THEN
+    (SELECT e.closed_at_stage FROM application_events e WHERE e.job_id=j.id AND e.status=j.status
+     ORDER BY e.id DESC LIMIT 1) END"""
 POSTED = f"CASE WHEN pg_input_is_valid({PUBLISHED}, 'timestamptz') THEN {PUBLISHED}::timestamptz END"
 FOUND = """(SELECT min((SELECT r.created_at FROM runs r WHERE r.id=seen.run_id))
             FROM assessments seen WHERE seen.job_id=j.id AND seen.run_id IS NOT NULL)"""
@@ -251,7 +256,7 @@ WORK_LOCATION_JOIN = f"""
 """
 JOB_CARD_COLUMNS = f"""
        j.id,j.title,j.company,j.url,work_location.location,
-       {SALARY} AS salary,j.status,j.next_action,
+       {SALARY} AS salary,j.status,j.next_action, {CLOSED_STAGE} AS closed_at_stage,
        j.posting->>'application_url' AS application_url,
        CASE WHEN a.state IN ('queued','running','error') THEN a.state
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
@@ -385,6 +390,7 @@ def detail(job_id: str):
 def job_detail(conn, job_id):
     job = conn.execute(
         f"""SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, j.posting->>'description' AS description,
+                   (SELECT max(id) FROM application_events WHERE job_id=j.id) AS application_event_id,
                    CASE WHEN j.posting->>'tracker_import' IS DISTINCT FROM 'true'
                           OR j.url IS DISTINCT FROM j.posting->>'application_url' THEN NULLIF(j.url,'') END AS posting_url,
                    a.result#>>'{{employer_evidence,quote}}' AS hq_evidence,
@@ -491,7 +497,14 @@ def undo(job_id: str, request: UndoRequest):
         if not decision or decision["id"] != request.decision_id or job["current_version"] != request.version or decision["version"] != request.version or decision["event_id"] != decision["current_event"]:
             raise HTTPException(409, "This job has changed. Refresh and try again.")
         if decision["action"] == "skip" and job["status"] == "Decided not to apply":
-            record_status(conn, job_id, decision["evidence"].get("previous_status", "Not applied yet"))
+            previous_status = decision["evidence"].get("previous_status", "Not applied yet")
+            closed_at_stage = None
+            if previous_status in CLOSED_APPLICATION_STATUSES:
+                prior = conn.execute("""SELECT status, closed_at_stage FROM application_events
+                    WHERE job_id=%s AND id<%s ORDER BY id DESC LIMIT 1""", (job_id, decision["event_id"])).fetchone()
+                if prior and prior["status"] == previous_status:
+                    closed_at_stage = prior["closed_at_stage"]
+            record_status(conn, job_id, previous_status, closed_at_stage=closed_at_stage)
         elif decision["action"] == "restore" and job["status"] == "Not applied yet":
             if decision["source"] == "skipped":
                 previous = decision["evidence"].get("previous_override")
@@ -523,7 +536,11 @@ def review(job_id: str, request: ReviewRequest):
 
 
 @app.put("/api/jobs/{job_id}/application")
+@app.patch("/api/jobs/{job_id}/application")
 def application(job_id: str, request: ApplicationRequest):
+    stage = request.model_dump(include={"closed_at_stage"}, exclude_unset=True)
+    if stage and request.status not in CLOSED_APPLICATION_STATUSES:
+        raise HTTPException(422, "A closing stage requires a rejected or declined application.")
     with db() as conn:
         found = conn.execute(f"SELECT j.status FROM jobs j WHERE j.id=%(id)s AND {CANONICAL_JOB} FOR UPDATE",
                              {"id": job_id}).fetchone()
@@ -531,13 +548,13 @@ def application(job_id: str, request: ApplicationRequest):
             raise HTTPException(404, "Job not found")
         if request.expected_status is not None and found["status"] not in (request.expected_status, request.status):
             raise HTTPException(409, "Job status changed. Review the current status and try again.")
-        if request.expected_event_id is not None:
+        if "expected_event_id" in request.model_fields_set:
             latest = conn.execute(
                 "SELECT max(id) AS id FROM application_events WHERE job_id=%s", (job_id,),
             ).fetchone()["id"]
             if latest != request.expected_event_id:
                 raise HTTPException(409, "Job status changed. Review the current status and try again.")
-        event_id = record_status(conn, job_id, request.status)
+        event_id = record_status(conn, job_id, request.status, **stage)
     return {"status": request.status, "event_id": event_id}
 
 

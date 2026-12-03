@@ -31,6 +31,11 @@ def insert_job(job_id, company='Example'):
             (job_id, company, Jsonb({'raw': {}})))
 
 
+def record_legacy_status(conn, job_id, status):
+    conn.execute('UPDATE jobs SET status=%s WHERE id=%s', (status, job_id))
+    conn.execute('INSERT INTO application_events(job_id,status) VALUES (%s,%s)', (job_id, status))
+
+
 def test_company_block_matches_existing_jobs_and_new_leads(disposable_database):
     from rolewatch.queues import NOT_BLOCKED
 
@@ -232,7 +237,7 @@ def test_workspace_upgrade_restarts_affected_screening_and_keeps_history_usable(
                 conn.execute("INSERT INTO assessments(version,job_id,run_id,state,input,result) VALUES (%s,%s,%s,%s,%s,%s)",
                              (version, key, run, state, Jsonb({"posting": {**posting, "key": key}, "profile": brief,
                               "policy": store.POLICY, "mode": "manual"}), Jsonb({"outcome": "strong"}) if state == "complete" else None))
-            store.record_status(conn, "history", "Submitted")
+            record_legacy_status(conn, "history", "Submitted")
             store.record_presence(conn, "source", ["interrupted"])
 
     assert store.migrate_hosted() == 1
@@ -279,7 +284,7 @@ def test_current_workspace_upgrade_keeps_tracked_posting_identity(disposable_dat
         with store.bind_workspace(workspace), store.db() as conn:
             run = store.enqueue_run(conn, 'live')
             job_id, _, _ = store.ingest_posting(conn, native, store.profile_data(conn), run)
-            store.record_status(conn, job_id, 'Submitted')
+            record_legacy_status(conn, job_id, 'Submitted')
             conn.execute("UPDATE jobs SET identity_keys=array_remove(identity_keys, %s) WHERE id=%s",
                          (next(key for key in store.identity_keys(native) if key.startswith('uuid:')), job_id))
     assert store.migrate_hosted() == 1
@@ -342,6 +347,36 @@ def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(dispo
             assert conn.execute('SELECT status FROM application_events').fetchall() == (
                 [{'status': 'Submitted'}] if workspace == alice else []
             )
+
+
+def test_workspace_upgrade_uses_recorded_stage_for_legacy_rejections(disposable_database, monkeypatch):
+    version = 'a' * 64
+    with monkeypatch.context() as previous:
+        previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:4])  # Through v7.
+        workspace = new_workspace('user_application_history')
+        with store.bind_workspace(workspace):
+            insert_job('recorded-stage')
+            insert_job('unknown-stage')
+            with store.db() as conn:
+                record_legacy_status(conn, 'recorded-stage', 'Interviewing')
+                record_legacy_status(conn, 'recorded-stage', 'Rejected')
+                conn.execute("UPDATE jobs SET current_version=%s WHERE id='recorded-stage'", (version,))
+                record_legacy_status(conn, 'recorded-stage', 'Decided not to apply')
+                skipped = api.record_decision(conn, 'recorded-stage', version, 'skip', 'review', '',
+                                              {'previous_status': 'Rejected'})
+                record_legacy_status(conn, 'unknown-stage', 'Rejected')
+
+    assert store.migrate_hosted() == 1
+    with store.bind_workspace(workspace), store.db() as conn:
+        assert conn.execute("""SELECT job_id, closed_at_stage FROM application_events
+            WHERE status='Rejected' ORDER BY job_id""").fetchall() == [
+            {'job_id': 'recorded-stage', 'closed_at_stage': 'Interviewing'},
+            {'job_id': 'unknown-stage', 'closed_at_stage': None},
+        ]
+    with store.bind_workspace(workspace):
+        assert api.undo('recorded-stage', api.UndoRequest(version=version, decision_id=skipped)) == {'undone': True}
+        restored = api.detail('recorded-stage')
+        assert (restored['status'], restored['closed_at_stage']) == ('Rejected', 'Interviewing')
 
 
 def test_older_api_leaves_pending_invite_for_the_new_schema_release(disposable_database, token, monkeypatch, tmp_path):
@@ -728,7 +763,7 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
     pending_id = store.posting_id(POSTING)
 
     with monkeypatch.context() as previous:
-        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:-1])
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:3])  # Through v6.
         store.initialize()
     with PostgresSaver.from_conn_string(store.database_url()) as saver:
         saver.setup()
@@ -761,8 +796,8 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
                 VALUES (%s,%s,%s,'review',%s,'{"outcome":"needs_review"}')""",
                          (version, job_id, run, Jsonb({"mode": mode})))
             conn.execute("INSERT INTO checkpoint_blobs VALUES (%s,'','result','old','empty',NULL)", (version,))
-        store.record_status(conn, "imported", "Incomplete")
-        store.record_status(conn, "fixture", "Submitted")
+        record_legacy_status(conn, "imported", "Incomplete")
+        record_legacy_status(conn, "fixture", "Submitted")
         store.record_presence(conn, "fixture-board", ["fixture"])
         conn.execute("INSERT INTO run_postings VALUES (%s,'fixture','new')", (demo_run,))
         conn.execute("""INSERT INTO decision_feedback(job_id,version,action,source)

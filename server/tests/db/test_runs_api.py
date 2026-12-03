@@ -205,6 +205,59 @@ def test_application_undo_requires_the_latest_submission_event(api_client, prese
     assert api_client.get(f"/api/jobs/{job_id}").json()["status"] == "Not applied yet"
 
 
+@pytest.mark.parametrize("stage,outcome", [
+    ("Recruiter screen", "Declined"),
+    ("Technical interview", "Rejected"),
+    ("Final interview", "Rejected"),
+])
+def test_closed_application_retains_its_stage_in_applications(api_client, preset_jobs, stage, outcome):
+    job_id = digest("fixture:preset:submitted")[:24]
+    detail_path = f"/api/jobs/{job_id}"
+    path = f"{detail_path}/application"
+    advance = api_client.put(path, json={"status": stage, "expected_status": "Submitted"})
+    assert advance.status_code == 200
+    assert api_client.get(detail_path).json()["status"] == stage
+
+    close = api_client.put(path, json={"status": outcome, "expected_status": stage})
+    assert close.status_code == 200
+    detail = api_client.get(detail_path).json()
+    assert (detail["status"], detail["closed_at_stage"]) == (outcome, stage)
+    applications = api_client.get("/api/jobs/browse", params={"queue": "applications", "status": outcome}).json()
+    card, = applications["jobs"]
+    assert (card["id"], card["status"], card["closed_at_stage"]) == (job_id, outcome, stage)
+
+
+def test_can_correct_a_closed_stage_without_changing_the_outcome(api_client, preset_jobs):
+    job_id = digest("fixture:preset:submitted")[:24]
+    detail_path = f"/api/jobs/{job_id}"
+    path = f"{detail_path}/application"
+    initial = api_client.put(path, json={"status": "Rejected", "closed_at_stage": None})
+    assert initial.status_code == 200
+    assert api_client.get(detail_path).json()["closed_at_stage"] is None
+
+    correction = {"status": "Rejected", "closed_at_stage": "Technical interview"}
+    first_event = initial.json()["event_id"]
+    corrected = api_client.patch(path, json={**correction, "expected_event_id": first_event})
+    assert corrected.status_code == 200 and corrected.json()["event_id"] > first_event
+    assert api_client.get(detail_path).json()["closed_at_stage"] == "Technical interview"
+    assert api_client.put(path, json={**correction, "expected_event_id": first_event}).status_code == 409
+    assert api_client.put(path, json=correction).json()["event_id"] is None
+    assert api_client.put(path, json={**correction, "status": "Submitted"}).status_code == 422
+
+
+def test_stale_stage_edit_cannot_overwrite_an_import_without_events(api_client, conn, preset_jobs):
+    job_id = digest("fixture:preset:open")[:24]
+    detail_path = f"/api/jobs/{job_id}"
+    path = f"{detail_path}/application"
+    conn.execute("UPDATE jobs SET status='Rejected' WHERE id=%s", (job_id,))
+    assert api_client.get(detail_path).json()["application_event_id"] is None
+
+    edit = {"status": "Rejected", "expected_status": "Rejected", "expected_event_id": None}
+    assert api_client.put(path, json={**edit, "closed_at_stage": "Technical interview"}).status_code == 200
+    assert api_client.put(path, json={**edit, "closed_at_stage": "Final interview"}).status_code == 409
+    assert api_client.get(detail_path).json()["closed_at_stage"] == "Technical interview"
+
+
 def test_browse_and_detail_show_the_saved_work_location(api_client, preset_jobs):
     for name, location in preset_jobs.items():
         job_id = digest(f"fixture:preset:{name}")[:24]

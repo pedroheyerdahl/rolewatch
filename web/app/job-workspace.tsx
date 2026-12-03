@@ -194,11 +194,15 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     }
   } });
 
-  const application = (job: JobDetail, status: string) => runAction({ target: job.id, action: async () => {
+  const application = (job: JobDetail, status: string, closedAtStage?: string | null) => runAction({ target: job.id, action: async () => {
     const recoverFocus = document.activeElement?.matches(':focus-visible');
     try {
+      const update = { status, expected_status: job.status, closed_at_stage: closedAtStage,
+        expected_event_id: job.application_event_id };
+      // An older API rejects PATCH before it can drop the selected stage.
+      const method = closedAtStage === undefined ? 'PUT' : 'PATCH';
       const { event_id } = await send<{ event_id?: number | null }>(
-        `jobs/${job.id}/application`, 'PUT', { status, expected_status: job.status },
+        `jobs/${job.id}/application`, method, update,
       );
       setNotice({ jobId: job.id, text: status === 'Submitted' ? 'Application marked submitted' : 'Application status updated',
         recoverFocus,
