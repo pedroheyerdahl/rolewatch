@@ -783,16 +783,14 @@ def dismiss_onboarding():
 
 @app.get("/api/runs")
 def runs():
+    quota_errors = [PaidUsageLimit.message_for("openai", workspace_share=share) for share in (False, True)]
     with db() as conn:
         return conn.execute(f"""
             SELECT r.id,r.kind,r.created_at,r.finished_at,r.seen,r.new_versions,r.error,
                    {RUN_PHASE} AS phase,
                    m.pending AS pending_assessments, m.review AS waiting_for_review,
                    m.errors AS failed_assessments, m.matches,
-                   CASE WHEN r.state='screening' AND budget.exhausted THEN m.budget_deferred
-                        ELSE 0 END AS screening_budget_deferred,
-                   CASE WHEN r.state='screening' AND budget.exhausted AND m.budget_deferred>0
-                        THEN date_trunc('day',now(),'UTC')+interval '24 hours' END AS screening_resumes_at,
+                   m.budget_deferred AS screening_budget_deferred, m.resumes_at AS screening_resumes_at,
                    jsonb_array_length(r.sources) AS source_checks,
                    (SELECT jsonb_object_agg(disposition, n) FROM (
                         SELECT disposition, count(*) AS n FROM run_postings
@@ -809,17 +807,27 @@ def runs():
                 UNION
                 SELECT id FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running','screening','paused')
             ) history USING (id)
-            CROSS JOIN (SELECT {SCREENING_CALLS_USED} >= %s AS exhausted) budget
+            CROSS JOIN (SELECT CASE WHEN {SCREENING_CALLS_USED} >= %s
+                THEN date_trunc('day',now(),'UTC')+interval '24 hours' END AS resumes_at) budget
             CROSS JOIN LATERAL (
               SELECT count(*) FILTER (WHERE state IN ('queued','running')) AS pending,
-                     count(*) FILTER (WHERE state='queued' AND error=%s) AS budget_deferred,
+                     count(deferred.retry_at) AS budget_deferred,
+                     min(deferred.retry_at) AS resumes_at,
                      count(*) FILTER (WHERE state='review') AS review,
                      count(*) FILTER (WHERE state='error') AS errors,
                      count(*) FILTER (WHERE {MATCH}) AS matches
-              FROM assessments a WHERE a.run_id=r.id
+              FROM assessments a
+              CROSS JOIN LATERAL (
+                  SELECT CASE
+                      WHEN r.state<>'screening' OR a.state<>'queued' THEN NULL
+                      WHEN a.error=%s THEN budget.resumes_at
+                      WHEN a.retry_at>now() AND a.error=ANY(%s) THEN a.retry_at
+                  END AS retry_at
+              ) deferred
+              WHERE a.run_id=r.id
             ) m
             ORDER BY r.created_at DESC, r.id DESC
-        """, (DAILY_SCREENING_CALLS, SCREENING_BUDGET_DEFERRED)).fetchall()
+        """, (DAILY_SCREENING_CALLS, SCREENING_BUDGET_DEFERRED, quota_errors)).fetchall()
 
 
 @app.get("/api/companies")

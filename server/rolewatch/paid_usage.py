@@ -10,9 +10,13 @@ class PaidUsageLimit(Exception):
     status_code = 429
 
     def __init__(self, provider, day, *, workspace_share=False):
-        scope = "This workspace" if workspace_share else "Rolewatch"
-        super().__init__(f"{scope} reached its daily {provider} call limit. Try again after midnight UTC.")
+        super().__init__(self.message_for(provider, workspace_share=workspace_share))
         self.retry_at = datetime.combine(day + timedelta(days=1), time(), timezone.utc)
+
+    @staticmethod
+    def message_for(provider, *, workspace_share=False):
+        scope = "This workspace" if workspace_share else "Rolewatch"
+        return f"{scope} reached its daily {provider} call limit. Try again after midnight UTC."
 
 
 def reserve_call(provider):
