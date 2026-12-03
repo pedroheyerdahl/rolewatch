@@ -187,13 +187,35 @@ def _initialize_pilot(conn):
     """)
 
 
-def allow_workspace_email(email: str):
+def _pilot_at_capacity(conn, cap: int | None) -> bool:
+    return cap is not None and conn.execute(
+        "SELECT count(*) AS total FROM rolewatch_control.workspaces"
+    ).fetchone()["total"] >= cap
+
+
+def allow_workspace_email(email: str, *, initialize_pilot: bool = True) -> dict[str, str | UUID]:
     email = email.strip().casefold()
     if email.count("@") != 1 or not all(email.split("@")) or any(char.isspace() for char in email):
         raise ValueError("An email address is required")
-    with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
-        _initialize_pilot(conn)
-        conn.execute("INSERT INTO rolewatch_control.invitations(email) VALUES (%s) ON CONFLICT DO NOTHING", (email,))
+    with db() as conn:
+        if initialize_pilot:
+            _initialize_pilot(conn)
+        else:
+            conn.execute(WORKSPACE_SCHEMA_LOCK)
+        workspace = conn.execute("""SELECT id, blocked_at FROM rolewatch_control.workspaces
+            WHERE email=%s ORDER BY joined_at DESC NULLS LAST, id LIMIT 1""", (email,)).fetchone()
+        if workspace:
+            if workspace["blocked_at"] is not None:
+                return {"email": email, "status": "blocked", "workspace_id": workspace["id"]}
+            return {"email": email, "status": "already_joined"}
+        invitation = conn.execute("SELECT accepted_by FROM rolewatch_control.invitations WHERE email=%s",
+                                  (email,)).fetchone()
+        if invitation is None:
+            conn.execute("INSERT INTO rolewatch_control.invitations(email) VALUES (%s)", (email,))
+        elif invitation["accepted_by"] is not None:
+            return {"email": email, "status": "already_used"}
+        status = "waiting_for_capacity" if _pilot_at_capacity(conn, open_signup_cap()) else "ready"
+    return {"email": email, "status": status}
 
 
 def provision_workspace(auth_subject: str, email: str) -> UUID:
@@ -209,9 +231,7 @@ def provision_workspace(auth_subject: str, email: str) -> UUID:
                 raise WorkspaceBlocked
             return existing["id"]
         cap = open_signup_cap()
-        if cap is not None and conn.execute(
-            "SELECT count(*) AS total FROM rolewatch_control.workspaces"
-        ).fetchone()["total"] >= cap:
+        if _pilot_at_capacity(conn, cap):
             raise SignupCapacityReached
         workspace_id = uuid4()
         conn.execute("INSERT INTO rolewatch_control.workspaces(id,auth_subject,email) VALUES (%s,%s,%s)",

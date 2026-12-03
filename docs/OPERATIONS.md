@@ -27,12 +27,16 @@ Before upgrading an installation that uses `ROLEWATCH_SEARCH_TIMES`, save those 
 
 Invite-only is the default. Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
 operator's immutable WorkOS user ID (`user_…`). After signing in to a
-registered workspace, choose **Admin** in the workspace menu. The API checks
-the verified subject on every admin request. Search by email or WorkOS ID,
-open an account, and give a reason to block or unblock it. Each change records
-the admin and timestamp. A block denies workspace access and stops new paid
-requests. Requests already reserved may finish. Unblocking restores access
-and allows queued work to resume.
+registered workspace, choose **Admin** in the workspace menu. Select **Invite
+user**, enter the recipient's Google account email, and create the invitation.
+Copy the sign-in link and share it with the recipient. When the pilot is full,
+Rolewatch saves the approval and asks you to wait for an available slot. For a
+blocked account, **View workspace** takes you to the existing access controls.
+The API checks the verified subject on every admin request. Search by email or
+WorkOS ID, open an account, and give a reason to block or unblock it. Each
+change records the admin and timestamp. A block denies workspace access and
+stops new paid requests. Requests already reserved may finish. Unblocking
+restores access and allows queued work to resume.
 
 When ready for limited signup:
 
@@ -142,7 +146,8 @@ for writes made after the backup.
 
 ## Workspaces
 
-To approve an email, point `DATABASE_URL` to the pilot database and run the following command.
+To approve the first admin before anyone can reach the Admin page, point
+`DATABASE_URL` to the pilot database and run this command.
 
 ```sh
 python -m rolewatch.pilot allow person@example.com

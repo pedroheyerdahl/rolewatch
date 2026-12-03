@@ -18,8 +18,14 @@ def main():
             parser.error("migrate requires ROLEWATCH_AUTH_MODE=workos")
         print(f"Upgraded {migrate_hosted()} workspace schemas")
     else:
-        allow_workspace_email(args.email)
-        print("Email approved for the pilot.")
+        invitation = allow_workspace_email(args.email)
+        print({
+            "ready": "Email approved for the pilot.",
+            "waiting_for_capacity": "Email approved. The pilot is currently full.",
+            "already_joined": "This account already has a workspace.",
+            "already_used": "An invitation for this email has already been used.",
+            "blocked": "This workspace is blocked. Restore access in Admin.",
+        }[invitation["status"]])
 
 
 if __name__ == "__main__":

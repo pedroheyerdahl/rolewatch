@@ -34,7 +34,7 @@ from .queues import (CANONICAL_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLO
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, SCREENING_BUDGET_DEFERRED,
                     SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK, STATUSES, WorkspaceBlocked,
-                    add_source, bind_connection_pool, connection_pool,
+                    add_source, allow_workspace_email, bind_connection_pool, connection_pool,
                     db, enqueue_run, inbox_onboarding, initialize, profile_data, record_presence, record_status,
                     require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule, settle_run,
                     version_posting, _workspace_schema)
@@ -660,6 +660,18 @@ RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
 def require_admin(request: Request):
     if not is_admin(request):
         raise HTTPException(403, "This page is only available to the Rolewatch admin.")
+
+
+class WorkspaceInvitationRequest(BaseModel):
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)]
+
+
+@app.post("/api/admin/invitations", dependencies=[Depends(require_admin)])
+def invite_workspace_user(invitation: WorkspaceInvitationRequest):
+    try:
+        return allow_workspace_email(invitation.email, initialize_pilot=False)
+    except ValueError:
+        raise HTTPException(422, "Enter a valid email address.") from None
 
 
 @app.get("/api/admin/workspaces", dependencies=[Depends(require_admin)])

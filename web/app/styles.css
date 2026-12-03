@@ -563,6 +563,8 @@ blockquote { border-left:2px solid var(--evidence-line); padding-left:10px; marg
 .posting-facts { display:grid; grid-template-columns:auto 1fr; gap:8px 14px; font-size:var(--text-control); }.posting-facts dt { color:var(--muted); }.posting-facts dd { margin:0; }
 
 .pilot-admin { container-type:inline-size; }
+.pilot-admin-toolbar { flex-wrap:wrap; margin-bottom:18px; }
+.pilot-invite-dialog strong { overflow-wrap:anywhere; }
 .pilot-admin-limits { display:flex; flex-wrap:wrap; gap:10px 32px; margin:18px 0 24px; padding:12px 0; border-block:1px solid var(--line); }
 .pilot-admin-limits div { display:flex; align-items:baseline; gap:8px; }
 .pilot-admin-limits dt,.pilot-admin-detail dt,.pilot-admin-filters p,#pilot-admin-note { color:var(--muted); font-size:var(--text-control); }

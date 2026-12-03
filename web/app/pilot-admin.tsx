@@ -50,6 +50,88 @@ function limit(used: number, cap: number | null) {
   return cap === null ? number.format(used) : `${number.format(used)} of ${number.format(cap)}`;
 }
 
+type Invitation = { email: string } & (
+  { status: 'blocked'; workspace_id: string }
+  | { status: 'ready' | 'waiting_for_capacity' | 'already_joined' | 'already_used' }
+);
+
+const inviteMessages: Record<Invitation['status'], string> = {
+  ready: ' can now sign in with Google. Share this link with them.',
+  waiting_for_capacity: ' was approved. The pilot is full. Wait for an available slot before sharing the sign-in link.',
+  already_joined: ' already has access. They can use this link to sign in.',
+  already_used: ' has an invitation that was already used.',
+  blocked: ' has a blocked workspace. Unblock it to restore access.',
+};
+
+function InviteUser({ onViewWorkspace }: { onViewWorkspace: (id: string, email: string) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const link = useRef<HTMLInputElement>(null);
+  const message = useRef<HTMLParagraphElement>(null);
+  const [email, setEmail] = useState('');
+  const [copyStatus, setCopyStatus] = useState('');
+  const invite = useMutation({
+    mutationFn: (email: string) => send<Invitation>('admin/invitations', 'POST', { email }),
+  });
+  const result = invite.data;
+  const blocked = result?.status === 'blocked' ? result : undefined;
+  const canShare = result?.status === 'ready' || result?.status === 'already_joined';
+
+  useEffect(() => {
+    if (result) (link.current ?? message.current)?.focus();
+  }, [result]);
+
+  async function copyLink() {
+    if (!link.current) return;
+    try {
+      await navigator.clipboard.writeText(link.current.value);
+      setCopyStatus('Link copied.');
+    } catch {
+      link.current?.select();
+      setCopyStatus('Copy the selected link.');
+    }
+  }
+
+  return <>
+    <button type="button" onClick={() => dialog.current?.showModal()}>Invite user</button>
+    <dialog ref={dialog} className="feedback-dialog pilot-invite-dialog" aria-labelledby="pilot-invite-title"
+      onCancel={(event) => { if (invite.isPending) event.preventDefault(); }} onClose={() => {
+        invite.reset();
+        setEmail('');
+        setCopyStatus('');
+      }}>
+      <h2 id="pilot-invite-title">Invite user</h2>
+      {result ? <>
+        <p ref={message} tabIndex={-1}><strong>{result.email}</strong>{inviteMessages[result.status]}</p>
+        {canShare && <label>Sign-in link <input ref={link} readOnly value={new URL('/sign-in', window.location.origin).href}
+          onFocus={(event) => event.currentTarget.select()} /></label>}
+        <div className="application-actions">
+          <button type="button" className="quiet" onClick={() => dialog.current?.close()}>Done</button>
+          {canShare && <>
+            <button type="button" onClick={copyLink}>Copy invite link</button>
+            <span role="status">{copyStatus}</span>
+          </>}
+          {blocked && <button type="button" onClick={() => {
+            dialog.current?.close();
+            onViewWorkspace(blocked.workspace_id, blocked.email);
+          }}>View workspace</button>}
+        </div>
+      </> : <form onSubmit={(event) => {
+        event.preventDefault();
+        invite.mutate(email);
+      }}>
+        <p>Enter the email address they use to sign in with Google.</p>
+        <label>Google account email <input type="email" required maxLength={254} autoComplete="off"
+          value={email} readOnly={invite.isPending} onChange={(event) => setEmail(event.target.value)} /></label>
+        {invite.error && <p className="error" role="alert">{invite.error.message}</p>}
+        <div className="application-actions">
+          <button type="button" className="quiet" disabled={invite.isPending} onClick={() => dialog.current?.close()}>Cancel</button>
+          <button type="submit" disabled={invite.isPending}>{invite.isPending ? 'Approving…' : 'Create invitation'}</button>
+        </div>
+      </form>}
+    </dialog>
+  </>;
+}
+
 export function PilotAdmin() {
   const client = useQueryClient();
   const { data, error, isPending, refetch } = useQuery({ ...adminQuery, retry: false });
@@ -82,7 +164,16 @@ export function PilotAdmin() {
   )) ?? [];
 
   return <section className="pilot-admin" aria-labelledby="pilot-admin-title">
-    <h1 id="pilot-admin-title">Pilot workspaces</h1>
+    <header className="app-toolbar pilot-admin-toolbar">
+      <h1 id="pilot-admin-title">Pilot workspaces</h1>
+      {data && <InviteUser onViewWorkspace={(id, email) => {
+        setSearch(email);
+        setFilter('all');
+        setSelected(id);
+        searchInput.current?.focus();
+        void refetch();
+      }} />}
+    </header>
     {isPending && <p className="panel" role="status">Loading workspaces…</p>}
     {error && <div className="error" role="alert">{error.message} <button className="quiet" type="button" onClick={() => refetch()}>Retry</button></div>}
     {data && <>
