@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');
+
 :root {
   color-scheme: light dark;
 
@@ -53,7 +55,7 @@
 
   /* Type */
   --font-ui: "DM Sans",Arial,sans-serif;
-  --font-display: "Bricolage Grotesque",var(--font-ui);
+  --font-display: var(--font-ui);
   --text-small: 12px;
   --text-meta: 13px;
   --text-control: 14px;
@@ -82,7 +84,7 @@
 ::selection { background:var(--nav-count-surface); color:var(--ink); }
 body { margin:0; background:var(--canvas); color:var(--ink); font:var(--text-body)/1.5 var(--font-ui); }
 h1,h2,h3,p { margin:0; }
-h1 { font:700 clamp(32px,3vw,44px)/1.1 var(--font-display); letter-spacing:-.025em; }
+h1 { font:700 clamp(32px,3vw,44px)/1.1 var(--font-ui); letter-spacing:-.035em; }
 h2 { font-size:20px; } h3 { font-size:15px; }
 a { color:var(--accent); }
 button,input,select,textarea { font:inherit; color:inherit; }
@@ -98,7 +100,7 @@ input::placeholder,textarea::placeholder { color:var(--muted); opacity:1; } text
 .skip-link:focus { clip-path:none; width:auto; height:auto; background:var(--skip-link-surface); z-index:10; padding:10px; }
 .app-shell { display:grid; grid-template-columns:224px minmax(0,1fr); min-height:100dvh; }
 .app-sidebar { position:sticky; top:0; display:flex; flex-direction:column; overflow:auto; height:100dvh; padding:28px 15px; background:var(--sidebar); border-right:1px solid var(--line); }
-.brand { display:flex; gap:10px; align-items:center; color:var(--ink); text-decoration:none; font:700 23px/1 var(--font-display); letter-spacing:-.025em; margin:0 9px 38px; }
+.brand { display:flex; gap:10px; align-items:center; color:var(--ink); text-decoration:none; font:700 23px/1 var(--font-ui); letter-spacing:-.04em; margin:0 9px 38px; }
 .brand-mark { flex:none; width:32px; height:32px; background:var(--accent); mask:url('/icon.svg') center / contain no-repeat; }
 .app-nav { display:flex; flex:1; flex-direction:column; gap:12px; }
 .nav-links { display:grid; gap:4px; }
@@ -302,7 +304,7 @@ body:has(.workspace-drawer[open]) { overflow:hidden; }
 .job { display:block; width:100%; min-width:0; text-align:left; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-inset); padding:20px; font-weight:400; }
 .job:focus-visible { position:relative; z-index:1; }
 .job.chosen { background:var(--job-selected-surface); border-color:var(--job-selected-line); }
-.job h3 { font:600 18px/1.33 var(--font-display); margin:6px 0 8px; letter-spacing:-.015em; overflow-wrap:anywhere; }.job>p { font-size:var(--text-meta); margin:6px 0 0; color:var(--muted); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.job h3 { font-size:18px; font-weight:600; line-height:1.33; margin:6px 0 8px; letter-spacing:-.025em; overflow-wrap:anywhere; }.job>p { font-size:var(--text-meta); margin:6px 0 0; color:var(--muted); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
 .jobtop { font-size:var(--text-control); font-weight:600; color:var(--muted); }
 .jobtop > span:first-child,.company { min-width:0; overflow-wrap:anywhere; }
 .jobmeta { display:grid; gap:2px; }
@@ -330,7 +332,7 @@ body:has(.workspace-drawer[open]) { overflow:hidden; }
 .tag.skipped,.tag.unknown,.tag.declined { background:var(--status-neutral-surface); color:var(--status-neutral-ink); }.tag.offer { background:var(--status-offer-surface); color:var(--status-offer-ink); }.tag.restored { background:var(--status-restored-surface); color:var(--status-restored-ink); }
 .tag.rejected,.tag.declined { flex:0 1 auto; min-width:0; }
 .jobdetail { min-width:0; padding:clamp(24px,2.2vw,32px); position:sticky; top:12px; align-self:start; max-height:calc(100dvh - 24px); overflow:auto; border:1px solid var(--line); border-radius:var(--radius-frame); background:var(--surface); }
-.jobdetail h2 { font:700 clamp(26px,2.5vw,38px)/1.12 var(--font-display); letter-spacing:-.025em; margin:8px 0 12px; overflow-wrap:anywhere; text-wrap:balance; }.company { font-weight:650; }
+.jobdetail h2 { font:700 clamp(26px,2.5vw,38px)/1.12 var(--font-ui); letter-spacing:-.03em; margin:8px 0 12px; overflow-wrap:anywhere; text-wrap:balance; }.company { font-weight:650; }
 .mobile-close { display:none; }
 .jobs-filters button,.mobile-close { min-width:36px; }
 .workspace-icon { flex:none; width:16px; height:16px; }
