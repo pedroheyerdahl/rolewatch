@@ -18,17 +18,18 @@ from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
 from .collector import PartialBoardRead, ats_lead, collect, collect_boards
-from .config import DAILY_SCREENING_CALLS, SCREENING_BUDGET_ERROR, SEARCH_MODEL, model_configured
+from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured
 from .criteria import search_setup_error
 from .discovery import discovery_run
 from .graph import ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
 from .source_http import retry_after_seconds
-from .store import (APPLIED_STATUSES, SCREENING_PAUSE_READY_LOCK, bind_workspace, check_run_cancelled, database_url,
-                    db, digest, enqueue_run, ingest_posting, initialize, profile_data, record_presence,
-                    record_status, require_workspace_schema, reserve_screening_usage, saved_criteria,
-                    screening_profile, search_rule, settle_run, version_posting, watch_board)
+from .store import (APPLIED_STATUSES, SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
+                    bind_workspace, check_run_cancelled, database_url, db, digest, enqueue_run, ingest_posting,
+                    initialize, profile_data, record_presence, record_status, require_workspace_schema,
+                    reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run,
+                    version_posting, watch_board)
 from .telemetry import context, event, failure_reason, source_failure_category, stage
 
 MAX_ATTEMPTS = 3
@@ -40,15 +41,14 @@ JEV_SAMPLE_SIZE = 32
 
 
 def reserve_screening_call(assessment_version=None):
-    day = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     # Commit before calling the provider so retries and worker restarts share the limit.
     with db() as conn:
         if assessment_version is not None and not conn.execute(
             "SELECT 1 FROM assessments WHERE version=%s AND state='running'", (assessment_version,),
         ).fetchone():
             raise CancelledError
-        if not reserve_screening_usage(conn, day.date(), DAILY_SCREENING_CALLS):
-            raise ScreeningBudgetExhausted(day + timedelta(days=1))
+        if not reserve_screening_usage(conn, DAILY_SCREENING_CALLS):
+            raise ScreeningBudgetExhausted
 
 
 def board_title_filter(source, brief):
@@ -89,47 +89,46 @@ def board_title_filter(source, brief):
     return titles_to_skip
 
 
-def claim(conn, table: str):
-    """Claim a collection or assessment. User reviews and new postings take priority."""
-    if table == "runs":
-        return conn.execute("""
-            UPDATE runs SET state='running', collection_started_at=COALESCE(collection_started_at,now()) WHERE id=(
-                SELECT id FROM runs WHERE state='queued' ORDER BY created_at,id LIMIT 1
-            ) AND state='queued' RETURNING *
-        """).fetchone()
-    if table != "assessments":
-        raise ValueError("Unknown queue")
+def claim_run(conn):
     return conn.execute("""
-        UPDATE assessments task SET state='running',attempts=task.attempts+1,retry_at=NULL FROM (
-            SELECT a.version,
-                   j.duplicate_of IS NULL AND j.current_version=a.version AND j.status='Not applied yet'
-                   AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS actionable
+        UPDATE runs SET state='running', collection_started_at=COALESCE(collection_started_at,now()) WHERE id=(
+            SELECT id FROM runs WHERE state='queued' ORDER BY created_at,id LIMIT 1
+        ) AND state='queued' RETURNING *
+    """).fetchone()
+
+
+def claim_assessments(conn):
+    """Claim a batch, giving saved user reviews and new postings priority."""
+    return conn.execute(f"""
+        WITH candidates AS (
+            SELECT a.version, a.job_id, a.review IS NULL AS automatic,
+                   COALESCE(p.disposition<>'new', EXISTS (
+                       SELECT FROM assessments prior WHERE prior.job_id=a.job_id AND prior.version<>a.version
+                   )) AS recheck, r.created_at
             FROM assessments a
-            JOIN jobs j ON j.id=a.job_id
             LEFT JOIN run_postings p ON p.run_id=a.run_id AND p.job_id=a.job_id
             LEFT JOIN runs r ON r.id=a.run_id
             WHERE a.state='queued' AND (r.state IS DISTINCT FROM 'paused' OR a.review IS NOT NULL)
-              AND (a.retry_at IS NULL OR a.retry_at <= now() OR (
-                  a.error=%s AND COALESCE((
-                      SELECT used FROM screening_usage WHERE day=(now() AT TIME ZONE 'UTC')::date
-                  ),0) < %s
-              ))
-            ORDER BY (a.review IS NULL),
-                     COALESCE(p.disposition<>'new', EXISTS (
-                         SELECT FROM assessments prior WHERE prior.job_id=a.job_id AND prior.version<>a.version
-                     )),
-                     r.created_at,a.version
-            LIMIT 1
-        ) candidate WHERE task.version=candidate.version AND task.state='queued'
-        RETURNING task.*,candidate.actionable
-    """, (SCREENING_BUDGET_ERROR, DAILY_SCREENING_CALLS)).fetchone()
+              AND CASE WHEN a.error=%s THEN {SCREENING_CALLS_USED} < %s
+                       ELSE a.retry_at IS NULL OR a.retry_at <= now() END
+            ORDER BY automatic,recheck,r.created_at,a.version
+            LIMIT %s
+        ), claimed AS (
+            UPDATE assessments task SET state='running',attempts=task.attempts+1,retry_at=NULL
+            FROM candidates c JOIN jobs j ON j.id=c.job_id
+            WHERE task.version=c.version AND task.state='queued'
+            RETURNING task.*,
+                j.duplicate_of IS NULL AND j.current_version=task.version AND j.status='Not applied yet'
+                AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS actionable
+        )
+        SELECT claimed.* FROM claimed JOIN candidates c USING (version)
+        ORDER BY c.automatic,c.recheck,c.created_at,claimed.version
+    """, (SCREENING_BUDGET_DEFERRED, DAILY_SCREENING_CALLS, CONCURRENT_ASSESSMENTS)).fetchall()
 
 
 def claim_work(conn):
-    run = claim(conn, "runs")
-    return run, [] if run else [
-        task for _ in range(CONCURRENT_ASSESSMENTS) if (task := claim(conn, "assessments"))
-    ]
+    run = claim_run(conn)
+    return run, [] if run else claim_assessments(conn)
 
 
 def source_run(run):
@@ -351,12 +350,12 @@ def assess(task, graph):
                 process_assessment(task, graph)
     except CancelledError:
         return
-    except ScreeningBudgetExhausted as exc:
+    except ScreeningBudgetExhausted:
         with db() as conn:
             lock_assessment_run(conn, task)
-            conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=%s,retry_at=%s
+            conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=%s
                             WHERE version=%s AND state='running'""",
-                         (str(exc), exc.retry_at, task["version"]))
+                         (SCREENING_BUDGET_DEFERRED, task["version"]))
     except Exception as exc:
         retry = task["attempts"] < MAX_ATTEMPTS
         delay = assessment_retry_delay(exc, task["attempts"]) if retry else None

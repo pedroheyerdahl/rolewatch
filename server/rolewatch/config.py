@@ -5,7 +5,6 @@ import os
 RESUME_REVIEW_MODEL = "openai:gpt-6-luna"
 SEARCH_MODEL = "openai:gpt-6.1-terra"
 DAILY_SCREENING_CALLS = 2_000
-SCREENING_BUDGET_ERROR = "Daily screening limit reached. Screening resumes at 00:00 UTC."
 
 DISCOVERY_MAX_SEARCHES = 8
 DISCOVERY_SEARCHES_PER_STEP = 2

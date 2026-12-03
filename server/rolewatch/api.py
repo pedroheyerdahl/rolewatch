@@ -20,7 +20,7 @@ from .telemetry import context, event, stage
 from . import resume
 from .auth import authenticated_workspace, pilot_enabled, workos_config
 from .collector import watchable_board
-from .config import DAILY_SCREENING_CALLS, SCREENING_BUDGET_ERROR, SEARCH_MODEL, model_configured
+from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured
 from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, search_setup_error,
@@ -29,7 +29,8 @@ from .discovery import suggest_search_targets
 from .queues import (CANONICAL_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED, OPEN, REVIEW_RESULT,
                      SCREENED_OUT, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
-from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, SCREENING_PAUSE_READY_LOCK, STATUSES,
+from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, SCREENING_BUDGET_DEFERRED,
+                    SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK, STATUSES,
                     add_source, bind_connection_pool, connection_pool,
                     db, enqueue_run, inbox_onboarding, initialize, profile_data, record_presence, record_status,
                     require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule, settle_run,
@@ -680,7 +681,8 @@ def runs():
                    m.errors AS failed_assessments, m.matches,
                    CASE WHEN r.state='screening' AND budget.exhausted THEN m.budget_deferred
                         ELSE 0 END AS screening_budget_deferred,
-                   CASE WHEN r.state='screening' AND budget.exhausted THEN m.budget_retry_at END AS screening_resumes_at,
+                   CASE WHEN r.state='screening' AND budget.exhausted AND m.budget_deferred>0
+                        THEN date_trunc('day',now(),'UTC')+interval '24 hours' END AS screening_resumes_at,
                    jsonb_array_length(r.sources) AS source_checks,
                    (SELECT jsonb_object_agg(disposition, n) FROM (
                         SELECT disposition, count(*) AS n FROM run_postings
@@ -697,24 +699,17 @@ def runs():
                 UNION
                 SELECT id FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running','screening','paused')
             ) history USING (id)
-            CROSS JOIN (
-                SELECT COALESCE((
-                    SELECT used FROM screening_usage WHERE day=(now() AT TIME ZONE 'UTC')::date
-                ),0) >= %s AS exhausted
-            ) budget
+            CROSS JOIN (SELECT {SCREENING_CALLS_USED} >= %s AS exhausted) budget
             CROSS JOIN LATERAL (
               SELECT count(*) FILTER (WHERE state IN ('queued','running')) AS pending,
-                     count(deferred.retry_at) AS budget_deferred, min(deferred.retry_at) AS budget_retry_at,
+                     count(*) FILTER (WHERE state='queued' AND error=%s) AS budget_deferred,
                      count(*) FILTER (WHERE state='review') AS review,
                      count(*) FILTER (WHERE state='error') AS errors,
                      count(*) FILTER (WHERE {MATCH}) AS matches
-              FROM assessments a CROSS JOIN LATERAL (
-                SELECT CASE WHEN a.state='queued' AND a.retry_at>now() AND a.error=%s THEN a.retry_at END AS retry_at
-              ) deferred
-              WHERE a.run_id=r.id
+              FROM assessments a WHERE a.run_id=r.id
             ) m
             ORDER BY r.created_at DESC, r.id DESC
-        """, (DAILY_SCREENING_CALLS, SCREENING_BUDGET_ERROR)).fetchall()
+        """, (DAILY_SCREENING_CALLS, SCREENING_BUDGET_DEFERRED)).fetchall()
 
 
 @app.get("/api/companies")

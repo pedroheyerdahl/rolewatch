@@ -249,7 +249,7 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
     if budget_exhausted:
         def reserve():
             if seen:
-                raise graph.ScreeningBudgetExhausted(None)
+                raise graph.ScreeningBudgetExhausted
 
         monkeypatch.setattr(graph, "screening_call_guard", ContextVar("screening_call_guard", default=reserve))
     state = {"input": {"mode": "model", "posting": posting, "profile": DEMO_PROFILE},

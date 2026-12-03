@@ -156,8 +156,7 @@ def test_profile_edit_queues_rescreening_during_board_refresh(conn, api_client, 
     worker.process_run(run)
     assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == 1
 
-    task = worker.claim(conn, "assessments")
-    assert task is not None
+    task, = worker.claim_assessments(conn)
     assert task["actionable"] and task["job_id"] == job_id
     assert task["version"] != original["version"]
     assert task["input"]["profile"]["facts"] == facts

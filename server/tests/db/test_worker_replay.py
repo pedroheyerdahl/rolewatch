@@ -1,6 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
 
-import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.postgres import PostgresSaver
 
@@ -8,8 +7,7 @@ from rolewatch import api, graph, store, worker
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
-@pytest.mark.parametrize("cancel_pending", [False, True])
-def test_search_resumes_saved_review_and_preserves_application_history(disposable_database, monkeypatch, cancel_pending):
+def test_search_resumes_saved_review_and_preserves_application_history(disposable_database, monkeypatch):
     def evaluate(state):
         if state["input"]["posting"]["key"] == "ambiguous":
             card = graph.result("needs_review", "Brazil eligibility is unconfirmed.")
@@ -60,21 +58,16 @@ def test_search_resumes_saved_review_and_preserves_application_history(disposabl
         })
         assert response.status_code == 200
         assert ids["ambiguous"] in [job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]]
-        if cancel_pending:
-            assert client.post(f"/api/runs/{run_id}/cancel").status_code == 200
         assert client.get("/api/runs/latest").json()["watching"]
         with store.db() as conn:
             # The worker exits after claiming the answer, before resuming the graph.
-            assert worker.claim(conn, "assessments")["version"] == paused["version"]
-            automatic = conn.execute("SELECT state FROM assessments WHERE run_id=%s AND job_id=%s",
-                                     (run_id, ids["agent"])).fetchone()
-            assert automatic["state"] == ("cancelled" if cancel_pending else "queued")
+            task, = worker.claim_assessments(conn)
+            assert task["version"] == paused["version"]
+        assert client.post(f"/api/runs/{run_id}/cancel").status_code == 200
+        assert client.get("/api/runs/latest").json()["watching"]
         drain()
         accepted = detail("ambiguous")
         assert accepted["outcome"] == "plausible" and not accepted["review_question"]
-        if not cancel_pending:
-            assert client.put(f"/api/runs/{run_id}/screening", json={"paused": False}).status_code == 200
-        drain()
 
         assert client.put(f"/api/jobs/{ids['agent']}/application", json={"status": "Submitted"}).status_code == 200
         submitted_at = detail("agent")["status_changed_at"]

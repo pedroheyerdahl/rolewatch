@@ -38,6 +38,10 @@ WORKSPACE_MIGRATIONS = (
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCREENING_PAUSE_READY_LOCK = 111920
+# Preserve the marker used by assessments already deferred on PostgreSQL.
+SCREENING_BUDGET_DEFERRED = "Daily screening limit reached. Screening resumes at 00:00 UTC."
+SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
+SCREENING_CALLS_USED = f"COALESCE((SELECT used FROM screening_usage WHERE day={SCREENING_DAY}), 0)"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
 APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
@@ -489,12 +493,12 @@ def _initialize_workspace(conn):
                  (Jsonb({"facts": [], "languages": []}),))
 
 
-def reserve_screening_usage(conn, day, limit):
-    return conn.execute("""
-        INSERT INTO screening_usage(day,used) VALUES (%s,1)
+def reserve_screening_usage(conn, limit):
+    return conn.execute(f"""
+        INSERT INTO screening_usage(day,used) VALUES ({SCREENING_DAY},1)
         ON CONFLICT (day) DO UPDATE SET used=screening_usage.used+1
         WHERE screening_usage.used < %s RETURNING used
-    """, (day, limit)).fetchone() is not None
+    """, (limit,)).fetchone() is not None
 
 
 def enqueue_run(conn, kind: str):
