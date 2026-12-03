@@ -3,14 +3,15 @@ from datetime import datetime, time, timedelta, timezone
 
 from langchain_core.callbacks import UsageMetadataCallbackHandler
 
-from .config import provider_call_limit
+from .config import open_signup_cap, provider_call_limit
 
 
 class PaidUsageLimit(Exception):
     status_code = 429
 
-    def __init__(self, provider, day):
-        super().__init__(f"Rolewatch reached its daily {provider} call limit. Try again after midnight UTC.")
+    def __init__(self, provider, day, *, workspace_share=False):
+        scope = "This workspace" if workspace_share else "Rolewatch"
+        super().__init__(f"{scope} reached its daily {provider} call limit. Try again after midnight UTC.")
         self.retry_at = datetime.combine(day + timedelta(days=1), time(), timezone.utc)
 
 
@@ -31,10 +32,16 @@ def reserve_call(provider):
             raise WorkspaceBlocked
         if limit is not None:
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
-            used = conn.execute("""SELECT COALESCE(sum(calls),0) AS total FROM rolewatch_control.provider_usage
-                WHERE provider=%s AND day=%s""", (provider, day)).fetchone()["total"]
-            if used >= limit:
+            usage = conn.execute("""SELECT COALESCE(sum(calls),0) AS total,
+                    COALESCE(sum(calls) FILTER (WHERE workspace_id=%s),0) AS workspace_calls,
+                    (SELECT count(*) FROM rolewatch_control.workspaces) AS workspaces
+                FROM rolewatch_control.provider_usage WHERE provider=%s AND day=%s""",
+                (workspace, provider, day)).fetchone()
+            if usage["total"] >= limit:
                 raise PaidUsageLimit(provider, day)
+            seats = max(usage["workspaces"], open_signup_cap() or 1)
+            if usage["workspace_calls"] >= max(1, limit // seats):
+                raise PaidUsageLimit(provider, day, workspace_share=True)
         conn.execute("""INSERT INTO rolewatch_control.provider_usage(workspace_id,day,provider,calls)
             VALUES (%s,%s,%s,1) ON CONFLICT (workspace_id,day,provider)
             DO UPDATE SET calls=provider_usage.calls+1""", (workspace, day, provider))

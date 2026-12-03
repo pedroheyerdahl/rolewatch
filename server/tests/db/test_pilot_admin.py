@@ -1,12 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
 from psycopg.types.json import Jsonb
 
-from rolewatch import exa_client, store, worker
+from rolewatch import discovery, exa_client, store, worker
 from rolewatch.config import validate_pilot_limits
 from rolewatch.paid_usage import PaidUsageLimit, invoke_openai, reserve_call
 
@@ -116,6 +117,31 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client,
     for workspace_id, row in zip((alice_id, bob_id), (rows["user_alice"], rows["user_bob"])):
         assert row["exa_calls"] == int(allowed[workspace_id])
         assert row["exa_estimated_dollars"] == (0.005 if allowed[workspace_id] else None)
+
+
+def test_capped_signup_preserves_provider_capacity_for_other_workspaces(pilot_client, token, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "3")
+    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "3")
+    monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "3")
+    suggestions = {"parsed": {"titles": ["Data Engineer"], "work": ["Build data pipelines"]}}
+    monkeypatch.setattr(discovery, "reviewer", lambda *_: SimpleNamespace(invoke=lambda *_a, **_k: suggestions))
+
+    def join(headers):
+        assert pilot_client.get("/api/session", headers=headers).status_code == 200
+        profile = {"facts": [{"id": "skill-python", "text": "Skill: Python"}], "languages": []}
+        assert pilot_client.put("/api/profile", headers=headers, json=profile).status_code == 200
+
+    path = "/api/profile/work-suggestions"
+    alice = token()
+    join(alice)
+    assert pilot_client.post(path, headers=alice, json={"prompt": "Data roles"}).status_code == 200
+    denied = pilot_client.post(path, headers=alice, json={"prompt": "More data roles"})
+    assert denied.status_code == 429
+    assert "This workspace" in denied.json()["detail"]
+
+    bob = token("user_bob", "bob@example.test")
+    join(bob)
+    assert pilot_client.post(path, headers=bob, json={"prompt": "Data roles"}).status_code == 200
 
 
 def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, token, monkeypatch):

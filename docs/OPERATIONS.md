@@ -45,7 +45,10 @@ When ready for limited signup:
 3. Clear `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` on all three services to return
    to invitations. People who already joined can still sign in.
 
-Each limit counts request attempts across all workspaces on that UTC day.
+Each provider limit counts request attempts across all workspaces on that UTC
+day. The per-workspace share divides the limit by the greater of registered
+workspaces or the open signup cap, rounds down, and allows at least one call
+while global capacity remains. Size both limits for a usable share per workspace.
 An Exa Contents request may include multiple pages. These limits cap calls,
 not the provider bill. At the OpenAI limit, queued screening waits until the
 next UTC day. Provider limits can leave discovery results partial.
