@@ -48,7 +48,7 @@ test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', a
   await expect(page.getByRole('main').getByRole('alert')).toContainText('Use the Google account that received your Rolewatch invitation.');
 });
 
-test('successful sign-in lands in the workspace', async ({ page, baseURL }) => {
+async function signIn(page, baseURL) {
   await page.goto('/');
   await page.getByRole('link', { name: 'Sign in', exact: true }).click();
   const startPath = await page.getByRole('link', { name: 'Continue with Google' }).getAttribute('href');
@@ -63,7 +63,42 @@ test('successful sign-in lands in the workspace', async ({ page, baseURL }) => {
   callback.searchParams.set('code', 'browser-test-code');
   await page.goto(callback.href);
   await expect(page).toHaveURL(new URL('/app', baseURL).href);
+}
+
+test('successful sign-in lands in the workspace', async ({ page, baseURL }) => {
+  await signIn(page, baseURL);
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+});
+
+test('a saved invitation stays visible while the API is on the previous release', async ({ page, baseURL }) => {
+  await signIn(page, baseURL);
+  const workspaces = '**/api/admin/workspaces';
+  let overviewReads = 0;
+  await page.route(workspaces, async route => {
+    const response = await route.fetch();
+    const { pending_invitations, ...previousRelease } = await response.json();
+    previousRelease.providers.openai.calls = ++overviewReads;
+    await route.fulfill({ response, json: previousRelease });
+  });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('link', { name: 'Admin', exact: true }).click();
+  await page.getByRole('button', { name: 'Invite user' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Invite user' });
+  const email = `invite-${Date.now()}@example.test`;
+  await dialog.getByRole('textbox', { name: 'Google account email' }).fill(email);
+  const refresh = page.waitForResponse(response => response.url().endsWith('/api/admin/workspaces'));
+  await dialog.getByRole('button', { name: 'Create invitation' }).click();
+  const overview = await (await refresh).json();
+  await expect(page.getByText('OpenAI calls today', { exact: true }).locator('..'))
+    .toContainText(String(overview.providers.openai.calls));
+  await expect(dialog).toBeHidden();
+  const pending = page.getByRole('region', { name: 'Pending invitations' });
+  await expect(pending.getByText(email, { exact: true })).toBeVisible();
+  await expect(pending.getByRole('button', { name: 'Copy invite link' })).toBeVisible();
+
+  await page.unroute(workspaces);
+  await page.reload();
+  await expect(pending.getByText(email, { exact: true })).toBeVisible();
 });
 
 test('Railway returns 503 when WorkOS is disabled', async ({ request }) => {

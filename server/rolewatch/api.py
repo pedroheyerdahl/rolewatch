@@ -676,7 +676,7 @@ def invite_workspace_user(invitation: WorkspaceInvitationRequest):
 
 @app.get("/api/admin/workspaces", dependencies=[Depends(require_admin)])
 def admin_workspaces(request: Request):
-    with db() as conn:
+    with db(read_snapshot=True) as conn:
         workspaces = conn.execute("""
             SELECT w.id, w.auth_subject, w.email, w.joined_at, w.last_activity_at, w.blocked_at,
                 COALESCE(sum(u.calls) FILTER (WHERE u.provider='openai'),0)::bigint AS openai_calls,
@@ -713,9 +713,16 @@ def admin_workspaces(request: Request):
             """).format(schema)).fetchall()
             workspace["first_search"] = searches[0] if searches else None
             workspace["latest_search"] = searches[-1] if searches else None
+        pending_invitations = [row["email"] for row in conn.execute("""
+            SELECT i.email FROM rolewatch_control.invitations i
+            WHERE i.accepted_by IS NULL AND NOT EXISTS (
+                SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=i.email
+            ) ORDER BY i.email
+        """)]
     return {
         "workspaces": workspaces,
         "workspace_limit": open_signup_cap(),
+        "pending_invitations": pending_invitations,
         "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}
                       for provider in ("openai", "exa")},
     }

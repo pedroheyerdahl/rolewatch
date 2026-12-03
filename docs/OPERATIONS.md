@@ -29,8 +29,9 @@ Invite-only is the default. Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
 operator's immutable WorkOS user ID (`user_…`). After signing in to a
 registered workspace, choose **Admin** in the workspace menu. Select **Invite
 user**, enter the recipient's Google account email, and create the invitation.
-Copy the sign-in link and share it with the recipient. When the pilot is full,
-Rolewatch saves the approval and asks you to wait for an available slot. For a
+The recipient appears under **Pending invitations** until they first sign in.
+Copy the sign-in link from that section and share it with the recipient. When
+the pilot is full, Rolewatch saves the approval until a slot opens. For a
 blocked account, **View workspace** takes you to the existing access controls.
 The API checks the verified subject on every admin request. Search by email or
 WorkOS ID, open an account, and give a reason to block or unblock it. Each

@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { apiQuery, send } from './api-client';
+import { api, send } from './api-client';
 
 type Search = { phase: string; created_at: string; matches: number };
 type AdminAction = { blocked: boolean; admin_subject: string; reason: string; recorded_at: string };
@@ -26,13 +26,15 @@ type Workspace = {
 };
 
 type Usage = { calls: number; limit: number | null };
-type AdminData = {
+type AdminOverview = {
   workspaces: Workspace[];
   workspace_limit: number | null;
+  pending_invitations?: string[];
   providers: { openai: Usage; exa: Usage };
 };
+type AdminData = AdminOverview & { pending_invitations: string[]; at_capacity: boolean };
 
-const adminQuery = apiQuery<AdminData>('admin/workspaces');
+const adminQueryKey = ['admin/workspaces'] as const;
 const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
 const dateTime = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 const number = new Intl.NumberFormat('en');
@@ -52,44 +54,57 @@ function limit(used: number, cap: number | null) {
 
 type Invitation = { email: string } & (
   { status: 'blocked'; workspace_id: string }
-  | { status: 'ready' | 'waiting_for_capacity' | 'already_joined' | 'already_used' }
+  | { status: 'ready' }
+  | { status: 'waiting_for_capacity' }
+  | { status: 'already_joined' | 'already_used' }
 );
 
-const inviteMessages: Record<Invitation['status'], string> = {
-  ready: ' can now sign in with Google. Share this link with them.',
-  waiting_for_capacity: ' was approved. The pilot is full. Wait for an available slot before sharing the sign-in link.',
+const inviteMessages = {
   already_joined: ' already has access. They can use this link to sign in.',
   already_used: ' has an invitation that was already used.',
   blocked: ' has a blocked workspace. Unblock it to restore access.',
 };
 
-function InviteUser({ onViewWorkspace }: { onViewWorkspace: (id: string, email: string) => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const link = useRef<HTMLInputElement>(null);
-  const message = useRef<HTMLParagraphElement>(null);
-  const [email, setEmail] = useState('');
-  const [copyStatus, setCopyStatus] = useState('');
-  const invite = useMutation({
-    mutationFn: (email: string) => send<Invitation>('admin/invitations', 'POST', { email }),
-  });
-  const result = invite.data;
-  const blocked = result?.status === 'blocked' ? result : undefined;
-  const canShare = result?.status === 'ready' || result?.status === 'already_joined';
-
-  useEffect(() => {
-    if (result) (link.current ?? message.current)?.focus();
-  }, [result]);
-
+function CopyInviteLink() {
+  const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
   async function copyLink() {
-    if (!link.current) return;
     try {
-      await navigator.clipboard.writeText(link.current.value);
-      setCopyStatus('Link copied.');
+      await navigator.clipboard.writeText(new URL('/sign-in', window.location.origin).href);
+      setStatus('copied');
     } catch {
-      link.current?.select();
-      setCopyStatus('Copy the selected link.');
+      setStatus('manual');
     }
   }
+  return <>
+    <button type="button" className="quiet" onClick={copyLink}>Copy invite link</button>
+    <span role="status">{status === 'copied' ? 'Link copied.' : status === 'manual' ? 'Copy the sign-in link manually.' : ''}</span>
+    {status === 'manual' && <input className="pilot-invite-fallback" aria-label="Sign-in link" readOnly autoFocus
+      value={new URL('/sign-in', window.location.origin).href} onFocus={(event) => event.currentTarget.select()} />}
+  </>;
+}
+
+function InviteUser({ onSaved, onViewWorkspace }: {
+  onSaved: (result: Invitation) => void;
+  onViewWorkspace: (id: string, email: string) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const message = useRef<HTMLParagraphElement>(null);
+  const [email, setEmail] = useState('');
+  const invite = useMutation({
+    mutationFn: (email: string) => send<Invitation>('admin/invitations', 'POST', { email }),
+    onSuccess: (result) => {
+      if (result.status === 'ready' || result.status === 'waiting_for_capacity') {
+        dialog.current?.close();
+        onSaved(result);
+      }
+    },
+  });
+  const result = invite.data;
+  const feedback = result?.status === 'ready' || result?.status === 'waiting_for_capacity' ? undefined : result;
+
+  useEffect(() => {
+    if (feedback) message.current?.focus();
+  }, [feedback]);
 
   return <>
     <button type="button" onClick={() => dialog.current?.showModal()}>Invite user</button>
@@ -97,22 +112,16 @@ function InviteUser({ onViewWorkspace }: { onViewWorkspace: (id: string, email: 
       onCancel={(event) => { if (invite.isPending) event.preventDefault(); }} onClose={() => {
         invite.reset();
         setEmail('');
-        setCopyStatus('');
       }}>
       <h2 id="pilot-invite-title">Invite user</h2>
-      {result ? <>
-        <p ref={message} tabIndex={-1}><strong>{result.email}</strong>{inviteMessages[result.status]}</p>
-        {canShare && <label>Sign-in link <input ref={link} readOnly value={new URL('/sign-in', window.location.origin).href}
-          onFocus={(event) => event.currentTarget.select()} /></label>}
+      {feedback ? <>
+        <p ref={message} tabIndex={-1}><strong>{feedback.email}</strong>{inviteMessages[feedback.status]}</p>
         <div className="application-actions">
           <button type="button" className="quiet" onClick={() => dialog.current?.close()}>Done</button>
-          {canShare && <>
-            <button type="button" onClick={copyLink}>Copy invite link</button>
-            <span role="status">{copyStatus}</span>
-          </>}
-          {blocked && <button type="button" onClick={() => {
+          {feedback.status === 'already_joined' && <CopyInviteLink />}
+          {feedback.status === 'blocked' && <button type="button" onClick={() => {
             dialog.current?.close();
-            onViewWorkspace(blocked.workspace_id, blocked.email);
+            onViewWorkspace(feedback.workspace_id, feedback.email);
           }}>View workspace</button>}
         </div>
       </> : <form onSubmit={(event) => {
@@ -134,21 +143,41 @@ function InviteUser({ onViewWorkspace }: { onViewWorkspace: (id: string, email: 
 
 export function PilotAdmin() {
   const client = useQueryClient();
-  const { data, error, isPending, refetch } = useQuery({ ...adminQuery, retry: false });
+  const { data, error, isPending, refetch } = useQuery({
+    queryKey: adminQueryKey,
+    queryFn: async ({ signal }): Promise<AdminData> => {
+      const overview = await api<AdminOverview>(adminQueryKey[0], { signal });
+      let invitations = overview.pending_invitations;
+      if (invitations === undefined) {
+        // The web service can finish deploying before the API.
+        const cached = client.getQueryData<AdminData>(adminQueryKey);
+        const joined = new Set(overview.workspaces.map(workspace => workspace.email));
+        invitations = (cached?.pending_invitations ?? []).filter(email => !joined.has(email));
+      }
+      return {
+        ...overview,
+        pending_invitations: invitations,
+        at_capacity: overview.workspace_limit !== null && overview.workspaces.length >= overview.workspace_limit,
+      };
+    },
+    retry: false,
+  });
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState<string>();
   const [pending, setPending] = useState<Workspace>();
+  const [savedInvite, setSavedInvite] = useState<Invitation>();
   const [reason, setReason] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const actionButton = useRef<HTMLButtonElement | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const invitationsHeading = useRef<HTMLHeadingElement>(null);
   const change = useMutation({
     mutationFn: ({ row, reason }: { row: Workspace; reason: string }) => send<{ blocked: boolean }>(
       `admin/workspaces/${row.id}`, 'PATCH', { blocked: !row.blocked_at, reason },
     ),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: adminQuery.queryKey });
+      await client.invalidateQueries({ queryKey: adminQueryKey });
       dialog.current?.close();
     },
   });
@@ -157,7 +186,12 @@ export function PilotAdmin() {
     if (pending) dialog.current?.showModal();
   }, [pending]);
 
+  useEffect(() => {
+    if (savedInvite) invitationsHeading.current?.focus();
+  }, [savedInvite]);
+
   const query = search.trim().toLowerCase();
+  const invitations = data?.pending_invitations ?? [];
   const rows = data?.workspaces.filter(row => (
     (filter === 'all' || (filter === 'blocked') === Boolean(row.blocked_at))
     && (row.email?.toLowerCase().includes(query) || row.auth_subject.toLowerCase().includes(query))
@@ -166,7 +200,15 @@ export function PilotAdmin() {
   return <section className="pilot-admin" aria-labelledby="pilot-admin-title">
     <header className="app-toolbar pilot-admin-toolbar">
       <h1 id="pilot-admin-title">Pilot workspaces</h1>
-      {data && <InviteUser onViewWorkspace={(id, email) => {
+      {data && <InviteUser onSaved={(result) => {
+        client.setQueryData<AdminData>(adminQueryKey, (current) => current && {
+          ...current,
+          pending_invitations: [...new Set([result.email, ...current.pending_invitations])],
+          at_capacity: result.status === 'waiting_for_capacity',
+        });
+        setSavedInvite(result);
+        void client.invalidateQueries({ queryKey: adminQueryKey });
+      }} onViewWorkspace={(id, email) => {
         setSearch(email);
         setFilter('all');
         setSelected(id);
@@ -183,6 +225,12 @@ export function PilotAdmin() {
         <div><dt>OpenAI calls today</dt><dd>{limit(data.providers.openai.calls, data.providers.openai.limit)}</dd></div>
         <div><dt>Exa calls today</dt><dd>{limit(data.providers.exa.calls, data.providers.exa.limit)}</dd></div>
       </dl>
+      {invitations.length > 0 && <section className="panel pilot-pending-invitations" aria-labelledby="pending-invitations-title">
+        <h2 id="pending-invitations-title" ref={invitationsHeading} tabIndex={-1}>Pending invitations</h2>
+        <ul>{invitations.map(email => <li key={email}>{email}</li>)}</ul>
+        {data.at_capacity ? <p>The pilot is full. Share the link when a slot opens.</p>
+          : <div className="pilot-invite-actions"><CopyInviteLink /></div>}
+      </section>}
       <div className="pilot-admin-filters">
         <label>Find an account <input ref={searchInput} type="search" value={search} placeholder="Email or WorkOS ID"
           onChange={(event) => setSearch(event.target.value)} /></label>

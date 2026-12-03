@@ -565,6 +565,9 @@ blockquote { border-left:2px solid var(--evidence-line); padding-left:10px; marg
 .pilot-admin { container-type:inline-size; }
 .pilot-admin-toolbar { flex-wrap:wrap; margin-bottom:18px; }
 .pilot-invite-dialog strong { overflow-wrap:anywhere; }
+.pilot-pending-invitations ul { margin:8px 0 12px; padding-inline-start:20px; overflow-wrap:anywhere; }
+.pilot-invite-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.pilot-invite-fallback { width:100%; }
 .pilot-admin-limits { display:flex; flex-wrap:wrap; gap:10px 32px; margin:18px 0 24px; padding:12px 0; border-block:1px solid var(--line); }
 .pilot-admin-limits div { display:flex; align-items:baseline; gap:8px; }
 .pilot-admin-limits dt,.pilot-admin-detail dt,.pilot-admin-filters p,#pilot-admin-note { color:var(--muted); font-size:var(--text-control); }

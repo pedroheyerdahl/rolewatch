@@ -1,10 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from time import monotonic, sleep
 from types import SimpleNamespace
 
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from rolewatch import discovery, exa_client, store, worker
@@ -18,8 +20,10 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
     for email, headers in (("alice@example.test", alice), ("bob@example.test", bob)):
         store.allow_workspace_email(email)
         assert pilot_client.get("/api/session", headers=headers).status_code == 200
+    store.allow_workspace_email("legacy@example.test")
 
     path = "/api/admin/invitations"
+    workspaces = "/api/admin/workspaces"
     invite = {"email": "  New.User@Example.test  "}
     newcomer = token("user_new", "new.user@example.test")
     assert pilot_client.post(path, json=invite).status_code == 401
@@ -33,7 +37,11 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
         assert response.status_code == 200
         assert response.json() == {"email": "new.user@example.test", "status": "ready"}
 
+    assert pilot_client.get(workspaces, headers=alice).json()["pending_invitations"] == [
+        "legacy@example.test", "new.user@example.test",
+    ]
     assert pilot_client.get("/api/session", headers=newcomer).status_code == 200
+    assert pilot_client.get(workspaces, headers=alice).json()["pending_invitations"] == ["legacy@example.test"]
     assert pilot_client.post(path, headers=alice, json=invite).json()["status"] == "already_joined"
     changed_email = token("user_new", "changed@example.test")
     assert pilot_client.get("/api/session", headers=changed_email).status_code == 200
@@ -61,11 +69,37 @@ def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch
 
     invitation = pilot_client.post("/api/admin/invitations", headers=token(), json={"email": "evan@example.test"})
     assert invitation.json() == {"email": "evan@example.test", "status": "waiting_for_capacity"}
+    admin = pilot_client.get("/api/admin/workspaces", headers=token()).json()
+    assert admin["pending_invitations"] == ["evan@example.test"]
     assert sign_in("evan") == 409
     monkeypatch.delenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES")
     assert sign_in("evan") == 200
     for name, status in attempts.items():
         assert sign_in(name) == (200 if status == 200 else 403)
+
+
+def test_admin_lists_a_recipient_once_during_first_sign_in(pilot_client, token, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    alice, bob = token(), token("user_bob", "bob@example.test")
+    store.allow_workspace_email("alice@example.test")
+    store.allow_workspace_email("bob@example.test")
+    assert pilot_client.get("/api/session", headers=alice).status_code == 200
+    schema = store._workspace_schema(store.workspace_id_for_subject("user_alice"))
+
+    with ThreadPoolExecutor(max_workers=1) as pool, store.db() as conn:
+        # Hold the report after it has read the workspace list.
+        conn.execute(sql.SQL("LOCK TABLE {}.jobs IN ACCESS EXCLUSIVE MODE").format(sql.Identifier(schema)))
+        report = pool.submit(pilot_client.get, "/api/admin/workspaces", headers=alice)
+        deadline = monotonic() + 5
+        while not conn.execute("SELECT 1 FROM pg_locks WHERE relation=%s::regclass AND NOT granted",
+                               (f"{schema}.jobs",)).fetchone():
+            assert monotonic() < deadline, "the admin report did not reach the workspace details"
+            sleep(0.02)
+        assert pilot_client.get("/api/session", headers=bob).status_code == 200
+
+    data = report.result().json()
+    assert data["pending_invitations"] == ["bob@example.test"]
+    assert [workspace["email"] for workspace in data["workspaces"]] == ["alice@example.test"]
 
 
 def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token, monkeypatch):
