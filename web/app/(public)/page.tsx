@@ -50,7 +50,7 @@ export default async function Landing() {
             <h2 className="section-title" id="demo-title">From résumé to first matches</h2>
             <ol className="demo-steps">
               <li><strong>Import your résumé</strong><br />Review the profile Rolewatch drafts.</li>
-              <li><strong>Edit your search</strong><br />Confirm the work, location, and pay you want.</li>
+              <li><strong>Set your preferences</strong><br />Confirm the work, location, and pay you want.</li>
               <li><strong>Run your first search</strong><br />Open a match and see the evidence.</li>
             </ol>
           </div>
