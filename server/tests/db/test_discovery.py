@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
-from openai import APITimeoutError
+from openai import APIConnectionError, APITimeoutError, InternalServerError
 from psycopg.types.json import Jsonb
 
 import pytest
@@ -233,23 +233,30 @@ def test_jobgether_lookup_failure_keeps_its_category_after_resume(search_stack, 
     assert {"name": "Discovery agent", "error": "Exa search timed out", "category": "temporarily_unavailable"} in failures
 
 
-def test_discovery_model_timeout_keeps_board_results_and_reports_failure(search_stack, monkeypatch, conn):
+@pytest.mark.parametrize("error_type", [APITimeoutError, APIConnectionError, InternalServerError])
+def test_discovery_provider_failure_keeps_board_results_and_reports_source_issue(search_stack, monkeypatch, error_type):
     client, _ = search_stack
+    request = httpx.Request("POST", "https://api.openai.com/v1/responses")
+    if error_type is InternalServerError:
+        error = InternalServerError("Provider unavailable", response=httpx.Response(503, request=request), body=None)
+    else:
+        error = error_type(request=request)
     model = Mock()
     decide = model.with_structured_output.return_value.invoke
     decide.side_effect = [
         discovery.DiscoveryStep(queries=[discovery.DiscoveryQuery(scope="boards", query="Remote AI jobs")], inspect=[]),
-        APITimeoutError(httpx.Request("POST", "https://api.openai.com/v1/responses")),
+        error,
     ]
     monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k: model)
-    run = start_search(client, conn)
+    client.post("/api/runs", json={"kind": "search"}).raise_for_status()
 
-    worker.process_run(run)
+    assert worker.work_once(None)
 
     result = client.get("/api/runs").json()[0]
-    assert result["phase"] == "screening"
+    assert (result["phase"], result["pending_assessments"]) == ("screening", 1)
     assert result["postings"] == {"new": 1}
-    assert result["source_failures"] == [{"name": "Discovery agent", "error": "Discovery model timed out.",
+    message = "Discovery model timed out." if error_type is APITimeoutError else "Discovery model request failed."
+    assert result["source_failures"] == [{"name": "Discovery agent", "error": message,
                                           "category": "temporarily_unavailable"}]
 
 

@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from urllib.error import HTTPError, URLError
 
+from openai import APIConnectionError
+
 _context = ContextVar('telemetry_context', default={})
 _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'method', 'status',
            'reason', 'stage', 'outcome', 'duration_ms', 'seen', 'attempt', 'cost_usd',
@@ -68,7 +70,7 @@ def classify_failure(exc):
             or (isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError))
             or 'timeout' in type(exc).__name__.lower()):
         return 'timeout'
-    if isinstance(exc, (ConnectionError, URLError)) and not isinstance(exc, HTTPError):
+    if isinstance(exc, (APIConnectionError, ConnectionError, URLError)) and not isinstance(exc, HTTPError):
         return 'network_error'
     if isinstance(exc, DatabaseError):
         return 'database_error'
