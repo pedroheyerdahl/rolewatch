@@ -327,7 +327,9 @@ def copy_identity(posting):
     if evidence == "Not disclosed":
         evidence = posting.get("location") or evidence
     places = tuple(sorted({place.strip() for place in evidence.split("|")}))
-    return (board["url"], description, workplace, places, posting.get("salary"))
+    employment = posting_employment(raw)
+    employment_types = tuple(employment["types"]) if employment else ()
+    return (board["url"], description, workplace, places, posting.get("salary"), employment_types)
 
 
 def matching_copy(conn, posting):
