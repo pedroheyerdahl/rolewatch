@@ -61,14 +61,20 @@ def _ashby_description(raw):
     return format_description(fields)
 
 
+def ashby_address(item):
+    address = item.get("address")
+    if not isinstance(address, dict):
+        return {}
+    postal = address.get("postalAddress")
+    return postal if isinstance(postal, dict) else address
+
+
 def _ashby_places(raw):
     places = []
     for item in [raw, *(raw.get("secondaryLocations") or [])]:
         if not isinstance(item, dict) or not isinstance(item.get("location"), str):
             continue
-        address = item.get("address") if isinstance(item.get("address"), dict) else {}
-        postal = address.get("postalAddress") if isinstance(address.get("postalAddress"), dict) else address
-        label, country = item["location"], str(postal.get("addressCountry") or "")
+        label, country = item["location"], str(ashby_address(item).get("addressCountry") or "")
         # The address resolves a bare city. Beside a bare "Remote" it may only be the employer's.
         if country and country.casefold() not in label.casefold() and not _UNPLACED.fullmatch(label.casefold()):
             label = f"{label}, {country}"

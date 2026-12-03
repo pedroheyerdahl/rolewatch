@@ -219,9 +219,7 @@ def _normalize(source: dict, raw: dict) -> dict:
     labels, workplace, evidence = posting_location(kind, raw)
     facts = structured_source_facts(kind, raw)
     if kind == "greenhouse" and not workplace and facts.get("workplace"):
-        value = facts["workplace"][0]["value"]
-        if isinstance(value, str) and value.casefold() in ("remote", "hybrid", "onsite"):
-            workplace = value.casefold()
+        workplace = facts["workplace"][0]["value"]
     salary, salary_max = adapter.salary(raw)
     # Workable identifies an opening by its shortcode. Public links vary its case.
     stable_id = str(raw.get("id") or raw.get("shortcode") or "").strip().lower() or url
@@ -269,10 +267,7 @@ def structured_source_facts(kind, raw):
         for index, item in enumerate([raw, *(raw.get("secondaryLocations") or [])]):
             if not isinstance(item, dict):
                 continue
-            address = item.get("address") or {}
-            if not isinstance(address, dict):
-                address = {}
-            postal = address.get("postalAddress") if isinstance(address.get("postalAddress"), dict) else address
+            postal = feeds.ashby_address(item)
             path = "address.postalAddress" if index == 0 else f"secondaryLocations[{index - 1}].address"
             place("worksites", path, item.get("location"), postal.get("addressCountry"),
                   postal.get("addressRegion"), postal.get("addressLocality"))

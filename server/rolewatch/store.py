@@ -585,12 +585,12 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
             and current["pay_checked"] and "pay_input_ranges" not in raw
             and raw.get("updated_at") and raw["updated_at"] == current["revision"]):
         raw = {**raw, "pay_input_ranges": current["pay_input_ranges"]}
-        posting["raw"] = raw
-        posting["salary"] = current["salary"] or posting["salary"]
-    if facts := posting.get("source_facts") or structured_source_facts(kind, raw):
-        # A cached Greenhouse fetch may have added pay since this list row was normalized.
-        if kind == "greenhouse" and "pay_input_ranges" in raw:
-            facts = structured_source_facts(kind, raw)
+        posting.update(raw=raw, salary=current["salary"] or posting["salary"],
+                       source_facts=structured_source_facts(kind, raw))
+    facts = posting.get("source_facts")
+    if facts is None:
+        facts = structured_source_facts(kind, raw)
+    if facts:
         posting["source_facts"] = facts
     else:
         posting.pop("source_facts", None)

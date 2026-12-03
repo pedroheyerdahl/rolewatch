@@ -458,45 +458,6 @@ def test_web_first_then_active_board_does_not_thrash(conn, profile):
     assert conn.execute('SELECT posting FROM jobs WHERE id=%s', (canonical,)).fetchone()['posting']['description'] == 'Native content'
 
 
-def test_greenhouse_pay_survives_unchanged_refresh_after_web_first_ingestion(conn, profile):
-    from rolewatch import collector
-    from rolewatch.store import add_source
-
-    board = add_source(conn, "Fixture", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/pay-fixture/jobs")
-    raw = {"id": 100, "title": "Engineer",
-           "absolute_url": "https://job-boards.greenhouse.io/pay-fixture/jobs/100",
-           "content": "Build data systems.", "updated_at": "2026-12-01T00:00:00Z"}
-    ranges = [{"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD"}]
-    web = {"company": "Fixture", "title": "Engineer", "key": "web:pay-fixture",
-           "url": "https://fixture.com/careers/100", "application_url": raw["absolute_url"],
-           "description": "Build data systems."}
-    run = enqueue_run(conn, "live")
-    canonical, _, _ = ingest_posting(conn, web, profile, run)
-
-    def ingest(raw_data):
-        posting = collector._normalize(board, raw_data)
-        run_id = enqueue_run(conn, "live")
-        job, queued, _ = ingest_posting(conn, posting, profile, run_id)
-        record_presence(conn, board["id"], [job])
-        saved = conn.execute("SELECT current_version,posting FROM jobs WHERE id=%s", (job,)).fetchone()
-        return job, queued, saved
-
-    job, queued, initial = ingest({**raw, "pay_input_ranges": ranges})
-    assert job == canonical and queued
-    job, queued, unchanged = ingest(raw)
-    assert job == canonical and not queued
-    assert unchanged["current_version"] == initial["current_version"]
-    assert unchanged["posting"]["salary"] == "USD 100,000–120,000"
-    assert unchanged["posting"]["raw"]["pay_input_ranges"] == ranges
-    assert unchanged["posting"]["source_facts"]["pay"][0]["value"] == ranges
-    changed_raw = {**raw, "updated_at": "2026-12-02T00:00:00Z"}
-    _, queued, changed = ingest(changed_raw)
-    assert queued
-    assert changed["posting"]["salary"] == "Not disclosed"
-    assert "pay_input_ranges" not in changed["posting"]["raw"]
-    assert "pay" not in changed["posting"].get("source_facts", {})
-
-
 @pytest.fixture
 def web_posting():
     def opening(url, home):
@@ -629,39 +590,55 @@ def test_worker_recovery_requeues_interrupted_work_only(conn):
     ]
 
 
-def test_watched_greenhouse_probes_pay_after_title_triage_and_reuses_unchanged_details(search_stack, monkeypatch, conn):
-    from rolewatch import collector
-    from rolewatch.store import add_source
+def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(search_stack, monkeypatch, conn):
+    from rolewatch import collector, source_http
+    from rolewatch.store import add_source, profile_data
 
     board = add_source(conn, "Fixture", "greenhouse", "https://boards-api.greenhouse.io/v1/boards/fixture/jobs")
     raw = {"id": 100, "title": "AI Engineer", "absolute_url": "https://job-boards.greenhouse.io/fixture/jobs/100",
-           "content": "Build production AI systems.", "updated_at": "2026-12-02T00:00:00Z"}
+           "content": "Build production AI systems.", "updated_at": "2026-12-02T00:00:00Z",
+           "metadata": [{"name": "Workplace Type", "value": "Remote"}]}
     other = {**raw, "id": 101, "title": "Sales Manager",
              "absolute_url": "https://job-boards.greenhouse.io/fixture/jobs/101"}
+    web = {**POSTING, "key": "web:pay-fixture", "url": "https://fixture.com/careers/100",
+           "application_url": raw["absolute_url"]}
+    prior = enqueue_run(conn, "live")
+    canonical, _, _ = ingest_posting(conn, web, profile_data(conn), prior)
     ranges = [{"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD"}]
     calls = []
 
-    def enrich(source, posting):
-        calls.append(posting["raw"]["updated_at"])
-        return collector._normalize(source, {**posting["raw"], "pay_input_ranges": ranges})
+    def fetch(url):
+        calls.append(url)
+        if len(calls) > 1:
+            raise TimeoutError("detail unavailable")
+        return {"id": raw["id"], "pay_input_ranges": ranges}
 
     monkeypatch.setattr(worker, "collect", lambda source, **_: [collector._normalize(source, row) for row in (raw, other)])
     monkeypatch.setattr(worker, "triage_titles", lambda *_: {"Sales Manager"})
-    monkeypatch.setattr(worker, "enrich_greenhouse_pay", enrich)
+    monkeypatch.setattr(source_http, "fetch_json", fetch)
+
+    versions = []
     for revision in ("2026-12-02T00:00:00Z", "2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z"):
         raw["updated_at"] = revision
         run_id = enqueue_run(conn, "live")
         worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+        saved = conn.execute("""SELECT j.posting, a.input, a.version FROM jobs j JOIN assessments a ON j.current_version=a.version
+                                WHERE j.id=%s""", (canonical,)).fetchone()
+        versions.append(saved["version"])
+        posting = saved["input"]["posting"]
+        assert posting["url"] == raw["absolute_url"]
+        assert posting["workplace"] == "remote" and posting["salary_usd_max"] is None
+        assert "raw" not in posting
+        if revision.startswith("2026-12-02"):
+            assert posting["salary"] == "USD 100,000–120,000"
+            assert posting["source_facts"]["pay"] == [{"source": "pay_input_ranges", "value": ranges}]
+        else:
+            assert posting["salary"] == "Not disclosed"
+            assert "pay_input_ranges" not in saved["posting"]["raw"]
+            assert "pay" not in posting["source_facts"]
 
-    assert calls == ["2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z"]
-    saved = conn.execute("""SELECT j.posting, a.input FROM jobs j JOIN assessments a ON j.current_version=a.version
-                            JOIN job_sources s ON j.id=s.job_id WHERE s.source_id=%s""", (board["id"],)).fetchone()
-    assert saved["posting"]["raw"]["updated_at"] == "2026-12-03T00:00:00Z"
-    posting = saved["input"]["posting"]
-    assert posting["source_facts"]["pay"] == [{"source": "pay_input_ranges", "value": ranges}]
-    assert posting["salary"] == "USD 100,000–120,000"
-    assert posting["salary_usd_max"] is None
-    assert "raw" not in posting
+    assert versions[0] == versions[1] != versions[2]
+    assert calls == [board["url"] + "/100?pay_transparency=true"] * 2
 
 
 @pytest.mark.parametrize("whole_board", [False, True], ids=["partial", "full"])
@@ -859,14 +836,23 @@ def test_jev_location_replay_compares_only_posting_evidence(monkeypatch, conn, c
         url = f"https://jobs.example.com/{index}"
         posting = {**POSTING, "key": f"fixture:jev:{index}", "url": url,
                    "source_facts": source_facts}
-        assert version_posting(conn, posting, {"facts": [], "languages": [], "criteria": {"residence": "BR"}}, run_id)
+        profile = {"facts": ["private candidate evidence"], "languages": [], "criteria": {"residence": "BR"}}
+        assert version_posting(conn, posting, profile, run_id)
         result = {"location_scope": scope, "remote_evidence": {"source_url": evidence_url}}
         conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
                      (Jsonb(result), posting_id(posting)))
 
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
     monkeypatch.setattr(jev, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(jev, "probabilities", lambda *_: {"location_conflict": 0.1})
+    def respond(request, _timeout):
+        payload = json.loads(request.data)
+        state = json.loads(payload["state"])
+        assert state["residence_country"] == "Brazil"
+        assert state["posting"]["source_facts"] == source_facts
+        assert "private candidate evidence" not in payload["state"] and "raw" not in state["posting"]
+        return '{"answers":{"location_conflict":{"probability":0.1}}}'
+
+    monkeypatch.setattr(jev, "read_response", respond)
     monkeypatch.setattr(sys, "argv", ["jev", str(run_id), "--postings"])
     jev.main()
 

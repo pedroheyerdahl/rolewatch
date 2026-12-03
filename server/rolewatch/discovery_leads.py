@@ -174,7 +174,6 @@ def _reuse_refreshed_openings(run_id, board, leads, ats_redirects):
     return [lead for lead in leads if lead["url"] not in reused]
 
 
-
 def _record_removed_board(conn, run_id, leads):
     conn.execute("""UPDATE discovery_leads SET state='unverified',error='This board was removed from watched companies.'
                     WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
@@ -352,8 +351,8 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
         except CancelledError:
             raise
         except Exception as exc:
-            if _record_web_failure(run_id, exc, batch, leads[start + 10:], stop_failure=stop_failure):
-                return str(exc)[:200]
+            if failure := _record_web_failure(run_id, exc, batch, leads[start + 10:], stop_failure=stop_failure):
+                return failure
             continue
 
         # The exact ATS requisition is verified later, possibly after a worker restart.
@@ -416,17 +415,18 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (queued, run_id))
             if findings.postings.keys() - original or board_urls:
                 _update_seen(conn, run_id)
-        if crawl_failure and _record_web_failure(run_id, crawl_failure, batch, leads[start + 10:]):
-            return str(crawl_failure)[:200]
+        if crawl_failure and (failure := _record_web_failure(run_id, crawl_failure, batch, leads[start + 10:])):
+            return failure
 
 
 def _record_web_failure(run_id, exc, batch, remaining, *, stop_failure=None):
     stop = isinstance(exc, ExaError) and exc.stop
     failed = [*batch, *remaining] if stop else batch
     category = stop_failure.get("category", "failed") if stop_failure else source_failure_category(failure_reason(exc))
+    error = str(exc)[:200]
     with db() as conn:
         check_run_cancelled(conn, run_id, lock=True)
         conn.execute("""UPDATE discovery_leads SET state='board_unavailable',error=%s,failure_category=%s
                         WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
-                     (str(exc)[:200], category, run_id, [lead["url"] for lead in failed]))
-    return stop
+                     (error, category, run_id, [lead["url"] for lead in failed]))
+    return {"stop": True, "error": error, "category": category} if stop else None

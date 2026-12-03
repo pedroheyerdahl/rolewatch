@@ -1,4 +1,3 @@
-from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -7,41 +6,24 @@ from rolewatch import discovery_leads, exa, preferred, worker
 from rolewatch.store import enqueue_run
 
 
-def test_preferred_companies_get_independent_searches_and_resume(search_stack, monkeypatch, conn):
+@pytest.fixture
+def configure_preferred(search_stack, monkeypatch):
     client, _ = search_stack
-    criteria = client.get('/api/criteria').json()
-    assert client.put('/api/criteria', json={**criteria, 'preferred_employers': ['Alpha', 'Beta', 'Gamma']}).status_code == 200
-    monkeypatch.setattr(preferred, 'db', lambda: nullcontext(conn))
-    monkeypatch.setattr(discovery_leads, 'db', lambda: nullcontext(conn))
-    searches = []
-    def search(query, **kwargs):
-        searches.append((query, kwargs))
-        name = next(name for name in ['Alpha', 'Beta', 'Gamma'] if name in query)
-        return [{'url': f'https://{name.lower()}.example.com/jobs/engineer', 'title': f'Engineer at {name}', 'highlight': name}]
-    monkeypatch.setattr(exa, 'search', search)
-    monkeypatch.setattr(preferred, 'init_chat_model', lambda *a, **k: SimpleNamespace(
+    criteria = client.get("/api/criteria").json()
+
+    def configure(companies):
+        assert client.put("/api/criteria", json={**criteria, "preferred_employers": companies}).status_code == 200
+
+    monkeypatch.setattr(preferred, "init_chat_model", lambda *a, **k: SimpleNamespace(
         with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[1]))))
-    verified = []
-    monkeypatch.setattr(discovery_leads, 'verify_leads', lambda *a, **kw: verified.append(kw['urls']))
-    run_id = enqueue_run(conn, 'search')
-    run = conn.execute('SELECT * FROM runs WHERE id=%s', (run_id,)).fetchone()
-
-    preferred.search_companies(run)
-    preferred.search_companies(conn.execute('SELECT * FROM runs WHERE id=%s', (run_id,)).fetchone())
-
-    assert len(searches) == 3
-    assert all(any(name in query for query, _ in searches) for name in ['Alpha', 'Beta', 'Gamma'])
-    assert all(len(urls) == 1 for urls in verified)
-    receipts = conn.execute('SELECT sources FROM runs WHERE id=%s', (run_id,)).fetchone()['sources']
-    assert len([item for item in receipts if item['id'].startswith('preferred:')]) == 3
+    return configure
 
 
-def test_one_failed_company_does_not_prevent_other_preferred_searches(search_stack, monkeypatch, conn):
+def test_one_failed_company_does_not_prevent_other_preferred_searches(search_stack, configure_preferred, monkeypatch, conn):
     from rolewatch.exa_client import ExaError
 
     client, _ = search_stack
-    criteria = client.get('/api/criteria').json()
-    client.put('/api/criteria', json={**criteria, 'preferred_employers': ['Alpha', 'Beta', 'Blocked']})
+    configure_preferred(["Alpha", "Beta", "Blocked"])
     client.put('/api/companies/block', json={'name': 'Blocked', 'blocked': True})
     calls = []
     def search(query, **kwargs):
@@ -60,15 +42,11 @@ def test_one_failed_company_does_not_prevent_other_preferred_searches(search_sta
     assert [(item['name'], item['state']) for item in receipts] == [('Alpha', 'error'), ('Beta', 'ok')]
 
 
-def test_preferred_company_resumes_verification_without_repeating_search(search_stack, monkeypatch, conn):
-    client, _ = search_stack
-    criteria = client.get('/api/criteria').json()
-    client.put('/api/criteria', json={**criteria, 'preferred_employers': ['Alpha']})
+def test_preferred_company_resumes_verification_without_repeating_search(configure_preferred, monkeypatch, conn):
+    configure_preferred(["Alpha"])
     calls = []
     monkeypatch.setattr(exa, 'search', lambda *a, **kw: calls.append(a[0]) or [
         {'url': 'https://alpha.example.com/jobs/engineer', 'title': 'Engineer at Alpha', 'highlight': 'Alpha'}])
-    monkeypatch.setattr(preferred, 'init_chat_model', lambda *a, **k: SimpleNamespace(
-        with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[1]))))
     attempts = []
     def verify(*args, **kwargs):
         attempts.append(kwargs['urls'])
@@ -86,13 +64,11 @@ def test_preferred_company_resumes_verification_without_repeating_search(search_
 
 
 @pytest.mark.parametrize("discovery_path", ["search", "careers_subpages"])
-def test_preferred_employer_opening_reaches_screening(search_stack, monkeypatch, conn, discovery_path):
+def test_preferred_employer_opening_reaches_screening(configure_preferred, monkeypatch, conn, discovery_path):
     from psycopg.types.json import Jsonb
     from tests.search_fixtures import employer_pages
 
-    client, _ = search_stack
-    criteria = client.get('/api/criteria').json()
-    client.put('/api/criteria', json={**criteria, 'preferred_employers': ['Alpha']})
+    configure_preferred(["Alpha"])
     url = 'https://alpha.com/jobs/data-engineer'
     leads = [{'url': url, 'title': 'Data Engineer at Alpha', 'highlight': 'Build data pipelines.'}]
     if discovery_path == "careers_subpages":
@@ -100,7 +76,10 @@ def test_preferred_employer_opening_reaches_screening(search_stack, monkeypatch,
             VALUES ('prior-alpha', 'Engineer', 'Alpha', 'https://alpha.com/jobs/prior', 'v1', %s)""",
             (Jsonb({"key": "web:prior", "raw": {"publisher": {"homepage": "https://alpha.com/", "links": [
                 {"from": "https://alpha.com/jobs", "url": "https://alpha.com/jobs/prior"}]}}}),))
-        monkeypatch.setattr(exa, 'search', lambda *a, **kw: [])
+        def search(query, **kwargs):
+            assert kwargs == {"open_web": False, "site": "alpha.com", "include_job_boards": True}
+            return []
+        monkeypatch.setattr(exa, 'search', search)
         def browse_index(index, terms):
             assert index == "https://alpha.com/jobs"
             assert terms
@@ -108,8 +87,6 @@ def test_preferred_employer_opening_reaches_screening(search_stack, monkeypatch,
         monkeypatch.setattr(exa, 'career_subpages', browse_index)
     else:
         monkeypatch.setattr(exa, 'search', lambda *a, **kw: leads)
-    monkeypatch.setattr(preferred, 'init_chat_model', lambda *a, **k: SimpleNamespace(
-        with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[1]))))
     monkeypatch.setattr(discovery_leads, 'get_live_pages', employer_pages({
         url: ('Build data pipelines. [Apply now](/apply)', 'Data Engineer | Alpha')}))
     run_id = enqueue_run(conn, 'search')
@@ -124,29 +101,9 @@ def test_preferred_employer_opening_reaches_screening(search_stack, monkeypatch,
     assert any(item['id'].startswith('preferred:') and item['id'].endswith(':pages') for item in sources)
 
 
-def test_preferred_search_reuses_a_verified_employer_homepage(search_stack, monkeypatch, conn):
-    from psycopg.types.json import Jsonb
-
-    client, _ = search_stack
-    criteria = client.get('/api/criteria').json()
-    client.put('/api/criteria', json={**criteria, 'preferred_employers': ['Alpha']})
-    conn.execute('''INSERT INTO jobs(id,title,company,url,current_version,posting)
-        VALUES ('known-alpha', 'Engineer', 'Alpha', 'https://alpha.com/jobs/1', 'v1', %s)''',
-        (Jsonb({'key': 'web:alpha', 'raw': {'publisher': {'homepage': 'https://www.alpha.com/'}}}),))
-    calls = []
-    monkeypatch.setattr(exa, 'search', lambda query, **kwargs: calls.append(kwargs) or [])
-    run_id = enqueue_run(conn, 'search')
-
-    preferred.search_companies(conn.execute('SELECT * FROM runs WHERE id=%s', (run_id,)).fetchone())
-
-    assert calls == [{'open_web': False, 'site': 'alpha.com', 'include_job_boards': True}]
-
-
-def test_company_budget_rotates_to_unsearched_employers(search_stack, monkeypatch, conn):
-    client, _ = search_stack
-    criteria = client.get('/api/criteria').json()
+def test_company_budget_rotates_to_unsearched_employers(configure_preferred, monkeypatch, conn):
     names = [f'Company {index}' for index in range(7)]
-    client.put('/api/criteria', json={**criteria, 'preferred_employers': names})
+    configure_preferred(names)
     queries = []
     monkeypatch.setattr(exa, 'search', lambda query, **kwargs: queries.append(query) or [])
     first = enqueue_run(conn, 'live')
@@ -158,35 +115,43 @@ def test_company_budget_rotates_to_unsearched_employers(search_stack, monkeypatc
     assert all(any(f'"{name}"' in query for query in queries) for name in names)
 
 
-def test_provider_stop_records_other_attempts_without_more_provider_calls(search_stack, monkeypatch, conn):
-    from rolewatch.exa_client import ExaError
+@pytest.mark.parametrize("stage", ["search", "verification"])
+def test_provider_stop_keeps_unattempted_companies_due(configure_preferred, monkeypatch, conn, stage):
+    from rolewatch.exa_client import ContentsError, ExaError
 
-    client, _ = search_stack
-    criteria = client.get('/api/criteria').json()
-    client.put('/api/criteria', json={**criteria, 'preferred_employers': ['Alpha', 'Beta', 'Gamma']})
+    configure_preferred(["Alpha", "Beta", "Gamma"])
     calls = []
-    def stopped(query, **kwargs):
+
+    def search(query, **kwargs):
         calls.append(query)
-        raise ExaError('Rate limit', stop=True)
-    monkeypatch.setattr(exa, 'search', stopped)
-    run_id = enqueue_run(conn, 'live')
-    preferred.search_companies(conn.execute('SELECT * FROM runs WHERE id=%s', (run_id,)).fetchone())
+        if stage == "search":
+            raise ExaError("Rate limit", stop=True)
+        return [{"url": "https://alpha.com/jobs/engineer", "title": "Data Engineer", "highlight": ""}]
 
-    receipts = conn.execute('SELECT sources FROM runs WHERE id=%s', (run_id,)).fetchone()['sources']
+    def verify(_urls):
+        raise ContentsError("Rate limit", stop=True)
+
+    monkeypatch.setattr(exa, "search", search)
+    monkeypatch.setattr(discovery_leads, "get_live_pages", verify)
+    run_id = enqueue_run(conn, "live")
+    run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
+    preferred.search_companies(run)
+    preferred.search_companies(run)
+
+    receipts = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
     assert len(calls) == 1
-    assert len(receipts) == 3
-    assert all(item['state'] == 'error' for item in receipts)
+    alpha, = [receipt for receipt in receipts if not receipt["id"].endswith(":pages")]
+    assert alpha["name"] == "Alpha" and alpha["stop"]
+    assert alpha["state"] == ("error" if stage == "search" else "partial")
 
 
-def test_optional_index_rate_limit_keeps_successful_ats_search(search_stack, monkeypatch, conn):
+def test_optional_index_rate_limit_keeps_successful_ats_search(configure_preferred, monkeypatch, conn):
     from psycopg.types.json import Jsonb
 
     from rolewatch.collector import _normalize
     from rolewatch.exa_client import ContentsError
 
-    client, _ = search_stack
-    criteria = client.get("/api/criteria").json()
-    client.put("/api/criteria", json={**criteria, "preferred_employers": ["Alpha", "Beta"]})
+    configure_preferred(["Alpha", "Beta"])
     conn.execute("""INSERT INTO jobs (id,title,company,url,current_version,posting)
         VALUES ('prior-alpha', 'Engineer', 'Alpha', 'https://alpha.com/jobs/prior', 'v1', %s)""",
         (Jsonb({"key": "web:prior", "raw": {"publisher": {"homepage": "https://alpha.com/", "links": [
@@ -205,8 +170,6 @@ def test_optional_index_rate_limit_keeps_successful_ats_search(search_stack, mon
 
     monkeypatch.setattr(exa, "search", search)
     monkeypatch.setattr(exa, "career_subpages", throttled)
-    monkeypatch.setattr(preferred, "init_chat_model", lambda *a, **k: SimpleNamespace(
-        with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[1]))))
     monkeypatch.setattr(discovery_leads, "collect", lambda board, **_: [
         _normalize(board, {"id": "engineer", "text": "Data Engineer", "hostedUrl": opening,
                            "descriptionPlain": "Build data pipelines."})])
@@ -216,21 +179,19 @@ def test_optional_index_rate_limit_keeps_successful_ats_search(search_stack, mon
     assert len(calls) == 1
     assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s",
                         (run_id, opening)).fetchone() == {"state": "verified"}
-    alpha, beta = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
+    alpha, = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
     assert (alpha["state"], alpha["category"], alpha["urls"]) == ("partial", "rate_limited", [opening])
-    assert (beta["state"], beta["category"]) == ("error", "rate_limited")
 
 
 @pytest.mark.parametrize("removed", [False, True], ids=["new-board", "removed-board"])
-def test_preferred_discovery_watches_ats_only_employer_from_live_publisher_path(search_stack, monkeypatch, conn, removed):
+def test_preferred_discovery_watches_ats_only_employer_from_live_publisher_path(search_stack, configure_preferred, monkeypatch, conn, removed):
     import json
 
     from rolewatch import web_postings
     from rolewatch.store import add_source
 
     client, _ = search_stack
-    criteria = client.get("/api/criteria").json()
-    client.put("/api/criteria", json={**criteria, "preferred_employers": ["Alpha"]})
+    configure_preferred(["Alpha"])
     home, careers = "https://alpha.com/", "https://alpha.com/careers"
     board = "https://jobs.lever.co/alpha"
     board_url = "https://api.lever.co/v0/postings/alpha"
@@ -242,8 +203,6 @@ def test_preferred_discovery_watches_ats_only_employer_from_live_publisher_path(
         careers: web_postings.LivePage(careers, "Open positions", "Alpha Careers", (("View jobs", board),)),
     }
     monkeypatch.setattr(exa, "search", lambda *a, **kw: [{"url": home, "title": "Alpha", "highlight": ""}])
-    monkeypatch.setattr(preferred, "init_chat_model", lambda *a, **k: SimpleNamespace(
-        with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[1]))))
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {u: pages[u] for u in urls if u in pages})
 
     def read(messages):
@@ -266,15 +225,13 @@ def test_preferred_discovery_watches_ats_only_employer_from_live_publisher_path(
 
 
 @pytest.mark.parametrize("fresh", [True, False], ids=["current-refresh", "stale-presence"])
-def test_preferred_discovery_reuses_only_fresh_exact_openings(search_stack, monkeypatch, conn, fresh):
+def test_preferred_discovery_reuses_only_fresh_exact_openings(configure_preferred, monkeypatch, conn, fresh):
     from psycopg.types.json import Jsonb
 
     from rolewatch.collector import _normalize
     from rolewatch.store import add_source, ingest_posting, profile_data, record_presence
 
-    client, _ = search_stack
-    criteria = client.get("/api/criteria").json()
-    client.put("/api/criteria", json={**criteria, "preferred_employers": ["Alpha"]})
+    configure_preferred(["Alpha"])
     board = add_source(conn, "Alpha", "lever", "https://api.lever.co/v0/postings/alpha")
     opening = "https://jobs.lever.co/alpha/engineer"
     posting = _normalize(board, {"id": "engineer", "text": "Data Engineer", "hostedUrl": opening,
@@ -289,8 +246,6 @@ def test_preferred_discovery_reuses_only_fresh_exact_openings(search_stack, monk
     monkeypatch.setattr(discovery_leads, "collect", collect)
     monkeypatch.setattr(worker, "triage_titles", lambda *args: set())
     monkeypatch.setattr(exa, "search", lambda *a, **kw: [{"url": opening, "title": "Data Engineer", "highlight": ""}])
-    monkeypatch.setattr(preferred, "init_chat_model", lambda *a, **k: SimpleNamespace(
-        with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[1]))))
     if not fresh:
         prior = enqueue_run(conn, "live")
         job_id, _, _ = ingest_posting(conn, posting, profile_data(conn), prior)

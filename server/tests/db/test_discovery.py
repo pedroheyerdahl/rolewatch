@@ -348,36 +348,27 @@ def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_histo
     assert job_id in {job["id"] for job in listed["jobs"]}
 
 
-def test_recent_board_results_reach_the_agent_with_a_full_web_backlog(search_stack, monkeypatch, conn):
+@pytest.mark.parametrize(("backlog", "backlog_step", "opening", "opening_step"), [
+    ("candidate", "00", "pending", "01"),
+    ("known", "01", "candidate", "00"),
+], ids=["recent-board-opening", "uninspected-lead"])
+def test_discovery_agent_prioritizes_actionable_leads_under_backlog(
+    search_stack, monkeypatch, conn, backlog, backlog_step, opening, opening_step,
+):
     client, calls = search_stack
     run = start_search(client, conn)
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls: {})
     conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
-        SELECT %s,'https://example.test/jobs/' || number,'Older lead','','agent:step:00','candidate'
-        FROM generate_series(1, 66) AS number""", (run["id"],))
+        SELECT %s,'https://example.test/jobs/' || number,'Backlog','','agent:step:' || %s,%s
+        FROM generate_series(1, 66) AS number""", (run["id"], backlog_step, backlog))
     conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
-        VALUES (%s,%s,'Latest board opening','','agent:step:01','pending')""", (run["id"], POSTING["url"]))
+        VALUES (%s,%s,'Actionable opening','','agent:step:' || %s,%s)""",
+        (run["id"], POSTING["url"], opening_step, opening))
 
     discovery.run_search_agent(run["id"], [])
     leads = calls["steps"][0]["leads"]
     assert len(leads) == 64
-    assert any(lead["title"] == "Latest board opening" and lead["state"] == "pending" for lead in leads)
-
-
-def test_uninspected_candidates_remain_visible_when_recent_results_are_already_known(search_stack, monkeypatch, conn):
-    client, calls = search_stack
-    run = start_search(client, conn)
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda _urls: {})
-    conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
-        SELECT %s,'https://example.test/jobs/' || number,'Already known','','agent:step:01','known'
-        FROM generate_series(1, 66) AS number""", (run["id"],))
-    conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
-        VALUES (%s,'https://example.test/interesting','Uninspected opening','','agent:step:00','candidate')""",
-        (run["id"],))
-
-    discovery.run_search_agent(run["id"], [])
-
-    assert any(lead["title"] == "Uninspected opening" for lead in calls["steps"][0]["leads"])
+    assert any(lead["title"] == "Actionable opening" and lead["state"] == opening for lead in leads)
 
 
 def test_preferred_inspection_debits_initial_pages_and_keeps_general_budget(search_stack, monkeypatch, conn):

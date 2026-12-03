@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from langchain.chat_models import init_chat_model
 from openai import APIError
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from . import discovery_leads, exa
@@ -65,6 +66,8 @@ def search_companies(run):
         receipt_id = company_ids[company]
         receipt = completed.get(receipt_id)
         if receipt is None:
+            if stopped:
+                break
             with db() as conn:
                 check_run_cancelled(conn, run["id"])
                 known = conn.execute("""SELECT posting#>'{raw,publisher}' AS publisher FROM jobs
@@ -80,22 +83,18 @@ def search_companies(run):
             query = f'{work} jobs at "{company}" {geography}'
             receipt = {"id": receipt_id, "name": company, "state": "ok", "seen": 0, "urls": []}
             try:
-                if stopped:
-                    receipt.update(state="error", error=stopped["error"], category=stopped["category"], stop=True)
-                    results = []
-                else:
-                    results = exa.search(query, open_web=not site, site=site, include_job_boards=bool(site))
-                    if indexes:
-                        try:
-                            from_index = exa.career_subpages(indexes[-1], terms)
-                        except ExaError as error:
-                            receipt.update(state="partial" if results else "error", error=str(error)[:250],
-                                           category=source_failure_category(failure_reason(error)))
-                            if error.stop:
-                                receipt["stop"] = True
-                                stopped = receipt
-                        else:
-                            results = list({lead["url"]: lead for lead in [*from_index, *results]}.values())
+                results = exa.search(query, open_web=not site, site=site, include_job_boards=bool(site))
+                if indexes:
+                    try:
+                        from_index = exa.career_subpages(indexes[-1], terms)
+                    except ExaError as error:
+                        receipt.update(state="partial" if results else "error", error=str(error)[:250],
+                                       category=source_failure_category(failure_reason(error)))
+                        if error.stop:
+                            receipt["stop"] = True
+                            stopped = receipt
+                    else:
+                        results = list({lead["url"]: lead for lead in [*from_index, *results]}.values())
                 if results:
                     payload = {"company": company, "work": work, "results": [
                         {"id": i, **result} for i, result in enumerate(results, 1)]}
@@ -115,9 +114,16 @@ def search_companies(run):
             with db() as conn:
                 discovery_leads.save_discovery(conn, run["id"], receipts, receipt, leads)
         if receipt["urls"]:
-            discovery_leads.verify_leads(run["id"], stopped, urls=receipt["urls"], receipts=receipts,
-                                         inspection_limit=8, inspection_receipt_id=receipt_id + ":pages",
-                                         preferred_company=company)
+            failure = discovery_leads.verify_leads(
+                run["id"], stopped, urls=receipt["urls"], receipts=receipts, inspection_limit=8,
+                inspection_receipt_id=receipt_id + ":pages", preferred_company=company,
+            )
+            if failure and not stopped:
+                stopped = failure
+                receipt.update(state="partial", **failure)
+                with db() as conn:
+                    check_run_cancelled(conn, run["id"], lock=True)
+                    conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run["id"]))
 
     # The page reader may discover ATS links that were not among the selected URLs.
     # A live update has no later broad-discovery pass to verify those requisitions.
