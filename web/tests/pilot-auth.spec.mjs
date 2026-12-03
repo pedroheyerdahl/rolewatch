@@ -53,6 +53,24 @@ test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', a
   await expect(page.getByRole('main').getByRole('alert')).toContainText('Use the Google account that received your Rolewatch invitation.');
 });
 
+test('successful sign-in lands in the workspace', async ({ page, baseURL }) => {
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  const startPath = await page.getByRole('link', { name: 'Continue with Google' }).getAttribute('href');
+  const start = await page.request.get(startPath, { maxRedirects: 0 });
+  expect(start.status()).toBe(307);
+  const authorization = new URL(start.headers().location);
+  const callback = new URL('/auth/callback', baseURL);
+  expect(authorization.searchParams.get('redirect_uri')).toBe(callback.href);
+  const state = authorization.searchParams.get('state');
+  expect(state).toBeTruthy();
+  callback.searchParams.set('state', state);
+  callback.searchParams.set('code', 'browser-test-code');
+  await page.goto(callback.href);
+  await expect(page).toHaveURL(new URL('/app', baseURL).href);
+  await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+});
+
 test('Railway returns 503 when WorkOS is disabled', async ({ request }) => {
   test.skip(!unconfiguredOrigin, 'Requires the unconfigured Railway fixture');
 

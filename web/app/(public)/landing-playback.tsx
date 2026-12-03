@@ -14,8 +14,18 @@ export function LandingPlayback() {
       const pause = frame.querySelector<HTMLButtonElement>('.pause')!;
       const media = video.parentElement!;
       let inView = false;
-      let paused = false;
+      let control: 'playing' | 'paused' | 'blocked' | undefined;
       let clip = '';
+
+      function setControl(next: NonNullable<typeof control>) {
+        control = next;
+        pause.dataset.paused = String(next !== 'playing');
+        const label = next === 'blocked' ? 'Play walkthrough'
+          : next === 'paused' ? 'Resume walkthrough' : 'Pause walkthrough';
+        pause.setAttribute('aria-label', label);
+        pause.title = label;
+        pause.hidden = motion.matches;
+      }
 
       function updatePlayback() {
         const appearance = document.documentElement.dataset.appearance;
@@ -26,8 +36,8 @@ export function LandingPlayback() {
         sources[0].srcset = sources[1].srcset = poster('phone');
         sources[2].srcset = poster('desktop');
         frame.querySelector<HTMLImageElement>('picture img')!.src = poster('desktop');
-        pause.hidden = motion.matches || !clip;
-        if (!inView || document.hidden || motion.matches || paused) {
+        pause.hidden = motion.matches || !control;
+        if (!inView || document.hidden || motion.matches || control === 'paused' || control === 'blocked') {
           video.pause();
           if (motion.matches) media.dataset.playing = 'false';
           return;
@@ -38,19 +48,17 @@ export function LandingPlayback() {
           media.dataset.playing = 'false';
           video.src = `/landing/${frame.dataset.demo === 'management' ? 'management-' : ''}${clip}.mp4`;
         }
-        if (!video.paused) media.dataset.playing = 'true';
-        void video.play().catch(() => {});
+        if (!video.paused) return;
+        void video.play().catch((error: DOMException) => {
+          if (error.name === 'NotAllowedError' && clip === next && control !== 'paused') setControl('blocked');
+        });
       }
       function onPlaying() {
         media.dataset.playing = String(!motion.matches);
-        pause.hidden = motion.matches;
+        setControl('playing');
       }
       function togglePause() {
-        paused = !paused;
-        pause.dataset.paused = String(paused);
-        const label = paused ? 'Resume walkthrough' : 'Pause walkthrough';
-        pause.setAttribute('aria-label', label);
-        pause.title = label;
+        setControl(control === 'playing' ? 'paused' : 'playing');
         updatePlayback();
       }
       video.addEventListener('playing', onPlaying);

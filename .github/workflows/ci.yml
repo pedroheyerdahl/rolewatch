@@ -76,7 +76,10 @@ jobs:
             -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE=workos \
             -e ROLEWATCH_AUTH_CALLBACK_URL=http://localhost:3140/auth/callback \
             -e WORKOS_CLIENT_ID=client_test -e WORKOS_ISSUER=https://api.workos.com/ \
-            -e WORKOS_COOKIE_PASSWORD=rolewatch-ci-fixture-cookie-password web
+            -e WORKOS_COOKIE_PASSWORD=rolewatch-ci-fixture-cookie-password \
+            -e WORKOS_API_HOSTNAME=127.0.0.1 -e WORKOS_API_PORT=3143 -e WORKOS_API_HTTPS=false \
+            -e API_ORIGIN=http://127.0.0.1:3143 \
+            web sh -c 'node tests/fixtures/workos.mjs & exec npm start'
           docker compose run -d --no-deps -p 127.0.0.1:3141:3000 \
             -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE= web
           curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \

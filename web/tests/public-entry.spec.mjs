@@ -19,6 +19,30 @@ test('the root shows the landing page and opens the workspace at /app', async ({
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
 
+test('both walkthroughs can start manually when the browser blocks autoplay', async ({ page }) => {
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    let clicked = false;
+    document.addEventListener('click', () => { clicked = true; }, true);
+    HTMLMediaElement.prototype.play = function () {
+      return clicked ? play.call(this) : Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'));
+    };
+  });
+  for (const name of ['Rolewatch setup and first search recording', 'Rolewatch match and application management recording']) {
+    await page.goto('/');
+    const demo = page.getByRole('figure', { name });
+    const video = demo.locator('video');
+    await video.scrollIntoViewIfNeeded();
+    const start = demo.getByRole('button', { name: 'Play walkthrough', exact: true });
+    await expect(start).toBeVisible();
+    await start.click();
+    await expect.poll(() => video.evaluate(element => element.currentTime)).toBeGreaterThan(0);
+    await demo.getByRole('button', { name: 'Pause walkthrough', exact: true }).click();
+    await expect(video).toHaveJSProperty('paused', true);
+    await expect(demo.getByRole('button', { name: 'Resume walkthrough', exact: true })).toBeVisible();
+  }
+});
+
 test('old landing and workspace links redirect without losing their query parameters', async ({ request }) => {
   for (const [from, to] of [['/welcome?utm_source=test', '/?utm_source=test'], ['/?view=criteria&onboarding=1', '/app?view=criteria&onboarding=1']]) {
     const response = await request.get(from, { maxRedirects: 0 });
