@@ -22,6 +22,7 @@ services:
     environment:
       DATABASE_URL: postgresql://rolewatch:rolewatch@db:5432/rolewatch
       ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
+      ROLEWATCH_DAILY_SCREENING_CALLS: ${ROLEWATCH_DAILY_SCREENING_CALLS:-}
       WORKOS_CLIENT_ID: ${WORKOS_CLIENT_ID:-}
       WORKOS_ISSUER: ${WORKOS_ISSUER:-}
       WORKOS_JWKS_URL: ${WORKOS_JWKS_URL:-}
@@ -44,6 +45,7 @@ services:
     environment:
       DATABASE_URL: postgresql://rolewatch:rolewatch@db:5432/rolewatch
       ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
+      ROLEWATCH_DAILY_SCREENING_CALLS: ${ROLEWATCH_DAILY_SCREENING_CALLS:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       EXA_API_KEY: ${EXA_API_KEY:-}
       ROLEWATCH_JEV_SHADOW: ${ROLEWATCH_JEV_SHADOW:-}

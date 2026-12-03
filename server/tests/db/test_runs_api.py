@@ -140,7 +140,9 @@ def test_budget_deferrals_wait_for_capacity_across_utc_days(api_client, conn, pr
                             (fresh_id,)).fetchone()
     assert deferred == {"state": "queued", "attempts": 0, "error": store.SCREENING_BUDGET_DEFERRED, "retry_at": None}
 
-    conn.execute("UPDATE screening_usage SET used=100")
+    raised_limit = worker.DAILY_SCREENING_CALLS + 1
+    monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", raised_limit)
+    monkeypatch.setattr(api, "DAILY_SCREENING_CALLS", raised_limit)
     available, = api_client.get("/api/runs").json()
     assert available["screening_budget_deferred"] == 0
     assert available["screening_resumes_at"] is None
