@@ -54,7 +54,7 @@
 .demo-media[data-playing='true'] video { opacity: 1; }
 .engine { border-top: 1px solid var(--line); padding-block: clamp(50px,7.5vw,115px); }
 
-.closing { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 20px 42px; margin-bottom: clamp(36px,6vw,88px); padding: clamp(23px,4.7vw,61px); border: 1px solid var(--line); border-radius: var(--radius-frame); background: var(--sidebar); }
+.closing { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 20px 42px; margin-bottom: clamp(36px,6vw,88px); }
 @media (max-width: 780px) {
   .demo-grid { grid-template-columns: 1fr; }
   .demo-steps { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 12px; margin-top: 14px; }
