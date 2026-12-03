@@ -41,7 +41,7 @@ CONCURRENT_ASSESSMENTS = 4
 CONCURRENT_WORKSPACES = 2
 CHECKPOINT_PRUNE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
-GREENHOUSE_PAY_DETAILS_PER_BOARD = 5
+GREENHOUSE_PAY_DETAILS_PER_RUN = 5
 
 
 def reserve_screening_call(assessment_version=None):
@@ -149,12 +149,18 @@ def enrich_board_pay(run_id, source, postings, skipped):
                 and cached.get(str(raw.get("id"))) != revision):
             targets.append(posting)
     # Rotate candidates across runs so a bad detail endpoint cannot starve a board.
-    shortlist = nsmallest(GREENHOUSE_PAY_DETAILS_PER_BOARD, targets,
+    shortlist = nsmallest(GREENHOUSE_PAY_DETAILS_PER_RUN, targets,
                          key=lambda posting: digest([str(run_id), posting["key"]]))
     enriched = {}
     for posting in shortlist:
         with db() as conn:
-            check_run_cancelled(conn, run_id)
+            check_run_cancelled(conn, run_id, lock=True)
+            # A restart still counts reads attempted before the board receipt was saved.
+            reserved = conn.execute("""UPDATE runs SET greenhouse_pay_reads=greenhouse_pay_reads+1
+                WHERE id=%s AND greenhouse_pay_reads < %s RETURNING id""",
+                (run_id, GREENHOUSE_PAY_DETAILS_PER_RUN)).fetchone()
+            if reserved is None:
+                break
         try:
             enriched[posting["key"]] = enrich_greenhouse_pay(source, posting)
         except (OSError, ValueError) as error:

@@ -338,7 +338,7 @@ def enrich_greenhouse_pay(source, posting):
     identifier = str(raw.get("id") or "")
     if not identifier.isdecimal():
         raise ValueError("Invalid Greenhouse posting ID")
-    detail = source_http.fetch_json(f"{source_url}/{identifier}?pay_transparency=true")
+    detail = source_http.fetch_json(f"{source_url}/{identifier}?pay_transparency=true", timeout=5, max_bytes=2_000_000)
     if not isinstance(detail, dict) or str(detail.get("id")) != identifier:
         raise ValueError("Invalid Greenhouse posting detail")
     merged = {**raw, "pay_input_ranges": detail.get("pay_input_ranges")}

@@ -114,8 +114,8 @@ The migration uses the most recent result for jobs already awaiting a recheck.
 After the upgrade, Rolewatch remembers the result that was active when it queued
 the new version and records whether cancelled searches finished collection.
 
-Version 10 adds the preferred-company search counter to the workspace's daily
-usage records. Existing screening counts carry forward.
+Version 10 records preferred-company search attempts in daily usage and
+Greenhouse pay detail reads on each run. Existing screening counts carry forward.
 
 Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades

@@ -608,7 +608,8 @@ def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(
     ranges = [{"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD"}]
     calls = []
 
-    def fetch(url):
+    def fetch(url, *, timeout, max_bytes):
+        assert (timeout, max_bytes) == (5, 2_000_000)
         calls.append(url)
         if len(calls) > 1:
             raise TimeoutError("detail unavailable")
@@ -640,6 +641,42 @@ def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(
 
     assert versions[0] == versions[1] != versions[2]
     assert calls == [board["url"] + "/100?pay_transparency=true"] * 2
+
+
+def test_greenhouse_pay_read_limit_spans_boards_and_worker_restart(search_stack, monkeypatch, conn):
+    from rolewatch import collector
+    from rolewatch.store import add_source
+
+    for name in ("alpha", "beta", "gamma"):
+        add_source(conn, name, "greenhouse", f"https://boards-api.greenhouse.io/v1/boards/{name}/jobs")
+
+    def collect(source, **_):
+        return [collector._normalize(source, {
+            "id": 100, "title": "AI Engineer",
+            "absolute_url": f"https://job-boards.greenhouse.io/{source['name']}/jobs/100",
+            "content": "Build production AI systems.", "updated_at": "2026-12-02T00:00:00Z",
+        })]
+
+    reads = []
+
+    def read_pay(source, posting):
+        reads.append(source["id"])
+        if len(reads) == 1:
+            raise KeyboardInterrupt
+        return posting
+
+    monkeypatch.setattr(worker, "collect", collect)
+    monkeypatch.setattr(worker, "enrich_greenhouse_pay", read_pay)
+    monkeypatch.setattr(worker, "GREENHOUSE_PAY_DETAILS_PER_RUN", 2)
+    run_id = enqueue_run(conn, "live")
+    with pytest.raises(KeyboardInterrupt):
+        worker.process_run(worker.claim(conn, "runs"))
+    worker.recover_work(conn)
+    worker.process_run(worker.claim(conn, "runs"))
+
+    assert len(reads) == 2
+    run = conn.execute("SELECT seen,greenhouse_pay_reads FROM runs WHERE id=%s", (run_id,)).fetchone()
+    assert run == {"seen": 3, "greenhouse_pay_reads": 2}
 
 
 @pytest.mark.parametrize("whole_board", [False, True], ids=["partial", "full"])
