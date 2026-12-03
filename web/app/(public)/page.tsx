@@ -56,7 +56,6 @@ export default async function Landing() {
           </div>
           <Walkthrough recording="setup"
             label="Rolewatch setup and first search recording"
-            caption="Rolewatch · Example search"
             posterAlt="The Rolewatch résumé import screen"
             videoLabel="Résumé import, search preferences, and the first match in the Rolewatch inbox" />
         </div>
@@ -73,7 +72,6 @@ export default async function Landing() {
           </div>
           <Walkthrough recording="management"
             label="Rolewatch match and application management recording"
-            caption="Rolewatch · Example workspace"
             posterAlt="The Rolewatch job inbox with two example matches"
             videoLabel="Skipping a match with a reason, marking a role as applied, and updating the application to Technical interview" />
         </div>
