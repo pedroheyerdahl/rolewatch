@@ -2,6 +2,7 @@
 import json
 import logging
 import time
+from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from contextvars import ContextVar
 from urllib.error import HTTPError, URLError
@@ -92,6 +93,10 @@ def stage(name, **fields):
     start = time.monotonic()
     try:
         yield
+    except CancelledError:
+        event('stage_completed', stage=name, outcome='cancelled',
+              duration_ms=round((time.monotonic() - start) * 1000), **fields)
+        raise
     except Exception as exc:
         event('stage_completed', level='error', stage=name, outcome='error', reason=failure_reason(exc),
               duration_ms=round((time.monotonic() - start) * 1000), **fields)

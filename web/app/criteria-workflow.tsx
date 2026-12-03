@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent, KeyboardEvent } from 'react';
 import type { Criteria } from './types';
 import { apiQuery, send } from './api-client';
+import { CompanySettings } from './company-settings';
 import { PayRange } from './pay-range';
 
 const employmentTypes = [
@@ -58,7 +59,12 @@ export function CriteriaEditor({ active, continueOnSave }: {
     subscribed: active,
   });
   const [draft, setDraft] = useState<Criteria | null>(null);
-  const criteria = draft ?? criteriaQuery.data;
+  const [employerDraft, setEmployerDraft] = useState<{ base: string[]; values: string[] } | null>(null);
+  const savedEmployers = criteriaQuery.data?.preferred_employers ?? [];
+  const preferredEmployers = employerDraft ? [...employerDraft.values, ...savedEmployers.filter(name =>
+    !employerDraft.base.includes(name) && !employerDraft.values.includes(name))] : savedEmployers;
+  const base = draft ?? criteriaQuery.data;
+  const criteria = base && { ...base, preferred_employers: preferredEmployers };
   const locationCatalog = countries.data;
   const [addingCountry, setAddingCountry] = useState(false);
   const [suggestionPrompt, setSuggestionPrompt] = useState('');
@@ -72,6 +78,7 @@ export function CriteriaEditor({ active, continueOnSave }: {
       await queryClient.cancelQueries({ queryKey: ['criteria'] });
       queryClient.setQueryData(['criteria'], saved);
       setDraft(null);
+      setEmployerDraft(null);
       await Promise.all(['jobs', 'runs', 'run-latest'].map(key => queryClient.invalidateQueries({ queryKey: [key] })));
       if (returnAfterSave && window.location.search === submittedFrom) window.history.pushState(null, '', '/');
     },
@@ -91,13 +98,13 @@ export function CriteriaEditor({ active, continueOnSave }: {
   const suggestionStatus = suggestions.isSuccess ? 'Suggestions are ready to edit below.' : '';
 
   const loadError = criteriaQuery.error?.message ?? (countries.isError ? 'Could not load countries.' : '');
-  if (loadError) return <section className="page-section">
-    <p className="error" role="alert">{loadError}</p><button type="button" onClick={() => {
+  if (loadError || !criteria || !locationCatalog) return <section className="page-section">
+    {loadError ? <><p className="error" role="alert">{loadError}</p><button type="button" onClick={() => {
       if (criteriaQuery.isError) void criteriaQuery.refetch();
       if (countries.isError) void countries.refetch();
-    }}>Retry</button>
+    }}>Retry</button></> : <p role="status">Loading search preferences…</p>}
+    {active && <CompanySettings />}
   </section>;
-  if (!criteria || !locationCatalog) return <section className="page-section"><p role="status">Loading search preferences…</p></section>;
 
   function onChange(next: Criteria) {
     setDraft(next);
@@ -128,7 +135,7 @@ export function CriteriaEditor({ active, continueOnSave }: {
   const languageOptions = languageCodes.map(code => [code, languageNames.of(code) || code] as const)
     .sort((a, b) => a[1].localeCompare(b[1]));
   return <section className="page-section">
-    <form onSubmit={submit}>
+    <form id="search-preferences-form" onSubmit={submit}>
       <section className="criteria-group">
         <h3>Search targets</h3>
         <p>Enter your own targets below or ask AI for suggestions. Rolewatch sends relevant parts of your saved profile and any instructions you enter here to its AI service.</p>
@@ -148,9 +155,6 @@ export function CriteriaEditor({ active, continueOnSave }: {
         ] as const).map(([field, label, help]) => <Tags key={field} label={label} help={help} values={criteria[field]}
           disabled={loadingSuggestions && field !== 'avoid'}
           onChange={values => onChange({ ...criteria, [field]: values })} />)}</div>
-        <Tags label="Preferred employers" help="Optional. Rolewatch gives these employers extra search effort and still looks across the market."
-          values={criteria.preferred_employers ?? []} disabled={busy}
-          onChange={values => onChange({ ...criteria, preferred_employers: values })} />
       </section>
       <section className="criteria-group">
         <h3>Where you can work</h3>
@@ -230,9 +234,18 @@ export function CriteriaEditor({ active, continueOnSave }: {
         <p id="local-payroll-help" className="field-help">AI screening applies this filter when the posting explicitly requires local payroll. Jobs that also offer a contract option in your country can still appear.</p>
       </section>
       <PayRange criteria={criteria} onChange={onChange} />
-      <button disabled={busy || loadingSuggestions} type="submit">{continueOnSave ? 'Save and continue' : 'Save search preferences'}</button>
-      {save.error && <p className="error" role="alert">{save.error.message}</p>}
-      {save.isSuccess && <p className="notice" role="status">Search preferences saved.</p>}
     </form>
+    {active && <CompanySettings>
+      <Tags label="Preferred employers" help="Give companies extra attention in discovery. Use Save search preferences to apply these changes."
+        values={preferredEmployers} disabled={busy} onChange={values => {
+          setEmployerDraft({ base: savedEmployers, values });
+          save.reset();
+        }} />
+    </CompanySettings>}
+    <button form="search-preferences-form" disabled={busy || loadingSuggestions} type="submit">
+      {continueOnSave ? 'Save and continue' : 'Save search preferences'}
+    </button>
+    {save.error && <p className="error" role="alert">{save.error.message}</p>}
+    {save.isSuccess && <p className="notice" role="status">Search preferences saved.</p>}
   </section>;
 }

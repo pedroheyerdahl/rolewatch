@@ -24,11 +24,12 @@ function reasonOptions(options: Record<string, string>) {
   return Object.entries(options).map(([value, label]) => <option key={value} value={value}>{label}</option>);
 }
 
-export function SelectedJob({ id, pollInterval, busy, actionError, onClose, onKeep, onApplication, onDecide }: {
+export function SelectedJob({ id, pollInterval, busy, actionError, onClose, onKeep, onApplication, onDecide, onCompanyAction }: {
   id: string; pollInterval: number | false; busy: boolean; actionError: string; onClose: () => void;
   onKeep: (job: JobDetail) => void;
   onApplication: (job: JobDetail, status: string) => void;
   onDecide: (action: 'skip' | 'restore', reason: string, id: string, version: string, status: string) => void;
+  onCompanyAction?: (job: JobDetail, action: 'watch' | 'avoid') => void;
 }) {
   const detail = useRef<HTMLElement>(null);
   const { data: job, error, refetch } = useQuery({
@@ -66,17 +67,19 @@ export function SelectedJob({ id, pollInterval, busy, actionError, onClose, onKe
     {job ? <JobPanel job={job} busy={busy}
       onKeep={() => onKeep(job)} onApplication={status => onApplication(job, status)}
       onSkip={(...decision) => onDecide('skip', ...decision)}
-      onRestore={(...decision) => onDecide('restore', ...decision)} />
+      onRestore={(...decision) => onDecide('restore', ...decision)}
+      onCompanyAction={onCompanyAction} />
       : !error && <p role="status">Loading job details…</p>}
   </aside>;
 }
 
-function JobPanel({ job, busy, onKeep, onRestore, onSkip, onApplication }: {
+function JobPanel({ job, busy, onKeep, onRestore, onSkip, onApplication, onCompanyAction }: {
   job: JobDetail; busy: boolean;
   onKeep: () => void;
   onRestore: (reason: string, id: string, version: string, status: string) => void;
   onSkip: (reason: string, id: string, version: string, status: string) => void;
   onApplication: (status: string) => void;
+  onCompanyAction?: (job: JobDetail, action: 'watch' | 'avoid') => void;
 }) {
   const [pending, setPending] = useState<{action: 'skip' | 'restore'; id: string; version: string; status: string; title: string; company: string} | null>(null);
   const [reason, setReason] = useState('');
@@ -118,6 +121,10 @@ function JobPanel({ job, busy, onKeep, onRestore, onSkip, onApplication }: {
           onClick={() => prompt('skip')}>Skip</button>
       </>}
     </div>
+    {onCompanyAction && job.company.trim() && <div className="application-actions" role="group" aria-label={`Actions for ${job.company}`}>
+      <button type="button" className="quiet" disabled={busy} onClick={() => onCompanyAction(job, 'watch')}>Watch company</button>
+      <button type="button" className="quiet" disabled={busy} onClick={() => onCompanyAction(job, 'avoid')}>Avoid company</button>
+    </div>}
     <label className="status">Job status<select value={job.status} disabled={busy}
       onChange={(event) => { if (event.target.value === 'Decided not to apply') prompt('skip');
         else if (job.status === 'Decided not to apply' && event.target.value === 'Not applied yet') prompt('restore');
@@ -126,6 +133,7 @@ function JobPanel({ job, busy, onKeep, onRestore, onSkip, onApplication }: {
       {STATUSES.map((status) => <option key={status}>{status}</option>)}
     </select></label>
     <JobFit job={job} />
+    {job.previous_assessment && <p className="field-help">The latest screening was cancelled. This assessment may reflect earlier search preferences.</p>}
     {unacted && !needsReview && !job.screened_out && original?.version !== job.version && job.reason && <section className="outcome"><h3>{job.outcome === 'needs_review' ? 'Screening notes' : 'Why this role matched'}</h3><p>{job.reason}</p></section>}
     {needsReview && job.review_question && <div className="uncertain"><b>Before applying</b><p>{job.review_question}</p>
       <button className="quiet" disabled={busy} onClick={() => void onKeep()}>Keep job</button>

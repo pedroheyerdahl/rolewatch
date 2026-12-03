@@ -2,10 +2,11 @@
 import logging
 import time
 from collections import defaultdict
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -21,7 +22,7 @@ from .discovery import discovery_run
 from .graph import ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
 from .schedule import due_slot, schedule_zone
 from .source_http import retry_after_seconds
-from .store import (APPLIED_STATUSES, bind_workspace, database_url, db, digest, enqueue_run, ingest_posting,
+from .store import (APPLIED_STATUSES, bind_workspace, check_run_cancelled, database_url, db, digest, enqueue_run, ingest_posting,
                     initialize, profile_data, record_presence, record_status, require_workspace_schema,
                     reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run, watch_board)
 from .telemetry import context, event, failure_reason, source_failure_category, stage
@@ -33,10 +34,14 @@ CONCURRENT_WORKSPACES = 2
 CHECKPOINT_PRUNE_BATCH_SIZE = 250
 
 
-def reserve_screening_call():
+def reserve_screening_call(assessment_version=None):
     day = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     # Commit before calling the provider so retries and worker restarts share the limit.
     with db() as conn:
+        if assessment_version is not None and not conn.execute(
+            "SELECT 1 FROM assessments WHERE version=%s AND state='running'", (assessment_version,),
+        ).fetchone():
+            raise CancelledError
         if not reserve_screening_usage(conn, day.date(), DAILY_SCREENING_CALLS):
             raise ScreeningBudgetExhausted(day + timedelta(days=1))
 
@@ -78,7 +83,7 @@ def claim(conn, table: str):
         return conn.execute("""
             UPDATE runs SET state='running', collection_started_at=COALESCE(collection_started_at,now()) WHERE id=(
                 SELECT id FROM runs WHERE state='queued' ORDER BY created_at,id LIMIT 1
-            ) RETURNING *
+            ) AND state='queued' RETURNING *
         """).fetchone()
     if table != "assessments":
         raise ValueError("Unknown queue")
@@ -98,7 +103,7 @@ def claim(conn, table: str):
                      )),
                      r.created_at,a.version
             LIMIT 1
-        ) candidate WHERE task.version=candidate.version
+        ) candidate WHERE task.version=candidate.version AND task.state='queued'
         RETURNING task.*,candidate.actionable
     """).fetchone()
 
@@ -111,6 +116,10 @@ def claim_work(conn):
 
 
 def source_run(run):
+    def check_cancelled():
+        with db() as conn:
+            check_run_cancelled(conn, run["id"])
+
     known = defaultdict(list)
     workday_keys = defaultdict(set)
     with db() as conn:
@@ -145,7 +154,8 @@ def source_run(run):
             if source["kind"] == "workday":
                 options.update(skip_titles=filters[source_id], known_keys=workday_keys[source_id])
         checks.append((source, options))
-    for source, duration_ms, postings, failure in collect_boards(checks, collect):
+    for source, duration_ms, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled):
+        check_cancelled()
         receipt = {"id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
         reason = None
         try:
@@ -162,6 +172,7 @@ def source_run(run):
             if complete and source.get("triage_deferred"):
                 receipt.update(state="partial", error="Daily screening limit reached. New titles will be checked on the next board refresh.")
             with db() as conn:
+                check_run_cancelled(conn, run["id"], lock=True)
                 # Removal and collection serialize on the board before changing its presence.
                 saved = conn.execute("SELECT title_triage FROM sources WHERE id=%s AND watched FOR UPDATE",
                                      (source["id"],)).fetchone()
@@ -186,11 +197,14 @@ def source_run(run):
                     "UPDATE runs SET sources=%s, seen=seen+%s, new_versions=new_versions+%s WHERE id=%s",
                     (Jsonb(receipts + [receipt]), len(postings), new, run["id"]),
                 )
+        except CancelledError:
+            raise
         except Exception as exc:
             reason = failure_reason(exc)
             receipt.update(state="error", seen=0, error=f"{type(exc).__name__}: {str(exc)[:300]}",
                            category=source_failure_category(reason))
             with db() as conn:
+                check_run_cancelled(conn, run["id"], lock=True)
                 conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts + [receipt]), run["id"]))
         event("collection_completed", level="error" if reason else "info", run_id=str(run["id"]), stage="collection",
               reason=reason,
@@ -206,6 +220,8 @@ def process_run(run):
     if run["kind"] == "search":
         with db() as conn:
             run = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
+        if run["state"] == "cancelled":
+            raise CancelledError
         with stage("discovery"):
             discovery_run(run)
     with stage("settle_run"), db() as conn:
@@ -216,6 +232,12 @@ def screening_stage(output):
     if "assessment" in output:
         return "assessment"
     return "eligibility"
+
+
+def lock_assessment_run(conn, task):
+    # Cancellation and assessment completion both take the run lock before writing assessments.
+    if task["run_id"]:
+        conn.execute("SELECT id FROM runs WHERE id=%s FOR UPDATE", (task["run_id"],))
 
 
 def process_assessment(task, graph):
@@ -241,11 +263,14 @@ def process_assessment(task, graph):
     if paused:
         data["review_question"] = output["review_question"]
     with db() as conn:
+        lock_assessment_run(conn, task)
         # A paused assessment can predate the saved location while the user finishes reviewing it.
-        conn.execute("""UPDATE assessments SET state=%s, error=NULL,
+        changed = conn.execute("""UPDATE assessments SET state=%s, error=NULL,
                          result=(CASE WHEN result ? 'work_location' THEN jsonb_build_object('work_location', result->'work_location')
-                                      ELSE '{}'::jsonb END) || %s WHERE version=%s""",
-                     ("review" if paused else "complete", Jsonb(data), task["version"]))
+                                      ELSE '{}'::jsonb END) || %s WHERE version=%s AND state='running'""",
+                               ("review" if paused else "complete", Jsonb(data), task["version"])).rowcount
+        if not changed:
+            return
         if not paused and task["review"] and task["review"]["decision"] == "decline":
             current = conn.execute(
                 "SELECT current_version,status FROM jobs WHERE id=%s FOR UPDATE", (task["job_id"],),
@@ -281,29 +306,39 @@ def assessment_retry_delay(exc, attempt):
 def assess(task, graph):
     if not task["actionable"]:
         with db() as conn:
-            conn.execute("UPDATE assessments SET state='superseded',review=NULL,error=NULL WHERE version=%s",
+            lock_assessment_run(conn, task)
+            conn.execute("UPDATE assessments SET state='superseded',review=NULL,error=NULL WHERE version=%s AND state='running'",
                          (task["version"],))
             if task["run_id"]:
                 settle_run(conn, task["run_id"])
         return
+    token = screening_call_guard.set(partial(reserve_screening_call, task["version"]))
     try:
         with context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]):
             with stage("assessment", attempt=task["attempts"]):
                 process_assessment(task, graph)
+    except CancelledError:
+        return
     except ScreeningBudgetExhausted as exc:
         with db() as conn:
-            conn.execute("UPDATE assessments SET state='queued',attempts=attempts-1,error=%s,retry_at=%s WHERE version=%s",
+            lock_assessment_run(conn, task)
+            conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=%s,retry_at=%s
+                            WHERE version=%s AND state='running'""",
                          (str(exc), exc.retry_at, task["version"]))
     except Exception as exc:
         retry = task["attempts"] < MAX_ATTEMPTS
         delay = assessment_retry_delay(exc, task["attempts"]) if retry else None
         with db() as conn:
+            lock_assessment_run(conn, task)
             conn.execute(
-                "UPDATE assessments SET state=%s,error=%s,retry_at=now()+%s*interval '1 second' WHERE version=%s",
+                """UPDATE assessments SET state=%s,error=%s,retry_at=now()+%s*interval '1 second'
+                   WHERE version=%s AND state='running'""",
                 ("queued" if retry else "error", f"{type(exc).__name__}: {str(exc)[:300]}", delay, task["version"]),
             )
             if task["run_id"]:
                 settle_run(conn, task["run_id"])
+    finally:
+        screening_call_guard.reset(token)
 
 
 def assess_batch(pool, tasks, graph):
@@ -434,10 +469,12 @@ def work_once(pool, graph=None):
                 try:
                     with stage("run", kind=run["kind"]):
                         process_run(run)
+                except CancelledError:
+                    pass
                 except Exception:
                     with db() as conn:
                         conn.execute("UPDATE runs SET state='error', error='Run could not finish', finished_at=now() "
-                                     "WHERE id=%s", (run["id"],))
+                                     "WHERE id=%s AND state<>'cancelled'", (run["id"],))
     finally:
         screening_call_guard.reset(token)
     return bool(run or tasks)

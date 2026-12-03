@@ -7,10 +7,12 @@ const sourceFailureLabels = {
   temporarily_unavailable: 'temporarily unavailable', failed: 'failed',
 };
 
-export function RunProgress({ run, earlierPending }: { run: Run; earlierPending: number }) {
-  const phases = { queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening', ready: 'Ready', partial: 'Completed with issues', error: 'Search failed' };
+export function RunProgress({ run, earlierPending, onCancel, busy }: {
+  run: Run; earlierPending: number; onCancel?: () => void; busy: boolean;
+}) {
+  const phases = { queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening', ready: 'Ready', partial: 'Completed with issues', error: 'Search failed', cancelled: 'Cancelled' };
   const processed = run.new_versions - run.pending_assessments;
-  const startedScreening = run.phase !== 'queued' && run.phase !== 'collecting' && run.new_versions > 0;
+  const startedScreening = run.phase !== 'queued' && run.phase !== 'collecting' && run.phase !== 'cancelled' && run.new_versions > 0;
   const sourceFailures = run.source_failures.filter(source =>
     source.category !== 'rate_limited' || run.phase === 'partial' || run.phase === 'error');
   const technicalFailures = sourceFailures.filter(source => source.category !== 'rate_limited');
@@ -34,6 +36,7 @@ export function RunProgress({ run, earlierPending }: { run: Run; earlierPending:
     {run.kind === 'search' && run.phase === 'error' && <p className="error">
       This search could not finish. <a href="#run-search">Run search again</a>
     </p>}
+    {onCancel && <button type="button" className="quiet" disabled={busy} onClick={onCancel}>Cancel run</button>}
     {earlierPending > 0 && <p className="search-outcomes">{earlierPending} jobs still screening from earlier searches</p>}
     {startedScreening && <label className="screening-progress">
       <span>{processed} of {run.new_versions} processed</span>

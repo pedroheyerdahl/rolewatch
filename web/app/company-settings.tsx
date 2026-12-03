@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiQuery, send } from './api-client';
 
@@ -7,7 +7,7 @@ type CompanySettingsData = {
   blocked: string[];
 };
 
-export function CompanySettings() {
+export function CompanySettings({ children }: { children?: ReactNode }) {
   const queryClient = useQueryClient();
   const { data: settings, error: loadError, refetch } = useQuery(apiQuery<CompanySettingsData>('companies'));
   const [name, setName] = useState('');
@@ -23,12 +23,12 @@ export function CompanySettings() {
   const busy = change.isPending;
   const error = loadError;
 
-  return <section className="page-section company-settings">
+  return <div id="companies" className="company-settings">
     {error && <div className="error" role="alert">{error.message}<button type="button" className="quiet" onClick={() => void refetch()}>Retry</button></div>}
     {!settings && !error && <p role="status">Loading companies…</p>}
-    {settings && <>
-      <section className="criteria-group" aria-labelledby="watch-heading">
-        <h2 id="watch-heading">Companies to watch</h2>
+    <section className="criteria-group" aria-labelledby="watch-heading">
+      <h2 id="watch-heading">Companies to watch</h2>
+      {settings && <>
         <p>Paste a job board URL or a posting from that board. Rolewatch checks the whole board on each search. Supported boards include Greenhouse, Lever, and Ashby.</p>
         <form className="brief-add" onChange={() => { if (!busy) change.reset(); }} onSubmit={event => {
           event.preventDefault();
@@ -49,10 +49,13 @@ export function CompanySettings() {
             onClick={() => change.mutate({ section: 'watch', row: company.id, action: () => api(`sources/${company.id}`, { method: 'DELETE' }) })}>Remove</button>
           {change.variables?.section === 'watch' && change.variables.row === company.id && change.error &&
             <div className="error" role="alert">{change.error.message}</div>}
-        </li>)}</ul> : <p>No companies on your watchlist.</p>}
-      </section>
-      <section className="criteria-group" aria-labelledby="block-heading">
-        <h2 id="block-heading">Companies to block</h2>
+        </li>)}</ul> : <p>No job boards watched.</p>}
+      </>}
+      {children}
+    </section>
+    {settings &&
+      <section className="criteria-group" aria-labelledby="avoid-heading">
+        <h2 id="avoid-heading">Companies to avoid</h2>
         <p>Enter the company name as it appears on the posting to hide its jobs from the Job inbox and Screened out.</p>
         <form className="brief-add" onChange={() => { if (!busy) change.reset(); }} onSubmit={event => {
           event.preventDefault();
@@ -61,19 +64,18 @@ export function CompanySettings() {
             setBlockedName('');
           } });
         }}>
-          <label>Company to block<input value={blockedName} maxLength={200} required
+          <label>Company to avoid<input value={blockedName} maxLength={200} required
             onChange={event => setBlockedName(event.target.value)} /></label>
-          <button disabled={busy}>Block company</button>
+          <button disabled={busy}>Avoid company</button>
         </form>
         {change.variables?.section === 'block' && !change.variables.row && change.error && <div className="error" role="alert">{change.error.message}</div>}
         {settings.blocked.length ? <ul className="company-list">{settings.blocked.map(company => <li key={company}>
           <span>{company}</span>
-          <button type="button" className="quiet" disabled={busy} aria-label={`Unblock ${company}`}
-            onClick={() => change.mutate({ section: 'block', row: company, action: () => send('companies/block', 'PUT', { name: company, blocked: false }) })}>Unblock</button>
+          <button type="button" className="quiet" disabled={busy} aria-label={`Stop avoiding ${company}`}
+            onClick={() => change.mutate({ section: 'block', row: company, action: () => send('companies/block', 'PUT', { name: company, blocked: false }) })}>Remove</button>
           {change.variables?.section === 'block' && change.variables.row === company && change.error &&
             <div className="error" role="alert">{change.error.message}</div>}
-        </li>)}</ul> : <p>No blocked companies.</p>}
-      </section>
-    </>}
-  </section>;
+        </li>)}</ul> : <p>No companies to avoid.</p>}
+      </section>}
+  </div>;
 }

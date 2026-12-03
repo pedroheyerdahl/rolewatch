@@ -33,10 +33,10 @@ EMPLOYER_LOCATION_NAMES = COUNTRIES["names"] | EMPLOYER_REGIONS | EMPLOYER_SUBRE
 
 
 class SearchCriteria(BaseModel):
-    titles: list[Term] = Field(default_factory=list, max_length=12)
-    skills: list[WorkStatement] = Field(default_factory=list, max_length=24)
-    avoid: list[Term] = Field(default_factory=list, max_length=12)
-    preferred_employers: list[Term] = Field(default_factory=list, max_length=12)
+    titles: list[Term] = Field(default_factory=list, max_length=25)
+    skills: list[WorkStatement] = Field(default_factory=list, max_length=25)
+    avoid: list[Term] = Field(default_factory=list, max_length=25)
+    preferred_employers: list[Term] = Field(default_factory=list, max_length=25)
     residence: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     authorized: list[str] = Field(default_factory=list)
     employer_locations: list[str] = Field(default_factory=list)

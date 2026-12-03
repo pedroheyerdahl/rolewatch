@@ -21,7 +21,7 @@ from .countries import COUNTRIES
 from .criteria import EMPLOYER_LOCATION_NAMES, Term, criteria_from
 from .exa_client import ExaError
 from .graph import reviewer
-from .store import db, lead_suppression, profile_data
+from .store import check_run_cancelled, db, lead_suppression, profile_data
 from .telemetry import failure_reason, source_failure_category, stage
 from .web_postings import public_url
 
@@ -198,6 +198,7 @@ def discovery_run(run):
     if "hn:jobs" not in finished:
         receipt = {"id": "hn:jobs", "name": "Hacker News Jobs", "state": "ok", "seen": 0, "error": None}
         with db() as conn:
+            check_run_cancelled(conn, run["id"])
             previous = conn.execute(
                 """SELECT r.id, x->'items' AS items FROM runs r, jsonb_array_elements(r.sources) x
                    WHERE r.id<>%s AND x->>'id'='hn:jobs' AND x->>'state'='ok'
@@ -222,6 +223,7 @@ def discovery_run(run):
         _jobgether_discovery(run["id"], receipts)
     if use_exa:
         with db() as conn:
+            check_run_cancelled(conn, run["id"], lock=True)
             # Recheck previously verified pages even when their search rank drops.
             # A failed crawl never closes a job; only an explicit closed posting does.
             rechecks = conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
@@ -256,6 +258,7 @@ def discovery_run(run):
 
 def _jobgether_discovery(run_id, receipts):
     with db() as conn:
+        check_run_cancelled(conn, run_id)
         brief = criteria_from(profile_data(conn))
     offers, errors = jobgether.candidates(brief)
     receipt = {"id": "jobgether:jobs", "name": "Jobgether", "state": "ok",
@@ -307,6 +310,7 @@ def run_search_agent(run_id, receipts):
         if not (searches_left or inspections_left):
             break
         with db() as conn:
+            check_run_cancelled(conn, run_id)
             rows = conn.execute("""SELECT url,title,highlight,state FROM discovery_leads
                 WHERE run_id=%s AND (query LIKE 'agent:step:%%' OR (hn_id IS NOT NULL AND board IS NULL))
                 ORDER BY (hn_id IS NOT NULL), query DESC, (state<>'candidate'), url LIMIT 64""", (run_id,)).fetchall()
@@ -334,6 +338,8 @@ def run_search_agent(run_id, receipts):
         except APITimeoutError:
             failures.append({"error": "Discovery model timed out.", "category": source_failure_category("timeout")})
             break
+        with db() as conn:
+            check_run_cancelled(conn, run_id)
         urls = choose_leads(rows, step.inspect, inspections_left)
         lookup_ids = [i for i in dict.fromkeys(step.resolve_jobgether) if i in offers][:lookups_left]
         queries = step.queries
@@ -356,6 +362,8 @@ def run_search_agent(run_id, receipts):
         for offer_id in lookup_ids:
             if monotonic() >= deadline or receipt.get("stop"):
                 break
+            with db() as conn:
+                check_run_cancelled(conn, run_id)
             failure = None
             try:
                 hits = jobgether.employer_leads(offers[offer_id])

@@ -273,6 +273,7 @@ def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_histo
     summary = client.get("/api/runs/latest").json()
     assert summary == {
         "latest": {"created_at": first["created_at"], "finished_at": None, "phase": "screening", "source_failure_count": 0},
+        "active_run_id": first["id"],
         "watching": True,
     }
     assert first["current_assessment"] is None and first["source_failures"] == []

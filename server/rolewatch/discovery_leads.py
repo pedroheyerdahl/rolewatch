@@ -1,5 +1,6 @@
 """Persist discovery leads and verify them against employer sources."""
 from collections import defaultdict
+from concurrent.futures import CancelledError
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -11,7 +12,7 @@ from .collector import (DETAIL_BOARDS, PartialBoardRead, ats_lead, canonical_ats
 from .config import DISCOVERY_MAX_INSPECTIONS
 from .criteria import criteria_from
 from .exa_client import ContentsError, ExaError, get_live_pages
-from .store import (db, digest, ingest_posting, lead_suppression, posting_id, profile_data,
+from .store import (check_run_cancelled, db, digest, ingest_posting, lead_suppression, posting_id, profile_data,
                     record_presence)
 from .telemetry import failure_reason, source_failure_category
 from .web_postings import employer_brand, registrable_domain, verify_pages
@@ -62,6 +63,7 @@ def _update_seen(conn, run_id):
 
 
 def save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False):
+    check_run_cancelled(conn, run_id, lock=True)
     receipts.append(receipt)
     _save_leads(conn, run_id, receipt["id"] if from_agent else receipt["name"], leads, from_agent=from_agent)
     conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
@@ -104,16 +106,21 @@ def verify_leads(run_id, stop_failure=None, *, urls=None, include_boards=True,
 
 
 def _verify_boards(run_id, sources, by_board, ats_redirects):
+    def check_cancelled():
+        with db() as conn:
+            check_run_cancelled(conn, run_id)
+
     checks = []
     for board_url, leads in by_board.items():
         board = sources.get(board_url) or {**leads[0]["board"], "id": digest(board_url)[:20]}
         if not board.get("watched", True):
             with db() as conn:
+                check_run_cancelled(conn, run_id, lock=True)
                 _record_removed_board(conn, run_id, leads)
             continue
         kwargs = {"exact_urls": [lead["url"] for lead in leads]} if board["kind"] in DETAIL_BOARDS else {}
         checks.append((board, kwargs))
-    for board, _, postings, failure in collect_boards(checks, collect):
+    for board, _, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled):
         if failure is not None and not isinstance(failure, (PartialBoardRead, ValueError, OSError)):
             raise failure
         _record_board_results(run_id, board, by_board[board["url"]], postings,
@@ -139,6 +146,7 @@ def _record_board_results(run_id, board, leads, postings, *, failure, ats_redire
         if public and public[0]["url"] == board["url"]:
             posted[public[1]] = posting
     with db() as conn:
+        check_run_cancelled(conn, run_id, lock=True)
         # Serialize this presence update with removal of a watched board during a read.
         watched = conn.execute("SELECT watched FROM sources WHERE id=%s FOR UPDATE", (board["id"],)).fetchone()
         if watched and not watched["watched"]:
@@ -239,6 +247,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             # Debit the run before the provider call so retries share the same budget.
             employer_receipt()["inspected"] += count
             with db() as conn:
+                check_run_cancelled(conn, run_id, lock=True)
                 conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
             return count
 
@@ -263,6 +272,8 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             return references.get(key, {}).get(registrable_domain(homepage))
 
         try:
+            with db() as conn:
+                check_run_cancelled(conn, run_id)
             if stop_failure:
                 raise ContentsError(stop_failure["error"], stop=True)
             pages = get_live_pages([lead["url"] for lead in batch])
@@ -270,6 +281,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             if missing:
                 # An exact HTTP absence is conclusive even if the model fails on another page.
                 with db() as conn:
+                    check_run_cancelled(conn, run_id, lock=True)
                     for lead in batch:
                         if (url := lead["url"]) in missing:
                             presence = "web:" + digest(url)[:20]
@@ -282,9 +294,13 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             live = {url: page for url, page in pages.items() if page is not None}
             hosts = {urlsplit(url).hostname.removeprefix("www.") for url in live}
             evidence = [search["source_url"] for search in site_searches if search["domains"][0] in hosts]
+            with db() as conn:
+                check_run_cancelled(conn, run_id)
             findings = verify_pages(live, confirm_publisher=confirm_publisher, fetch=fetch_links,
                                     evidence=evidence, brief=brief)
             crawl_failure = crawl_failure or findings.reader_error
+        except CancelledError:
+            raise
         except Exception as exc:
             if _record_web_failure(run_id, exc, batch, leads[start + 10:], stop_failure=stop_failure):
                 return str(exc)[:200]
@@ -294,6 +310,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
         board_redirects = [(canonical_ats_url(urlsplit(target)), origin)
                            for origin, target in findings.redirects.items() if target in findings.boards]
         with db() as conn:
+            check_run_cancelled(conn, run_id, lock=True)
             for target, origin in board_redirects:
                 urls = employer_receipt().setdefault("ats_redirects", {}).setdefault(target, [])
                 if origin not in urls:
@@ -354,6 +371,7 @@ def _record_web_failure(run_id, exc, batch, remaining, *, stop_failure=None):
     failed = [*batch, *remaining] if stop else batch
     category = stop_failure.get("category", "failed") if stop_failure else source_failure_category(failure_reason(exc))
     with db() as conn:
+        check_run_cancelled(conn, run_id, lock=True)
         conn.execute("""UPDATE discovery_leads SET state='board_unavailable',error=%s,failure_category=%s
                         WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
                      (str(exc)[:200], category, run_id, [lead["url"] for lead in failed]))

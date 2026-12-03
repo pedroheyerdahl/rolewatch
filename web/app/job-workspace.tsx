@@ -2,7 +2,7 @@ import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from './api-client';
-import { STATUSES, type JobBrowse, type JobDetail, type JobFacetName, type JobMetadata, type Run, type RunSummary } from './types';
+import { STATUSES, type Criteria, type JobBrowse, type JobDetail, type JobFacetName, type JobMetadata, type Run, type RunSummary } from './types';
 import { JobCard, JobFacet } from './job-list';
 import { RunProgress } from './run-progress';
 import { SelectedJob } from './selected-job';
@@ -167,6 +167,15 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     await invalidate(['runs'], ['run-latest'], ['jobs']);
   } });
 
+  const cancelRun = (id: string) => runAction({ target: 'workspace', action: async () => {
+    try {
+      await send(`runs/${id}/cancel`, 'POST', {});
+      if (section === 'jobs') setNotice({ text: 'Run cancelled.' });
+    } finally {
+      await invalidate(['runs'], ['run-latest'], ['jobs'], ['job']);
+    }
+  } });
+
   const keep = (job: JobDetail) => runAction({ target: job.id, action: async () => {
     try {
       await send(`jobs/${job.id}/review`, 'POST', { decision: 'accept', version: job.version, note: '' });
@@ -187,6 +196,26 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     } finally {
       await refreshJob(job.id);
     }
+  } });
+
+  const companyAction = (job: JobDetail, action: 'watch' | 'avoid') => runAction({ target: job.id, action: async () => {
+    if (action === 'watch') {
+      const result = await send<{ mode: 'board' } | { mode: 'discovery'; criteria: Criteria }>(
+        `jobs/${job.id}/watch-company`, 'POST', {},
+      );
+      if (result.mode === 'discovery') {
+        await queryClient.cancelQueries({ queryKey: ['criteria'] });
+        queryClient.setQueryData(['criteria'], result.criteria);
+      }
+      await invalidate(['companies']);
+      setNotice({ text: result.mode === 'board' ? `Watching ${job.company}.` : `Added ${job.company} to preferred employers.` });
+      return;
+    }
+    await send('companies/block', 'PUT', { name: job.company, blocked: true });
+    await invalidate(['companies'], ['jobs']);
+    setSelection(current => current?.viewKey === viewKey &&
+      jobs?.some(row => row.id === current.id && row.company === job.company) ? null : current);
+    setNotice({ text: `Jobs from ${job.company} are now hidden from the Job inbox and Screened out.` });
   } });
 
   const decide = (action: 'skip' | 'restore', reason: string, id: string, version: string, expected_status: string) => runAction({ target: id, action: async () => {
@@ -264,6 +293,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const activeSearch = section === 'runs'
     ? runs?.some(run => run.kind === 'search' && ACTIVE_PHASES.includes(run.phase))
     : latest && ACTIVE_PHASES.includes(latest.phase);
+  const activeInboxRunId = runSummary?.active_run_id;
   const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
   const showChecklist = onboarding && !onboarding.hidden && jobs !== null;
   const checklistOwnsSearch = showChecklist && jobs?.length === 0 && !filtered && !onboarding.search_completed;
@@ -276,6 +306,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
       {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
         {section === 'jobs' && <span className={activity ? 'search-activity' : 'sr-only'} role="status">{activity}</span>}
         {!checklistOwnsSearch && <button id="run-search" disabled={busy || !!activeSearch} onClick={search}>Run search</button>}
+        {section === 'jobs' && activeInboxRunId && <button type="button" className="quiet" disabled={busy}
+          onClick={() => cancelRun(activeInboxRunId)}>Cancel run</button>}
       </div>}
     </header>
     {error && action?.target === 'workspace' && <div className="error" role="alert">{error}</div>}
@@ -355,7 +387,8 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
         </section>
         {activeSelection ? <SelectedJob key={activeSelection.id} id={activeSelection.id}
           pollInterval={watching ? POLL_INTERVAL : false} busy={busy} actionError={action?.target === activeSelection.id ? error : ''} onClose={closeDetails}
-          onKeep={keep} onApplication={application} onDecide={decide} /> : jobs?.length ?
+          onKeep={keep} onApplication={application} onDecide={decide}
+          onCompanyAction={queue === 'review' ? companyAction : undefined} /> : jobs?.length ?
           <aside className="jobdetail" aria-label="Job details"><div className="asideempty"><h3>Select a job</h3></div></aside> : null}
       </div>
     </>}
@@ -364,7 +397,9 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
       <div className="run-history-heading"><h2>Recent runs</h2><WorkspaceLink href="/?view=schedule">Manage schedule</WorkspaceLink></div>
       {historyQuery.isPending && !queryError && <p>Loading search runs…</p>}
       {runs?.length === 0 && <p>No searches yet.</p>}
-      {runs?.map((run, i) => <RunProgress key={run.id} run={run} earlierPending={i === 0 ? runs.slice(1).reduce((n,r)=>n+r.pending_assessments,0) : 0}/>)}
+      {runs?.map((run, i) => <RunProgress key={run.id} run={run} busy={busy}
+        onCancel={ACTIVE_PHASES.includes(run.phase) ? () => cancelRun(run.id) : undefined}
+        earlierPending={i === 0 ? runs.slice(1).reduce((n,r)=>n+r.pending_assessments,0) : 0}/>)}
     </section>}
   </>;
 }

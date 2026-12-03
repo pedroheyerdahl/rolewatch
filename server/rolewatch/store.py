@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -34,6 +35,7 @@ WORKSPACE_MIGRATIONS = (
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
+RETRYABLE_ASSESSMENT_STATES = ("error", "superseded", "cancelled")
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES,
 )
@@ -473,6 +475,13 @@ def enqueue_run(conn, kind: str):
     return run_id
 
 
+def check_run_cancelled(conn, run_id, *, lock=False):
+    run = conn.execute("SELECT state FROM runs WHERE id=%s" + (" FOR UPDATE" if lock else ""),
+                       (run_id,)).fetchone()
+    if run and run["state"] == "cancelled":
+        raise CancelledError
+
+
 def screening_content(posting: dict) -> dict:
     content = {key: value for key, value in posting.items()
                if key not in {"countries", "url", "application_url"}}
@@ -510,8 +519,8 @@ def queue_assessment(conn, version, job_id, run_id, envelope):
     return conn.execute(
         """INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)
            ON CONFLICT (version) DO UPDATE SET state='queued',attempts=0,error=NULL,retry_at=NULL,run_id=excluded.run_id
-           WHERE assessments.state IN ('error','superseded') RETURNING version""",
-        (version, job_id, run_id, Jsonb(envelope)),
+           WHERE assessments.state=ANY(%s) RETURNING version""",
+        (version, job_id, run_id, Jsonb(envelope), list(RETRYABLE_ASSESSMENT_STATES)),
     ).fetchone() is not None
 
 
@@ -559,7 +568,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
                          (posting["url"], Jsonb(links), job_id))
         existing = conn.execute("SELECT state FROM assessments WHERE version=%s", (version,)).fetchone()
         if existing:
-            retry = existing["state"] in ("error", "superseded") and queue_assessment(conn, version, job_id, run_id, envelope)
+            retry = existing["state"] in RETRYABLE_ASSESSMENT_STATES and queue_assessment(conn, version, job_id, run_id, envelope)
             record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
             return retry
     if current:
@@ -650,7 +659,7 @@ def settle_run(conn, run_id, *, collected=False):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
     row = conn.execute("SELECT sources,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     # A run interrupted during collection is queued again. Its assessments must not close it.
-    if not row or not (collected or row["state"] == "screening"):
+    if not row or row["state"] == "cancelled" or not (collected or row["state"] == "screening"):
         return
     pending = conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),

@@ -1,10 +1,12 @@
 from contextlib import nullcontext
+from concurrent.futures import CancelledError
+from types import SimpleNamespace
 
 import pytest
 
 from rolewatch import collector, discovery_leads, worker
 from rolewatch.boards import workday
-from rolewatch.store import add_source, digest, enqueue_run, record_presence, record_status, version_posting
+from rolewatch.store import add_source, digest, enqueue_run, profile_data, record_presence, record_status, settle_run, version_posting
 
 from tests.search_fixtures import POSTING, queue_discovery_leads, verify_discovery_leads
 
@@ -18,6 +20,92 @@ def test_search_requires_model_credentials_and_rejects_retired_run_types(api_cli
     }).status_code == 200
     assert api_client.post("/api/runs", json={"kind": "search"}).status_code == 503
     assert conn.execute("SELECT count(*) AS total FROM runs").fetchone()["total"] == 0
+
+
+def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(api_client, conn):
+    run_id = enqueue_run(conn, "search")
+    for _ in range(2):
+        response = api_client.post(f"/api/runs/{run_id}/cancel")
+        assert response.status_code == 200, response.text
+    worker.recover_work(conn)
+    assert worker.claim(conn, "runs") is None
+    latest = api_client.get("/api/runs/latest").json()
+    assert latest["latest"]["phase"] == "cancelled"
+    assert latest["latest"]["finished_at"]
+    assert not latest["watching"]
+
+
+def test_cancelling_an_older_rescreen_keeps_the_prior_match_in_the_inbox(api_client, conn):
+    criteria = {"residence": "BR", "salary_minimum": 90000, "skills": ["Build data platforms"]}
+    assert api_client.put("/api/criteria", json=criteria).status_code == 200
+    initial_run = enqueue_run(conn, "search")
+    assert version_posting(conn, POSTING, profile_data(conn), initial_run)
+    job_id = digest(POSTING["key"])[:24]
+    record_presence(conn, "cancel-fixture", [job_id])
+    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
+                    WHERE run_id=%s""", (initial_run,))
+    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (initial_run,))
+
+    assert api_client.put("/api/criteria", json={**criteria, "skills": ["Design data platforms"]}).status_code == 200
+    rescreen = next(run for run in api_client.get("/api/runs").json() if run["kind"] == "live")
+    assert rescreen["phase"] == "screening"
+    newer_search = enqueue_run(conn, "search")
+    conn.execute("UPDATE runs SET state='complete', created_at=now()+interval '1 second' WHERE id=%s", (newer_search,))
+    latest = api_client.get("/api/runs/latest?include_onboarding=true").json()
+    assert latest["latest"]["phase"] == latest["latest_search"]["phase"] == "ready"
+
+    assert api_client.post(f"/api/runs/{rescreen['id']}/cancel").status_code == 200
+    settle_run(conn, rescreen["id"], collected=True)
+    assert worker.claim(conn, "assessments") is None
+    jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+    assert [(job["id"], job["outcome"], job["previous_assessment"]) for job in jobs] == [(job_id, "strong", True)]
+    assert latest["active_run_id"] == rescreen["id"]
+    assert api_client.get("/api/runs/latest").json()["active_run_id"] is None
+    assert version_posting(conn, POSTING, profile_data(conn), enqueue_run(conn, "search"))
+
+
+def test_cancelling_during_a_board_read_discards_the_late_postings(api_client, conn, monkeypatch):
+    run_id = enqueue_run(conn, "search")
+    add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(worker, "discovery_run", lambda _: pytest.fail("Discovery started after cancellation"))
+
+    def collect_results(checks, collect, *, check_cancelled):
+        check_cancelled()
+        response = api_client.post(f"/api/runs/{run_id}/cancel")
+        assert response.status_code == 200, response.text
+        yield checks[0][0], 0, [POSTING], None
+
+    monkeypatch.setattr(worker, "collect_boards", collect_results)
+    assert worker.work_once(None)
+    assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "cancelled"
+    assert conn.execute("SELECT count(*) AS total FROM jobs").fetchone()["total"] == 0
+
+
+@pytest.mark.parametrize("provider_error", [False, True], ids=["result", "retry"])
+def test_cancelling_during_screening_discards_the_late_result_or_retry(api_client, conn, profile, monkeypatch, provider_error):
+    run_id = enqueue_run(conn, "search")
+    conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
+    assert version_posting(conn, POSTING, profile, run_id)
+    record_presence(conn, "cancel-fixture", [digest(POSTING["key"])[:24]])
+    task = worker.claim(conn, "assessments")
+    assert task["actionable"]
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+
+    def invoke(*_):
+        response = api_client.post(f"/api/runs/{run_id}/cancel")
+        assert response.status_code == 200, response.text
+        with pytest.raises(CancelledError):
+            worker.screening_call_guard.get()()
+        if provider_error:
+            raise TimeoutError("The in-flight provider request failed")
+        return {"result": {"outcome": "strong"}}
+
+    graph = SimpleNamespace(invoke=invoke, get_state=lambda _: SimpleNamespace(tasks=[], next=[], values={}))
+    worker.assess(task, graph)
+    saved = conn.execute("SELECT state,result,retry_at FROM assessments WHERE version=%s", (task["version"],)).fetchone()
+    assert saved == {"state": "cancelled", "result": None, "retry_at": None}
+    assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "cancelled"
 
 
 def test_personal_import_routes_and_workspace_query_are_absent(api_client):

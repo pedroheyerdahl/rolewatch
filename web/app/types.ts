@@ -5,6 +5,7 @@ export type JobFit = {
   pay: 'at_or_above_minimum' | 'below_minimum' | 'unknown';
 };
 export type JobRow = {
+  previous_assessment: boolean;
   id: string; title: string; company: string; url: string; location: string | null;
   salary: string | null; outcome: string; reason: string; status: string; fit: JobFit | null;
   review_pending: boolean; status_changed_at: string | null;
@@ -34,7 +35,7 @@ export type Run = {
   postings: Partial<Record<'new' | 'updated' | 'reused', number>> | null;
   source_failures: { name: string; error: string | null; category: 'rate_limited' | 'blocked' | 'unavailable' | 'temporarily_unavailable' | 'failed' }[];
   current_assessment: { title: string; company: string } | null;
-  phase: 'queued' | 'collecting' | 'screening' | 'ready' | 'partial' | 'error';
+  phase: 'queued' | 'collecting' | 'screening' | 'ready' | 'partial' | 'error' | 'cancelled';
 };
 export type OnboardingStatus = {
   brief_saved: boolean;
@@ -45,6 +46,7 @@ export type OnboardingStatus = {
 export type RunSummary = {
   latest: Pick<Run, 'created_at' | 'finished_at' | 'phase'> | null;
   latest_search?: Pick<Run, 'created_at' | 'finished_at' | 'phase'> | null;
+  active_run_id: string | null;
   onboarding?: OnboardingStatus;
   watching: boolean;
 };
