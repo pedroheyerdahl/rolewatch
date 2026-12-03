@@ -341,10 +341,10 @@ blockquote { border-left:2px solid var(--evidence-line); padding-left:10px; marg
 .location-picker-options legend,.criteria-checkboxes legend { font-size:var(--text-control); font-weight:600; }
 .criteria-checkboxes p { color:var(--muted); font-size:var(--text-control); }
 .criteria-group label.check-option,.schedule .schedule-days label {
-  align-items:center; gap:8px; min-height:32px; padding:4px 8px;
+  align-items:center; min-height:32px; padding:4px 8px;
   border-radius:var(--radius-input); cursor:pointer; font-weight:400;
 }
-.criteria-group label.check-option { display:flex; width:fit-content; max-width:100%; }
+.criteria-group label.check-option { display:flex; gap:8px; width:fit-content; max-width:100%; }
 .check-option:hover { background:var(--hover-surface); }
 .check-option:has(input:checked) { background:var(--nav-current-surface); color:var(--nav-current-ink); }
 .check-option input[type="checkbox"] { flex:none; width:16px; height:16px; margin:0; }
@@ -373,7 +373,7 @@ blockquote { border-left:2px solid var(--evidence-line); padding-left:10px; marg
 @keyframes resume-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion:reduce) { .resume-progress::before { animation:none; } }
 .fact-edit-row { display:flex; gap:6px; margin:8px 0; }.fact-edit-row label,.fact-edit-row input,.fact-edit-row textarea { flex:1; min-width:0; }
-.schedule label { max-width:350px; margin-top:10px; }.schedule span { margin-left:10px; }.run-progress-head { gap:9px; }.run-progress-head span,.search-outcomes,.run-details { color:var(--muted); font-size:var(--text-control); }.run-details { margin-top:10px; }.run-details dl { display:flex; flex-wrap:wrap; gap:15px; }.run-details dd { margin:0; color:var(--ink); }.screening-progress { display:grid; margin:8px 0; }
+.schedule label { max-width:350px; margin-top:10px; }.run-progress-head { gap:9px; }.run-progress-head span,.search-outcomes,.run-details { color:var(--muted); font-size:var(--text-control); }.run-details { margin-top:10px; }.run-details dl { display:flex; flex-wrap:wrap; gap:15px; }.run-details dd { margin:0; color:var(--ink); }.screening-progress { display:grid; margin:8px 0; }
 .source-details { overflow-wrap:anywhere; }
 .run-history-heading,.onboarding-heading { display:flex; align-items:baseline; flex-wrap:wrap; justify-content:space-between; gap:6px 12px; }
 .onboarding { margin-bottom:16px; }
@@ -391,10 +391,10 @@ blockquote { border-left:2px solid var(--evidence-line); padding-left:10px; marg
 .profile-record > label,.profile-record > button { margin-top:10px; }
 .schedule-days { border:0; padding:0; margin:12px 0; }
 .schedule-days legend { font-weight:650; margin-bottom:6px; }
-.schedule .schedule-days label { display:inline-flex; align-items:center; gap:5px; margin:2px 12px 2px 0; }
+.schedule .schedule-days label { display:inline-flex; gap:5px; margin:2px 12px 2px 0; }
 .schedule-time,.schedule-actions { display:flex; align-items:end; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .schedule-actions { align-items:center; }
-.schedule-actions .save-feedback,.schedule-actions .feedback-check { margin:0; }
+.schedule-actions .save-feedback { margin:0; }
 .schedule .form-controls > .quiet { margin-top:8px; }
 .pay-range { height:32px; position:relative; margin:8px 0; }
 .pay-range::before {

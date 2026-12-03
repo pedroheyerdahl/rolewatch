@@ -18,12 +18,11 @@ const IDLE_POLL_INTERVAL = 30_000;
 const NOTICE_DURATION = 8_000;
 const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
 
-function WorkspaceNotice({ children, autoDismiss, onExpire, isError, actionFeedback, recoverFocus }: {
+function WorkspaceNotice({ children, autoDismiss, onExpire, isError, recoverFocus }: {
   children: ReactNode;
   autoDismiss?: boolean;
   onExpire?: () => void;
   isError?: boolean;
-  actionFeedback?: boolean;
   recoverFocus?: boolean;
 }) {
   const message = useRef<HTMLDivElement>(null);
@@ -34,16 +33,13 @@ function WorkspaceNotice({ children, autoDismiss, onExpire, isError, actionFeedb
   }, [recoverFocus]);
   useEffect(() => {
     if (!autoDismiss || focused || expired) return;
-    const timeout = window.setTimeout(() => {
-      setExpired(true);
-      onExpire?.();
-    }, NOTICE_DURATION);
+    const timeout = window.setTimeout(onExpire ?? (() => setExpired(true)), NOTICE_DURATION);
     return () => window.clearTimeout(timeout);
   }, [autoDismiss, expired, focused, onExpire]);
 
   if (expired) return null;
-  return <div ref={message} className={isError ? 'error' : actionFeedback ? 'notice job-action-feedback' : 'notice'}
-    role={isError ? 'alert' : 'status'} tabIndex={actionFeedback ? -1 : undefined}
+  return <div ref={message} className={isError ? 'error' : 'notice job-action-feedback'}
+    role={isError ? 'alert' : 'status'} tabIndex={isError ? undefined : -1}
     onFocus={() => setFocused(true)}
     onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
@@ -298,7 +294,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
   const emptyInboxTitle = activity ? 'No jobs to review yet' : caughtUp ? 'You’re all caught up' : 'No jobs to review';
   const showFeedbackInDetails = !!notice?.jobId && notice.jobId === selectedId;
   const actionFeedback = notice && <WorkspaceNotice key={notice.undo ? `${notice.undo.kind}:${notice.undo.eventId}` : notice.text}
-    actionFeedback recoverFocus={notice.recoverFocus && !busy} autoDismiss={notice.autoDismiss} onExpire={clearNotice}>
+    recoverFocus={notice.recoverFocus && !busy} autoDismiss={notice.autoDismiss} onExpire={clearNotice}>
     <span className="feedback-check"><WorkspaceIcon name="check" /></span>
     <span className="job-feedback-text">{notice.text}</span>
     {notice.undo && <button className="quiet" disabled={busy} onClick={undo}>Undo</button>}

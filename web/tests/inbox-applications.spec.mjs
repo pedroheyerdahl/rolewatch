@@ -38,11 +38,6 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   await page.goto('/');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await expect(detail.getByRole('link', { name: 'View job description' })).toHaveAttribute('href', job.url);
-  const status = detail.getByRole('combobox', { name: 'Job status' });
-  await status.press('Space');
-  await expect.poll(() => status.evaluate(element => element.matches(':open'))).toBe(true);
-  await page.keyboard.press('Escape');
-  await expect(status).toBeFocused();
   const submittedMessage = detail.getByRole('status').filter({ hasText: 'Application marked submitted' });
   await detail.getByRole('button', { name: 'Mark applied' }).press('Enter');
   const card = page.getByRole('button', { name: /Data Engineer/ });

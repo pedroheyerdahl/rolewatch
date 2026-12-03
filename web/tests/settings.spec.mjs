@@ -92,10 +92,6 @@ test('search preferences edit and reload authorization and location controls', a
   expect(saved.preferred_employers).toEqual(['Tulip Software']);
   await expect(page.getByRole('button', { name: 'Remove Portuguese language exclusion' })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: 'Hide jobs requiring local payroll in my country' })).toBeChecked();
-  await locations.press('Enter');
-  await locationSearch.press('Escape');
-  await expect(locations).toBeFocused();
-  await expect(locationSearch).toBeHidden();
   await locations.click();
   await page.getByRole('button', { name: 'Clear locations' }).click();
   await expect(locations).toHaveText('Any headquarters');

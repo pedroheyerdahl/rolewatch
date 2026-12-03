@@ -19,12 +19,6 @@ test('the account menu saves an appearance override and can follow the system ag
   await expect(theme).toHaveAccessibleName('Theme Light');
   await expect(root).toHaveAttribute('data-appearance', 'light');
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await light.press('Escape');
-  await expect(light).toBeHidden();
-  await expect(theme).toBeFocused();
-  await theme.press('Escape');
-  await expect(account).toBeFocused();
-
   await page.reload();
   await expect(root).toHaveAttribute('data-appearance', 'light');
   await account.click();

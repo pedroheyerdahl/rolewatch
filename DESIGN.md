@@ -10,6 +10,7 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 | [Job inbox](web/app/job-workspace.tsx) | Keep the queue and selected job side by side on desktop. On a phone, let people open details and return to the queue. Keep role, company, status, and relevant actions easy to scan. Show the screening reason, source links, and missing evidence in the details. |
 | [Search runs](web/app/job-workspace.tsx) | Lead with search status and outcome. Distinguish an empty result from a partial or failed search. Put technical source details behind disclosure. |
 | [Settings](web/app/workspace.tsx) | Keep Profile, Search preferences, and Schedule distinct. Make imported or suggested values editable and show when changes are saved. |
+| [Account](web/app/account-menu.tsx) | Use the avatar for Theme, Log out, and the Stats and trends placeholder. Keep the theme choice per browser and follow the system by default. |
 
 ## Style defaults
 
@@ -45,11 +46,9 @@ Keep action confirmations and Undo beside the controls that triggered them.
 When a job moves out of the current queue, place the confirmation above the
 remaining openings. Use the same checkmark and short feedback transition
 for successful saves in Settings. Show checked options with a green tint
-and keep native control semantics and visible keyboard focus. Use brief
-motion and honor reduced-motion preferences.
-
-Put appearance and sign-in actions in the avatar’s Account menu. Keep the
-professional Profile, Search preferences, and Schedule under Settings.
+and keep native control semantics and visible keyboard focus. Show active
+filter counts and preserve sort when clearing filters. Use brief motion and
+honor reduced-motion preferences.
 
 ## Review the changed flow
 
