@@ -419,11 +419,12 @@ blockquote { border-left:2px solid var(--evidence-line); padding-left:10px; marg
 .run-progress-head { align-items:baseline; flex-wrap:wrap; gap:4px 12px; }
 .run-phase { font-size:18px; }
 .run-progress[data-latest] .run-phase { font-size:clamp(21px,3vw,27px); }
-.run-phase[data-phase="partial"] { color:var(--status-review-ink); }
+.run-phase:is([data-phase="partial"],[data-phase="paused"],[data-phase="budget-wait"]) { color:var(--status-review-ink); }
 .run-phase[data-phase="error"] { color:var(--error-ink); }
 .run-progress-head time,.search-outcomes,.run-details { color:var(--muted); font-size:var(--text-control); }
 .search-outcomes { margin-top:6px; }
 .search-outcomes strong { color:var(--ink); }
+.run-controls { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .run-progress > .button-link { margin-top:12px; }
 .run-details { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }
 .run-details dl { display:flex; flex-wrap:wrap; gap:15px; }

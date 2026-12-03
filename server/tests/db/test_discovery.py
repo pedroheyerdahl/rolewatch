@@ -11,7 +11,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from rolewatch import config, discovery, discovery_leads, exa, exa_client, graph, jobgether, source_http, web_postings, worker
 from rolewatch.store import add_source, digest, enqueue_run, settle_run, version_posting
-from rolewatch.worker import claim
 
 from tests.search_fixtures import LEADS, POSTING, employer_pages, queue_discovery_leads, verify_discovery_leads, start_search
 
@@ -385,7 +384,7 @@ def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessm
     profile = conn.execute("SELECT data FROM profile").fetchone()["data"]
     assert version_posting(conn, posting, profile, run["id"])
     assert not version_posting(conn, posting, profile, run["id"])
-    task = claim(conn, "assessments")
+    task, = worker.claim_assessments(conn)
     assert task["attempts"] == 1
     conn.execute("UPDATE assessments SET state='error',error='boom' WHERE version=%s", (task["version"],))
     assert version_posting(conn, posting, profile, run["id"])
@@ -434,7 +433,7 @@ def test_search_recovers_a_web_opening_with_current_criteria(search_stack, monke
         criteria = {"residence": "BR", "salary_minimum": minimum, "skills": ["Build production AI systems"]}
         assert client.put("/api/criteria", json=criteria).status_code == 200
         worker.process_run(start_search(client, conn))
-        assert worker.claim(conn, "assessments") is None
+        assert not worker.claim_assessments(conn)
         assert client.put("/api/companies/block", json={**employer, "blocked": False}).status_code == 200
 
     second = start_search(client, conn)
@@ -442,7 +441,7 @@ def test_search_recovers_a_web_opening_with_current_criteria(search_stack, monke
 
     progress = next(run for run in client.get("/api/runs").json() if run["id"] == str(second["id"]))
     assert (progress["phase"], progress["new_versions"], progress["pending_assessments"]) == ("screening", 1, 1)
-    task = worker.claim(conn, "assessments")
+    task, = worker.claim_assessments(conn)
     assert task["actionable"] and task["run_id"] == second["id"]
     assert task["input"]["profile"]["criteria"]["salary_minimum"] == minimum
     assert (task["version"] != original["version"]) == edit_criteria
@@ -641,8 +640,9 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
     assert [link["url"] for link in web["raw"]["publisher"]["links"]] == [index, alias]
     assert web["raw"]["redirects"] == [alias]
     assessment = graph.build_graph(InMemorySaver())
-    while task := claim(conn, "assessments"):
-        worker.assess(task, assessment)
+    while tasks := worker.claim_assessments(conn):
+        for task in tasks:
+            worker.assess(task, assessment)
     inbox = client.get("/api/jobs/browse", params={"queue": "review", "eligibility": "unknown", "pay": "undisclosed"}).json()
     jobs = {job["url"]: job for job in inbox["jobs"]}
     assert jobs[url]["application_url"] is None
