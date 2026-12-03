@@ -37,6 +37,7 @@ WORKSPACE_MIGRATIONS = (
     Path(__file__).with_name("schema_v9.sql"),
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
+SCREENING_PAUSE_READY_LOCK = 111920
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
 APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
@@ -530,11 +531,17 @@ def screening_profile(profile: dict) -> dict:
 
 def record_run_posting(conn, run_id, job_id: str, disposition: str):
     # A second sighting on another source must not overwrite an assessment queued by this run.
+    # Rediscovering an assessment still queued in an earlier run is not a reused result.
     conn.execute(
-        """INSERT INTO run_postings(run_id,job_id,disposition) VALUES (%s,%s,%s)
+        """INSERT INTO run_postings(run_id,job_id,disposition)
+           SELECT %s,%s,%s
+           WHERE %s<>'reused' OR EXISTS (
+               SELECT FROM jobs j JOIN assessments a ON a.version=j.current_version
+               WHERE j.id=%s AND a.state IN ('complete','review')
+           )
            ON CONFLICT (run_id,job_id) DO UPDATE SET disposition=excluded.disposition
            WHERE run_postings.disposition='reused' AND excluded.disposition<>'reused'""",
-        (run_id, job_id, disposition),
+        (run_id, job_id, disposition, disposition, job_id),
     )
 
 
@@ -719,11 +726,13 @@ def settle_run(conn, run_id, *, collected=False):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
     row = conn.execute("SELECT sources,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     # A run interrupted during collection is queued again. Its assessments must not close it.
-    if not row or row["state"] == "cancelled" or not (collected or row["state"] == "screening"):
+    if not row or row["state"] == "cancelled" or not (collected or row["state"] in ("screening", "paused")):
         return
     pending = conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),
     ).fetchone()
+    if pending and row["state"] == "paused":
+        return
     failures = not row["sources"] or any(x.get("state") in ("error", "partial") for x in row["sources"])
     failures |= bool(conn.execute(
         """SELECT 1 FROM discovery_leads WHERE run_id=%s

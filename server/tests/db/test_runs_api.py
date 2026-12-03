@@ -1,10 +1,12 @@
 from contextlib import nullcontext
 from concurrent.futures import CancelledError
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
-from rolewatch import collector, discovery_leads, worker
+from rolewatch import api, collector, discovery_leads, store, worker
 from rolewatch.boards import workday
 from rolewatch.store import add_source, digest, enqueue_run, profile_data, record_presence, record_status, settle_run, version_posting
 
@@ -48,6 +50,90 @@ def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(api_cl
     assert latest["latest"]["phase"] == "cancelled"
     assert latest["latest"]["finished_at"]
     assert not latest["watching"]
+
+
+@pytest.mark.parametrize("action", ["resume", "cancel"])
+def test_paused_screening_stays_in_history_and_can_resume_or_cancel(api_client, conn, profile, action):
+    run_id = enqueue_run(conn, "live")
+    assert version_posting(conn, POSTING, profile, run_id)
+    settle_run(conn, run_id, collected=True)
+    conn.execute("""
+        INSERT INTO runs (id, kind, state, created_at)
+        SELECT gen_random_uuid(), 'live', 'complete', now() + n * interval '1 second'
+        FROM generate_series(1, 51) n
+    """)
+
+    path = f"/api/runs/{run_id}"
+    response = api_client.put(f"{path}/screening", json={"paused": True})
+    assert response.status_code == 200, response.text
+    run = next(row for row in api_client.get("/api/runs").json() if row["id"] == str(run_id))
+    assert (run["phase"], run["pending_assessments"]) == ("paused", 1)
+    assert not api_client.get("/api/runs/latest").json()["watching"]
+    worker.recover_work(conn)
+    assert worker.claim(conn, "assessments") is None
+
+    if action == "resume":
+        assert api_client.put(f"{path}/screening", json={"paused": False}).status_code == 200
+        assert worker.claim(conn, "assessments")["run_id"] == run_id
+    else:
+        assert api_client.post(f"{path}/cancel").status_code == 200
+        assert worker.claim(conn, "assessments") is None
+        assert conn.execute("SELECT state,cancelled_after_collection FROM runs WHERE id=%s", (run_id,)).fetchone() == {
+            "state": "cancelled", "cancelled_after_collection": True,
+        }
+
+
+def test_resuming_a_paused_run_with_no_remaining_assessments_closes_it(api_client, conn):
+    run_id = enqueue_run(conn, "search")
+    conn.execute("""UPDATE runs SET state='paused', sources='[{"id":"board","state":"ok"}]'
+                    WHERE id=%s""", (run_id,))
+
+    assert api_client.put(f"/api/runs/{run_id}/screening", json={"paused": False}).status_code == 200
+    run, = api_client.get("/api/runs").json()
+    assert run["phase"] == "ready"
+    assert run["finished_at"]
+    assert api_client.get("/api/runs/latest").json()["active_run_id"] is None
+
+
+def test_hosted_pause_waits_for_the_worker_that_supports_it(disposable_database, monkeypatch):
+    with TestClient(api.app) as client, store.db() as ownership:
+        run_id = enqueue_run(ownership, "search")
+        ownership.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
+        ownership.execute("SELECT pg_advisory_lock(111918)")
+        ownership.commit()
+        monkeypatch.setattr(api, "pilot_enabled", lambda: True)
+
+        path = f"/api/runs/{run_id}/screening"
+        assert client.put(path, json={"paused": True}).status_code == 503
+        assert client.get("/api/runs").json()[0]["phase"] == "screening"
+
+        ownership.execute("SELECT pg_advisory_lock(%s)", (store.SCREENING_PAUSE_READY_LOCK,))
+        assert client.put(path, json={"paused": True}).status_code == 200
+
+
+def test_budget_status_distinguishes_deferred_work_and_clears_when_capacity_returns(api_client, conn, profile):
+    run_id = enqueue_run(conn, "live")
+    for suffix in ("budget", "provider"):
+        assert version_posting(conn, {**POSTING, "key": f"fixture:{suffix}"}, profile, run_id)
+    settle_run(conn, run_id, collected=True)
+    conn.execute("INSERT INTO screening_usage VALUES ((now() AT TIME ZONE 'UTC')::date,%s)",
+                 (worker.DAILY_SCREENING_CALLS,))
+    conn.execute("""UPDATE assessments SET retry_at=date_trunc('day', now(), 'UTC')+interval '24 hours',error=%s
+                    WHERE job_id=%s""", (worker.SCREENING_BUDGET_ERROR, digest("fixture:budget")[:24]))
+    conn.execute("""UPDATE assessments SET retry_at=now()+interval '5 minutes',error='Provider retry'
+                    WHERE job_id=%s""", (digest("fixture:provider")[:24],))
+
+    mixed, = api_client.get("/api/runs").json()
+    assert mixed["phase"] == "screening"
+    assert (mixed["screening_budget_deferred"], mixed["pending_assessments"]) == (1, 2)
+    reset_at = conn.execute("SELECT max(retry_at) AS at FROM assessments").fetchone()["at"]
+    assert datetime.fromisoformat(mixed["screening_resumes_at"]) == reset_at
+
+    conn.execute("UPDATE assessments SET retry_at=%s,error=%s", (reset_at, worker.SCREENING_BUDGET_ERROR))
+    conn.execute("UPDATE screening_usage SET used=100")
+    available, = api_client.get("/api/runs").json()
+    assert available["screening_budget_deferred"] == 0
+    assert available["screening_resumes_at"] is None
 
 
 def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_client, conn):

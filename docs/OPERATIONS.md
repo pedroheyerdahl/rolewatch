@@ -19,6 +19,8 @@ Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `R
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
+The hosted API enables pausing a run once a compatible worker owns the database. Resume or cancel manually paused runs before rolling back to a worker that predates this control.
+
 Before upgrading an installation that uses `ROLEWATCH_SEARCH_TIMES`, save those times in **Settings → Schedule** for each workspace that should keep running automatically. Workspaces without a saved schedule start paused after the upgrade.
 
 ### Review Jev shadow comparisons

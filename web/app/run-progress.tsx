@@ -7,18 +7,24 @@ const sourceFailureLabels = {
   temporarily_unavailable: 'temporarily unavailable', failed: 'failed',
 };
 
-export function RunProgress({ run, latest, earlierPending, onCancel, busy }: {
-  run: Run; latest: boolean; earlierPending: number; onCancel?: () => void; busy: boolean;
+export function RunProgress({ run, latest, earlierPending, onCancel, onScreeningPause, busy }: {
+  run: Run; latest: boolean; earlierPending: number; onCancel?: () => void;
+  onScreeningPause?: (paused: boolean) => void; busy: boolean;
 }) {
   const reused = run.postings?.reused ?? 0;
   const hasResults = run.matches > 0 || run.waiting_for_review > 0 || reused > 0;
+  const paused = run.phase === 'paused';
+  const screening = run.phase === 'screening' || paused;
+  const resumesAt = paused ? null : run.screening_resumes_at;
+  const budgetDeferred = run.screening_budget_deferred;
+  const waitingForBudget = !!resumesAt && budgetDeferred === run.pending_assessments;
   const phases = {
-    queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening',
+    queued: 'Queued', collecting: 'Collecting openings', screening: waitingForBudget ? 'Waiting to screen' : 'Screening',
+    paused: 'Screening paused',
     ready: run.kind === 'live' ? 'Update complete' : hasResults ? 'Search complete' : 'No matches',
     partial: 'Completed with issues', error: 'Search failed', cancelled: 'Cancelled',
   };
   const processed = run.new_versions - run.pending_assessments;
-  const screening = run.phase === 'screening' && run.new_versions > 0;
   const timestamp = run.finished_at ?? run.created_at;
   const sourceFailures = run.source_failures.filter(source =>
     source.category !== 'rate_limited' || run.phase === 'partial' || run.phase === 'error');
@@ -33,22 +39,31 @@ export function RunProgress({ run, latest, earlierPending, onCancel, busy }: {
   const finishedSearch = run.kind === 'search' && (run.phase === 'ready' || run.phase === 'partial');
   return <section className="run-progress" data-latest={latest || undefined} aria-label="Search progress">
     <div className="run-progress-head">
-      <h3 className="run-phase" data-phase={run.phase} aria-live="polite">{phases[run.phase]}</h3>
+      <h3 className="run-phase" data-phase={waitingForBudget ? 'budget-wait' : run.phase} aria-live="polite">{phases[run.phase]}</h3>
       <time dateTime={timestamp}>{new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
     </div>
-    {(hasResults || run.phase === 'screening' || run.phase === 'partial') && <p className="search-outcomes">
+    {(hasResults || screening || run.phase === 'partial') && <p className="search-outcomes">
       <strong>{run.matches}</strong> newly screened {run.matches === 1 ? 'match' : 'matches'} · <strong>{run.waiting_for_review}</strong> need review
       {reused > 0 && <> · <strong>{reused}</strong> {reused === 1 ? 'assessment' : 'assessments'} reused</>}
     </p>}
     {run.phase === 'partial' && <p className="search-outcomes">
       Some sources or jobs could not be checked. See Run details.
     </p>}
-    {onCancel && <button type="button" className="quiet" disabled={busy} onClick={onCancel}>Cancel run</button>}
-    {earlierPending > 0 && <p className="search-outcomes">{earlierPending} jobs still screening from earlier searches</p>}
-    {screening && <label className="screening-progress">
+    {resumesAt && <p className="search-outcomes">
+      Daily screening limit reached. {budgetDeferred} {budgetDeferred === 1 ? 'job can' : 'jobs can'} retry automatically after{' '}
+      <time dateTime={resumesAt}>{new Date(resumesAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>.
+    </p>}
+    {earlierPending > 0 && <p className="search-outcomes">{earlierPending} jobs awaiting screening from earlier runs</p>}
+    {screening && run.new_versions > 0 && <label className="screening-progress">
       <span>{processed} of {run.new_versions} processed</span>
       <progress max={run.new_versions} value={processed} />
     </label>}
+    {(onScreeningPause || onCancel) && <div className="run-controls">
+      {onScreeningPause && <button type="button" className="quiet" disabled={busy} onClick={() => onScreeningPause(!paused)}>
+        {paused ? 'Resume screening' : 'Pause screening'}
+      </button>}
+      {onCancel && <button type="button" className="quiet" disabled={busy} onClick={onCancel}>Cancel run</button>}
+    </div>}
     {latest && finishedSearch && hasResults && <WorkspaceLink className="button-link" href="/">Open job inbox</WorkspaceLink>}
     {latest && run.phase === 'ready' && !hasResults && <WorkspaceLink className="button-link quiet" href="/?view=criteria">
       Review search preferences

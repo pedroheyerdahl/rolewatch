@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from datetime import datetime
 
 import httpx
 import pytest
@@ -165,6 +166,8 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     profile = {"facts": [], "languages": [], "criteria": {"skills": ["RAG", "Evaluation"]}}
     first, repeat = (enqueue_run(conn, "live") for _ in range(2))
     assert version_posting(conn, old, profile, first)
+    assert not version_posting(conn, old, profile, repeat)
+    assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (repeat,)).fetchall() == []
     conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (old_id,))
     cosmetic = {**old, "url": old["url"] + "?utm_source=board",
                 "application_url": "https://example.test/work/apply-temporary"}
@@ -201,7 +204,7 @@ def test_worker_resumes_screening_and_keeps_unknown_eligibility_in_the_inbox(
     from unittest.mock import Mock
 
     from langgraph.checkpoint.memory import InMemorySaver
-    from rolewatch import graph, store
+    from rolewatch import api, graph, store
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     assert api_client.put("/api/criteria", json={
@@ -229,6 +232,7 @@ def test_worker_resumes_screening_and_keeps_unknown_eligibility_in_the_inbox(
     }}
     monkeypatch.setattr(graph, "reviewer", lambda _: model)
     monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
+    monkeypatch.setattr(api, "DAILY_SCREENING_CALLS", 1)
     worker.reserve_screening_call()
     screening = graph.build_graph(InMemorySaver())
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -241,11 +245,19 @@ def test_worker_resumes_screening_and_keeps_unknown_eligibility_in_the_inbox(
         ).fetchone()["midnight"]
         assert not worker.work_once(pool, screening)
 
-        conn.execute("UPDATE assessments SET retry_at=now()")
-        conn.execute("UPDATE screening_usage SET day=day-1")
+        history, = api_client.get("/api/runs").json()
+        assert datetime.fromisoformat(history["screening_resumes_at"]) == deferred["retry_at"]
+
+        if role_fit == "target":
+            monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 2)
+            monkeypatch.setattr(api, "DAILY_SCREENING_CALLS", 2)
+        else:
+            conn.execute("UPDATE assessments SET retry_at=now()")
+            conn.execute("UPDATE screening_usage SET day=day-1")
         assert worker.work_once(pool, screening)
 
     model.invoke.assert_called_once()
+    assert api_client.get("/api/runs").json()[0]["screening_resumes_at"] is None
     payload = json.loads(model.invoke.call_args.args[0][-1][1])
     assert payload["residence_country"] == "Brazil"
     assert payload["search_criteria"]["salary_minimum"] == 110_000

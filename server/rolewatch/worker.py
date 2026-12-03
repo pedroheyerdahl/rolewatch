@@ -18,17 +18,17 @@ from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
 from .collector import PartialBoardRead, ats_lead, collect, collect_boards
-from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured
+from .config import DAILY_SCREENING_CALLS, SCREENING_BUDGET_ERROR, SEARCH_MODEL, model_configured
 from .criteria import search_setup_error
 from .discovery import discovery_run
 from .graph import ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
 from .source_http import retry_after_seconds
-from .store import (APPLIED_STATUSES, bind_workspace, check_run_cancelled, database_url, db, digest, enqueue_run, ingest_posting,
-                    initialize, profile_data, record_presence, record_status, require_workspace_schema,
-                    reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run,
-                    version_posting, watch_board)
+from .store import (APPLIED_STATUSES, SCREENING_PAUSE_READY_LOCK, bind_workspace, check_run_cancelled, database_url,
+                    db, digest, enqueue_run, ingest_posting, initialize, profile_data, record_presence,
+                    record_status, require_workspace_schema, reserve_screening_usage, saved_criteria,
+                    screening_profile, search_rule, settle_run, version_posting, watch_board)
 from .telemetry import context, event, failure_reason, source_failure_category, stage
 
 MAX_ATTEMPTS = 3
@@ -108,7 +108,12 @@ def claim(conn, table: str):
             JOIN jobs j ON j.id=a.job_id
             LEFT JOIN run_postings p ON p.run_id=a.run_id AND p.job_id=a.job_id
             LEFT JOIN runs r ON r.id=a.run_id
-            WHERE a.state='queued' AND (a.retry_at IS NULL OR a.retry_at <= now())
+            WHERE a.state='queued' AND (r.state IS DISTINCT FROM 'paused' OR a.review IS NOT NULL)
+              AND (a.retry_at IS NULL OR a.retry_at <= now() OR (
+                  a.error=%s AND COALESCE((
+                      SELECT used FROM screening_usage WHERE day=(now() AT TIME ZONE 'UTC')::date
+                  ),0) < %s
+              ))
             ORDER BY (a.review IS NULL),
                      COALESCE(p.disposition<>'new', EXISTS (
                          SELECT FROM assessments prior WHERE prior.job_id=a.job_id AND prior.version<>a.version
@@ -117,7 +122,7 @@ def claim(conn, table: str):
             LIMIT 1
         ) candidate WHERE task.version=candidate.version AND task.state='queued'
         RETURNING task.*,candidate.actionable
-    """).fetchone()
+    """, (SCREENING_BUDGET_ERROR, DAILY_SCREENING_CALLS)).fetchone()
 
 
 def claim_work(conn):
@@ -568,6 +573,7 @@ def main():
         # The session lock outlives commits and dies with this process.
         if not ownership.execute("SELECT pg_try_advisory_lock(111918) AS acquired").fetchone()["acquired"]:
             raise RuntimeError("Another Rolewatch worker owns this database")
+        ownership.execute("SELECT pg_advisory_lock(%s)", (SCREENING_PAUSE_READY_LOCK,))
         ownership.commit()
         if pilot_enabled():
             with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces:

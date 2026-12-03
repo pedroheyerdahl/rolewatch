@@ -15,7 +15,7 @@ from langgraph.types import interrupt
 from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
-from .config import SEARCH_MODEL
+from .config import SCREENING_BUDGET_ERROR, SEARCH_MODEL
 from .countries import COUNTRIES
 from .criteria import BELOW_MINIMUM_REASON, criteria_from, employer_countries, quoted_pay_below_minimum, screening_criteria
 from .employer import research
@@ -28,7 +28,7 @@ screening_call_guard = ContextVar("screening_call_guard", default=None)
 class ScreeningBudgetExhausted(Exception):
     def __init__(self, retry_at):
         self.retry_at = retry_at
-        super().__init__("Daily screening limit reached. Screening resumes at 00:00 UTC.")
+        super().__init__(SCREENING_BUDGET_ERROR)
 
 
 class Evidence(BaseModel):

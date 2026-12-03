@@ -20,7 +20,7 @@ from .telemetry import context, event, stage
 from . import resume
 from .auth import authenticated_workspace, pilot_enabled, workos_config
 from .collector import watchable_board
-from .config import SEARCH_MODEL, model_configured
+from .config import DAILY_SCREENING_CALLS, SCREENING_BUDGET_ERROR, SEARCH_MODEL, model_configured
 from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, search_setup_error,
@@ -29,7 +29,7 @@ from .discovery import suggest_search_targets
 from .queues import (CANONICAL_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED, OPEN, REVIEW_RESULT,
                      SCREENED_OUT, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
-from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, STATUSES,
+from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, SCREENING_PAUSE_READY_LOCK, STATUSES,
                     add_source, bind_connection_pool, connection_pool,
                     db, enqueue_run, inbox_onboarding, initialize, profile_data, record_presence, record_status,
                     require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule, settle_run,
@@ -95,6 +95,10 @@ READABLE_STATUSES = (*STATUSES, "Incomplete", "Unknown")
 
 class RunRequest(BaseModel):
     kind: Literal["search"]
+
+
+class ScreeningControl(BaseModel):
+    paused: bool
 
 
 class ReviewRequest(BaseModel):
@@ -576,21 +580,43 @@ def run(request: RunRequest):
         return {"id": run_id}
 
 
+def lock_run_state(conn, run_id):
+    row = conn.execute("SELECT state FROM runs WHERE id=%s AND kind IN ('search','live') FOR UPDATE",
+                       (run_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Run not found")
+    return row["state"]
+
+
+@app.put("/api/runs/{run_id}/screening")
+def set_screening_paused(run_id: UUID, control: ScreeningControl):
+    with db() as conn:
+        if lock_run_state(conn, run_id) not in ("screening", "paused"):
+            raise HTTPException(409, "This run has no screening to pause or resume.")
+        if control.paused and pilot_enabled():
+            # Only the compatible worker holds the exclusive lock. Shared probes can run concurrently.
+            unavailable = conn.execute("SELECT pg_try_advisory_xact_lock_shared(%s) AS unavailable",
+                                       (SCREENING_PAUSE_READY_LOCK,)).fetchone()["unavailable"]
+            if unavailable:
+                raise HTTPException(503, "The screening worker is starting or updating. Try pausing again shortly.")
+        conn.execute("UPDATE runs SET state=%s WHERE id=%s", ("paused" if control.paused else "screening", run_id))
+        if not control.paused:
+            settle_run(conn, run_id)
+    return {"paused": control.paused}
+
+
 @app.post("/api/runs/{run_id}/cancel")
 def cancel_run(run_id: UUID):
     with db() as conn:
-        row = conn.execute("SELECT state FROM runs WHERE id=%s AND kind IN ('search','live') FOR UPDATE",
-                           (run_id,)).fetchone()
-        if not row:
-            raise HTTPException(404, "Run not found")
-        if row["state"] == "cancelled":
+        state = lock_run_state(conn, run_id)
+        if state == "cancelled":
             return {"cancelled": True}
-        if row["state"] not in ("queued", "running", "screening"):
+        if state not in ("queued", "running", "screening", "paused"):
             raise HTTPException(409, "This run has already finished.")
-        conn.execute("""UPDATE runs SET cancelled_after_collection=(state='screening'),
+        conn.execute("""UPDATE runs SET cancelled_after_collection=(state IN ('screening','paused')),
                         state='cancelled',finished_at=now(),error=NULL WHERE id=%s""", (run_id,))
         conn.execute("""UPDATE assessments SET state='cancelled',retry_at=NULL,error=NULL
-                        WHERE run_id=%s AND state IN ('queued','running')""", (run_id,))
+                        WHERE run_id=%s AND state IN ('queued','running') AND review IS NULL""", (run_id,))
     return {"cancelled": True}
 
 
@@ -616,10 +642,9 @@ def latest_run(include_onboarding: bool = False):
                    (SELECT id FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running','screening')
                     ORDER BY (kind='search') DESC, created_at DESC, id DESC LIMIT 1) AS active_run_id,
                    EXISTS (
-                        SELECT FROM (SELECT id {RECENT_RUNS} LIMIT 50) recent
-                        WHERE EXISTS (
-                            SELECT FROM assessments a WHERE a.run_id=recent.id AND a.state IN ('queued','running')
-                        )
+                        SELECT FROM assessments a JOIN runs pending_run ON pending_run.id=a.run_id
+                        WHERE pending_run.kind IN ('search','live') AND a.state IN ('queued','running')
+                        AND (a.state='running' OR a.review IS NOT NULL OR pending_run.state<>'paused')
                    ) AS pending_assessments
             FROM (SELECT id,created_at,finished_at,state,sources {RECENT_RUNS} LIMIT 1) r
         """).fetchone()
@@ -653,6 +678,9 @@ def runs():
                    {RUN_PHASE} AS phase,
                    m.pending AS pending_assessments, m.review AS waiting_for_review,
                    m.errors AS failed_assessments, m.matches,
+                   CASE WHEN r.state='screening' AND budget.exhausted THEN m.budget_deferred
+                        ELSE 0 END AS screening_budget_deferred,
+                   CASE WHEN r.state='screening' AND budget.exhausted THEN m.budget_retry_at END AS screening_resumes_at,
                    jsonb_array_length(r.sources) AS source_checks,
                    (SELECT jsonb_object_agg(disposition, n) FROM (
                         SELECT disposition, count(*) AS n FROM run_postings
@@ -666,16 +694,27 @@ def runs():
                 (SELECT id {RECENT_RUNS} LIMIT 50)
                 UNION
                 (SELECT id {LATEST_SEARCH})
+                UNION
+                SELECT id FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running','screening','paused')
             ) history USING (id)
+            CROSS JOIN (
+                SELECT COALESCE((
+                    SELECT used FROM screening_usage WHERE day=(now() AT TIME ZONE 'UTC')::date
+                ),0) >= %s AS exhausted
+            ) budget
             CROSS JOIN LATERAL (
               SELECT count(*) FILTER (WHERE state IN ('queued','running')) AS pending,
+                     count(deferred.retry_at) AS budget_deferred, min(deferred.retry_at) AS budget_retry_at,
                      count(*) FILTER (WHERE state='review') AS review,
                      count(*) FILTER (WHERE state='error') AS errors,
                      count(*) FILTER (WHERE {MATCH}) AS matches
-              FROM assessments a WHERE a.run_id=r.id
+              FROM assessments a CROSS JOIN LATERAL (
+                SELECT CASE WHEN a.state='queued' AND a.retry_at>now() AND a.error=%s THEN a.retry_at END AS retry_at
+              ) deferred
+              WHERE a.run_id=r.id
             ) m
             ORDER BY r.created_at DESC, r.id DESC
-        """).fetchall()
+        """, (DAILY_SCREENING_CALLS, SCREENING_BUDGET_ERROR)).fetchall()
 
 
 @app.get("/api/companies")
