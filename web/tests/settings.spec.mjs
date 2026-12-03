@@ -70,7 +70,8 @@ test('search preferences edit and reload authorization and location controls', a
   await locationSearch.fill('UK');
   await page.getByRole('checkbox', { name: 'United Kingdom', exact: true }).check();
   await locationSearch.fill('Europe');
-  await regions.getByRole('checkbox', { name: 'Europe', exact: true }).check();
+  await regions.getByText('Europe', { exact: true }).click();
+  await expect(regions.getByRole('checkbox', { name: 'Europe', exact: true })).toBeChecked();
   await locationSearch.fill('Northern America');
   await subregions.getByRole('checkbox', { name: 'Northern America', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Full-time', exact: true }).check();

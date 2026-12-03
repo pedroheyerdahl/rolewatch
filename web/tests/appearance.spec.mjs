@@ -14,7 +14,8 @@ test('the account menu saves an appearance override and can follow the system ag
   await expect(theme).toHaveAccessibleName('Theme System');
   await expect(light).toBeHidden();
   await theme.press('Enter');
-  await light.check();
+  await page.locator('.theme-options').getByText('Light', { exact: true }).click();
+  await expect(light).toBeChecked();
   await expect(theme).toHaveAccessibleName('Theme Light');
   await expect(root).toHaveAttribute('data-appearance', 'light');
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
@@ -41,12 +42,22 @@ test('the account menu opens Stats and trends and keeps workspace Settings separ
   const panel = page.locator('.account-panel');
   await expect(panel.getByRole('button', { name: 'Log out' })).toBeDisabled();
   await expect(panel.getByRole('link', { name: /settings|profile/i })).toHaveCount(0);
-  await panel.getByRole('link', { name: 'Stats and trends' }).press('Enter');
+  await panel.locator('.account-theme > summary').click();
+  await panel.getByRole('link', { name: 'Stats and trends' }).click();
   await expect(page).toHaveURL(/view=stats$/);
   await expect(page.getByRole('heading', { name: 'Stats and trends', exact: true })).toBeVisible();
   await expect(panel).toBeHidden();
   await expect(account).toBeFocused();
+
+  await account.click();
+  await page.getByRole('heading', { name: 'Stats and trends', exact: true }).click();
+  await expect(panel).toBeHidden();
+
   const settings = page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Settings', exact: true });
+  await account.press('Enter');
+  await account.press('Shift+Tab');
+  await expect(settings).toBeFocused();
+  await expect(panel).toBeHidden();
   await settings.press('Enter');
   await expect(page).toHaveURL(/view=profile$/);
   await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible();
