@@ -4,18 +4,26 @@ test('Dot Orbit keeps moving and can be paused', async ({ page }) => {
   await page.goto('/');
   const orbit = page.locator('.hero [data-paper-shader]');
   await expect(orbit).toBeVisible({ timeout: 4_000 });
+  const pause = page.getByRole('button', { name: 'Pause background animation' });
+  await expect(pause).toHaveCSS('opacity', '0');
   const frame = () => orbit.evaluate(layer => layer.paperShaderMount.getCurrentFrame());
   await page.waitForTimeout(4700);
   const afterIntro = await frame();
   await expect.poll(frame).toBeGreaterThan(afterIntro + 15);
 
-  await page.getByRole('button', { name: 'Pause background animation' }).click();
+  await page.getByRole('navigation', { name: 'Account' }).getByRole('link').last().focus();
+  await page.keyboard.press('Tab');
+  await expect(pause).toBeFocused();
+  await expect(pause).toHaveCSS('opacity', '1');
+  await page.keyboard.press('Space');
   const paused = await frame();
   await page.mouse.move(200, 200);
   await expect(page.getByRole('button', { name: 'Resume background animation' })).toBeVisible();
   expect(await frame()).toBe(paused);
-  await page.getByRole('button', { name: 'Resume background animation' }).click();
+  await page.keyboard.press('Space');
   await expect.poll(frame).toBeGreaterThan(paused + 15);
+  await page.keyboard.press('Tab');
+  await expect(pause).toHaveCSS('opacity', '0');
 });
 
 test('Dot Orbit grows and recolors nearby dots while distant dots stay unchanged', async ({ page }) => {
