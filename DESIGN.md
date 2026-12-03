@@ -8,7 +8,8 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 | Surface | Pattern |
 | --- | --- |
 | [Job inbox](web/app/job-workspace.tsx) | Keep the queue and selected job side by side on desktop. On a phone, let people open details and return to the queue. Keep role, company, status, and relevant actions easy to scan. Show the screening reason, source links, and missing evidence in the details. |
-| [Search runs](web/app/job-workspace.tsx) | Lead with search status and outcome. Distinguish an empty result from a partial or failed search. Put technical source details behind disclosure. |
+| [Search runs](web/app/job-workspace.tsx) | Feature the latest full search above recent runs. Lead with its state and next action. Distinguish no matches from a partial result or a failed search. Put technical source details behind disclosure. |
+| [First search](web/app/onboarding-checklist.tsx) | Highlight the next incomplete step. Put the next action near the saved profile and return from search preferences to the checklist. Link to Search runs while the first search is active. |
 | [Settings](web/app/workspace.tsx) | Keep Profile, Search preferences, and Schedule distinct. Make imported or suggested values editable and show when changes are saved. |
 | [Account](web/app/account-menu.tsx) | Use the avatar for Theme, Log out, and the Stats and trends placeholder. Keep the theme choice per browser and follow the system by default. |
 

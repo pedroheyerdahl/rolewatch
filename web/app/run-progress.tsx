@@ -7,12 +7,18 @@ const sourceFailureLabels = {
   temporarily_unavailable: 'temporarily unavailable', failed: 'failed',
 };
 
-export function RunProgress({ run, earlierPending, onCancel, busy }: {
-  run: Run; earlierPending: number; onCancel?: () => void; busy: boolean;
+export function RunProgress({ run, latest, earlierPending, onCancel, busy }: {
+  run: Run; latest: boolean; earlierPending: number; onCancel?: () => void; busy: boolean;
 }) {
-  const phases = { queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening', ready: 'Ready', partial: 'Completed with issues', error: 'Search failed', cancelled: 'Cancelled' };
+  const hasResults = run.matches > 0 || run.waiting_for_review > 0;
+  const phases = {
+    queued: 'Queued', collecting: 'Collecting openings', screening: 'Screening',
+    ready: run.kind === 'live' ? 'Update complete' : hasResults ? 'Search complete' : 'No matches',
+    partial: 'Completed with issues', error: 'Search failed', cancelled: 'Cancelled',
+  };
   const processed = run.new_versions - run.pending_assessments;
-  const startedScreening = run.phase !== 'queued' && run.phase !== 'collecting' && run.phase !== 'cancelled' && run.new_versions > 0;
+  const screening = run.phase === 'screening' && run.new_versions > 0;
+  const timestamp = run.finished_at ?? run.created_at;
   const sourceFailures = run.source_failures.filter(source =>
     source.category !== 'rate_limited' || run.phase === 'partial' || run.phase === 'error');
   const technicalFailures = sourceFailures.filter(source => source.category !== 'rate_limited');
@@ -24,24 +30,30 @@ export function RunProgress({ run, earlierPending, onCancel, busy }: {
     else failures.set(label, [source]);
   }
   const finishedSearch = run.kind === 'search' && (run.phase === 'ready' || run.phase === 'partial');
-  const hasResults = run.matches > 0 || run.waiting_for_review > 0;
-  return <section className="run-progress" aria-label="Search progress">
-    <div className="run-progress-head"><strong>{displayDate(run.created_at)}</strong><span aria-live="polite">{phases[run.phase]}{run.finished_at && ` · ${displayDate(run.finished_at)}`}</span></div>
-    <p className="search-outcomes">{finishedSearch && !hasResults ? 'This search found no matches or jobs that need your review.' :
-      `${run.matches} ${run.matches === 1 ? 'match' : 'matches'} · ${run.waiting_for_review} need review`}</p>
-    {finishedSearch && <p className="search-outcomes">
-      <WorkspaceLink href="/">Open job inbox</WorkspaceLink>
-      {run.phase === 'partial' && ' Some sources or jobs could not be checked. See Run details.'}
+  return <section className="run-progress" data-latest={latest || undefined} aria-label="Search progress">
+    <div className="run-progress-head">
+      <h3 className="run-phase" data-phase={run.phase} aria-live="polite">{phases[run.phase]}</h3>
+      <time dateTime={timestamp}>{new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>
+    </div>
+    {(hasResults || run.phase === 'screening') && <p className="search-outcomes">
+      <strong>{run.matches}</strong> {run.matches === 1 ? 'match' : 'matches'} · <strong>{run.waiting_for_review}</strong> need review
+    </p>}
+    {run.phase === 'partial' && <p className="search-outcomes">
+      Some sources or jobs could not be checked. See Run details.
     </p>}
     {run.kind === 'search' && run.phase === 'error' && <p className="error">
-      This search could not finish. <a href="#run-search">Run search again</a>
+      This search could not finish.{latest && <> <a href="#run-search">Run search again</a></>}
     </p>}
     {onCancel && <button type="button" className="quiet" disabled={busy} onClick={onCancel}>Cancel run</button>}
     {earlierPending > 0 && <p className="search-outcomes">{earlierPending} jobs still screening from earlier searches</p>}
-    {startedScreening && <label className="screening-progress">
+    {screening && <label className="screening-progress">
       <span>{processed} of {run.new_versions} processed</span>
       <progress max={run.new_versions} value={processed} />
     </label>}
+    {latest && finishedSearch && hasResults && <WorkspaceLink className="button-link" href="/">Open job inbox</WorkspaceLink>}
+    {latest && run.phase === 'ready' && !hasResults && <WorkspaceLink className="button-link quiet" href="/?view=criteria">
+      Review search preferences
+    </WorkspaceLink>}
     <details className="run-details">
       <summary>Run details</summary>
       {run.current_assessment && <p>Screening {run.current_assessment.title} at {run.current_assessment.company}</p>}

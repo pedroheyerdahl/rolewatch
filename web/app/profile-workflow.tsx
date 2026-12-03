@@ -133,6 +133,10 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
   if (!profile) return <section className="page-section">
     {profileError ? <div className="error" role="alert">{profileError}<button type="button" className="quiet" onClick={() => void profileQuery.refetch()}>Retry</button></div> : <p role="status">Loading profile…</p>}
   </section>;
+  const continueSetup = guidedSetup && !dirty && profile.facts.length > 0 && <WorkspaceLink className="button-link"
+    href="/?view=criteria&onboarding=1" onNavigate={() => window.scrollTo(0, 0)}>Review search preferences</WorkspaceLink>;
+  const manualSaveMessage = message && (action?.section === 'skills' || action?.section === 'profile');
+  const showGuidedNext = continueSetup && !selectedResume && !manualSaveMessage;
   const skills = profile.facts.filter(fact => fact.id.startsWith('skill-'))
     .map(({ id, text }) => ({ id, name: text.slice('Skill: '.length) }));
   const missingSkills = profile.missing_skills ?? [];
@@ -150,9 +154,13 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
     {!preview && <p className="field-help">For AI screening, Rolewatch sends your saved profile and job postings to its AI service to assess job fit.</p>}
     <section className="resume-import" aria-labelledby="resume-heading">
       <h2 id="resume-heading" ref={resumeHeading} tabIndex={-1}>Résumé</h2>
-      <ol className="resume-steps" role="list" aria-label="Résumé autofill steps">{resumeSteps.map((step, index) =>
-        <li key={step} data-complete={index < resumeStep} aria-current={index === resumeStep ? 'step' : undefined}>{step}</li>
-      )}</ol>
+      {!preview && message && action?.section === 'resume-save' && <div className="notice save-feedback" role="status">
+        <span className="feedback-check"><WorkspaceIcon name="check" /></span>{message}
+      </div>}
+      {showGuidedNext ? continueSetup : <ol className="resume-steps" role="list" aria-label="Résumé autofill steps">
+        {resumeSteps.map((step, index) =>
+          <li key={step} data-complete={index < resumeStep} aria-current={index === resumeStep ? 'step' : undefined}>{step}</li>)}
+      </ol>}
       {preview ? <form onSubmit={event => {
         event.preventDefault();
         runAction({ section: 'resume-save', perform: () => saveImport(preview) });
@@ -234,10 +242,9 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
         </div>}
         {busy && action?.section === 'resume-preview' && <p className="resume-progress" role="status">Reading résumé and preparing profile suggestions…</p>}
         {resumeError && <div id="resume-preview-error" className="error" role="alert">{resumeError}</div>}
-        {message && action?.section === 'resume-save' && <div className="notice" role="status">{message}</div>}
         {profile.resume && <div className="resume-last-import">
           <span className="resume-filename">Last imported · {profile.resume.filename}</span>
-          <WorkspaceLink href={guidedSetup ? '/?view=criteria&onboarding=1' : '/?view=criteria'}>Review search preferences</WorkspaceLink>
+          {!guidedSetup && <WorkspaceLink href="/?view=criteria">Review search preferences</WorkspaceLink>}
         </div>}
         {dirty && <p>Save your profile edits before importing a résumé.</p>}
       </>}
@@ -253,7 +260,10 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
         save([...profile.facts, { id: `skill-manual-${crypto.randomUUID()}`, text: `Skill: ${name}` }], undefined, () => setSkill(''), 'skills'); }}>
         <label>Add a skill <input aria-describedby={sectionError('skills') ? 'skills-error' : undefined} value={skill} maxLength={100} onChange={(event) => { setSkill(event.target.value); setInputError(null); if (!busy) resetAction(); }} placeholder="e.g. Python" /></label> <button disabled={busy || dirty || !skill.trim()}>Add skill</button>
         {sectionError('skills') && <div id="skills-error" className="error" role="alert">{sectionError('skills')}</div>}
-        {message && action?.section === 'skills' && <p className="notice" role="status">{message}</p>}
+        {message && action?.section === 'skills' && <>
+          <p className="notice" role="status">{message}</p>
+          {continueSetup}
+        </>}
       </form>
     </section>
     <section className="manual-facts"><h2>Skills you don’t have</h2>
@@ -303,9 +313,9 @@ export function ProfileEditor({ guidedSetup = false, active }: { guidedSetup?: b
           <button className="icon" type="button" aria-label={`Remove experience ${index + 1}`} onClick={() => editProfile({ facts: profile.facts.filter((row) => row.id !== fact.id) })}>×</button>
         </div>)}</div></details><button type="submit">{busy && action?.section === 'profile' ? 'Saving…' : 'Save profile'}</button>
       {sectionError('profile') && <div className="error" role="alert">{sectionError('profile')}</div>}
-      {message && action?.section === 'profile' && <p className="notice save-feedback" role="status">
+      {message && action?.section === 'profile' && <><p className="notice save-feedback" role="status">
         <span className="feedback-check"><WorkspaceIcon name="check" /></span>{message}
-      </p>}
+      </p>{continueSetup}</>}
       </fieldset>
     </form>
     </>}

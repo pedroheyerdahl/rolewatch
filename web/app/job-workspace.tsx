@@ -320,6 +320,11 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     ? runs?.some(run => run.kind === 'search' && ACTIVE_PHASES.includes(run.phase))
     : latest && ACTIVE_PHASES.includes(latest.phase);
   const activeInboxRunId = runSummary?.active_run_id;
+  const latestSearch = runs?.find(run => run.kind === 'search');
+  const recentRuns = runs?.filter(run => run !== latestSearch) ?? [];
+  const runCard = (run: Run, earlierPending = 0) => <RunProgress key={run.id} run={run}
+    latest={run === latestSearch} earlierPending={earlierPending} busy={busy}
+    onCancel={ACTIVE_PHASES.includes(run.phase) ? () => cancelRun(run.id) : undefined} />;
   const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
   const showChecklist = onboarding && !onboarding.hidden && jobs !== null;
   const checklistOwnsSearch = showChecklist && jobs?.length === 0 && !filtered && !onboarding.search_completed;
@@ -340,7 +345,7 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
       {((section === 'jobs' && queue === 'review') || section === 'runs') && <div className="top">
         {section === 'jobs' && <span className={activity ? 'search-activity' : 'sr-only'} role="status">{activity}</span>}
         {!checklistOwnsSearch && <button id="run-search"
-          className={section === 'jobs' && (filtered || jobs?.length) ? 'quiet' : undefined}
+          className={(section === 'jobs' ? filtered || jobs?.length : latestSearch && latestSearch.phase !== 'error') ? 'quiet' : undefined}
           disabled={busy || !!activeSearch} onClick={search}>Run search</button>}
         {section === 'jobs' && activeInboxRunId && <button type="button" className="quiet" disabled={busy}
           onClick={() => cancelRun(activeInboxRunId)}>Cancel run</button>}
@@ -436,12 +441,16 @@ export function JobWorkspace({ section, jobView, onTotalsChange }: {
     </>}
 
     {section === 'runs' && <section className="runs-page">
-      <div className="run-history-heading"><h2>Recent runs</h2><WorkspaceLink href="/?view=schedule">Manage schedule</WorkspaceLink></div>
-      {historyQuery.isPending && !queryError && <p>Loading search runs…</p>}
-      {runs?.length === 0 && <p>No searches yet.</p>}
-      {runs?.map((run, i) => <RunProgress key={run.id} run={run} busy={busy}
-        onCancel={ACTIVE_PHASES.includes(run.phase) ? () => cancelRun(run.id) : undefined}
-        earlierPending={i === 0 ? runs.slice(1).reduce((n,r)=>n+r.pending_assessments,0) : 0}/>)}
+      <div className="run-history-heading">
+        <h2>{latestSearch ? 'Latest search' : 'Recent runs'}</h2>
+        <WorkspaceLink className="button-link quiet" href="/?view=schedule">Manage schedule</WorkspaceLink>
+      </div>
+      {historyQuery.isPending && !queryError && <p role="status">Loading search runs…</p>}
+      {runs?.length === 0 && <p className="panel">No searches yet.</p>}
+      {latestSearch && runCard(latestSearch, runs?.slice(runs.indexOf(latestSearch) + 1)
+        .reduce((count, run) => count + run.pending_assessments, 0))}
+      {latestSearch && recentRuns.length > 0 && <h2 className="run-history-label">Recent runs</h2>}
+      {recentRuns.map(run => runCard(run))}
     </section>}
   </>;
 }

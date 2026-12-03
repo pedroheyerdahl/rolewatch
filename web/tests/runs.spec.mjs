@@ -24,6 +24,9 @@ test('runs explain partial results and group source failures with expandable det
   await page.clock.install();
   let phase = 'collecting';
   await page.route('**/api/runs', route => route.fulfill({ json: [{
+    id: 'live-update', kind: 'live', phase: 'ready', created_at: '2026-11-26T13:00:00Z',
+    matches: 0, waiting_for_review: 0, pending_assessments: 0, new_versions: 0, source_failures: [],
+  }, {
     id: 'partial-search', kind: 'search', phase, created_at: '2026-11-26T12:00:00Z',
     matches: 1, waiting_for_review: 0, failed_assessments: 1, pending_assessments: 0, source_checks: 8, new_versions: 2,
     source_failures: [
@@ -37,8 +40,9 @@ test('runs explain partial results and group source failures with expandable det
     ],
   }] }));
   await page.goto('/?view=runs');
-  await expect(page.getByText('Collecting openings', { exact: true })).toBeVisible();
-  await page.getByText('Run details', { exact: true }).click();
+  const featured = page.getByRole('region', { name: 'Search progress' }).first();
+  await expect(featured.getByRole('heading', { name: 'Collecting openings' })).toBeVisible();
+  await featured.getByText('Run details', { exact: true }).click();
   await expect(page.getByText('2 sources temporarily unavailable', { exact: true })).toBeVisible();
   await expect(page.getByText('1 source rate-limited', { exact: true })).toHaveCount(0);
 

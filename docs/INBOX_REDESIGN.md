@@ -33,11 +33,7 @@ Reuse the existing queue, job details, and CSS roles when extending them.
    useful content while results refresh and give loading and retry states a
    clear place in the layout. Use a skeleton where it prevents a noticeable
    layout jump.
-2. **Onboarding and Search runs.** Carry the shared styles into first-run
-   onboarding and Search runs as those screens change. Preserve the distinction
-   between an empty result, a partial result, and a failed search. Keep source
-   details available on demand and keep live result refresh with the inbox.
-3. **Application follow-up and outcomes.** Make it easy to see which active
+2. **Application follow-up and outcomes.** Make it easy to see which active
    applications need attention. Show status history so the user can tell which
    jobs they skipped, which reached interviews or offers, and where rejections
    occurred. Replace the Stats and trends placeholder once that history is
