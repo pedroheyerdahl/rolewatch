@@ -16,6 +16,19 @@ def search_connections(monkeypatch, conn):
         monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
 
 
+@pytest.fixture
+def configure_preferred(search_stack, monkeypatch):
+    client, _ = search_stack
+    criteria = client.get("/api/criteria").json()
+
+    def configure(companies):
+        assert client.put("/api/criteria", json={**criteria, "preferred_employers": companies}).status_code == 200
+
+    monkeypatch.setattr(preferred, "init_chat_model", lambda *a, **k: SimpleNamespace(
+        with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[1]))))
+    return configure
+
+
 POSTING = {
     "key": "ashby:api.ashbyhq.com:fixture:exact", "title": "AI Engineer", "company": "Fixture",
     "url": "https://jobs.ashbyhq.com/fixture/exact", "location": "Brazil remote",
@@ -82,8 +95,6 @@ def search_stack(api_client, monkeypatch, search_connections):
     monkeypatch.setattr(discovery, "hacker_news", lambda _previous: ([], 0, []))
     monkeypatch.setattr(source_http, "fetch_json", lambda *_args, **_kwargs: {"jobs": []})
     monkeypatch.setattr(exa, "search", search)
-    monkeypatch.setattr(preferred, "init_chat_model", lambda *_a, **_k: SimpleNamespace(
-        with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[]))))
     monkeypatch.setattr(discovery_leads, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
     def read_titles(_model, schema):
         assert schema is graph.TitleTriage
@@ -111,7 +122,8 @@ def queue_discovery_leads(conn, *urls):
 
 def verify_discovery_leads(conn, *urls):
     run_id = queue_discovery_leads(conn, *urls)
-    discovery_leads.verify_leads(run_id)
+    discovery_leads.verify_web_leads(run_id)
+    discovery_leads.verify_board_leads(run_id)
     store.settle_run(conn, run_id, collected=True)
     return run_id
 

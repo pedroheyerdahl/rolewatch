@@ -21,6 +21,7 @@ from .collector import PartialBoardRead, ats_lead, collect, collect_boards, enri
 from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured
 from .criteria import search_setup_error
 from .discovery import discovery_run
+from .discovery_leads import verify_board_leads
 from .graph import ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
 from .preferred import search_companies as search_preferred_companies
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
@@ -277,6 +278,8 @@ def process_run(run):
             raise CancelledError
         with stage("discovery"):
             discovery_run(run)
+    else:
+        verify_board_leads(run["id"])
     with stage("settle_run"), db() as conn:
         run_id = run["id"]
         check_run_cancelled(conn, run_id, lock=True)

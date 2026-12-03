@@ -407,7 +407,7 @@ def test_a_board_read_failure_only_marks_the_requested_leads(search_stack, monke
         raise TimeoutError("Temporary connection failure")
 
     monkeypatch.setattr(discovery_leads, "collect", unavailable)
-    discovery_leads.verify_leads(run_id, urls=[first])
+    discovery_leads.verify_board_leads(run_id, urls=[first])
     rows = conn.execute("SELECT url,state,failure_category FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()
     assert {row["url"]: (row["state"], row["failure_category"]) for row in rows} == {
         first: ("board_unavailable", "temporarily_unavailable"), second: ("pending", None),

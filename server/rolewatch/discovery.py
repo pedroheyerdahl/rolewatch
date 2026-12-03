@@ -266,14 +266,15 @@ def discovery_run(run):
     stop_failure = next((r for r in receipts if r.get("stop")), None)
     run_agent = use_exa and "agent:done" not in finished
     verification = {"receipts": receipts, "inspection_limit": DISCOVERY_MAX_INSPECTIONS}
-    stopped = discovery_leads.verify_leads(run["id"], stop_failure, include_boards=not run_agent, **verification)
-    if run_agent:
-        try:
-            if not stopped:
-                run_search_agent(run["id"], receipts)
-        finally:
-            # Group independently discovered requisitions into one read per board.
-            discovery_leads.verify_leads(run["id"], stop_failure, **verification)
+    stopped = discovery_leads.verify_web_leads(run["id"], stop_failure, **verification)
+    try:
+        if run_agent and not (stop_failure or stopped):
+            run_search_agent(run["id"], receipts)
+    finally:
+        if run_agent:
+            discovery_leads.verify_web_leads(run["id"], stop_failure, **verification)
+        # Verify exact requisitions from all discovery paths in one pass.
+        discovery_leads.verify_board_leads(run["id"], receipts=receipts)
 
 
 def _jobgether_discovery(run_id, receipts):
@@ -390,8 +391,9 @@ def run_search_agent(run_id, receipts):
                 WHERE run_id=%s AND url=ANY(%s) AND state='candidate'""", (run_id, urls))
             discovery_leads.save_discovery(conn, run_id, receipts, receipt, leads, from_agent=True)
         previous_searches.extend(searches)
-        if urls and discovery_leads.verify_leads(run_id, receipt if receipt.get("stop") else None, urls=urls,
-                                    receipts=receipts, inspection_limit=DISCOVERY_MAX_INSPECTIONS, deadline=deadline):
+        if urls and discovery_leads.verify_web_leads(run_id, receipt if receipt.get("stop") else None, urls=urls,
+                                                    receipts=receipts, inspection_limit=DISCOVERY_MAX_INSPECTIONS,
+                                                    deadline=deadline):
             break
     done = {"id": "agent:done", "name": "Discovery agent", "state": "ok", "seen": 0}
     if not any(r.get("stop") for r in receipts):

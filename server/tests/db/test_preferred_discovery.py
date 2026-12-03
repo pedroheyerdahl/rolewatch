@@ -6,19 +6,6 @@ from rolewatch import discovery_leads, exa, preferred, worker
 from rolewatch.store import enqueue_run
 
 
-@pytest.fixture
-def configure_preferred(search_stack, monkeypatch):
-    client, _ = search_stack
-    criteria = client.get("/api/criteria").json()
-
-    def configure(companies):
-        assert client.put("/api/criteria", json={**criteria, "preferred_employers": companies}).status_code == 200
-
-    monkeypatch.setattr(preferred, "init_chat_model", lambda *a, **k: SimpleNamespace(
-        with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[1]))))
-    return configure
-
-
 def test_one_failed_company_does_not_prevent_other_preferred_searches(search_stack, configure_preferred, monkeypatch, conn):
     from rolewatch.exa_client import ExaError
 
@@ -39,7 +26,9 @@ def test_one_failed_company_does_not_prevent_other_preferred_searches(search_sta
 
     assert len(calls) == 2
     receipts = conn.execute('SELECT sources FROM runs WHERE id=%s', (run_id,)).fetchone()['sources']
-    assert [(item['name'], item['state']) for item in receipts] == [('Alpha', 'error'), ('Beta', 'ok')]
+    assert [(item['company'], item['state']) for item in receipts] == [('Alpha', 'error'), ('Beta', 'ok')]
+    assert {'name': 'Exa preferred-employer search', 'category': 'failed', 'error': 'Search timed out'} in (
+        client.get('/api/runs').json()[0]['source_failures'])
 
 
 def test_preferred_company_resumes_verification_without_repeating_search(configure_preferred, monkeypatch, conn):
@@ -52,7 +41,7 @@ def test_preferred_company_resumes_verification_without_repeating_search(configu
         attempts.append(kwargs['urls'])
         if len(attempts) == 1:
             raise RuntimeError('Worker interrupted')
-    monkeypatch.setattr(discovery_leads, 'verify_leads', verify)
+    monkeypatch.setattr(discovery_leads, 'verify_web_leads', verify)
     run_id = enqueue_run(conn, 'search')
     run = conn.execute('SELECT * FROM runs WHERE id=%s', (run_id,)).fetchone()
     with pytest.raises(RuntimeError, match='interrupted'):
@@ -98,7 +87,8 @@ def test_preferred_employer_opening_reaches_screening(configure_preferred, monke
                          (url,)).fetchone()
     assert saved == {'company': 'Alpha', 'state': 'queued'}
     sources = conn.execute('SELECT sources FROM runs WHERE id=%s', (run_id,)).fetchone()['sources']
-    assert any(item['id'].startswith('preferred:') and item['id'].endswith(':pages') for item in sources)
+    receipt, = sources
+    assert receipt["company"] == "Alpha" and receipt["inspected"] >= 1
 
 
 def test_company_budget_rotates_to_unsearched_employers(configure_preferred, monkeypatch, conn):
@@ -140,8 +130,8 @@ def test_provider_stop_keeps_unattempted_companies_due(configure_preferred, monk
 
     receipts = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
     assert len(calls) == 1
-    alpha, = [receipt for receipt in receipts if not receipt["id"].endswith(":pages")]
-    assert alpha["name"] == "Alpha" and alpha["stop"]
+    alpha, = receipts
+    assert alpha["company"] == "Alpha" and alpha["stop"]
     assert alpha["state"] == ("error" if stage == "search" else "partial")
 
 
@@ -174,7 +164,7 @@ def test_optional_index_rate_limit_keeps_successful_ats_search(configure_preferr
         _normalize(board, {"id": "engineer", "text": "Data Engineer", "hostedUrl": opening,
                            "descriptionPlain": "Build data pipelines."})])
     run_id = enqueue_run(conn, "live")
-    preferred.search_companies(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+    worker.process_run(worker.claim(conn, "runs"))
 
     assert len(calls) == 1
     assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s",

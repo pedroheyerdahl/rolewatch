@@ -5,7 +5,6 @@ from urllib.parse import urlsplit
 
 from langchain.chat_models import init_chat_model
 from openai import APIError
-from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from . import discovery_leads, exa
@@ -81,20 +80,22 @@ def search_companies(run):
                        and (url := public_url(link.get("from"))) and urlsplit(url).path.rstrip("/")
                        and registrable_domain(url) == registrable_domain(home)]
             query = f'{work} jobs at "{company}" {geography}'
-            receipt = {"id": receipt_id, "name": company, "state": "ok", "seen": 0, "urls": []}
+            receipt = {"id": receipt_id, "name": "Exa preferred-employer search", "company": company,
+                       "state": "ok", "seen": 0, "urls": []}
+            results = []
             try:
                 results = exa.search(query, open_web=not site, site=site, include_job_boards=bool(site))
                 if indexes:
-                    try:
-                        from_index = exa.career_subpages(indexes[-1], terms)
-                    except ExaError as error:
-                        receipt.update(state="partial" if results else "error", error=str(error)[:250],
-                                       category=source_failure_category(failure_reason(error)))
-                        if error.stop:
-                            receipt["stop"] = True
-                            stopped = receipt
-                    else:
-                        results = list({lead["url"]: lead for lead in [*from_index, *results]}.values())
+                    from_index = exa.career_subpages(indexes[-1], terms)
+                    results = list({lead["url"]: lead for lead in [*from_index, *results]}.values())
+            except ExaError as error:
+                receipt.update(state="partial" if results else "error", error=str(error)[:250],
+                               category=source_failure_category(failure_reason(error)))
+                if error.stop:
+                    receipt["stop"] = True
+                    stopped = receipt
+            leads = []
+            try:
                 if results:
                     payload = {"company": company, "work": work, "results": [
                         {"id": i, **result} for i, result in enumerate(results, 1)]}
@@ -102,34 +103,13 @@ def search_companies(run):
                     ids = list(dict.fromkeys(index for index in selected.ids if 0 < index <= len(results)))
                     leads = [results[index - 1] for index in ids]
                     receipt["urls"] = [lead["url"] for lead in leads]
-                else:
-                    leads = []
-            except (ExaError, APIError, ValueError, TimeoutError) as error:
-                receipt.update(state="error", error=str(error)[:250],
-                               category=source_failure_category(failure_reason(error)))
-                if isinstance(error, ExaError) and error.stop:
-                    receipt["stop"] = True
-                    stopped = receipt
-                leads = []
+            except (APIError, ValueError, TimeoutError) as error:
+                receipt["state"] = "error"
+                if not receipt.get("stop"):
+                    receipt.update(error=str(error)[:250], category=source_failure_category(failure_reason(error)))
             with db() as conn:
                 discovery_leads.save_discovery(conn, run["id"], receipts, receipt, leads)
         if receipt["urls"]:
-            failure = discovery_leads.verify_leads(
-                run["id"], stopped, urls=receipt["urls"], receipts=receipts, inspection_limit=8,
-                inspection_receipt_id=receipt_id + ":pages", preferred_company=company,
-            )
-            if failure and not stopped:
-                stopped = failure
-                receipt.update(state="partial", **failure)
-                with db() as conn:
-                    check_run_cancelled(conn, run["id"], lock=True)
-                    conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run["id"]))
-
-    # The page reader may discover ATS links that were not among the selected URLs.
-    # A live update has no later broad-discovery pass to verify those requisitions.
-    with db() as conn:
-        linked_boards = [row["url"] for row in conn.execute(
-            """SELECT url FROM discovery_leads WHERE run_id=%s AND query='Employer page links'
-               AND state='pending' AND board IS NOT NULL""", (run["id"],))]
-    if linked_boards:
-        discovery_leads.verify_leads(run["id"], urls=linked_boards, receipts=receipts)
+            failure = discovery_leads.verify_web_leads(run["id"], stopped, urls=receipt["urls"],
+                                                      receipts=receipts, inspection_limit=8, company_receipt=receipt)
+            stopped = stopped or failure
