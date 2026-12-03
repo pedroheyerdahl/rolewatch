@@ -1,36 +1,108 @@
 import { expect, test } from '@playwright/test';
 
-test('Paper’s Dot Orbit moves behind the landing hero without pointer input', async ({ page }) => {
+test('Dot Orbit keeps moving and can be paused', async ({ page }) => {
   await page.goto('/');
-  const orbit = page.locator('.landing-dot-orbit [data-paper-shader] canvas');
+  const orbit = page.locator('.hero [data-paper-shader]');
   await expect(orbit).toBeVisible({ timeout: 4_000 });
-  const initial = await orbit.screenshot();
-  await expect.poll(async () => (await orbit.screenshot()).equals(initial)).toBe(false);
+  const pause = page.getByRole('button', { name: 'Pause background animation' });
+  await expect(pause).toHaveCSS('opacity', '0');
+  const frame = () => orbit.evaluate(layer => layer.paperShaderMount.getCurrentFrame());
+  await page.waitForTimeout(4700);
+  const afterIntro = await frame();
+  await expect.poll(frame).toBeGreaterThan(afterIntro + 15);
+
+  await page.getByRole('navigation', { name: 'Account' }).getByRole('link').last().focus();
+  await page.keyboard.press('Tab');
+  await expect(pause).toBeFocused();
+  await expect(pause).toHaveCSS('opacity', '1');
+  await page.keyboard.press('Space');
+  const paused = await frame();
+  await page.mouse.move(200, 200);
+  await expect(page.getByRole('button', { name: 'Resume background animation' })).toBeVisible();
+  expect(await frame()).toBe(paused);
+  await page.keyboard.press('Space');
+  await expect.poll(frame).toBeGreaterThan(paused + 15);
+  await page.keyboard.press('Tab');
+  await expect(pause).toHaveCSS('opacity', '0');
 });
 
-test('Dot Orbit follows the pointer and recenters when it leaves the hero', async ({ page }) => {
+test('Dot Orbit grows and recolors nearby dots while distant dots stay unchanged', async ({ page }) => {
   await page.goto('/');
-  const orbit = page.locator('.landing-dot-orbit [data-paper-shader]');
+  const orbit = page.locator('.hero [data-paper-shader]');
   await expect(orbit).toBeVisible();
   const { x, y, width, height } = await page.locator('.hero').boundingBox();
-  const offset = () => orbit.evaluate(layer => new DOMMatrix(getComputedStyle(layer).transform).m41);
+  await orbit.evaluate(layer => layer.paperShaderMount.setSpeed(0));
+  const sample = () => orbit.evaluate(layer => {
+    const mount = layer.paperShaderMount;
+    mount.setFrame(2800);
+    const canvas = mount.canvasElement;
+    const context = canvas.getContext('webgl2');
+    const region = (x, y) => {
+      const pixels = new Uint8Array(100 * 100 * 4);
+      context.readPixels(Math.round(x * canvas.width) - 50, Math.round(y * canvas.height) - 50,
+        100, 100, context.RGBA, context.UNSIGNED_BYTE, pixels);
+      let coverage = 0;
+      let bright = 0;
+      let digest = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 3] > 40) coverage++;
+        if (pixels[i + 3] > 200 && pixels[i + 1] > pixels[i]) bright++;
+        digest = (Math.imul(digest, 31) + pixels[i] + 3 * pixels[i + 1] + 7 * pixels[i + 2] + 11 * pixels[i + 3]) | 0;
+      }
+      return { coverage, bright, digest };
+    };
+    return { near: region(0.8, 0.3), far: region(0.2, 0.3) };
+  });
 
-  await page.mouse.move(x + width * 0.82, y + height / 2);
-  await expect.poll(offset).toBeGreaterThan(5);
-  await page.mouse.move(x + width * 0.18, y + height / 2);
-  await expect.poll(offset).toBeLessThan(-5);
+  const before = await sample();
+  expect(before.far.coverage).toBeGreaterThan(0);
+  await page.mouse.move(x + width * 0.8, y + height * 0.7);
+  await expect.poll(async () => (await sample()).near.coverage).toBeGreaterThan(before.near.coverage);
+  const highlighted = await sample();
+  expect(highlighted.near.bright).toBeGreaterThan(before.near.bright);
+  expect(highlighted.far).toEqual(before.far);
+  await expect(orbit).toHaveCSS('transform', 'none');
   await page.mouse.move(x + width / 2, y - 10);
-  await expect.poll(offset).toBe(0);
+  await expect.poll(sample).toEqual(before);
 });
 
 test('reduced motion keeps Dot Orbit still while the pointer moves', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
-  const orbit = page.locator('.landing-dot-orbit [data-paper-shader]');
-  await expect(orbit).toBeVisible();
+  const canvas = page.locator('.landing-dot-orbit canvas');
+  await expect(canvas).toBeVisible();
+  const still = await canvas.screenshot();
   const { x, y, width, height } = await page.locator('.hero').boundingBox();
   await page.mouse.move(x + width * 0.82, y + height / 2);
-  await expect(orbit).toHaveCSS('transform', 'none');
+  expect((await canvas.screenshot()).equals(still)).toBe(true);
+  await expect(page.getByRole('button', { name: 'Pause background animation' })).toBeHidden();
+});
+
+test('the dot field fades into the landing page background at each edge', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await page.goto('/');
+  await expect(page.locator('.landing-dot-orbit canvas')).toBeVisible();
+  const screenshot = await page.locator('.hero').screenshot();
+  const edgeDifference = await page.evaluate(async png => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    const { width, height } = image;
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const background = getComputedStyle(document.querySelector('.landing')).backgroundColor.match(/\d+/g).map(Number);
+    // Fractional layout rounding can include the next section's border in the final row.
+    const edges = [
+      context.getImageData(0, 0, width, 1), context.getImageData(0, height - 2, width, 1),
+      context.getImageData(0, 0, 1, height - 1), context.getImageData(width - 1, 0, 1, height - 1),
+    ];
+    return Math.max(...edges.map(({ data }) => data.reduce((max, channel, index) => index % 4 === 3
+      ? max : Math.max(max, Math.abs(channel - background[index % 4])), 0)));
+  }, screenshot.toString('base64'));
+  expect(edgeDifference).toBeLessThanOrEqual(1);
 });
 
 test('the root shows the landing page and opens the workspace at /app', async ({ page, baseURL }) => {

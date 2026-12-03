@@ -24,7 +24,7 @@ export default async function Landing() {
       <Link className="brand" href="/"><span className="brand-mark" aria-hidden="true" />Rolewatch</Link>
       <nav className="auth-links" aria-label="Account">
         {destination === '/app' ? <Link className="primary" href="/app">Open workspace</Link> : <>
-          <Link className="sign-in-link" href="/sign-in">Sign in</Link>
+          <Link className={openSignup ? 'primary sign-in-link' : 'primary'} href="/sign-in">Sign in</Link>
           {openSignup && <Link className="primary" href="/sign-in">Sign up</Link>}
         </>}
       </nav>
