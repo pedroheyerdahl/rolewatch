@@ -390,7 +390,7 @@ def recover_work(conn):
         board, _ = lead
         watch_board(conn, **{**board, "name": job["company"]})
     for lead in conn.execute("""SELECT DISTINCT l.board FROM discovery_leads l JOIN jobs j ON j.id=l.job_id
-                                 WHERE l.board IS NOT NULL AND j.status IN ('Submitted','Interviewing','Offer','Rejected')""").fetchall():
+                                 WHERE l.board IS NOT NULL AND j.status=ANY(%s)""", (list(APPLIED_STATUSES),)).fetchall():
         watch_board(conn, **lead["board"])
 
 

@@ -293,8 +293,11 @@ input::placeholder,textarea::placeholder { color:var(--muted); opacity:1; } text
 .tag { display:inline-flex; flex:none; align-items:center; gap:6px; border-radius:var(--radius-badge); padding:2px 8px; font-size:var(--text-small); font-weight:700; background:var(--status-ready-surface); color:var(--status-ready-ink); }
 .tag.submitted::before { display:none; }
 .tag .workspace-icon { width:13px; height:13px; }
-.tag::before { content:''; width:5px; height:5px; border-radius:var(--radius-round); background:currentColor; }.tag.incomplete,.tag.needs-review { background:var(--status-review-surface); color:var(--status-review-ink); }
-.tag.screened-out,.tag.rejected { background:var(--status-rejected-surface); color:var(--status-rejected-ink); }.tag.submitted { background:var(--status-submitted-surface); color:var(--status-submitted-ink); }.tag.interviewing { background:var(--status-interviewing-surface); color:var(--status-interviewing-ink); }.tag.skipped,.tag.unknown { background:var(--status-neutral-surface); color:var(--status-neutral-ink); }.tag.offer { background:var(--status-offer-surface); color:var(--status-offer-ink); }.tag.restored { background:var(--status-restored-surface); color:var(--status-restored-ink); }
+.tag::before { content:''; flex:none; width:5px; height:5px; border-radius:var(--radius-round); background:currentColor; }.tag.incomplete,.tag.needs-review { background:var(--status-review-surface); color:var(--status-review-ink); }
+.tag.screened-out,.tag.rejected { background:var(--status-rejected-surface); color:var(--status-rejected-ink); }.tag.submitted { background:var(--status-submitted-surface); color:var(--status-submitted-ink); }
+.tag.interviewing,.tag.recruiter-screen,.tag.technical-interview,.tag.final-interview { background:var(--status-interviewing-surface); color:var(--status-interviewing-ink); }
+.tag.skipped,.tag.unknown,.tag.declined { background:var(--status-neutral-surface); color:var(--status-neutral-ink); }.tag.offer { background:var(--status-offer-surface); color:var(--status-offer-ink); }.tag.restored { background:var(--status-restored-surface); color:var(--status-restored-ink); }
+.tag.rejected,.tag.declined { flex:0 1 auto; min-width:0; }
 .jobdetail { min-width:0; padding:clamp(24px,2.2vw,32px); position:sticky; top:12px; align-self:start; max-height:calc(100dvh - 24px); overflow:auto; border:1px solid var(--line); border-radius:var(--radius-frame); background:var(--surface); }
 .jobdetail h2 { font:700 clamp(26px,2.5vw,38px)/1.12 var(--font-ui); letter-spacing:-.03em; margin:8px 0 12px; overflow-wrap:anywhere; text-wrap:balance; }.company { font-weight:650; }
 .mobile-close { display:none; }

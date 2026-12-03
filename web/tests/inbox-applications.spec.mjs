@@ -89,3 +89,63 @@ test('a pending application update refreshes the job list and open details after
   await expect(page.getByRole('button', { name: /Data Engineer/ })).toContainText('Interviewing');
   await expect(statusField).toHaveValue('Interviewing');
 });
+
+test('shows the current round and keeps the closing stage with a declined application', async ({ page }) => {
+  let job = { ...pollingJob, status: 'Submitted', closed_at_stage: null, application_event_id: 40 };
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([job]) }));
+  await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
+  await page.route(`**/api/jobs/${job.id}/application`, route => {
+    const update = route.request().postDataJSON();
+    expect(update.expected_status).toBe(job.status);
+    expect(update.expected_event_id).toBe(job.application_event_id);
+    expect(route.request().method()).toBe(update.status === 'Declined' ? 'PATCH' : 'PUT');
+    job = { ...job, status: update.status, closed_at_stage: update.closed_at_stage ?? null,
+      application_event_id: job.application_event_id + 1 };
+    return route.fulfill({ json: { status: job.status, event_id: job.application_event_id } });
+  });
+
+  await page.goto('/?queue=applications');
+  const card = page.getByRole('button', { name: /Data Engineer/ });
+  const status = page.getByRole('combobox', { name: 'Job status' });
+  await status.selectOption('Technical interview');
+  await expect(card).toContainText('Technical interview');
+  await status.selectOption('Declined');
+  const dialog = page.getByRole('dialog', { name: 'Declined by you' });
+  const stage = dialog.getByRole('combobox', { name: 'Stage at close' });
+  await expect(stage).toHaveValue('Technical interview');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(status).toHaveValue('Technical interview');
+
+  await status.selectOption('Declined');
+  await stage.selectOption('Final interview');
+  await dialog.getByRole('button', { name: 'Save outcome' }).click();
+  await expect(card).toContainText('Declined by you · Final interview');
+
+  await page.getByRole('button', { name: 'Edit closing stage' }).click();
+  await expect(stage).toHaveValue('Final interview');
+  await stage.selectOption('Technical interview');
+  await dialog.getByRole('button', { name: 'Save outcome' }).click();
+  await expect(card).toContainText('Declined by you · Technical interview');
+});
+
+test('keeps legacy application controls until the API supports closing stages', async ({ page }) => {
+  let job = { ...pollingJob, status: 'Submitted' };
+  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([job]) }));
+  await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
+  await page.route(`**/api/jobs/${job.id}/application`, route => {
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postDataJSON()).toEqual({ status: 'Rejected', expected_status: 'Submitted' });
+    job = { ...job, status: 'Rejected' };
+    return route.fulfill({ json: { status: 'Rejected', event_id: 41 } });
+  });
+
+  await page.goto('/?queue=applications');
+  const status = page.getByRole('combobox', { name: 'Job status' });
+  await expect(status).toHaveValue('Submitted');
+  await expect(status.getByRole('option', { name: 'Technical interview' })).toHaveCount(0);
+  await expect(status.getByRole('option', { name: 'Declined by you' })).toHaveCount(0);
+  await status.selectOption('Rejected');
+  await expect(status).toHaveValue('Rejected');
+  await expect(page.getByText('Stage at close', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Edit closing stage' })).toHaveCount(0);
+});

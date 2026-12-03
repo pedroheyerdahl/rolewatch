@@ -8,6 +8,7 @@ export type JobRow = {
   previous_assessment: boolean;
   id: string; title: string; company: string; url: string; location: string | null;
   salary: string | null; outcome: string; reason: string; status: string; fit: JobFit | null;
+  closed_at_stage?: string | null;
   review_pending: boolean; status_changed_at: string | null;
   screened_out: boolean; restored: boolean; screening_stage: string | null;
   posted_at: string | null; found_at: string | null; next_action: string | null;
@@ -15,6 +16,7 @@ export type JobRow = {
 export type Evidence = { quote: string; fact_ids: string[]; source_url?: string };
 export type Fact = { id: string; text: string };
 export type JobDetail = JobRow & {
+  application_event_id?: number | null;
   posting_url: string | null;
   version: string; description: string; hq_evidence: string | null; hq_source: string | null; location_source: string | null;
   has_live_source: boolean; has_current_assessment: boolean; evidence: Evidence[]; profile_facts: Fact[];
@@ -68,6 +70,22 @@ export type JobBrowse = { jobs: JobRow[]; total: number };
 export type JobMetadata = {
   totals: Record<string, number>; facets: Record<JobFacetName, JobFacetOption[]>;
 };
-export const STATUSES = ['Not applied yet', 'Submitted', 'Interviewing', 'Offer', 'Rejected', 'Decided not to apply'];
+export const APPLICATION_STAGES = ['Submitted', 'Recruiter screen', 'Interviewing', 'Technical interview', 'Final interview', 'Offer'];
+const CLOSED_APPLICATION_STATUSES = ['Rejected', 'Declined'] as const;
+export type ClosedApplicationStatus = typeof CLOSED_APPLICATION_STATUSES[number];
+export const STATUSES = ['Not applied yet', ...APPLICATION_STAGES, ...CLOSED_APPLICATION_STATUSES, 'Decided not to apply'];
+
+export function isClosedApplication(status: string): status is ClosedApplicationStatus {
+  return CLOSED_APPLICATION_STATUSES.some(outcome => outcome === status);
+}
+
+export function jobStatusLabel(status: string) {
+  switch (status) {
+    case 'Rejected': return 'Rejected by employer';
+    case 'Declined': return 'Declined by you';
+    case 'Decided not to apply': return 'Skipped';
+    default: return status;
+  }
+}
 
 export type FeedbackEntry = { id: number; title: string; company: string; action: 'skip' | 'restore'; source: string; reason: string; evidence: { reason?: string; evidence?: Evidence[] } };

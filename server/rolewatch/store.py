@@ -32,9 +32,12 @@ WORKSPACE_MIGRATIONS = (
     schema_v5.migrate,
     Path(__file__).with_name("schema_v6.sql"),
     schema_v7.migrate,
+    Path(__file__).with_name("schema_v8.sql"),
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
-APPLIED_STATUSES = ("Submitted", "Interviewing", "Offer", "Rejected")
+APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
+CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
+APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
 RETRYABLE_ASSESSMENT_STATES = ("error", "superseded", "cancelled")
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES,
@@ -644,14 +647,34 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
     return native, queued, suppression or "verified"
 
 
-def record_status(conn, job_id: str, status: str) -> int | None:
+_USE_CURRENT_STAGE = object()
+
+
+def record_status(conn, job_id: str, status: str, *, closed_at_stage=_USE_CURRENT_STAGE) -> int | None:
     """Set a job's application status and return the ID of any new event."""
     old = conn.execute("SELECT status FROM jobs WHERE id=%s FOR UPDATE", (job_id,)).fetchone()
-    if old is None or old["status"] == status:
+    if old is None:
         return None
-    conn.execute("UPDATE jobs SET status=%s WHERE id=%s", (status, job_id))
+    previous_status = old["status"]
+    previous_stage = None
+    if status in CLOSED_APPLICATION_STATUSES:
+        if previous_status in APPLICATION_STAGES:
+            previous_stage = previous_status
+        elif previous_status in CLOSED_APPLICATION_STATUSES:
+            previous_event = conn.execute("""SELECT closed_at_stage FROM application_events
+                WHERE job_id=%s AND status=%s ORDER BY id DESC LIMIT 1""", (job_id, previous_status)).fetchone()
+            previous_stage = previous_event["closed_at_stage"] if previous_event else None
+        if closed_at_stage is _USE_CURRENT_STAGE:
+            closed_at_stage = previous_stage
+    else:
+        closed_at_stage = None
+    if previous_status == status and previous_stage == closed_at_stage:
+        return None
+    if previous_status != status:
+        conn.execute("UPDATE jobs SET status=%s WHERE id=%s", (status, job_id))
     return conn.execute(
-        "INSERT INTO application_events(job_id,status) VALUES (%s,%s) RETURNING id", (job_id, status),
+        "INSERT INTO application_events(job_id,status,closed_at_stage) VALUES (%s,%s,%s) RETURNING id",
+        (job_id, status, closed_at_stage),
     ).fetchone()["id"]
 
 

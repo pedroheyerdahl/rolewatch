@@ -1,9 +1,7 @@
 import { useState } from 'react';
-import type { JobFacetOption, JobRow } from './types';
+import { isClosedApplication, jobStatusLabel, type JobFacetOption, type JobRow } from './types';
 import { Popup } from './popup';
 import { WorkspaceIcon } from './workspace-icon';
-
-const facetLabel = (value: string) => value === 'Decided not to apply' ? 'Skipped' : value;
 
 export function JobFacet({ label, options, selected, onChange, searchable = false }: {
   label: string; options?: JobFacetOption[]; selected: string[];
@@ -12,7 +10,7 @@ export function JobFacet({ label, options, selected, onChange, searchable = fals
   const [search, setSearch] = useState('');
   const missing = selected.filter((value) => !options?.some((option) => option.value === value));
   const choices = [...(options ?? []), ...missing.map((value) => ({ value, count: 0 }))]
-    .filter(({ value }) => facetLabel(value).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+    .filter(({ value }) => jobStatusLabel(value).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   return <Popup className="job-facet" name="job-facets"
     onToggle={(event) => { if (!event.currentTarget.open) setSearch(''); }}>
     <summary aria-label={label + (selected.length ? `, ${selected.length} selected` : '')}>
@@ -34,7 +32,7 @@ export function JobFacet({ label, options, selected, onChange, searchable = fals
         {choices.length ? choices.map(({ value, count }) => <label key={value}>
           <input type="checkbox" checked={selected.includes(value)} disabled={count === 0 && !selected.includes(value)}
             onChange={(event) => onChange(event.currentTarget.checked ? [...selected, value] : selected.filter((item) => item !== value))} />
-          <span>{facetLabel(value)}</span>{options && <span className="facet-count">{count}</span>}
+          <span>{jobStatusLabel(value)}</span>{options && <span className="facet-count">{count}</span>}
         </label>) : <p>{options ? 'No options' : 'Loading options…'}</p>}
       </div>
     </div>
@@ -51,9 +49,11 @@ export function JobDate({ job }: { job: JobRow }) {
 }
 
 export function StatusBadge({ job }: { job: JobRow }) {
-  const label = job.screened_out ? 'Screened out' : job.status !== 'Not applied yet' ? facetLabel(job.status) :
+  const closed = isClosedApplication(job.status);
+  const label = job.screened_out ? 'Screened out' : job.status !== 'Not applied yet' ? jobStatusLabel(job.status) :
     job.restored ? 'Restored' : job.review_pending ? 'Needs review' : 'Ready to review';
-  return <span className={`tag ${label.toLowerCase().replaceAll(' ', '-')}`}>{label === 'Submitted' && <WorkspaceIcon name="check" />}{label}</span>;
+  const style = (closed ? job.status : label).toLowerCase().replaceAll(' ', '-');
+  return <span className={`tag ${style}`}>{label === 'Submitted' && <WorkspaceIcon name="check" />}{label}{closed && job.closed_at_stage !== undefined && ` · ${job.closed_at_stage ?? 'Stage unknown'}`}</span>;
 }
 
 const unclearVerdict = 'Unclear';
@@ -85,6 +85,6 @@ export function JobCard({ job, selected, onOpen }: { job: JobRow; selected: bool
     <h3>{job.title}</h3><div className="jobmeta"><span>{job.location || 'Location unknown'}</span><span>{job.salary || 'Pay undisclosed'}</span><JobDate job={job} /></div>
     <JobFit job={job} />
     {unacted && !needsReview && job.reason && <p>{job.reason}</p>}
-    {!unacted && job.next_action && <small className="job-activity">Next action · {job.next_action}</small>}
+    {!unacted && !isClosedApplication(job.status) && job.next_action && <small className="job-activity">Next action · {job.next_action}</small>}
   </button>;
 }

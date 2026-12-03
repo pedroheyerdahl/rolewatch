@@ -18,7 +18,7 @@ export function apiQuery<T>(url: string, queryKey: string[] = [url]) {
   return queryOptions({ queryKey, queryFn: ({ signal }) => api<T>(url, { signal }) });
 }
 
-export function send<T>(url: string, method: 'POST' | 'PUT', body: unknown) {
+export function send<T>(url: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown) {
   return api<T>(url, { method, body: JSON.stringify(body) });
 }
 
