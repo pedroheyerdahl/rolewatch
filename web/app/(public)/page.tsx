@@ -2,6 +2,7 @@ import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { openSignupEnabled, pilotEnabled } from '../../auth-mode';
+import LandingDotOrbit from './landing-dot-orbit';
 import { SearchFlowMotion, Walkthrough } from './landing-playback';
 import './landing.css';
 
@@ -30,6 +31,7 @@ export default async function Landing() {
     </header>
     <main id="public-content" tabIndex={-1}>
       <section className="hero" aria-labelledby="welcome-title">
+        <LandingDotOrbit />
         <div className="page-width">
           <div className="hero-copy">
             <h1 id="welcome-title">

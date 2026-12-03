@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test';
 
+test('Paper’s Dot Orbit moves behind the landing hero without pointer input', async ({ page }) => {
+  await page.goto('/');
+  const orbit = page.locator('.landing-dot-orbit [data-paper-shader] canvas');
+  await expect(orbit).toBeVisible({ timeout: 4_000 });
+  const initial = await orbit.screenshot();
+  await expect.poll(async () => (await orbit.screenshot()).equals(initial)).toBe(false);
+});
+
 test('the root shows the landing page and opens the workspace at /app', async ({ page, baseURL }) => {
   await page.goto('/?utm_source=test');
   await expect(page).toHaveURL(new URL('/?utm_source=test', baseURL).href);
