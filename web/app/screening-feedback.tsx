@@ -1,5 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiQuery } from './api-client';
+import { EvidenceQuote } from './evidence-quote';
+import { pluralize } from './pluralize';
+import { RetryAlert } from './workflow-feedback';
 import { restoreReasons, skipReasons } from './screening-reasons';
 import type { FeedbackEntry } from './types';
 
@@ -10,15 +13,7 @@ export function ScreeningFeedback() {
     apiQuery<{ entries: FeedbackEntry[] }>('screening-feedback'),
   );
   const entries = data?.entries;
-  if (error)
-    return (
-      <div className="error" role="alert">
-        {error.message}
-        <button type="button" className="quiet" onClick={() => void refetch()}>
-          Retry
-        </button>
-      </div>
-    );
+  if (error) return <RetryAlert error={error.message} onRetry={() => void refetch()} />;
   if (!entries) return <p role="status">Loading feedback…</p>;
   if (!entries.length)
     return (
@@ -29,7 +24,7 @@ export function ScreeningFeedback() {
   return (
     <div className="feedback-summary">
       <p>
-        {entries.length} recorded {entries.length === 1 ? 'reason' : 'reasons'}.
+        {entries.length} recorded {pluralize(entries.length, 'reason')}.
       </p>
       {entries.map((entry) => (
         <section className="screening-decision" key={entry.id}>
@@ -46,17 +41,7 @@ export function ScreeningFeedback() {
           </p>
           {entry.evidence.reason && <p>Decision evidence: {entry.evidence.reason}</p>}
           {entry.evidence.evidence?.map((item, index) => (
-            <blockquote key={index}>
-              {item.quote}
-              {item.source_url && (
-                <>
-                  {' '}
-                  <a href={item.source_url} target="_blank" rel="noreferrer">
-                    Source
-                  </a>
-                </>
-              )}
-            </blockquote>
+            <EvidenceQuote key={index} evidence={item} />
           ))}
         </section>
       ))}

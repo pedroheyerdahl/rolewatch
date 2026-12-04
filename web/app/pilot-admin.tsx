@@ -3,8 +3,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, send } from './api-client';
+import { pluralize } from './pluralize';
+import { RUN_PHASES } from './run-state';
+import type { Run } from './types';
+import { RetryAlert } from './workflow-feedback';
+import { WorkspaceDialog } from './workspace-dialog';
 
-type Search = { phase: string; created_at: string; matches: number };
+type Search = Pick<Run, 'phase' | 'created_at' | 'matches'>;
 type AdminAction = { blocked: boolean; admin_subject: string; reason: string; recorded_at: string };
 type Workspace = {
   id: string;
@@ -29,12 +34,12 @@ type Usage = { calls: number; limit: number | null };
 type AdminOverview = {
   workspaces: Workspace[];
   workspace_limit: number | null;
-  pending_invitations?: string[];
+  pending_invitations: string[];
   emailed_invitations?: string[];
   invite_requests?: { email: string; requested_at: string }[];
   providers: { openai: Usage; exa: Usage };
 };
-type AdminData = AdminOverview & { pending_invitations: string[]; at_capacity: boolean };
+type AdminData = AdminOverview & { at_capacity: boolean };
 
 const adminQueryKey = ['admin/workspaces'] as const;
 const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
@@ -49,18 +54,8 @@ const dollars = new Intl.NumberFormat('en', {
   currency: 'USD',
   maximumFractionDigits: 4,
 });
-const phases: Record<string, string> = {
-  queued: 'Queued',
-  collecting: 'Collecting',
-  screening: 'Screening',
-  ready: 'Complete',
-  partial: 'Partial',
-  error: 'Failed',
-  cancelled: 'Cancelled',
-};
-
-function count(value: number, unit: string) {
-  return `${number.format(value)} ${unit}${value === 1 ? '' : 's'}`;
+function count(value: number, unit: string, plural?: string) {
+  return `${number.format(value)} ${pluralize(value, unit, plural)}`;
 }
 
 function limit(used: number, cap: number | null) {
@@ -147,20 +142,15 @@ function InviteUser({
     result?.status === 'ready' || result?.status === 'waiting_for_capacity' ? undefined : result;
 
   useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-  useEffect(() => {
     if (feedback) message.current?.focus();
   }, [feedback]);
 
   return (
-    <dialog
-      ref={dialog}
-      className="feedback-dialog pilot-invite-dialog"
-      aria-labelledby="pilot-invite-title"
-      onCancel={(event) => {
-        if (invite.isPending) event.preventDefault();
-      }}
+    <WorkspaceDialog
+      dialogRef={dialog}
+      titleId="pilot-invite-title"
+      className="pilot-invite-dialog"
+      busy={invite.isPending}
       onClose={onClose}
     >
       <h2 id="pilot-invite-title">Invite user</h2>
@@ -170,7 +160,7 @@ function InviteUser({
             <strong>{feedback.email}</strong>
             {inviteMessages[feedback.status]}
           </p>
-          <div className="application-actions">
+          <div className="dialog-actions">
             <button type="button" className="quiet" onClick={() => dialog.current?.close()}>
               Done
             </button>
@@ -213,7 +203,7 @@ function InviteUser({
               {invite.error.message}
             </p>
           )}
-          <div className="application-actions">
+          <div className="dialog-actions">
             <button
               type="button"
               className="quiet"
@@ -232,7 +222,7 @@ function InviteUser({
           </div>
         </form>
       )}
-    </dialog>
+    </WorkspaceDialog>
   );
 }
 
@@ -242,16 +232,8 @@ export function PilotAdmin() {
     queryKey: adminQueryKey,
     queryFn: async ({ signal }): Promise<AdminData> => {
       const overview = await api<AdminOverview>(adminQueryKey[0], { signal });
-      let invitations = overview.pending_invitations;
-      if (invitations === undefined) {
-        // The web service can finish deploying before the API.
-        const cached = client.getQueryData<AdminData>(adminQueryKey);
-        const joined = new Set(overview.workspaces.map((workspace) => workspace.email));
-        invitations = (cached?.pending_invitations ?? []).filter((email) => !joined.has(email));
-      }
       return {
         ...overview,
-        pending_invitations: invitations,
         at_capacity:
           overview.workspace_limit !== null &&
           overview.workspaces.length >= overview.workspace_limit,
@@ -305,10 +287,6 @@ export function PilotAdmin() {
       dialog.current?.close();
     },
   });
-
-  useEffect(() => {
-    if (pending) dialog.current?.showModal();
-  }, [pending]);
 
   useEffect(() => {
     if (savedInvite) invitationsHeading.current?.focus();
@@ -381,14 +359,7 @@ export function PilotAdmin() {
           Loading workspaces…
         </p>
       )}
-      {error && (
-        <div className="error" role="alert">
-          {error.message}{' '}
-          <button className="quiet" type="button" onClick={() => refetch()}>
-            Retry
-          </button>
-        </div>
-      )}
+      {error && <RetryAlert error={error.message} onRetry={() => void refetch()} />}
       {data && (
         <>
           <dl className="pilot-admin-limits">
@@ -613,11 +584,8 @@ export function PilotAdmin() {
                         <td role="cell" data-label="First search">
                           {row.first_search ? (
                             <>
-                              {phases[row.first_search.phase] ?? row.first_search.phase}
-                              <small>
-                                {number.format(row.first_search.matches)}{' '}
-                                {row.first_search.matches === 1 ? 'match' : 'matches'}
-                              </small>
+                              {RUN_PHASES[row.first_search.phase] ?? row.first_search.phase}
+                              <small>{count(row.first_search.matches, 'match', 'matches')}</small>
                             </>
                           ) : (
                             'Not started'
@@ -651,7 +619,9 @@ export function PilotAdmin() {
                                 <dd>
                                   {row.latest_search ? (
                                     <>
-                                      {phases[row.latest_search.phase] ?? row.latest_search.phase} ·{' '}
+                                      {RUN_PHASES[row.latest_search.phase] ??
+                                        row.latest_search.phase}{' '}
+                                      ·{' '}
                                       <time dateTime={row.latest_search.created_at}>
                                         {dateTime.format(new Date(row.latest_search.created_at))}
                                       </time>
@@ -703,19 +673,19 @@ export function PilotAdmin() {
           </p>
         </>
       )}
-      <dialog
-        ref={dialog}
-        className="feedback-dialog"
-        aria-labelledby="pilot-admin-action"
-        onClose={() => {
-          setPending(undefined);
-          (actionButton.current?.isConnected ? actionButton.current : searchInput.current)?.focus();
-        }}
-        onCancel={(event) => {
-          if (change.isPending) event.preventDefault();
-        }}
-      >
-        {pending && (
+      {pending && (
+        <WorkspaceDialog
+          dialogRef={dialog}
+          titleId="pilot-admin-action"
+          busy={change.isPending}
+          onClose={() => {
+            setPending(undefined);
+            (actionButton.current?.isConnected
+              ? actionButton.current
+              : searchInput.current
+            )?.focus();
+          }}
+        >
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -746,7 +716,7 @@ export function PilotAdmin() {
                 {change.error.message}
               </p>
             )}
-            <div className="application-actions">
+            <div className="dialog-actions">
               <button
                 type="button"
                 className="quiet"
@@ -760,8 +730,8 @@ export function PilotAdmin() {
               </button>
             </div>
           </form>
-        )}
-      </dialog>
+        </WorkspaceDialog>
+      )}
     </section>
   );
 }

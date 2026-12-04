@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
+import { mockLatestRun, mockBrowse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
 test('suggestion failures are alerts beside the suggestion action', async ({ page }) => {
   await page.route('**/api/profile/work-suggestions', (route) =>
@@ -80,10 +80,8 @@ test('failed job actions show the error in job details without a misleading refr
   page,
 }) => {
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
-  await page.route('**/api/runs/latest*', (route) => route.fulfill({ json: runSummary(false) }));
-  await page.route('**/api/jobs/browse?*', (route) =>
-    route.fulfill({ json: browseResponse([pollingJob]) }),
-  );
+  await mockLatestRun(page, () => runSummary(false));
+  await mockBrowse(page, () => [pollingJob]);
   await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: pollingJob }));
   await page.route(`**/api/jobs/${pollingJob.id}/skip`, (route) =>
     route.fulfill({ status: 503, json: { detail: 'Skip failed' } }),

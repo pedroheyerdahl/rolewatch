@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
@@ -54,7 +54,7 @@ test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const centerOffset = await page.getByRole('main').evaluate((main) => {
     const { top, bottom } = main.getBoundingClientRect();
-    const headerBottom = document.querySelector('header').getBoundingClientRect().bottom;
+    const headerBottom = document.querySelector('header')!.getBoundingClientRect().bottom;
     return Math.abs((top + bottom) / 2 - (headerBottom + innerHeight) / 2);
   });
   expect(centerOffset, 'sign-in content is centered below the header').toBeLessThanOrEqual(2);
@@ -66,16 +66,23 @@ test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', a
   );
 });
 
-async function signIn(page, baseURL) {
+async function signIn(page: Page, baseURL: string | undefined) {
   await page.goto('/');
   await page.getByRole('link', { name: 'Sign in', exact: true }).click();
   const startPath = await page
     .getByRole('link', { name: 'Continue with Google' })
     .getAttribute('href');
+  if (!startPath) throw new Error('Sign-in link is missing');
   await finishAuth(page, baseURL, startPath, 'sign-in');
 }
 
-async function finishAuth(page, baseURL, startPath, screenHint) {
+async function finishAuth(
+  page: Page,
+  baseURL: string | undefined,
+  startPath: string,
+  screenHint: 'sign-in' | 'sign-up',
+) {
+  if (!baseURL) throw new Error('WorkOS pilot base URL is required');
   const start = await page.request.get(startPath, { maxRedirects: 0 });
   expect(start.status()).toBe(307);
   const authorization = new URL(start.headers().location);
@@ -84,6 +91,7 @@ async function finishAuth(page, baseURL, startPath, screenHint) {
   expect(authorization.searchParams.get('screen_hint')).toBe(screenHint);
   const state = authorization.searchParams.get('state');
   expect(state).toBeTruthy();
+  if (!state) throw new Error('Authorization state is missing');
   callback.searchParams.set('state', state);
   callback.searchParams.set('code', 'browser-test-code');
   await page.goto(callback.href);
@@ -100,18 +108,16 @@ test('the invitation link opens sign-up and lands in the workspace', async ({ pa
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
 
-test('a saved invitation stays visible while the API is on the previous release', async ({
-  page,
-  baseURL,
-}) => {
+test('a saved invitation stays visible after the overview refreshes', async ({ page, baseURL }) => {
   await signIn(page, baseURL);
   const workspaces = '**/api/admin/workspaces';
   let overviewReads = 0;
   await page.route(workspaces, async (route) => {
     const response = await route.fetch();
-    const { pending_invitations, emailed_invitations, ...previousRelease } = await response.json();
-    previousRelease.providers.openai.calls = ++overviewReads;
-    await route.fulfill({ response, json: previousRelease });
+    const overview = await response.json();
+    delete overview.emailed_invitations;
+    overview.providers.openai.calls = ++overviewReads;
+    await route.fulfill({ response, json: overview });
   });
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('link', { name: 'Admin', exact: true }).click();
@@ -151,7 +157,7 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
 
   await signIn(page, baseURL);
   const direct = await page.request.post('/api/invite-requests', {
-    headers: { Origin: baseURL },
+    headers: { Origin: baseURL! },
     data: { email },
   });
   expect(direct.status()).toBe(404);

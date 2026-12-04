@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
+import {
+  mockLatestRun,
+  mockBrowse,
+  browseResponse,
+  emptyMetadata,
+  pollingJob,
+  runSummary,
+} from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
@@ -21,9 +28,7 @@ test.describe('application dates in the Persian calendar', () => {
       title: 'Analytics Engineer',
       status_changed_at: '2026-03-22T12:00:00Z',
     };
-    await page.route('**/api/jobs/browse?*', (route) =>
-      route.fulfill({ json: browseResponse([previousYear, currentYear]) }),
-    );
+    await mockBrowse(page, () => [previousYear, currentYear]);
     await page.route(`**/api/jobs/${previousYear.id}`, (route) =>
       route.fulfill({ json: previousYear }),
     );
@@ -46,8 +51,8 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
     outcome: 'plausible',
   };
   const submitted = { ...job, status: 'Submitted', status_changed_at: '2026-11-24T12:00:00Z' };
-  let application;
-  let submissionEvent = 42;
+  let application: typeof submitted | undefined;
+  let submissionEvent: number | null = 42;
   await page.route('**/api/runs/latest*', (route) =>
     route.fulfill({
       json: {
@@ -71,6 +76,7 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
     return route.fulfill({ json: application ?? job });
   });
   await page.route(`**/api/jobs/${job.id}/application`, (route) => {
+    expect(route.request().method()).toBe('PATCH');
     const update = route.request().postDataJSON();
     if (update.status === 'Submitted') {
       expect(update.expected_status).toBe(job.status);
@@ -81,7 +87,7 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
         expected_status: 'Submitted',
         expected_event_id: 42,
       });
-      application = null;
+      application = undefined;
     }
     return route.fulfill({
       json: { status: update.status, event_id: application ? submissionEvent : 43 },
@@ -123,17 +129,15 @@ test('a pending application update refreshes the job list and open details after
   page,
 }) => {
   let status = 'Submitted';
-  const updateStarted = Promise.withResolvers();
-  const releaseUpdate = Promise.withResolvers();
+  const updateStarted = Promise.withResolvers<void>();
+  const releaseUpdate = Promise.withResolvers<void>();
   const job = () => ({
     ...pollingJob,
     url: 'https://example.test/saved-form',
     posting_url: null,
     status,
   });
-  await page.route('**/api/jobs/browse?*', (route) =>
-    route.fulfill({ json: browseResponse([job()]) }),
-  );
+  await mockBrowse(page, () => [job()]);
   await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: job() }));
   await page.route(`**/api/jobs/${pollingJob.id}/application`, async (route) => {
     updateStarted.resolve();
@@ -165,8 +169,11 @@ test('a pending application update refreshes the job list and open details after
 test('records an interview directly from the inbox and keeps the stage when declined', async ({
   page,
 }) => {
-  let job = { ...pollingJob, closed_at_stage: null, application_event_id: null };
-  await page.route('**/api/runs/latest*', (route) => route.fulfill({ json: runSummary(false) }));
+  let job: typeof pollingJob & {
+    closed_at_stage: string | null;
+    application_event_id: number | null;
+  } = { ...pollingJob, closed_at_stage: null, application_event_id: null };
+  await mockLatestRun(page, () => runSummary(false));
   await page.route('**/api/jobs/browse?*', (route) => {
     const inInbox = new URL(route.request().url()).searchParams.get('queue') === 'review';
     return route.fulfill({
@@ -179,7 +186,7 @@ test('records an interview directly from the inbox and keeps the stage when decl
     if (job.status === pollingJob.status) expect(update.status).toBe('Technical interview');
     expect(update.expected_status).toBe(job.status);
     expect(update.expected_event_id).toBe(job.application_event_id);
-    expect(route.request().method()).toBe(update.status === 'Declined' ? 'PATCH' : 'PUT');
+    expect(route.request().method()).toBe('PATCH');
     job = {
       ...job,
       status: update.status,
@@ -215,33 +222,4 @@ test('records an interview directly from the inbox and keeps the stage when decl
   await stage.selectOption('Technical interview');
   await dialog.getByRole('button', { name: 'Save outcome' }).click();
   await expect(card).toContainText('Declined by you · Technical interview');
-});
-
-test('keeps legacy application controls until the API supports closing stages', async ({
-  page,
-}) => {
-  let job = { ...pollingJob, status: 'Submitted' };
-  await page.route('**/api/jobs/browse?*', (route) =>
-    route.fulfill({ json: browseResponse([job]) }),
-  );
-  await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
-  await page.route(`**/api/jobs/${job.id}/application`, (route) => {
-    expect(route.request().method()).toBe('PUT');
-    expect(route.request().postDataJSON()).toEqual({
-      status: 'Rejected',
-      expected_status: 'Submitted',
-    });
-    job = { ...job, status: 'Rejected' };
-    return route.fulfill({ json: { status: 'Rejected', event_id: 41 } });
-  });
-
-  await page.goto('/app?queue=applications');
-  const status = page.getByRole('combobox', { name: 'Job status' });
-  await expect(status).toHaveValue('Submitted');
-  await expect(status.getByRole('option', { name: 'Technical interview' })).toHaveCount(0);
-  await expect(status.getByRole('option', { name: 'Declined by you' })).toHaveCount(0);
-  await status.selectOption('Rejected');
-  await expect(status).toHaveValue('Rejected');
-  await expect(page.getByText('Stage at close', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Edit closing stage' })).toHaveCount(0);
 });

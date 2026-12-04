@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test';
-import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
+import {
+  mockLatestRun,
+  browseResponse,
+  emptyMetadata,
+  pollingJob,
+  runSummary,
+} from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
@@ -11,7 +17,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   let skipped = false;
   const skipReasons = ['possible-duplicate', 'not-remote'];
   const currentJob = () => ({ ...job, status: skipped ? 'Decided not to apply' : job.status });
-  await page.route('**/api/runs/latest*', (route) => route.fulfill({ json: runSummary(false) }));
+  await mockLatestRun(page, () => runSummary(false));
   await page.route('**/api/jobs/browse?*', (route) => {
     const viewingSkipped = new URL(route.request().url()).searchParams.get('queue') === 'skipped';
     return route.fulfill({
@@ -102,12 +108,14 @@ test('restores a screened job in one click and shows its original evidence', asy
       restored_from: 'screened_out',
     },
   };
-  let job = screened;
+  let job: typeof screened | typeof inReview = screened;
   await page.route('**/api/jobs/browse?*', (route) => {
     const viewingScreened =
       new URL(route.request().url()).searchParams.get('queue') === 'screened_out';
     return route.fulfill({
-      json: browseResponse(viewingScreened === !!job.screened_out ? [job] : []),
+      json: browseResponse(
+        viewingScreened === ('screened_out' in job && job.screened_out) ? [job] : [],
+      ),
     });
   });
   await page.route(`**/api/jobs/${screened.id}`, (route) => route.fulfill({ json: job }));
@@ -165,9 +173,9 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
     ...pollingJob,
     status: skipped ? 'Decided not to apply' : pollingJob.status,
   });
-  const restoreStarted = Promise.withResolvers();
-  const releaseRestore = Promise.withResolvers();
-  await page.route('**/api/runs/latest*', (route) => route.fulfill({ json: runSummary(false) }));
+  const restoreStarted = Promise.withResolvers<void>();
+  const releaseRestore = Promise.withResolvers<void>();
+  await mockLatestRun(page, () => runSummary(false));
   await page.route('**/api/jobs/browse?*', (route) => {
     const queue = new URL(route.request().url()).searchParams.get('queue');
     return route.fulfill({

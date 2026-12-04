@@ -12,18 +12,18 @@ export default defineConfig({
     {
       name: 'chromium',
       use: devices['Desktop Chrome'],
-      testIgnore: '**/pilot-auth.spec.mjs',
+      testIgnore: '**/pilot-auth.spec.ts',
       grepInvert: /@mobile/,
     },
     {
       name: 'mobile',
       use: devices['Pixel 7'],
-      testMatch: ['**/schedule.spec.mjs', '**/inbox.spec.mjs', '**/onboarding.spec.mjs'],
+      testMatch: ['**/schedule.spec.ts', '**/inbox.spec.ts', '**/onboarding.spec.ts'],
       grep: /@mobile/,
     },
     {
       name: 'pilot',
-      testMatch: '**/pilot-auth.spec.mjs',
+      testMatch: '**/pilot-auth.spec.ts',
       use: { ...devices['Pixel 7'], baseURL: process.env.ROLEWATCH_TEST_PILOT_URL ?? '' },
     },
   ],

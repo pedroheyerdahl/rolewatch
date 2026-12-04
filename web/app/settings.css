@@ -1,0 +1,593 @@
+.settings-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 20px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 22px;
+}
+.settings-tabs a {
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 600;
+  padding: 0 0 10px;
+}
+.settings-tabs a[aria-current] {
+  color: var(--accent);
+  border-bottom: 2px solid var(--accent);
+}
+.preferences-group > p,
+.schedule p,
+.resume-import p,
+.manual-facts p {
+  color: var(--muted);
+  font-size: var(--text-control);
+  margin: 6px 0 12px;
+}
+.preferences-group label,
+.schedule label {
+  display: grid;
+  gap: 5px;
+  font-weight: 600;
+  font-size: var(--text-control);
+}
+.preferences-countries,
+.preferences-pay,
+.preferences-tag-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 14px 0;
+}
+.preferences-pay,
+.preferences-tag-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.preferences-tag-field {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-inset);
+  padding: 12px;
+}
+.preferences-tag-field p {
+  font-size: var(--text-meta);
+  color: var(--muted);
+}
+.input-chips,
+.add-input {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.input-chips {
+  margin: 9px 0;
+}
+.input-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: var(--radius-input);
+  background: var(--accent-surface);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+}
+.input-chip button {
+  flex: none;
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  padding: 2px 4px;
+}
+.skill-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  margin: 8px 0 14px;
+  list-style: none;
+}
+.skill-chips .input-chip {
+  gap: 0;
+  padding: 1px 2px 1px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--accent);
+  font-weight: 600;
+}
+.skill-chips .input-chip button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-icon);
+  color: inherit;
+  font-size: var(--text-control);
+  line-height: 1;
+}
+.skill-chips .input-chip button:hover:enabled {
+  background: var(--chip-action-hover);
+}
+.manual-facts form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.manual-facts form label {
+  flex: 1 1 220px;
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-control);
+  font-weight: 600;
+}
+.manual-facts form .error,
+.manual-facts form .notice {
+  flex-basis: 100%;
+  margin: 0;
+}
+.add-input input,
+.preferences-tag-field input {
+  width: 100%;
+}
+.preferences-tag-field input {
+  margin-bottom: 6px;
+}
+.preferences-group select {
+  max-width: 100%;
+  min-width: 0;
+}
+.location-picker {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-input);
+  margin: 10px 0;
+}
+.location-picker > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-input);
+  overflow-wrap: anywhere;
+}
+.location-picker[open] > summary {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+.location-picker[open] > summary .workspace-icon {
+  rotate: 180deg;
+}
+.location-picker-options {
+  padding: 10px;
+  border-top: 1px solid var(--line);
+}
+.location-picker-list {
+  max-height: 280px;
+  overflow: auto;
+}
+.location-picker-options fieldset,
+.preferences-checkboxes {
+  border: 0;
+  padding: 0;
+  margin: 12px 0;
+}
+.location-picker-options legend,
+.preferences-checkboxes legend {
+  font-size: var(--text-control);
+  font-weight: 600;
+}
+.preferences-checkboxes p {
+  color: var(--muted);
+  font-size: var(--text-control);
+}
+.preferences-group label.check-option,
+.schedule .schedule-days label {
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: var(--radius-input);
+  cursor: pointer;
+  font-weight: 400;
+}
+.preferences-group label.check-option {
+  display: flex;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+}
+.check-option:hover {
+  background: var(--hover-surface);
+}
+.check-option:has(input:checked) {
+  background: var(--nav-current-surface);
+  color: var(--nav-current-ink);
+}
+.check-option input[type='checkbox'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.resume-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0 16px;
+  padding: 0;
+  list-style: none;
+}
+.resume-steps li {
+  border-top: 3px solid var(--line);
+  padding-top: 6px;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  font-weight: 600;
+}
+.resume-steps li[data-complete='true'] {
+  border-color: var(--progress-line);
+}
+.resume-steps li[aria-current] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.resume-import > .button-link {
+  margin: 8px 0;
+}
+.resume-dropzone {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  min-height: 136px;
+  padding: 16px;
+  text-align: center;
+  border: 1px dashed var(--dropzone-line);
+  border-radius: var(--radius-tile);
+  background: var(--dropzone-surface);
+  color: var(--accent);
+  cursor: pointer;
+}
+.resume-dropzone:hover,
+.resume-dropzone[data-dragging='true'] {
+  border-color: var(--accent);
+  background: var(--accent-surface);
+}
+.resume-dropzone:focus-within {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.resume-dropzone:has(input:disabled) {
+  opacity: 0.65;
+  cursor: default;
+}
+.resume-dropzone span {
+  color: var(--muted);
+  font-size: var(--text-meta);
+  font-weight: 400;
+}
+.resume-dropzone .resume-upload-mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-inset);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 20px;
+  font-weight: 600;
+}
+.resume-selection,
+.resume-review-header,
+.resume-last-import {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.resume-selection {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-inset);
+}
+.resume-filename {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.resume-selection .resume-filename span {
+  display: block;
+  font-size: var(--text-meta);
+}
+.resume-filename strong {
+  color: var(--ink);
+}
+.resume-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.resume-last-import {
+  margin-top: 12px;
+  font-size: var(--text-control);
+}
+.resume-review-header {
+  margin: 0 0 16px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.resume-review-header h3 {
+  font-size: 18px;
+}
+.resume-review-header .resume-filename {
+  margin: 2px 0 0;
+  font-weight: 600;
+}
+.resume-import .resume-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  color: var(--accent);
+  font-weight: 600;
+}
+.fact-edit-row {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+}
+.fact-edit-row label,
+.fact-edit-row input,
+.fact-edit-row textarea {
+  flex: 1;
+  min-width: 0;
+}
+.schedule label {
+  max-width: 350px;
+  margin-top: 10px;
+}
+.guided-setup-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin-bottom: 4px;
+}
+.guided-setup-manual {
+  display: inline-block;
+  margin-top: 8px;
+  padding-block: 8px;
+}
+#profile-skills {
+  scroll-margin-block-start: 16px;
+}
+.guided-preferences {
+  max-width: 740px;
+}
+.guided-preferences form {
+  margin: 16px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+}
+.guided-preferences .preferences-group {
+  margin: 0;
+  padding: 16px clamp(16px, 2vw, 24px);
+  border: 0;
+  background: transparent;
+}
+.guided-preferences .preferences-group + .preferences-group {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.guided-preferences :is(.preferences-tag-grid, .preferences-pay) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+}
+.guided-preferences .preferences-tag-field {
+  border: 0;
+  padding: 0;
+}
+.guided-preferences .add-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.guided-preferences .add-input input {
+  margin: 0;
+}
+.guided-preferences .add-input button {
+  border-color: var(--control-line);
+  background: var(--surface);
+  color: var(--ink);
+}
+.form-controls {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.profile-records {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 18px;
+  padding-bottom: 18px;
+}
+.profile-record {
+  min-width: 0;
+  padding: 12px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-inset);
+}
+.profile-record legend {
+  font-weight: 650;
+  padding: 0 4px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.profile-record-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 10px;
+}
+.profile-record label {
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-control);
+  font-weight: 550;
+}
+.profile-record input,
+.profile-record textarea {
+  width: 100%;
+  min-width: 0;
+}
+.profile-record textarea {
+  resize: vertical;
+}
+.profile-record > label,
+.profile-record > button {
+  margin-top: 10px;
+}
+.schedule-days {
+  border: 0;
+  padding: 0;
+  margin: 12px 0;
+}
+.schedule-days legend {
+  font-weight: 650;
+  margin-bottom: 6px;
+}
+.schedule .schedule-days label {
+  display: inline-flex;
+  gap: 5px;
+  margin: 2px 12px 2px 0;
+}
+.schedule-time,
+.schedule-actions {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.schedule-actions {
+  align-items: center;
+}
+.schedule-actions .save-feedback {
+  margin: 0;
+}
+.schedule .form-controls > .quiet {
+  margin-top: 8px;
+}
+.pay-range {
+  height: 32px;
+  position: relative;
+  margin: 8px 0;
+}
+.pay-range::before {
+  content: '';
+  position: absolute;
+  inset: 13px 10px auto;
+  height: 6px;
+  border-radius: var(--radius-chip);
+  background: linear-gradient(
+    to right,
+    var(--line) var(--pay-start),
+    var(--accent) var(--pay-start) var(--pay-end),
+    var(--line) var(--pay-end)
+  );
+}
+.pay-range input {
+  appearance: none;
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.pay-range input:focus-visible {
+  z-index: 1;
+}
+.pay-range input::-webkit-slider-thumb {
+  appearance: none;
+  pointer-events: auto;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--surface);
+  border-radius: var(--radius-round);
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  cursor: ew-resize;
+}
+.pay-range input::-moz-range-thumb {
+  pointer-events: auto;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--surface);
+  border-radius: var(--radius-round);
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  cursor: ew-resize;
+}
+.company-settings {
+  display: grid;
+  gap: 20px;
+}
+.company-settings form {
+  align-items: end;
+}
+.company-settings input {
+  max-width: 100%;
+}
+.company-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.company-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+}
+.company-list .error {
+  flex-basis: 100%;
+}
+
+.resume-changes summary {
+  font-weight: 600;
+}
+
+@media (max-width: 1050px) {
+  .preferences-tag-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .preferences-group label.check-option,
+  .schedule .schedule-days label,
+  .location-picker > summary {
+    min-height: 44px;
+  }
+  .preferences-pay,
+  .preferences-countries {
+    grid-template-columns: 1fr;
+  }
+  .profile-page input,
+  .schedule input {
+    max-width: 100%;
+  }
+  .settings-tabs {
+    gap: 12px;
+    font-size: var(--text-control);
+  }
+}

@@ -33,7 +33,3 @@ export function jobMetadataQuery(filtersQuery = 'queue=review') {
 export function send<T>(url: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown) {
   return api<T>(url, { method, body: JSON.stringify(body) });
 }
-
-export function displayDate(value: string | null) {
-  return value ? new Date(value).toLocaleString() : 'In progress';
-}

@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { Credential, WorkRole } from './types';
 
 export function ResumeQuotes({ quotes }: { quotes?: string[] }) {
@@ -23,12 +24,13 @@ export function WorkHistory({
   onChange: (roles: WorkRole[]) => void;
   sourceQuotes?: Record<string, string[]>;
 }) {
+  const headingId = useId();
   function edit(id: string, change: Partial<WorkRole>) {
     onChange(roles.map((row) => (row.id === id ? { ...row, ...change } : row)));
   }
   return (
-    <section className="profile-records" aria-labelledby="work-history-heading">
-      <h2 id="work-history-heading">Work history</h2>
+    <section className="profile-records" aria-labelledby={headingId}>
+      <h2 id={headingId}>Work history</h2>
       {roles.length === 0 && <p>No roles added yet.</p>}
       {roles.map((role, index) => (
         <fieldset className="profile-record" key={role.id}>
@@ -122,6 +124,7 @@ export function ProfileCredentials({
   records: Credential[];
   onChange: (records: Credential[]) => void;
 }) {
+  const headingId = useId();
   const education = type === 'education';
   const nameLabel = education ? 'Degree or program' : 'Certification';
   const organizationLabel = education ? 'School' : 'Issuer';
@@ -129,8 +132,8 @@ export function ProfileCredentials({
     onChange(records.map((row) => (row.id === id ? { ...row, ...change } : row)));
   }
   return (
-    <section className="profile-records" aria-labelledby={`${type}-heading`}>
-      <h2 id={`${type}-heading`}>{education ? 'Education' : 'Certifications'}</h2>
+    <section className="profile-records" aria-labelledby={headingId}>
+      <h2 id={headingId}>{education ? 'Education' : 'Certifications'}</h2>
       {records.map((record, index) => (
         <fieldset className="profile-record" key={record.id}>
           <legend>{record.name || `${nameLabel} ${index + 1}`}</legend>
@@ -185,4 +188,11 @@ export function ProfileCredentials({
       </button>
     </section>
   );
+}
+
+export function workHistoryForSave(roles: WorkRole[] | undefined) {
+  return roles?.map((role) => ({
+    ...role,
+    responsibilities: role.responsibilities.map((value) => value.trim()).filter(Boolean),
+  }));
 }
