@@ -292,7 +292,10 @@ export function SearchPreferences({
     .map(([label, options]) => ({
       label,
       matches: options.filter(
-        ([code, name]) => code.toLowerCase() === query || name.toLowerCase().includes(nameQuery),
+        ([code, name]) =>
+          code !== 'ANTARCTICA' &&
+          code !== 'AQ' &&
+          (code.toLowerCase() === query || name.toLowerCase().includes(nameQuery)),
       ),
     }))
     .filter(({ matches }) => matches.length);
