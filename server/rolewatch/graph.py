@@ -20,6 +20,7 @@ from .screening_facts import posting_language, published_cap, quoted_annual_maxi
 from .telemetry import event, stage
 
 screening_call_guard = ContextVar("screening_call_guard", default=None)
+ARRANGEMENT_CONFLICT_REASON = "The posting rules out your selected work arrangements."
 
 
 class ScreeningBudgetExhausted(Exception):
@@ -268,7 +269,7 @@ def eligibility_result(card, eligibility, criteria, sources):
         proof = citation(conflict, sources)
         if proof:
             return {**data, "outcome": "excluded", "location_scope": "excluded", "screening_stage": "eligibility",
-                    "reason": "The posting rules out your selected work arrangements.", "evidence": [proof]}
+                    "reason": ARRANGEMENT_CONFLICT_REASON, "evidence": [proof]}
     if remote == "excluded":
         return {**data, "outcome": "excluded", "reason": "The posting rules out work from your country of residence.",
                 "evidence": [remote_proof]}

@@ -41,18 +41,17 @@ Reuse the existing queue, job details, and CSS roles when extending them.
 ## Daily new-match digest
 
 Let users opt in to a daily email with newly verified matches and a link back
-to the inbox. Review the existing digest prototype before choosing the delivery
-path. Use each workspace's time zone and notification preferences to schedule
-delivery. Send only when there are new matches, and verify that opt-out and
-workspace isolation hold and retries avoid duplicate delivery.
+to the inbox. Use each workspace's time zone and notification preferences to
+schedule delivery. Send only when there are new matches. Verify that opt-out
+and workspace isolation hold and retries avoid duplicate delivery.
 
 ## Existing flows to preserve
 
 The app already has a [workspace sidebar](../web/components/workspace-sidebar.tsx),
 separate [Settings tabs](../web/components/workspace.tsx), a dismissible
 [first-search guide](../web/components/first-search.tsx), and
-[grouped source issues](../web/tests/runs.spec.ts) with technical details
-available on demand. Keep these flows in the regression checks as the design
+[source issues grouped by category](../web/tests/runs.spec.ts) under
+**Run details**. Keep these flows in the regression checks as the design
 changes. Use [screening feedback](../web/components/screening-feedback.tsx) for review of
 individual screening decisions. Application history serves the separate job
 of tracking hiring outcomes.
