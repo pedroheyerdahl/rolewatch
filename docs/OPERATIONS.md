@@ -7,13 +7,14 @@ Run hosted application commands inside the Railway environment.
 | Services | Settings |
 | --- | --- |
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
-| API, worker | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
+| API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | Optional `ROLEWATCH_JEV_SHADOW=1` to capture samples for Jev replay |
 | Web | `API_ORIGIN` pointing to FastAPI and a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
+| Backup | `BACKUP_BUCKET` and `BACKUP_ENDPOINT` for the S3-compatible bucket name and endpoint URL. Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for a credential that can upload and read objects under `rolewatch/` in that bucket. |
 
 On Railway, the API and worker refuse to start without `ROLEWATCH_AUTH_MODE=workos`.
 
@@ -50,8 +51,6 @@ after WorkOS returns the verified invited address.
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
 The hosted API enables pausing a run once a compatible worker owns the database. Resume or cancel manually paused runs before rolling back to a worker that predates this control.
-
-Before upgrading an installation that uses `ROLEWATCH_SEARCH_TIMES`, save those times in **Settings → Schedule** for each workspace that should keep running automatically. Workspaces without a saved schedule start paused after the upgrade.
 
 ### Pilot access and usage
 
@@ -149,9 +148,11 @@ Run the same command before starting a local WorkOS API. Plain Compose
 initializes its own database.
 
 Version 4 is the workspace baseline. Existing workspaces at version 4 or newer
-upgrade in place. For version 5, merge into `main` and let Railway run the
-API's pre-deploy migration after CI. The existing schedule column stays in
-upgraded databases so the running API and worker can finish during rollout.
+upgrade in place.
+
+Version 5 converts saved times from the legacy `search_times` column to a daily
+schedule in `America/Sao_Paulo` for profiles without a saved schedule. The column
+stays in upgraded databases so the running API and worker can finish during rollout.
 The new worker waits for the workspace upgrade. The database rejects saves
 with retired employer regions during rollout. Version 5 pauses retired
 schedule types. Re-enter any affected pay or employer location preferences
@@ -182,11 +183,8 @@ existing records behave until then.
 
 Create a separate Railway service with root directory `/ops/backup` so it builds
 the [backup Dockerfile](../ops/backup/Dockerfile). Leave the start command at its
-image default. Set `DATABASE_URL` to the same database the API uses. Set
-`BACKUP_BUCKET` and `BACKUP_ENDPOINT` to the S3-compatible bucket name and endpoint
-URL. The backup script uses virtual-hosted bucket URLs and the `auto` region.
-Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for a credential that can
-upload and read objects under `rolewatch/` in that bucket. Set a daily
+image default and configure the backup settings listed under [Hosted setup](#hosted-setup).
+The backup script uses virtual-hosted bucket URLs and the `auto` region. Set a daily
 [Railway cron schedule](https://docs.railway.com/cron-jobs) in UTC, such as
 `0 3 * * *` for 03:00 UTC.
 
