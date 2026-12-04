@@ -7,6 +7,7 @@ __pycache__/
 node_modules/
 .next/
 *.tsbuildinfo
+.coverage
 coverage/
 test-results/
 *.log

@@ -24,3 +24,8 @@ bytes=$(aws --endpoint-url "$BACKUP_ENDPOINT" s3api head-object \
     --bucket "$BACKUP_BUCKET" --key "$key" --query ContentLength --output text)
 test "$bytes" = "$(wc -c < "$archive" | tr -d ' ')"
 printf 'Verified backup %s (%s bytes)\n' "$key" "$bytes"
+
+if [ -n "${DATABASE_VOLUME_BYTES:-}" ]; then
+    psql -X -qAt --dbname="$DATABASE_URL" --set=volume_bytes="$DATABASE_VOLUME_BYTES" \
+        --file=/usr/local/share/rolewatch/compact-checkpoints.sql
+fi
