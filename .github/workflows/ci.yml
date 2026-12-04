@@ -72,10 +72,14 @@ jobs:
         with:
           script: |
             await exec.exec('bash', ['-eo', 'pipefail', '-c', `
+              export COMPOSE_FILE=compose.yaml:.github/compose.browser-ci.yaml
+              if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+                export COMPOSE_FILE="$COMPOSE_FILE:.github/compose.browser-cache-export.yaml"
+              fi
               docker pull "$PLAYWRIGHT_IMAGE" &
               playwright_pull_pid=$!
               trap 'kill "$playwright_pull_pid" 2>/dev/null || true' EXIT
-              docker compose -f compose.yaml -f .github/compose.browser-ci.yaml up -d --build --wait
+              docker compose up -d --build --wait
               curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 http://localhost:3039/api/health
               wait "$playwright_pull_pid"
               trap - EXIT

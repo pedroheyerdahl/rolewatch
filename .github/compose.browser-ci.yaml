@@ -3,12 +3,7 @@ services:
     build:
       cache_from:
         - type=gha,scope=browser-api
-      cache_to:
-        - type=gha,scope=browser-api,timeout=45s,ignore-error=true
   web:
     build:
       cache_from:
         - type=gha,scope=browser-web
-      # Retain npm ci from the intermediate build stage.
-      cache_to:
-        - type=gha,scope=browser-web,mode=max,timeout=45s,ignore-error=true
