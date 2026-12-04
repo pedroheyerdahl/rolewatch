@@ -36,7 +36,7 @@ from .store import (POLICY, SCREENING_DAY, CheckpointPool, WorkerOwnershipLost, 
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
                     record_presence, record_requisition_absences, require_workspace_schema, reserve_screening_usage,
                     saved_criteria, screening_profile, search_rule, version_posting, worker_ownership)
-from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_BILLING, context, event, failure_reason, source_failure_category, stage
+from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_WORKSPACES = 2
 CHECKPOINT_PRUNE_BATCH_SIZE = 250
@@ -74,7 +74,7 @@ def board_title_filter(source, brief):
                 source["triage_deferred"] = error.reason
             except (APIError, ValueError, TimeoutError) as error:
                 reason = failure_reason(error)
-                if reason == OPENAI_BILLING:
+                if reason == OPENAI_QUOTA_ERROR:
                     source["triage_billing_blocked"] = True
                 event("title_triage_unavailable", level="warn", reason=reason)
             else:
@@ -190,7 +190,7 @@ def source_run(run, *, tracked_board_keys=None):
                 postings = enrich_board_pay(run["id"], source, postings, skipped)
             if "title_triage_sample" in source:
                 receipt["title_triage_sample"] = source["title_triage_sample"]
-            triage_issue = OPENAI_BILLING if source.get("triage_billing_blocked") else source.get("triage_deferred")
+            triage_issue = OPENAI_QUOTA_ERROR if source.get("triage_billing_blocked") else source.get("triage_deferred")
             if triage_issue:
                 if failure is None:
                     receipt.update(state="partial", category=triage_issue)

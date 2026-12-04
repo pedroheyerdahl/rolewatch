@@ -17,7 +17,7 @@ from .employer import research
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .resume import profile_facts
 from .screening_facts import posting_language, published_cap, quoted_annual_maximum
-from .telemetry import OPENAI_BILLING, event, failure_reason, stage
+from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
 screening_call_guard = ContextVar("screening_call_guard", default=None)
 ARRANGEMENT_CONFLICT_REASON = "The posting rules out your selected work arrangements."
@@ -390,7 +390,7 @@ def evaluate(state: State):
             except (APIError, ValueError) as error:
                 reason = failure_reason(error)
                 event("pay_confirmation_unavailable", level="warn", reason=reason)
-                screening_issues.append(OPENAI_BILLING if reason == OPENAI_BILLING else "pay_confirmation_unavailable")
+                screening_issues.append(OPENAI_QUOTA_ERROR if reason == OPENAI_QUOTA_ERROR else "pay_confirmation_unavailable")
     payroll_gate = None
     if (criteria["residence"] and criteria["exclude_local_payroll"] and (quote := assessment.local_payroll_quote)
             and len(quote.strip()) >= 5 and quote in posting["description"]):
@@ -488,7 +488,7 @@ def check_eligibility(state: State):
     except (APIError, ValueError) as error:
         reason = failure_reason(error)
         event("eligibility_followup_unavailable", level="warn", reason=reason)
-        screening_issues.append(OPENAI_BILLING if reason == OPENAI_BILLING else "eligibility_followup_unavailable")
+        screening_issues.append(OPENAI_QUOTA_ERROR if reason == OPENAI_QUOTA_ERROR else "eligibility_followup_unavailable")
     # In-flight checkpoint writes store running usage totals.
     return {**updates, **{key: state.get(key, 0) + count for key, count in usage.items()}}
 

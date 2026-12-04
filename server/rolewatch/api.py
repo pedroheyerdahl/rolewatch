@@ -18,7 +18,7 @@ from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
-from .telemetry import EXA_BILLING, OPENAI_BILLING, context, event, stage
+from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, workos_config
 from .boards import watchable_board
@@ -739,9 +739,9 @@ def cancel_run(run_id: UUID):
 RECENT_RUNS = "FROM runs WHERE kind IN ('search','live') ORDER BY created_at DESC, id DESC"
 LATEST_SEARCH = "FROM runs r WHERE kind='search' ORDER BY created_at DESC, id DESC LIMIT 1"
 RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
-SCREENING_BILLING_BLOCKED = f"state='paused' AND error='{OPENAI_BILLING}'"
+SCREENING_BILLING_BLOCKED = f"state='paused' AND error='{OPENAI_QUOTA_ERROR}'"
 RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
-    'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_BILLING}','{OPENAI_BILLING}') THEN error END,
+    'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}') THEN error END,
     'category', COALESCE(category, 'failed')) ||
     CASE WHEN stage IS NOT NULL THEN jsonb_build_object('stage', stage) ELSE '{{}}'::jsonb END), '[]') FROM (
     SELECT x->>'name' AS name,issue.error,issue.category,x->>'stage' AS stage

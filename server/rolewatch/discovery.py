@@ -22,7 +22,7 @@ from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .queues import CANONICAL_JOB, NOT_BLOCKED
 from .store import (APPLICATION_STAGES, APPLIED_STATUSES, CLOSED_APPLICATION_STATUSES,
                     RETRYABLE_ASSESSMENT_STATES, UNDONE_DECISION_EVENTS, check_run_cancelled, db, profile_data)
-from .telemetry import ERROR_DETAIL_LIMIT, EXA_BILLING, OPENAI_BILLING, failure_reason, source_failure_category, stage
+from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, failure_reason, source_failure_category, stage
 
 _HN_API = "https://hacker-news.firebaseio.com/v0"
 _FEEDBACK_QUERY_LIMIT = DISCOVERY_MAX_SEARCHES // 4
@@ -342,7 +342,7 @@ def _record_failures(receipt, failures):
     messages = dict.fromkeys(failure["error"] for failure in failures)
     categories = {failure["category"] for failure in failures}
     category = next((failure["category"] for failure in failures
-                     if failure["category"] in (OPENAI_BILLING, EXA_BILLING)), None)
+                     if failure["category"] in (OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR)), None)
     receipt.update(state="error", error="; ".join(messages)[:ERROR_DETAIL_LIMIT],
                    category=category or (categories.pop() if len(categories) == 1 else "failed"))
 

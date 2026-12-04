@@ -11,7 +11,7 @@ from .criteria import WORK_BRIEF_FIELDS, criteria_from
 from .exa_client import ExaError
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .store import check_run_cancelled, db, digest, lead_suppression, profile_data, reserve_preferred_discovery
-from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_BILLING, failure_reason, source_failure_category
+from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, failure_reason, source_failure_category
 from .boards.common import host_of, public_url, registrable_domain
 
 
@@ -121,7 +121,7 @@ def search_companies(run):
                 if not receipt.get("stop"):
                     receipt.update(error=str(error)[:ERROR_DETAIL_LIMIT],
                                    category=source_failure_category(reason))
-                if isinstance(error, PaidUsageLimit) or reason == OPENAI_BILLING:
+                if isinstance(error, PaidUsageLimit) or reason == OPENAI_QUOTA_ERROR:
                     receipt["stop"] = True
                     stopped = receipt
             with db() as conn:

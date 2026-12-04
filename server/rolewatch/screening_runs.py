@@ -10,7 +10,7 @@ from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, enqueue_run,
                     screening_profile, version_posting)
-from .telemetry import ERROR_DETAIL_LIMIT, EXA_BILLING, OPENAI_BILLING, event, failure_reason
+from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
 # The previous API could queue a saved answer without resetting its screening attempts.
@@ -241,7 +241,7 @@ def record_assessment_result(conn, task, data, *, paused, issues=()):
                                   ELSE '{}'::jsonb END) || %s WHERE version=%s AND state='running'""",
                            ("review" if paused else "complete", Jsonb(data), task["version"])).rowcount
     if changed and task["run_id"]:
-        for category in sorted({EXA_BILLING, OPENAI_BILLING}.intersection(issues)):
+        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR}.intersection(issues)):
             receipt = {"id": f"screening:{category}", "name": "Screening follow-up", "stage": "screening",
                        "state": "partial", "category": category}
             conn.execute("""UPDATE runs SET sources=sources || %s
@@ -260,11 +260,11 @@ def supersede_assessment(conn, task):
 
 def record_assessment_failure(conn, task, exc):
     _lock_assessment_run(conn, task)
-    if task['run_id'] and task['review'] is None and failure_reason(exc) == OPENAI_BILLING:
+    if task['run_id'] and task['review'] is None and failure_reason(exc) == OPENAI_QUOTA_ERROR:
         paused = conn.execute("""UPDATE runs SET state='paused',error=%s
             WHERE id=%s AND state IN ('screening','paused')
               AND EXISTS (SELECT FROM assessments WHERE version=%s AND state='running')""",
-                              (OPENAI_BILLING, task['run_id'], task['version'])).rowcount
+                              (OPENAI_QUOTA_ERROR, task['run_id'], task['version'])).rowcount
         if paused:
             conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=NULL
                             WHERE version=%s""", (task['version'],))
