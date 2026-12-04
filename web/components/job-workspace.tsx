@@ -862,8 +862,9 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             </section>
             {activeSelection ? (
               <SelectedJob
-                key={activeSelection.id}
+                key={activeSelection.viewKey}
                 id={activeSelection.id}
+                title={jobs?.find((job) => job.id === activeSelection.id)?.title}
                 inInbox={inInbox}
                 pollInterval={watching ? ACTIVE_RUN_POLL_MS : false}
                 busy={busy}

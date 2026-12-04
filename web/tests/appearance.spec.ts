@@ -69,3 +69,42 @@ test('the collapsed sidebar keeps the account menu and workspace Settings usable
   await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible();
 });
+
+test('desktop navigation slides in both directions and respects reduced motion', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/inbox');
+  const sidebar = page.locator('.app-sidebar');
+  const toggle = sidebar.getByRole('button', { name: /^(Collapse|Expand) navigation$/ });
+
+  const toggleNavigation = () =>
+    toggle.evaluate((button: HTMLButtonElement) => {
+      const rail = button.closest('.app-sidebar')!;
+      const icon = rail.querySelector('.app-nav a svg')!;
+      const position = () => {
+        const { x, y } = button.getBoundingClientRect();
+        return {
+          width: rail.getBoundingClientRect().width,
+          iconX: icon.getBoundingClientRect().x,
+          x,
+          y,
+        };
+      };
+      const before = position();
+      button.click();
+      return { before, start: position() };
+    });
+
+  const collapse = await toggleNavigation();
+  expect(collapse.start).toEqual(collapse.before);
+  await expect(sidebar).toHaveCSS('width', '64px');
+
+  const expand = await toggleNavigation();
+  expect(expand.before.iconX).toBe(collapse.before.iconX);
+  expect(expand.start).toEqual(expand.before);
+  await expect(sidebar).toHaveCSS('width', '224px');
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect((await toggleNavigation()).start.width).toBe(64);
+});

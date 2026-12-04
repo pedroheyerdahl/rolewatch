@@ -136,12 +136,31 @@ body:has(.workspace-drawer[open]) {
   min-height: 44px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .workspace-drawer[open] {
-    animation: workspace-drawer-in 160ms ease-out;
-  }
-  @keyframes workspace-drawer-in {
-    from {
+  @supports (transition-behavior: allow-discrete) {
+    .workspace-drawer {
       translate: 100% 0;
+      transition:
+        translate 160ms ease-out,
+        display 160ms allow-discrete,
+        overlay 160ms allow-discrete;
+    }
+    .workspace-drawer[open] {
+      translate: 0;
+    }
+    .workspace-drawer::backdrop {
+      background: transparent;
+      transition: background-color 160ms ease-out;
+    }
+    .workspace-drawer[open]::backdrop {
+      background: var(--backdrop);
+    }
+    @starting-style {
+      .workspace-drawer[open] {
+        translate: 100% 0;
+      }
+      .workspace-drawer[open]::backdrop {
+        background: transparent;
+      }
     }
   }
 }
@@ -384,6 +403,11 @@ body:has(.workspace-drawer[open]) {
 .run-entry[open] > .run-progress-head > .workspace-icon {
   rotate: 180deg;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .run-progress-head > .workspace-icon {
+    transition: rotate 120ms ease-out;
+  }
+}
 .run-heading {
   display: grid;
 }
@@ -563,6 +587,10 @@ body:has(.workspace-drawer[open]) {
   }
 }
 @media (760px < width <= 1050px) {
+  .app-shell {
+    --sidebar-brand-start: 0px;
+    --sidebar-brand-collapsed-start: 11.5px;
+  }
   .sidebar-header .brand {
     gap: 6px;
     font-size: 18px;
@@ -575,34 +603,93 @@ body:has(.workspace-drawer[open]) {
     padding-inline: 5px;
   }
 }
+@media (width > 760px) and (prefers-reduced-motion: no-preference) {
+  .app-shell {
+    --sidebar-motion: 200ms ease-out;
+    transition: grid-template-columns var(--sidebar-motion);
+  }
+  .sidebar-header {
+    transition:
+      padding var(--sidebar-motion),
+      margin-bottom var(--sidebar-motion);
+  }
+  .sidebar-header .brand {
+    transition: margin-inline-start var(--sidebar-motion);
+  }
+  .sidebar-toggle {
+    transition:
+      inset-block-start var(--sidebar-motion),
+      inset-inline-end var(--sidebar-motion);
+  }
+}
 @media (width > 760px) {
+  .app-sidebar {
+    padding-inline: 8px;
+  }
+  .sidebar-header {
+    --sidebar-toggle-offset: 0px;
+    position: relative;
+    padding-inline-end: 32px;
+    padding-block-end: var(--sidebar-toggle-offset);
+  }
+  .sidebar-header .brand {
+    min-width: 0;
+    min-height: 32px;
+    margin-inline-start: var(--sidebar-brand-start, 7px);
+    overflow: clip;
+  }
+  .sidebar-toggle {
+    position: absolute;
+    inset-block-start: var(--sidebar-toggle-offset);
+    inset-inline-end: 0;
+  }
+  .app-sidebar > .app-nav {
+    overflow-x: clip;
+  }
+  .app-sidebar > .app-nav a {
+    height: 44px;
+    min-width: 0;
+    padding: 4px 8px 4px 14px;
+  }
+  .app-sidebar > .app-nav a:focus-visible {
+    outline-offset: -3px;
+  }
+  .app-sidebar .nav-label {
+    min-width: 0;
+  }
+  .app-sidebar :is(.nav-label .workspace-icon, .nav-count) {
+    flex: none;
+  }
+  .app-sidebar .nav-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    line-height: 1.2;
+  }
   [data-sidebar-collapsed] .app-shell {
     --sidebar-width: 64px;
   }
   [data-sidebar-collapsed] .app-sidebar {
     overflow: visible;
-    padding-inline: 9px;
   }
   [data-sidebar-collapsed] .app-sidebar:has(.account-menu[open]) {
     z-index: 5;
   }
   [data-sidebar-collapsed] .sidebar-header {
-    flex-direction: column;
-    gap: 10px;
+    --sidebar-toggle-offset: 42px;
+    padding-inline-end: 0;
     margin-bottom: 16px;
+  }
+  [data-sidebar-collapsed] .sidebar-header .brand {
+    margin-inline-start: var(--sidebar-brand-collapsed-start, 7.5px);
+  }
+  [data-sidebar-collapsed] .sidebar-toggle {
+    inset-inline-end: 7.5px;
   }
   [data-sidebar-collapsed] .app-sidebar .app-nav {
     overflow-y: auto;
     scrollbar-width: none;
-  }
-  [data-sidebar-collapsed] .app-sidebar .app-nav a,
-  [data-sidebar-collapsed] .app-sidebar .account-menu > summary {
-    justify-content: center;
-    min-height: 44px;
-    padding: 4px;
-  }
-  [data-sidebar-collapsed] .app-sidebar .app-nav a:focus-visible {
-    outline-offset: -3px;
   }
   [data-sidebar-collapsed] .app-sidebar :is(.sidebar-brand-name, .nav-text, .nav-count) {
     position: absolute;

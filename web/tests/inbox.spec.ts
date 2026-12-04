@@ -306,6 +306,47 @@ test('returning to the inbox refreshes auto-opened job details', async ({ page }
   await expect(detail.getByRole('heading', { name: job.title })).toBeVisible();
 });
 
+test('switching jobs locks the previous details and leaves a failed load for Retry', async ({
+  page,
+}) => {
+  const nextJob = { ...pollingJob, id: 'next-job', title: 'Analytics Engineer' };
+  const reply = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.clock.install();
+  await mockLatestRun(page, () => runSummary(true));
+  await mockBrowse(page, () => [pollingJob, nextJob]);
+  await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: pollingJob }));
+  await page.route(`**/api/jobs/${nextJob.id}`, async (route) => {
+    if (++requests === 1) {
+      await reply.promise;
+      await route.fulfill({ status: 503, json: { detail: 'Unable to load this job' } });
+    } else {
+      await route.fulfill({ json: nextJob });
+    }
+  });
+  await page.goto('/inbox');
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await expect(detail.getByRole('heading', { name: pollingJob.title })).toBeVisible();
+
+  try {
+    await page.getByRole('button', { name: new RegExp(nextJob.title) }).click();
+    await expect(detail.getByRole('status')).toHaveText(`Loading ${nextJob.title}…`);
+    const previous = detail.locator('[inert]');
+    await expect(previous.getByText(pollingJob.title, { exact: true })).toBeVisible();
+  } finally {
+    reply.resolve();
+  }
+
+  await expect(detail.getByRole('alert')).toContainText('Unable to load this job');
+  await page.clock.fastForward(4000);
+  await expect(detail.getByRole('alert')).toContainText('Unable to load this job');
+  expect(requests).toBe(1);
+  await detail.getByRole('button', { name: 'Retry' }).click();
+  await expect(detail.getByRole('heading', { name: nextJob.title })).toBeVisible();
+  await expect(detail.getByRole('button', { name: 'Mark applied' })).toBeEnabled();
+  expect(requests).toBe(2);
+});
+
 test('a previous screening question stays visible without a Keep job action', async ({ page }) => {
   const job = {
     ...pollingJob,
