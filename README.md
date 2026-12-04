@@ -57,9 +57,12 @@ screening model. This makes paid model calls and needs no database.
 ROLEWATCH_TEST_LIVE_MODEL=1 uv run --locked --python 3.12 --directory server python -m pytest -q tests/model/test_location_screening.py
 ```
 
-Once the workflow is on `main`, set the `ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY`
-repository secret. Open **Actions** → **Model regression** → **Run workflow**
-and select the branch to verify. Each manual run makes paid model calls.
+GitHub Actions runs these cases on `main` only. In the `model-regression`
+environment, allow only the `main` branch and store
+`ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY` exclusively as an environment secret.
+Once the workflow is on `main`, open **Actions** → **Model regression** →
+**Run workflow**. Each manual run makes paid model calls. Use the local command
+above to verify a reviewed PR branch before merging.
 
 ## Develop and verify
 

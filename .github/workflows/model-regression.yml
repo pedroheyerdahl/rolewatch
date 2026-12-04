@@ -9,6 +9,7 @@ jobs:
   location-screening:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: model-regression
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,7 +23,7 @@ jobs:
           ROLEWATCH_TEST_LIVE_MODEL: '1'
         run: |
           if [ -z "$OPENAI_API_KEY" ]; then
-            echo "::error::Set the ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY Actions secret before running this workflow."
+            echo "::error::Set ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY in the model-regression environment."
             exit 1
           fi
           uv run --locked --python 3.12 --directory server python -m pytest -q tests/model/test_location_screening.py
