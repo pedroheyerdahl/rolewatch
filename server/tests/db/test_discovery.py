@@ -1100,6 +1100,44 @@ def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, mon
     assert calls["steps"][0]["inspections_left"] == config.DISCOVERY_MAX_INSPECTIONS - 1
 
 
+def test_workable_discovery_keeps_the_verified_employer_opening(search_stack, monkeypatch, conn):
+    from rolewatch.collector import collect
+
+    client, _ = search_stack
+    shortcode = "27254F1D50"
+    page_url = "https://fixture.com/careers/engineer"
+    shortlink = f"https://apply.workable.com/j/{shortcode}"
+    monkeypatch.setattr(source_http, "fetch_json", lambda *_a, **_k: {
+        "jobs": [{"shortcode": shortcode, "title": "Data Engineer", "url": shortlink}],
+    })
+
+    def verify_page(apply_url):
+        page = (f"Fixture. Build pipelines. [Apply now]({apply_url})", "Data Engineer | Fixture")
+        monkeypatch.setattr(discovery_leads, "get_live_pages", employer_pages({page_url: page}))
+        run_id = verify_discovery_leads(conn, page_url)
+        return conn.execute("SELECT job_id,state FROM discovery_leads WHERE run_id=%s AND url=%s",
+                            (run_id, page_url)).fetchone()
+
+    apply_url = shortlink + "/apply/?utm_source=newsletter"
+    original = verify_page(apply_url)
+    job_id = original["job_id"]
+    assert original["state"] == "verified" and job_id
+    add_source(conn, "Fixture", "workable", "https://apply.workable.com/api/v1/widget/accounts/fixture")
+    with monkeypatch.context() as patch:
+        patch.delenv("EXA_API_KEY")
+        patch.setattr(worker, "collect", collect)
+        worker.process_run(start_search(client, conn))
+    assert conn.execute("SELECT id,url FROM jobs").fetchall() == [{"id": job_id, "url": shortlink}]
+    assert verify_page(apply_url) == original
+
+    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    assert verify_page(apply_url) == {"job_id": job_id, "state": "known"}
+    assert verify_page(shortlink + "1/apply/") == {"job_id": None, "state": "unverified"}
+    assert conn.execute("SELECT job_id,status FROM application_events").fetchall() == [
+        {"job_id": job_id, "status": "Submitted"},
+    ]
+
+
 def test_discovery_reverifies_a_reopened_employer_page(search_stack, monkeypatch, conn):
     client, _ = search_stack
     url = "https://reopenfixture.com/jobs/engineer"

@@ -24,6 +24,14 @@ _GREENHOUSE_EMBEDDERS = {
 }
 
 
+def workable_shortlink_path(parts):
+    """Return the posting path for a tenantless Workable job or application link."""
+    if parts and parts.scheme == "https" and parts.netloc.lower() == "apply.workable.com":
+        match = re.fullmatch(r"(/j/[A-Za-z0-9]+)(?:/apply)?", parts.path.rstrip("/"))
+        return match[1] if match else None
+    return None
+
+
 def greenhouse_embed_url(parts):
     board = _GREENHOUSE_EMBEDDERS.get((parts.hostname, parts.path.rstrip("/")))
     ids = parse_qs(parts.query, keep_blank_values=True).get("gh_jid", []) if board else []

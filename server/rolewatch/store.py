@@ -19,12 +19,13 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .boards import (ats_lead, posting_employment, posting_key, posting_location, posting_pay_cap,
+from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key, posting_location, posting_pay_cap,
                      structured_source_facts, validate_source, with_greenhouse_pay)
-from .boards.common import public_url, registrable_domain
+from .boards.common import public_url, registrable_domain, url_parts
+from .boards.feeds import workable_shortlink_path
 from .config import SEARCH_MODEL, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
-from .migrations import schema_v5, schema_v7
+from .migrations import schema_v5, schema_v7, schema_v17
 from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
@@ -47,6 +48,7 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v14.sql",
     MIGRATIONS_DIR / "schema_v15.sql",
     MIGRATIONS_DIR / "schema_v16.sql",
+    schema_v17.migrate,
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
@@ -404,28 +406,27 @@ def identity_keys(posting):
     title = " ".join(posting.get("title", "").casefold().split())
     keys = set()
     web = posting.get("key", "").startswith("web:")
-    urls = [posting.get("url")]
-    apply = posting.get("application_url")
-    # Employer pages may link every opening to the same application form.
-    if not web or ats_lead(apply):
-        urls.append(apply)
-    for url in urls:
+    for field in ("url", "application_url"):
+        url = posting.get(field)
         if not url:
             continue
         lead = ats_lead(url)
         try:
             parts = urlsplit(url)
             path = parts.path.rstrip("/")
-            if path.endswith("/application"):
-                path = path[:-len("/application")].rstrip("/")
-            uuid = re.search(r"/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", path, re.I)
+            shortlink = workable_shortlink_path(parts)
+            # Employer pages may link every opening to the same application form.
+            if web and field == "application_url" and not (lead or shortlink):
+                continue
+            uuid_path = path.removesuffix("/application").rstrip("/")
+            uuid = re.search(r"/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", uuid_path, re.I)
             if uuid and company and title:
                 keys.add("uuid:" + digest([uuid.group(1).lower(), company, title]))
         except ValueError:
             continue
         if lead:
             board, req = lead
-            keys.add("ats:" + posting_key(board["kind"], board["url"], req).casefold())
+            keys.add(ats_identity_key(posting_key(board["kind"], board["url"], req)))
             continue
         try:
             host = parts.hostname or ""
@@ -434,7 +435,9 @@ def identity_keys(posting):
         except ValueError:
             continue
         if parts.scheme == "https" and host and parts.path not in ("", "/"):
-            keys.add("url:" + digest([host, parts.path.rstrip("/"), query, company, title]))
+            # A prior sighting may retain either alias after the board stops returning the link.
+            paths = (shortlink, shortlink + "/apply") if shortlink else (path,)
+            keys.update("url:" + digest([host, path, query, company, title]) for path in paths)
     return sorted(keys)
 
 
@@ -494,10 +497,13 @@ def find_job_identity(conn, keys, *, posting, web_id, redirect_sources):
     if web_id and rows:
         publisher = (posting.get("raw") or {}).get("publisher")
         domain = _publisher_domain(publisher, posting["url"])
+        shortlink = (workable_shortlink_path(url_parts(posting["url"]))
+                     or workable_shortlink_path(url_parts(posting.get("application_url"))))
         eligible = []
         for row in rows:
             custom_web = row["publisher"] or (row["key"] or "").startswith("web:")
             if (row["url"] == posting["url"] or not custom_web or ats_lead(row["url"])
+                    or (shortlink and shortlink == workable_shortlink_path(url_parts(row["url"])))
                     or (domain and domain == _publisher_domain(row["publisher"], row["url"]))
                     or web_source_id(row["url"]) in redirect_sources):
                 eligible.append(row)
@@ -1062,7 +1068,7 @@ def record_requisition_absences(conn, board, missing):
             AND prior.board->>'url'=%s AND prior.requisition=ANY(%s))) AS linked
         FROM job_sources s JOIN jobs j ON j.id=s.job_id
         WHERE s.source_id=%s AND j.duplicate_of IS NULL AND (s.on_board OR s.last_check_present IS DISTINCT FROM false)""",
-        ([posting_id({"key": key}) for key in keys], ["ats:" + key.casefold() for key in keys],
+        ([posting_id({"key": key}) for key in keys], [ats_identity_key(key) for key in keys],
          board["url"], list(missing), board["id"]))
     absent = []
     for job in rows:
