@@ -386,10 +386,10 @@ class WorkerState:
     ready: bool = False
 
 
-def prune_checkpoints(conn):
+def maintain_screening_storage(conn):
     # Completed results are saved separately. Cancelled or superseded work can replay through the gate.
     # Keep model progress recorded in a checkpoint or written after the gate while its next step was pending.
-    return conn.execute("""
+    checkpoint_threads = conn.execute("""
         WITH prunable AS (
             SELECT a.version FROM assessments a
             WHERE EXISTS (SELECT FROM checkpoints c WHERE c.thread_id=a.version)
@@ -423,13 +423,28 @@ def prune_checkpoints(conn):
         )
         SELECT count(DISTINCT thread_id) AS threads FROM deleted_checkpoints
     """, (WRITES_IDX_MAP[ERROR], CHECKPOINT_PRUNE_BATCH_SIZE)).fetchone()["threads"]
+    # A later request for this exact version reconstructs its input in queue_assessment.
+    retired_inputs = conn.execute("""
+        WITH obsolete AS (
+            SELECT a.version FROM assessments a JOIN jobs j ON j.id=a.job_id
+            WHERE a.input IS NOT NULL AND a.state IN ('cancelled','superseded') AND a.review IS NULL
+              AND a.version<>j.current_version AND a.version IS DISTINCT FROM j.previous_assessment_version
+              AND NOT COALESCE(a.result ? 'review_question',false)
+              AND NOT EXISTS (SELECT FROM checkpoints WHERE thread_id=a.version)
+              AND NOT EXISTS (SELECT FROM checkpoint_blobs WHERE thread_id=a.version)
+              AND NOT EXISTS (SELECT FROM checkpoint_writes WHERE thread_id=a.version)
+            ORDER BY a.version LIMIT %s FOR UPDATE OF a SKIP LOCKED
+        )
+        UPDATE assessments a SET input=NULL FROM obsolete o WHERE a.version=o.version
+    """, (CHECKPOINT_PRUNE_BATCH_SIZE,)).rowcount
+    return checkpoint_threads, retired_inputs
 
 
 def check_schedule(state: WorkerState, now: datetime, tick: float):
     if tick < state.next_check:
         return
     with db() as conn:
-        checkpoint_threads_pruned = prune_checkpoints(conn)
+        checkpoint_threads_pruned, assessment_inputs_retired = maintain_screening_storage(conn)
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
             (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,
             (SELECT max(finished_at) FROM runs WHERE kind='search' AND state='complete') AS last_successful_search_at,
@@ -443,7 +458,7 @@ def check_schedule(state: WorkerState, now: datetime, tick: float):
     event("worker_heartbeat", queued_runs=backlog["queued_runs"], queued_assessments=backlog["queued_assessments"],
           last_successful_search_at=last_success.isoformat() if last_success else None,
           queue_age_ms=round(backlog["oldest_run_ms"]) if backlog["oldest_run_ms"] is not None else None,
-          checkpoint_threads_pruned=checkpoint_threads_pruned)
+          checkpoint_threads_pruned=checkpoint_threads_pruned, assessment_inputs_retired=assessment_inputs_retired)
     state.next_check = tick + 30
 
 
