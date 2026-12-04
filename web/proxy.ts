@@ -27,6 +27,9 @@ export async function proxy(request: NextRequest) {
 
   const path = request.nextUrl.pathname;
   if (request.method === 'GET' || request.method === 'HEAD') {
+    if (path === '/privacy' || path === '/contact') {
+      return NextResponse.next({ headers: { 'Cache-Control': 'no-cache' } });
+    }
     if (path === '/icon.svg' || path.startsWith('/landing/')) return NextResponse.next();
     const workspaceLink =
       path === '/' && WORKSPACE_QUERY_KEYS.some((key) => request.nextUrl.searchParams.has(key));

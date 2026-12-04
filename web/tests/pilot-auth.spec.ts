@@ -23,7 +23,7 @@ test('pilot protects private pages and APIs before any browser session', async (
     expect(response.headers()['cache-control']).toContain('no-store');
   }
   const clip = '/landing/light-desktop.mp4';
-  for (const path of ['/app', '/auth/callback', clip]) {
+  for (const path of ['/app', '/auth/callback', '/privacy', '/contact', clip]) {
     const response = await request.post(path, { headers: { Origin: 'https://other.example' } });
     expect(response.status()).toBe(403);
   }
@@ -36,8 +36,25 @@ test('pilot protects private pages and APIs before any browser session', async (
   expect(icon.headers()['content-type']).toContain('image/svg+xml');
 });
 
-test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', async ({ page }) => {
+test('the hosted landing, public pages, and sign-in work on mobile', async ({ page }) => {
   await page.goto('/');
+  const footer = page.getByRole('navigation', { name: 'Footer' });
+  const github = footer.getByRole('link', { name: 'Rolewatch on GitHub' });
+  await expect(github).toHaveAttribute('href', 'https://github.com/pedroheyerdahl/rolewatch');
+  await expect(github.locator('svg')).toBeVisible();
+  await expect(footer.getByRole('link', { name: 'Contact' })).toHaveAttribute('href', '/contact');
+  await footer.getByRole('link', { name: 'Privacy' }).click();
+  await expect(page.getByRole('heading', { name: 'Privacy', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Contact Rolewatch' }).click();
+  await expect(page.getByRole('link', { name: 'support@rolewatch.app' })).toHaveAttribute(
+    'href',
+    'mailto:support@rolewatch.app',
+  );
+  await expect(page.getByRole('link', { name: 'GitHub Issues' })).toHaveAttribute(
+    'href',
+    'https://github.com/pedroheyerdahl/rolewatch/issues',
+  );
+  await page.getByRole('banner').getByRole('link', { name: 'Rolewatch' }).click();
   await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toHaveAttribute(
     'href',
     '/sign-in',
@@ -64,6 +81,11 @@ test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', a
     return Math.abs((top + bottom) / 2 - (headerBottom + innerHeight) / 2);
   });
   expect(centerOffset, 'sign-in content is centered below the header').toBeLessThanOrEqual(2);
+  await page.getByRole('link', { name: 'Request an invite' }).click();
+  await expect(page.getByRole('link', { name: 'Privacy notice' })).toHaveAttribute(
+    'href',
+    '/privacy',
+  );
   await page.goto('/auth/callback?code=untrusted&state=untrusted');
   await expect(page.getByRole('alert').filter({ hasText: 'couldn’t sign you in' })).toBeVisible();
   await page.goto('/sign-in?problem=invite');
@@ -110,6 +132,10 @@ test.describe('desktop Google signup', () => {
 test('an invitation opens Rolewatch with the configured sign-up methods', async ({ page }) => {
   await page.goto('/auth/start?mode=sign-up');
   await expect(page).toHaveURL('/sign-in?mode=invite');
+  await expect(page.getByRole('link', { name: 'Privacy notice' })).toHaveAttribute(
+    'href',
+    '/privacy',
+  );
   await expect(page.getByLabel('Confirm password')).toBeVisible();
   await expect(page.getByText('or', { exact: true })).toBeVisible();
   for (const [label, provider] of [
@@ -445,7 +471,7 @@ test('Railway returns 503 when WorkOS is disabled', async ({ request }) => {
   test.skip(!unconfiguredOrigin, 'Requires the unconfigured Railway fixture');
 
   await expect(async () => {
-    for (const path of ['/', '/api/health']) {
+    for (const path of ['/', '/privacy', '/contact', '/api/health']) {
       const response = await request.get(unconfiguredOrigin + path, { maxRedirects: 0 });
       expect(response.status()).toBe(503);
       expect(response.headers()['cache-control']).toContain('no-store');

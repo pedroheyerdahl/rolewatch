@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { openSignupEnabled, pilotEnabled } from '../../lib/auth-mode';
 import LandingDotOrbit from './landing-dot-orbit';
 import { SearchFlowMotion, Walkthrough } from './landing-playback';
+import { PublicFooter } from './public-footer';
 import './landing.css';
 
 export const dynamic = 'force-dynamic';
@@ -292,6 +293,7 @@ export default async function Landing() {
           </a>
         </section>
       </main>
+      <PublicFooter />
     </div>
   );
 }

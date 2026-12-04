@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { api, send } from '../lib/api-client';
 import { Chip } from './input-controls';
@@ -161,7 +162,11 @@ export function ResumeImport({
         <>
           <p id="resume-upload-help">
             Autofill profile sends the résumé text, including any contact details, to Rolewatch’s AI
-            service to draft your profile. You can also fill in your profile below.
+            service to draft your profile. You can also fill in your profile below.{' '}
+            <Link href="/privacy" prefetch={false} target="_blank" rel="noreferrer">
+              Privacy notice<span className="sr-only"> (opens in a new tab)</span>
+            </Link>
+            .
           </p>
           <label
             className="resume-dropzone"

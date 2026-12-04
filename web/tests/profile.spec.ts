@@ -72,6 +72,9 @@ test('keeps the selected résumé available when autofill fails', async ({ page 
   const disclosure =
     /autofill profile sends the résumé text, including any contact details, to Rolewatch’s AI service/i;
   await expect(picker).toHaveAccessibleDescription(disclosure);
+  const privacy = page.getByRole('link', { name: 'Privacy notice (opens in a new tab)' });
+  await expect(privacy).toHaveAttribute('href', '/privacy');
+  await expect(privacy).toHaveAttribute('target', '_blank');
   await picker.setInputFiles(resumeText);
   const autofill = page.getByRole('button', { name: 'Autofill profile' });
   await expect(autofill).toHaveAccessibleDescription(disclosure);

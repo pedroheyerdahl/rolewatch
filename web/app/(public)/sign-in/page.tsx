@@ -1,4 +1,5 @@
 import Image from 'next/image';
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import {
@@ -48,6 +49,13 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const verifying = signup && verify === '1';
   const email = verifying ? await signupVerificationEmail(signup) : undefined;
   const requesting = !signup && !open && request === 'invite';
+  const heading = requesting
+    ? 'Request a beta invite'
+    : verifying
+      ? 'Verify your email'
+      : signup
+        ? 'Sign up for Rolewatch'
+        : 'Sign in to Rolewatch';
   const authStart = signup ? `/auth/start?mode=${signup}` : '/auth/start';
   const providerQuery = signup ? '&provider=' : '?provider=';
   const providers = enabledSocialProviders();
@@ -78,14 +86,18 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
       </header>
       <main id="public-content" className="sign-in" tabIndex={-1}>
         <div className="sign-in-panel">
+          <h1>{heading}</h1>
+          {(requesting || (signup && !verifying)) && (
+            <p>
+              <Link href="/privacy" prefetch={false}>
+                Privacy notice
+              </Link>
+            </p>
+          )}
           {requesting ? (
-            <>
-              <h1>Request a beta invite</h1>
-              <InviteRequestForm action={submitInviteRequest} />
-            </>
+            <InviteRequestForm action={submitInviteRequest} />
           ) : verifying ? (
             <>
-              <h1>Verify your email</h1>
               {email ? (
                 <>
                   <p>
@@ -104,7 +116,6 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
             </>
           ) : (
             <>
-              <h1>{signup ? 'Sign up for Rolewatch' : 'Sign in to Rolewatch'}</h1>
               {signup && problem === 'password-confirmation' ? (
                 <p>Finish signing up here by confirming your password.</p>
               ) : (

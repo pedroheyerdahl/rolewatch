@@ -240,6 +240,82 @@ textarea {
   min-height: 44px;
   padding-inline: 18px;
 }
+:is(.landing, .public-info) {
+  --font-display: 'Exo 2', var(--font-ui);
+}
+.public-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-control);
+}
+.public-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.public-footer a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--muted);
+  text-decoration: none;
+}
+.public-footer a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.public-footer .footer-wordmark {
+  color: var(--ink);
+  font: 700 19px/1 var(--font-display);
+  letter-spacing: -0.04em;
+}
+.public-footer .footer-github {
+  color: light-dark(#000, #fff);
+  border-radius: var(--radius-button);
+}
+.public-footer .footer-github:hover {
+  background: var(--hover-surface);
+}
+.public-info {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+.public-info main {
+  flex: 1;
+  width: min(100%, 68ch);
+  margin-inline: auto;
+  padding-block: clamp(28px, 7vw, 74px);
+}
+.public-info h1 {
+  margin: 0 0 16px;
+  font: 700 clamp(34px, 5vw, 52px)/1.08 var(--font-display);
+  letter-spacing: -0.035em;
+}
+.public-info h2 {
+  margin: 0 0 8px;
+  font: 700 22px/1.2 var(--font-display);
+  letter-spacing: -0.02em;
+}
+.public-info p {
+  margin: 0 0 10px;
+  line-height: 1.65;
+}
+.public-info main section {
+  margin-top: 28px;
+}
+.public-info main a {
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+  overflow-wrap: anywhere;
+}
 .public-shell:has(> .sign-in) {
   display: flex;
   flex-direction: column;
