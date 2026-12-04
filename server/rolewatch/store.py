@@ -139,6 +139,7 @@ def worker_ownership():
         # Drain authorized database operations before recovering work from the previous owner.
         with ownership.transaction():
             ownership.execute("SELECT pg_advisory_xact_lock(%s)", (WORKER_HANDOFF_LOCK,))
+        # The outgoing API can still probe this during a worker-first rollout.
         ownership.execute("SELECT pg_advisory_lock(%s)", (SCREENING_PAUSE_READY_LOCK,))
         token = _worker_lock.set(worker_lock)
         try:
