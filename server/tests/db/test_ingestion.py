@@ -7,9 +7,10 @@ import httpx
 import pytest
 from openai import RateLimitError
 
-from rolewatch import screening_runs, store
+from rolewatch import screening_runs
 from rolewatch import discovery_leads, worker
 from rolewatch.boards import ats_lead, posting_key, workday
+from rolewatch.migrations import schema_v17
 from rolewatch.store import digest, enqueue_run, ingest_posting, posting_id, record_presence, record_status, version_posting
 
 from tests.search_fixtures import POSTING, verify_discovery_leads
@@ -180,8 +181,7 @@ def test_shortlink_upgrade_preserves_the_saved_application(conn, profile, saved_
     conn.execute("UPDATE jobs SET identity_keys=%s WHERE id=%s", ([old_key], job_id))
     event_id = record_status(conn, job_id, "Submitted")
 
-    conn.execute("DELETE FROM schema_migrations WHERE version > 16")
-    store._migrate_workspace(conn)
+    schema_v17.migrate(conn)
     assert ingest_posting(conn, incoming, profile, run) == (job_id, False, "tracked")
     assert old_key in conn.execute("SELECT identity_keys FROM jobs WHERE id=%s", (job_id,)).fetchone()["identity_keys"]
     assert conn.execute("SELECT job_id,status FROM application_events WHERE id=%s", (event_id,)).fetchone() == {
