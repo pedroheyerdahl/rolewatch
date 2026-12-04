@@ -6,6 +6,7 @@ import re
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID, uuid4
@@ -157,7 +158,9 @@ def _initialize_pilot(conn):
             email text PRIMARY KEY, accepted_by text REFERENCES rolewatch_control.workspaces(auth_subject));
         CREATE TABLE IF NOT EXISTS rolewatch_control.invite_requests (
             email text PRIMARY KEY, requested_at timestamptz NOT NULL DEFAULT now());
-        ALTER TABLE rolewatch_control.invitations ADD COLUMN IF NOT EXISTS email_sent_at timestamptz;
+        ALTER TABLE rolewatch_control.invitations
+            ADD COLUMN IF NOT EXISTS email_sent_at timestamptz,
+            ADD COLUMN IF NOT EXISTS approved_at timestamptz;
         ALTER TABLE rolewatch_control.invite_requests ADD COLUMN IF NOT EXISTS declined_at timestamptz;
         CREATE TABLE IF NOT EXISTS rolewatch_control.migration_targets (version integer PRIMARY KEY);
         ALTER TABLE rolewatch_control.workspaces
@@ -226,7 +229,19 @@ def decline_invite_request(email: str) -> bool:
         """, (email,)).rowcount)
 
 
-def allow_workspace_email(email: str, *, initialize_pilot: bool = True) -> dict[str, str | UUID]:
+def cancel_workspace_invitation(email: str, approved_at: datetime | None) -> bool:
+    email = _normalize_invite_email(email)
+    with db() as conn:
+        conn.execute(WORKSPACE_SCHEMA_LOCK)
+        return bool(conn.execute("""
+            DELETE FROM rolewatch_control.invitations
+            WHERE email=%s AND accepted_by IS NULL AND approved_at IS NOT DISTINCT FROM %s
+        """, (email, approved_at)).rowcount)
+
+
+def allow_workspace_email(
+    email: str, *, initialize_pilot: bool = True, require_existing: bool = False,
+) -> dict[str, str | UUID | datetime | None]:
     email = _normalize_invite_email(email)
     with db() as conn:
         if initialize_pilot:
@@ -239,14 +254,19 @@ def allow_workspace_email(email: str, *, initialize_pilot: bool = True) -> dict[
             if workspace["blocked_at"] is not None:
                 return {"email": email, "status": "blocked", "workspace_id": workspace["id"]}
             return {"email": email, "status": "already_joined"}
-        invitation = conn.execute("SELECT accepted_by FROM rolewatch_control.invitations WHERE email=%s",
+        invitation = conn.execute("SELECT accepted_by, approved_at FROM rolewatch_control.invitations WHERE email=%s",
                                   (email,)).fetchone()
         if invitation is None:
-            conn.execute("INSERT INTO rolewatch_control.invitations(email) VALUES (%s)", (email,))
+            if require_existing:
+                return {"email": email, "status": "missing"}
+            invitation = conn.execute("""
+                INSERT INTO rolewatch_control.invitations(email, approved_at) VALUES (%s, clock_timestamp())
+                RETURNING approved_at
+            """, (email,)).fetchone()
         elif invitation["accepted_by"] is not None:
             return {"email": email, "status": "already_used"}
         status = "waiting_for_capacity" if _pilot_at_capacity(conn, open_signup_cap()) else "ready"
-    return {"email": email, "status": status}
+    return {"email": email, "status": status, "approved_at": invitation["approved_at"]}
 
 
 def provision_workspace(auth_subject: str, email: str) -> UUID:
@@ -558,8 +578,8 @@ def pilot_control_schema_ready(conn) -> bool:
         """SELECT to_regclass('rolewatch_control.workspace_admin_actions') IS NOT NULL
            AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('rolewatch_control.invite_requests')
                        AND attname='declined_at' AND NOT attisdropped)
-           AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('rolewatch_control.invitations')
-                       AND attname='email_sent_at' AND NOT attisdropped) AS ready""",
+           AND (SELECT count(*) FROM pg_attribute WHERE attrelid=to_regclass('rolewatch_control.invitations')
+                 AND attname IN ('email_sent_at', 'approved_at') AND NOT attisdropped)=2 AS ready""",
     ).fetchone()["ready"]
 
 

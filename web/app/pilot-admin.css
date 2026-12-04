@@ -49,9 +49,6 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.pilot-invite-fallback {
-  width: 100%;
-}
 .pilot-admin-limits {
   display: flex;
   flex-wrap: wrap;
