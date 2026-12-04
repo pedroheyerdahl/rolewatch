@@ -93,6 +93,10 @@ class WorkspaceBlocked(RuntimeError):
         super().__init__("This workspace is blocked.")
 
 
+class WorkerOwnershipLost(CancelledError):
+    """The worker's database session no longer owns the lock."""
+
+
 class SignupCapacityReached(RuntimeError):
     """The open pilot has reached its workspace cap."""
 
@@ -170,7 +174,7 @@ def _guard_worker_connection(conn):
         raise
     try:
         if not guard["owned"]:
-            raise CancelledError("Worker ownership changed")
+            raise WorkerOwnershipLost("Worker ownership changed")
         yield
     finally:
         if autocommit and guard["acquired"] and not conn.closed:
