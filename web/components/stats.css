@@ -1,0 +1,287 @@
+.stats-toolbar {
+  flex-wrap: wrap;
+}
+.stats-meta {
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+.stats-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  margin: 0 0 14px;
+}
+.stats-metrics > div {
+  padding: 12px 16px;
+}
+.stats-metrics > div + div {
+  border-inline-start: 1px solid var(--line);
+}
+.stats-metrics dt {
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+.stats-metrics dd {
+  margin: 3px 0 0;
+  font-size: 28px;
+  line-height: 1.12;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+.stats-metrics small {
+  font-size: var(--text-small);
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: normal;
+}
+.stats-flow-columns {
+  display: grid;
+  grid-template-columns: 34% 44% 22%;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+.stats-flow-columns span:last-child {
+  text-align: end;
+}
+.stats-flow-chart {
+  position: relative;
+  height: 236px;
+}
+.stats-flow-chart svg {
+  width: 100%;
+  height: 100%;
+}
+.stats-band {
+  opacity: 0.24;
+  transition: opacity 150ms ease;
+}
+.stats-band[data-dim='true'] {
+  opacity: 0.06;
+}
+.stats-band[data-selected='true'] {
+  opacity: 0.58;
+}
+.stats-flow-label {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transform: translateY(-50%);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-small);
+  white-space: nowrap;
+  border-radius: var(--radius-chip);
+  padding: 2px 4px;
+}
+.stats-flow-total {
+  top: 90px;
+  inset-inline-start: 8px;
+  font-weight: 700;
+}
+.stats-flow-stage {
+  inset-inline-start: calc(33.2% + 7px);
+}
+.stats-stage-short {
+  display: none;
+}
+button.stats-flow-outcome {
+  inset-inline-end: 0;
+  border: 1px solid transparent;
+  min-height: 36px;
+  font-weight: 500;
+}
+button.stats-flow-outcome:is(:hover, [aria-pressed='true']) {
+  border-color: var(--line);
+  background: var(--hover-surface);
+}
+.stats-volume-chart {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-rows: 108px 18px;
+  gap: 4px 7px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+.stats-volume-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  line-height: 1;
+  text-align: end;
+}
+.stats-volume-bars {
+  display: flex;
+  align-items: end;
+  gap: clamp(1px, 0.6vw, 7px);
+  background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+  border-block: 1px solid var(--line);
+}
+.stats-volume-bars span {
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: 3px 3px 0 0;
+  background: var(--progress-line);
+}
+.stats-volume-bars span:last-child {
+  background: var(--accent);
+}
+.stats-volume-dates {
+  display: flex;
+  justify-content: space-between;
+  grid-column: 2;
+}
+.stats-skills-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 12px;
+}
+.stats-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.stats-roles button {
+  padding: 5px 8px;
+  font-size: var(--text-small);
+  min-height: 34px;
+  overflow-wrap: anywhere;
+}
+.stats-roles button span {
+  margin-inline-start: 2px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.stats-roles button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-surface);
+  color: var(--accent);
+}
+.stats-skill-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  margin-top: 12px;
+}
+.stats-skill-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(47px, 0.52fr) minmax(112px, 1fr);
+  gap: 6px;
+  align-items: center;
+  padding: 5px 8px;
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+button.stats-skill-row {
+  width: 100%;
+  min-height: 42px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  text-align: start;
+  font-size: var(--text-meta);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+button.stats-skill-row:hover {
+  background: var(--hover-surface);
+}
+button.stats-skill-row[aria-pressed='true'] {
+  background: var(--nav-current-surface);
+  color: var(--nav-current-ink);
+}
+.stats-fit {
+  width: fit-content;
+  overflow-wrap: normal;
+  color: var(--status-neutral-ink);
+  background: var(--status-neutral-surface);
+}
+.stats-fit[data-fit='documented'] {
+  background: var(--accent-surface);
+  color: var(--accent);
+}
+.stats-fit[data-fit='partial'] {
+  background: var(--uncertain-surface);
+  color: var(--uncertain-ink);
+}
+.stats-evidence {
+  background: var(--sidebar);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  padding: 15px;
+  overflow-wrap: anywhere;
+}
+.stats-evidence h3 {
+  margin-top: 5px;
+  font-size: 20px;
+}
+.stats-evidence h4 {
+  margin: 13px 0 0;
+  font-size: var(--text-meta);
+}
+.stats-evidence ul {
+  margin: 4px 0 0;
+  padding-inline-start: 18px;
+}
+.stats-evidence figure {
+  background: var(--surface);
+  border-radius: var(--radius-input);
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  font-size: var(--text-meta);
+}
+.stats-evidence blockquote {
+  margin: 0;
+}
+.stats-evidence figcaption {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+@media (max-width: 720px) {
+  .stats-skill-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 440px) {
+  .stats-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stats-metrics > div:nth-child(3) {
+    border-inline-start: 0;
+  }
+  .stats-metrics > div:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+  .stats-stage-full {
+    display: none;
+  }
+  .stats-stage-short {
+    display: inline;
+  }
+}
+@media (pointer: coarse) {
+  .stats-roles button,
+  button.stats-skill-row {
+    min-height: 44px;
+  }
+  button.stats-flow-outcome {
+    min-height: 42px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stats-band {
+    transition: none;
+  }
+}

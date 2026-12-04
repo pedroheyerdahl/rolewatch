@@ -73,11 +73,17 @@ export function WorkspaceSidebar({
       count: totals?.[id],
     })),
     {
+      href: workspaceHref('stats'),
+      label: 'Stats & Trends',
+      icon: 'stats',
+      current: section === 'stats',
+      divider: true,
+    },
+    {
       href: workspaceHref('runs'),
       label: 'Search runs',
       icon: 'history',
       current: section === 'runs',
-      divider: true,
     },
     { href: workspaceHref('profile'), label: 'Settings', icon: 'settings', current: settings },
   ];

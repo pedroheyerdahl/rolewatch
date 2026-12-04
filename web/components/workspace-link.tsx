@@ -6,6 +6,7 @@ const WORKSPACE_VIEW_PARAMS = {
   'search-preferences': 'criteria',
   schedule: 'schedule',
   runs: 'runs',
+  stats: 'stats',
   feedback: 'feedback',
   admin: 'admin',
 } as const;

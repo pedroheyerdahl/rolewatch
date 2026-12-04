@@ -168,6 +168,33 @@ body:has(.workspace-drawer[open]) {
 .app-toolbar {
   margin: 0 0 30px;
 }
+.workspace-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 20px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 22px;
+}
+.workspace-tabs :is(a, button) {
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  text-decoration: none;
+  font-weight: 600;
+  padding: 0 0 10px;
+}
+.workspace-tabs :is([aria-current='page'], [aria-pressed='true']) {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+@media (pointer: coarse) {
+  .workspace-tabs button {
+    min-height: 44px;
+  }
+}
 .account-menu {
   position: relative;
   z-index: 5;
@@ -594,6 +621,10 @@ body:has(.workspace-drawer[open]) {
   }
 }
 @media (max-width: 760px) {
+  .workspace-tabs {
+    gap: 12px;
+    font-size: var(--text-control);
+  }
   .app-shell {
     display: block;
   }
