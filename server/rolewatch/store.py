@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .boards import (ats_lead, posting_employment, posting_key, posting_location, posting_pay_cap,
-                     structured_source_facts, validate_source)
+                     structured_source_facts, validate_source, with_greenhouse_pay)
 from .boards.common import public_url, registrable_domain
 from .config import SEARCH_MODEL, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
@@ -870,9 +870,9 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     if (kind == "greenhouse" and lead and previous_lead == lead
             and current["pay_checked"] and "pay_input_ranges" not in raw
             and raw.get("updated_at") and raw["updated_at"] == current["revision"]):
-        raw = {**raw, "pay_input_ranges": current["pay_input_ranges"]}
-        posting.update(raw=raw, salary=current["salary"] or posting["salary"],
-                       source_facts=structured_source_facts(kind, raw))
+        posting = with_greenhouse_pay(posting, current["pay_input_ranges"],
+                                      salary=current["salary"] or posting["salary"])
+        raw = posting["raw"]
     facts = posting.get("source_facts")
     if facts is None:
         facts = structured_source_facts(kind, raw)
