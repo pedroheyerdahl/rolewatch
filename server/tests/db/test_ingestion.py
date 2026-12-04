@@ -54,7 +54,7 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (first["version"],))
     retried, = screening_runs.claim_assessments(conn)
     assert retried["version"] == first["version"]
-    assert retried["attempts"] == attempt + 1
+    assert retried["attempt"] == attempt + 1
     assert retried["retry_at"] is None
 
 
@@ -75,7 +75,15 @@ def test_recovery_fails_only_the_exhausted_assessment(conn, profile, legacy_queu
         screening_runs.recover_work(conn)
 
     task, = screening_runs.claim_assessments(conn)
-    assert (task["run_id"], task["attempts"]) == (failed_run, screening_runs.MAX_ATTEMPTS)
+    assert task["run_id"] == failed_run
+    # The worker stopped after claiming the final attempt, before a thread started it.
+    screening_runs.recover_work(conn)
+    waiting = conn.execute("SELECT state,attempts FROM assessments WHERE version=%s", (task["version"],)).fetchone()
+    assert waiting == {"state": "queued", "attempts": screening_runs.MAX_ATTEMPTS - 1}
+
+    restarted, = screening_runs.claim_assessments(conn)
+    assert restarted["version"] == task["version"]
+    assert screening_runs.start_final_attempt(conn, restarted)
     if legacy_queue:
         conn.execute("UPDATE assessments SET state='queued' WHERE version=%s", (task["version"],))
     screening_runs.recover_work(conn)
