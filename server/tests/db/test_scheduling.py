@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
 from rolewatch import api, store, worker
 from rolewatch.schedule import SearchSchedule
@@ -31,16 +32,21 @@ def test_evening_collection_runs_after_a_morning_search_spans_the_slot(morning_f
     ]
 
 
-def test_a_missed_daily_search_runs_once_after_worker_restart(conn):
+@pytest.mark.parametrize("rescreen_source", [None, "profile", "criteria"])
+def test_a_missed_daily_search_runs_once_after_worker_restart(conn, rescreen_source):
     zone = ZoneInfo("America/Sao_Paulo")
     configured = datetime(2026, 11, 19, 8, tzinfo=zone)
     now = configured.replace(hour=12)
     rule = SearchSchedule(mode="daily", timezone=zone.key, times=["09:00"]).stored(configured)
     conn.execute("ALTER TABLE runs ALTER COLUMN created_at SET DEFAULT '2026-11-19 15:00:00+00'")
+    if rescreen_source:
+        conn.execute("INSERT INTO runs(id,kind,state,collection_started_at,sources) "
+                     "VALUES (gen_random_uuid(),'live','screening',%s,%s)",
+                     (now, Jsonb([{"id": rescreen_source, "state": "ok"}])))
     worker.scheduled_run(conn, now, rule)
-    conn.execute("UPDATE runs SET state='complete'")
+    conn.execute("UPDATE runs SET state='complete' WHERE kind='search'")
     worker.scheduled_run(conn, now + timedelta(minutes=1), rule)
-    assert conn.execute("SELECT kind FROM runs").fetchall() == [{"kind": "search"}]
+    assert conn.execute("SELECT kind FROM runs WHERE kind='search'").fetchall() == [{"kind": "search"}]
 
 
 @pytest.mark.parametrize(("state", "next_kind"), [

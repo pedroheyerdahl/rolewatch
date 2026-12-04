@@ -34,8 +34,8 @@ from .schedule import due_slot, schedule_zone
 from .store import (POLICY, CheckpointPool, bind_connection_pool, bind_workspace, check_run_cancelled,
                     connection_pool, db, digest, enqueue_run,
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
-                    record_presence, require_workspace_schema, reserve_screening_usage, saved_criteria,
-                    screening_profile, search_rule, version_posting, worker_ownership)
+                    record_presence, record_requisition_absences, require_workspace_schema, reserve_screening_usage,
+                    saved_criteria, screening_profile, search_rule, version_posting, worker_ownership)
 from .telemetry import ERROR_DETAIL_LIMIT, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_WORKSPACES = 2
@@ -205,6 +205,8 @@ def source_run(run):
                     new += queued
                     if job_id:
                         seen_ids.append(job_id)
+                if isinstance(failure, PartialBoardRead) and failure.closed_requisitions:
+                    record_requisition_absences(conn, source, failure.closed_requisitions)
                 record_presence(conn, source["id"], seen_ids, complete=complete)
                 screening_runs.record_run_progress(
                     conn, run["id"], receipts=receipts + [receipt], seen=len(postings), new_versions=new,
@@ -358,9 +360,13 @@ def scheduled_run(conn, now, rule):
         return
     midnight = slot.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
     conn.execute("SELECT pg_advisory_xact_lock(111917)")
+    # Rescreens enter screening directly. The recent-run check also sees historical profile rescreens.
     due = conn.execute("""
         SELECT NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
-            AND (state IN ('queued','running') OR COALESCE(collection_started_at, created_at) >= %s)) AS due,
+            AND state IN ('queued','running'))
+        AND NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
+            AND COALESCE(collection_started_at, created_at) >= %s
+            AND NOT (sources @> '[{"id":"profile"}]' OR sources @> '[{"id":"criteria"}]')) AS due,
             EXISTS (SELECT FROM runs WHERE kind='search'
                 AND (state<>'cancelled' OR cancelled_after_collection)
                 AND COALESCE(collection_started_at, created_at) >= %s) AS searched_today

@@ -7,10 +7,11 @@ from psycopg.types.json import Jsonb
 from .config import DAILY_SCREENING_CALLS
 from .graph import ScreeningBudgetExhausted
 from .paid_usage import PaidUsageLimit
-from .queues import CANONICAL_JOB
+from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .source_http import retry_after_seconds
 from .store import (SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
-                    TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled)
+                    TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, enqueue_run,
+                    screening_profile, version_posting)
 from .telemetry import ERROR_DETAIL_LIMIT, event
 
 MAX_ATTEMPTS = 3
@@ -185,10 +186,17 @@ def mark_run_failed(conn, run_id):
                  "WHERE id=%s AND state<>'cancelled'", (run_id,))
 
 
-def finish_profile_rescreen(conn, run_id, source, seen, new_versions):
-    conn.execute("""UPDATE runs SET state='screening',collection_started_at=now(),sources=%s,
-                    seen=%s,new_versions=%s WHERE id=%s""",
-                 (Jsonb([{"id": source, "state": "ok"}]), seen, new_versions, run_id))
+def rescreen_for_criteria_change(conn, old, updated):
+    if screening_profile(old) == screening_profile(updated):
+        return
+    jobs = conn.execute(f"SELECT j.posting FROM jobs j WHERE {CANONICAL_JOB} AND ({OPEN}) AND {NOT_BLOCKED}").fetchall()
+    if not jobs:
+        return
+    run_id = enqueue_run(conn, "live")
+    new_versions = sum(version_posting(conn, job["posting"], updated, run_id) for job in jobs)
+    conn.execute("""UPDATE runs SET state='screening',collection_started_at=now(),
+                    sources='[{"id":"criteria","state":"ok"}]',seen=%s,new_versions=%s WHERE id=%s""",
+                 (len(jobs), new_versions, run_id))
     settle_run(conn, run_id, collected=True)
 
 

@@ -1,6 +1,7 @@
 from contextlib import nullcontext
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from urllib.error import HTTPError
 
 import httpx
 import pytest
@@ -181,19 +182,41 @@ def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, prof
     }
 
 
-@pytest.mark.parametrize("outcome", ["open", "closed", "unavailable"])
+@pytest.mark.parametrize("outcome", ["open", "closed", "unavailable", "mixed_workday"])
 def test_tracked_application_is_refreshed_without_watching_the_employer(search_stack, monkeypatch, conn, outcome):
+    from rolewatch import collector
+
     client, calls = search_stack
-    run_id = enqueue_run(conn, "live")
-    job_id, _, _ = ingest_posting(conn, POSTING, {"facts": [], "languages": []}, run_id)
-    board, _ = ats_lead(POSTING["url"])
+    if outcome == "mixed_workday":
+        urls = [f"https://mixed.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR{number}" for number in (1, 2)]
+        board, _ = ats_lead(urls[0])
+        postings = [{**POSTING, "url": url, "key": posting_key("workday", board["url"], req)}
+                    for url, req in zip(urls, ("jr1", "jr2"), strict=True)]
+        states = ["not_listed", "board_unavailable"]
+    else:
+        board, _ = ats_lead(POSTING["url"])
+        postings = [POSTING]
+        states = [{"open": "known", "closed": "not_listed", "unavailable": "board_unavailable"}[outcome]]
     board_id = digest(board["url"])[:20]
-    record_presence(conn, board_id, [job_id])
-    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    run_id = enqueue_run(conn, "live")
+    job_ids = []
+    for posting in postings:
+        job_id, _, _ = ingest_posting(conn, posting, {"facts": [], "languages": []}, run_id)
+        job_ids.append(job_id)
+        assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    record_presence(conn, board_id, job_ids)
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
     screening_runs.recover_work(conn)
 
-    if outcome != "open":
+    if outcome == "mixed_workday":
+        def fetch(url):
+            calls["boards"].append(board["url"])
+            if url.endswith("JR1"):
+                raise HTTPError(url, 404, "Posting unavailable", None, None)
+            raise TimeoutError("Posting timed out")
+        monkeypatch.setattr(workday, "fetch_json", fetch)
+        monkeypatch.setattr(discovery_leads, "collect", collector.collect)
+    elif outcome != "open":
         def collect(source):
             calls["boards"].append(source["url"])
             if outcome == "unavailable":
@@ -205,15 +228,16 @@ def test_tracked_application_is_refreshed_without_watching_the_employer(search_s
     worker.process_run(screening_runs.claim_run(conn))
     assert board["url"] in calls["boards"]
     assert client.get("/api/companies").json()["watched"] == []
-    assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s",
-                        (run_id, POSTING["url"])).fetchone()["state"] == {
-        "open": "known", "closed": "not_listed", "unavailable": "board_unavailable",
-    }[outcome]
-    assert conn.execute("SELECT on_board FROM job_sources WHERE source_id=%s AND job_id=%s",
-                        (board_id, job_id)).fetchone()["on_board"] == (outcome != "closed")
+    leads = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()
+    assert {row["url"]: row["state"] for row in leads} == {
+        posting["url"]: state for posting, state in zip(postings, states, strict=True)
+    }
+    for job_id, state in zip(job_ids, states, strict=True):
+        saved = client.get(f"/api/jobs/{job_id}").json()
+        assert (saved["status"], saved["has_live_source"]) == ("Submitted", state != "not_listed")
     run = conn.execute("SELECT state,error FROM runs WHERE id=%s", (run_id,)).fetchone()
     assert run == ({"state": "partial", "error": "Some sources or assessments failed."}
-                   if outcome == "unavailable" else {"state": "complete", "error": None})
+                   if "board_unavailable" in states else {"state": "complete", "error": None})
 
 
 def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(conn, profile):
@@ -417,7 +441,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
-def test_profile_edit_reuses_role_and_arrangement_exclusions_but_rechecks_qualifications(
+def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     conn, api_client, search_connections, monkeypatch,
 ):
     from concurrent.futures import ThreadPoolExecutor
@@ -464,11 +488,15 @@ def test_profile_edit_reuses_role_and_arrangement_exclusions_but_rechecks_qualif
 
     profile["facts"][0]["text"] = "Built and operated agent systems."
     assert api_client.put("/api/profile", json=profile).status_code == 200
-    assert [task["job_id"] for task in screening_runs.claim_assessments(conn)] == [posting_id(POSTING)]
+    updated = store.profile_data(conn)
+    refresh = enqueue_run(conn, "live")
+    assert version_posting(conn, POSTING, updated, refresh)
+    for posting in (outside_role, onsite):
+        assert not version_posting(conn, posting, updated, refresh)
     openings = api_client.get("/api/jobs/browse", params={"queue": "screened_out"}).json()["jobs"]
     arrangement = next(job for job in openings if job["id"] == posting_id(onsite))
     assert (arrangement["screening_stage"], arrangement["reason"]) == ("geography", graph.ARRANGEMENT_CONFLICT_REASON)
-    assert version_posting(conn, {**outside_role, "description": "Own something new."}, store.profile_data(conn), run)
+    assert version_posting(conn, {**outside_role, "description": "Own something new."}, updated, refresh)
 
 
 def test_screening_budget_is_atomic_and_scoped_to_the_workspace(disposable_database, monkeypatch):
@@ -868,57 +896,73 @@ def test_greenhouse_pay_read_limit_spans_boards_and_worker_restart(search_stack,
     assert run == {"seen": 3, "greenhouse_pay_reads": 2}
 
 
-@pytest.mark.parametrize("whole_board", [False, True], ids=["partial", "full"])
-def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, conn, whole_board):
+@pytest.mark.parametrize("failed_read", ["listing", "detail", "retry"])
+def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, conn, failed_read):
     from rolewatch import collector
     from rolewatch.store import add_source, profile_data
 
+    client, _ = search_stack
     board = add_source(conn, "Partial Fixture", "workday",
                        "https://partial.wd1.myworkdayjobs.com/wday/cxs/partial/Careers/jobs")
     old_url = "https://partial.wd1.myworkdayjobs.com/Careers/job/Engineer_JR2"
     old = {**POSTING, "key": "workday:partial:jr2", "url": old_url}
-    prior = enqueue_run(conn, "live")
-    assert version_posting(conn, old, profile_data(conn), prior)
-    old_id = digest(old["key"])[:24]
-    record_presence(conn, board["id"], [old_id])
+    closed = {**old, "key": "workday:partial:jr3", "url": old_url.replace("JR2", "JR3")}
+    prior = enqueue_run(conn, "search")
+    profile = profile_data(conn)
+    assert version_posting(conn, old, profile, prior)
+    assert version_posting(conn, closed, profile, prior)
+    record_presence(conn, board["id"], [posting_id(old), posting_id(closed)])
     conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
     listing_checks = 0
+    rate_limited = failed_read == "retry"
 
     def fetch(url, payload=None):
         nonlocal listing_checks
         if payload is not None:
             listing_checks += 1
-            if whole_board:
+            if failed_read == "listing":
                 raise TimeoutError("board timed out")
+            if failed_read == "detail":
+                return {"total": 0, "jobPostings": []}
             if listing_checks > 1:
                 raise workday.WorkdayRateLimited(url, 60, attempted=True)
             return {"total": 2, "jobPostings": [{"externalPath": "/job/Engineer_JR1"},
                                                 {"externalPath": "/job/Engineer_JR2"}]}
         if url.endswith("JR2"):
-            raise workday.WorkdayRateLimited(url, 60, attempted=True)
+            if rate_limited:
+                raise workday.WorkdayRateLimited(url, 60, attempted=True)
+            raise TimeoutError("posting timed out")
+        if url.endswith("JR3"):
+            raise HTTPError(url, 410, "Posting gone", None, None)
         return {"jobPostingInfo": {"jobReqId": "JR1", "title": "Engineer", "canApply": True,
                                    "jobDescription": "Build systems."}}
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
     monkeypatch.setattr(worker, "collect", collector.collect)
-    run_id = enqueue_run(conn, "live")
-    worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+    conn.execute("UPDATE runs SET state='complete',created_at=%s WHERE id=%s",
+                 (datetime(2026, 11, 19, 8, tzinfo=UTC), prior))
+    worker.scheduled_run(conn, datetime(2026, 11, 19, 19, tzinfo=UTC),
+                         {"mode": "daily", "times": ["19:00"], "timezone": "UTC"})
+    run = screening_runs.claim_run(conn)
+    assert run["kind"] == "live"
+    worker.process_run(run)
+    run_id = run["id"]
     run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
-    assert run["seen"] == (0 if whole_board else 1)
-    assert run["sources"][0]["state"] == ("error" if whole_board else "partial")
-    assert listing_checks == (1 if whole_board else 2)
-    assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
-                        (old_id, board["id"])).fetchone()["on_board"]
+    assert run["seen"] == int(rate_limited)
+    assert run["sources"][0]["state"] == ("error" if failed_read == "listing" else "partial")
+    assert listing_checks == (2 if rate_limited else 1)
+    assert client.get(f"/api/jobs/{posting_id(old)}").json()["has_live_source"]
+    assert client.get(f"/api/jobs/{posting_id(closed)}").json()["has_live_source"] is (failed_read == "listing")
     new_url = "https://partial.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1"
-    assert bool(conn.execute("SELECT 1 FROM jobs WHERE url=%s", (new_url,)).fetchone()) is (not whole_board)
+    assert bool(conn.execute("SELECT 1 FROM jobs WHERE url=%s", (new_url,)).fetchone()) is rate_limited
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run_id,))
     screening_runs.settle_run(conn, run_id)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "partial"
-    result = next(row for row in search_stack[0].get("/api/runs").json() if row["id"] == str(run_id))
-    expected = "temporarily_unavailable" if whole_board else "rate_limited"
+    result = next(row for row in client.get("/api/runs").json() if row["id"] == str(run_id))
     failure, = result["source_failures"]
-    assert failure["category"] == expected
-    assert failure["error"] == ("TimeoutError: board timed out" if whole_board else None)
+    assert failure["category"] == ("rate_limited" if rate_limited else "temporarily_unavailable")
+    assert failure["error"] == {"listing": "TimeoutError: board timed out", "detail": "TimeoutError: posting timed out",
+                                "retry": None}[failed_read]
 
 
 def test_partial_board_does_not_replace_an_unseen_matching_posting(search_stack, monkeypatch, conn):

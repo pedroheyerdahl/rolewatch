@@ -185,6 +185,40 @@ def test_workday_sweeps_every_page_and_checks_exact_links_without_listing(monkey
     assert len(calls) == 1 and calls[0][1] is None and opening["url"] == public
 
 
+def test_workday_refresh_treats_missing_saved_postings_as_absent(monkeypatch):
+    public = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234"
+    board, _ = source(public)
+
+    def fetch(url, payload=None):
+        if payload is not None:
+            return {"total": 0, "jobPostings": []}
+        raise HTTPError(url, 404 if url.endswith("JR1234") else 410, "Posting unavailable", None, None)
+
+    monkeypatch.setattr(workday, "fetch_json", fetch)
+    assert collector.collect(board, known_urls=[public, public.replace("JR1234", "JR1235")]) == []
+
+
+@pytest.mark.parametrize("exact", [False, True], ids=["listing-alias", "saved-alias"])
+def test_workday_preserves_opening_when_an_alternate_link_cannot_be_read(monkeypatch, exact):
+    public = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234"
+    alternate = "/job/New-Engineer_JR1234-1"
+    board, _ = source(public)
+
+    def fetch(url, payload=None):
+        if payload is not None:
+            assert not exact
+            return {"total": 1, "jobPostings": [{"externalPath": alternate}]}
+        if url.endswith("JR1234"):
+            raise HTTPError(url, 404, "Posting unavailable", None, None)
+        raise HTTPError(url, 500, "Alternate detail unavailable", None, None)
+
+    monkeypatch.setattr(workday, "fetch_json", fetch)
+    options = {"exact_urls": [public.split("/job/")[0] + alternate, public]} if exact else {"known_urls": [public]}
+    with pytest.raises(HTTPError, match="Alternate detail unavailable") as failure:
+        collector.collect(board, **options)
+    assert failure.value.code == 500
+
+
 def test_breezy_reads_employer_description_and_resolves_all_remote_locations(monkeypatch):
     public = "https://sample.breezy.hr/p/c4035bc588f101-data-ml-engineer"
     board, key = source(public)
