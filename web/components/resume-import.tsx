@@ -5,7 +5,6 @@ import { Chip } from './input-controls';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
 import type { ParsedResume, Profile } from '../lib/types';
 import { SavedNotice } from './workflow-feedback';
-import { WorkspaceLink, workspaceHref } from './workspace-link';
 
 export type ResumeAction = 'resume-preview' | 'resume-save';
 
@@ -259,9 +258,7 @@ export function ResumeImport({
             <div className="resume-last-import">
               <span className="resume-filename">Last imported · {profile.resume.filename}</span>
               {!guidedSetup && (
-                <WorkspaceLink href={workspaceHref('search-preferences')}>
-                  Review search preferences
-                </WorkspaceLink>
+                <Link href="/settings/search-preferences">Review search preferences</Link>
               )}
             </div>
           )}

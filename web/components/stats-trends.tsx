@@ -1,9 +1,11 @@
+'use client';
+
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiQuery } from '../lib/api-client';
 import { ApplicationFlow, type ApplicationReport } from './application-flow';
 import { RetryAlert } from './workflow-feedback';
-import { WorkspaceLink, workspaceHref } from './workspace-link';
+import Link from 'next/link';
 
 const periods = [
   { days: '90', label: 'Last 90 days' },
@@ -139,8 +141,8 @@ function Skills({
         <p className="stats-meta">No applications in this period.</p>
       ) : !report.has_profile ? (
         <p className="stats-meta">
-          Add experience in <WorkspaceLink href={workspaceHref('profile')}>Profile</WorkspaceLink>{' '}
-          to compare it with your applications.
+          Add experience in <Link href="/settings">Profile</Link> to compare it with your
+          applications.
         </p>
       ) : !report.all.available ? (
         <p className="stats-meta">These applications have no saved job descriptions to analyze.</p>

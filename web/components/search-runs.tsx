@@ -1,3 +1,5 @@
+'use client';
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery } from '../lib/api-client';
 import {
@@ -12,7 +14,7 @@ import {
 import type { Run } from '../lib/types';
 import { RunProgress } from './run-progress';
 import { RetryAlert } from './workflow-feedback';
-import { WorkspaceLink, workspaceHref } from './workspace-link';
+import Link from 'next/link';
 
 export function SearchRuns() {
   const queryClient = useQueryClient();
@@ -117,9 +119,9 @@ export function SearchRuns() {
       <section className="runs-page">
         <div className="run-history-heading">
           <h2>{latestSearch ? 'Latest search' : 'Recent runs'}</h2>
-          <WorkspaceLink className="button-link quiet" href={workspaceHref('schedule')}>
+          <Link className="button-link quiet" href="/settings/schedule">
             Manage schedule
-          </WorkspaceLink>
+          </Link>
         </div>
         {historyQuery.isPending && !historyQuery.error && <p role="status">Loading search runs…</p>}
         {runs?.length === 0 && <p className="panel">No searches yet.</p>}

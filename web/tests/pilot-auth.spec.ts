@@ -4,7 +4,7 @@ const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
 
 test('pilot protects private pages and APIs before any browser session', async ({ request }) => {
-  for (const path of ['/app', '/app?view=profile', '/admin']) {
+  for (const path of ['/inbox', '/stats', '/settings', '/admin']) {
     const workspace = await request.get(path, { maxRedirects: 0 });
     expect(workspace.status()).toBe(307);
     expect(new URL(workspace.headers().location, workspace.url()).pathname).toBe('/sign-in');
@@ -23,7 +23,7 @@ test('pilot protects private pages and APIs before any browser session', async (
     expect(response.headers()['cache-control']).toContain('no-store');
   }
   const clip = '/landing/light-desktop.mp4';
-  for (const path of ['/app', '/auth/callback', '/privacy', '/contact', clip]) {
+  for (const path of ['/inbox', '/auth/callback', '/privacy', '/contact', clip]) {
     const response = await request.post(path, { headers: { Origin: 'https://other.example' } });
     expect(response.status()).toBe(403);
   }
@@ -99,7 +99,7 @@ async function signIn(page: Page) {
   await page.getByRole('link', { name: 'Sign in', exact: true }).click();
   await page.getByRole('link', { name: 'Continue with Google' }).click();
   await page.getByRole('button', { name: 'Continue as Pilot Tester' }).click();
-  await expect(page).toHaveURL('/app');
+  await expect(page).toHaveURL('/inbox');
 }
 
 test.describe('desktop Google signup', () => {
@@ -121,7 +121,7 @@ test.describe('desktop Google signup', () => {
     await chooseAccount.click();
     expect(new URL((await hosted).url()).searchParams.get('screen_hint')).toBe('sign-in');
     await page.getByRole('button', { name: 'Verify email' }).click();
-    await expect(page).toHaveURL('/app');
+    await expect(page).toHaveURL('/inbox');
     expect(page.context().pages()).toEqual([page]);
     expect(
       (await page.context().cookies()).some((cookie) => cookie.name.includes('rolewatch.')),
@@ -168,7 +168,7 @@ test('an existing user can sign in with email and return to sign-in after logout
   await expect(page.getByRole('alert')).toBeVisible();
   await password.fill('Fixture password 74!');
   await submit.click();
-  await expect(page).toHaveURL('/app');
+  await expect(page).toHaveURL('/inbox');
   await page.getByLabel(/account menu/i).click();
   await page.getByRole('button', { name: 'Log out' }).click();
   await expect(page).toHaveURL('/sign-in');
@@ -182,7 +182,7 @@ test('a new hosted password user finishes registration on Rolewatch', async ({ p
   await page.getByLabel('Password').fill('Fixture password 74!');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL('/sign-in?mode=invite&problem=password-confirmation');
-  expect((await page.request.get('/app', { maxRedirects: 0 })).status()).toBe(307);
+  expect((await page.request.get('/inbox', { maxRedirects: 0 })).status()).toBe(307);
   expect((await page.context().cookies()).some((cookie) => cookie.name === 'wos-session')).toBe(
     false,
   );
@@ -190,7 +190,7 @@ test('a new hosted password user finishes registration on Rolewatch', async ({ p
   await submitSignupPasswords(page, 'Different password', 'Fixture password 74!');
   await expect(page.getByRole('main').getByRole('alert')).toHaveText('Passwords must match.');
   await submitSignupPasswords(page);
-  await expect(page).toHaveURL('/app');
+  await expect(page).toHaveURL('/inbox');
 });
 
 async function fillSignupDetails(page: Page, email: string) {
@@ -220,7 +220,7 @@ test('an invited email user corrects a rejected password and verifies before sig
   );
   await submitSignupPasswords(page);
   await expect(page.getByRole('heading', { name: 'Verify your email' })).toBeVisible();
-  expect((await page.request.get('/app', { maxRedirects: 0 })).status()).toBe(307);
+  expect((await page.request.get('/inbox', { maxRedirects: 0 })).status()).toBe(307);
   await page.reload();
   await expect(page.getByText('signup@example.test')).toBeVisible();
   await page.getByLabel('Verification code').fill('000000');
@@ -230,7 +230,7 @@ test('an invited email user corrects a rejected password and verifies before sig
   );
   await page.getByLabel('Verification code').fill('123456');
   await page.getByRole('button', { name: 'Verify email' }).click();
-  await expect(page).toHaveURL('/app');
+  await expect(page).toHaveURL('/inbox');
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
 
@@ -244,7 +244,7 @@ test('a verified signup stays signed out if workspace admission is denied', asyn
   expect((await page.context().cookies()).some((cookie) => cookie.name === 'wos-session')).toBe(
     false,
   );
-  expect((await page.request.get('/app', { maxRedirects: 0 })).status()).toBe(307);
+  expect((await page.request.get('/inbox', { maxRedirects: 0 })).status()).toBe(307);
 });
 
 test('email verification handles the WorkOS resend limit', async ({ page }) => {
@@ -277,6 +277,7 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   });
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('link', { name: 'Admin', exact: true }).click();
+  await expect(page).toHaveURL('/admin');
   const usage = page.getByRole('table', { name: 'Workspace activity and provider usage' });
   const period = usage.getByText(
     'Call counts are lifetime. OpenAI spend covers usage since tracking began.',

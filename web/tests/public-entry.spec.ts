@@ -143,7 +143,7 @@ test('the dot field fades into the landing page background at each edge', async 
   expect(edgeDifference).toBeLessThanOrEqual(1);
 });
 
-test('the root shows the landing page and opens the workspace at /app', async ({
+test('the root shows the landing page and opens the workspace at /inbox', async ({
   page,
   baseURL,
 }) => {
@@ -183,7 +183,7 @@ test('the root shows the landing page and opens the workspace at /app', async ({
     .getByRole('navigation', { name: 'Account' })
     .getByRole('link', { name: 'Open workspace' })
     .click();
-  await expect(page).toHaveURL(/\/app$/);
+  await expect(page).toHaveURL(/\/inbox$/);
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
 
@@ -284,18 +284,11 @@ test('loads the Stats & Trends walkthrough and its responsive posters', async ({
   await expect(video).toHaveJSProperty('paused', false);
 });
 
-test('old landing and workspace links redirect without losing their query parameters', async ({
-  request,
-}) => {
-  for (const [from, to] of [
-    ['/welcome?utm_source=test', '/?utm_source=test'],
-    ['/?view=criteria&onboarding=1', '/app?view=criteria&onboarding=1'],
-  ]) {
-    const response = await request.get(from, { maxRedirects: 0 });
-    expect(response.status()).toBe(307);
-    expect(response.headers()['cache-control']).toContain('no-store');
-    expect(new URL(response.headers().location, response.url()).href).toBe(
-      new URL(to, response.url()).href,
-    );
-  }
+test('only the current landing and workspace routes are served', async ({ request }) => {
+  expect((await request.get('/?q=engineer', { maxRedirects: 0 })).status()).toBe(200);
+  expect((await request.get('/app', { maxRedirects: 0 })).status()).toBe(404);
+});
+
+test('the admin page is unavailable without hosted sign-in', async ({ request }) => {
+  expect((await request.get('/admin', { maxRedirects: 0 })).status()).toBe(404);
 });

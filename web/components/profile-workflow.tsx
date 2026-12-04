@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from '../lib/api-client';
-import { WorkspaceLink, workspaceHref } from './workspace-link';
+import Link from 'next/link';
 import { Chip, TagInput } from './input-controls';
 import { RetryAlert, SavedNotice } from './workflow-feedback';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
@@ -184,13 +184,13 @@ export function ProfileEditor({
       </section>
     );
   const continueSetup = guidedSetup && !dirty && profile.facts.length > 0 && (
-    <WorkspaceLink
+    <Link
       className="button-link"
-      href={workspaceHref('search-preferences', { guidedSetup: true })}
+      href="/settings/search-preferences?onboarding=1"
       onNavigate={() => window.scrollTo(0, 0)}
     >
       Review search preferences
-    </WorkspaceLink>
+    </Link>
   );
   const resumeAction =
     action?.section === 'resume-save' || action?.section === 'resume-preview'

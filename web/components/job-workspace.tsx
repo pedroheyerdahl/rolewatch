@@ -1,3 +1,5 @@
+'use client';
+
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,9 +32,9 @@ import {
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
 import { MOBILE_WORKSPACE, SelectedJob, type CompanyAction, type JobAction } from './selected-job';
-import { WorkspaceLink, workspaceHref } from './workspace-link';
+import Link, { type LinkProps } from 'next/link';
 import { FeedbackCheck, RetryAlert } from './workflow-feedback';
-import type { JOB_VIEWS } from './workspace-sidebar';
+import { JOB_VIEWS } from './workspace-sidebar';
 import { FirstSearch } from './first-search';
 
 const JOBS_PER_PAGE = 10;
@@ -80,7 +82,8 @@ function WorkspaceNotice({
   );
 }
 
-export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] }) {
+export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
+  const jobView = JOB_VIEWS[queue];
   const searchParams = useSearchParams();
   const requestedDays = searchParams.get('days');
   const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
@@ -102,7 +105,6 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
           ].includes(value),
       ),
   };
-  const queue = jobView.id;
   const q = searchParams.get('q') || '';
   const sort = searchParams.get('sort') === 'newest' ? 'newest' : 'recommended';
   const requestedPay = searchParams.get('pay');
@@ -126,6 +128,13 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
   const selectedId = activeSelection?.id;
   const jobList = useRef<HTMLElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
+  const focusSearchAfterClear = useRef(false);
+
+  useEffect(() => {
+    if (!focusSearchAfterClear.current) return;
+    focusSearchAfterClear.current = false;
+    searchField.current?.focus();
+  }, [searchParams]);
 
   const queryClient = useQueryClient();
   const refreshJobs = useCallback(
@@ -444,10 +453,17 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
     requestAnimationFrame(() => (card ?? jobList.current)?.focus());
   }
 
-  function clearFilters() {
+  function updateFilterUrl(href: string) {
     clearSelection();
-    requestAnimationFrame(() => searchField.current?.focus());
+    window.history.pushState(null, '', href);
   }
+
+  const clearFiltersUrl = sort === 'newest' ? `${jobView.href}?sort=newest` : jobView.href;
+  const clearFilters: LinkProps['onNavigate'] = (event) => {
+    event.preventDefault();
+    focusSearchAfterClear.current = true;
+    updateFilterUrl(clearFiltersUrl);
+  };
 
   function changePage(index: number) {
     clearSelection();
@@ -460,11 +476,9 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
     values: string[],
   ) {
     const query = new URLSearchParams(window.location.search);
-    query.set('queue', queue);
     query.delete(name);
     values.forEach((value) => query.append(name, value));
-    clearSelection();
-    window.history.pushState(null, '', `/app?${query}`);
+    updateFilterUrl(query.size ? `${jobView.href}?${query}` : jobView.href);
   }
 
   const otherFilters =
@@ -485,7 +499,6 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
       onChange={(values) => changeFilter('status', values)}
     />
   );
-  const clearFiltersUrl = `/app?${new URLSearchParams({ queue, sort })}`;
   const latest =
     runSummary?.latest_search === undefined ? runSummary?.latest : runSummary.latest_search;
   const activeSearch = latest && ACTIVE_RUN_PHASES.includes(latest.phase);
@@ -589,7 +602,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
       {runView === 'review' && !firstSearchOwnsInbox && latest?.phase === 'error' && (
         <WorkspaceNotice key={latest.created_at} autoDismiss isError>
           <span>
-            Search failed. <WorkspaceLink href={workspaceHref('runs')}>Search runs</WorkspaceLink>
+            Search failed. <Link href="/runs">Search runs</Link>
           </span>
         </WorkspaceNotice>
       )}
@@ -712,13 +725,14 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
               </div>
             </Popup>
             {filtered && (
-              <WorkspaceLink
+              <Link
                 className="clear-job-filters"
                 href={clearFiltersUrl}
                 onNavigate={clearFilters}
+                prefetch={false}
               >
                 Clear filters
-              </WorkspaceLink>
+              </Link>
             )}
           </div>
           <div className="list-heading">
@@ -756,7 +770,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
               </div>
             )}
             {(queue === 'screened_out' || queue === 'skipped') && (
-              <WorkspaceLink href={workspaceHref('feedback')}>Screening feedback</WorkspaceLink>
+              <Link href="/feedback">Screening feedback</Link>
             )}
           </div>
           <div className="workspace" data-detail-open={activeSelection ? '' : undefined}>
@@ -792,9 +806,9 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
                             : 'No jobs yet'}
                   </h2>
                   {filtered ? (
-                    <WorkspaceLink href={clearFiltersUrl} onNavigate={clearFilters}>
+                    <Link href={clearFiltersUrl} onNavigate={clearFilters} prefetch={false}>
                       Clear filters
-                    </WorkspaceLink>
+                    </Link>
                   ) : (
                     queue === 'review' &&
                     (activity || caughtUp) && (
@@ -807,14 +821,10 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
                               : 'No jobs to review right now.'}
                         </p>
                         {caughtUp && latest?.phase === 'partial' && (
-                          <WorkspaceLink href={workspaceHref('runs')}>
-                            View Search runs
-                          </WorkspaceLink>
+                          <Link href="/runs">View Search runs</Link>
                         )}
                         {caughtUp && latest?.phase === 'ready' && (
-                          <WorkspaceLink href={workspaceHref('search-preferences')}>
-                            Review search preferences
-                          </WorkspaceLink>
+                          <Link href="/settings/search-preferences">Review search preferences</Link>
                         )}
                       </>
                     )

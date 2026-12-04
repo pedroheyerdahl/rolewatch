@@ -5,7 +5,7 @@ test('the account menu saves an appearance override and can follow the system ag
 }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/app');
+  await page.goto('/inbox');
   const account = page.locator('.account-menu > summary');
   const theme = page.locator('.account-theme > summary');
   const root = page.locator('html');
@@ -39,7 +39,7 @@ test('the account menu saves an appearance override and can follow the system ag
 test('the collapsed sidebar keeps the account menu and workspace Settings usable', async ({
   page,
 }) => {
-  await page.goto('/app');
+  await page.goto('/inbox');
   await page.getByRole('button', { name: 'Collapse navigation' }).click();
   const account = page.locator('.account-menu > summary');
   await account.press('Enter');
@@ -66,6 +66,6 @@ test('the collapsed sidebar keeps the account menu and workspace Settings usable
   await expect(settings).toBeFocused();
   await expect(panel).toBeHidden();
   await settings.press('Enter');
-  await expect(page).toHaveURL(/view=profile$/);
+  await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible();
 });

@@ -44,5 +44,5 @@ export async function GET(request: NextRequest) {
     const mode = openSignupEnabled() ? 'register' : 'invite';
     return finish(`${signupPath(mode)}&problem=${problem}`);
   }
-  return finish(problem ? `/sign-in?problem=${problem}` : '/app');
+  return finish(problem ? `/sign-in?problem=${problem}` : '/inbox');
 }

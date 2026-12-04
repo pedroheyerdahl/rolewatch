@@ -1,16 +1,16 @@
+import Link from 'next/link';
 import { Fragment, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { AccountMenu, type WorkspaceAccount } from './account-menu';
 import { sidebarPreferenceKey } from '../lib/browser-preferences';
 import type { JobCounts } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
-import { WorkspaceLink, workspaceHref } from './workspace-link';
 
-export const JOB_VIEWS = [
-  { id: 'review', label: 'Job inbox', icon: 'inbox' },
-  { id: 'applications', label: 'Applications', icon: 'applications' },
-  { id: 'skipped', label: 'Skipped', icon: 'skipped' },
-  { id: 'screened_out', label: 'Screened out', icon: 'screenedOut' },
-] as const;
+export const JOB_VIEWS = {
+  review: { href: '/inbox', label: 'Job inbox', icon: 'inbox' },
+  applications: { href: '/applications', label: 'Applications', icon: 'applications' },
+  skipped: { href: '/skipped', label: 'Skipped', icon: 'skipped' },
+  screened_out: { href: '/screened-out', label: 'Screened out', icon: 'screenedOut' },
+} as const;
 
 type NavigationItem = {
   href: string;
@@ -22,17 +22,15 @@ type NavigationItem = {
 };
 
 export function WorkspaceSidebar({
-  section,
-  queue,
-  settings,
+  pathname,
+  settingsActive,
   totals,
   account,
   canAdmin,
   signOutAction,
 }: {
-  section: string;
-  queue: (typeof JOB_VIEWS)[number]['id'];
-  settings: boolean;
+  pathname: string;
+  settingsActive: boolean;
   totals?: JobCounts;
   account?: WorkspaceAccount;
   canAdmin: boolean;
@@ -65,34 +63,37 @@ export function WorkspaceSidebar({
   }, []);
 
   const items: NavigationItem[] = [
-    ...JOB_VIEWS.map(({ id, label, icon }) => ({
-      href: id === 'review' ? '/app' : `/app?queue=${id}`,
-      label,
-      icon,
-      current: section === 'jobs' && queue === id,
+    ...Object.entries(JOB_VIEWS).map(([id, view]) => ({
+      ...view,
+      current: pathname === view.href,
       count: totals?.[id],
     })),
     {
-      href: workspaceHref('stats'),
+      href: '/stats',
       label: 'Stats & Trends',
       icon: 'stats',
-      current: section === 'stats',
+      current: pathname === '/stats',
       divider: true,
     },
     {
-      href: workspaceHref('runs'),
+      href: '/runs',
       label: 'Search runs',
       icon: 'history',
-      current: section === 'runs',
+      current: pathname === '/runs',
     },
-    { href: workspaceHref('profile'), label: 'Settings', icon: 'settings', current: settings },
+    {
+      href: '/settings',
+      label: 'Settings',
+      icon: 'settings',
+      current: settingsActive,
+    },
   ];
   if (canAdmin) {
     items.push({
-      href: workspaceHref('admin'),
+      href: '/admin',
       label: 'Admin',
       icon: 'shield',
-      current: section === 'admin',
+      current: pathname === '/admin',
     });
   }
   const navigation = (onNavigate?: () => void) => (
@@ -105,8 +106,9 @@ export function WorkspaceSidebar({
         {items.map(({ href, label, icon, current, count, divider }) => (
           <Fragment key={href}>
             {divider && <hr className="nav-divider" />}
-            <WorkspaceLink
+            <Link
               href={href}
+              prefetch={false}
               aria-current={current ? 'page' : undefined}
               onNavigate={onNavigate}
               title={collapsed && !onNavigate ? label : undefined}
@@ -116,7 +118,7 @@ export function WorkspaceSidebar({
                 <span className="nav-text">{label}</span>
               </span>
               {count !== undefined && <span className="nav-count">{count}</span>}
-            </WorkspaceLink>
+            </Link>
           </Fragment>
         ))}
       </div>
@@ -126,10 +128,10 @@ export function WorkspaceSidebar({
   return (
     <aside className="app-sidebar">
       <div className="sidebar-header">
-        <WorkspaceLink className="brand" href="/app">
+        <Link className="brand" href="/inbox" prefetch={false}>
           <span className="brand-mark" aria-hidden="true" />
           <span className="sidebar-brand-name">Rolewatch</span>
-        </WorkspaceLink>
+        </Link>
         <button
           type="button"
           className="icon-button sidebar-toggle"

@@ -3,7 +3,8 @@ import { resolve } from 'node:path';
 import { chromium, devices, expect } from '@playwright/test';
 import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
-const inboxUrl = new URL('/app', process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3039').href;
+const inboxUrl = new URL('/inbox', process.env.ROLEWATCH_BROWSER_URL ?? 'http://localhost:3039')
+  .href;
 const output = resolve(process.argv[2] ?? 'data/inbox-review');
 
 const platformJob = {

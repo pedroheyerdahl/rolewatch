@@ -33,7 +33,7 @@ test.describe('application dates in the Persian calendar', () => {
       route.fulfill({ json: previousYear }),
     );
 
-    await page.goto('/app?queue=applications');
+    await page.goto('/applications');
     await expect(page.getByRole('button', { name: /Data Engineer/ }).locator('time')).toContainText(
       '۱۴۰۴',
     );
@@ -94,7 +94,7 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
     });
   });
 
-  await page.goto('/app');
+  await page.goto('/inbox');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   const jobPost = detail.getByRole('link', { name: 'View job post (opens in a new tab)' });
   await expect(jobPost).toHaveAttribute('href', job.posting_url);
@@ -148,7 +148,7 @@ test('a pending application update refreshes the job list and open details after
   await page.route('**/api/profile', (route) =>
     route.fulfill({ json: { facts: [], languages: [] } }),
   );
-  await page.goto('/app?queue=applications');
+  await page.goto('/applications');
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   const statusField = page.getByRole('combobox', { name: 'Job status' });
   await expect(statusField).toHaveValue('Submitted');
@@ -194,7 +194,7 @@ test('records an interview in Applications and keeps the stage when declined', a
     return route.fulfill({ json: { status: job.status, event_id: job.application_event_id } });
   });
 
-  await page.goto('/app');
+  await page.goto('/inbox');
   const card = page.getByRole('button', { name: /Data Engineer/ });
   const status = page.getByRole('combobox', { name: 'Job status' });
   await page.getByRole('button', { name: 'Mark applied' }).click();

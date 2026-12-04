@@ -1,3 +1,5 @@
+'use client';
+
 import { useQuery } from '@tanstack/react-query';
 import { apiQuery } from '../lib/api-client';
 import { EvidenceQuote } from './evidence-quote';
