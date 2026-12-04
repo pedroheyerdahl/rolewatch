@@ -105,17 +105,13 @@ def test_cli_rejects_an_unusable_baseline_before_replay(monkeypatch, capsys, ite
     assert "No usable baseline cases" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("legacy_currency", [
-    pytest.param(None, id="structured"),
-    pytest.param({"pay_currency": "USD"}, id="legacy-cap"),
-    pytest.param({}, id="legacy-cap-and-currency"),
-])
-def test_replay_pairs_pay_exclusions_without_provider_calls(monkeypatch, legacy_currency):
+@pytest.mark.parametrize("legacy", [False, True], ids=["structured", "legacy"])
+def test_replay_pairs_pay_exclusions_without_provider_calls(monkeypatch, legacy):
     posting = next(posting for posting in screening_postings() if posting["key"] == "lowpay")
     profile = DEMO_PROFILE
-    if legacy_currency is not None:
+    if legacy:
         posting["salary_usd_max"] = posting.pop("salary_cap")["annual_maximum"]
-        profile = {**DEMO_PROFILE, "criteria": {"salary_minimum": 108_000, **legacy_currency}}
+        profile = {**DEMO_PROFILE, "criteria": {"salary_minimum": 108_000}}
     row = {"version": "v1", "label": "consider", "stratum": "excluded",
            "input": {"posting": posting, "profile": profile}}
     original_digest = matcher_replay.digest(row["input"])

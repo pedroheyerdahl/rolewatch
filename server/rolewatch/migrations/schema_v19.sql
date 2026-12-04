@@ -1,8 +1,5 @@
--- Preferences saves and screening producers lock the profile before reading
--- saved postings. Wait for them to finish before checking the queue.
+-- Follow the writer lock order and wait for Undo even on skipped jobs.
 SELECT 1 FROM profile FOR UPDATE;
-
--- Undo takes a job lock even when that job is already skipped.
 LOCK TABLE jobs IN EXCLUSIVE MODE;
 
 -- Assessment inputs are hashed and may already be checkpointed. Finish any
