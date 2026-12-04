@@ -147,8 +147,11 @@ def test_resume_skills_are_reviewable_matching_facts_and_refresh_preserves_manua
     stub_resume_model(monkeypatch, skills=['Python', 'SQL'])
     proposed = preview(PROFILE, 'Skills\nPython, SQL', 'cv.txt')
     assert proposed['skills'] == ['Python', 'SQL']
-    saved = merge(PROFILE, ResumeImport(filename='cv.txt', skills=['Python', 'SQL']), 'today')
-    assert {'Skill: Python', 'Skill: SQL'} <= {f['text'] for f in saved['facts']}
+    legacy = {'id': 'manual-python', 'text': 'Skill: Python'}
+    profile = {**PROFILE, 'facts': [*PROFILE['facts'], legacy]}
+    saved = merge(profile, ResumeImport(filename='cv.txt', skills=['Python', 'SQL']), 'today')
+    assert {f['text'] for f in saved['facts'] if f['id'].startswith('skill-resume-')} == {'Skill: Python', 'Skill: SQL'}
+    assert legacy not in saved['facts']
     saved['facts'].append({'id': 'skill-manual-abc', 'text': 'Skill: Rust'})
     stub_resume_model(monkeypatch, skills=['SQL'])
     assert preview(saved, 'Skills\nPython, SQL', 'new.txt')['skills'] == ['Python', 'SQL']
@@ -234,11 +237,13 @@ def test_reimport_refreshes_unchanged_work_and_its_matching_evidence():
     parsed = {'work_history': [{'id': 'work_history-example', 'title': 'Staff Engineer', 'company': 'Example Company', 'location': '', 'period': '', 'responsibilities': EVIDENCE}], 'education': [], 'certifications': []}
     role = parsed['work_history'][0]
     imported = merge(PROFILE, ResumeImport(filename='cv.txt', work_history=[role]), 'today')
+    imported['facts'].append({'id': 'manual-duplicate', 'text': EVIDENCE[0]})
     responsibility = 'Developed and maintained production search APIs.'
     revised = {**role, 'responsibilities': [responsibility]}
     updated = merge(imported, ResumeImport(filename='cv.txt', work_history=[revised]), 'tomorrow')
     assert updated['work_history'] == [revised]
     assert [fact['text'] for fact in updated['facts'] if fact['id'].startswith('work-')] == ['Work: Staff Engineer · Example Company', responsibility]
+    assert all(fact['text'] != EVIDENCE[0] for fact in updated['facts'])
 
 
 def test_imported_profile_accepts_more_than_eighty_facts():

@@ -91,6 +91,25 @@ def _board_description(raw):
     return plain(raw.get("content") or raw.get("description"))
 
 
+def add_source_fact(facts, group, path, value, **scope):
+    if value is not None and value != "" and value != [] and value != {}:
+        facts.setdefault(group, []).append({"source": path, "value": value, **scope})
+
+
+def add_place_fact(facts, group, path, label=None, country=None, region=None, city=None):
+    value = {key: item for key, item in (("label", label), ("country", country),
+                                       ("region", region), ("city", city)) if isinstance(item, str) and item}
+    add_source_fact(facts, group, path, value)
+
+
+def add_workplace_fact(facts, path, value, **scope):
+    if isinstance(value, str):
+        cleaned = re.sub(r"[\s_-]", "", value).casefold()
+        normalized = {"remote": "remote", "fullyremote": "remote", "hybrid": "hybrid",
+                      "partiallyremote": "hybrid", "onsite": "onsite"}.get(cleaned)
+        add_source_fact(facts, "workplace", path, normalized, **scope)
+
+
 @dataclass(frozen=True)
 class Adapter:
     route: tuple[tuple[str, ...] | re.Pattern[str], re.Pattern[str], str]

@@ -94,20 +94,17 @@ def test_resuming_a_paused_run_with_no_remaining_assessments_closes_it(api_clien
     assert api_client.post(f"/api/runs/{run_id}/cancel").status_code == 409
 
 
-def test_hosted_pause_waits_for_the_worker_that_supports_it(disposable_database, monkeypatch):
-    with TestClient(api.app) as client, store.db() as ownership:
-        run_id = enqueue_run(ownership, "search")
-        ownership.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
-        ownership.execute("SELECT pg_advisory_lock(111918)")
-        ownership.commit()
-        monkeypatch.setattr(api, "pilot_enabled", lambda: True)
+def test_hosted_pause_persists_without_a_running_worker(pilot_client, token):
+    store.allow_workspace_email("alice@example.test")
+    workspace = store.provision_workspace("user_alice", "alice@example.test")
+    with store.bind_workspace(workspace), store.db() as conn:
+        run_id = enqueue_run(conn, "search")
+        conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
 
-        path = f"/api/runs/{run_id}/screening"
-        assert client.put(path, json={"paused": True}).status_code == 503
-        assert client.get("/api/runs").json()[0]["phase"] == "screening"
-
-        ownership.execute("SELECT pg_advisory_lock(%s)", (store.SCREENING_PAUSE_READY_LOCK,))
-        assert client.put(path, json={"paused": True}).status_code == 200
+    headers = token()
+    response = pilot_client.put(f"/api/runs/{run_id}/screening", headers=headers, json={"paused": True})
+    assert response.status_code == 200, response.text
+    assert pilot_client.get("/api/runs", headers=headers).json()[0]["phase"] == "paused"
 
 
 @pytest.mark.parametrize("exhausted_today", [True, False], ids=["current-day", "past-day"])

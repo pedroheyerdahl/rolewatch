@@ -33,8 +33,19 @@ export function WorkHistory({
       <h2 id={headingId}>Work history</h2>
       {roles.length === 0 && <p>No roles added yet.</p>}
       {roles.map((role, index) => (
-        <fieldset className="profile-record" key={role.id}>
-          <legend>{role.title || `Role ${index + 1}`}</legend>
+        <details
+          className="profile-record"
+          key={role.id}
+          onInvalid={(event) => {
+            // Reveal the invalid field before the browser tries to focus it.
+            event.currentTarget.open = true;
+          }}
+        >
+          <summary>
+            {[role.title.trim() || `Role ${index + 1}`, role.company.trim()]
+              .filter(Boolean)
+              .join(' · ')}
+          </summary>
           <div className="profile-record-fields">
             <label>
               Role title
@@ -90,7 +101,7 @@ export function WorkHistory({
           >
             Remove role
           </button>
-        </fieldset>
+        </details>
       ))}
       <button
         type="button"

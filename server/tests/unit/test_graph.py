@@ -312,7 +312,8 @@ def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
         assert data["education"] == profile["education"]
         assert data["certifications"] == profile["certifications"]
         assert data["candidate_languages"] == profile["languages"]
-        assert data["profile_facts"][:len(facts)] == facts
+        assert data["profile_facts"][:len(facts) - 1] == facts[:-1]
+        assert duty["id"].startswith("work-")
         work_fact = next(fact for fact in data["profile_facts"] if fact["text"].startswith("Work: Data Engineer"))
         return {"parsed": dict(outcome="strong", reason="The candidate meets the experience requirement.",
                     evidence=[{"quote": "Requires eight years of data engineering.", "fact_ids": [work_fact["id"]]}],

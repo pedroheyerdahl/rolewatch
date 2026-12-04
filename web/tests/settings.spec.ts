@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Route } from '@playwright/test';
 import { emptyMetadata } from './responses.mjs';
 
 test('saves and reloads pay, work arrangements, and target levels', async ({ page }) => {
@@ -276,6 +276,11 @@ test('search preferences edit and reload authorization and location controls', a
 test('profile adds a skill and retries a failed skill gap save before removing it', async ({
   page,
 }) => {
+  let profile = { facts: [], languages: [], missing_skills: [] };
+  await page.route('**/api/profile', (route) => {
+    if (route.request().method() === 'PUT') profile = route.request().postDataJSON();
+    return route.fulfill({ json: profile });
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/settings');
   const skill = page.getByLabel('Add a skill', { exact: true });
@@ -286,11 +291,12 @@ test('profile adds a skill and retries a failed skill gap save before removing i
   await expect(skill).toBeFocused();
 
   const releaseSave = Promise.withResolvers<void>();
-  await page.route('**/api/profile', async (route) => {
-    if (route.request().method() !== 'PUT') return route.continue();
+  const failSave = async (route: Route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
     await releaseSave.promise;
     return route.fulfill({ status: 503, json: { detail: 'Profile save failed' } });
-  });
+  };
+  await page.route('**/api/profile', failSave);
   const missingSkill = page.getByLabel('Add a missing skill');
   const addSkill = page.getByRole('button', { name: 'Add skill', exact: true });
   const addMissing = page.getByRole('button', { name: 'Add missing skill', exact: true });
@@ -313,7 +319,7 @@ test('profile adds a skill and retries a failed skill gap save before removing i
   );
   await expect(missingSkill).toHaveValue('COBOL');
   await expect(addSkill).toBeEnabled();
-  await page.unroute('**/api/profile');
+  await page.unroute('**/api/profile', failSave);
   await addMissing.click();
   const savedGap = page.getByRole('button', { name: 'Remove missing skill COBOL' });
   await expect(savedGap.locator('..')).toHaveText(/^COBOL\s*×$/);
@@ -324,7 +330,7 @@ test('profile adds a skill and retries a failed skill gap save before removing i
   const removal = Promise.withResolvers<void>();
   await page.route('**/api/profile', async (route) => {
     if (route.request().method() === 'PUT') await removal.promise;
-    await route.continue();
+    await route.fallback();
   });
   try {
     await savedGap.click();

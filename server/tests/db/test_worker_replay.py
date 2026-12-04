@@ -23,7 +23,7 @@ def disconnect_worker_ownership():
         stopped, = observer.execute("""SELECT pg_terminate_backend(pid, 5000) AS terminated FROM pg_locks
             WHERE locktype='advisory' AND granted AND classid=0 AND objid=%s
             AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
-            """, (store.SCREENING_PAUSE_READY_LOCK,)).fetchall()
+            """, (store.WORKER_OWNERSHIP_LOCK,)).fetchall()
         assert stopped["terminated"]
 
 

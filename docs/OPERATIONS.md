@@ -55,7 +55,10 @@ after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
-The hosted API enables pausing a run once a compatible worker owns the database. Resume or cancel manually paused runs before rolling back to a worker that predates this control.
+The hosted API saves screening pauses while the worker is offline. If you roll
+back to a worker that predates pause support, first restore an API version that
+checks for a compatible worker. Stop the current worker, then resume or cancel
+any manually paused runs before starting the older worker.
 
 ### Pilot access and usage
 

@@ -200,7 +200,7 @@ export function ProfileEditor({
     .filter((fact) => fact.id.startsWith('skill-'))
     .map(({ id, text }) => ({ id, name: text.slice('Skill: '.length) }));
   const missingSkills = profile.missing_skills ?? [];
-  const experience = profile.facts.filter(
+  const olderNotes = profile.facts.filter(
     (fact) => editableFact(fact) && !fact.id.startsWith('skill-'),
   );
   function editProfile(change: Partial<Profile>) {
@@ -224,6 +224,7 @@ export function ProfileEditor({
         </p>
       )}
       <ResumeImport
+        active={active}
         profile={profile}
         preview={preview}
         onPreviewChange={setPreview}
@@ -386,10 +387,12 @@ export function ProfileEditor({
             disabled={busy}
             data-pending-action={busy || undefined}
           >
-            <WorkHistory
-              roles={profile.work_history ?? []}
-              onChange={(work_history) => editProfile({ work_history })}
-            />
+            {active && !preview && (
+              <WorkHistory
+                roles={profile.work_history ?? []}
+                onChange={(work_history) => editProfile({ work_history })}
+              />
+            )}
             <ProfileCredentials
               type="education"
               records={profile.education ?? []}
@@ -423,50 +426,51 @@ export function ProfileEditor({
               clearOnDuplicate={false}
               normalize={(value) => value.toLowerCase()}
             />
-            <details className="manual-facts">
-              <summary>Other experience ({experience.length})</summary>
-              <button
-                type="button"
-                className="quiet"
-                onClick={() =>
-                  editProfile({
-                    facts: [...profile.facts, { id: `manual-${crypto.randomUUID()}`, text: '' }],
-                  })
-                }
+            {olderNotes.length > 0 && (
+              <details
+                className="profile-record older-screening-notes"
+                onInvalid={(event) => {
+                  event.currentTarget.open = true;
+                }}
               >
-                Add experience
-              </button>
-              <div>
-                {experience.map((fact, index) => (
-                  <div className="fact-edit-row" key={fact.id}>
-                    <textarea
-                      aria-label={`Experience ${index + 1}`}
-                      value={fact.text}
-                      rows={3}
-                      required
-                      minLength={5}
-                      onChange={(event) =>
-                        editProfile({
-                          facts: profile.facts.map((row) =>
-                            row.id === fact.id ? { ...row, text: event.target.value } : row,
-                          ),
-                        })
-                      }
-                    />
+                <summary>Older screening notes</summary>
+                <p className="field-help">
+                  These notes still inform screening. You can move relevant details into your work
+                  history or remove outdated notes.
+                </p>
+                {olderNotes.map((note, index) => (
+                  <div key={note.id}>
+                    <label>
+                      Screening note {index + 1}
+                      <textarea
+                        value={note.text}
+                        rows={3}
+                        required
+                        minLength={5}
+                        maxLength={2000}
+                        onChange={(event) =>
+                          editProfile({
+                            facts: profile.facts.map((fact) =>
+                              fact.id === note.id ? { ...fact, text: event.target.value } : fact,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
                     <button
-                      className="icon-button"
                       type="button"
-                      aria-label={`Remove experience ${index + 1}`}
+                      className="quiet"
+                      aria-label={`Remove screening note ${index + 1}`}
                       onClick={() =>
-                        editProfile({ facts: profile.facts.filter((row) => row.id !== fact.id) })
+                        editProfile({ facts: profile.facts.filter((fact) => fact.id !== note.id) })
                       }
                     >
-                      ×
+                      Remove note
                     </button>
                   </div>
                 ))}
-              </div>
-            </details>
+              </details>
+            )}
             <button type="submit" aria-busy={(busy && action?.section === 'profile') || undefined}>
               {busy && action?.section === 'profile' ? 'Saving…' : 'Save profile'}
             </button>
