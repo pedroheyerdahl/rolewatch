@@ -77,18 +77,19 @@ def test_recurring_search_catches_up_across_midnight_once_after_restart(conn, se
     assert conn.execute("SELECT kind FROM runs WHERE created_at >= %s", (restarted,)).fetchall() == [{"kind": kind}]
 
 
-def test_worker_heartbeat_reports_last_completed_full_search(monkeypatch, conn, capsys):
+def test_worker_heartbeat_reports_search_and_checkpoint_progress(monkeypatch, conn, capsys):
     conn.execute("""INSERT INTO runs(id,kind,state,finished_at) VALUES
         (gen_random_uuid(),'search','complete','2026-11-19 10:00:00+00'),
         (gen_random_uuid(),'search','partial','2026-11-19 11:00:00+00'),
         (gen_random_uuid(),'live','complete','2026-11-19 12:00:00+00')""")
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(worker, "prune_completed_checkpoints", lambda _: None)
+    monkeypatch.setattr(worker, "prune_checkpoints", lambda _: 2)
     now = datetime(2026, 11, 19, 13, tzinfo=ZoneInfo("UTC"))
     worker.check_schedule(worker.WorkerState(), now, 0)
     heartbeat, = [row for row in map(json.loads, capsys.readouterr().out.splitlines())
                   if row["message"] == "worker_heartbeat"]
     assert heartbeat["last_successful_search_at"] == "2026-11-19T10:00:00+00:00"
+    assert heartbeat["checkpoint_threads_pruned"] == 2
 
 
 def test_saved_schedule_can_pause(api_client):
@@ -104,7 +105,7 @@ def test_saved_schedule_can_pause(api_client):
 
 def test_scheduled_search_waits_for_saved_search_preferences(monkeypatch, conn, api_client):
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(worker, "prune_completed_checkpoints", lambda _: None)
+    monkeypatch.setattr(worker, "prune_checkpoints", lambda _: None)
     zone = ZoneInfo("Asia/Tokyo")
     assert api_client.put("/api/schedule", json={"mode": "daily", "times": ["09:00"], "timezone": zone.key}).status_code == 200
     tomorrow = (datetime.now(zone) + timedelta(days=1)).date()
@@ -136,7 +137,7 @@ def test_pause_committed_during_worker_check_prevents_catch_up(disposable_databa
             response = client.put("/api/schedule", json={"mode": "daily", "times": [], "timezone": zone.key})
             assert response.status_code == 200
 
-        monkeypatch.setattr(worker, "prune_completed_checkpoints", pause_during_checkpoint_cleanup)
+        monkeypatch.setattr(worker, "prune_checkpoints", pause_during_checkpoint_cleanup)
         worker.check_schedule(worker.WorkerState(), restarted, 0)
 
     with store.db() as conn:

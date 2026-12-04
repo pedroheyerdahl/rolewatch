@@ -533,7 +533,8 @@ def test_assessment_threads_isolate_equal_checkpoint_ids(disposable_database, mo
 def test_checkpoint_cleanup_preserves_results_and_resumable_threads(disposable_database, monkeypatch):
     finished = {'finished-a', 'finished-b'}
     states = dict.fromkeys(finished | {'missing-result'}, 'complete')
-    states.update({state: state for state in ('queued', 'running', 'review', 'error', 'superseded')})
+    states.update({state: state for state in ('queued', 'running', 'review', 'error', 'cancelled', 'superseded')})
+    states['startup-superseded'] = 'superseded'
     alice, bob = [new_workspace(subject) for subject in ('user_alice', 'user_bob')]
     for workspace in (alice, bob):
         with store.bind_workspace(workspace):
@@ -548,11 +549,13 @@ def test_checkpoint_cleanup_preserves_results_and_resumable_threads(disposable_d
                     )
                     config = {'configurable': {'thread_id': version, 'checkpoint_ns': ''}}
                     checkpoint = empty_checkpoint()
-                    checkpoint['channel_values']['evidence'] = ['saved']
-                    checkpoint['channel_versions']['evidence'] = 'v1'
-                    saved = saver.put(config, checkpoint, {'source': 'input', 'step': -1, 'parents': {}},
-                                      {'evidence': 'v1'})
-                    saver.put_writes(saved, [('evidence', ['pending'])], 'task')
+                    channel = 'input' if state == 'superseded' else 'evidence'
+                    checkpoint['channel_values'][channel] = ['saved']
+                    checkpoint['channel_versions'][channel] = 'v1'
+                    step = 2 if version == 'superseded' else -1
+                    saved = saver.put(config, checkpoint, {'source': 'input', 'step': step, 'parents': {}},
+                                      {channel: 'v1'})
+                    saver.put_writes(saved, [(channel, ['pending'])], 'task')
 
     def assert_threads(conn, expected):
         for table in ('checkpoints', 'checkpoint_blobs', 'checkpoint_writes'):
@@ -563,10 +566,11 @@ def test_checkpoint_cleanup_preserves_results_and_resumable_threads(disposable_d
     now = datetime.now(timezone.utc)
     worker_state = worker.WorkerState()
     with store.bind_workspace(alice):
-        for tick, removed in ((0, {'finished-a'}), (30, finished), (60, finished)):
-            worker.check_schedule(worker_state, now, tick)
+        prunable = sorted(finished | {'startup-superseded'})
+        for batch in range(len(prunable) + 1):
+            worker.check_schedule(worker_state, now, batch * 30)
             with store.db() as conn:
-                assert_threads(conn, states.keys() - removed)
+                assert_threads(conn, states.keys() - set(prunable[:batch + 1]))
         with store.db() as conn:
             rows = conn.execute("SELECT version,result->>'outcome' AS outcome FROM assessments WHERE result IS NOT NULL")
             assert {row['version']: row['outcome'] for row in rows} == dict.fromkeys(finished, 'strong')

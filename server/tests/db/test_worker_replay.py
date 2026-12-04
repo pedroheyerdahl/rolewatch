@@ -1,4 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -8,7 +10,8 @@ from rolewatch import api, graph, store, worker
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
-def test_search_resumes_saved_review_and_preserves_application_history(disposable_database, monkeypatch):
+@contextmanager
+def screening_replay(monkeypatch):
     def evaluate(state):
         if state["input"]["posting"]["key"] == "ambiguous":
             card = graph.result("needs_review", "Brazil eligibility is unconfirmed.")
@@ -20,19 +23,57 @@ def test_search_resumes_saved_review_and_preserves_application_history(disposabl
             "employer": {"country": None, "quote": None, "source": None},
         }}
 
-    postings = [job for job in screening_postings() if job["key"] in ("agent", "ambiguous")]
-    ids = {job["key"]: store.posting_id(job) for job in postings}
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     monkeypatch.setattr(graph, "evaluate", evaluate)
     monkeypatch.setattr(worker, "discovery_run", lambda _: None)
-    monkeypatch.setattr(worker, "collect", lambda _: postings)
     monkeypatch.setattr(worker, "triage_titles", lambda *_: set())
-
     with TestClient(api.app) as client, ThreadPoolExecutor(max_workers=1) as pool:
         with store.db() as conn:
             store.save_profile(conn, DEMO_PROFILE)
             store.add_source(conn, "Example", "lever", "https://api.lever.co/v0/postings/example")
+        yield client, pool
 
+
+def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_database, monkeypatch):
+    def defer(_):
+        raise graph.ScreeningBudgetExhausted
+
+    posting = next(job for job in screening_postings() if job["key"] == "agent")
+    monkeypatch.setattr(worker, "collect", lambda _: [posting])
+    with screening_replay(monkeypatch) as (client, pool), PostgresSaver.from_conn_string(store.database_url()) as saver:
+        worker.prepare_workspace(saver)
+        screening = graph.build_graph(saver)
+        run = client.post("/api/runs", json={"kind": "search"})
+        assert run.status_code == 202
+        assert worker.work_once(pool, screening)
+        with monkeypatch.context() as limited:
+            limited.setattr(graph, "evaluate", defer)
+            assert worker.work_once(pool, screening)
+        with store.db() as conn:
+            saved = conn.execute("SELECT version,state,error FROM assessments").fetchone()
+        assert (saved["state"], saved["error"]) == ("queued", worker.SCREENING_BUDGET_DEFERRED)
+        config = {"configurable": {"thread_id": saved["version"]}}
+        assert screening.get_state(config).next == ("assess",)
+
+        assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
+        worker.check_schedule(worker.WorkerState(), datetime.now(timezone.utc), 0)
+        assert saver.get(config) is None
+
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        while worker.work_once(pool, screening):
+            pass
+        with store.db() as conn:
+            assert conn.execute("SELECT version,state FROM assessments").fetchall() == [
+                {"version": saved["version"], "state": "complete"}
+            ]
+
+
+def test_search_resumes_saved_review_and_preserves_application_history(disposable_database, monkeypatch):
+    postings = [job for job in screening_postings() if job["key"] in ("agent", "ambiguous")]
+    ids = {job["key"]: store.posting_id(job) for job in postings}
+    monkeypatch.setattr(worker, "collect", lambda _: postings)
+
+    with screening_replay(monkeypatch) as (client, pool):
         def drain():
             with PostgresSaver.from_conn_string(store.database_url()) as saver:
                 worker.prepare_workspace(saver)
