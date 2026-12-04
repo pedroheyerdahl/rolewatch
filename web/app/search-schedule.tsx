@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from './api-client';
-import { WorkspaceIcon } from './workspace-icon';
+import { toggleValue } from './input-controls';
+import { RetryAlert, SavedNotice } from './workflow-feedback';
 
 type Frequency = 'paused' | 'daily' | 'weekly';
 type Schedule = {
@@ -54,20 +55,12 @@ export function SearchSchedule() {
       setDraft(undefined);
     },
   });
-  const error = loadError;
 
   return (
     <section className="page-section schedule" aria-label="Search schedule">
-      {!saved && !error && <p role="status">Loading schedule…</p>}
+      {!saved && !loadError && <p role="status">Loading schedule…</p>}
       {saved && <p role="status">{describe(saved)}</p>}
-      {error && (
-        <div className="error" role="alert">
-          {error.message}
-          <button type="button" className="quiet" onClick={() => void refetch()}>
-            Retry
-          </button>
-        </div>
-      )}
+      {loadError && <RetryAlert error={loadError.message} onRetry={() => void refetch()} />}
       {saved && (
         <form
           onChange={() => save.reset()}
@@ -115,9 +108,7 @@ export function SearchSchedule() {
                       onChange={(event) =>
                         setDraft({
                           ...form,
-                          weekdays: event.target.checked
-                            ? [...weekdays, index]
-                            : weekdays.filter((value) => value !== index),
+                          weekdays: toggleValue(weekdays, index, event.target.checked),
                         })
                       }
                     />
@@ -176,14 +167,7 @@ export function SearchSchedule() {
                   {save.error.message}
                 </span>
               )}
-              {save.isSuccess && (
-                <p className="notice save-feedback" role="status">
-                  <span className="feedback-check">
-                    <WorkspaceIcon name="check" />
-                  </span>
-                  Schedule saved.
-                </p>
-              )}
+              {save.isSuccess && <SavedNotice>Schedule saved.</SavedNotice>}
             </div>
           </fieldset>
         </form>

@@ -49,15 +49,19 @@ def test_unknown_remote_scope_is_kept_and_confirmed_conflict_is_excluded():
     assert unconfigured["uncertainties"] == ["Set your country of residence to confirm location eligibility."]
 
 
-def test_work_location_preserves_all_cited_cities_independently_of_eligibility():
-    quote = "Work remotely from São Paulo or Rio de Janeiro."
+@pytest.mark.parametrize(("arrangement", "quote"), [
+    ("remote", "Work remotely from São Paulo or Rio de Janeiro."),
+    (None, "Location: São Paulo or Rio de Janeiro."),
+])
+def test_work_location_preserves_all_cited_cities_independently_of_eligibility(arrangement, quote):
     sources = [{"url": "https://jobs.example.com/a", "text": f"Mexico City\n{quote}"}]
     data = assessment("unknown", None).model_dump()
-    data["work_location"] = {"arrangement": "remote", "places": ["São Paulo", "Rio de Janeiro"],
+    data["work_location"] = {"arrangement": arrangement, "places": ["São Paulo", "Rio de Janeiro"],
                              "quote": quote, "source": 0}
     card = result("plausible", "Owns the production data platform.")
     decision = eligibility_result(card, Eligibility.model_validate(data), {"residence": "BR"}, sources)
     assert decision["location_scope"] == "unknown"
+    assert decision["work_location"]["arrangement"] == arrangement
     assert decision["work_location"]["places"] == ["São Paulo", "Rio de Janeiro"]
     assert decision["work_location"]["evidence"]["quote"] == quote
     data["work_location"]["places"] = ["São Paulo", "Mexico City"]
@@ -86,20 +90,22 @@ def test_work_location_normalizes_only_grounded_places(quote, place, expected):
     assert decision.get("work_location", {}).get("places") == expected
 
 
-@pytest.mark.parametrize(("quote", "places"), [
-    ("Brazil", ["Brazil"]),
-    ("United States | Brazil", ["United States", "Brazil"]),
+@pytest.mark.parametrize(("published", "quote", "places", "expected"), [
+    ("United States | Brazil", "Brazil", ["Brazil"], ["Brazil"]),
+    ("United States | Brazil", "United States | Brazil", ["United States", "Brazil"], ["United States", "Brazil"]),
+    ("San Francisco, United States", "San Francisco, United States", ["San Francisco", "United States"],
+     ["San Francisco, United States"]),
 ])
-def test_work_location_can_use_an_explicit_board_workplace_and_hiring_area(quote, places):
+def test_work_location_can_use_an_explicit_board_workplace_and_hiring_area(published, quote, places, expected):
     from rolewatch.graph import posting_sources
 
     posting = {"url": "https://jobs.example.com/a", "workplace": "remote",
-               "location_evidence": "United States | Brazil", "location": "United States"}
+               "location_evidence": published, "location": published}
     data = assessment("unknown", None).model_dump()
     data["work_location"] = {"arrangement": "remote", "places": places, "quote": quote, "source": 0}
     card = result("plausible", "Owns the production data platform.")
     decision = eligibility_result(card, Eligibility.model_validate(data), {}, posting_sources(posting))
-    assert decision["work_location"]["places"] == places
+    assert decision["work_location"]["places"] == expected
 
 
 def test_structured_job_facts_keep_worksites_and_applicant_locations_separate():

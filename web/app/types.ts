@@ -1,3 +1,5 @@
+import type { ApplicationStage, JobStatus } from './job-status';
+
 export type JobFit = {
   role: 'target' | 'other' | 'unclear';
   requirements: 'met' | 'gaps' | 'unknown' | 'conflict';
@@ -14,14 +16,13 @@ export type JobRow = {
   id: string;
   title: string;
   company: string;
-  url: string;
   location: string | null;
   salary: string | null;
   outcome: string;
   reason: string;
-  status: string;
+  status: JobStatus;
   fit: JobFit | null;
-  closed_at_stage?: string | null;
+  closed_at_stage: ApplicationStage | null;
   review_pending: boolean;
   status_changed_at: string | null;
   screened_out: boolean;
@@ -110,7 +111,7 @@ export type Profile = {
   certifications?: Credential[];
   resume?: { filename: string };
 };
-export type Criteria = {
+export type SearchPreferencesData = {
   titles: string[];
   skills: string[];
   avoid: string[];
@@ -144,40 +145,6 @@ export type JobMetadata = {
   totals: Record<string, number>;
   facets: Record<JobFacetName, JobFacetOption[]>;
 };
-export const APPLICATION_STAGES = [
-  'Submitted',
-  'Recruiter screen',
-  'Interviewing',
-  'Technical interview',
-  'Final interview',
-  'Offer',
-];
-const CLOSED_APPLICATION_STATUSES = ['Rejected', 'Declined'] as const;
-export type ClosedApplicationStatus = (typeof CLOSED_APPLICATION_STATUSES)[number];
-export const STATUSES = [
-  'Not applied yet',
-  ...APPLICATION_STAGES,
-  ...CLOSED_APPLICATION_STATUSES,
-  'Decided not to apply',
-];
-
-export function isClosedApplication(status: string): status is ClosedApplicationStatus {
-  return CLOSED_APPLICATION_STATUSES.some((outcome) => outcome === status);
-}
-
-export function jobStatusLabel(status: string) {
-  switch (status) {
-    case 'Rejected':
-      return 'Rejected by employer';
-    case 'Declined':
-      return 'Declined by you';
-    case 'Decided not to apply':
-      return 'Skipped';
-    default:
-      return status;
-  }
-}
-
 export type FeedbackEntry = {
   id: number;
   title: string;

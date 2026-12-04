@@ -1,6 +1,6 @@
 import type { OnboardingStatus, Run } from './types';
 import { WorkspaceIcon } from './workspace-icon';
-import { WorkspaceLink } from './workspace-link';
+import { WorkspaceLink, workspaceHref } from './workspace-link';
 
 const steps = ['Experience', 'Search preferences', 'First search'];
 
@@ -51,7 +51,7 @@ export function FirstSearch({
           <>
             <h3 aria-live="polite">Your first search is running</h3>
             <p>Openings will appear here as Rolewatch checks their location, pay, and fit.</p>
-            <WorkspaceLink className="button-link quiet" href="/app?view=runs">
+            <WorkspaceLink className="button-link quiet" href={workspaceHref('runs')}>
               View search progress
             </WorkspaceLink>
           </>
@@ -62,7 +62,10 @@ export function FirstSearch({
               Import a résumé or add a skill manually so Rolewatch can explain how the work fits
               your background.
             </p>
-            <WorkspaceLink className="button-link" href="/app?view=profile&onboarding=1">
+            <WorkspaceLink
+              className="button-link"
+              href={workspaceHref('profile', { guidedSetup: true })}
+            >
               Add your experience
             </WorkspaceLink>
           </>
@@ -70,7 +73,10 @@ export function FirstSearch({
           <>
             <h3>Tell us what you’re looking for</h3>
             <p>Confirm the work you want and where you live, then add any other preferences.</p>
-            <WorkspaceLink className="button-link" href="/app?view=criteria&onboarding=1">
+            <WorkspaceLink
+              className="button-link"
+              href={workspaceHref('search-preferences', { guidedSetup: true })}
+            >
               Confirm search preferences
             </WorkspaceLink>
           </>
@@ -87,7 +93,7 @@ export function FirstSearch({
                 {retryMessage ? 'Run search again' : 'Run first search'}
               </button>
               {retryMessage && (
-                <WorkspaceLink href="/app?view=runs">View Search runs</WorkspaceLink>
+                <WorkspaceLink href={workspaceHref('runs')}>View Search runs</WorkspaceLink>
               )}
             </div>
           </>

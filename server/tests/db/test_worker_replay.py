@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.postgres import PostgresSaver
+from psycopg.types.json import Jsonb
 
 from rolewatch import api, graph, store, worker
 from tests.screening_cases import DEMO_PROFILE, screening_postings
@@ -42,10 +43,13 @@ def test_search_resumes_saved_review_and_preserves_application_history(disposabl
         def detail(key):
             return client.get(f"/api/jobs/{ids[key]}").json()
 
-        search = client.post("/api/runs", json={"kind": "search"})
-        assert search.status_code == 202
-        run_id = search.json()["id"]
-        drain()
+        with monkeypatch.context() as old:
+            old.setattr(store, "POLICY", "previous-policy")
+            old.setattr(worker, "POLICY", store.POLICY)
+            search = client.post("/api/runs", json={"kind": "search"})
+            assert search.status_code == 202
+            run_id = search.json()["id"]
+            drain()
         paused = detail("ambiguous")
         assert paused["review_question"]
         # Leave an automatic check in the same run while the user keeps a reviewed job.
@@ -72,8 +76,20 @@ def test_search_resumes_saved_review_and_preserves_application_history(disposabl
         assert client.put(f"/api/jobs/{ids['agent']}/application", json={"status": "Submitted"}).status_code == 200
         submitted_at = detail("agent")["status_changed_at"]
         assert submitted_at
+        legacy = {**postings[0], "key": "web:example.test:legacy", "location": "San Francisco, United States"}
+        legacy_id = store.posting_id(legacy)
+        with store.db() as conn, monkeypatch.context() as old:
+            old.setattr(store, "POLICY", "previous-policy")
+            assert store.version_posting(conn, legacy, DEMO_PROFILE, run_id)
+            store.record_presence(conn, "web:legacy", [legacy_id])
+            conn.execute("UPDATE assessments SET state='complete', result=%s WHERE job_id=%s",
+                         (Jsonb({"outcome": "strong", "location_scope": "unknown"}), legacy_id))
+        old_version = client.get(f"/api/jobs/{legacy_id}").json()["version"]
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         drain()
-        assert client.get("/api/runs").json()[0]["new_versions"] == 0
+        assert client.get("/api/runs").json()[0]["new_versions"] == 1
+        rechecked = client.get(f"/api/jobs/{legacy_id}").json()
+        assert rechecked["version"] != old_version and rechecked["location"] == legacy["location"]
+        assert detail("ambiguous")["version"] == accepted["version"]
         tracked = detail("agent")
         assert (tracked["status"], tracked["status_changed_at"]) == ("Submitted", submitted_at)

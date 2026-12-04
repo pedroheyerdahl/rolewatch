@@ -1,31 +1,39 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { apiQuery } from './api-client';
-import { JobFacts, StatusBadge } from './job-list';
+import { JobFacts, StatusBadge } from './job-card';
 import { restoreReasons, skipReasons } from './screening-reasons';
 import { WorkspaceIcon } from './workspace-icon';
 import {
   APPLICATION_STAGES,
+  NOT_APPLIED,
+  SKIPPED,
   STATUSES,
+  SUBMITTED,
+  isApplicationStage,
   isClosedApplication,
+  jobNextAction,
   jobStatusLabel,
+  type ApplicationStage,
+  type ApplicationStatus,
   type ClosedApplicationStatus,
-  type Evidence,
-  type JobDetail,
-} from './types';
+  type JobStatus,
+} from './job-status';
+import type { Evidence, JobDetail } from './types';
+import { EvidenceQuote } from './evidence-quote';
+import { RetryAlert } from './workflow-feedback';
+import { WorkspaceDialog } from './workspace-dialog';
+// Keep in sync with the mobile workspace styles.
+export const MOBILE_WORKSPACE = '(max-width: 760px)';
 
-type UpdateApplication = (job: JobDetail, status: string, closedAtStage?: string | null) => void;
+type UpdateApplication = (
+  job: JobDetail,
+  status: ApplicationStatus,
+  closedAtStage?: ApplicationStage | null,
+) => void;
 type PendingDecision = { job: JobDetail } & (
   { action: 'skip' | 'restore' } | { action: 'close'; outcome: ClosedApplicationStatus }
 );
-const LEGACY_STATUSES = [
-  'Not applied yet',
-  'Submitted',
-  'Interviewing',
-  'Offer',
-  'Rejected',
-  'Decided not to apply',
-];
 
 const unclearVerdict = 'Unclear';
 const fitLabels = {
@@ -84,17 +92,7 @@ function ScreeningDecision({
       {stage && <small>{stages[stage] ?? stage}</small>}
       {reason && <p>{reason}</p>}
       {evidence.map((item, index) => (
-        <blockquote key={index}>
-          {item.quote}
-          {item.source_url && (
-            <>
-              {' '}
-              <a href={item.source_url} target="_blank" rel="noreferrer">
-                Source
-              </a>
-            </>
-          )}
-        </blockquote>
+        <EvidenceQuote key={index} evidence={item} />
       ))}
     </section>
   );
@@ -133,7 +131,7 @@ export function SelectedJob({
     reason: string,
     id: string,
     version: string,
-    status: string,
+    status: JobStatus,
   ) => void;
   onCompanyAction?: (job: JobDetail, action: 'watch' | 'avoid') => void;
 }) {
@@ -148,13 +146,13 @@ export function SelectedJob({
   });
 
   useEffect(() => {
-    if (window.matchMedia('(max-width: 760px)').matches) detail.current?.focus();
+    if (window.matchMedia(MOBILE_WORKSPACE).matches) detail.current?.focus();
   }, []);
 
   useEffect(() => {
     if (!actionError) return;
     detail.current?.scrollTo(0, 0);
-    if (window.matchMedia('(max-width: 760px)').matches)
+    if (window.matchMedia(MOBILE_WORKSPACE).matches)
       detail.current?.scrollIntoView({ block: 'start' });
   }, [actionError]);
 
@@ -162,7 +160,7 @@ export function SelectedJob({
   useEffect(() => {
     if (!loadedId) return;
     detail.current?.scrollTo(0, 0);
-    if (!window.matchMedia('(max-width: 760px)').matches) return;
+    if (!window.matchMedia(MOBILE_WORKSPACE).matches) return;
     const frame = window.requestAnimationFrame(() =>
       detail.current?.scrollIntoView({ block: 'start' }),
     );
@@ -170,27 +168,22 @@ export function SelectedJob({
   }, [loadedId]);
 
   return (
-    <aside ref={detail} className="jobdetail" aria-label="Job details" tabIndex={job ? 0 : -1}>
+    <aside ref={detail} className="job-detail" aria-label="Job details" tabIndex={job ? 0 : -1}>
       {actionError && (
         <div className="error" role="alert">
           {actionError}
         </div>
       )}
       {error && (
-        <div className="error" role="alert">
-          <span>{error.message}</span>
-          <button className="quiet" onClick={() => void refetch({ cancelRefetch: false })}>
-            Retry
-          </button>
-        </div>
+        <RetryAlert error={error.message} onRetry={() => void refetch({ cancelRefetch: false })} />
       )}
-      <div className="detailhead">
-        <button className="icon mobile-close" aria-label="Close details" onClick={onClose}>
+      <div className="job-detail-heading">
+        <button className="icon-button mobile-close" aria-label="Close details" onClick={onClose}>
           <WorkspaceIcon name="back" />
         </button>
         {job && (
           <>
-            <span className="company">{job.company}</span>
+            <span className="job-company">{job.company}</span>
             <StatusBadge job={job} />
           </>
         )}
@@ -227,17 +220,14 @@ function JobPanel({
   busy: boolean;
   actionFeedback: ReactNode;
   onKeep: () => void;
-  onRestore: (reason: string, id: string, version: string, status: string) => void;
-  onSkip: (reason: string, id: string, version: string, status: string) => void;
+  onRestore: (reason: string, id: string, version: string, status: JobStatus) => void;
+  onSkip: (reason: string, id: string, version: string, status: JobStatus) => void;
   onApplication: UpdateApplication;
   onCompanyAction?: (job: JobDetail, action: 'watch' | 'avoid') => void;
 }) {
   const [pending, setPending] = useState<PendingDecision | null>(null);
   const [decisionValue, setDecisionValue] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (pending && dialog.current && !dialog.current.open) dialog.current.showModal();
-  }, [pending]);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Discard dialog state when the saved job version changes.
     setPending(null);
@@ -247,46 +237,44 @@ function JobPanel({
     setPending({ action, job });
   };
   const promptOutcome = (outcome: ClosedApplicationStatus) => {
-    setDecisionValue(
-      APPLICATION_STAGES.includes(job.status) ? job.status : (job.closed_at_stage ?? ''),
-    );
+    setDecisionValue(isApplicationStage(job.status) ? job.status : (job.closed_at_stage ?? ''));
     setPending({ action: 'close', job, outcome });
   };
   function closeDecision() {
     dialog.current?.close();
     setPending(null);
   }
+  const nextAction = jobNextAction(job);
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
-  const unacted = job.status === 'Not applied yet';
+  const unacted = job.status === NOT_APPLIED;
   const inReview = unacted && !job.screened_out;
   const evidence = job.evidence.filter((item) => item.fact_ids.some((id) => factNames.has(id)));
   const needsReview = unacted && job.review_pending;
-  const canRestore = job.screened_out || job.status === 'Decided not to apply';
+  const canRestore = job.screened_out || job.status === SKIPPED;
   const original = job.restored_screening;
-  const supportsStages = job.closed_at_stage !== undefined;
-  const closingOutcome = supportsStages && isClosedApplication(job.status) ? job.status : null;
-  const statuses = supportsStages
-    ? STATUSES.filter(
-        (status) => status !== 'Decided not to apply' || unacted || job.status === status,
-      )
-    : LEGACY_STATUSES;
+  const closingOutcome = isClosedApplication(job.status) ? job.status : null;
+  const statuses = STATUSES.filter(
+    (status) => status !== SKIPPED || unacted || job.status === status,
+  );
   const statusPicker = (
-    <label className="status">
+    <label className="job-status-field">
       Job status
       <select
         className="control-picker"
         value={job.status}
         disabled={busy}
         onChange={(event) => {
-          const status = event.target.value;
-          if (supportsStages && isClosedApplication(status)) promptOutcome(status);
-          else if (status === 'Decided not to apply') prompt('skip');
-          else if (job.status === 'Decided not to apply' && status === 'Not applied yet')
-            prompt('restore');
+          const status = statuses.find((value) => value === event.target.value);
+          if (!status) return;
+          if (isClosedApplication(status)) promptOutcome(status);
+          else if (status === SKIPPED) prompt('skip');
+          else if (job.status === SKIPPED && status === NOT_APPLIED) prompt('restore');
           else onApplication(job, status);
         }}
       >
-        {!statuses.includes(job.status) && <option disabled>{job.status}</option>}
+        {!statuses.some((status) => status === job.status) && (
+          <option disabled>{job.status}</option>
+        )}
         {statuses.map((status) => (
           <option key={status} value={status}>
             {jobStatusLabel(status)}
@@ -298,14 +286,10 @@ function JobPanel({
   return (
     <>
       {pending && pending.job.id === job.id && pending.job.version === job.version && (
-        <dialog
-          ref={dialog}
-          aria-labelledby="decision-title"
-          className="feedback-dialog"
-          onCancel={(event) => {
-            event.preventDefault();
-            closeDecision();
-          }}
+        <WorkspaceDialog
+          dialogRef={dialog}
+          titleId="decision-title"
+          onClose={() => setPending(null)}
         >
           <form
             onSubmit={(event) => {
@@ -313,7 +297,11 @@ function JobPanel({
               closeDecision();
               const { job: openedJob, action } = pending;
               if (action === 'close')
-                onApplication(openedJob, pending.outcome, decisionValue || null);
+                onApplication(
+                  openedJob,
+                  pending.outcome,
+                  isApplicationStage(decisionValue) ? decisionValue : null,
+                );
               else
                 (action === 'skip' ? onSkip : onRestore)(
                   decisionValue,
@@ -354,7 +342,7 @@ function JobPanel({
                 )}
               </select>
             </label>
-            <div className="application-actions">
+            <div className="dialog-actions">
               <button type="button" className="quiet" onClick={closeDecision}>
                 Cancel
               </button>
@@ -367,7 +355,7 @@ function JobPanel({
               </button>
             </div>
           </form>
-        </dialog>
+        </WorkspaceDialog>
       )}
       <h2>{job.title}</h2>
       <JobFacts job={job} />
@@ -425,11 +413,7 @@ function JobPanel({
         )}
         {inReview && (
           <>
-            <button
-              className="quiet"
-              disabled={busy}
-              onClick={() => onApplication(job, 'Submitted')}
-            >
+            <button className="quiet" disabled={busy} onClick={() => onApplication(job, SUBMITTED)}>
               Mark applied
             </button>
             <button className="quiet" disabled={busy} onClick={() => prompt('skip')}>
@@ -459,9 +443,9 @@ function JobPanel({
       )}
       {!inReview && statusPicker}
       {actionFeedback}
-      {!unacted && !isClosedApplication(job.status) && job.next_action && (
+      {nextAction && (
         <p className="job-activity">
-          <strong>Next action</strong> · {job.next_action}
+          <strong>Next action</strong> · {nextAction}
         </p>
       )}
       <JobFit job={job} />
@@ -476,7 +460,7 @@ function JobPanel({
         !job.screened_out &&
         original?.version !== job.version &&
         job.reason && (
-          <section className="outcome">
+          <section className="job-outcome">
             <h3>{job.outcome === 'needs_review' ? 'Screening notes' : 'Why this role matched'}</h3>
             <p>{job.reason}</p>
           </section>

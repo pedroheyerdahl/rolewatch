@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type { PaperShaderElement } from '@paper-design/shaders';
 
 test('Dot Orbit keeps moving and can be paused', async ({ page }) => {
   await page.goto('/');
@@ -6,7 +7,8 @@ test('Dot Orbit keeps moving and can be paused', async ({ page }) => {
   await expect(orbit).toBeVisible({ timeout: 4_000 });
   const pause = page.getByRole('button', { name: 'Pause background animation' });
   await expect(pause).toHaveCSS('opacity', '0');
-  const frame = () => orbit.evaluate((layer) => layer.paperShaderMount.getCurrentFrame());
+  const frame = () =>
+    orbit.evaluate((layer) => (layer as PaperShaderElement).paperShaderMount!.getCurrentFrame());
   await page.waitForTimeout(4700);
   const afterIntro = await frame();
   await expect.poll(frame).toBeGreaterThan(afterIntro + 15);
@@ -32,15 +34,15 @@ test('Dot Orbit grows and recolors nearby dots while distant dots stay unchanged
   await page.goto('/');
   const orbit = page.locator('.hero [data-paper-shader]');
   await expect(orbit).toBeVisible();
-  const { x, y, width, height } = await page.locator('.hero').boundingBox();
-  await orbit.evaluate((layer) => layer.paperShaderMount.setSpeed(0));
+  const { x, y, width, height } = (await page.locator('.hero').boundingBox())!;
+  await orbit.evaluate((layer) => (layer as PaperShaderElement).paperShaderMount!.setSpeed(0));
   const sample = () =>
     orbit.evaluate((layer) => {
-      const mount = layer.paperShaderMount;
+      const mount = (layer as PaperShaderElement).paperShaderMount!;
       mount.setFrame(2800);
       const canvas = mount.canvasElement;
-      const context = canvas.getContext('webgl2');
-      const region = (x, y) => {
+      const context = canvas.getContext('webgl2')!;
+      const region = (x: number, y: number) => {
         const pixels = new Uint8Array(100 * 100 * 4);
         context.readPixels(
           Math.round(x * canvas.width) - 50,
@@ -84,16 +86,23 @@ test('Dot Orbit grows and recolors nearby dots while distant dots stay unchanged
   await expect.poll(sample).toEqual(before);
 });
 
-test('reduced motion keeps Dot Orbit still while the pointer moves', async ({ page }) => {
+test('reduced motion keeps the landing animations still', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
   const canvas = page.locator('.landing-dot-orbit canvas');
   await expect(canvas).toBeVisible();
   const still = await canvas.screenshot();
-  const { x, y, width, height } = await page.locator('.hero').boundingBox();
+  const { x, y, width, height } = (await page.locator('.hero').boundingBox())!;
   await page.mouse.move(x + width * 0.82, y + height / 2);
   expect((await canvas.screenshot()).equals(still)).toBe(true);
   await expect(page.getByRole('button', { name: 'Pause background animation' })).toBeHidden();
+  const walkthrough = page.getByRole('figure', { name: /setup and first search recording/ });
+  await walkthrough.scrollIntoViewIfNeeded();
+  await expect(walkthrough.locator('video')).toHaveJSProperty('paused', true);
+  await expect(walkthrough.locator('.demo-toggle')).toBeHidden();
+  const diagram = page.locator('.engine-flow');
+  await diagram.scrollIntoViewIfNeeded();
+  await expect(diagram.locator('.flow-pulse').first()).toHaveCSS('visibility', 'hidden');
 });
 
 test('the dot field fades into the landing page background at each edge', async ({ page }) => {
@@ -109,10 +118,10 @@ test('the dot field fades into the landing page background at each edge', async 
     const { width, height } = image;
     canvas.width = width;
     canvas.height = height;
-    const context = canvas.getContext('2d');
+    const context = canvas.getContext('2d')!;
     context.drawImage(image, 0, 0);
-    const background = getComputedStyle(document.querySelector('.landing'))
-      .backgroundColor.match(/\d+/g)
+    const background = getComputedStyle(document.querySelector('.landing')!)
+      .backgroundColor.match(/\d+/g)!
       .map(Number);
     // Fractional layout rounding can include the next section's border in the final row.
     const edges = [
@@ -148,9 +157,11 @@ test('the root shows the landing page and opens the workspace at /app', async ({
   });
   await diagram.scrollIntoViewIfNeeded();
   const decisions = diagram.locator('.decisions-node');
-  const matchIcon = await diagram.locator('.inbox-node .flow-icon').boundingBox();
-  const decisionIcon = await decisions.locator('.flow-icon').boundingBox();
-  const decisionTitle = await decisions.getByText('Apply or skip', { exact: true }).boundingBox();
+  const matchIcon = (await diagram.locator('.inbox-node .flow-icon').boundingBox())!;
+  const decisionIcon = (await decisions.locator('.flow-icon').boundingBox())!;
+  const decisionTitle = (await decisions
+    .getByText('Apply or skip', { exact: true })
+    .boundingBox())!;
   expect(decisionIcon, 'the decision and match icons are the same size').toMatchObject({
     width: matchIcon.width,
     height: matchIcon.height,
@@ -187,6 +198,7 @@ test('walkthroughs autoplay and offer manual playback if blocked', async ({ page
       true,
     );
     HTMLMediaElement.prototype.play = function () {
+      this.dataset.playAttempts = String(Number(this.dataset.playAttempts ?? 0) + 1);
       return !clicked && this.src.includes('/management-')
         ? Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'))
         : play.call(this);
@@ -203,15 +215,26 @@ test('walkthroughs autoplay and offer manual playback if blocked', async ({ page
   const video = management.locator('video[loop][playsinline]');
   await firstVideo.scrollIntoViewIfNeeded();
   await expect(firstVideo).toHaveJSProperty('muted', true);
-  await expect.poll(() => firstVideo.evaluate((element) => element.currentTime)).toBeGreaterThan(0);
+  await expect
+    .poll(() => firstVideo.evaluate((element) => (element as HTMLVideoElement).currentTime))
+    .toBeGreaterThan(0.25);
+  await expect(firstVideo).toHaveAttribute('data-play-attempts', '1');
   await video.scrollIntoViewIfNeeded();
   await management.getByRole('button', { name: 'Play walkthrough', exact: true }).click();
-  await expect.poll(() => video.evaluate((element) => element.currentTime)).toBeGreaterThan(0);
+  await expect
+    .poll(() => video.evaluate((element) => (element as HTMLVideoElement).currentTime))
+    .toBeGreaterThan(0);
   await management.getByRole('button', { name: 'Pause walkthrough', exact: true }).press('Space');
   await expect(video).toHaveJSProperty('paused', true);
-  await expect(
-    management.getByRole('button', { name: 'Resume walkthrough', exact: true }),
-  ).toBeVisible();
+  const resume = management.getByRole('button', { name: 'Resume walkthrough', exact: true });
+  await expect(video).toHaveAttribute('src', /management-.*-desktop\.mp4$/);
+  const attempts = Number(await video.getAttribute('data-play-attempts'));
+  await page.setViewportSize({ width: 540, height: 800 });
+  await expect(video).toHaveAttribute('src', /management-.*-phone\.mp4$/);
+  await expect(video).toHaveJSProperty('paused', true);
+  await resume.click();
+  await expect(video).toHaveJSProperty('paused', false);
+  await expect(video).toHaveAttribute('data-play-attempts', String(attempts + 1));
 });
 
 test('old landing and workspace links redirect without losing their query parameters', async ({

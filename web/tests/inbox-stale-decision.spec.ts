@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
+import { mockLatestRun, mockBrowse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
 test('an older tab explains a stale decision and shows the updated application', async ({
   page,
@@ -7,11 +7,9 @@ test('an older tab explains a stale decision and shows the updated application',
 }) => {
   let submitted = false;
   const job = { ...pollingJob, outcome: 'plausible' };
-  await context.route('**/api/runs/latest*', (route) => route.fulfill({ json: runSummary(false) }));
+  await mockLatestRun(context, () => runSummary(false));
   await context.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
-  await context.route('**/api/jobs/browse?*', (route) =>
-    route.fulfill({ json: browseResponse(submitted ? [] : [job]) }),
-  );
+  await mockBrowse(context, () => (submitted ? [] : [job]));
   await context.route(`**/api/jobs/${job.id}`, (route) =>
     route.fulfill({
       json: { ...job, status: submitted ? 'Submitted' : job.status },
@@ -48,9 +46,7 @@ test('an imported application status stays visible until it is updated', async (
   let status = 'Incomplete';
   const job = { ...pollingJob, outcome: 'plausible' };
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
-  await page.route('**/api/jobs/browse?*', (route) =>
-    route.fulfill({ json: browseResponse([{ ...job, status }]) }),
-  );
+  await mockBrowse(page, () => [{ ...job, status }]);
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: { ...job, status } }));
   await page.route(`**/api/jobs/${job.id}/application`, (route) => {
     expect(route.request().postDataJSON()).toEqual({

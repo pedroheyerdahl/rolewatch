@@ -25,10 +25,10 @@ from .discovery_leads import queue_tracked_board_rechecks, verify_board_leads
 from .graph import TITLE_TRIAGE_PROMPT, ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
 from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
-from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
+from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
 from .source_http import retry_after_seconds
-from .store import (SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
+from .store import (POLICY, SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
                     WorkspaceBlocked, bind_workspace, check_run_cancelled, database_url, db, digest, enqueue_run,
                     ingest_posting, initialize, pilot_control_schema_ready, profile_data, record_presence,
                     record_status, require_workspace_schema,
@@ -296,17 +296,23 @@ def process_run(run):
     with stage("settle_run"), db() as conn:
         run_id = run["id"]
         check_run_cancelled(conn, run_id, lock=True)
-        # Collection can confirm closures and retry screenings for jobs it finds again.
         profile = profile_data(conn, lock=True)
-        jobs = conn.execute(f"""
+        open_assessments = f"""
             SELECT j.posting FROM jobs j
             JOIN assessments a ON a.job_id=j.id AND a.version=j.current_version
-            WHERE a.state='cancelled'
-              AND {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}
-        """).fetchall()
-        recovered = sum(version_posting(conn, job["posting"], profile, run_id) for job in jobs)
-        if recovered:
-            conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (recovered, run_id))
+            WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}
+        """
+        jobs = conn.execute(f"{open_assessments} AND a.state='cancelled'").fetchall()
+        if run["kind"] == "search":
+            jobs.extend(conn.execute(f"""
+                {open_assessments} AND {INBOX_ASSESSMENT} AND {AUTOMATED} AND a.review IS NULL
+                  AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'
+                  AND a.input->>'policy' IS DISTINCT FROM %s
+                ORDER BY j.id LIMIT 100
+            """, (POLICY,)).fetchall())
+        queued = sum(version_posting(conn, job["posting"], profile, run_id) for job in jobs)
+        if queued:
+            conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (queued, run_id))
         settle_run(conn, run_id, collected=True)
 
 
