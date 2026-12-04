@@ -232,7 +232,6 @@ def decline_invite_request(email: str) -> bool:
 def cancel_workspace_invitation(email: str, approved_at: datetime | None) -> bool:
     email = _normalize_invite_email(email)
     with db() as conn:
-        conn.execute(WORKSPACE_SCHEMA_LOCK)
         return bool(conn.execute("""
             DELETE FROM rolewatch_control.invitations
             WHERE email=%s AND accepted_by IS NULL AND approved_at IS NOT DISTINCT FROM %s
@@ -240,7 +239,7 @@ def cancel_workspace_invitation(email: str, approved_at: datetime | None) -> boo
 
 
 def allow_workspace_email(
-    email: str, *, initialize_pilot: bool = True, require_existing: bool = False,
+    email: str, *, initialize_pilot: bool = True,
 ) -> dict[str, str | UUID | datetime | None]:
     email = _normalize_invite_email(email)
     with db() as conn:
@@ -257,8 +256,6 @@ def allow_workspace_email(
         invitation = conn.execute("SELECT accepted_by, approved_at FROM rolewatch_control.invitations WHERE email=%s",
                                   (email,)).fetchone()
         if invitation is None:
-            if require_existing:
-                return {"email": email, "status": "missing"}
             invitation = conn.execute("""
                 INSERT INTO rolewatch_control.invitations(email, approved_at) VALUES (%s, clock_timestamp())
                 RETURNING approved_at

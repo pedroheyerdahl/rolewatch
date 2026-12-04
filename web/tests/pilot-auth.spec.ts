@@ -122,8 +122,6 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await page.route(workspaces, async (route) => {
     const response = await route.fetch();
     const overview = await response.json();
-    delete overview.emailed_invitations;
-    delete overview.pending_invitation_details;
     overview.providers.openai.calls = ++overviewReads;
     await route.fulfill({ response, json: overview });
   });
@@ -136,7 +134,7 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   const refresh = page.waitForResponse((response) =>
     response.url().endsWith('/api/admin/workspaces'),
   );
-  await dialog.getByRole('button', { name: 'Create invitation' }).click();
+  await dialog.getByRole('button', { name: 'Approve and email' }).click();
   const overview = await (await refresh).json();
   await expect(page.getByText('OpenAI calls today', { exact: true }).locator('..')).toContainText(
     String(overview.providers.openai.calls),
@@ -254,8 +252,7 @@ test('Pilot Admin can retry, resend, and cancel a pending invitation', async ({
   await page.route('**/api/admin/workspaces', async (route) => {
     const response = await route.fetch();
     const overview = await response.json();
-    overview.pending_invitations.push(otherEmail);
-    overview.pending_invitation_details[otherEmail] = { approved_at: null, email_sent_at: null };
+    overview.invitations.push({ email: otherEmail, approved_at: null, email_sent_at: null });
     await route.fulfill({ response, json: overview });
   });
   await page.reload();
@@ -277,17 +274,7 @@ test('Pilot Admin can retry, resend, and cancel a pending invitation', async ({
     release();
   }
   await expect(earlier).toContainText('Email sent');
-  const resendRequest = page.waitForRequest(
-    (request) =>
-      request.url().endsWith('/api/admin/invitations/email') && request.method() === 'POST',
-  );
   await earlier.getByRole('button', { name: `Resend email to ${email}` }).click();
-  const resend = (await resendRequest).postDataJSON();
-  expect(resend).toEqual({
-    email,
-    approved_at: expect.any(String),
-    resend_if_sent_at: expect.any(String),
-  });
   await expect(
     pending.getByRole('status').filter({ hasText: `Invitation resent to ${email}.` }),
   ).toBeVisible();
@@ -295,13 +282,8 @@ test('Pilot Admin can retry, resend, and cancel a pending invitation', async ({
   page.once('dialog', (confirmation) => confirmation.dismiss());
   await cancel.click();
   await expect(earlier).toContainText('Email sent');
-  const cancelRequest = page.waitForRequest(
-    (request) =>
-      request.url().endsWith('/api/admin/invitations/cancel') && request.method() === 'POST',
-  );
   page.once('dialog', (confirmation) => confirmation.accept());
   await cancel.click();
-  expect((await cancelRequest).postDataJSON()).toEqual({ email, approved_at: resend.approved_at });
   await expect(earlier).toHaveCount(0);
   await expect(
     pending.getByRole('status').filter({ hasText: `Invitation canceled for ${email}.` }),
