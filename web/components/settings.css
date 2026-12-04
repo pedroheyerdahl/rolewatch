@@ -129,6 +129,19 @@
   font-size: var(--text-control);
   font-weight: 600;
 }
+.skill-submit {
+  display: inline-grid;
+}
+.skill-submit[data-adding] {
+  opacity: 1;
+  filter: none;
+}
+.skill-submit span {
+  grid-area: 1 / 1;
+}
+.skill-submit span[aria-hidden='true'] {
+  visibility: hidden;
+}
 .manual-facts form .error,
 .manual-facts form .notice {
   flex-basis: 100%;

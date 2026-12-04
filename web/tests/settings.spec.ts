@@ -258,19 +258,55 @@ test('search preferences edit and reload authorization and location controls', a
   await expect(locations).toHaveText('Any headquarters');
 });
 
-test('profile adds skills and removes a skill gap', async ({ page }) => {
+test('profile adds a skill and retries a failed skill gap save before removing it', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/app?view=profile');
   const skill = page.getByLabel('Add a skill', { exact: true });
   await skill.fill('TypeScript');
   await skill.press('Enter');
-  await expect(page.getByRole('button', { name: 'Remove TypeScript', exact: true })).toBeVisible();
+  const savedSkill = page.getByRole('button', { name: 'Remove TypeScript', exact: true });
+  await expect(savedSkill).toBeVisible();
   await expect(skill).toBeFocused();
-  await page.getByLabel('Add a missing skill').fill('COBOL');
-  await page.getByRole('button', { name: 'Add missing skill' }).click();
-  const missingSkill = page.getByRole('button', { name: 'Remove missing skill COBOL' });
-  await expect(missingSkill.locator('..')).toHaveText(/^COBOL\s*×$/);
-  await missingSkill.click();
-  await expect(missingSkill).toHaveCount(0);
+
+  const releaseSave = Promise.withResolvers<void>();
+  await page.route('**/api/profile', async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    await releaseSave.promise;
+    return route.fulfill({ status: 503, json: { detail: 'Profile save failed' } });
+  });
+  const missingSkill = page.getByLabel('Add a missing skill');
+  const addSkill = page.getByRole('button', { name: 'Add skill', exact: true });
+  const addMissing = page.getByRole('button', { name: 'Add missing skill', exact: true });
+  await skill.fill('Rust');
+  await missingSkill.fill('COBOL');
+  await addMissing.scrollIntoViewIfNeeded();
+  const buttonBounds = await addMissing.boundingBox();
+  await addMissing.click();
+  try {
+    const adding = page.getByRole('button', { name: 'Adding…', exact: true });
+    await expect(adding).toBeDisabled();
+    expect(await adding.boundingBox()).toEqual(buttonBounds);
+    await expect(addSkill).toBeDisabled();
+  } finally {
+    releaseSave.resolve();
+  }
+  await expect(missingSkill.locator('xpath=ancestor::form').getByRole('alert')).toHaveText(
+    'Profile save failed',
+  );
+  await expect(missingSkill).toHaveValue('COBOL');
+  await expect(addSkill).toBeEnabled();
+  await page.unroute('**/api/profile');
+  await addMissing.click();
+  const savedGap = page.getByRole('button', { name: 'Remove missing skill COBOL' });
+  await expect(savedGap.locator('..')).toHaveText(/^COBOL\s*×$/);
+  await expect(missingSkill).toHaveValue('');
+  await expect(skill).toHaveValue('Rust');
+  await page.reload();
+  await expect(savedSkill).toBeVisible();
+  await savedGap.click();
+  await expect(savedGap).toHaveCount(0);
 });
 
 test('watches and blocks companies from search preferences', async ({ page, request }) => {

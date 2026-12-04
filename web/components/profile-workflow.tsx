@@ -24,6 +24,7 @@ function SkillForm({
   error,
   errorId,
   busy,
+  adding,
   dirty,
   placeholder,
   children,
@@ -36,6 +37,7 @@ function SkillForm({
   error?: string;
   errorId: string;
   busy: boolean;
+  adding: boolean;
   dirty: boolean;
   placeholder?: string;
   children?: ReactNode;
@@ -59,7 +61,15 @@ function SkillForm({
           placeholder={placeholder}
         />
       </label>
-      <button disabled={busy || dirty || !value.trim()}>{buttonLabel}</button>
+      <button
+        className="skill-submit"
+        type="submit"
+        data-adding={adding || undefined}
+        disabled={busy || dirty || !value.trim()}
+      >
+        <span aria-hidden={adding}>{buttonLabel}</span>
+        <span aria-hidden={!adding}>Adding…</span>
+      </button>
       {error && (
         <div id={errorId} className="error" role="alert">
           {error}
@@ -102,15 +112,22 @@ export function ProfileEditor({
     variables: action,
     isSuccess,
   } = useMutation({
-    mutationFn: ({ perform }: { section: ProfileAction; perform: () => Promise<void> }) =>
-      perform(),
+    mutationFn: ({
+      perform,
+    }: {
+      section: ProfileAction;
+      clearSkillInput?: () => void;
+      perform: () => Promise<void>;
+    }) => perform(),
     onMutate: () => setInputError(null),
+    onSuccess: (_, action) => action.clearSkillInput?.(),
   });
   const sectionError = (section: ProfileAction) =>
     (inputError?.section === section ? inputError.text : undefined) ||
     (action?.section === section ? actionError?.message : undefined);
   const profileError = profileQuery.error?.message;
   const savedSection = isSuccess && action?.section;
+  const addingSection = busy && action?.clearSkillInput && action.section;
   const savedMessage = 'Profile saved.';
 
   async function applySaved(saved: Profile) {
@@ -123,16 +140,17 @@ export function ProfileEditor({
   function save({
     facts,
     missingSkills,
-    onSuccess,
+    clearSkillInput,
     section = 'profile',
   }: {
     facts: Fact[];
     missingSkills?: string[];
-    onSuccess?: () => void;
+    clearSkillInput?: () => void;
     section?: 'profile' | 'skills' | 'missing';
   }) {
     runAction({
       section,
+      clearSkillInput,
       perform: async () => {
         const saved = await send<Profile>('profile', 'PUT', {
           facts: facts.filter(editableFact),
@@ -143,7 +161,6 @@ export function ProfileEditor({
           certifications: profile?.certifications,
         });
         await applySaved(saved);
-        onSuccess?.();
       },
     });
   }
@@ -245,6 +262,7 @@ export function ProfileEditor({
             buttonLabel="Add skill"
             value={skill}
             busy={busy}
+            adding={addingSection === 'skills'}
             dirty={dirty}
             placeholder="e.g. Python"
             error={sectionError('skills')}
@@ -264,7 +282,7 @@ export function ProfileEditor({
                   ...profile.facts,
                   { id: `skill-manual-${crypto.randomUUID()}`, text: `Skill: ${name}` },
                 ],
-                onSuccess: () => setSkill(''),
+                clearSkillInput: () => setSkill(''),
                 section: 'skills',
               });
             }}
@@ -287,6 +305,7 @@ export function ProfileEditor({
             buttonLabel="Add missing skill"
             value={missingSkill}
             busy={busy}
+            adding={addingSection === 'missing'}
             dirty={dirty}
             error={sectionError('missing')}
             errorId="missing-skill-error"
@@ -310,7 +329,7 @@ export function ProfileEditor({
               save({
                 facts: profile.facts,
                 missingSkills: [...missingSkills, name],
-                onSuccess: () => setMissingSkill(''),
+                clearSkillInput: () => setMissingSkill(''),
                 section: 'missing',
               });
             }}
