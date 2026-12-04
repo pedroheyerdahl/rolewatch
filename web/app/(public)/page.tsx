@@ -96,7 +96,7 @@ export default async function Landing() {
                 <li>
                   <strong>Set your preferences</strong>
                   <br />
-                  Confirm the work, location, and pay you want.
+                  Choose your target roles, work locations, and employer locations.
                 </li>
                 <li>
                   <strong>Run your first search</strong>
@@ -109,7 +109,7 @@ export default async function Landing() {
               recording="setup"
               label="Rolewatch setup and first search recording"
               posterAlt="The Rolewatch résumé import screen"
-              videoLabel="Résumé import, search preferences, and the first match in the Rolewatch inbox"
+              videoLabel="PDF résumé autofill, suggested search targets, work authorization, employer headquarters, and matches in customer success and customer support"
             />
           </div>
         </section>
@@ -140,8 +140,8 @@ export default async function Landing() {
             <Walkthrough
               recording="management"
               label="Rolewatch match and application management recording"
-              posterAlt="The Rolewatch job inbox with two example matches"
-              videoLabel="Skipping a match with a reason, marking a role as applied, and updating the application to Technical interview"
+              posterAlt="The Rolewatch job inbox with Backend Engineer, DevOps Engineer, and Platform Engineer examples"
+              videoLabel="Skipping a DevOps Engineer role with a reason, marking a Backend Engineer role as applied, and updating the application to Recruiter screen"
             />
           </div>
         </section>
