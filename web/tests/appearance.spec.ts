@@ -19,7 +19,9 @@ test('the account menu saves an appearance override and can follow the system ag
   await expect(theme).toHaveAccessibleName('Theme System');
   await expect(light).toBeHidden();
   await theme.press('Enter');
-  await page.locator('.theme-options').getByText('Light', { exact: true }).click();
+  const lightLabel = page.locator('.theme-options').getByText('Light', { exact: true });
+  await expect(lightLabel).toHaveCSS('font-size', '12px');
+  await lightLabel.click();
   await expect(light).toBeChecked();
   await expect(theme).toHaveAccessibleName('Theme Light');
   await expect(root).toHaveAttribute('data-appearance', 'light');
@@ -45,6 +47,13 @@ test('the collapsed sidebar keeps the account menu and workspace Settings usable
   await expect(panel).toBeInViewport();
   await expect(panel.getByRole('button', { name: 'Log out' })).toBeDisabled();
   await expect(panel.getByRole('link', { name: /settings|profile/i })).toHaveCount(0);
+
+  await panel.locator('.account-theme > summary').press('Tab');
+  const contact = panel.getByRole('link', { name: 'Contact support (opens in a new tab)' });
+  await expect(contact).toBeFocused();
+  const [contactPage] = await Promise.all([page.waitForEvent('popup'), contact.press('Enter')]);
+  await expect(contactPage).toHaveURL(/\/contact$/);
+  await contactPage.close();
 
   await page.getByRole('heading', { name: 'Job inbox', exact: true }).click();
   await expect(panel).toBeHidden();

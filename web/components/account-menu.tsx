@@ -104,6 +104,10 @@ export function AccountMenu({
             ))}
           </fieldset>
         </Popup>
+        <a className="account-item" href="/contact" target="_blank" rel="noreferrer">
+          <WorkspaceIcon name="info" />
+          Contact support<span className="sr-only"> (opens in a new tab)</span>
+        </a>
         <form className="account-sign-out" action={signOutAction}>
           <button
             type="submit"

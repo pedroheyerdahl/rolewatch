@@ -312,6 +312,7 @@ body:has(.workspace-drawer[open]) {
   margin: 4px 0 4px 14px;
   padding: 0;
   border: 0;
+  font-size: var(--text-small);
 }
 .theme-options label {
   display: flex;
