@@ -120,7 +120,7 @@ def test_new_screening_saves_assessment_before_eligibility_research(disposable_d
         assert worker.work_once(pool, graph_factory)
         with store.db() as conn:
             assert conn.execute("UPDATE assessments SET retry_at=now() WHERE state='queued'").rowcount == 1
-        monkeypatch.setattr(graph, "research", lambda *_args, **_kwargs: [])
+        monkeypatch.setattr(graph, "research", lambda *_args, **_kwargs: ((), False))
         assert worker.work_once(pool, graph_factory)
         evaluate.assert_called_once()
         with store.db() as conn:

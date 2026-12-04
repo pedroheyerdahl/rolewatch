@@ -53,6 +53,27 @@ brief. Model replay can incur provider charges.
 docker compose exec -T worker python -m rolewatch.matcher_replay
 ```
 
+To compare two matcher versions, save a baseline before changing the matcher.
+Then pass that report to the candidate replay.
+
+```sh
+docker compose exec -T worker python -m rolewatch.matcher_replay > baseline.json
+docker compose exec -T worker python -m rolewatch.matcher_replay --baseline - < baseline.json > candidate.json
+```
+
+The comparison lists every assessment version from either report. With a
+baseline, the candidate runs only for cases with a complete baseline screening
+and the same posting, profile, and decision label. The report counts missing,
+changed, and unavailable cases under `comparison.summary.by_status`. Each row
+in `comparison.items` gives both outcomes. Use its `version` to find the
+decision evidence in each run's `items`. Incomplete screenings show their
+fallback decision and the failed or deferred steps.
+
+The report includes decision evidence, elapsed time, and available usage.
+Zero means no provider usage or cost. JSON `null` means a value is unavailable,
+including total cost for cases that used a provider. Usage can be partial when
+a call fails or a provider omits usage.
+
 With `OPENAI_API_KEY` set, run the location and role-level regression cases against the configured
 screening model. This makes paid model calls and needs no database.
 

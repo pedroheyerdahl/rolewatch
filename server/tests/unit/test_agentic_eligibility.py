@@ -170,7 +170,7 @@ def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeyp
     assert output["__interrupt__"][0].value["question"] == question
 
 
-@pytest.mark.parametrize("proof", ["posting", "research", "missing"])
+@pytest.mark.parametrize("proof", ["posting", "research", "missing", "source_error", "model_error"])
 def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, proof):
     quote = "For this opening, you can do the job from your home in Pelotas."
     posting = {**screening_postings()[0], "location": "Bengaluru",
@@ -184,19 +184,28 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
     monkeypatch.setattr(graph, "evaluate", lambda _: {
         "assessment": result("strong", "Owns production agent engineering."), "eligibility": initial.model_dump(),
     })
-    monkeypatch.setattr(graph, "research", lambda *_args, **_kw: [source])
-    monkeypatch.setattr(graph, "invoke_screening", lambda *_: ({"parsed": followup}, {"model_calls": 1}))
+    monkeypatch.setattr(graph, "research", lambda *_args, **_kw:
+                        ((), True) if proof == "source_error" else ((source,), False))
+
+    def screen(*_):
+        if proof == "model_error":
+            raise ValueError("Invalid eligibility response")
+        return {"parsed": followup}, {"model_calls": 1}
+
+    monkeypatch.setattr(graph, "invoke_screening", screen)
     output = graph.build_graph(MemorySaver()).invoke(
         {"input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"}},
         {"configurable": {"thread_id": "remote-proof"}},
     )
-    assert output.get("model_calls", 0) == (0 if proof == "posting" else 1)
+    assert output.get("model_calls", 0) == int(proof in ("research", "missing"))
     assert output["result"]["outcome"] == "strong"
-    if proof == "missing":
+    issues = {"source_error": "employer_research_unavailable", "model_error": "eligibility_followup_unavailable"}
+    assert output.get("screening_issues", []) == ([issues[proof]] if proof in issues else [])
+    if proof in ("missing", "source_error", "model_error"):
         assert output["result"]["uncertainties"] == [
             "Eligibility from your country of residence is unconfirmed."
         ]
-    if proof != "missing":
+    else:
         url = posting["url"] if proof == "posting" else source["url"]
         assert output["result"]["remote_evidence"] == {"quote": quote, "source_url": url, "fact_ids": []}
 
@@ -213,7 +222,7 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
 
     def research(_posting, _residence, **missing):
         calls.append(missing)
-        return ({"url": url, "text": address},)
+        return ({"url": url, "text": address},), False
 
     monkeypatch.setattr(graph, "evaluate", lambda _: {
         "assessment": result("needs_review", "Can you attend quarterly meetings?") | {
