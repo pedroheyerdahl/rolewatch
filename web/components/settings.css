@@ -37,6 +37,15 @@
   border-radius: var(--radius-inset);
   padding: 12px;
 }
+.preferences-tag-grid > .preferences-tag-field {
+  display: flex;
+  flex-direction: column;
+}
+.preferences-tag-grid .add-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-top: auto;
+}
 .preferences-tag-field p {
   font-size: var(--text-meta);
   color: var(--muted);
@@ -129,12 +138,8 @@
   flex-basis: 100%;
   margin: 0;
 }
-.add-input input,
-.preferences-tag-field input {
+.add-input input {
   width: 100%;
-}
-.preferences-tag-field input {
-  margin-bottom: 6px;
 }
 .preferences-group select {
   max-width: 100%;
@@ -383,12 +388,7 @@
   padding: 0;
 }
 .guided-preferences .add-input {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
-}
-.guided-preferences .add-input input {
-  margin: 0;
 }
 .guided-preferences .add-input button {
   border-color: var(--control-line);
@@ -525,6 +525,9 @@ details.profile-record[open] {
 }
 .company-settings input {
   max-width: 100%;
+}
+.company-settings .preferences-tag-field input {
+  margin-bottom: 6px;
 }
 .company-list {
   list-style: none;

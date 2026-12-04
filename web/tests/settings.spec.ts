@@ -1,7 +1,7 @@
 import { expect, test, type Route } from '@playwright/test';
 import { emptyMetadata } from './responses.mjs';
 
-test('saves and reloads pay, work arrangements, and target levels', async ({ page }) => {
+test('saves and reloads pay, work arrangements, and seniority levels', async ({ page }) => {
   let saved: Record<string, unknown> | undefined;
   const saveStarted = Promise.withResolvers<void>();
   const releaseSave = Promise.withResolvers<void>();
@@ -35,7 +35,7 @@ test('saves and reloads pay, work arrangements, and target levels', async ({ pag
   const tabBounds = await tabs.boundingBox();
   const cardBounds = await searchTargets.locator('..').boundingBox();
   expect(cardBounds!.y - (tabBounds!.y + tabBounds!.height)).toBeCloseTo(22);
-  const levels = page.getByRole('group', { name: 'Target level' });
+  const levels = page.getByRole('group', { name: 'Seniority level' });
   const senior = levels.getByRole('checkbox', { name: 'Senior', exact: true });
   const staff = levels.getByRole('checkbox', { name: 'Staff / Principal' });
   await senior.check();
@@ -153,7 +153,7 @@ test('suggested targets remain editable drafts until preferences are saved', asy
         ...criteria,
         residence: 'BR',
         salary_minimum: 85000,
-        titles: ['Existing title'],
+        titles: ['Staff Data Engineer', 'Principal Data Engineer', 'Senior Applied AI Engineer'],
         skills: ['Existing work'],
         avoid: ['Sales'],
       },
@@ -173,6 +173,15 @@ test('suggested targets remain editable drafts until preferences are saved', asy
     'page',
   );
   await expect(page.getByRole('heading', { name: 'Companies to watch' })).toBeVisible();
+  const addButtons = page.locator('.preferences-tag-grid .add-input > button');
+  await expect(addButtons).toHaveCount(3);
+  const rows = await addButtons.evaluateAll((buttons) =>
+    buttons.map((button) => button.getBoundingClientRect().y),
+  );
+  expect(
+    Math.max(...rows) - Math.min(...rows),
+    'the search target Add buttons share a row',
+  ).toBeLessThanOrEqual(1);
   const save = page.getByRole('button', { name: 'Save search preferences' });
   await expect(page.getByRole('region', { name: 'Companies to avoid' })).toBeVisible();
   expect(
