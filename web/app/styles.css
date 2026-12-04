@@ -151,7 +151,10 @@ button:disabled {
   cursor: default;
 }
 /* A sibling action can be locked without showing pending feedback. */
-[data-pending-action] button:disabled:not([aria-busy='true']) {
+button:disabled:is([data-pending-action], [data-pending-action] *):not(
+    [aria-busy='true'],
+    [data-unavailable]
+  ) {
   opacity: 1;
 }
 input,

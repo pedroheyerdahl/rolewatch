@@ -1,5 +1,5 @@
 import { pluralize } from '../lib/pluralize';
-import { RUN_PHASES, waitsForScreeningBudget } from '../lib/run-state';
+import { RUN_PHASES, waitsForScreeningBudget, type SearchRunAction } from '../lib/run-state';
 import type { Run } from '../lib/types';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
 
@@ -18,6 +18,7 @@ export function RunProgress({
   onCancel,
   onScreeningPause,
   busy,
+  pendingAction,
 }: {
   run: Run;
   latest: boolean;
@@ -25,6 +26,7 @@ export function RunProgress({
   onCancel?: () => void;
   onScreeningPause?: (paused: boolean) => void;
   busy: boolean;
+  pendingAction?: SearchRunAction;
 }) {
   const reused = run.postings?.reused ?? 0;
   const hasResults = run.matches > 0 || run.waiting_for_review > 0 || reused > 0;
@@ -114,19 +116,26 @@ export function RunProgress({
         </label>
       )}
       {(onScreeningPause || onCancel) && (
-        <div className="run-controls">
+        <div className="run-controls" data-pending-action={busy || undefined}>
           {onScreeningPause && (
             <button
               type="button"
               className="quiet"
               disabled={busy}
+              aria-busy={pendingAction === (paused ? 'resume' : 'pause') || undefined}
               onClick={() => onScreeningPause(!paused)}
             >
               {paused ? 'Resume screening' : 'Pause screening'}
             </button>
           )}
           {onCancel && (
-            <button type="button" className="quiet" disabled={busy} onClick={onCancel}>
+            <button
+              type="button"
+              className="quiet"
+              disabled={busy}
+              aria-busy={pendingAction === 'cancel' || undefined}
+              onClick={onCancel}
+            >
               Cancel run
             </button>
           )}

@@ -384,7 +384,7 @@ export function ProfileEditor({
           <fieldset
             className="form-controls"
             disabled={busy}
-            data-pending-action={(busy && action?.removedSkill !== undefined) || undefined}
+            data-pending-action={busy || undefined}
           >
             <WorkHistory
               roles={profile.work_history ?? []}
@@ -468,7 +468,7 @@ export function ProfileEditor({
                 ))}
               </div>
             </details>
-            <button type="submit">
+            <button type="submit" aria-busy={(busy && action?.section === 'profile') || undefined}>
               {busy && action?.section === 'profile' ? 'Saving…' : 'Save profile'}
             </button>
             {sectionError('profile') && (

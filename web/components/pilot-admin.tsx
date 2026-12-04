@@ -169,7 +169,7 @@ function InviteUser({
               {invite.error.message}
             </p>
           )}
-          <div className="dialog-actions">
+          <div className="dialog-actions" data-pending-action={invite.isPending || undefined}>
             <button
               type="button"
               className="quiet"
@@ -178,7 +178,11 @@ function InviteUser({
             >
               Cancel
             </button>
-            <button type="submit" disabled={invite.isPending}>
+            <button
+              type="submit"
+              disabled={invite.isPending}
+              aria-busy={invite.isPending || undefined}
+            >
               {invite.isPending
                 ? 'Approving…'
                 : emailOnApproval
@@ -726,7 +730,7 @@ export function PilotAdmin() {
                 {change.error.message}
               </p>
             )}
-            <div className="dialog-actions">
+            <div className="dialog-actions" data-pending-action={change.isPending || undefined}>
               <button
                 type="button"
                 className="quiet"
@@ -735,7 +739,11 @@ export function PilotAdmin() {
               >
                 Cancel
               </button>
-              <button type="submit" disabled={change.isPending || !reason.trim()}>
+              <button
+                type="submit"
+                disabled={change.isPending || !reason.trim()}
+                aria-busy={change.isPending || undefined}
+              >
                 {pending.blocked_at ? 'Unblock workspace' : 'Block workspace'}
               </button>
             </div>

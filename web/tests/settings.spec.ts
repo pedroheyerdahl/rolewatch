@@ -188,6 +188,9 @@ test('suggested targets remain editable drafts until preferences are saved', asy
   try {
     await expect(page.getByLabel('Add Role titles')).toBeDisabled();
     await expect(page.getByLabel('Add Target responsibilities')).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Generating…' })).toHaveCSS('opacity', '0.55');
+    await expect(save).toBeDisabled();
+    await expect(save).toHaveCSS('opacity', '1');
   } finally {
     releaseSuggestions();
   }

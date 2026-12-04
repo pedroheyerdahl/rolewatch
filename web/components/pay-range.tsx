@@ -19,6 +19,7 @@ export function PayRange({
   const minimum = criteria.salary_minimum ?? 0;
   const target = criteria.salary_target ?? 0;
   const maximum = Math.max(minimum, target > 0 ? target : sliderLimit);
+  const atSliderLimit = maximum === Number.MAX_SAFE_INTEGER;
   const displayAmount = (amount: number) => Number((amount / divisor).toFixed(2));
   const moneyFormat = new Intl.NumberFormat(
     'en-US',
@@ -116,7 +117,8 @@ export function PayRange({
           <button
             className="quiet"
             type="button"
-            disabled={saving || maximum === Number.MAX_SAFE_INTEGER}
+            disabled={saving || atSliderLimit}
+            data-pending-action={(saving && !atSliderLimit) || undefined}
             onClick={() => setSliderLimit(Math.min(Number.MAX_SAFE_INTEGER, maximum * 10))}
           >
             Increase slider range

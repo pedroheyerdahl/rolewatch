@@ -27,6 +27,7 @@ import { WorkspaceDialog } from './workspace-dialog';
 export const MOBILE_WORKSPACE = '(max-width: 760px)';
 
 export type CompanyAction = 'watch' | 'avoid';
+export type JobAction = CompanyAction | 'application' | 'keep' | 'skip' | 'restore';
 
 type UpdateApplication = (
   job: JobDetail,
@@ -112,7 +113,7 @@ export function SelectedJob({
   id,
   pollInterval,
   busy,
-  pendingCompanyAction,
+  pendingAction,
   actionError,
   actionFeedback,
   onClose,
@@ -124,7 +125,7 @@ export function SelectedJob({
   id: string;
   pollInterval: number | false;
   busy: boolean;
-  pendingCompanyAction?: CompanyAction;
+  pendingAction?: JobAction;
   actionError: string;
   onClose: () => void;
   actionFeedback: ReactNode;
@@ -177,7 +178,7 @@ export function SelectedJob({
       className="job-detail"
       aria-label="Job details"
       tabIndex={job ? 0 : -1}
-      data-pending-action={pendingCompanyAction}
+      data-pending-action={busy || undefined}
     >
       {actionError && (
         <div className="error" role="alert">
@@ -202,7 +203,7 @@ export function SelectedJob({
         <JobPanel
           job={job}
           busy={busy}
-          pendingCompanyAction={pendingCompanyAction}
+          pendingAction={pendingAction}
           actionFeedback={actionFeedback}
           onKeep={() => onKeep(job)}
           onApplication={onApplication}
@@ -220,7 +221,7 @@ export function SelectedJob({
 function JobPanel({
   job,
   busy,
-  pendingCompanyAction,
+  pendingAction,
   actionFeedback,
   onKeep,
   onRestore,
@@ -230,7 +231,7 @@ function JobPanel({
 }: {
   job: JobDetail;
   busy: boolean;
-  pendingCompanyAction?: CompanyAction;
+  pendingAction?: JobAction;
   actionFeedback: ReactNode;
   onKeep: () => void;
   onRestore: (reason: string, id: string, version: string, status: JobStatus) => void;
@@ -405,6 +406,7 @@ function JobPanel({
           <>
             <button
               disabled={busy}
+              aria-busy={pendingAction === 'restore' || undefined}
               onClick={() => void onRestore('', job.id, job.version, job.status)}
             >
               Restore to inbox
@@ -427,10 +429,20 @@ function JobPanel({
         )}
         {inReview && (
           <>
-            <button className="quiet" disabled={busy} onClick={() => onApplication(job, SUBMITTED)}>
+            <button
+              className="quiet"
+              disabled={busy}
+              aria-busy={pendingAction === 'application' || undefined}
+              onClick={() => onApplication(job, SUBMITTED)}
+            >
               Mark applied
             </button>
-            <button className="quiet" disabled={busy} onClick={() => prompt('skip')}>
+            <button
+              className="quiet"
+              disabled={busy}
+              aria-busy={pendingAction === 'skip' || undefined}
+              onClick={() => prompt('skip')}
+            >
               Skip
             </button>
           </>
@@ -446,12 +458,11 @@ function JobPanel({
           className="company-actions"
           role="group"
           aria-label={`Company actions for ${job.company}`}
-          data-pending-action={(busy && !pendingCompanyAction) || undefined}
         >
           <button
             type="button"
             disabled={busy}
-            aria-busy={pendingCompanyAction === 'watch' || undefined}
+            aria-busy={pendingAction === 'watch' || undefined}
             onClick={() => onCompanyAction(job, 'watch')}
           >
             Watch company
@@ -459,7 +470,7 @@ function JobPanel({
           <button
             type="button"
             disabled={busy}
-            aria-busy={pendingCompanyAction === 'avoid' || undefined}
+            aria-busy={pendingAction === 'avoid' || undefined}
             onClick={() => onCompanyAction(job, 'avoid')}
           >
             Avoid company
@@ -502,7 +513,12 @@ function JobPanel({
           <b>Before applying</b>
           <p>{job.review_question}</p>
           {needsReview && (
-            <button className="quiet" disabled={busy} onClick={() => void onKeep()}>
+            <button
+              className="quiet"
+              disabled={busy}
+              aria-busy={pendingAction === 'keep' || undefined}
+              onClick={() => void onKeep()}
+            >
               Keep job
             </button>
           )}

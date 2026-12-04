@@ -7,6 +7,7 @@ import {
   IDLE_RUN_POLL_MS,
   startSearch,
   waitsForScreeningBudget,
+  type SearchRunAction,
 } from '../lib/run-state';
 import type { Run } from '../lib/types';
 import { RunProgress } from './run-progress';
@@ -38,12 +39,15 @@ export function SearchRuns() {
   const {
     mutate: runAction,
     isPending: busy,
+    variables,
     error,
   } = useMutation({
-    mutationFn: (perform: () => Promise<void>) => perform(),
+    mutationFn: (action: { kind: 'start' } | { kind: SearchRunAction; id: string }) =>
+      action.kind === 'start'
+        ? startSearch(queryClient)
+        : changeSearchRun(queryClient, action.id, action.kind),
   });
-  const changeRun = (id: string, action: 'cancel' | 'pause' | 'resume') =>
-    runAction(() => changeSearchRun(queryClient, id, action));
+  const action = busy ? variables : undefined;
   const runCard = (run: Run, earlierPending = 0) => (
     <RunProgress
       key={run.id}
@@ -51,14 +55,15 @@ export function SearchRuns() {
       latest={run === latestSearch}
       earlierPending={earlierPending}
       busy={busy}
+      pendingAction={action && 'id' in action && action.id === run.id ? action.kind : undefined}
       onCancel={
         ACTIVE_RUN_PHASES.includes(run.phase) || run.phase === 'paused'
-          ? () => changeRun(run.id, 'cancel')
+          ? () => runAction({ kind: 'cancel', id: run.id })
           : undefined
       }
       onScreeningPause={
         run.phase === 'screening' || run.phase === 'paused'
-          ? (paused) => changeRun(run.id, paused ? 'pause' : 'resume')
+          ? (paused) => runAction({ kind: paused ? 'pause' : 'resume', id: run.id })
           : undefined
       }
     />
@@ -69,12 +74,14 @@ export function SearchRuns() {
         <div>
           <h1>Search runs</h1>
         </div>
-        <div className="search-toolbar-actions">
+        <div className="search-toolbar-actions" data-pending-action={busy || undefined}>
           <button
             id="run-search"
             className={latestSearch && !retrySearch ? 'quiet' : undefined}
             disabled={busy || !!activeSearch}
-            onClick={() => runAction(() => startSearch(queryClient))}
+            data-unavailable={activeSearch || undefined}
+            aria-busy={action?.kind === 'start' || undefined}
+            onClick={() => runAction({ kind: 'start' })}
           >
             {retrySearch ? 'Run search again' : 'Run search'}
           </button>

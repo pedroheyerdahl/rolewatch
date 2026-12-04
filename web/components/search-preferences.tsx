@@ -107,7 +107,7 @@ function Tags({
   onChange: (values: string[]) => void;
 }) {
   return (
-    <div className="preferences-tag-field">
+    <div className="preferences-tag-field" data-pending-action={disabled || undefined}>
       <h3>{label}</h3>
       <p>{help}</p>
       <div className="input-chips">
@@ -306,7 +306,7 @@ export function SearchPreferences({
   return (
     <section className={guidedSetup ? 'page-section guided-preferences' : 'page-section'}>
       <form id="search-preferences-form" onSubmit={submit}>
-        <fieldset className="form-controls" disabled={busy}>
+        <fieldset className="form-controls" disabled={busy} data-pending-action={busy || undefined}>
           <section className="preferences-group">
             <h3>Search targets</h3>
             <p>
@@ -329,6 +329,7 @@ export function SearchPreferences({
               type="button"
               className="quiet"
               disabled={busy || loadingSuggestions}
+              aria-busy={loadingSuggestions || undefined}
               aria-describedby="suggestion-help"
               onClick={() => suggestions.mutate()}
             >
@@ -448,6 +449,7 @@ export function SearchPreferences({
                     type="button"
                     className="quiet"
                     disabled={!availableCountries.length}
+                    data-unavailable={!availableCountries.length || undefined}
                     onClick={() => setAddingCountry(true)}
                   >
                     Add country
@@ -671,7 +673,13 @@ export function SearchPreferences({
           />
         </CompanySettings>
       )}
-      <button form="search-preferences-form" disabled={busy || loadingSuggestions} type="submit">
+      <button
+        form="search-preferences-form"
+        disabled={busy || loadingSuggestions}
+        data-pending-action={loadingSuggestions || undefined}
+        aria-busy={busy || undefined}
+        type="submit"
+      >
         {busy ? 'Saving…' : guidedSetup ? 'Save and continue' : 'Save search preferences'}
       </button>
       {guidedSetup && showTargetError && !terms(criteria.skills).length && (
