@@ -683,7 +683,6 @@ body:has(.workspace-drawer[open]) {
   min-height: 32px;
 }
 .jobs-filters,
-.jobmeta,
 .application-actions,
 .company-actions,
 .brief-chips,
@@ -1084,19 +1083,7 @@ body:has(.workspace-drawer[open]) {
 .jobmeta {
   display: grid;
   gap: 2px;
-}
-.job .jobmeta {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 12px;
-  align-items: start;
   overflow-wrap: anywhere;
-}
-.job .jobmeta time {
-  grid-column: 1 / -1;
-}
-.jobmeta > span:nth-child(2) {
-  color: var(--ink);
-  font-weight: 600;
 }
 .jobmeta time {
   font-size: var(--text-small);

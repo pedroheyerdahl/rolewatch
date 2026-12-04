@@ -10,6 +10,7 @@ async function mockJobWithVerdicts(page) {
     ...pollingJob,
     outcome: 'strong',
     salary: null,
+    location: 'Remote · Brazil',
     reason: 'Own the analytics warehouse.',
     fit: {
       role: 'target',
@@ -45,8 +46,12 @@ test('the inbox card leaves the screening verdicts and explanation to the detail
   await expect(card).toHaveAttribute('aria-pressed', 'true');
   await expect(card.getByText('Selected', { exact: true })).toHaveCount(0);
   await expect(card.getByText('Ready to review', { exact: true })).toHaveCount(0);
-  await expect(card.getByText('Pay not disclosed', { exact: true })).toBeVisible();
-  await expect(detail.getByText('Pay not disclosed', { exact: true })).toBeVisible();
+  await expect(
+    card.getByText('Remote · Brazil · Pay not disclosed', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    detail.getByText('Remote · Brazil · Pay not disclosed', { exact: true }),
+  ).toBeVisible();
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveCount(0);
   for (const text of [
     'Strong fit',
@@ -69,7 +74,9 @@ test('the phone inbox opens and closes details with screening verdicts @mobile',
   const card = page.getByRole('button', { name: /Data Engineer.*Example/ });
   const detail = page.getByRole('complementary', { name: 'Job details' });
 
-  await expect(card).toBeVisible();
+  await expect(
+    card.getByText('Remote · Brazil · Pay not disclosed', { exact: true }),
+  ).toBeVisible();
   const menu = page.getByRole('button', { name: 'Menu', exact: true });
   await expect(menu).toBeVisible();
   await expect(detail).toBeHidden();

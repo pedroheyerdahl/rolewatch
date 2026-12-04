@@ -143,8 +143,9 @@ export function StatusBadge({ job }: { job: JobRow }) {
 export function JobFacts({ job, compact = false }: { job: JobRow; compact?: boolean }) {
   return (
     <div className="jobmeta">
-      <span>{job.location || 'Location unknown'}</span>
-      <span>{job.salary ?? 'Pay not disclosed'}</span>
+      <span>
+        {job.location || 'Location unknown'}&nbsp;· {job.salary ?? 'Pay not disclosed'}
+      </span>
       <JobDate job={job} compact={compact} />
     </div>
   );
