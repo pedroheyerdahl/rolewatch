@@ -154,6 +154,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
   const watching = (runView === 'review' || runView === 'screened_out') && !!runSummary?.watching;
   const browseQuery = useQuery({
     ...apiQuery<JobBrowse>(
+      // Drop separate_counts after the API always returns has_more in production.
       `jobs/browse?${jobsQuery}&separate_counts=true&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`,
       ['jobs', 'browse', jobsQuery, String(page)],
     ),
@@ -166,10 +167,8 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
   });
   const metadata = metadataQuery.data;
   const jobs = listing?.jobs ?? null;
-  const total = listing?.total ?? (metadataQuery.isPlaceholderData ? undefined : metadata?.total);
-  const hasMore =
-    listing?.has_more ??
-    (listing?.total !== undefined && listing.total > (page + 1) * JOBS_PER_PAGE);
+  const total = metadataQuery.isPlaceholderData ? undefined : metadata?.total;
+  const hasMore = listing?.has_more;
   const pageCount = total === undefined ? undefined : Math.ceil(total / JOBS_PER_PAGE);
   const firstId = jobs?.[0]?.id;
 

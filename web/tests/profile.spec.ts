@@ -273,11 +273,6 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
     period: '2020–2022',
     responsibilities: [rewrite],
   };
-  const candidate = {
-    source: 'Mantive os modelos de relatórios em dbt.',
-    text: 'Maintained the dbt reporting models.',
-    suggested_text: 'Maintained the dbt reporting models.',
-  };
   await page.route('**/api/profile/resume/preview', (route) =>
     route.fulfill({
       json: {
@@ -288,7 +283,6 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
         certifications: [],
         work_history: [role],
         work_source_quotes: { [role.id]: [original] },
-        unassigned_candidates: [candidate],
       },
     }),
   );
@@ -307,7 +301,6 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
   await review.getByText('Original résumé wording').click();
   await expect(review.getByText(original)).toBeVisible();
   await review.getByLabel('Responsibilities').fill(edited);
-  await expect(page.getByText('Other experience', { exact: true })).toHaveCount(0);
   const save = page.waitForRequest(
     (request) => new URL(request.url()).pathname === '/api/profile/resume',
   );
@@ -315,8 +308,8 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
   const payload = (await save).postDataJSON();
   expect(payload).not.toHaveProperty('skills');
   expect(payload).not.toHaveProperty('dismissed_skills');
+  expect(payload).not.toHaveProperty('candidates');
   expect(payload.work_history[0].responsibilities).toEqual([edited]);
   expect(payload.work_source_quotes).toEqual({ [role.id]: [original] });
-  expect(payload.candidates).toEqual([]);
   await expect(page.getByText('Résumé imported.')).toBeVisible();
 });

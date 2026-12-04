@@ -336,11 +336,10 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
   }
 });
 
-test('the first inbox page appears during polling while counts and detail are still loading', async ({
-  page,
-}) => {
+test('inbox pages load independently of counts and details during polling', async ({ page }) => {
   await page.clock.install();
   const cards = Promise.withResolvers<void>();
+  const lastJob = { ...pollingJob, id: 'last-inbox-job', title: 'Analytics Engineer' };
   const jobs = [
     pollingJob,
     ...Array.from({ length: 9 }, (_, index) => ({
@@ -348,6 +347,7 @@ test('the first inbox page appears during polling while counts and detail are st
       id: `job-${index}`,
       title: `Backend Engineer ${index}`,
     })),
+    lastJob,
   ];
   const extras = Promise.withResolvers<void>();
   let browseRequests = 0;
@@ -355,9 +355,14 @@ test('the first inbox page appears during polling while counts and detail are st
   const scopes = new Set<string>();
   await mockLatestRun(page, () => runSummary(true));
   await page.route('**/api/jobs/browse?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('separate_counts')).toBe('true');
+    const offset = Number(params.get('offset'));
     browseRequests++;
     await cards.promise;
-    await route.fulfill({ json: browseResponse(jobs, true) });
+    await route.fulfill({
+      json: browseResponse(jobs.slice(offset, offset + 10), offset + 10 < jobs.length),
+    });
   });
   await page.route('**/api/jobs/metadata?*', async (route) => {
     const scope = new URL(route.request().url()).searchParams.get('scope') ?? '';
@@ -372,6 +377,7 @@ test('the first inbox page appears during polling while counts and detail are st
     await extras.promise;
     await route.fulfill({ json: pollingJob });
   });
+  await page.route(`**/api/jobs/${lastJob.id}`, (route) => route.fulfill({ json: lastJob }));
 
   try {
     await page.goto('/app');
@@ -401,40 +407,15 @@ test('the first inbox page appears during polling while counts and detail are st
     await page.clock.fastForward(4000);
     await expect.poll(() => browseRequests).toBeGreaterThan(initialBrowseRequests);
     expect(metadataRequests).toBe(initialMetadataRequests);
+
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(page.getByRole('button', { name: /Analytics Engineer/ })).toBeVisible();
+    await expect(page.getByText('Page 2 of 2', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
   } finally {
     cards.resolve();
     extras.resolve();
   }
-});
-
-test('the inbox keeps numbers and pagination when the API is still on the old version', async ({
-  page,
-}) => {
-  const jobs = Array.from({ length: 11 }, (_, index) => ({
-    ...pollingJob,
-    id: `legacy-job-${index + 1}`,
-    title: `Data Engineer ${index + 1}`,
-  }));
-  await mockLatestRun(page, () => runSummary(false));
-  await page.route('**/api/jobs/metadata?*', (route) =>
-    route.fulfill({ json: { totals: { review: jobs.length }, facets: emptyMetadata.facets } }),
-  );
-  await page.route('**/api/jobs/browse?*', (route) => {
-    const params = new URL(route.request().url()).searchParams;
-    const offset = Number(params.get('offset'));
-    return route.fulfill({ json: { total: jobs.length, jobs: jobs.slice(offset, offset + 10) } });
-  });
-  await page.route('**/api/jobs/legacy-job-*', (route) => {
-    const job = jobs.find(({ id }) => new URL(route.request().url()).pathname.endsWith(`/${id}`));
-    return route.fulfill({ json: job });
-  });
-
-  await page.goto('/app');
-  await expect(page.getByText('11 roles', { exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Job inbox 11' })).toBeVisible();
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Data Engineer 11/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
 });
 
 test('Screened out receives new results during an active search', async ({ page }) => {

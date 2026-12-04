@@ -10,7 +10,7 @@ from .paid_usage import PaidUsageLimit
 from .queues import CANONICAL_JOB
 from .source_http import retry_after_seconds
 from .store import (SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
-                    TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, record_status)
+                    TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled)
 from .telemetry import ERROR_DETAIL_LIMIT, event
 
 MAX_ATTEMPTS = 3
@@ -237,15 +237,7 @@ def record_assessment_result(conn, task, data, *, paused):
                      result=(CASE WHEN result ? 'work_location' THEN jsonb_build_object('work_location', result->'work_location')
                                   ELSE '{}'::jsonb END) || %s WHERE version=%s AND state='running'""",
                            ("review" if paused else "complete", Jsonb(data), task["version"])).rowcount
-    if not changed:
-        return
-    if not paused and task["review"] and task["review"]["decision"] == "decline":
-        current = conn.execute(
-            "SELECT current_version,status FROM jobs WHERE id=%s FOR UPDATE", (task["job_id"],),
-        ).fetchone()
-        if current["current_version"] == task["version"] and current["status"] == "Not applied yet":
-            record_status(conn, task["job_id"], "Decided not to apply")
-    if task["run_id"]:
+    if changed and task["run_id"]:
         settle_run(conn, task["run_id"])
 
 

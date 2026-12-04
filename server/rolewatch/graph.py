@@ -496,11 +496,10 @@ def check_eligibility(state: State):
 
 def human_review(state: State):
     answer = interrupt({"question": state["review_question"], "assessment": state["result"]})
-    decision = answer["decision"]
-    if decision not in ("accept", "decline"):
+    if answer["decision"] != "accept":
         raise ValueError("Unsupported review decision")
-    return {"result": {**state["result"], "outcome": "plausible" if decision == "accept" else "excluded",
-                       "reason": answer["note"] or f"User chose to {decision} this assessment.",
+    return {"result": {**state["result"], "outcome": "plausible",
+                       "reason": answer["note"] or "User chose to accept this assessment.",
                        "reviewed_by_user": True}}
 
 
