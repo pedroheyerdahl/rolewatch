@@ -1,3 +1,5 @@
+import pytest
+
 from rolewatch.store import identity_keys
 
 
@@ -11,9 +13,10 @@ def test_uuid_identity_requires_same_employer_and_title():
     assert not set(identity_keys(direct)) & set(identity_keys({**ats, 'url': 'https://else.com/jobs/123'}))
 
 
-def test_shared_form_does_not_merge_distinct_web_openings():
+@pytest.mark.parametrize("form", ["https://acme.com/apply", "https://apply.workable.com/acme"])
+def test_shared_form_does_not_merge_distinct_web_openings(form):
     first = {'key': 'web:1', 'company': 'Acme', 'title': 'Data Engineer',
-             'url': 'https://acme.com/jobs/1', 'application_url': 'https://acme.com/apply'}
+             'url': 'https://acme.com/jobs/1', 'application_url': form}
     second = {**first, 'key': 'web:2', 'url': 'https://acme.com/jobs/2'}
     assert set(identity_keys(first)).isdisjoint(identity_keys(second))
     ats = 'https://jobs.lever.co/acme/exact'

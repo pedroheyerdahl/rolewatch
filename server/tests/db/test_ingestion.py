@@ -7,7 +7,7 @@ import httpx
 import pytest
 from openai import RateLimitError
 
-from rolewatch import screening_runs
+from rolewatch import screening_runs, store
 from rolewatch import discovery_leads, worker
 from rolewatch.boards import ats_lead, posting_key, workday
 from rolewatch.store import digest, enqueue_run, ingest_posting, posting_id, record_presence, record_status, version_posting
@@ -165,6 +165,36 @@ def test_cross_source_opening_preserves_existing_application(conn, api_client, p
     assert [(job["id"], job["status"], job["next_action"]) for job in turing] == [
         (posting_id(direct), "Submitted", "Await reply"),
     ]
+
+
+@pytest.mark.parametrize("saved_source", ["historical-board", "web"])
+def test_shortlink_upgrade_preserves_the_saved_application(conn, profile, saved_source):
+    shortlink = "https://apply.workable.com/j/27254F1D50"
+    url = "https://acme.com/jobs/engineer"
+    web = {"key": "web:" + url, "url": url, "company": "Acme", "title": "Engineer",
+           "application_url": shortlink}
+    board = {"key": "workable:apply.workable.com:acme:27254f1d50", "url": shortlink,
+             "company": "Acme", "title": "Engineer"}
+    if saved_source == "historical-board":
+        # The feed dropped its application URL before the upgrade.
+        saved, incoming = {**board, "url": "https://apply.workable.com/acme/j/27254F1D50"}, web
+        old_key = "url:" + digest(["apply.workable.com", "/j/27254F1D50/apply", [], "acme", "engineer"])
+    else:
+        saved, incoming = web, board
+        old_key = "url:" + digest(["acme.com", "/jobs/engineer", [], "acme", "engineer"])
+    run = enqueue_run(conn, "live")
+    assert version_posting(conn, saved, profile, run)
+    job_id = posting_id(saved)
+    conn.execute("UPDATE jobs SET identity_keys=%s WHERE id=%s", ([old_key], job_id))
+    event_id = record_status(conn, job_id, "Submitted")
+
+    conn.execute("DELETE FROM schema_migrations WHERE version > 14")
+    store._migrate_workspace(conn)
+    assert ingest_posting(conn, incoming, profile, run) == (job_id, False, "tracked")
+    assert old_key in conn.execute("SELECT identity_keys FROM jobs WHERE id=%s", (job_id,)).fetchone()["identity_keys"]
+    assert conn.execute("SELECT job_id,status FROM application_events WHERE id=%s", (event_id,)).fetchone() == {
+        "job_id": job_id, "status": "Submitted",
+    }
 
 
 def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, profile):

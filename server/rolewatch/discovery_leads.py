@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from psycopg.types.json import Jsonb
 
 from . import screening_runs
-from .boards import DETAIL_BOARDS, ats_lead, canonical_ats_url, is_jobgether_repost_board, posting_key
+from .boards import DETAIL_BOARDS, ats_identity_key, ats_lead, canonical_ats_url, is_jobgether_repost_board, posting_key
 from .boards.common import host_of
 from .collector import PartialBoardRead, collect, collect_boards
 from .config import DISCOVERY_MAX_INSPECTIONS
@@ -32,7 +32,7 @@ def _save_leads(conn, run_id, query, leads, *, from_agent=False):
         if not suppressed and not board and lead.get("hn_id") is not None:
             state = "candidate"
         if from_agent and not suppressed:
-            native = "ats:" + posting_key(board["kind"], board["url"], requisition).casefold() if board else None
+            native = ats_identity_key(posting_key(board["kind"], board["url"], requisition)) if board else None
             known = conn.execute("""SELECT 1 FROM jobs j
                 LEFT JOIN assessments a ON a.version=j.current_version
                 WHERE j.duplicate_of IS NULL

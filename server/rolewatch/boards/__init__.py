@@ -56,6 +56,11 @@ def posting_key(kind: str, board_url: str, requisition: str) -> str:
     return ADAPTERS[kind].posting_key(kind, board_url, requisition)
 
 
+def ats_identity_key(key: str) -> str:
+    """Convert a native posting key to its persisted opening alias."""
+    return "ats:" + key.casefold()
+
+
 def _detail_board_lead(parts, path):
     for kind, adapter in ADAPTERS.items():
         if lead := match_opening(adapter, parts, path):
