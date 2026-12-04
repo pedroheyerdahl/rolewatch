@@ -7,7 +7,7 @@ from http.client import HTTPException
 from time import monotonic
 from uuid import UUID
 
-from .auth import pilot_enabled
+from .config import pilot_enabled
 from .countries import COUNTRIES
 from .criteria import TITLE_REVIEW_RULES
 from .graph import posting_sources

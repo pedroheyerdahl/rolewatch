@@ -11,7 +11,7 @@ from .paid_usage import PaidUsageLimit
 from .queues import CANONICAL_JOB
 from .source_http import retry_after_seconds
 from .store import (SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
-                    TRACKED_BOARD_RECHECK, WorkspaceBlocked, record_status)
+                    TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, record_status)
 from .telemetry import ERROR_DETAIL_LIMIT, event
 
 MAX_ATTEMPTS = 3
@@ -128,7 +128,7 @@ def claim_assessments(conn, *, mode=TurnMode.LOCAL):
             WHERE task.version=c.version AND task.state='queued' AND task.attempts=c.attempts
               AND NOT c.needs_exclusive
             RETURNING task.*,
-                j.duplicate_of IS NULL AND j.current_version=task.version AND j.status='Not applied yet'
+                {CANONICAL_JOB} AND j.current_version=task.version AND j.status='Not applied yet'
                 AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS actionable
         )
         SELECT claimed.* FROM batch c LEFT JOIN claimed USING (version)
@@ -163,6 +163,30 @@ def recover_work(conn):
     for run in affected_runs:
         settle_run(conn, run["id"])
     event("worker_recovered", recovered_runs=runs, recovered_assessments=assessments)
+
+
+def record_run_progress(conn, run_id, *, receipts=None, seen=0, new_versions=0):
+    """Save the latest source receipts and increment the run counters."""
+    conn.execute("""UPDATE runs SET sources=COALESCE(%s,sources), seen=seen+%s, new_versions=new_versions+%s
+                    WHERE id=%s""", (Jsonb(receipts) if receipts is not None else None, seen, new_versions, run_id))
+
+
+def reserve_greenhouse_pay_read(conn, run_id, limit):
+    check_run_cancelled(conn, run_id, lock=True)
+    # Count reads attempted before a restart even if the board receipt was not saved.
+    return conn.execute("""UPDATE runs SET greenhouse_pay_reads=greenhouse_pay_reads+1
+        WHERE id=%s AND greenhouse_pay_reads < %s RETURNING id""", (run_id, limit)).fetchone() is not None
+
+
+def refresh_discovery_seen(conn, run_id):
+    conn.execute(
+        """UPDATE runs SET
+           seen=(SELECT COALESCE(sum((x->>'seen')::int),0) FROM jsonb_array_elements(sources) x
+                 WHERE x->>'id' NOT LIKE 'agent:%%' AND x->>'id' NOT LIKE 'exa:%%' AND x->>'id' NOT LIKE 'preferred:%%'
+                   AND x->>'id' NOT IN ('hn:jobs','jobgether:jobs'))+
+                (SELECT count(*) FROM discovery_leads WHERE run_id=%s)
+           WHERE id=%s""", (run_id, run_id),
+    )
 
 
 def mark_run_failed(conn, run_id):

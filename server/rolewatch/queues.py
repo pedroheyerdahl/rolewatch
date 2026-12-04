@@ -1,6 +1,7 @@
-"""Job and assessment predicates shared by the API and worker."""
-from .store import COMPANY_NAME_KEY_SQL
+"""Shared predicates for jobs and assessment queues."""
 
+COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
+CANONICAL_JOB = "j.duplicate_of IS NULL"
 OPEN = """j.status='Not applied yet' AND EXISTS
           (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)"""
 AUTOMATED = """j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_user', 'false') <> 'true'
@@ -23,5 +24,3 @@ TO_REVIEW = f"""{UNACTED} AND ({INBOX_ASSESSMENT} OR j.restore_override IS NOT N
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""
 VISIBLE = f"(j.status <> 'Not applied yet' OR ({TO_REVIEW}))"
-
-CANONICAL_JOB = "j.duplicate_of IS NULL"

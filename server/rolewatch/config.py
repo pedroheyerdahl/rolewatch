@@ -14,6 +14,13 @@ DISCOVERY_MAX_STEPS = 22
 DISCOVERY_MAX_SECONDS = 480
 
 
+def pilot_enabled() -> bool:
+    mode = os.environ.get("ROLEWATCH_AUTH_MODE", "")
+    if mode not in ("", "workos"):
+        raise RuntimeError("ROLEWATCH_AUTH_MODE must be empty or workos")
+    return mode == "workos"
+
+
 def model_configured():
     return bool(os.getenv("OPENAI_API_KEY", "").strip())
 

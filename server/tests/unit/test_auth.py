@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from datetime import timedelta
 from unittest.mock import Mock
 from uuid import uuid4
@@ -36,3 +38,17 @@ def test_valid_auth_token_resolves_existing_workspace(token, workspace_lookup):
 
     assert auth._resolve_token(token()['Authorization']) == (workspace_id, 'user_alice', 'alice@example.test')
     workspace_lookup.assert_called_once_with('user_alice')
+
+
+def test_store_and_background_import_boundaries():
+    subprocess.run([sys.executable, "-c", """
+import sys
+import rolewatch.store
+assert 'rolewatch.collector' not in sys.modules
+assert 'rolewatch.web_postings' not in sys.modules
+assert 'openai' not in sys.modules
+import rolewatch.jev
+assert 'fastapi' not in sys.modules
+import rolewatch.worker
+assert 'fastapi' not in sys.modules
+"""], check=True)

@@ -5,8 +5,9 @@ from time import time
 
 from .telemetry import event
 from . import exa_client
-from .collector import ats_lead
-from .web_postings import employer_brand, public_url, registrable_domain
+from .boards import ats_lead
+from .boards.common import public_url, registrable_domain
+from .web_postings import employer_brand
 
 
 def linked_employer(text, board_url):

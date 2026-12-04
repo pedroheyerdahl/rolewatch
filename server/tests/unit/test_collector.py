@@ -2,8 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from rolewatch import collector, source_http
-from rolewatch.collector import _normalize, collect, posting_location, validate_source
+from rolewatch import boards, source_http
+from rolewatch.boards import posting_location, validate_source
+from rolewatch.collector import _normalize, collect
 
 
 @pytest.fixture
@@ -87,12 +88,12 @@ def test_each_provider_response_shape_is_read_and_unlisted_ashby_postings_are_sk
 
 
 def test_html_is_visible_plain_text_and_duplicate_format_variants_are_removed():
-    description = collector.ADAPTERS["ashby"].description({"descriptionHtml": "<h2>Responsibilities</h2><p>Build <b>agent systems</b>.</p><script>bad()</script>", "descriptionPlain": "Responsibilities\nBuild agent systems."})
+    description = boards.ADAPTERS["ashby"].description({"descriptionHtml": "<h2>Responsibilities</h2><p>Build <b>agent systems</b>.</p><script>bad()</script>", "descriptionPlain": "Responsibilities\nBuild agent systems."})
     assert "Responsibilities" in description
     assert "Build agent systems." in description
     assert "bad()" not in description
     assert description.count("Build agent systems.") == 1
-    lever = collector.ADAPTERS["lever"].description({"descriptionPlain": "Core duties", "opening": "Core duties", "lists": [{"text": "Requirements", "content": "Must build systems"}], "additional": "Unique additional note"})
+    lever = boards.ADAPTERS["lever"].description({"descriptionPlain": "Core duties", "opening": "Core duties", "lists": [{"text": "Requirements", "content": "Must build systems"}], "additional": "Unique additional note"})
     assert lever.count("Core duties") == 1
     assert "Requirements" in lever
     assert "Unique additional note" in lever
@@ -158,7 +159,7 @@ def test_nested_greenhouse_markup_is_decoded_without_splashing_text_into_locatio
 
 
 def test_structured_pay_retains_currency_and_annualizes_applicable_amounts():
-    ashby_salary = collector.ADAPTERS["ashby"].salary
+    ashby_salary = boards.ADAPTERS["ashby"].salary
     part = lambda **fields: {"compensationType": "Salary", "interval": "1 YEAR", "currencyCode": "USD", "minValue": 150000, "maxValue": 190000, **fields}
     ashby = lambda *tiers: {"compensation": {"compensationTierSummary": "$150K – $190K", "compensationTiers": list(tiers)}}
     assert ashby_salary(ashby({"title": None, "components": [part()]})) == ("$150K – $190K", ("USD", 190000))
@@ -171,13 +172,13 @@ def test_structured_pay_retains_currency_and_annualizes_applicable_amounts():
     assert ashby_salary(ashby({"title": "United States", "components": [part(maxValue=90000)]}))[1] is None
     for title in ("LATAM excluding Brazil", "LATAM exceto Brasil"):
         assert ashby_salary(ashby({"title": title, "components": [part()]}))[1] is None
-    lever_salary = collector.ADAPTERS["lever"].salary
+    lever_salary = boards.ADAPTERS["lever"].salary
     lever = lambda **pay: {"salaryRange": pay, "salaryDescriptionPlain": "About us. " * 60}
     assert lever_salary(lever(min=150000, max=190000, currency="USD", interval="per-year-salary")) == ("USD 150,000 – 190,000 per year", ("USD", 190000))
     assert lever_salary(lever(min=3000, max=4000, currency="USD", interval="per-month-salary")) == ("USD 3,000 – 4,000 per month", ("USD", 48000))
     # Placeholder ranges and company boilerplate in the pay field are not pay.
     assert lever_salary(lever(min=1, max=1, currency="USD", interval="per-month-salary")) == ("Not disclosed", None)
-    assert collector.ADAPTERS["greenhouse"].salary({}) == ("Not disclosed", None)
+    assert boards.ADAPTERS["greenhouse"].salary({}) == ("Not disclosed", None)
 
 
 def test_ashby_tiers_are_given_to_model_without_automatically_selecting_a_market():

@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage
 from openai import ContentFilterFinishReasonError
 
 from .config import open_signup_cap, provider_call_limit
+from .store import WorkspaceBlocked, current_workspace_id, db
 from .telemetry import event
 
 
@@ -29,9 +30,6 @@ class PaidUsageLimit(Exception):
 
 
 def reserve_call(provider):
-    # The store imports the web posting reader, which also makes metered calls.
-    from .store import WorkspaceBlocked, current_workspace_id, db
-
     workspace = current_workspace_id()
     if workspace is None:
         return None
@@ -62,8 +60,6 @@ def reserve_call(provider):
 
 
 def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None):
-    from .store import db
-
     with db() as conn:
         conn.execute("""UPDATE rolewatch_control.provider_usage SET
             input_tokens=input_tokens+%s, output_tokens=output_tokens+%s,

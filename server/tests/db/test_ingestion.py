@@ -7,7 +7,7 @@ from openai import RateLimitError
 
 from rolewatch import screening_runs
 from rolewatch import discovery_leads, worker
-from rolewatch.boards import workday
+from rolewatch.boards import ats_lead, posting_key, workday
 from rolewatch.store import digest, enqueue_run, ingest_posting, posting_id, record_presence, record_status, version_posting
 
 from tests.search_fixtures import POSTING, verify_discovery_leads
@@ -130,12 +130,10 @@ def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, prof
 
 @pytest.mark.parametrize("outcome", ["open", "closed", "unavailable"])
 def test_tracked_application_is_refreshed_without_watching_the_employer(search_stack, monkeypatch, conn, outcome):
-    from rolewatch import collector
-
     client, calls = search_stack
     run_id = enqueue_run(conn, "live")
     job_id, _, _ = ingest_posting(conn, POSTING, {"facts": [], "languages": []}, run_id)
-    board, _ = collector.ats_lead(POSTING["url"])
+    board, _ = ats_lead(POSTING["url"])
     board_id = digest(board["url"])[:20]
     record_presence(conn, board_id, [job_id])
     assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
@@ -883,7 +881,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     brief = {key: criteria[key] for key in ("titles", "skills", "avoid")}
     previous = {"context": digest([worker.SEARCH_MODEL, brief]), "titles": {"Compliance Lead": False}}
     conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s", (Jsonb(previous), board["id"]))
-    old = {**POSTING, "key": collector.posting_key("workday", board["url"], "jr1"),
+    old = {**POSTING, "key": posting_key("workday", board["url"], "jr1"),
            "title": "Compliance Lead", "url": "https://title.wd1.myworkdayjobs.com/Careers/job/Old_Compliance_JR1"}
     prior = enqueue_run(conn, "live")
     version_posting(conn, old, store.profile_data(conn), prior)

@@ -8,15 +8,14 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from rolewatch import collector, source_http, telemetry
-from rolewatch.boards import workday
+from rolewatch.boards import ats_lead, canonical_ats_url, posting_key, workday
 from rolewatch.boards.career import structured_salary
 from rolewatch.boards.common import pages
-from rolewatch.collector import ats_lead
 
 
 def source(url):
     board, req = ats_lead(url)
-    return board, collector.posting_key(board["kind"], board["url"], req)
+    return board, posting_key(board["kind"], board["url"], req)
 
 
 @pytest.fixture
@@ -300,7 +299,7 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch, board_host, public_h
     public_url = f"https://{public_host}/jobs/123-engineer"
     board, _ = ats_lead(url)
     assert ats_lead(public_url) == ats_lead(url)
-    assert collector.canonical_ats_url(urlsplit(url)) == public_url
+    assert canonical_ats_url(urlsplit(url)) == public_url
     feed_url = f"https://{public_host}/jobs.json"
     job = {"@type": "JobPosting", "identifier": "123", "title": "Engineer", "description": "Build data systems",
            "validThrough": "2000-01-01T23:00:00-03:00",
