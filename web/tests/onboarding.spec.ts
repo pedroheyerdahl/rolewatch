@@ -113,7 +113,7 @@ test(
       page.getByRole('heading', { name: 'Confirm your search preferences' }),
     ).toBeFocused();
     await expect(page.getByLabel('Country of residence')).toHaveValue('');
-    await expect(page.getByLabel('Minimum pay', { exact: true })).toHaveValue('');
+    await expect(page.getByRole('slider', { name: 'Adjust minimum pay' })).toHaveValue('0');
     await page.getByLabel('Add Target responsibilities').fill('Build retrieval services');
     await page.getByLabel('Add Target responsibilities').press('Enter');
     await page.getByLabel('Country of residence').selectOption('PT');
