@@ -39,7 +39,7 @@ from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAM
                     db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, profile_data, record_invite_request,
                     record_presence, record_status,
                     require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule, settle_run,
-                    version_posting, _workspace_schema)
+                    version_posting, _normalize_invite_email, _pilot_at_capacity, _workspace_schema)
 
 
 @asynccontextmanager
@@ -709,55 +709,51 @@ class WorkspaceInvitationEmail(PendingWorkspaceInvitation):
     resend_if_sent_at: AwareDatetime | None = None
 
 
-PENDING_INVITATION_MISSING = "This invitation is no longer pending. Refresh Pilot Admin to see the current invitations."
+PENDING_INVITATION_MISSING = "This invitation is no longer pending."
 
 
-def _workspace_invitation(email: str, *, require_existing: bool = False):
-    try:
-        result = allow_workspace_email(email, initialize_pilot=False, require_existing=require_existing)
-    except ValueError:
-        raise HTTPException(422, "Enter a valid email address.") from None
-    if result["status"] == "missing":
-        raise HTTPException(404, PENDING_INVITATION_MISSING)
-    approved_at = result.pop("approved_at", None)
-    return result, approved_at
-
-
-def _email_workspace_invitation(result, approved_at, resend_if_sent_at=None):
-    if result["status"] != "ready":
-        return result
-
+def _email_workspace_invitation(email, approved_at, resend_if_sent_at=None):
     with db() as conn:
         pending = conn.execute("""
-            SELECT email_sent_at FROM rolewatch_control.invitations
-            WHERE email=%s AND accepted_by IS NULL AND approved_at IS NOT DISTINCT FROM %s
+            SELECT i.email_sent_at FROM rolewatch_control.invitations i
+            WHERE i.email=%s AND i.accepted_by IS NULL AND i.approved_at IS NOT DISTINCT FROM %s
+              AND NOT EXISTS (SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=i.email)
             FOR UPDATE
-        """, (result["email"], approved_at)).fetchone()
+        """, (email, approved_at)).fetchone()
         if pending is None:
             raise HTTPException(404, PENDING_INVITATION_MISSING)
+        if _pilot_at_capacity(conn, open_signup_cap()):
+            return {"email": email, "status": "waiting_for_capacity"}
         sent_at = pending["email_sent_at"]
         if sent_at is None and resend_if_sent_at is not None:
             raise HTTPException(409, "Send the invitation before resending it.")
         if sent_at != resend_if_sent_at:
-            return {**result, "email_sent": True}
-        sent = send_invitation_email(result["email"], delivery_version=sent_at or approved_at)
+            return {"email": email, "status": "ready", "email_sent": True}
+        sent = send_invitation_email(email, delivery_version=sent_at or approved_at)
         if sent:
-            conn.execute("UPDATE rolewatch_control.invitations SET email_sent_at=clock_timestamp() WHERE email=%s", (result["email"],))
-    return {**result, "email_sent": sent}
+            conn.execute("UPDATE rolewatch_control.invitations SET email_sent_at=clock_timestamp() WHERE email=%s", (email,))
+    return {"email": email, "status": "ready", "email_sent": sent}
 
 
 @app.post("/api/admin/invitations/approve", dependencies=[Depends(require_admin)])
 def invite_workspace_user(invitation: WorkspaceInvitationApproval):
-    result, approved_at = _workspace_invitation(invitation.email)
-    if invitation.send_email:
-        return _email_workspace_invitation(result, approved_at)
+    try:
+        result = allow_workspace_email(invitation.email, initialize_pilot=False)
+    except ValueError:
+        raise HTTPException(422, "Enter a valid email address.") from None
+    approved_at = result.pop("approved_at", None)
+    if invitation.send_email and result["status"] == "ready":
+        return _email_workspace_invitation(result["email"], approved_at)
     return result
 
 
 @app.post("/api/admin/invitations/email", dependencies=[Depends(require_admin)])
 def email_pending_invitation(invitation: WorkspaceInvitationEmail):
-    result, _ = _workspace_invitation(invitation.email, require_existing=True)
-    return _email_workspace_invitation(result, invitation.approved_at, invitation.resend_if_sent_at)
+    try:
+        email = _normalize_invite_email(invitation.email)
+    except ValueError:
+        raise HTTPException(422, "Enter a valid email address.") from None
+    return _email_workspace_invitation(email, invitation.approved_at, invitation.resend_if_sent_at)
 
 
 @app.post("/api/admin/invitations/cancel", dependencies=[Depends(require_admin)])
@@ -838,12 +834,7 @@ def admin_workspaces(request: Request):
         "workspaces": workspaces,
         "invite_requests": invite_requests,
         "workspace_limit": open_signup_cap(),
-        "pending_invitations": [row["email"] for row in pending_invitations],
-        "emailed_invitations": [row["email"] for row in pending_invitations if row["email_sent_at"] is not None],
-        "pending_invitation_details": {
-            row["email"]: {"approved_at": row["approved_at"], "email_sent_at": row["email_sent_at"]}
-            for row in pending_invitations
-        },
+        "invitations": pending_invitations,
         "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}
                       for provider in ("openai", "exa")},
     }
