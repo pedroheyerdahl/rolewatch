@@ -185,7 +185,7 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
         "assessment": result("strong", "Owns production agent engineering."), "eligibility": initial.model_dump(),
     })
     monkeypatch.setattr(graph, "research", lambda *_args, **_kw: [source])
-    monkeypatch.setattr(graph, "invoke_screening", lambda *_: (followup, {"model_calls": 1}))
+    monkeypatch.setattr(graph, "invoke_screening", lambda *_: ({"parsed": followup}, {"model_calls": 1}))
     output = graph.build_graph(MemorySaver()).invoke(
         {"input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"}},
         {"configurable": {"thread_id": "remote-proof"}},
@@ -219,14 +219,15 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
         "assessment": result("needs_review", "Can you attend quarterly meetings?") | {
             "review_question": "Can you attend quarterly meetings?",
         },
-        "eligibility": assessment(remote_quote=remote).model_dump(), "model_calls": 1,
+        "eligibility": assessment(remote_quote=remote).model_dump(),
+        "model_calls": 1, "input_tokens": 120, "output_tokens": 30,
     })
     monkeypatch.setattr(graph, "research", research)
-    monkeypatch.setattr(graph, "invoke_screening", lambda *_: ({
+    monkeypatch.setattr(graph, "invoke_screening", lambda *_: ({"parsed": {
         "remote": {"status": "unknown", "quote": None, "source": None},
         "employer": {"country": employer_country, "quote": (address if usable else "Unverified evidence") if employer_country else None,
                      "source": 1 if employer_country else None},
-    }, {"model_calls": 1}))
+    }}, {"model_calls": 1, "input_tokens": 40, "output_tokens": 10}))
 
     workflow = graph.build_graph(MemorySaver())
     output = workflow.invoke({"input": {"posting": posting, "profile": profile, "mode": "model"}},
@@ -241,7 +242,7 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
     else:
         assert output["result"]["uncertainties"] == ["The hiring employer’s home country is unconfirmed."]
     assert output["result"]["remote_evidence"]["quote"] == remote
-    assert output["model_calls"] == 2
+    assert (output["model_calls"], output["input_tokens"], output["output_tokens"]) == (2, 160, 40)
 
 
 @pytest.mark.parametrize(("choices", "conflict", "expected"), [

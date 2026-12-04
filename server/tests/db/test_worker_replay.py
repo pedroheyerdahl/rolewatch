@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -32,6 +33,42 @@ def screening_replay(monkeypatch):
             store.save_profile(conn, DEMO_PROFILE)
             store.add_source(conn, "Example", "lever", "https://api.lever.co/v0/postings/example")
         yield client, pool
+
+
+def test_resume_preserves_cumulative_usage_from_pending_checkpoint_write(disposable_database, monkeypatch):
+    posting = next(job for job in screening_postings() if job["key"] == "agent")
+    monkeypatch.setattr(worker, "collect", lambda _: [posting])
+    with screening_replay(monkeypatch) as (client, pool), PostgresSaver.from_conn_string(store.database_url()) as saver:
+        worker.prepare_workspace(saver)
+        screening = graph.build_graph(saver)
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert worker.work_once(pool, screening)
+        with store.db() as conn:
+            task = conn.execute("SELECT version,input FROM assessments").fetchone()
+
+        monkeypatch.setenv("EXA_API_KEY", "fixture")
+        evaluate = graph.evaluate
+        monkeypatch.setattr(graph, "evaluate", lambda state: evaluate(state) | {
+            "model_calls": 1, "input_tokens": 1200, "output_tokens": 80,
+        })
+        config = {"configurable": {"thread_id": task["version"]}}
+        screening.invoke({"input": task["input"]}, config, interrupt_before=["check_eligibility"])
+        checkpoint = screening.get_state(config)
+        followup, = checkpoint.tasks
+        assert followup.name == "check_eligibility"
+        # Older workers wrote cumulative totals before saving the next checkpoint.
+        totals = {"model_calls": 2, "input_tokens": 1600, "output_tokens": 100}
+        saved_result = {**checkpoint.values["result"], "location_scope": "eligible"}
+        saver.put_writes(checkpoint.config, list({**totals, "result": saved_result}.items()), followup.id)
+
+        research = Mock(side_effect=AssertionError("The saved follow-up should not repeat"))
+        monkeypatch.setattr(graph, "research", research)
+        assert worker.work_once(pool, screening)
+        research.assert_not_called()
+        with store.db() as conn:
+            saved = conn.execute("SELECT state,result FROM assessments").fetchone()
+        assert saved["state"] == "complete"
+        assert {key: saved["result"][key] for key in totals} == totals
 
 
 def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_database, monkeypatch):

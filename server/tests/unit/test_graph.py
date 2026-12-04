@@ -297,10 +297,10 @@ def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
         assert data["candidate_languages"] == profile["languages"]
         assert data["profile_facts"][:len(facts)] == facts
         work_fact = next(fact for fact in data["profile_facts"] if fact["text"].startswith("Work: Data Engineer"))
-        return dict(outcome="strong", reason="The candidate meets the experience requirement.",
+        return {"parsed": dict(outcome="strong", reason="The candidate meets the experience requirement.",
                     evidence=[{"quote": "Requires eight years of data engineering.", "fact_ids": [work_fact["id"]]}],
                     uncertainties=[], primary_work="target", requirements_fit="met", central_duty="Own data engineering.",
-                    review_question=None, eligibility=UNKNOWN_ELIGIBILITY), {}
+                    review_question=None, eligibility=UNKNOWN_ELIGIBILITY)}, {}
 
     monkeypatch.setattr(graph, "invoke_screening", invoke)
     output = graph.assess({"input": {"posting": posting, "profile": profile, "mode": "model"}})

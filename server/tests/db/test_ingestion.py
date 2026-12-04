@@ -227,20 +227,22 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert [task["job_id"] for task in worker.claim_assessments(conn)] == [new_id, old_id]
 
 
-@pytest.mark.parametrize(("central_duty", "outcome", "role_fit", "quota"), [
-    pytest.param(POSTING["description"], "strong", "target", None, id="verified-duty"),
-    pytest.param("Build billing systems.", "needs_review", "unclear", None, id="unverified-duty"),
-    pytest.param(POSTING["description"], "strong", "target", "workspace", id="workspace-limit"),
-    pytest.param(POSTING["description"], "strong", "target", "shared", id="shared-limit"),
+@pytest.mark.parametrize(("central_duty", "outcome", "role_fit", "quota", "refusal"), [
+    pytest.param(POSTING["description"], "strong", "target", None, None, id="verified-duty"),
+    pytest.param("Build billing systems.", "needs_review", "unclear", None, None, id="unverified-duty"),
+    pytest.param(None, "needs_review", "unclear", None, "model", id="model-refusal"),
+    pytest.param(None, "needs_review", "unclear", None, "content_filter", id="content-filter"),
+    pytest.param(POSTING["description"], "strong", "target", "workspace", None, id="workspace-limit"),
+    pytest.param(POSTING["description"], "strong", "target", "shared", None, id="shared-limit"),
 ])
 def test_worker_keeps_unknown_eligibility_in_the_inbox(
-    api_client, search_connections, conn, monkeypatch, central_duty, outcome, role_fit, quota,
+    api_client, search_connections, conn, monkeypatch, capsys, central_duty, outcome, role_fit, quota, refusal,
 ):
     import json
     from concurrent.futures import ThreadPoolExecutor
-    from types import SimpleNamespace
     from unittest.mock import Mock
 
+    from langchain_openai import ChatOpenAI
     from langgraph.checkpoint.memory import InMemorySaver
     from rolewatch import graph, paid_usage, store
 
@@ -268,24 +270,38 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     job_id = posting_id(posting)
     record_presence(conn, "worker-fixture", [job_id])
 
-    duty = posting["description"]
-    model = Mock()
-    model.invoke.return_value = {"raw": SimpleNamespace(usage_metadata={}), "parsed": {
+    parsed = {
         "outcome": "strong", "reason": "The work matches.", "uncertainties": [],
-        "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "central_duty": central_duty,
+        "evidence": [{"quote": posting["description"], "fact_ids": ["agents"]}], "central_duty": central_duty,
         "primary_work": "target", "requirements_fit": "met", "review_question": None,
         "eligibility": {"remote": {"status": "unknown", "quote": None, "source": None},
                         "employer": {"country": None, "quote": None, "source": None}},
-    }}
-    monkeypatch.setattr(graph, "structured_model", lambda *_a, **_kw: model)
-    screening = graph.build_graph(InMemorySaver())
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        assert worker.work_once(pool, screening)
+    }
+    message = {"role": "assistant", "content": None if refusal else json.dumps(parsed)}
+    if refusal == "model":
+        message["refusal"] = "Private refusal detail"
+    if refusal:
+        call = ("fixture-workspace", date(2026, 1, 1), "openai")
+        record = Mock()
+        monkeypatch.setattr(paid_usage, "reserve_call", lambda _: call)
+        monkeypatch.setattr(paid_usage, "record_usage", record)
+    respond = Mock(return_value=httpx.Response(200, json={
+        "id": "chatcmpl-test", "object": "chat.completion", "created": 0, "model": "gpt-6.1-terra",
+        "choices": [{"index": 0, "finish_reason": "content_filter" if refusal == "content_filter" else "stop",
+                     "message": message}],
+        "usage": {"prompt_tokens": 1600, "completion_tokens": 10, "total_tokens": 1610},
+    }))
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http, ThreadPoolExecutor(max_workers=1) as pool:
+        model = ChatOpenAI(model="gpt-6.1-terra", api_key="fixture", max_retries=0, http_client=http)
+        monkeypatch.setattr(graph, "structured_model", lambda _name, schema, **options:
+                            model.with_structured_output(schema, include_raw=options["include_raw"]))
+        assert worker.work_once(pool, graph.build_graph(InMemorySaver()))
 
-    model.invoke.assert_called_once()
+    respond.assert_called_once()
     if quota:
         research.assert_called_once()
-    payload = json.loads(model.invoke.call_args.args[0][-1][1])
+    messages = json.loads(respond.call_args.args[0].content)["messages"]
+    payload = json.loads(messages[-1]["content"])
     assert payload["residence_country"] == "Brazil"
     assert payload["search_criteria"]["salary_minimum"] == 110_000
     response = api_client.get("/api/jobs/browse", params={"queue": "review"})
@@ -296,7 +312,15 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     assert opening["fit"]["location"] == "unknown"
     assert opening["screening_stage"] == "assessment"
     detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
+    if refusal:
+        record.assert_called_once_with(call, input_tokens=1600, output_tokens=10)
+        assert "Private refusal detail" not in json.dumps(detail)
+        assert "Private refusal detail" not in capsys.readouterr().out
+        saved = conn.execute("SELECT state,attempts,retry_at,result FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
+        assert (saved["state"], saved["attempts"], saved["retry_at"]) == ("complete", 1, None)
+        assert (saved["result"]["model_calls"], saved["result"]["input_tokens"], saved["result"]["output_tokens"]) == (1, 1600, 10)
+    else:
+        assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
 def test_profile_edit_reuses_role_exclusion_but_rechecks_qualification_conflict(conn, api_client):

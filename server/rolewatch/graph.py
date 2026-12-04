@@ -3,8 +3,9 @@ import re
 from contextvars import ContextVar
 from typing import Annotated, Literal, TypedDict
 
+from langchain_core.exceptions import ModelRefusalError
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import interrupt
+from langgraph.types import Command, interrupt
 from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -301,17 +302,20 @@ def invoke_screening(schema, prompt, data):
     if guard := screening_call_guard.get():
         guard()
     with stage("model_call", provider="model"):
-        response = invoke_openai(model, prompt, data)
-    tokens = response["raw"].usage_metadata or {}
-    return response["parsed"], {"model_calls": 1, "input_tokens": tokens.get("input_tokens", 0),
-                                "output_tokens": tokens.get("output_tokens", 0)}
+        try:
+            response = invoke_openai(model, prompt, data)
+        except ModelRefusalError as error:
+            response = {"parsed": None, "parsing_error": error, "raw": error.raw_message}
+    tokens = getattr(response["raw"], "usage_metadata", None) or {}
+    return response, {"model_calls": 1, "input_tokens": tokens.get("input_tokens", 0),
+                      "output_tokens": tokens.get("output_tokens", 0)}
 
 
 def triage_titles(titles, brief):
     titles_by_id = dict(enumerate(titles))
-    parsed, _ = invoke_screening(TitleTriage, TITLE_TRIAGE_PROMPT,
-                                 {"search_brief": brief, "titles": titles_by_id})
-    excluded = TitleTriage.model_validate(parsed).excluded
+    reply, _ = invoke_screening(TitleTriage, TITLE_TRIAGE_PROMPT,
+                                {"search_brief": brief, "titles": titles_by_id})
+    excluded = TitleTriage.model_validate(reply["parsed"]).excluded
     if any(title_id not in titles_by_id for title_id in excluded):
         raise ValueError("Title triage returned an unknown title ID")
     return {titles_by_id[title_id] for title_id in excluded}
@@ -344,8 +348,12 @@ def evaluate(state: State):
     }
     if gaps := profile.get("missing_skills"):
         data["candidate_missing_skills"] = gaps
-    parsed, usage = invoke_screening(ModelAssessment, ASSESSMENT_PROMPT, data)
-    assessment = ModelAssessment.model_validate(parsed)
+    reply, usage = invoke_screening(ModelAssessment, ASSESSMENT_PROMPT, data)
+    if isinstance(reply.get("parsing_error"), ModelRefusalError):
+        card = result("needs_review", "The model could not assess this opening.",
+                      uncertainties=["Compare the opening with your search requirements."])
+        return {"assessment": {**card, "location_scope": "unknown"}, **usage}
+    assessment = ModelAssessment.model_validate(reply["parsed"])
     minimum = criteria["salary_minimum"]
     currency = criteria["pay_currency"]
     maximum = published_cap(posting, currency)
@@ -360,7 +368,7 @@ def evaluate(state: State):
                      "residence_country": data["residence_country"]},
                 )
                 usage = {key: value + verification_usage.get(key, 0) for key, value in usage.items()}
-                confirmed = PayConfirmation.model_validate(proof)
+                confirmed = PayConfirmation.model_validate(proof["parsed"])
                 if confirmed.maximum == assessment.pay.maximum and confirmed.period == assessment.pay.period:
                     pay_gate = below_minimum(maximum, minimum, assessment.pay.quote, posting["url"])
             except (ScreeningBudgetExhausted, PaidUsageLimit):
@@ -389,11 +397,11 @@ def evaluate(state: State):
     return {"assessment": card, "eligibility": assessment.eligibility.model_dump(), "employer_name": employer_name, **usage}
 
 
-def gate(state: State):
+def gate(state: State) -> Command[Literal["assess", "__end__"]]:
     envelope = state["input"]
     if exclusion := facts_gate(envelope["posting"], envelope["profile"]):
-        return {"result": exclusion}
-    return {}
+        return Command(update={"result": exclusion}, goto=END)
+    return Command(goto="assess")
 
 
 def assess(state: State):
@@ -405,6 +413,8 @@ def assess(state: State):
                                  uncertainties=["Compare the opening’s requirements with your experience."])}
     update = evaluate({**state, "profile_facts": facts})
     card = update["assessment"]
+    if "eligibility" not in update:
+        return {**update, "result": card}
     decision = eligibility_result(card, Eligibility.model_validate(update["eligibility"]),
                                   criteria, posting_sources(posting))
     cited = {fact_id for item in card["evidence"] for fact_id in item["fact_ids"]}
@@ -434,12 +444,12 @@ def check_eligibility(state: State):
     usage = {}
     updates = {}
     try:
-        parsed, usage = invoke_screening(
+        reply, usage = invoke_screening(
             Eligibility, ELIGIBILITY_PROMPT,
             {"title": posting["title"], "company": posting["company"], "residence_country": country,
              "work_arrangements": criteria["work_arrangements"], "sources": sources},
         )
-        followup = Eligibility.model_validate(parsed)
+        followup = Eligibility.model_validate(reply["parsed"])
         eligibility = Eligibility(remote=followup.remote if need_remote else initial.remote,
                                   employer=followup.employer if need_employer else initial.employer,
                                   work_location=initial.work_location,
@@ -453,7 +463,8 @@ def check_eligibility(state: State):
         return {}  # The main assessment already records the unresolved eligibility questions.
     except (APIError, ValueError):
         event("eligibility_followup_unavailable", level="warn", reason="model_or_validation_failed")
-    return {**updates, **{key: count + state.get(key, 0) for key, count in usage.items()}}
+    # In-flight checkpoint writes store running usage totals.
+    return {**updates, **{key: state.get(key, 0) + count for key, count in usage.items()}}
 
 
 def human_review(state: State):
@@ -466,12 +477,12 @@ def human_review(state: State):
                        "reviewed_by_user": True}}
 
 
-def finalize_eligibility(state: State):
+def finalize_eligibility(state: State) -> Command[Literal["human_review", "__end__"]]:
     # Keep this node name for assessments checkpointed before the final routing step.
     decision = state["result"]
     question = (decision.get("review_question") or state.get("review_question")
                 if decision["outcome"] == "needs_review" else None)
-    return {"review_question": question}
+    return Command(update={"review_question": question}, goto="human_review" if question else END)
 
 
 def build_graph(checkpointer):
@@ -479,14 +490,9 @@ def build_graph(checkpointer):
     for fn in (gate, assess, check_eligibility, finalize_eligibility, human_review):
         graph.add_node(fn.__name__, fn)
     graph.add_edge(START, "gate")
-    graph.add_conditional_edges("gate", lambda state: "done" if state.get("result") else "assess",
-                                {"done": END, "assess": "assess"})
-    destinations = {"review": "human_review", "done": END}
     graph.add_conditional_edges("assess", lambda state: "research" if needs_research(state) else "finalize",
                                 {"research": "check_eligibility", "finalize": "finalize_eligibility"})
     graph.add_edge("check_eligibility", "finalize_eligibility")
-    graph.add_conditional_edges("finalize_eligibility", lambda state: "review" if state.get("review_question")
-                                else "done", destinations)
     graph.add_edge("human_review", END)
     return graph.compile(checkpointer=checkpointer)
 
