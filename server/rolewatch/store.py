@@ -45,6 +45,7 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v12.sql",
     MIGRATIONS_DIR / "schema_v13.sql",
     MIGRATIONS_DIR / "schema_v14.sql",
+    MIGRATIONS_DIR / "schema_v15.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
@@ -92,6 +93,10 @@ class WorkspaceBlocked(RuntimeError):
 
     def __init__(self):
         super().__init__("This workspace is blocked.")
+
+
+class WorkerOwnershipLost(CancelledError):
+    """The worker's database session no longer owns the lock."""
 
 
 class SignupCapacityReached(RuntimeError):
@@ -171,7 +176,7 @@ def _guard_worker_connection(conn):
         raise
     try:
         if not guard["owned"]:
-            raise CancelledError("Worker ownership changed")
+            raise WorkerOwnershipLost("Worker ownership changed")
         yield
     finally:
         if autocommit and guard["acquired"] and not conn.closed:

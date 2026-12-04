@@ -1,4 +1,5 @@
 import {
+  ASSESSMENT_UNAVAILABLE,
   isClosedApplication,
   jobNextAction,
   jobStatusLabel,
@@ -40,15 +41,13 @@ function JobDate({ job, compact }: { job: JobRow; compact: boolean }) {
 
 export function StatusBadge({ job }: { job: JobRow }) {
   const closed = isClosedApplication(job.status);
-  const label = job.screened_out
-    ? 'Screened out'
-    : job.status !== NOT_APPLIED
-      ? jobStatusLabel(job.posting_status === 'Closed' ? job.posting_status : job.status)
-      : job.restored
-        ? 'Restored'
-        : job.review_pending
-          ? 'Needs review'
-          : null;
+  let label;
+  if (job.screened_out) label = 'Screened out';
+  else if (job.status !== NOT_APPLIED)
+    label = jobStatusLabel(job.posting_status === 'Closed' ? job.posting_status : job.status);
+  else if (job.outcome === 'error') label = ASSESSMENT_UNAVAILABLE;
+  else if (job.restored) label = 'Restored';
+  else if (job.review_pending) label = 'Needs review';
   if (!label) return null;
   const style = (closed ? job.status : label).toLowerCase().replaceAll(' ', '-');
   return (
