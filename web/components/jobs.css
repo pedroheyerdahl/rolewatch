@@ -427,7 +427,7 @@
 .job-fit > * {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius-chip);
+  border-radius: var(--radius-input);
   padding: 2px 6px;
 }
 .job-fit > strong {
@@ -514,7 +514,7 @@
   background: var(--surface);
 }
 .job-detail > h2 {
-  font: 700 clamp(26px, 2.5vw, 38px)/1.12 var(--font-ui);
+  font: 700 clamp(24px, 2.3vw, 34px)/1.12 var(--font-ui);
   letter-spacing: -0.03em;
   margin: 8px 0 12px;
   overflow-wrap: anywhere;

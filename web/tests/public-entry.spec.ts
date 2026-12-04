@@ -150,7 +150,7 @@ test('the root shows the landing page and opens the workspace at /inbox', async 
   await page.goto('/?utm_source=test');
   await expect(page).toHaveURL(new URL('/?utm_source=test', baseURL).href);
   await expect(
-    page.getByRole('heading', { name: /Job hunt far beyond the usual boards/ }),
+    page.getByRole('heading', { name: 'Find jobs that fit, beyond the usual boards.' }),
   ).toBeVisible();
   const diagram = page.getByRole('figure', {
     name: /Recent applications and skip reasons help guide future searches/,
@@ -179,10 +179,9 @@ test('the root shows the landing page and opens the workspace at /inbox', async 
         .evaluate((path) => getComputedStyle(path).animationName),
     )
     .not.toBe('none');
-  await page
-    .getByRole('navigation', { name: 'Account' })
-    .getByRole('link', { name: 'Open workspace' })
-    .click();
+  const matchLinks = page.getByRole('link', { name: 'Find my matches', exact: true });
+  await expect(matchLinks.last()).toHaveAttribute('href', '/inbox');
+  await matchLinks.first().click();
   await expect(page).toHaveURL(/\/inbox$/);
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
@@ -262,7 +261,7 @@ test('walkthroughs autoplay and offer manual playback if blocked', async ({ page
   await expect(pause).toBeVisible();
 });
 
-test('loads the Stats & Trends walkthrough and its responsive posters', async ({ page }) => {
+test('shows the mobile match and loads responsive walkthrough media', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.goto('/');
   const walkthrough = page.getByRole('figure', { name: 'Rolewatch Stats & Trends recording' });
@@ -273,6 +272,11 @@ test('loads the Stats & Trends walkthrough and its responsive posters', async ({
   await expect(poster).toHaveJSProperty('naturalWidth', 1090);
 
   await page.setViewportSize({ width: 390, height: 844 });
+  const example = page.getByRole('figure', { name: 'Example from the job inbox' });
+  const setup = page.getByRole('heading', { name: 'From résumé to first matches' });
+  await expect(example.getByText('Why it matches')).toBeInViewport({ ratio: 1 });
+  const { y, height } = (await example.boundingBox())!;
+  expect(y + height, 'the match appears before setup').toBeLessThan((await setup.boundingBox())!.y);
   await expect.poll(posterSource).toMatch(/stats-dark-phone\.webp$/);
   await expect(poster).toHaveJSProperty('naturalWidth', 390);
   const video = walkthrough.locator('video');
