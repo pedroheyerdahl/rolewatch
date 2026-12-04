@@ -7,7 +7,7 @@ from urllib.parse import urlunsplit
 
 from . import source_http
 from .boards import (ADAPTERS, career, posting_key, posting_location, structured_source_facts,
-                     validate_source, workday)
+                     validate_source, with_greenhouse_pay, workday)
 from .boards.common import exact_routes, https_parts, plain
 
 
@@ -163,8 +163,11 @@ def _normalize(source: dict, raw: dict) -> dict:
     except ValueError:
         application_url = None
     description = adapter.description(raw)
+    if kind == "workday":
+        raw, facts = workday.posting_fields(raw)
+    else:
+        facts = structured_source_facts(kind, raw)
     labels, workplace, evidence = posting_location(kind, raw)
-    facts = structured_source_facts(kind, raw)
     if kind == "greenhouse" and not workplace and facts.get("workplace"):
         workplace = facts["workplace"][0]["value"]
     salary, cap = adapter.salary(raw)
@@ -191,5 +194,4 @@ def enrich_greenhouse_pay(source, posting):
     detail = source_http.fetch_json(f"{source_url}/{identifier}?pay_transparency=true", timeout=5, max_bytes=2_000_000)
     if not isinstance(detail, dict) or str(detail.get("id")) != identifier:
         raise ValueError("Invalid Greenhouse posting detail")
-    merged = {**raw, "pay_input_ranges": detail.get("pay_input_ranges")}
-    return _normalize({**source, "url": source_url}, merged)
+    return with_greenhouse_pay(posting, detail.get("pay_input_ranges"))
