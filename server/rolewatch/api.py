@@ -1119,7 +1119,9 @@ async def create_resume_preview(request: Request):
             filename = unquote(request.headers.get("x-resume-name", "Résumé.txt"))
         phase = "preview"
         with stage("resume_preview"):
-            return await run_in_threadpool(preview_resume, text, filename)
+            draft = await run_in_threadpool(preview_resume, text, filename)
+        # Older open browser tabs expect an array when they render the draft.
+        return {**draft, "unassigned_candidates": []}
     except RuntimeError as exc:
         request.state.reason = "resume_dependency_unavailable"
         raise HTTPException(503, str(exc)) from exc
@@ -1130,6 +1132,8 @@ async def create_resume_preview(request: Request):
 
 @app.put("/api/profile/resume")
 def save_resume(request: resume.ResumeImport):
+    if request.candidates:
+        raise HTTPException(422, "This résumé draft is from an older version. Refresh the page and autofill it again.")
     with db() as conn:
         old = profile_data(conn, lock=True)
         try:

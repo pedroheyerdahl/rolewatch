@@ -33,7 +33,6 @@ test(
           work_source_quotes: {},
           education: [],
           certifications: [],
-          unassigned_candidates: [],
         },
       }),
     );
@@ -105,7 +104,16 @@ test(
       buffer: Buffer.from('Built data pipelines in Python.'),
     });
     await page.getByRole('button', { name: 'Autofill profile' }).click();
-    await page.getByRole('button', { name: 'Save to profile' }).click();
+    const draft = page.getByRole('region', { name: 'Résumé', exact: true });
+    const lastDraftControl = draft.getByRole('button', { name: 'Add certification' });
+    const cancel = draft.getByRole('button', { name: 'Cancel', exact: true });
+    const save = draft.getByRole('button', { name: 'Save to profile' });
+    await lastDraftControl.press('Tab');
+    await expect(cancel).toBeFocused();
+    await cancel.press('Tab');
+    await expect(save).toBeFocused();
+    await expect(save).toBeInViewport();
+    await save.click();
     const next = page.getByRole('link', { name: 'Review search preferences' });
     await expect(next).toBeInViewport();
     await next.click();

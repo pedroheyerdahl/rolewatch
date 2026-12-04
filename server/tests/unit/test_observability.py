@@ -28,17 +28,18 @@ def test_api_validation_logs_safe_reason_and_propagates_request_id(capsys):
 
 
 def test_resume_preview_logs_rejected_suggestion_without_document_text(monkeypatch, capsys):
+    title = "Data Engineer"
     source = "Built a scheduled reporting pipeline in Python."
     reader = Mock()
-    reader.invoke.return_value = {"experience": [
-        {"source": source, "text": "Developed a scheduled Python reporting pipeline."},
-        {"source": "Led a Kubernetes migration.", "text": "Migrated workloads to Kubernetes."},
-    ], "skills": ["Python"]}
+    reader.invoke.return_value = {"work_history": [{"title": title, "responsibilities": [
+        {"source": source, "rewrite": "Developed a scheduled Python reporting pipeline."},
+        {"source": "Led a Kubernetes migration.", "rewrite": "Migrated workloads to Kubernetes."},
+    ]}], "skills": ["Python"]}
     monkeypatch.setattr(api, "db", nullcontext)
     monkeypatch.setattr(api, "profile_data", lambda _: {"facts": [], "languages": []})
     monkeypatch.setattr(api.resume, "resume_reader", lambda _: reader)
 
-    response = TestClient(api.app).post("/api/profile/resume/preview", content=source,
+    response = TestClient(api.app).post("/api/profile/resume/preview", content=f"{title}\n{source}",
                                         headers={"content-type": "text/plain", "x-request-id": REQUEST_ID})
 
     assert response.status_code == 200
