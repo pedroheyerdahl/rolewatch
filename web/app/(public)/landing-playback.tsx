@@ -54,11 +54,11 @@ export function Walkthrough({
         setClip(next);
         return;
       }
-      if (!inView || control) {
+      if (!inView) {
         video.pause();
         return;
       }
-      if (!video.paused) return;
+      if (control || !video.paused) return;
       void video.play().catch((error: DOMException) => {
         if (active && error.name === 'NotAllowedError') setControl('blocked');
       });
