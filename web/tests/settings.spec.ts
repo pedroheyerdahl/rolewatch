@@ -1,9 +1,11 @@
 import { expect, test } from '@playwright/test';
+import { emptyMetadata } from './responses.mjs';
 
 test('saves optional pay and any combination of work arrangements', async ({ page }) => {
   let saved: Record<string, unknown> | undefined;
   const saveStarted = Promise.withResolvers<void>();
   const releaseSave = Promise.withResolvers<void>();
+  await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
   await page.route('**/api/criteria', async (route) => {
     if (route.request().method() === 'PUT') {
       saveStarted.resolve();
