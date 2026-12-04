@@ -7,7 +7,15 @@ import { openSignupEnabled, pilotEnabled } from '../../../auth-mode';
 import { InviteRequestForm, type InviteRequestResult } from './invite-request-form';
 
 export const dynamic = 'force-dynamic';
-export const metadata: Metadata = { title: 'Sign in | Rolewatch' };
+
+type EntryPageProps = {
+  searchParams: Promise<{ problem?: string; request?: string; mode?: string }>;
+};
+
+export async function generateMetadata({ searchParams }: EntryPageProps): Promise<Metadata> {
+  const { mode } = await searchParams;
+  return { title: mode === 'sign-up' ? 'Sign up | Rolewatch' : 'Sign in | Rolewatch' };
+}
 
 const requestsByIp = new Map<string, number>();
 let requestWindow = 0;
@@ -56,15 +64,12 @@ async function submitInviteRequest(
   };
 }
 
-export default async function SignIn({
-  searchParams,
-}: {
-  searchParams: Promise<{ problem?: string; request?: string }>;
-}) {
+export default async function SignIn({ searchParams }: EntryPageProps) {
   if (!pilotEnabled()) notFound();
-  const { problem, request } = await searchParams;
+  const { problem, request, mode } = await searchParams;
   const open = openSignupEnabled();
-  const requesting = !open && request === 'invite';
+  const signingUp = mode === 'sign-up';
+  const requesting = !signingUp && !open && request === 'invite';
   const error =
     problem === 'invite'
       ? open
@@ -98,10 +103,10 @@ export default async function SignIn({
             </>
           ) : (
             <>
-              <h1>Sign in to Rolewatch</h1>
+              <h1>{signingUp ? 'Sign up for Rolewatch' : 'Sign in to Rolewatch'}</h1>
               {problem !== 'invite' && problem !== 'full' && problem !== 'blocked' && (
                 <p>
-                  {open
+                  {open && !signingUp
                     ? 'Use your Google account to get started.'
                     : 'Use the Google account on your invitation.'}
                 </p>
@@ -111,10 +116,13 @@ export default async function SignIn({
                   {error}
                 </p>
               )}
-              <a className="button-link" href="/auth/start">
+              <a
+                className="button-link"
+                href={signingUp ? '/auth/start?mode=invite' : '/auth/start'}
+              >
                 Continue with Google
               </a>
-              {!open && (
+              {!open && !signingUp && (
                 <div className="sign-in-beta">
                   <p>Rolewatch is invite-only during beta.</p>
                   <p>

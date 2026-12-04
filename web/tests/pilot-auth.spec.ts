@@ -103,8 +103,26 @@ test('successful sign-in lands in the workspace', async ({ page, baseURL }) => {
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
 
-test('the invitation link opens sign-up and lands in the workspace', async ({ page, baseURL }) => {
-  await finishAuth(page, baseURL, '/auth/start?mode=sign-up', 'sign-up');
+test('the invitation opens Rolewatch before starting Google sign-up', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('WorkOS pilot base URL is required');
+  const invite = await page.request.get('/auth/start?mode=sign-up', { maxRedirects: 0 });
+  expect(invite.status()).toBe(307);
+  const entry = new URL('/sign-in?mode=sign-up', baseURL);
+  const destination = new URL(invite.headers().location, baseURL);
+  expect([destination.origin, destination.pathname, destination.search]).toEqual([
+    entry.origin,
+    entry.pathname,
+    entry.search,
+  ]);
+
+  await page.goto(entry.href);
+  await expect(page.getByRole('heading', { name: 'Sign up for Rolewatch' })).toBeVisible();
+  await expect(page.getByText('Use the Google account on your invitation.')).toBeVisible();
+  const startPath = await page
+    .getByRole('link', { name: 'Continue with Google' })
+    .getAttribute('href');
+  if (!startPath) throw new Error('Sign-up link is missing');
+  await finishAuth(page, baseURL, startPath, 'sign-up');
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
 
