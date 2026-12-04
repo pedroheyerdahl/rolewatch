@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent } from 'react';
-import type { SearchPreferencesData } from '../lib/types';
+import { ROLE_LEVEL_LABELS, type RoleLevel, type SearchPreferencesData } from '../lib/types';
 import { apiQuery, send } from '../lib/api-client';
 import { CompanySettings } from './company-settings';
 import { PayRange } from './pay-range';
@@ -277,6 +277,7 @@ export function SearchPreferences({
     excluded_posting_languages: selectedLanguages,
   } = criteria;
   const selectedArrangements = criteria.work_arrangements ?? [];
+  const targetLevels = criteria.target_levels ?? [];
   const availableCountries = countryOptions.filter(
     ([code]) => code !== criteria.residence && !authorized.includes(code),
   );
@@ -375,6 +376,25 @@ export function SearchPreferences({
                   />
                 ))}
             </div>
+            <fieldset className="preferences-checkboxes">
+              <legend>Target level</legend>
+              <p>Choose levels to prioritize. Jobs at other or unclear levels can still appear.</p>
+              {(Object.keys(ROLE_LEVEL_LABELS) as RoleLevel[]).map((level) => (
+                <label className="check-option" key={level}>
+                  <input
+                    type="checkbox"
+                    checked={targetLevels.includes(level)}
+                    onChange={(event) =>
+                      onChange({
+                        ...criteria,
+                        target_levels: toggleValue(targetLevels, level, event.target.checked),
+                      })
+                    }
+                  />
+                  {ROLE_LEVEL_LABELS[level]}
+                </label>
+              ))}
+            </fieldset>
           </section>
           <section className="preferences-group">
             <h3>Where you can work</h3>

@@ -9,17 +9,21 @@ def test_skip_rejects_a_stale_version(conn, api_client):
 def test_decisions_and_undo_preserve_later_actions(conn, api_client):
     from psycopg.types.json import Jsonb
     version = 'd' * 64
+    level_quote = 'This is a mid-level individual contributor role.'
+    result = {'outcome': 'strong', 'reason': 'Good fit', 'evidence': [{'quote': 'SQL', 'fact_ids': []}],
+              'role_level': {'level': 'mid', 'quote': level_quote}}
     conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting) VALUES ('decision-test','Role','Company','https://example.test',%s,%s)", (version, Jsonb({'raw': {}})))
-    conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES (%s,'decision-test','complete','{}',%s)", (version, Jsonb({'outcome': 'strong', 'reason': 'Good fit', 'evidence': [{'quote': 'SQL', 'fact_ids': []}]})))
-    skip = api_client.post('/api/jobs/decision-test/skip', json={'version': version, 'reason': 'work-mismatch'}).json()
+    conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES (%s,'decision-test','complete','{}',%s)", (version, Jsonb(result)))
+    skip = api_client.post('/api/jobs/decision-test/skip', json={'version': version, 'reason': 'target-level-mismatch'}).json()
     feedback = api_client.get('/api/screening-feedback').json()['entries'][0]
-    assert feedback['reason'] == 'work-mismatch' and feedback['evidence']['evidence'][0]['quote'] == 'SQL'
+    assert feedback['reason'] == 'target-level-mismatch'
+    assert [item['quote'] for item in feedback['evidence']['evidence']] == ['SQL', level_quote]
     restore = api_client.post('/api/jobs/decision-test/restore', json={'version': version, 'reason': 'changed-mind'}).json()
     assert api_client.post('/api/jobs/decision-test/undo', json={'version': version, 'decision_id': skip['decision_id']}).status_code == 409
     assert api_client.post('/api/jobs/decision-test/undo', json={'version': version, 'decision_id': restore['decision_id']}).status_code == 200
     assert conn.execute("SELECT status FROM jobs WHERE id='decision-test'").fetchone()['status'] == 'Decided not to apply'
     assert [entry['reason'] for entry in api_client.get('/api/screening-feedback').json()['entries']
-            if entry['job_id'] == 'decision-test'] == ['work-mismatch']
+            if entry['job_id'] == 'decision-test'] == ['target-level-mismatch']
 
 
 def test_restoring_skipped_history_surfaces_it_without_a_live_source_or_assessment(conn, api_client):

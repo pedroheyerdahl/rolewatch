@@ -644,11 +644,18 @@ def test_company_watch_block_isolation(pilot_client, pilot_accounts):
 
 def test_job_application_isolation(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
-    for subject in ('user_alice', 'user_bob'):
+    for subject, target_level in (('user_alice', 'senior'), ('user_bob', 'mid')):
         with workspace_scope(subject):
             insert_job('same-opening')
+            with store.db() as conn:
+                store.save_profile(conn, {**store.profile_data(conn), 'criteria': {'target_levels': [target_level]}})
+                conn.execute("""INSERT INTO assessments(version,job_id,state,input,result)
+                             VALUES ('v1','same-opening','complete','{}',%s)""",
+                             (Jsonb({'role_level': {'level': 'senior', 'quote': 'Senior role.'}}),))
             if subject == 'user_alice':
                 insert_job('alice-only')
+    assert pilot_client.get('/api/jobs/same-opening', headers=alice).json()['role_level']['matches_target'] is True
+    assert pilot_client.get('/api/jobs/same-opening', headers=bob).json()['role_level']['matches_target'] is False
     assert pilot_client.get('/api/jobs/alice-only', headers=bob).status_code == 404
     assert pilot_client.put('/api/jobs/alice-only/application', headers=bob, json={'status': 'Rejected'}).status_code == 404
     for subject, headers, status in [('user_alice', alice, 'Submitted'), ('user_bob', bob, 'Interviewing')]:
@@ -754,7 +761,7 @@ def test_pilot_worker_waits_for_control_schema_upgrade(disposable_database, monk
 
 
 def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(disposable_database, monkeypatch):
-    from datetime import datetime, timedelta
+    from datetime import datetime
     from zoneinfo import ZoneInfo
 
     for subject, schedule in [('user_alice', 'bad'), ('user_bob', '08:30')]:
@@ -764,7 +771,7 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
             store.save_profile(conn, {"facts": [], "languages": [], "criteria": {
                 "residence": "BR", "salary_minimum": 80000, "skills": ["Build data pipelines"],
             }})
-    monkeypatch.setattr(worker, 'work_once', lambda *_: False)
+    monkeypatch.setattr(worker, 'work_once', lambda *_, **__: False)
     now = datetime(2026, 12, 1, 9, tzinfo=ZoneInfo('America/Sao_Paulo'))
     with (store.CheckpointPool(2, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool,
           ThreadPoolExecutor(max_workers=2) as workspaces):
@@ -790,7 +797,7 @@ def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_dat
     with workspace_scope('user_alice'), store.db() as conn:
         run_id = store.enqueue_run(conn, 'live')
 
-    def fail_after_claim(_pool, _graph_factory):
+    def fail_after_claim(_pool, _graph_factory, **_):
         with store.db() as conn:
             claimed, _ = worker.claim_work(conn)
             assert claimed['id'] == run_id
@@ -852,6 +859,50 @@ def test_a_blocked_search_does_not_hold_up_the_next_workspace(disposable_databas
         finally:
             release.set()
             slow_turn.result(timeout=4)
+
+
+def test_pilot_drains_other_work_for_a_final_attempt(disposable_database, monkeypatch):
+    from threading import Event
+
+    from tests.search_fixtures import POSTING
+
+    ordinary, final = sorted(new_workspace(f"user_{name}") for name in ("ordinary", "final"))
+    with store.bind_workspace(ordinary), store.db() as conn:
+        store.enqueue_run(conn, "live")
+    with store.bind_workspace(final), store.db() as conn:
+        run = store.enqueue_run(conn, "live")
+        assert store.version_posting(conn, POSTING, {"facts": [], "languages": []}, run)
+        store.settle_run(conn, run, collected=True)
+        conn.execute("UPDATE assessments SET attempts=%s", (worker.MAX_ATTEMPTS - 1,))
+
+    release = Event()
+    assessed = []
+    monkeypatch.setattr(worker, "process_run", lambda _: release.wait(8))
+    monkeypatch.setattr(worker, "assess_batch", lambda _, tasks, __: assessed.extend(tasks))
+    now = datetime.now(timezone.utc)
+    with (store.CheckpointPool(4, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=4) as assessments,
+          ThreadPoolExecutor(max_workers=2) as workspaces):
+        dispatcher = worker.PilotDispatcher(assessments, workspaces, checkpoints)
+        running, deferred = dispatcher.dispatch(now, tick=0)
+        try:
+            with pytest.raises(worker.FinalAttemptPending):
+                deferred.result(timeout=4)
+            assert dispatcher.dispatch(now, tick=1) == (running,)
+            with store.bind_workspace(final), store.db() as conn:
+                assert conn.execute("SELECT state,attempts FROM assessments").fetchone() == {
+                    "state": "queued", "attempts": worker.MAX_ATTEMPTS - 1,
+                }
+                queued_run = store.enqueue_run(conn, "live")
+        finally:
+            release.set()
+        assert running.result(timeout=4)
+        (exclusive,) = dispatcher.dispatch(now, tick=2)
+        assert exclusive.result(timeout=4)
+
+    task, = assessed
+    assert task["attempts"] == worker.MAX_ATTEMPTS
+    with store.bind_workspace(final), store.db() as conn:
+        assert conn.execute("SELECT state FROM runs WHERE id=%s", (queued_run,)).fetchone()["state"] == "queued"
 
 
 def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, monkeypatch):

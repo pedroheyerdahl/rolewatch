@@ -5,6 +5,7 @@ export const skipReasons = {
   'local-employer': 'Employer is in my country',
   'below-minimum': 'Pay below my minimum',
   'work-mismatch': "Work isn't a fit",
+  'target-level-mismatch': 'Outside target levels',
   'missing-skills': 'Missing required skills',
   'possible-duplicate': 'Possible duplicate',
 };

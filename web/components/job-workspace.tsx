@@ -798,7 +798,7 @@ export function JobWorkspace({
                     </summary>
                     <p id="recommended-sort-help" className="popup-panel">
                       Recommended sorts by overall fit, then by role match, requirements, location
-                      eligibility, and pay.
+                      eligibility, pay, and target level.
                     </p>
                   </Popup>
                 )}

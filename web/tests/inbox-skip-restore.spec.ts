@@ -15,7 +15,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await page.clock.install();
   const job = { ...pollingJob, outcome: 'plausible' };
   let skipped = false;
-  const skipReasons = ['possible-duplicate', 'not-remote'];
+  const skipReasons = ['possible-duplicate', 'target-level-mismatch'];
   const counts = Promise.withResolvers<void>();
   await page.route('**/api/jobs/metadata?scope=queues&*', async (route) => {
     if (skipped) await counts.promise;
@@ -84,7 +84,9 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await undo.click();
   await expect(detail.getByRole('heading', { name: 'Data Engineer' })).toBeVisible();
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
-  await dialog.getByRole('combobox', { name: 'Reason' }).selectOption('not-remote');
+  await dialog
+    .getByRole('combobox', { name: 'Reason' })
+    .selectOption({ label: 'Outside target levels' });
   await dialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(moved).toBeVisible();
   await page.getByRole('button', { name: 'Run search', exact: true }).focus();
@@ -162,7 +164,7 @@ test('screening feedback displays the reason and evidence', async ({ page }) => 
             company: 'Example',
             action: 'skip',
             source: 'review',
-            reason: 'possible-duplicate',
+            reason: 'target-level-mismatch',
             evidence,
           },
         ],
@@ -171,7 +173,7 @@ test('screening feedback displays the reason and evidence', async ({ page }) => 
   );
   await page.goto('/app?queue=skipped');
   await page.getByRole('link', { name: 'Screening feedback' }).click();
-  await expect(page.getByText('Skipped · Possible duplicate')).toBeVisible();
+  await expect(page.getByText('Skipped · Outside target levels')).toBeVisible();
   await expect(page.getByText(`Decision evidence: ${evidence.reason}`)).toBeVisible();
   await expect(page.getByText('Three days in the office.')).toBeVisible();
 });

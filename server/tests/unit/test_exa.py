@@ -3,7 +3,7 @@ import json
 import pytest
 
 
-from rolewatch import collector, config, discovery, employer, exa, exa_client, source_http
+from rolewatch import collector, discovery, employer, exa, exa_client, source_http
 
 
 @pytest.mark.parametrize(("url", "kind", "req"), [

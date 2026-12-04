@@ -13,6 +13,7 @@ Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 WorkStatement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 EmploymentType = Literal["full-time", "part-time", "contract", "temporary", "internship", "volunteer", "other"]
 WorkArrangement = Literal["remote", "hybrid", "onsite"]
+RoleLevel = Literal["entry", "mid", "senior", "staff_principal"]
 MAX_PAY_AMOUNT = 2**53 - 1  # The browser sends salary amounts as JSON numbers.
 BELOW_MINIMUM_REASON = "The published comparable annual maximum is below your minimum."
 WORK_BRIEF_FIELDS = ("titles", "skills", "avoid")
@@ -45,6 +46,7 @@ class SearchCriteria(BaseModel):
     titles: list[Term] = Field(default_factory=list, max_length=25)
     skills: list[WorkStatement] = Field(default_factory=list, max_length=25)
     avoid: list[Term] = Field(default_factory=list, max_length=25)
+    target_levels: list[RoleLevel] = Field(default_factory=list)
     preferred_employers: list[Term] = Field(default_factory=list, max_length=25)
     residence: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     authorized: list[str] = Field(default_factory=list)
@@ -93,7 +95,7 @@ class SearchCriteria(BaseModel):
             raise ValueError("Unknown employer country or region")
         return list(dict.fromkeys(locations))
 
-    @field_validator("employment_types", "excluded_posting_languages", "work_arrangements")
+    @field_validator("employment_types", "excluded_posting_languages", "work_arrangements", "target_levels")
     @classmethod
     def unique_filters(cls, values):
         return list(dict.fromkeys(values))
@@ -124,7 +126,7 @@ def criteria_from(profile: dict) -> dict:
 
 def screening_criteria(profile: dict) -> dict:
     return {key: value for key, value in criteria_from(profile).items()
-            if key not in ("pay_period", "preferred_employers")}
+            if key not in ("pay_period", "preferred_employers", "target_levels")}
 
 
 def quoted_pay_below_minimum(maximum, minimum, quote) -> bool:

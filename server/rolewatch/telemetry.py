@@ -103,8 +103,12 @@ def stage(name, **fields):
               duration_ms=round((time.monotonic() - start) * 1000), **fields)
         raise
     except Exception as exc:
-        event('stage_completed', level='error', stage=name, outcome='error', reason=failure_reason(exc),
-              duration_ms=round((time.monotonic() - start) * 1000), **fields)
+        duration_ms = round((time.monotonic() - start) * 1000)
+        if getattr(exc, 'work_deferred', False):
+            event('stage_completed', stage=name, outcome='deferred', duration_ms=duration_ms, **fields)
+        else:
+            event('stage_completed', level='error', stage=name, outcome='error', reason=failure_reason(exc),
+                  duration_ms=duration_ms, **fields)
         raise
     else:
         event('stage_completed', stage=name, outcome='ok',

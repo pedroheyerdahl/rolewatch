@@ -260,6 +260,10 @@ ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
 LOCATION_FIT = f"COALESCE({LOCATION_SCOPE}, 'unknown')"
 PAY_FIT = f"COALESCE({ASSESSED_RESULT}->>'pay_fit', 'unknown')"
+TARGET_LEVEL_MATCH = f"""(
+    NULLIF((SELECT data#>'{{criteria,target_levels}}' FROM profile), '[]'::jsonb)
+    ? ({ASSESSED_RESULT}#>>'{{role_level,level}}')
+)"""
 FIT_RANK = f"""ARRAY[
     CASE a.result->>'outcome' WHEN 'strong' THEN 4 WHEN 'plausible' THEN 3 WHEN 'needs_review' THEN 2
          WHEN 'excluded' THEN 0 ELSE 1 END,
@@ -267,7 +271,8 @@ FIT_RANK = f"""ARRAY[
     CASE {REQUIREMENTS_FIT} WHEN 'met' THEN 3 WHEN 'gaps' THEN 2 WHEN 'conflict' THEN 0 ELSE 1 END,
     CASE {LOCATION_FIT} WHEN 'eligible' THEN 2 WHEN 'excluded' THEN 0 ELSE 1 END,
     CASE {PAY_FIT} WHEN 'at_or_above_target' THEN 3 WHEN 'at_or_above_minimum' THEN 2
-         WHEN 'preferred_currency' THEN 2 WHEN 'below_minimum' THEN 0 ELSE 1 END
+         WHEN 'preferred_currency' THEN 2 WHEN 'below_minimum' THEN 0 ELSE 1 END,
+    CASE WHEN {TARGET_LEVEL_MATCH} THEN 1 ELSE 0 END
 ]"""
 
 WORK_LOCATION_JOIN = """
@@ -463,6 +468,7 @@ def job_detail(conn, job_id):
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    COALESCE(work_location.evidence, j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
+                   {TARGET_LEVEL_MATCH} AS matches_target_level,
                    COALESCE(a.result, '{{}}') AS result {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {CANONICAL_JOB}""",
         {"id": job_id}).fetchone()
     if not job:
@@ -470,8 +476,11 @@ def job_detail(conn, job_id):
     result = job.pop("result")
     screening_location = (result.get("remote_evidence") or {}).get("quote") or job["location_evidence"]
     evidence = screening_evidence(result, job["location_scope"], screening_location)
+    matches_target = job.pop("matches_target_level")
+    role_level = {**result["role_level"], "matches_target": matches_target} if matches_target is not None else None
     return {**job, "evidence": evidence, "profile_facts": result.get("profile_facts", []),
-            "uncertainties": result.get("uncertainties", []), "review_question": result.get("review_question")}
+            "uncertainties": result.get("uncertainties", []), "review_question": result.get("review_question"),
+            "role_level": role_level}
 
 
 def record_decision(conn, job_id, version, action, source, reason, evidence):
@@ -495,7 +504,11 @@ def skip(job_id: str, request: DecisionRequest):
         if job["current_version"] != request.version or job["status"] != (request.expected_status or "Not applied yet") or job["status"] == "Decided not to apply":
             raise HTTPException(409, "This job has changed. Refresh and try again.")
         result = job["result"] or {}
-        evidence = {"reason": result.get("reason", ""), "evidence": screening_evidence(result, job["location_scope"], job["location"]), "previous_status": job["status"]}
+        quotes = screening_evidence(result, job["location_scope"], job["location"])
+        if request.reason == "target-level-mismatch" and (quote := (result.get("role_level") or {}).get("quote")):
+            if not any(item["quote"] == quote for item in quotes):
+                quotes = [*quotes, {"quote": quote, "fact_ids": []}]
+        evidence = {"reason": result.get("reason", ""), "evidence": quotes, "previous_status": job["status"]}
         record_status(conn, job_id, "Decided not to apply")
         decision_id = record_decision(conn, job_id, request.version, "skip", "review", request.reason, evidence)
     return {"skipped": True, "decision_id": decision_id}
@@ -597,7 +610,7 @@ def review(job_id: str, request: ReviewRequest):
                       AND j.status='Not applied yet' AND {CANONICAL_JOB}
                     FOR UPDATE
                 )
-                UPDATE assessments a SET review=%(review)s, state='queued'
+                UPDATE assessments a SET review=%(review)s, state='queued', attempts=0
                 FROM current_job j WHERE a.version=j.current_version AND a.state='review' RETURNING a.version""",
             {"review": Jsonb(request.model_dump(exclude={"version"})), "id": job_id,
              "version": request.version},
