@@ -6,11 +6,16 @@ import { RetryAlert } from './workflow-feedback';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
 
 const periods = [
-  ['90', 'Last 90 days'],
-  ['30', 'Last 30 days'],
-  ['all', 'All time'],
+  { days: '90', label: 'Last 90 days' },
+  { days: '30', label: 'Last 30 days' },
+  { days: 'all', label: 'All time' },
 ] as const;
-type Period = (typeof periods)[number][0];
+type Period = (typeof periods)[number];
+const skillReportsKey = ['stats', 'skills'] as const;
+
+function skillReportUrl({ days }: Period) {
+  return `stats/skills?days=${days}`;
+}
 
 const fitLabels = {
   documented: 'Documented',
@@ -82,13 +87,13 @@ function SkillEvidence({ skill, analyzed }: { skill: Skill; analyzed: number }) 
 
 function Skills({
   report,
-  busy,
+  runningPeriodLabel,
   progress,
   onAnalyze,
   error,
 }: {
   report: SkillReport;
-  busy: boolean;
+  runningPeriodLabel: string | undefined;
   progress: number;
   onAnalyze: () => void;
   error: Error | null;
@@ -102,6 +107,7 @@ function Skills({
     group.skills.find(({ fit }) => fit !== 'documented') ??
     group.skills[0];
   const remaining = report.all.available - report.all.analyzed;
+  const busy = runningPeriodLabel !== undefined;
   const chooseRole = (id: string | null) => {
     setRoleId(id);
     setSkillId(null);
@@ -120,8 +126,8 @@ function Skills({
         </div>
         {report.has_profile && report.model_available && (remaining > 0 || busy) && (
           <button type="button" onClick={onAnalyze} disabled={busy} aria-busy={busy || undefined}>
-            {busy
-              ? 'Analyzing skills…'
+            {runningPeriodLabel
+              ? `Analyzing skills (${runningPeriodLabel})…`
               : report.all.analyzed
                 ? 'Analyze remaining postings'
                 : 'Analyze skills'}
@@ -214,21 +220,22 @@ function Skills({
 }
 
 export function StatsTrends() {
-  const [period, setPeriod] = useState<Period>('90');
+  const [period, setPeriod] = useState<Period>(periods[0]);
   const [tab, setTab] = useState<'applications' | 'skills'>('applications');
   const [progress, setProgress] = useState(0);
   const queryClient = useQueryClient();
   const controller = useRef<AbortController>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const applications = useQuery({
-    ...apiQuery<ApplicationReport>(`stats/applications?days=${period}`),
+    ...apiQuery<ApplicationReport>(`stats/applications?days=${period.days}`),
     enabled: tab === 'applications',
   });
-  const skillUrl = `stats/skills?days=${period}`;
-  const skillQuery = apiQuery<SkillReport>(skillUrl);
-  const skills = useQuery({ ...skillQuery, enabled: tab === 'skills' });
+  const skills = useQuery({
+    ...apiQuery<SkillReport>(skillReportUrl(period), [...skillReportsKey, period.days]),
+    enabled: tab === 'skills',
+  });
   const analysis = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (analysisPeriod: Period) => {
       const request = new AbortController();
       controller.current = request;
       setProgress(0);
@@ -236,7 +243,7 @@ export function StatsTrends() {
         let more = true;
         while (more && !request.signal.aborted) {
           const result = await api<{ saved: number; more: boolean; analysis_error?: string }>(
-            skillUrl,
+            skillReportUrl(analysisPeriod),
             {
               method: 'POST',
               signal: request.signal,
@@ -248,11 +255,16 @@ export function StatsTrends() {
         }
       } finally {
         controller.current = null;
-        await queryClient.invalidateQueries({ queryKey: skillQuery.queryKey });
+        const reports = { queryKey: skillReportsKey };
+        // Discard reports requested before the batch saved its results.
+        await queryClient.cancelQueries(reports);
+        await queryClient.invalidateQueries(reports);
       }
     },
   });
   const activeQuery = tab === 'applications' ? applications : skills;
+  const analysisForPeriod = analysis.variables === period;
+  const runningPeriodLabel = analysis.isPending ? analysis.variables?.label : undefined;
 
   return (
     <div className="page-section">
@@ -261,17 +273,14 @@ export function StatsTrends() {
         <select
           className="control-picker"
           aria-label="Application date range"
-          value={period}
-          disabled={analysis.isPending}
+          value={period.days}
           onChange={(event) => {
-            const next = periods.find(([value]) => value === event.target.value);
-            if (!next) return;
-            analysis.reset();
-            setPeriod(next[0]);
+            const next = periods.find(({ days }) => days === event.target.value);
+            if (next) setPeriod(next);
           }}
         >
-          {periods.map(([value, label]) => (
-            <option key={value} value={value}>
+          {periods.map(({ days, label }) => (
+            <option key={days} value={days}>
               {label}
             </option>
           ))}
@@ -298,16 +307,20 @@ export function StatsTrends() {
         <RetryAlert error={activeQuery.error.message} onRetry={() => void activeQuery.refetch()} />
       )}
       {tab === 'applications' && applications.data && (
-        <ApplicationFlow key={period} report={applications.data} allTime={period === 'all'} />
+        <ApplicationFlow
+          key={period.days}
+          report={applications.data}
+          allTime={period.days === 'all'}
+        />
       )}
       {tab === 'skills' && skills.data && (
         <Skills
-          key={period}
+          key={period.days}
           report={skills.data}
-          busy={analysis.isPending}
-          progress={progress}
-          error={analysis.error}
-          onAnalyze={() => analysis.mutate()}
+          runningPeriodLabel={runningPeriodLabel}
+          progress={analysisForPeriod ? progress : 0}
+          error={analysisForPeriod ? analysis.error : null}
+          onAnalyze={() => analysis.mutate(period)}
         />
       )}
     </div>

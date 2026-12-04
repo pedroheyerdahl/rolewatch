@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { WorkspaceLink } from './workspace-link';
 
 export type ApplicationReport = {
@@ -233,6 +233,7 @@ function ApplicationVolume({
   volume,
   volume_unit: unit,
 }: Pick<ApplicationReport, 'volume' | 'volume_unit'>) {
+  const [activeDate, setActiveDate] = useState<string | null>(null);
   if (!volume.length) return null;
   const max = Math.max(2, Math.ceil(Math.max(...volume.map(({ count }) => count)) / 2) * 2);
   const dates = new Intl.DateTimeFormat(
@@ -243,28 +244,59 @@ function ApplicationVolume({
   );
   const format = (date: string) => dates.format(new Date(`${date}T00:00:00Z`));
   const last = volume[volume.length - 1];
+  const clearDate = (date: string) =>
+    setActiveDate((current) => (current === date ? null : current));
   return (
     <section className="panel stats-volume" aria-labelledby="stats-volume-heading">
       <h2 id="stats-volume-heading">Applications by {unit}</h2>
       <p className="stats-meta">First recorded application date (UTC)</p>
-      <div
-        className="stats-volume-chart"
-        role="img"
-        aria-label={volume.map(({ date, count }) => `${format(date)}: ${count}`).join('. ')}
-      >
+      <div className="stats-volume-chart">
         <div className="stats-volume-axis" aria-hidden="true">
           <span>{max}</span>
           <span>{max / 2}</span>
           <span>0</span>
         </div>
-        <div className="stats-volume-bars" aria-hidden="true">
-          {volume.map(({ date, count }) => (
-            <span
-              key={date}
-              style={{ height: `${(count / max) * 100}%` }}
-              title={`${format(date)}: ${count}`}
-            />
-          ))}
+        <div
+          className="stats-volume-bars"
+          role="group"
+          aria-label={`Application counts by ${unit}`}
+        >
+          {volume.map(({ date, count }, index) => {
+            const label = `${format(date)}: ${count}`;
+            const position = volume.length === 1 ? 50 : (100 * index) / (volume.length - 1);
+            return (
+              <button
+                key={date}
+                type="button"
+                className="stats-volume-bin"
+                style={
+                  {
+                    '--bar-height': `${(count / max) * 100}%`,
+                    '--tooltip-position': `${position}%`,
+                  } as CSSProperties
+                }
+                aria-label={`${label} ${count === 1 ? 'application' : 'applications'}`}
+                onPointerEnter={(event) => {
+                  if (event.pointerType !== 'touch') setActiveDate(date);
+                }}
+                onPointerLeave={(event) => {
+                  if (event.pointerType !== 'touch') clearDate(date);
+                }}
+                onFocus={() => setActiveDate(date)}
+                onBlur={() => clearDate(date)}
+                onClick={() => setActiveDate(date)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') clearDate(date);
+                }}
+              >
+                {activeDate === date && (
+                  <span className="stats-volume-tooltip" aria-hidden="true">
+                    {label}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
         <div className="stats-volume-dates" aria-hidden="true">
           <span>{format(volume[0].date)}</span>
