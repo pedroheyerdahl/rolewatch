@@ -46,6 +46,8 @@ def test_restoring_skipped_history_surfaces_it_without_a_live_source_or_assessme
         assert detail['has_current_assessment'] == assessed
         ids = {job['id'] for job in api_client.get('/api/jobs/browse?queue=review').json()['jobs']}
         assert job_id in ids
+        totals = api_client.get('/api/jobs/metadata?scope=queues').json()['totals']
+        assert totals == {'review': 1, 'applications': 0, 'screened_out': 0, 'skipped': index}
         undone = api_client.post(f'/api/jobs/{job_id}/undo', json={'version': version, 'decision_id': restored.json()['decision_id']})
         assert undone.status_code == 200, undone.text
         assert api_client.get(f'/api/jobs/{job_id}').json()['status'] == 'Decided not to apply'

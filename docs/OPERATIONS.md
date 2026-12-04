@@ -179,6 +179,10 @@ For version 11, stop the previous worker before migrating and start the updated
 worker after the upgrade. The migration corrects saved work-arrangement
 exclusions so profile-only edits can reuse them without another model call.
 
+Version 12 rewrites each workspace's jobs table to store location scope and
+publication date text for inbox queries. The pre-deploy command commits the
+pilot control schema baseline before upgrading workspace tables.
+
 Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades
 before removing tables, columns, or values.

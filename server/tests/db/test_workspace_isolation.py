@@ -3,7 +3,8 @@ from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from psycopg.errors import DivisionByZero
+from psycopg.conninfo import make_conninfo
+from psycopg.errors import DivisionByZero, LockNotAvailable
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import sql
@@ -11,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs
 from rolewatch import api, store, worker
+from rolewatch.paid_usage import reserve_call
 
 def new_workspace(subject):
     email = f"{subject.removeprefix('user_')}@example.test"
@@ -99,6 +101,24 @@ def test_workspace_search_path_has_no_public_fallback(disposable_database):
     assert store.database_url() == outer_url
     with pytest.raises(RuntimeError, match='requires a workspace'):
         store.initialize()
+
+
+def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, monkeypatch, profile):
+    alice = new_workspace('user_alice')
+    bob = new_workspace('user_bob')
+    monkeypatch.setenv('DATABASE_URL', make_conninfo(store.database_url(), options='-c lock_timeout=1000'))
+    monkeypatch.setenv('ROLEWATCH_OPENAI_DAILY_CALL_LIMIT', '10')
+    posting = {'company': 'Example', 'title': 'Engineer', 'key': 'web:first',
+               'url': 'https://example.test/jobs/first', 'description': 'First posting'}
+    other = {**posting, 'key': 'web:second', 'url': 'https://example.test/jobs/second'}
+
+    with store.bind_workspace(alice), store.db() as first:
+        assert store.ingest_posting(first, posting, profile, store.enqueue_run(first, 'live'))[1]
+        with store.bind_workspace(bob), store.db() as second:
+            assert store.ingest_posting(second, posting, profile, store.enqueue_run(second, 'live'))[1]
+        assert reserve_call('openai')[0] == alice
+        with pytest.raises(LockNotAvailable), store.db() as competing:
+            store.ingest_posting(competing, other, profile, store.enqueue_run(competing, 'live'))
 
 
 def test_api_pool_reuses_connections_without_leaking_workspace(disposable_database):
@@ -350,22 +370,34 @@ def test_removing_a_watched_board_only_changes_the_callers_workspace(pilot_clien
     assert pilot_client.get('/api/jobs/shared-job', headers=bob).json()['has_live_source']
 
 
-def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(disposable_database, monkeypatch, tmp_path):
-    alice = new_workspace('user_before_migrations')
-    bob = new_workspace('user_second_workspace')
-    with store.bind_workspace(alice):
-        insert_job('existing')
-        with store.db() as conn:
-            store.record_status(conn, 'existing', 'Submitted')
-
-    change = tmp_path / 'add_reviewed_at.sql'
-    change.write_text('ALTER TABLE jobs ADD COLUMN reviewed_at timestamptz')
-    monkeypatch.setattr(store, 'WORKSPACE_MIGRATIONS', (*store.WORKSPACE_MIGRATIONS, change))
-
-    with pytest.raises(RuntimeError, match='pilot migrate'):
-        store.require_hosted_schema()
+def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_history(disposable_database, monkeypatch):
     from rolewatch import pilot
 
+    with monkeypatch.context() as previous:
+        previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:8])  # Through v11.
+        workspaces = {new_workspace(subject): subject for subject in ('user_alice', 'user_bob')}
+    first, other = sorted(workspaces)
+    with store.bind_workspace(first):
+        insert_job('existing')
+        with store.db() as conn:
+            conn.execute("UPDATE jobs SET posting = %s WHERE id = 'existing'", (
+                Jsonb({'location_scope': 'excluded', 'raw': {'first_published': '2025-01-07'}}),
+            ))
+            store.record_status(conn, 'existing', 'Submitted')
+    with store.db() as conn:
+        conn.execute('DROP TABLE rolewatch_control.schema_migrations')
+    with pytest.raises(RuntimeError, match='Pilot database needs an upgrade'):
+        store.require_hosted_schema()
+
+    monkeypatch.setenv('DATABASE_URL', make_conninfo(store.database_url(), options='-c lock_timeout=500ms'))
+    migrate = store._migrate_workspace
+
+    def check_registry_during_upgrade(conn):
+        if conn.execute('SELECT current_schema() AS schema').fetchone()['schema'] == store._workspace_schema(first):
+            assert store.workspace_id_for_subject(workspaces[other]) == other
+        return migrate(conn)
+
+    monkeypatch.setattr(store, '_migrate_workspace', check_registry_during_upgrade)
     monkeypatch.setenv('ROLEWATCH_AUTH_MODE', 'workos')
     monkeypatch.setattr('sys.argv', ['rolewatch.pilot', 'migrate'])
     pilot.main()
@@ -373,16 +405,16 @@ def test_hosted_migrations_upgrade_previous_workspace_and_preserve_history(dispo
     assert store.migrate_hosted() == 0
 
     charlie = new_workspace('user_after_migrations')
-    for workspace in (alice, bob, charlie):
+    for workspace in (first, other, charlie):
         with store.bind_workspace(workspace), store.db() as conn:
             assert conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall() == [
                 {'version': version} for version in range(store.WORKSPACE_BASELINE_VERSION, store.workspace_schema_version() + 1)
             ]
-            assert conn.execute('SELECT reviewed_at FROM jobs').fetchall() == (
-                [{'reviewed_at': None}] if workspace == alice else []
+            assert conn.execute('SELECT posting_published, posting_location_scope FROM jobs').fetchall() == (
+                [{'posting_published': '2025-01-07', 'posting_location_scope': 'excluded'}] if workspace == first else []
             )
             assert conn.execute('SELECT status FROM application_events').fetchall() == (
-                [{'status': 'Submitted'}] if workspace == alice else []
+                [{'status': 'Submitted'}] if workspace == first else []
             )
 
 

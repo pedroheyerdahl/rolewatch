@@ -66,11 +66,15 @@ def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monk
         conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
     collecting, finish_collection = Event(), Event()
     process_run = worker.process_run
+    reads = []
 
     def interrupt_first_collection(run):
         assert run["id"] == run_id
         if collecting.is_set():
             return process_run(run)
+        for _ in range(10):
+            with store.db() as conn:
+                reads.append(conn.execute("SELECT current_schema() AS schema, pg_backend_pid() AS pid").fetchone())
         collecting.set()
         assert finish_collection.wait(10)
         raise RuntimeError("Synthetic provider failure")
@@ -98,6 +102,8 @@ def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monk
         assert run == {"state": "complete", "sources": receipts}
     assert turns.call_count == 2
     collect.assert_not_called()
+    assert {row["schema"] for row in reads} == {f"rw_{workspace.hex}"}
+    assert len({row["pid"] for row in reads}) < len(reads)
 
 
 @pytest.mark.parametrize("checkpoint", [False, True], ids=["transaction", "checkpoint"])

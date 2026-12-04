@@ -31,8 +31,8 @@ from .criteria import (
 from .discovery import suggest_search_targets
 from .invitation_email import send_invitation_email
 from .paid_usage import PaidUsageLimit
-from .queues import (CANONICAL_JOB, COMPANY_NAME_KEY_SQL, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED, OPEN, REVIEW_RESULT,
-                     SCREENED_OUT, TO_REVIEW, VISIBLE)
+from .queues import (APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH,
+                     NEEDS_REVIEW, NOT_BLOCKED, OPEN, REVIEW_RESULT, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, SCREENING_BUDGET_DEFERRED,
                     SCREENING_CALLS_USED, STATUSES, WorkspaceBlocked,
@@ -230,28 +230,19 @@ def session_access(request: Request):
     return {"is_admin": is_admin(request)}
 
 
-JOBS = """FROM jobs j
-LEFT JOIN assessments current_assessment ON current_assessment.version=j.current_version
-LEFT JOIN assessments a ON a.version=CASE
-    WHEN current_assessment.state='cancelled' THEN j.previous_assessment_version
-    WHEN current_assessment.state IN ('queued','running','error','superseded')
-        THEN COALESCE(j.previous_assessment_version,j.current_version)
-    ELSE j.current_version END"""
-APPLICATIONS = "j.status NOT IN ('Not applied yet','Decided not to apply')"
-SKIPPED = "j.status='Decided not to apply'"
 QUEUE_FILTERS = {"review": TO_REVIEW, "applications": APPLICATIONS, "screened_out": SCREENED_OUT,
                  "skipped": SKIPPED, "all": VISIBLE}
 JOB_ORDER = """
     newest_at DESC NULLS LAST, fit_rank DESC NULLS LAST,
     queue_date DESC NULLS LAST, job_date DESC NULLS LAST, id
 """
-PUBLISHED = "COALESCE(j.posting#>>'{raw,publishedAt}',j.posting#>>'{raw,first_published}')"
 STATUS_CHANGED = """(SELECT e.recorded_at FROM application_events e WHERE e.job_id=j.id AND e.status=j.status
                      ORDER BY e.id DESC LIMIT 1)"""
 CLOSED_STAGE = """CASE WHEN j.status IN ('Rejected','Declined') THEN
     (SELECT e.closed_at_stage FROM application_events e WHERE e.job_id=j.id AND e.status=j.status
      ORDER BY e.id DESC LIMIT 1) END"""
-POSTED = f"CASE WHEN pg_input_is_valid({PUBLISHED}, 'timestamptz') THEN {PUBLISHED}::timestamptz END"
+POSTED = """CASE WHEN pg_input_is_valid(j.posting_published, 'timestamptz')
+                 THEN j.posting_published::timestamptz END"""
 FOUND = """(SELECT min((SELECT r.created_at FROM runs r WHERE r.id=seen.run_id))
             FROM assessments seen WHERE seen.job_id=j.id AND seen.run_id IS NOT NULL)"""
 JOB_DATE = f"COALESCE({STATUS_CHANGED}, {POSTED}, {FOUND})"
@@ -379,6 +370,8 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
     # Remove the unflagged response after pilot users have refreshed or closed their pre-#131 tabs.
     total_column = "" if separate_counts else "(SELECT count(*) FROM matching) AS total,"
     with db() as conn:
+        # Compilation dominates the execution time of large inbox queries.
+        conn.execute("SET LOCAL jit = off")
         rows = conn.execute(f"""
         WITH {job_choices(params, ordered=True)}, matching AS (
             SELECT id, job_date, newest_at, queue_date, fit_rank
@@ -402,11 +395,19 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
 
 
 JOB_QUEUE_COUNTS = f"""
-    SELECT count(*) FILTER (WHERE {TO_REVIEW}) AS review,
-           count(*) FILTER (WHERE {APPLICATIONS}) AS applications,
-           count(*) FILTER (WHERE {SCREENED_OUT}) AS screened_out,
-           count(*) FILTER (WHERE {SKIPPED}) AS skipped
-    {JOBS} WHERE {CANONICAL_JOB}
+    SELECT review, applications, screened_out, skipped
+    FROM (
+        SELECT count(*) FILTER (WHERE {TO_REVIEW}) AS review,
+               count(*) FILTER (WHERE {SCREENED_OUT}) AS screened_out
+        {JOBS}
+        WHERE {CANONICAL_JOB} AND {INBOX_CANDIDATE}
+    ) inbox
+    CROSS JOIN (
+        SELECT count(*) FILTER (WHERE {APPLICATIONS}) AS applications,
+               count(*) FILTER (WHERE {SKIPPED}) AS skipped
+        FROM jobs j
+        WHERE {CANONICAL_JOB} AND {DECIDED}
+    ) decisions
 """
 
 
