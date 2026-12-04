@@ -30,7 +30,7 @@ from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-role-level-preference"
+POLICY = "2026-12-primary-work-ownership"
 WORKSPACE_BASELINE_VERSION = 4
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 CONTROL_MIGRATIONS = (MIGRATIONS_DIR / "control_v1.sql", MIGRATIONS_DIR / "control_v2.sql")
