@@ -20,6 +20,12 @@ export function signupMode(mode: string | null | undefined) {
   if (mode === 'invite' || (mode === 'register' && openSignupEnabled())) return mode;
 }
 
+export type SignupMode = NonNullable<ReturnType<typeof signupMode>>;
+
+export function signupPath(mode: SignupMode) {
+  return `/sign-in?mode=${mode}`;
+}
+
 export function enabledSocialProviders() {
   const enabled = (process.env.ROLEWATCH_SOCIAL_PROVIDERS ?? 'google')
     .split(',')
@@ -27,11 +33,7 @@ export function enabledSocialProviders() {
   return socialProviders.filter(({ id }) => enabled.includes(id));
 }
 
-const authId = '[a-f0-9-]{36}';
-export const authPopupId = new RegExp(`^${authId}$`);
-export const authState = new RegExp(
-  `^rolewatch\\.(hosted|social)\\.(sign-in|invite|register)\\.${authId}(?:\\.(${authId}))?$`,
-);
+export const authState = /^rolewatch\.(hosted|social)\.(?:sign-in|invite|register)\.[a-f0-9-]{36}$/;
 
 export function authVerifierCookie(state: string, callback: URL) {
   const secure = callback.protocol === 'https:';

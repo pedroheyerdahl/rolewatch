@@ -290,23 +290,37 @@ textarea {
   min-height: 44px;
   text-underline-offset: 3px;
 }
-.invite-request-form {
+.entry-form {
   margin-top: 20px;
   text-align: left;
 }
-.invite-request-form label {
+.entry-form label {
   display: grid;
   gap: 5px;
   font-size: var(--text-control);
   font-weight: 600;
 }
-.invite-request-form input {
+.entry-form input {
   min-height: 44px;
   font-size: 16px;
   font-weight: 400;
 }
-.invite-request-form .error {
+.entry-form .error {
   margin-top: 8px;
+}
+.signup-form,
+.signup-name {
+  display: grid;
+  gap: 12px;
+}
+.signup-name {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.signup-form input {
+  width: 100%;
+}
+.sign-in-panel > p strong {
+  overflow-wrap: anywhere;
 }
 .sign-in-back {
   display: inline-flex;

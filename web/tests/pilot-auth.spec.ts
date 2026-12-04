@@ -76,78 +76,37 @@ async function signIn(page: Page) {
 test.describe('desktop Google signup', () => {
   test.use({ isMobile: false, hasTouch: false, viewport: { width: 1280, height: 860 } });
 
-  async function openGoogleChooser(page: Page, verifyEmail = false) {
-    await page.context().setExtraHTTPHeaders({
-      'x-fixture-google-chooser': '1',
-      ...(verifyEmail && { 'x-fixture-verify-email': '1' }),
-    });
+  test('keeps the Google chooser and hosted verification in the same tab', async ({ page }) => {
+    await page.context().setExtraHTTPHeaders({ 'x-fixture-auth': 'verify-google' });
     await page.goto('/auth/start?mode=sign-up');
-    const google = page.getByRole('link', { name: 'Continue with Google' });
-    await google.locator('img').evaluate((icon: HTMLImageElement) => icon.decode());
-    const [popup] = await Promise.all([page.context().waitForEvent('page'), google.click()]);
-    return popup;
-  }
-
-  test('hosted verification finishes in the original Rolewatch tab', async ({ page }) => {
-    const popup = await openGoogleChooser(page, true);
-    const hosted = popup.waitForRequest((request) => {
+    await page.getByRole('link', { name: 'Continue with Google' }).click({ noWaitAfter: true });
+    await expect(page.getByRole('link', { name: 'Use pilot account' })).toBeVisible();
+    const hosted = page.waitForRequest((request) => {
       const url = new URL(request.url());
       return (
         url.pathname === '/user_management/authorize' &&
         url.searchParams.get('provider') === 'authkit'
       );
     });
-    await popup.getByRole('link', { name: 'Use pilot account' }).click({ noWaitAfter: true });
-    expect(new URL((await hosted).url()).searchParams.get('screen_hint')).toBe('sign-up');
+    await page.getByRole('link', { name: 'Use pilot account' }).click({ noWaitAfter: true });
+    expect(new URL((await hosted).url()).searchParams.get('screen_hint')).toBe('sign-in');
     await expect(page).toHaveURL('/app');
-    await expect.poll(() => popup.isClosed()).toBe(true);
+    expect(page.context().pages()).toEqual([page]);
     expect(
       (await page.context().cookies()).some((cookie) => cookie.name.includes('rolewatch.')),
     ).toBe(false);
-  });
-
-  test('only the current Google chooser can sign in to Rolewatch', async ({ page }) => {
-    const oldPopup = await openGoogleChooser(page);
-    const oldCallback = await oldPopup
-      .getByRole('link', { name: 'Use pilot account' })
-      .getAttribute('href');
-    await page.request.get(oldCallback!, { maxRedirects: 0 });
-    expect((await page.request.get('/app', { maxRedirects: 0 })).status()).toBe(307);
-
-    await page.bringToFront();
-    await page.getByRole('link', { name: 'Continue with Google' }).click();
-    expect(page.context().pages()).toEqual([page, oldPopup]);
-    const [retry] = await Promise.all([
-      page.context().waitForEvent('page'),
-      page.getByRole('button', { name: 'Start Google sign-in again' }).click(),
-    ]);
-    const abandoned = oldPopup.isClosed() ? await page.context().newPage() : oldPopup;
-    await abandoned.goto(oldCallback!);
-    expect((await page.request.get('/app', { maxRedirects: 0 })).status()).toBe(307);
-    await retry.getByRole('link', { name: 'Use pilot account' }).click({ noWaitAfter: true });
-    await expect(page).toHaveURL('/app');
-    await expect.poll(() => retry.isClosed()).toBe(true);
-  });
-
-  test('signs in in the current tab when popups are blocked', async ({ page }) => {
-    await page.addInitScript(() => {
-      window.open = () => null;
-    });
-    await signIn(page);
-    await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
   });
 });
 
 test('an invitation opens Rolewatch with the configured sign-up methods', async ({ page }) => {
   await page.goto('/auth/start?mode=sign-up');
   await expect(page).toHaveURL('/sign-in?mode=invite');
-  await expect(page.getByRole('heading', { name: 'Sign up for Rolewatch' })).toBeVisible();
+  await expect(page.getByLabel('Confirm password')).toBeVisible();
   for (const [label, provider] of [
     ['Google', 'GoogleOAuth'],
     ['Microsoft', 'MicrosoftOAuth'],
     ['LinkedIn', 'LinkedInOAuth'],
     ['Apple', 'AppleOAuth'],
-    ['email', 'authkit'],
   ]) {
     const href = await page
       .getByRole('link', { name: `Continue with ${label}` })
@@ -155,8 +114,98 @@ test('an invitation opens Rolewatch with the configured sign-up methods', async 
     const start = await page.request.get(href!, { maxRedirects: 0 });
     const authorization = new URL(start.headers().location).searchParams;
     expect(authorization.get('provider')).toBe(provider);
-    expect(authorization.get('screen_hint')).toBe(provider === 'authkit' ? 'sign-up' : null);
+    expect(authorization.get('screen_hint')).toBeNull();
   }
+});
+
+test('hosted password sign-in still works for an existing workspace', async ({ page }) => {
+  await page.context().setExtraHTTPHeaders({ 'x-fixture-auth': 'existing-password' });
+  await page.goto('/sign-in');
+  await page.getByRole('link', { name: 'Continue with email' }).click();
+  await expect(page).toHaveURL('/app');
+});
+
+test('a new hosted password user finishes registration on Rolewatch', async ({ page }) => {
+  await page.context().setExtraHTTPHeaders({ 'x-fixture-auth': 'new-password' });
+  await page.goto('/sign-in');
+  await page.getByRole('link', { name: 'Continue with email' }).click();
+  await expect(page).toHaveURL('/sign-in?mode=invite&problem=password-confirmation');
+  expect((await page.request.get('/app', { maxRedirects: 0 })).status()).toBe(307);
+  expect((await page.context().cookies()).some((cookie) => cookie.name === 'wos-session')).toBe(
+    false,
+  );
+  await fillSignupDetails(page, 'hosted@example.test');
+  await submitSignupPasswords(page, 'Different password', 'Fixture password 74!');
+  await expect(page.getByRole('main').getByRole('alert')).toHaveText('Passwords must match.');
+  await submitSignupPasswords(page);
+  await expect(page).toHaveURL('/app');
+});
+
+async function fillSignupDetails(page: Page, email: string) {
+  await page.getByLabel('First name').fill('Pilot');
+  await page.getByLabel('Last name').fill('Tester');
+  await page.getByLabel('Email address').fill(email);
+}
+
+async function submitSignupPasswords(
+  page: Page,
+  password = 'Fixture password 74!',
+  confirmation = password,
+) {
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByLabel('Confirm password').fill(confirmation);
+  await page.getByRole('button', { name: 'Create account' }).click();
+}
+
+test('an invited email user corrects a rejected password and verifies before signing in', async ({
+  page,
+}) => {
+  await page.goto('/auth/start?mode=sign-up');
+  await fillSignupDetails(page, 'signup@example.test');
+  await submitSignupPasswords(page, 'weak');
+  await expect(page.getByRole('main').getByRole('alert')).toHaveText(
+    'Choose a stronger password and try again.',
+  );
+  await submitSignupPasswords(page);
+  await expect(page.getByRole('heading', { name: 'Verify your email' })).toBeVisible();
+  expect((await page.request.get('/app', { maxRedirects: 0 })).status()).toBe(307);
+  await page.reload();
+  await expect(page.getByText('signup@example.test')).toBeVisible();
+  await page.getByLabel('Verification code').fill('000000');
+  await page.getByRole('button', { name: 'Verify email' }).click();
+  await expect(page.getByRole('main').getByRole('alert')).toHaveText(
+    'That code is incorrect or expired.',
+  );
+  await page.getByLabel('Verification code').fill('123456');
+  await page.getByRole('button', { name: 'Verify email' }).click();
+  await expect(page).toHaveURL('/app');
+  await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+});
+
+test('a verified signup stays signed out if workspace admission is denied', async ({ page }) => {
+  await page.goto('/auth/start?mode=sign-up');
+  await fillSignupDetails(page, 'uninvited@example.test');
+  await submitSignupPasswords(page);
+  await page.getByLabel('Verification code').fill('123456');
+  await page.getByRole('button', { name: 'Verify email' }).click();
+  await expect(page).toHaveURL('/sign-in?mode=invite&problem=invite');
+  expect((await page.context().cookies()).some((cookie) => cookie.name === 'wos-session')).toBe(
+    false,
+  );
+  expect((await page.request.get('/app', { maxRedirects: 0 })).status()).toBe(307);
+});
+
+test('email verification handles the WorkOS resend limit', async ({ page }) => {
+  await page.goto('/auth/start?mode=sign-up');
+  await fillSignupDetails(page, 'resend@example.test');
+  await submitSignupPasswords(page);
+  const resend = page.getByRole('button', { name: 'Send a new code' });
+  await resend.click();
+  await expect(page.getByRole('status')).toHaveText('We sent a new code.');
+  await resend.click();
+  await expect(page.getByRole('main').getByRole('alert')).toHaveText(
+    'Too many codes requested. Try again shortly.',
+  );
 });
 
 test('the auth start route rejects other providers', async ({ request }) => {

@@ -65,6 +65,17 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
     assert pilot_client.post("/api/admin/invitations/cancel", headers=alice, json=legacy).json() == {"canceled": True}
 
 
+def test_existing_only_sign_in_leaves_an_invitation_pending(pilot_client, token):
+    headers = token()
+    store.allow_workspace_email("alice@example.test")
+    existing_only = "/api/session/existing"
+
+    assert pilot_client.get(existing_only, headers=headers).status_code == 412
+    assert store.workspace_id_for_subject("user_alice") is None
+    assert pilot_client.get("/api/session", headers=headers).status_code == 200
+    assert pilot_client.get(existing_only, headers=headers).status_code == 200
+
+
 def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     store.allow_workspace_email("alice@example.test")

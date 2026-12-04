@@ -20,7 +20,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from .telemetry import context, event, stage
 from . import resume, screening_runs
-from .auth import authenticated_workspace, is_admin, pilot_enabled, workos_config
+from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, pilot_enabled, workos_config
 from .collector import watchable_board
 from .config import (DAILY_SCREENING_CALLS, model_configured, open_signup_cap,
                      provider_call_limit, validate_pilot_limits)
@@ -215,6 +215,7 @@ def health():
     return {"ok": True}
 
 
+@app.get(EXISTING_SESSION_PATH)
 @app.get("/api/session")
 def session():
     if not pilot_enabled():

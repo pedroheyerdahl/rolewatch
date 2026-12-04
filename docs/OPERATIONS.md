@@ -11,7 +11,7 @@ Run hosted operator commands inside the Railway environment.
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | Optional `ROLEWATCH_JEV_SHADOW=1` to capture samples for Jev replay |
-| Web | `API_ORIGIN` pointing to FastAPI and a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters |
+| Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
 
@@ -21,10 +21,15 @@ In WorkOS, enable **Authentication → Features → Sign-up** so invitees can
 create their accounts. In invite-only mode, Rolewatch creates workspaces only
 for approved email addresses.
 
-Under **Authentication → Methods**, enable **Email + Password**. AuthKit handles
-email verification for new signups. If no organization uses enterprise SSO,
+Under **Authentication → Methods**, enable **Email + Password** and keep WorkOS
+verification emails enabled. New password users confirm their password on
+Rolewatch before it creates a workspace. Hosted AuthKit can still sign in
+existing workspace members and handle social sign-in challenges.
+If no organization uses enterprise SSO,
 disable **Enterprise SSO in AuthKit** to remove **Continue with SSO** from the
 hosted page used for email sign-in.
+
+Deploy the API before the web service when introducing this signup flow.
 
 Under **Authentication → Providers**, configure [Google](https://workos.com/docs/integrations/google-oauth),
 [Microsoft](https://workos.com/docs/integrations/microsoft-oauth),
