@@ -40,8 +40,8 @@ Pending board postings are verified automatically in a batch after
 the search steps. Use their titles and excerpts to refine queries.
 Use inspections for careers indexes, employer sites, reposts with plausible original links,
 Hacker News leads, and Jobgether matches. The page reader can follow links and verify the actual publisher.
-Keep your queries broad across employers. Use the last searches and inspection states to change queries
-when results repeat or miss the intended work.
+Use the last searches and inspection states to find original postings for promising unresolved leads
+and search for wanted work that earlier queries missed. Treat repeated reposts as one lead.
 Work sought is defined by skills and avoid. Titles are search vocabulary only.
 Cover the different kinds of wanted work and use role-specific, focused queries.
 Prefer current exact applications on job boards or an employer careers domain. If
@@ -365,6 +365,8 @@ def run_search_agent(run_id, receipts):
             break
         with db() as conn:
             check_run_cancelled(conn, run_id)
+        if monotonic() >= deadline:
+            break
         urls = choose_leads(rows, step.inspect, inspections_left)
         lookup_ids = [i for i in dict.fromkeys(step.resolve_jobgether) if i in offers][:lookups_left]
         searches = next_searches(step.queries, previous_searches, searches_left, rows=rows)

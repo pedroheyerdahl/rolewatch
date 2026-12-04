@@ -279,6 +279,18 @@ def test_discovery_stops_when_model_repeats_a_query(search_stack, monkeypatch, c
     assert [r["id"] for r in sources if r["id"].startswith("agent:")] == ["agent:step:00", "agent:done"]
 
 
+def test_discovery_does_not_start_searches_after_the_planning_deadline(search_stack, monkeypatch, conn):
+    client, calls = search_stack
+    deadline = config.DISCOVERY_MAX_SECONDS
+    clock = iter((0, deadline - 1, deadline))
+    monkeypatch.setattr(discovery, "monotonic", lambda: next(clock, deadline))
+
+    worker.process_run(start_search(client, conn))
+
+    assert len(calls["steps"]) == 1
+    assert calls["searches"] == []
+
+
 def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypatch, conn):
     client, _ = search_stack
     run = start_search(client, conn)
@@ -562,14 +574,17 @@ def test_automatic_board_verification_resumes_from_pending_leads(search_stack, m
 
 
 def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(search_stack, monkeypatch, conn):
-    import json
     from threading import Barrier
-    from types import SimpleNamespace
 
     client, _ = search_stack
     run = start_search(client, conn)
     barrier = Barrier(2, timeout=5)
     calls = []
+    previous = [
+        {"id": f"agent:step:{index:02}", "state": "ok",
+         "searches": [{"query": f"Previous search {index}", "domains": [], "seen": 0}]}
+        for index in range(8)
+    ]
 
     def search(query, *, open_web, **_):
         calls.append((query, open_web))
@@ -578,44 +593,36 @@ def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(sea
             raise exa_client.ExaError("Exa search timed out")
         return LEADS
 
-    def decide(messages):
-        data = json.loads(messages[-1][1])
-        if len(data["previous_searches"]) > 1:
-            raise RuntimeError("Worker interrupted")
-        return discovery.DiscoveryStep(queries=[
+    model = Mock()
+    decide = model.with_structured_output.return_value.invoke
+    decide.side_effect = [
+        discovery.DiscoveryStep(queries=[
             discovery.DiscoveryQuery(scope="boards", query="Remote data platform roles"),
             discovery.DiscoveryQuery(scope="web", query="Remote data infrastructure roles"),
-        ], inspect=[])
-
-    def set_agent(decide):
-        monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k:
-                            SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=decide)))
-
+        ], inspect=[]),
+        RuntimeError("Worker interrupted"),
+        discovery.DiscoveryStep(queries=[], inspect=[]),
+    ]
+    monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k: model)
     monkeypatch.setattr(exa, "search", search)
-    set_agent(decide)
-    previous = {"id": "agent:step:00", "state": "ok",
-                "searches": [{"query": "Previous search", "domains": [], "seen": 0}]}
+    run = conn.execute("UPDATE runs SET sources=%s WHERE id=%s RETURNING *", (Jsonb(previous), run["id"])).fetchone()
     with pytest.raises(RuntimeError, match="Worker interrupted"):
-        discovery.run_search_agent(run["id"], [previous])
+        worker.process_run(run)
 
-    saved = conn.execute("SELECT sources FROM runs WHERE id=%s", (run["id"],)).fetchone()["sources"]
+    saved = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
     assert sorted(calls) == [("Remote data infrastructure roles", True), ("Remote data platform roles", False)]
     assert conn.execute("SELECT count(*) AS n FROM discovery_leads WHERE run_id=%s",
                         (run["id"],)).fetchone()["n"] == 2
 
-    def finish(messages):
-        data = json.loads(messages[-1][1])
-        assert data["searches_left"] == 5
-        assert [(s["query"], s["seen"], s["error"]) for s in data["previous_searches"]] == [
-            ("Previous search", 0, None),
-            ("Remote data platform roles", 2, None),
-            ("Remote data infrastructure roles", 0, "Exa search timed out"),
-        ]
-        return discovery.DiscoveryStep(queries=[], inspect=[])
-
-    set_agent(finish)
-    discovery.run_search_agent(run["id"], saved)
+    worker.process_run(saved)
+    assert decide.call_count == 3
     assert len(calls) == 2
+    data = json.loads(decide.call_args.args[0][-1][1])
+    assert data["searches_left"] == 14
+    assert [(s["query"], s["seen"], s["error"]) for s in data["previous_searches"][-2:]] == [
+        ("Remote data platform roles", 2, None),
+        ("Remote data infrastructure roles", 0, "Exa search timed out"),
+    ]
 
 
 def test_search_saves_an_opening_with_careers_links_and_no_company_profile(search_stack, monkeypatch, conn):
