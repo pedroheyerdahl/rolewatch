@@ -3,7 +3,10 @@ import { expect, test, type Page } from '@playwright/test';
 const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
 
-test('pilot protects private pages and APIs before any browser session', async ({ request }) => {
+test('pilot protects private pages and APIs before any browser session', async ({
+  request,
+  baseURL,
+}) => {
   for (const path of ['/inbox', '/stats', '/settings', '/admin']) {
     const workspace = await request.get(path, { maxRedirects: 0 });
     expect(workspace.status()).toBe(307);
@@ -22,8 +25,20 @@ test('pilot protects private pages and APIs before any browser session', async (
     expect(response.status()).toBe(401);
     expect(response.headers()['cache-control']).toContain('no-store');
   }
+  const upload = await request.post('/api/profile/resume/preview', {
+    headers: { Origin: new URL(baseURL!).origin, 'Content-Type': 'text/plain' },
+    data: 'Résumé text',
+  });
+  expect(upload.status()).toBe(401);
   const clip = '/landing/light-desktop.mp4';
-  for (const path of ['/inbox', '/auth/callback', '/privacy', '/contact', clip]) {
+  for (const path of [
+    '/inbox',
+    '/auth/callback',
+    '/privacy',
+    '/contact',
+    '/api/profile/resume/preview',
+    clip,
+  ]) {
     const response = await request.post(path, { headers: { Origin: 'https://other.example' } });
     expect(response.status()).toBe(403);
   }
@@ -173,6 +188,33 @@ test('an existing user can sign in with email and return to sign-in after logout
   await page.getByRole('button', { name: 'Log out' }).click();
   await expect(page).toHaveURL('/sign-in');
   await expect(page.getByRole('link', { name: 'Continue with email' })).toBeVisible();
+});
+
+test('limits concurrent résumé previews while serving other requests', async ({ page }) => {
+  await signIn(page);
+  const origin = new URL(page.url()).origin;
+  const preview = (client: number) =>
+    page.request.post('/api/profile/resume/preview', {
+      headers: { Origin: origin, 'Content-Type': 'text/plain', 'X-Real-IP': `192.0.2.${client}` },
+      data: 'Résumé text',
+    });
+
+  const sameClient = Promise.all(Array.from({ length: 5 }, () => preview(1)));
+  expect((await page.request.get('/api/session/access')).status()).toBe(200);
+  const uploads = await sameClient;
+  expect(uploads.map((response) => response.status()).sort()).toEqual([200, 200, 200, 200, 429]);
+  expect(await uploads.find((response) => response.ok())?.json()).toEqual({
+    preview: 'Résumé text',
+  });
+  expect(await uploads.find((response) => response.status() === 429)?.json()).toEqual({
+    detail: 'Too many résumé uploads are in progress. Try again shortly.',
+  });
+
+  const allClients = await Promise.all(Array.from({ length: 17 }, (_, i) => preview(i + 1)));
+  expect(allClients.map((response) => response.status()).sort()).toEqual([
+    ...Array(16).fill(200),
+    429,
+  ]);
 });
 
 test('a new hosted password user finishes registration on Rolewatch', async ({ page }) => {

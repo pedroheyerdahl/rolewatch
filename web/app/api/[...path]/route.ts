@@ -8,8 +8,6 @@ export const runtime = 'nodejs';
 
 type RouteContext = { params: Promise<{ path: string[] }> };
 
-const MAX_RESUME_BYTES = 5 * 1024 * 1024;
-
 async function proxy(request: NextRequest, context: RouteContext) {
   const requestId = crypto.randomUUID();
   const responseHeaders = { 'cache-control': 'no-store', 'x-request-id': requestId };
@@ -50,18 +48,6 @@ async function proxy(request: NextRequest, context: RouteContext) {
         );
       }
       headers.set('authorization', `Bearer ${session.accessToken}`);
-    }
-    if (
-      request.method === 'POST' &&
-      upstreamPath === 'profile/resume/preview' &&
-      Number(request.headers.get('content-length')) > MAX_RESUME_BYTES
-    ) {
-      status = 413;
-      reason = 'resume_too_large';
-      return Response.json(
-        { detail: 'Choose a résumé file that is 5 MB or smaller.' },
-        { status, headers: responseHeaders },
-      );
     }
     const contentType = request.headers.get('content-type');
     const accept = request.headers.get('accept');
