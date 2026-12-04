@@ -484,6 +484,7 @@
 }
 .tag.skipped,
 .tag.unknown,
+.tag.closed,
 .tag.declined {
   background: var(--status-neutral-surface);
   color: var(--status-neutral-ink);
@@ -679,6 +680,7 @@ blockquote {
   }
   .job-detail-heading {
     justify-content: flex-start;
+    flex-wrap: wrap;
     gap: 8px;
   }
   .job-detail-heading .tag {
