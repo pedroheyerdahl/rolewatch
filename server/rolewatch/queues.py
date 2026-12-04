@@ -4,8 +4,7 @@ COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 CANONICAL_JOB = "j.duplicate_of IS NULL"
 OPEN = """j.status='Not applied yet' AND EXISTS
           (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)"""
-AUTOMATED = """j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_user', 'false') <> 'true'
-               AND COALESCE(a.review->>'decision', '') <> 'decline'"""
+AUTOMATED = "j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_user', 'false') <> 'true'"
 LOCATION_SCOPE = "COALESCE(a.result->>'location_scope', j.posting->>'location_scope')"
 MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
 NOT_BLOCKED = f"""NOT EXISTS (

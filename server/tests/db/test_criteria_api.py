@@ -117,6 +117,7 @@ def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
     request = {key: drafted[key] for key in (
         "filename", "work_history", "work_source_quotes", "education", "certifications", "languages",
     )}
+    request["candidates"] = drafted["unassigned_candidates"]
     response = api_client.put("/api/profile/resume", json=request)
     assert response.status_code == 200, response.text
     first = response.json()
@@ -157,7 +158,7 @@ def test_resume_dismissal_preserves_unreviewed_and_manual_skills(api_client):
     path = "/api/profile/resume"
     assert api_client.put(path, json={"skills": ["Python", "SQL"]}).status_code == 200
 
-    response = api_client.put(path, json={"candidates": [], "dismissed_skills": ["python", "rust"]})
+    response = api_client.put(path, json={"dismissed_skills": ["python", "rust"]})
     assert response.status_code == 200
     saved = api_client.get("/api/profile").json()
     assert {fact["text"] for fact in saved["facts"]} == {"Skill: Rust", "Skill: SQL"}

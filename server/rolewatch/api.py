@@ -376,7 +376,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                 params: dict = Depends(job_filters)):
     recommended = params["queue"] == "review" and sort == "recommended"
     params.update(limit=limit + int(separate_counts), offset=offset, sort=sort, recommended=recommended)
-    # Already-open web clients still expect the total in this response.
+    # Remove the unflagged response after pilot users have refreshed or closed their pre-#131 tabs.
     total_column = "" if separate_counts else "(SELECT count(*) FROM matching) AS total,"
     with db() as conn:
         rows = conn.execute(f"""
@@ -419,7 +419,7 @@ def jobs_metadata(scope: Literal["combined", "filtered", "queues"] = "combined",
         if scope == "queues":
             return {"totals": conn.execute(JOB_QUEUE_COUNTS).fetchone()}
 
-        # The default is still used by web clients open during a rollout.
+        # Retire combined metadata with the unflagged browse response for pre-#131 tabs.
         count_column = (
             "(SELECT count(*) FROM choices WHERE title_ok AND place_ok AND status_ok) AS total"
             if scope == "filtered"
@@ -1161,7 +1161,7 @@ async def create_resume_preview(request: Request):
         phase = "preview"
         with stage("resume_preview"):
             draft = await run_in_threadpool(preview_resume, text, filename)
-        # Older open browser tabs expect an array when they render the draft.
+        # Remove this field after pilot users have refreshed or closed their pre-#134 tabs.
         return {**draft, "unassigned_candidates": []}
     except RuntimeError as exc:
         request.state.reason = "resume_dependency_unavailable"
@@ -1173,6 +1173,7 @@ async def create_resume_preview(request: Request):
 
 @app.put("/api/profile/resume")
 def save_resume(request: resume.ResumeImport):
+    # Reject stale drafts before saving can silently discard their standalone experience.
     if request.candidates:
         raise HTTPException(422, "This résumé draft is from an older version. Refresh the page and autofill it again.")
     with db() as conn:
