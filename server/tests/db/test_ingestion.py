@@ -43,9 +43,9 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     worker.assess(first, None)
 
-    saved = conn.execute("SELECT extract(epoch FROM retry_at-now()) AS delay FROM assessments WHERE version=%s",
+    saved = conn.execute("SELECT extract(epoch FROM retry_at-now()) AS delay,budget_deferred FROM assessments WHERE version=%s",
                          (first["version"],)).fetchone()
-    assert saved["delay"] == delay
+    assert saved == {"delay": delay, "budget_deferred": False}
     if delay:
         other = {**POSTING, "key": "fixture:unrelated", "title": "Data Engineer", "url": "https://example.test/another-posting"}
         assert version_posting(conn, other, profile, run_id)
@@ -302,7 +302,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         if quota == "workspace":
             monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
         else:
-            limit = paid_usage.PaidUsageLimit("openai", date(2026, 1, 1))
+            limit = paid_usage.PaidUsageLimit("Daily OpenAI limit reached.", date(2026, 1, 1))
             monkeypatch.setattr(paid_usage, "reserve_call", Mock(side_effect=[None, limit]))
     assert api_client.put("/api/criteria", json={
         "residence": "BR", "salary_minimum": 110_000, "skills": ["Build production agent systems"],
@@ -424,10 +424,14 @@ def test_profile_edit_reuses_role_and_arrangement_exclusions_but_rechecks_qualif
     )} == {posting_id(POSTING): "profile", posting_id(outside_role): "criteria", posting_id(onsite): "criteria"}
     if legacy:
         conn.execute("UPDATE assessments SET result=result-'exclusion_basis'")
+        # Older results could label the role as off-target while citing the candidate's experience.
+        conn.execute("UPDATE assessments SET result=jsonb_set(result,'{evidence,0,fact_ids}','[\"agents\"]') WHERE job_id=%s",
+                     (posting_id(outside_role),))
 
     profile["facts"][0]["text"] = "Built and operated agent systems."
     assert api_client.put("/api/profile", json=profile).status_code == 200
-    assert [task["job_id"] for task in screening_runs.claim_assessments(conn)] == [posting_id(POSTING)]
+    expected = {posting_id(POSTING), posting_id(outside_role)} if legacy else {posting_id(POSTING)}
+    assert {task["job_id"] for task in screening_runs.claim_assessments(conn)} == expected
     openings = api_client.get("/api/jobs/browse", params={"queue": "screened_out"}).json()["jobs"]
     arrangement = next(job for job in openings if job["id"] == posting_id(onsite))
     assert (arrangement["screening_stage"], arrangement["reason"]) == ("geography", graph.ARRANGEMENT_CONFLICT_REASON)
@@ -444,7 +448,7 @@ def test_screening_budget_is_atomic_and_scoped_to_the_workspace(disposable_datab
     def try_reserving(_):
         try:
             worker.reserve_screening_call()
-        except worker.ScreeningBudgetExhausted:
+        except worker.PaidUsageLimit:
             return False
         return True
 
@@ -995,7 +999,7 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
         return conn.execute("SELECT state,sources FROM runs WHERE id=%s", (run,)).fetchone()
 
     def shared_limit(_provider):
-        raise paid_usage.PaidUsageLimit("openai", date(2026, 1, 1))
+        raise paid_usage.PaidUsageLimit("Daily OpenAI limit reached.", date(2026, 1, 1))
 
     with monkeypatch.context() as budget:
         if quota == "shared":

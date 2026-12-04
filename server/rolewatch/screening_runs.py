@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from .graph import ScreeningBudgetExhausted
 from .paid_usage import PaidUsageLimit
 from .queues import CANONICAL_JOB
 from .source_http import retry_after_seconds
@@ -248,7 +247,7 @@ def supersede_assessment(conn, task):
 
 def record_assessment_failure(conn, task, exc):
     _lock_assessment_run(conn, task)
-    budget_deferred = isinstance(exc, (ScreeningBudgetExhausted, PaidUsageLimit))
+    budget_deferred = isinstance(exc, PaidUsageLimit)
     if budget_deferred or isinstance(exc, WorkspaceBlocked):
         retry_at = exc.retry_at if budget_deferred else None
         conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s

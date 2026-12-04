@@ -1,15 +1,12 @@
 from contextlib import nullcontext
 from concurrent.futures import CancelledError
-from datetime import datetime, timedelta
-import json
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from rolewatch import api, collector, discovery_leads, graph, screening_runs, store, worker
+from rolewatch import api, collector, discovery_leads, screening_runs, store, worker
 from rolewatch.boards import workday
-from rolewatch.paid_usage import PaidUsageLimit
 from rolewatch.store import add_source, digest, enqueue_run, profile_data, record_presence, record_status, version_posting
 
 from tests.search_fixtures import POSTING, queue_discovery_leads, verify_discovery_leads
@@ -111,73 +108,6 @@ def test_hosted_pause_waits_for_the_worker_that_supports_it(disposable_database,
 
         ownership.execute("SELECT pg_advisory_lock(%s)", (store.SCREENING_PAUSE_READY_LOCK,))
         assert client.put(path, json={"paused": True}).status_code == 200
-
-
-@pytest.mark.parametrize("workspace_share", [False, True], ids=["pilot", "workspace"])
-def test_budget_deferrals_wait_until_the_saved_retry_time(
-    api_client, conn, profile, search_connections, monkeypatch, workspace_share, capsys,
-):
-    run_id = enqueue_run(conn, "live")
-    provider = {**POSTING, "key": "fixture:provider"}
-    workspace = {**POSTING, "key": "fixture:workspace"}
-    provider_id, workspace_id = [store.posting_id(job) for job in (provider, workspace)]
-    assert version_posting(conn, provider, profile, run_id)
-    screening_runs.settle_run(conn, run_id, collected=True)
-    record_presence(conn, "budget-board", [provider_id])
-    day = conn.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
-    provider_limit = PaidUsageLimit("openai", day, workspace_share=workspace_share)
-    provider_limit.retry_at += timedelta(minutes=5)
-
-    def stop_at_provider_limit(*_):
-        raise provider_limit
-
-    with monkeypatch.context() as provider_model:
-        provider_model.setattr(graph, "structured_model", lambda *_, **__: None)
-        provider_model.setattr(graph, "invoke_openai", stop_at_provider_limit)
-        provider_model.setattr(worker, "process_assessment", lambda *_: graph.invoke_screening(None, "", {}))
-        task, = screening_runs.claim_assessments(conn)
-        worker.assess(task, None)
-
-    assert version_posting(conn, workspace, profile, run_id)
-    record_presence(conn, "budget-board", [provider_id, workspace_id])
-    conn.execute("UPDATE screening_usage SET used=%s", (worker.DAILY_SCREENING_CALLS,))
-    monkeypatch.setattr(worker, "process_assessment", lambda task, _: worker.reserve_screening_call(task["version"]))
-    task, = screening_runs.claim_assessments(conn)
-    assert task["job_id"] == workspace_id
-    worker.assess(task, None)
-
-    reset_at = conn.execute("SELECT date_trunc('day', now(), 'UTC')+interval '24 hours' AS at").fetchone()["at"]
-    deferred = conn.execute("SELECT job_id,state,attempts,error,retry_at FROM assessments").fetchall()
-    assert {row["job_id"]: (row["state"], row["attempts"], row["retry_at"]) for row in deferred} == {
-        provider_id: ("queued", 0, provider_limit.retry_at),
-        workspace_id: ("queued", 0, reset_at),
-    }
-    assert screening_runs.claim_work(conn) == (None, [])
-    mixed, = api_client.get("/api/runs").json()
-    assert mixed["phase"] == "screening"
-    assert (mixed["screening_budget_deferred"], mixed["pending_assessments"]) == (2, 2)
-    assert datetime.fromisoformat(mixed["screening_resumes_at"]) == reset_at
-    stages = [(entry["stage"], entry["level"], entry["outcome"])
-              for entry in map(json.loads, capsys.readouterr().out.splitlines()) if entry["message"] == "stage_completed"]
-    assert stages == [("model_call", "info", "deferred"), ("assessment", "info", "deferred"),
-                      ("assessment", "info", "deferred")]
-
-    conn.execute("UPDATE screening_usage SET day=day-1")
-    conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (workspace_id,))
-    available, = api_client.get("/api/runs").json()
-    assert available["screening_budget_deferred"] == 1
-    assert datetime.fromisoformat(available["screening_resumes_at"]) == provider_limit.retry_at
-    resumed, = screening_runs.claim_assessments(conn)
-    assert resumed["job_id"] == workspace_id
-    assert resumed["attempts"] == 1
-    screening_runs.record_assessment_failure(conn, resumed, TimeoutError("Request timed out"))
-
-    conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (provider_id,))
-    run, = api_client.get("/api/runs").json()
-    assert (run["screening_budget_deferred"], run["screening_resumes_at"]) == (0, None)
-    resumed, = screening_runs.claim_assessments(conn)
-    assert resumed["job_id"] == provider_id
-    assert resumed["attempts"] == 1
 
 
 @pytest.mark.parametrize("exhausted_today", [True, False], ids=["current-day", "past-day"])

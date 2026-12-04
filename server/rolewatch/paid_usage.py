@@ -49,14 +49,9 @@ class PaidUsageLimit(Exception):
     status_code = 429
     work_deferred = True
 
-    def __init__(self, provider, day, *, workspace_share=False):
-        super().__init__(self.message_for(provider, workspace_share=workspace_share))
+    def __init__(self, message, day):
+        super().__init__(message)
         self.retry_at = datetime.combine(day + timedelta(days=1), time(), timezone.utc)
-
-    @staticmethod
-    def message_for(provider, *, workspace_share=False):
-        scope = "This workspace" if workspace_share else "Rolewatch"
-        return f"{scope} reached its daily {provider} call limit. Try again after midnight UTC."
 
 
 def reserve_call(provider):
@@ -78,11 +73,13 @@ def reserve_call(provider):
                     (SELECT count(*) FROM rolewatch_control.workspaces) AS workspaces
                 FROM rolewatch_control.provider_usage WHERE provider=%s AND day=%s""",
                 (workspace, provider, day)).fetchone()
-            if usage["total"] >= limit:
-                raise PaidUsageLimit(provider, day)
             seats = max(usage["workspaces"], open_signup_cap() or 1)
-            if usage["workspace_calls"] >= max(1, limit // seats):
-                raise PaidUsageLimit(provider, day, workspace_share=True)
+            shared_limit_reached = usage["total"] >= limit
+            if shared_limit_reached or usage["workspace_calls"] >= max(1, limit // seats):
+                scope = "Rolewatch" if shared_limit_reached else "This workspace"
+                raise PaidUsageLimit(
+                    f"{scope} reached its daily {provider} call limit. Try again after midnight UTC.", day,
+                )
         conn.execute("""INSERT INTO rolewatch_control.provider_usage(workspace_id,day,provider,calls)
             VALUES (%s,%s,%s,1) ON CONFLICT (workspace_id,day,provider)
             DO UPDATE SET calls=provider_usage.calls+1""", (workspace, day, provider))

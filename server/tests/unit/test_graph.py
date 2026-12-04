@@ -1,6 +1,6 @@
 import json
 from contextvars import ContextVar
-from datetime import date, datetime, timezone
+from datetime import date
 
 import pytest
 
@@ -193,6 +193,7 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
     other = assess(primary_work="other")
     assert other["outcome"] == "excluded"
     assert other["evidence"] == [{"quote": primary, "fact_ids": []}]
+    assert assess(primary_work="other", outcome="excluded", requirements_fit="conflict") == other
     assert assess(primary_work="unclear")["outcome"] == "needs_review"
     assert assess(primary_work="unclear", outcome="excluded")["outcome"] == "excluded"
 
@@ -233,10 +234,7 @@ def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citatio
 @pytest.mark.parametrize(("published", "quote", "maximum", "period", "period_quote", "pay_fit", "budget_error"), [
     ("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "below_minimum", None),
     pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
-                 graph.ScreeningBudgetExhausted(datetime(2026, 1, 2, tzinfo=timezone.utc)),
-                 id="workspace-budget-exhausted"),
-    pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
-                 PaidUsageLimit("openai", date(2026, 1, 1)), id="shared-budget-exhausted"),
+                 PaidUsageLimit("Daily call limit reached.", date(2026, 1, 1)), id="budget-exhausted"),
     pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
                  ValueError("Invalid pay confirmation"), id="pay-confirmation-unavailable"),
     ("The salary range is $4,500 – $6,000 per month (Gross in USD).", None, "6,000", "month", "per month", "below_minimum", None),

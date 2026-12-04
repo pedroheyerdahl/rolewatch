@@ -27,13 +27,12 @@ from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, pilot
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import queue_tracked_board_rechecks, verify_board_leads
-from .graph import (TITLE_TRIAGE_PROMPT, ScreeningBudgetExhausted, build_graph, screening_call_guard,
-                    screening_result, triage_titles)
+from .graph import TITLE_TRIAGE_PROMPT, build_graph, screening_call_guard, screening_result, triage_titles
 from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
-from .store import (POLICY, CheckpointPool, bind_connection_pool, bind_workspace, check_run_cancelled,
+from .store import (POLICY, SCREENING_DAY, CheckpointPool, bind_connection_pool, bind_workspace, check_run_cancelled,
                     connection_pool, db, digest, enqueue_run,
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
                     record_presence, require_workspace_schema, reserve_screening_usage, saved_criteria,
@@ -54,8 +53,8 @@ def reserve_screening_call(assessment_version=None):
         ).fetchone():
             raise CancelledError
         if not reserve_screening_usage(conn, DAILY_SCREENING_CALLS):
-            reset = conn.execute("SELECT date_trunc('day', now(), 'UTC') + interval '24 hours' AS retry_at").fetchone()
-            raise ScreeningBudgetExhausted(reset["retry_at"])
+            day = conn.execute(f"SELECT {SCREENING_DAY} AS day").fetchone()["day"]
+            raise PaidUsageLimit("Daily screening limit reached. Screening resumes at 00:00 UTC.", day)
 
 
 def board_title_filter(source, brief):
@@ -72,7 +71,7 @@ def board_title_filter(source, brief):
             attempted = True
             try:
                 excluded = triage_titles(pending, brief)
-            except (ScreeningBudgetExhausted, PaidUsageLimit):
+            except PaidUsageLimit:
                 source["triage_deferred"] = True
             except (APIError, ValueError, TimeoutError):
                 event("title_triage_unavailable", level="warn", reason="model_or_validation_failed")

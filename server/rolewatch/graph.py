@@ -23,16 +23,6 @@ screening_call_guard = ContextVar("screening_call_guard", default=None)
 ARRANGEMENT_CONFLICT_REASON = "The posting rules out your selected work arrangements."
 
 
-class ScreeningBudgetExhausted(Exception):
-    """The workspace has used its screening calls for this UTC day."""
-
-    work_deferred = True
-
-    def __init__(self, retry_at):
-        super().__init__("Daily screening limit reached. Screening resumes at 00:00 UTC.")
-        self.retry_at = retry_at
-
-
 class Evidence(BaseModel):
     quote: str = Field(min_length=5, max_length=800)
     fact_ids: list[str] = Field(max_length=5)
@@ -172,7 +162,7 @@ def grounded_model_result(value, description: str, facts: list[dict]) -> dict:
     if primary_work != "unclear" and not central_duty:
         primary_work = "unclear"
         card.update(outcome="needs_review", reason="The assessment could not verify the quoted main responsibility.")
-    elif primary_work == "other" and card["outcome"] != "excluded":
+    elif primary_work == "other":
         card = result("excluded", "The primary responsibility is outside the work the search criteria target.",
                       [dict(quote=central_duty, fact_ids=[])])
     if card["outcome"] == "excluded" and not card["evidence"]:
@@ -199,7 +189,7 @@ def grounded_model_result(value, description: str, facts: list[dict]) -> dict:
     requirements = assessment.requirements_fit
     if requirements in ("met", "gaps") and not has_profile_evidence:
         requirements = "unknown"
-    elif requirements == "conflict" and (assessment.outcome, card["outcome"]) != ("excluded", "excluded"):
+    elif requirements == "conflict" and card.get("exclusion_basis") != "profile":
         requirements = "unknown"
     return {**card, "primary_work": primary_work, "central_duty": central_duty,
             "requirements_fit": requirements}
@@ -395,7 +385,7 @@ def evaluate(state: State):
                 confirmed = PayConfirmation.model_validate(proof["parsed"])
                 if confirmed.maximum == assessment.pay.maximum and confirmed.period == assessment.pay.period:
                     pay_gate = below_minimum(maximum, minimum, assessment.pay.quote, posting["url"])
-            except (ScreeningBudgetExhausted, PaidUsageLimit):
+            except PaidUsageLimit:
                 screening_issues.append("pay_confirmation_deferred")
             except (APIError, ValueError):
                 event("pay_confirmation_unavailable", level="warn", reason="model_or_validation_failed")
@@ -492,7 +482,7 @@ def check_eligibility(state: State):
             if location["places"] or not previous:
                 eligibility.work_location = followup.work_location
         updates["result"] = eligibility_result(state["assessment"], eligibility, criteria, sources)
-    except (ScreeningBudgetExhausted, PaidUsageLimit):
+    except PaidUsageLimit:
         screening_issues.append("eligibility_followup_deferred")
     except (APIError, ValueError):
         event("eligibility_followup_unavailable", level="warn", reason="model_or_validation_failed")

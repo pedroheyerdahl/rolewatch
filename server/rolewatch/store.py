@@ -836,7 +836,7 @@ def profile_independent_exclusion(result):
     # Results and checkpoints saved before the graph recorded the basis can still be reused.
     evidence = result.get("evidence") or []
     return bool(evidence) and (
-        result.get("primary_work") == "other"
+        (result.get("primary_work") == "other" and not any(item.get("fact_ids") for item in evidence))
         or result.get("screening_stage") == "eligibility"
         or result.get("pay_fit") == "below_minimum"
         or (result.get("location_scope") == "excluded" and evidence == [result.get("remote_evidence")])

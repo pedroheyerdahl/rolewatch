@@ -1,7 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import Event
 from time import monotonic, sleep
 from unittest.mock import Mock
@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs
 from rolewatch import api, graph, store, worker
+from rolewatch.paid_usage import PaidUsageLimit
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
@@ -167,11 +168,60 @@ def screening_replay(monkeypatch, postings):
         yield client, pool, checkpoints
 
 
+def test_screening_resumes_after_both_daily_limits(disposable_database, monkeypatch):
+    postings = [job for job in screening_postings() if job["key"] in ("agent", "data")]
+    with screening_replay(monkeypatch, postings) as (client, pool, checkpoints):
+        graph_factory = worker.screening_graph_factory(checkpoints)
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert worker.work_once(pool, graph_factory)
+        with store.db() as conn:
+            day = conn.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+        provider_limit = PaidUsageLimit("Daily OpenAI limit reached.", day)
+        reset_at = provider_limit.retry_at
+        provider_limit.retry_at += timedelta(minutes=5)
+        invoke = Mock(side_effect=[provider_limit, {"raw": None}, {"raw": None}])
+        evaluate = graph.evaluate
+
+        def screen(state):
+            graph.invoke_screening(graph.ModelAssessment, "", {})
+            return evaluate(state)
+
+        monkeypatch.setattr(graph, "structured_model", lambda *_, **__: None)
+        monkeypatch.setattr(graph, "invoke_openai", invoke)
+        monkeypatch.setattr(graph, "evaluate", screen)
+        monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
+
+        assert worker.work_once(pool, graph_factory)
+        assert not worker.work_once(pool, graph_factory)
+        run, = client.get("/api/runs").json()
+        assert (run["phase"], run["screening_budget_deferred"]) == ("screening", 2)
+        assert datetime.fromisoformat(run["screening_resumes_at"]) == reset_at
+        with store.db() as conn:
+            assert conn.execute("SELECT retry_at,attempts FROM assessments ORDER BY retry_at").fetchall() == [
+                {"retry_at": reset_at, "attempts": 0},
+                {"retry_at": provider_limit.retry_at, "attempts": 0},
+            ]
+
+        for due_at, remaining in ((reset_at, 1), (provider_limit.retry_at, 0)):
+            with store.db() as conn:
+                conn.execute("DELETE FROM screening_usage")
+                conn.execute("UPDATE assessments SET retry_at=now() WHERE retry_at=%s", (due_at,))
+            assert worker.work_once(pool, graph_factory)
+            run, = client.get("/api/runs").json()
+            assert run["screening_budget_deferred"] == remaining
+            assert run["screening_resumes_at"] == (provider_limit.retry_at.isoformat() if remaining else None)
+        assert run["phase"] == "ready" and run["failed_assessments"] == 0
+        with store.db() as conn:
+            assert not conn.execute("SELECT 1 FROM assessments WHERE budget_deferred OR retry_at IS NOT NULL").fetchone()
+        assert invoke.call_count == 3
+
+
 def test_resume_preserves_cumulative_usage_from_pending_checkpoint_write(disposable_database, monkeypatch):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool, checkpoints):
         graph_factory = worker.screening_graph_factory(checkpoints)
-        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        run = client.post("/api/runs", json={"kind": "search"})
+        assert run.status_code == 202
         assert worker.work_once(pool, graph_factory)
         with store.db() as conn:
             task = conn.execute("SELECT version,input FROM assessments").fetchone()
@@ -191,6 +241,11 @@ def test_resume_preserves_cumulative_usage_from_pending_checkpoint_write(disposa
         totals = {"model_calls": 2, "input_tokens": 1600, "output_tokens": 100}
         saved_result = {**checkpoint.values["result"], "location_scope": "eligible"}
         screening.checkpointer.put_writes(checkpoint.config, list({**totals, "result": saved_result}.items()), followup.id)
+
+        assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
+        worker.check_schedule(worker.WorkerState(), datetime.now(timezone.utc), 0)
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert worker.work_once(pool, graph_factory)
 
         research = Mock(side_effect=AssertionError("The saved follow-up should not repeat"))
         monkeypatch.setattr(graph, "research", research)
@@ -272,39 +327,6 @@ def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_databa
             ]
             assert conn.execute("SELECT count(*) AS count FROM checkpoints WHERE thread_id=%s",
                                 (saved["version"],)).fetchone()["count"] == 1
-
-
-@pytest.mark.parametrize("pending", [False, True], ids=["saved", "pending-write"])
-def test_cancelled_screening_keeps_model_progress(disposable_database, monkeypatch, pending):
-    posting = next(job for job in screening_postings() if job["key"] == "agent")
-    with screening_replay(monkeypatch, [posting]) as (client, pool, checkpoints):
-        graph_factory = worker.screening_graph_factory(checkpoints)
-        run = client.post("/api/runs", json={"kind": "search"})
-        assert run.status_code == 202
-        assert worker.work_once(pool, graph_factory)
-        with store.db() as conn:
-            task = conn.execute("SELECT version,input FROM assessments").fetchone()
-
-        config = {"configurable": {"thread_id": task["version"]}}
-        screening = graph_factory()
-        if pending:
-            screening.invoke({"input": task["input"]}, config, interrupt_before=["assess"], durability="exit")
-            checkpoint = screening.get_state(config)
-            assess_task, = checkpoint.tasks
-            update = graph.assess(checkpoint.values)
-            screening.checkpointer.put_writes(checkpoint.config, list(update.items()), assess_task.id)
-        else:
-            screening.invoke({"input": task["input"]}, config, durability="exit")
-
-        assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
-        with store.db() as conn:
-            assert worker.prune_checkpoints(conn) == 0
-        saved = screening.checkpointer.get_tuple(config)
-        assert saved is not None
-        if pending:
-            assert any(channel == "assessment" for _, channel, _ in saved.pending_writes)
-        else:
-            assert screening.get_state(config).values["assessment"]["outcome"] == "strong"
 
 
 @pytest.mark.parametrize("legacy_answer", [False, True])
