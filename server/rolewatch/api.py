@@ -307,9 +307,17 @@ WORK_LOCATION_JOIN = """
         CASE WHEN cardinality(posted.names)=0 THEN saved.finding#>>ARRAY['evidence','quote'] END AS evidence
     ) work_location
 """
+POSTING_STATUS = f"""CASE WHEN j.status=ANY({sql.Literal(list(APPLICATION_STAGES)).as_string()}) THEN
+    CASE WHEN EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
+          AND NOT EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND (s.on_board OR s.last_check_present IS TRUE))
+         THEN CASE WHEN j.status='Submitted' THEN 'Closed' ELSE 'Posting closed' END
+    END
+END"""
+
 JOB_CARD_COLUMNS = f"""
        j.id,j.title,j.company,j.url,work_location.location,
        {SALARY} AS salary,j.status,j.next_action, {CLOSED_STAGE} AS closed_at_stage,
+       {POSTING_STATUS} AS posting_status,
        j.posting->>'application_url' AS application_url,
        CASE WHEN {ASSESSMENT_UNAVAILABLE} THEN 'error'
             WHEN a.version=j.current_version AND a.state IN ('queued','running') THEN a.state
@@ -334,7 +342,7 @@ def job_filters(status: list[str] = Query(default=[]),
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
                 days: Literal["7", "30"] | None = None):
     if any(value not in (*READABLE_STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
-                         ASSESSMENT_UNAVAILABLE_LABEL) for value in status):
+                         "Closed", ASSESSMENT_UNAVAILABLE_LABEL) for value in status):
         raise HTTPException(422, "Unknown job status")
     return {"status": status, "title": title, "place": place,
             "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility}
@@ -355,6 +363,7 @@ def job_choices(params, *, ordered: bool = False):
                      WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
                      WHEN %(queue)s='screened_out' THEN 'Screened out'
                      WHEN {NEEDS_REVIEW} THEN 'Needs review'
+                     WHEN j.status='Submitted' THEN COALESCE(({POSTING_STATUS}), j.status)
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
                 work_location.places
                 {entry_date}{order_columns}

@@ -25,7 +25,7 @@ from .collector import PartialBoardRead, collect, collect_boards, enrich_greenho
 from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, pilot_enabled, validate_pilot_limits
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
-from .discovery_leads import queue_tracked_board_rechecks, verify_board_leads
+from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import TITLE_TRIAGE_PROMPT, build_graph, screening_call_guard, screening_result, triage_titles
 from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
@@ -128,13 +128,13 @@ def enrich_board_pay(run_id, source, postings, skipped):
     return [enriched.get(posting["key"], posting) for posting in postings]
 
 
-def source_run(run):
+def source_run(run, *, tracked_board_keys=None):
     def check_cancelled():
         with db() as conn:
             check_run_cancelled(conn, run["id"])
 
     known = defaultdict(list)
-    workday_keys = defaultdict(set)
+    workday_keys = defaultdict(set, tracked_board_keys or {})
     with db() as conn:
         criteria = screening_profile(profile_data(conn))["criteria"]
         sources = conn.execute("SELECT * FROM sources WHERE watched ORDER BY name").fetchall()
@@ -231,8 +231,7 @@ def source_run(run):
 
 def process_run(run):
     with stage("collection"):
-        source_run(run)
-    queue_tracked_board_rechecks(run["id"])
+        source_run(run, tracked_board_keys=prepare_tracked_board_rechecks(run["id"]))
     with stage("preferred_discovery"):
         search_preferred_companies(run)
     if run["kind"] == "search":

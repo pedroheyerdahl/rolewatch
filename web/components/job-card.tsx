@@ -15,7 +15,13 @@ const yearOnly = { year: 'numeric' } as const;
 function JobDate({ job, compact }: { job: JobRow; compact: boolean }) {
   const date = job.status_changed_at || job.posted_at || job.found_at;
   if (!date) return null;
-  const label = job.status_changed_at ? 'Status updated' : job.posted_at ? 'Posted' : 'Found';
+  const label = job.status_changed_at
+    ? job.posting_status === 'Closed'
+      ? 'Submitted'
+      : 'Status updated'
+    : job.posted_at
+      ? 'Posted'
+      : 'Found';
   const timestamp = new Date(date);
   const showYear =
     !compact ||
@@ -37,7 +43,8 @@ export function StatusBadge({ job }: { job: JobRow }) {
   const closed = isClosedApplication(job.status);
   let label;
   if (job.screened_out) label = 'Screened out';
-  else if (job.status !== NOT_APPLIED) label = jobStatusLabel(job.status);
+  else if (job.status !== NOT_APPLIED)
+    label = jobStatusLabel(job.posting_status === 'Closed' ? job.posting_status : job.status);
   else if (job.outcome === 'error') label = ASSESSMENT_UNAVAILABLE;
   else if (job.restored) label = 'Restored';
   else if (job.review_pending) label = 'Needs review';
@@ -48,6 +55,7 @@ export function StatusBadge({ job }: { job: JobRow }) {
       {label === SUBMITTED && <WorkspaceIcon name="check" />}
       {label}
       {closed && ` · ${job.closed_at_stage ?? 'Stage unknown'}`}
+      {job.posting_status === 'Posting closed' && ` · ${job.posting_status}`}
     </span>
   );
 }

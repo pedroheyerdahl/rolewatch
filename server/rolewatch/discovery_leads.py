@@ -80,33 +80,53 @@ def _queue_board_rechecks(conn, run_id, query, leads):
         screening_runs.refresh_discovery_seen(conn, run_id)
 
 
-def queue_tracked_board_rechecks(run_id):
+def prepare_tracked_board_rechecks(run_id):
+    """Queue exact reads and return tracked requisition keys for the watched board refresh."""
     with db() as conn:
         check_run_cancelled(conn, run_id, lock=True)
         jobs = conn.execute("""SELECT id,url,title,company FROM jobs
             WHERE duplicate_of IS NULL AND status=ANY(%s)""", (list(APPLICATION_STAGES),)).fetchall()
         if not jobs:
-            return
-        boards = {row["url"] for row in conn.execute("SELECT url FROM sources")}
-        leads, non_native = {}, []
+            return {}
+        boards = {row["url"]: row["watched"] for row in conn.execute("SELECT url,watched FROM sources")}
+        openings = {}
         for job in jobs:
             if not (lead := ats_lead(job["url"])):
-                non_native.append(job["id"])
                 continue
             board, req = lead
-            if board["url"] not in boards:
-                board["name"] = job["company"]
-                leads[job["url"]] = (job["title"], board, req)
+            board["name"] = job["company"]
+            openings[job["id"], board["url"]] = (job["url"], job["title"], board, req)
 
-        if non_native:
-            # Older records can have an employer URL and a verified board origin.
-            for row in conn.execute("""SELECT DISTINCT ON (l.job_id) l.url,l.board,l.requisition,j.title
-                FROM discovery_leads l JOIN jobs j ON j.id=l.job_id JOIN runs r ON r.id=l.run_id
-                WHERE l.job_id=ANY(%s) AND l.board IS NOT NULL AND l.state IN ('verified','known')
-                  AND NOT (l.board->>'url'=ANY(%s))
-                ORDER BY l.job_id,r.created_at DESC,l.url""", (non_native, list(boards))):
-                leads[row["url"]] = (row["title"], row["board"], row["requisition"])
+        # The saved listing takes precedence on its board. Keep the most recent verified listing on each other board.
+        for row in conn.execute("""SELECT DISTINCT ON (l.job_id,l.board->>'url')
+                l.job_id,l.url,l.board,l.requisition,j.title
+            FROM discovery_leads l JOIN jobs j ON j.id=l.job_id JOIN runs r ON r.id=l.run_id
+            WHERE l.job_id=ANY(%s) AND l.board IS NOT NULL AND l.state IN ('verified','known')
+            ORDER BY l.job_id,l.board->>'url',r.created_at DESC,l.url""",
+            ([job["id"] for job in jobs],)):
+            openings.setdefault((row["job_id"], row["board"]["url"]),
+                                (row["url"], row["title"], row["board"], row["requisition"]))
+
+        leads, job_ids, source_ids = {}, [], []
+        watched_keys = defaultdict(set)
+        for (job_id, board_url), (url, title, board, req) in openings.items():
+            watched = boards.get(board_url)
+            if watched is False:
+                continue
+            source_id = digest(board_url)[:20]
+            job_ids.append(job_id)
+            source_ids.append(source_id)
+            if watched:
+                watched_keys[source_id].add(posting_key(board["kind"], board_url, req))
+            else:
+                leads[url] = (title, board, req)
+        if job_ids:
+            # Attach the exact saved listing before either collection path can confirm its absence.
+            conn.execute("""INSERT INTO job_sources(job_id,source_id,on_board)
+                            SELECT job_id,source_id,false FROM unnest(%s::text[],%s::text[]) AS links(job_id,source_id)
+                            ON CONFLICT (job_id,source_id) DO NOTHING""", (job_ids, source_ids))
         _queue_board_rechecks(conn, run_id, TRACKED_BOARD_RECHECK, leads)
+        return watched_keys
 
 
 def queue_board_rechecks(run_id):
@@ -283,7 +303,8 @@ def _record_result(conn, run_id, profile, url, posting, source_id, state, *,
         if job_id:
             record_presence(conn, source_id, [job_id])
             if redirect_sources:
-                conn.execute("UPDATE job_sources SET on_board=false WHERE job_id=%s AND source_id=ANY(%s)",
+                conn.execute("""UPDATE job_sources SET on_board=false,last_check_present=NULL
+                                WHERE job_id=%s AND source_id=ANY(%s)""",
                              (job_id, redirect_sources))
         if state == "tracked":
             state = "known"

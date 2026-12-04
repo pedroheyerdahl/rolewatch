@@ -280,7 +280,7 @@ function JobPanel({
   );
   const statusPicker = (
     <label className="job-status-field">
-      Job status
+      {job.posting_status ? 'Application stage' : 'Job status'}
       <select
         className="control-picker"
         value={job.status}
