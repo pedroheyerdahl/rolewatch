@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { AccountMenu, type WorkspaceAccount } from './account-menu';
-import type { JobCounts } from './types';
+import type { JobCounts } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
 

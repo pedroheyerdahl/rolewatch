@@ -2,8 +2,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent } from 'react';
-import type { SearchPreferencesData } from './types';
-import { apiQuery, send } from './api-client';
+import type { SearchPreferencesData } from '../lib/types';
+import { apiQuery, send } from '../lib/api-client';
 import { CompanySettings } from './company-settings';
 import { PayRange } from './pay-range';
 import { Popup } from './popup';

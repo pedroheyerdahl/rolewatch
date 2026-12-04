@@ -8,7 +8,7 @@ import {
   pilotCallback,
   pilotEnabled,
   signupMode,
-} from '../../../auth-mode';
+} from '../../../lib/auth-mode';
 
 export async function GET(request: NextRequest) {
   if (!pilotEnabled()) notFound();

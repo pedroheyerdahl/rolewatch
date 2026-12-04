@@ -5,7 +5,7 @@ from psycopg.types.json import Jsonb
 
 
 def migrate(conn):
-    from .store import identity_keys, remember_identities
+    from ..store import identity_keys, remember_identities
 
     conn.execute(Path(__file__).with_suffix(".sql").read_text())
     migrate_assessments(conn)
@@ -21,8 +21,8 @@ def migrate(conn):
 
 
 def migrate_assessments(conn):
-    from .config import SEARCH_MODEL
-    from .store import digest, settle_run
+    from ..config import SEARCH_MODEL
+    from ..store import digest, settle_run
 
     # Fence the v4 worker, which can still hold a copy of the old profile in memory.
     conn.execute("LOCK TABLE assessments IN SHARE ROW EXCLUSIVE MODE")
@@ -62,7 +62,7 @@ def migrate_assessments(conn):
 
 
 def migrate_resume_facts(conn):
-    from .resume import fact_id
+    from ..resume import fact_id
 
     saved = conn.execute("SELECT data FROM profile").fetchone()
     if saved is None:

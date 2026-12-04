@@ -18,11 +18,11 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from . import schema_v5, schema_v7
 from .collector import (ats_lead, posting_employment, posting_key, posting_location, posting_pay_cap,
                         structured_source_facts, validate_source)
 from .config import SEARCH_MODEL, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
+from .migrations import schema_v5, schema_v7
 from .web_postings import public_url, registrable_domain
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
@@ -30,14 +30,15 @@ COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
 POLICY = "2026-12-published-job-location"
 WORKSPACE_BASELINE_VERSION = 4
+MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 WORKSPACE_MIGRATIONS = (
-    Path(__file__).with_name("schema.sql"),
+    MIGRATIONS_DIR / "schema.sql",
     schema_v5.migrate,
-    Path(__file__).with_name("schema_v6.sql"),
+    MIGRATIONS_DIR / "schema_v6.sql",
     schema_v7.migrate,
-    Path(__file__).with_name("schema_v8.sql"),
-    Path(__file__).with_name("schema_v9.sql"),
-    Path(__file__).with_name("schema_v10.sql"),
+    MIGRATIONS_DIR / "schema_v8.sql",
+    MIGRATIONS_DIR / "schema_v9.sql",
+    MIGRATIONS_DIR / "schema_v10.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCREENING_PAUSE_READY_LOCK = 111920

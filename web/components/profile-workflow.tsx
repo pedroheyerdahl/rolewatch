@@ -3,12 +3,12 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiQuery, send } from './api-client';
+import { apiQuery, send } from '../lib/api-client';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
 import { Chip, TagInput } from './input-controls';
 import { RetryAlert, SavedNotice } from './workflow-feedback';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
-import type { Fact, Profile } from './types';
+import type { Fact, Profile } from '../lib/types';
 import { ResumeImport, type ResumeAction, type ResumeReview } from './resume-import';
 
 type ProfileAction = 'profile' | 'skills' | 'missing' | ResumeAction;

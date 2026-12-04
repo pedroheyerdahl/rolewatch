@@ -1,4 +1,4 @@
-import type { Evidence } from './types';
+import type { Evidence } from '../lib/types';
 
 export function EvidenceQuote({ evidence }: { evidence: Evidence }) {
   return (

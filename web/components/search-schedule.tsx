@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiQuery, send } from './api-client';
+import { apiQuery, send } from '../lib/api-client';
 import { toggleValue } from './input-controls';
 import { RetryAlert, SavedNotice } from './workflow-feedback';
 
