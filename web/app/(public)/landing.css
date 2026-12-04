@@ -1,6 +1,4 @@
 .landing {
-  --font-display: 'Exo 2', var(--font-ui);
-
   * {
     box-sizing: border-box;
   }
@@ -21,7 +19,7 @@
     outline: 3px solid var(--focus);
     outline-offset: 3px;
   }
-  .page-width {
+  :is(.page-width, .public-footer) {
     width: min(1250px, calc(100% - clamp(32px, 9vw, 145px)));
     margin-inline: auto;
   }
