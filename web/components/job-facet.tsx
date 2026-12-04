@@ -7,6 +7,7 @@ import { WorkspaceIcon } from './workspace-icon';
 export function JobFacet({
   label,
   options,
+  optionsFailed,
   selected,
   onChange,
   searchable = false,
@@ -14,6 +15,7 @@ export function JobFacet({
 }: {
   label: string;
   options?: JobFacetOption[];
+  optionsFailed: boolean;
   selected: string[];
   onChange: (values: string[]) => void;
   searchable?: boolean;
@@ -25,6 +27,7 @@ export function JobFacet({
     ({ value }) =>
       optionLabel(value).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
   );
+  const unavailableMessage = optionsFailed ? 'Could not load options' : 'Loading options…';
   return (
     <Popup
       className="job-facet"
@@ -68,23 +71,22 @@ export function JobFacet({
           />
         )}
         <div className="facet-options">
-          {choices.length ? (
-            choices.map(({ value, count }) => (
-              <label key={value}>
-                <input
-                  type="checkbox"
-                  checked={selected.includes(value)}
-                  disabled={count === 0 && !selected.includes(value)}
-                  onChange={(event) =>
-                    onChange(toggleValue(selected, value, event.currentTarget.checked))
-                  }
-                />
-                <span>{optionLabel(value)}</span>
-                {options && <span className="facet-count">{count}</span>}
-              </label>
-            ))
-          ) : (
-            <p>{options ? 'No options' : 'Loading options…'}</p>
+          {choices.map(({ value, count }) => (
+            <label key={value}>
+              <input
+                type="checkbox"
+                checked={selected.includes(value)}
+                disabled={count === 0 && !selected.includes(value)}
+                onChange={(event) =>
+                  onChange(toggleValue(selected, value, event.currentTarget.checked))
+                }
+              />
+              <span>{optionLabel(value)}</span>
+              {options && <span className="facet-count">{count}</span>}
+            </label>
+          ))}
+          {(!options || !choices.length) && (
+            <p role="status">{options ? 'No options' : unavailableMessage}</p>
           )}
         </div>
       </div>
