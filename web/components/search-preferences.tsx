@@ -356,7 +356,7 @@ export function SearchPreferences({
                   [
                     'skills',
                     'Target responsibilities',
-                    'Add at least one kind of work you want to do, such as building data pipelines.',
+                    'Add at least one kind of work you want to do, such as onboarding customers or coordinating projects.',
                   ],
                   [
                     'avoid',
