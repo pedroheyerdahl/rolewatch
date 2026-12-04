@@ -259,8 +259,9 @@ textarea {
   margin-bottom: 0;
   color: var(--error-ink);
 }
-.sign-in-panel .button-link {
-  width: 100%;
+.sign-in-options {
+  display: grid;
+  gap: 8px;
   margin-top: 24px;
 }
 .sign-in-beta {

@@ -47,7 +47,7 @@ test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', a
   await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Continue with Google' })).toHaveAttribute(
     'href',
-    '/auth/start',
+    '/auth/start?provider=google',
   );
   await expect(page.getByText('Rolewatch is invite-only during beta.')).toBeVisible();
   await expect(page.getByRole('link', { name: 'About Rolewatch' })).toHaveCount(0);
@@ -62,61 +62,70 @@ test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', a
   await expect(page.getByRole('alert').filter({ hasText: 'couldn’t sign you in' })).toBeVisible();
   await page.goto('/sign-in?problem=invite');
   await expect(page.getByRole('main').getByRole('alert')).toContainText(
-    'Use the Google account that received your Rolewatch invitation.',
+    'Use the email address that received your Rolewatch invitation.',
   );
 });
 
-async function signIn(page: Page, baseURL: string | undefined) {
+async function signIn(page: Page) {
   await page.goto('/');
   await page.getByRole('link', { name: 'Sign in', exact: true }).click();
-  const startPath = await page
-    .getByRole('link', { name: 'Continue with Google' })
-    .getAttribute('href');
-  if (!startPath) throw new Error('Sign-in link is missing');
-  await finishAuth(page, baseURL, startPath, 'sign-in');
+  await page.getByRole('link', { name: 'Continue with Google' }).click();
+  await expect(page).toHaveURL('/app');
 }
 
-async function finishAuth(
-  page: Page,
-  baseURL: string | undefined,
-  startPath: string,
-  screenHint: 'sign-in' | 'sign-up',
-) {
-  if (!baseURL) throw new Error('WorkOS pilot base URL is required');
-  const start = await page.request.get(startPath, { maxRedirects: 0 });
-  expect(start.status()).toBe(307);
-  const authorization = new URL(start.headers().location);
-  const callback = new URL('/auth/callback', baseURL);
-  expect(authorization.searchParams.get('redirect_uri')).toBe(callback.href);
-  expect(authorization.searchParams.get('screen_hint')).toBe(screenHint);
-  const state = authorization.searchParams.get('state');
-  expect(state).toBeTruthy();
-  if (!state) throw new Error('Authorization state is missing');
-  callback.searchParams.set('state', state);
-  callback.searchParams.set('code', 'browser-test-code');
-  await page.goto(callback.href);
-  await expect(page).toHaveURL(new URL('/app', baseURL).href);
-}
-
-test('successful sign-in lands in the workspace', async ({ page, baseURL }) => {
-  await signIn(page, baseURL);
+test('successful sign-in lands in the workspace', async ({ page }) => {
+  await signIn(page);
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
 
-test('the invitation opens Rolewatch before starting Google sign-up', async ({ page, baseURL }) => {
+test('an invitation opens Rolewatch with the configured sign-up methods', async ({ page }) => {
   await page.goto('/auth/start?mode=sign-up');
   await expect(page).toHaveURL('/sign-in?mode=invite');
   await expect(page.getByRole('heading', { name: 'Sign up for Rolewatch' })).toBeVisible();
-  const startPath = await page
-    .getByRole('link', { name: 'Continue with Google' })
-    .getAttribute('href');
-  if (!startPath) throw new Error('Sign-up link is missing');
-  await finishAuth(page, baseURL, startPath, 'sign-up');
-  await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+  for (const [label, provider] of [
+    ['Google', 'GoogleOAuth'],
+    ['Microsoft', 'MicrosoftOAuth'],
+    ['LinkedIn', 'LinkedInOAuth'],
+    ['Apple', 'AppleOAuth'],
+    ['email', 'authkit'],
+  ]) {
+    const href = await page
+      .getByRole('link', { name: `Continue with ${label}` })
+      .getAttribute('href');
+    const start = await page.request.get(href!, { maxRedirects: 0 });
+    const authorization = new URL(start.headers().location).searchParams;
+    expect(authorization.get('provider')).toBe(provider);
+    expect(authorization.get('screen_hint')).toBe(provider === 'authkit' ? 'sign-up' : null);
+  }
 });
 
-test('a saved invitation stays visible after the overview refreshes', async ({ page, baseURL }) => {
-  await signIn(page, baseURL);
+test('the auth start route rejects other providers', async ({ request }) => {
+  const response = await request.get('/auth/start?provider=GitHubOAuth', { maxRedirects: 0 });
+  expect(response.status()).toBe(404);
+});
+
+test('an invited social signup can finish verification through hosted AuthKit', async ({
+  page,
+}) => {
+  await page.setExtraHTTPHeaders({ 'x-fixture-verify-email': '1' });
+  await page.goto('/auth/start?mode=sign-up');
+  const hosted = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname === '/user_management/authorize' &&
+      url.searchParams.get('provider') === 'authkit'
+    );
+  });
+  await page.getByRole('link', { name: 'Continue with Google' }).click();
+  expect(new URL((await hosted).url()).searchParams.get('screen_hint')).toBe('sign-up');
+  await expect(page).toHaveURL('/app');
+  expect(
+    (await page.context().cookies()).some((cookie) => cookie.name.includes('rolewatch.')),
+  ).toBe(false);
+});
+
+test('a saved invitation stays visible after the overview refreshes', async ({ page }) => {
+  await signIn(page);
   const workspaces = '**/api/admin/workspaces';
   let overviewReads = 0;
   await page.route(workspaces, async (route) => {
@@ -130,7 +139,7 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await page.getByRole('button', { name: 'Invite user' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
   const email = `invite-${Date.now()}@example.test`;
-  await dialog.getByRole('textbox', { name: 'Google account email' }).fill(email);
+  await dialog.getByRole('textbox', { name: 'Email address' }).fill(email);
   const refresh = page.waitForResponse((response) =>
     response.url().endsWith('/api/admin/workspaces'),
   );
@@ -152,7 +161,7 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
 async function submitInviteRequest(page: Page, email: string) {
   await page.goto('/sign-in');
   await page.getByRole('link', { name: 'Request an invite' }).click();
-  await page.getByRole('textbox', { name: 'Google account email' }).fill(email);
+  await page.getByRole('textbox', { name: 'Email address' }).fill(email);
   await page.getByRole('button', { name: 'Submit request' }).click();
   await expect(page.getByRole('status')).toContainText('Request received.');
 }
@@ -164,7 +173,7 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
   await page.setViewportSize({ width: 1280, height: 800 });
   const email = `request-${Date.now()}@example.test`;
   await submitInviteRequest(page, email);
-  await signIn(page, baseURL);
+  await signIn(page);
   const direct = await page.request.post('/api/invite-requests', {
     headers: { Origin: baseURL! },
     data: { email },
@@ -175,7 +184,7 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
   const approve = requests.getByRole('button', { name: `Invite ${email}` });
   await approve.click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
-  await expect(dialog.getByRole('textbox', { name: 'Google account email' })).toHaveValue(email);
+  await expect(dialog.getByRole('textbox', { name: 'Email address' })).toHaveValue(email);
   await dialog.getByRole('button', { name: 'Approve and email' }).click();
   await expect(approve).toHaveCount(0);
   const pending = page.getByRole('region', { name: 'Pending invitations' });
@@ -197,7 +206,6 @@ async function holdAdminAction(page: Page, path: string) {
 
 test('Pilot Admin can decline requests independently and restore focus after the last one', async ({
   page,
-  baseURL,
 }) => {
   await page.setViewportSize({ width: 390, height: 430 });
   const stamp = Date.now();
@@ -206,7 +214,7 @@ test('Pilot Admin can decline requests independently and restore focus after the
   await submitInviteRequest(page, email);
   await submitInviteRequest(page, otherEmail);
 
-  await signIn(page, baseURL);
+  await signIn(page);
   await page.route('**/api/admin/workspaces', async (route) => {
     const response = await route.fetch();
     const overview = await response.json();
@@ -246,18 +254,15 @@ test('Pilot Admin can decline requests independently and restore focus after the
   await expect(inviteUser).toBeInViewport({ ratio: 1 });
 });
 
-test('Pilot Admin can retry, resend, and cancel a pending invitation', async ({
-  page,
-  baseURL,
-}) => {
+test('Pilot Admin can retry, resend, and cancel a pending invitation', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await signIn(page, baseURL);
+  await signIn(page);
   await page.goto('/admin');
   const email = `retry-${Date.now()}@example.test`;
   const otherEmail = 'someone-with-a-much-longer-address@example.test';
   await page.getByRole('button', { name: 'Invite user' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
-  await dialog.getByRole('textbox', { name: 'Google account email' }).fill(email);
+  await dialog.getByRole('textbox', { name: 'Email address' }).fill(email);
   await dialog.getByRole('button', { name: 'Approve and email' }).click();
 
   const pending = page.getByRole('region', { name: 'Pending invitations' });

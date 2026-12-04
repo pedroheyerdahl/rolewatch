@@ -1,3 +1,10 @@
+const socialProviders = [
+  { id: 'google', label: 'Google', provider: 'GoogleOAuth' },
+  { id: 'microsoft', label: 'Microsoft', provider: 'MicrosoftOAuth' },
+  { id: 'linkedin', label: 'LinkedIn', provider: 'LinkedInOAuth' },
+  { id: 'apple', label: 'Apple', provider: 'AppleOAuth' },
+] as const;
+
 export function pilotEnabled() {
   const mode = process.env.ROLEWATCH_AUTH_MODE ?? '';
   if (mode !== '' && mode !== 'workos')
@@ -7,6 +14,30 @@ export function pilotEnabled() {
 
 export function openSignupEnabled() {
   return Boolean(process.env.ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES);
+}
+
+export function signupMode(mode: string | null | undefined) {
+  if (mode === 'invite' || (mode === 'register' && openSignupEnabled())) return mode;
+}
+
+export function enabledSocialProviders() {
+  const enabled = (process.env.ROLEWATCH_SOCIAL_PROVIDERS ?? 'google')
+    .split(',')
+    .map((id) => id.trim());
+  return socialProviders.filter(({ id }) => enabled.includes(id));
+}
+
+export const authState = /^rolewatch\.(hosted|social)\.(sign-in|invite|register)\.[a-f0-9-]{36}$/;
+
+export function authVerifierCookie(state: string, callback: URL) {
+  const secure = callback.protocol === 'https:';
+  return {
+    name: secure ? `__Host-${state}` : state,
+    path: '/',
+    sameSite: 'lax' as const,
+    httpOnly: true,
+    secure,
+  };
 }
 
 export function pilotCallback() {
