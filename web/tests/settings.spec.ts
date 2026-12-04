@@ -14,18 +14,12 @@ test('saves optional pay and any combination of work arrangements', async ({ pag
       return route.fulfill({ json: saved });
     }
     if (saved) return route.fulfill({ json: saved });
+    const response = await route.fetch();
     return route.fulfill({
       json: {
-        titles: [],
+        ...(await response.json()),
         skills: ['Build products'],
-        avoid: [],
-        preferred_employers: [],
         residence: 'PT',
-        authorized: [],
-        employer_locations: [],
-        employment_types: [],
-        excluded_posting_languages: [],
-        exclude_local_payroll: false,
         pay_period: 'annual',
         pay_currency: null,
         salary_minimum: null,
@@ -42,23 +36,27 @@ test('saves optional pay and any combination of work arrangements', async ({ pag
   expect(cardBounds!.y - (tabBounds!.y + tabBounds!.height)).toBeCloseTo(22);
   await page.getByRole('checkbox', { name: 'Remote', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
-  const minimumPay = page.getByLabel('Minimum pay', { exact: true });
-  await minimumPay.press('Enter');
+  await expect(page.getByRole('spinbutton', { name: 'Minimum pay' })).toHaveCount(0);
+  const targetPay = page.getByRole('spinbutton', { name: 'Target pay' });
+  const minimumSlider = page.getByRole('slider', { name: 'Adjust minimum pay' });
+  const expandRange = page.getByRole('button', { name: 'Increase slider range' });
+  const save = page.getByRole('button', { name: 'Save search preferences' });
+  await expect(page.getByRole('slider')).toHaveCount(1);
+  await targetPay.press('Enter');
   await saveStarted.promise;
   try {
     await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toBeDisabled();
-    await expect(minimumPay).toBeFocused();
-    await expect(minimumPay).not.toBeEditable();
-    await expect(page.getByLabel('Target pay', { exact: true })).not.toBeEditable();
+    await expect(targetPay).toBeFocused();
+    await expect(targetPay).not.toBeEditable();
     await expect(page.getByLabel('Pay currency')).toBeDisabled();
     await expect(page.getByLabel('Pay period')).toBeDisabled();
-    await expect(page.getByRole('slider', { name: 'Adjust minimum pay' })).toBeDisabled();
-    await expect(page.getByRole('slider', { name: 'Adjust target pay' })).toBeDisabled();
+    await expect(minimumSlider).toBeDisabled();
+    await expect(expandRange).toBeDisabled();
   } finally {
     releaseSave.resolve();
   }
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
-  await expect(minimumPay).toBeFocused();
+  await expect(targetPay).toBeFocused();
   expect(saved?.work_arrangements).toEqual(['remote', 'hybrid']);
   expect(saved?.pay_currency).toBeNull();
   expect(saved?.salary_minimum).toBeNull();
@@ -68,12 +66,28 @@ test('saves optional pay and any combination of work arrangements', async ({ pag
   await expect(page.getByRole('checkbox', { name: 'On-site', exact: true })).not.toBeChecked();
   await page.getByLabel('Pay currency').selectOption('VND');
   await page.getByLabel('Pay period').selectOption('monthly');
-  await page.getByLabel('Minimum pay', { exact: true }).fill('15000000');
+  for (let expansion = 0; expansion < 3; expansion += 1) await expandRange.click();
+  for (let step = 0; step < 5; step += 1) await minimumSlider.press('PageUp');
+  await expect(minimumSlider).toHaveValue('180000000');
   await page.getByRole('checkbox', { name: 'On-site', exact: true }).check();
-  await page.getByRole('button', { name: 'Save search preferences' }).click();
+  await save.click();
   await expect.poll(() => saved?.pay_currency).toBe('VND');
   expect(saved?.salary_minimum).toBe(180000000);
+  expect(saved?.salary_target).toBeNull();
   expect(saved?.work_arrangements).toEqual(['remote', 'hybrid', 'onsite']);
+  await page.reload();
+  await expect(targetPay).toHaveValue('');
+  await expect(minimumSlider).toHaveValue('180000000');
+  await minimumSlider.press('ArrowLeft');
+  await targetPay.fill('15000500');
+  await expect(minimumSlider).toHaveAttribute('max', '180006000');
+  await save.click();
+  await expect.poll(() => saved?.salary_minimum).toBe(179999999);
+  expect(saved?.salary_target).toBe(180006000);
+  await expect(minimumSlider).toBeEnabled();
+  await minimumSlider.press('Home');
+  await save.click();
+  await expect.poll(() => saved?.salary_minimum).toBeNull();
 });
 
 test('preferred employer drafts preserve additions and removals from other saves', async ({
@@ -190,10 +204,6 @@ test('search preferences edit and reload authorization and location controls', a
   await page.goto('/app?view=criteria');
   await page.getByLabel('Country of residence').selectOption('BR');
   const country = page.getByRole('combobox', { name: 'Choose an authorized country' });
-  const minimumPay = page.getByLabel('Minimum pay', { exact: true });
-  const minimumBefore = Number(await minimumPay.inputValue());
-  await page.getByRole('slider', { name: 'Adjust minimum pay' }).press('ArrowRight');
-  await expect(minimumPay).toHaveValue(String(minimumBefore + 1000));
   for (const code of ['CA', 'GB']) {
     await page.getByRole('button', { name: 'Add country' }).click();
     await country.selectOption(code);
@@ -339,7 +349,7 @@ test('search preferences retry their own data and keep feedback and drafts local
   await expect(save).toBeVisible({ timeout: 5000 });
   expect(loads).toBe(failedLoads + 1);
   await page.getByLabel('Country of residence').selectOption('PT');
-  await page.getByLabel('Minimum pay', { exact: true }).fill('60000');
+  await page.getByRole('slider', { name: 'Adjust minimum pay' }).press('ArrowRight');
   await save.click();
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
   await tabs.getByRole('link', { name: 'Profile' }).click();

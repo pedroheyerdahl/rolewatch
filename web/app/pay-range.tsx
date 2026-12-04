@@ -1,51 +1,30 @@
-import type { CSSProperties } from 'react';
+import { useState } from 'react';
 import type { SearchPreferencesData } from './types';
 
 const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency' });
 const currencies = Intl.supportedValuesOf('currency');
+const DEFAULT_SLIDER_LIMIT = 360_000;
 
 export function PayRange({
   criteria,
   onChange,
-  compact,
   saving,
 }: {
   criteria: SearchPreferencesData;
   onChange: (value: SearchPreferencesData) => void;
-  compact?: boolean;
   saving: boolean;
 }) {
-  const monthly = criteria.pay_period === 'monthly';
-  const divisor = monthly ? 12 : 1;
-  const minimum =
-    criteria.salary_minimum === null ? '' : Number((criteria.salary_minimum / divisor).toFixed(2));
-  const target =
-    criteria.salary_target === null ? '' : Number((criteria.salary_target / divisor).toFixed(2));
-  const bucket = monthly ? 5_000 : 60_000;
-  const inputLimit = Number.MAX_SAFE_INTEGER / divisor;
-  const maximum = Math.min(
-    inputLimit,
-    Math.max(bucket * 6, Math.ceil(Math.max(minimum || 0, target || 0) / bucket) * bucket),
+  const [sliderLimit, setSliderLimit] = useState(DEFAULT_SLIDER_LIMIT);
+  const divisor = criteria.pay_period === 'monthly' ? 12 : 1;
+  const minimum = criteria.salary_minimum ?? 0;
+  const target = criteria.salary_target ?? 0;
+  const maximum = Math.max(minimum, target > 0 ? target : sliderLimit);
+  const displayAmount = (amount: number) => Number((amount / divisor).toFixed(2));
+  const moneyFormat = new Intl.NumberFormat(
+    'en-US',
+    criteria.pay_currency ? { style: 'currency', currency: criteria.pay_currency } : undefined,
   );
-  const rangeFill = {
-    '--pay-start': `${((minimum || 0) / maximum) * 100}%`,
-    '--pay-end': `${(Math.max(minimum || 0, target || 0) / maximum) * 100}%`,
-  } as CSSProperties;
-  const update = (key: 'salary_minimum' | 'salary_target', value: string | number) =>
-    onChange({
-      ...criteria,
-      [key]:
-        value === ''
-          ? null
-          : Math.min(Number.MAX_SAFE_INTEGER, Math.round(Number(value) * divisor)),
-    });
-  const money = (value: number) =>
-    criteria.pay_currency
-      ? new Intl.NumberFormat('en-US', {
-          style: 'currency',
-          currency: criteria.pay_currency,
-        }).format(value)
-      : new Intl.NumberFormat('en-US').format(value);
+  const money = (amount: number) => moneyFormat.format(amount / divisor);
   const availableCurrencies =
     criteria.pay_currency && !currencies.includes(criteria.pay_currency)
       ? [...currencies, criteria.pay_currency].sort()
@@ -60,9 +39,10 @@ export function PayRange({
           <select
             value={criteria.pay_currency ?? ''}
             disabled={saving}
-            onChange={(event) =>
-              onChange({ ...criteria, pay_currency: event.target.value || null })
-            }
+            onChange={(event) => {
+              setSliderLimit(DEFAULT_SLIDER_LIMIT);
+              onChange({ ...criteria, pay_currency: event.target.value || null });
+            }}
           >
             <option value="">No currency preference</option>
             {availableCurrencies.map((currency) => (
@@ -90,68 +70,59 @@ export function PayRange({
           </select>
         </label>
         <label>
-          Minimum pay
+          Target pay
           <input
             type="number"
             readOnly={saving}
-            min={1 / divisor}
-            max={inputLimit}
+            min={displayAmount(minimum || 1)}
+            max={Number.MAX_SAFE_INTEGER / divisor}
             step="any"
-            value={minimum}
-            onChange={(event) => update('salary_minimum', event.target.value)}
+            value={target ? displayAmount(target) : ''}
+            onChange={(event) => {
+              const amount = Math.round(event.target.valueAsNumber * divisor);
+              onChange({
+                ...criteria,
+                salary_target: Math.min(Number.MAX_SAFE_INTEGER, amount) || null,
+              });
+            }}
           />
         </label>
-        {(!compact || target !== '') && (
-          <label>
-            Target pay
-            <input
-              type="number"
-              readOnly={saving}
-              min={minimum || 1 / divisor}
-              max={inputLimit}
-              step="any"
-              value={target}
-              onChange={(event) => update('salary_target', event.target.value)}
-            />
-          </label>
+      </div>
+      <label className="pay-minimum">
+        <span>
+          Minimum pay{' '}
+          <span className="pay-range-limit">{minimum ? money(minimum) : 'Not set'}</span>
+        </span>
+        <input
+          type="range"
+          disabled={saving}
+          aria-label="Adjust minimum pay"
+          aria-valuetext={minimum ? money(minimum) : 'Unset'}
+          min={0}
+          max={maximum}
+          step={1}
+          value={minimum}
+          onChange={(event) => {
+            if (target <= 0) setSliderLimit(maximum);
+            onChange({ ...criteria, salary_minimum: event.target.valueAsNumber || null });
+          }}
+        />
+      </label>
+      <div className="pay-range-footer">
+        <span className="pay-range-limit" aria-live="polite">
+          Up to {money(maximum)}
+        </span>
+        {target <= 0 && (
+          <button
+            className="quiet"
+            type="button"
+            disabled={saving || maximum === Number.MAX_SAFE_INTEGER}
+            onClick={() => setSliderLimit(Math.min(Number.MAX_SAFE_INTEGER, maximum * 10))}
+          >
+            Increase slider range
+          </button>
         )}
       </div>
-      {!compact && (
-        <div className="pay-range" role="group" aria-label="Adjust pay range" style={rangeFill}>
-          <input
-            type="range"
-            disabled={saving}
-            aria-label="Adjust minimum pay"
-            aria-valuetext={minimum === '' ? 'Unset' : money(minimum)}
-            min={0}
-            max={maximum}
-            step={monthly ? 100 : 1000}
-            value={minimum || 0}
-            onChange={(event) =>
-              update(
-                'salary_minimum',
-                Math.max(1, Math.min(target || maximum, Number(event.target.value))),
-              )
-            }
-          />
-          <input
-            type="range"
-            disabled={saving}
-            aria-label="Adjust target pay"
-            aria-valuetext={target === '' ? 'Unset' : money(target)}
-            min={0}
-            max={maximum}
-            step={monthly ? 100 : 1000}
-            value={target || 0}
-            onChange={(event) =>
-              update(
-                'salary_target',
-                Math.min(inputLimit, Math.max(minimum || 1, Number(event.target.value))),
-              )
-            }
-          />
-        </div>
-      )}
       <p className="field-help">
         Pay preferences are optional. Choose a currency to compare published pay. Rolewatch screens
         out jobs when the highest comparable published base pay is below your minimum and uses your
