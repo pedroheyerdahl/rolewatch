@@ -688,8 +688,11 @@ def test_checkpoint_cleanup_preserves_results_and_resumable_threads(disposable_d
         with store.db() as conn:
             rows = conn.execute("SELECT version,result->>'outcome' AS outcome FROM assessments WHERE result IS NOT NULL")
             assert {row['version']: row['outcome'] for row in rows} == dict.fromkeys(finished, 'strong')
+            retired = conn.execute("SELECT version FROM assessments WHERE input IS NULL").fetchall()
+            assert retired == [{'version': 'startup-superseded'}]
     with store.bind_workspace(bob), store.db() as conn:
         assert_threads(conn, states.keys())
+        assert not conn.execute("SELECT 1 FROM assessments WHERE input IS NULL").fetchone()
 
 
 def test_pilot_rejects_unauthenticated_requests(pilot_client, token):
@@ -1075,12 +1078,12 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
         assert client.put(path, json={"status": "Submitted", "expected_status": "Stage unknown"}).status_code == 200
 
 
-def test_v18_retries_pay_upgrade_after_in_flight_screening_finishes(disposable_database, monkeypatch):
+def test_v19_retries_pay_upgrade_after_in_flight_screening_finishes(disposable_database, monkeypatch):
     from rolewatch.graph import facts_gate
     from tests.search_fixtures import POSTING
 
     with monkeypatch.context() as previous:
-        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:14])  # Through v17.
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:15])  # Through v18.
         store.initialize()
     profile = {"criteria": {"salary_minimum": 90_000}}
     posting = {key: value for key, value in POSTING.items() if key != "salary_cap"}
@@ -1104,7 +1107,7 @@ def test_v18_retries_pay_upgrade_after_in_flight_screening_finishes(disposable_d
 
     def migrate():
         with store.db() as conn:
-            conn.execute("SET LOCAL application_name='v18_race_test'")
+            conn.execute("SET LOCAL application_name='v19_race_test'")
             store._migrate_workspace(conn)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -1116,7 +1119,7 @@ def test_v18_retries_pay_upgrade_after_in_flight_screening_finishes(disposable_d
                 observer.autocommit = True
                 deadline = monotonic() + 4
                 while not observer.execute("""SELECT 1 FROM pg_stat_activity
-                    WHERE datname=current_database() AND application_name='v18_race_test'
+                    WHERE datname=current_database() AND application_name='v19_race_test'
                       AND %s=ANY(pg_blocking_pids(pid))""", (writer.info.backend_pid,)).fetchone():
                     assert monotonic() < deadline, "Migration did not wait for the screening producer"
                     sleep(0.01)
@@ -1124,7 +1127,7 @@ def test_v18_retries_pay_upgrade_after_in_flight_screening_finishes(disposable_d
         with pytest.raises(RaiseException, match="Finish legacy pay assessments"):
             upgrade.result(timeout=4)
     with store.db() as conn:
-        assert conn.execute("SELECT max(version) AS version FROM schema_migrations").fetchone()["version"] == 17
+        assert conn.execute("SELECT max(version) AS version FROM schema_migrations").fetchone()["version"] == 18
         conn.execute("UPDATE assessments SET state='complete' WHERE version=%s", (version,))
     store.initialize()
 
@@ -1140,9 +1143,9 @@ def test_v18_retries_pay_upgrade_after_in_flight_screening_finishes(disposable_d
         assert conn.execute("SELECT version,input FROM assessments").fetchone() == {"version": version, "input": envelope}
 
 
-def test_v18_undo_keeps_an_imported_application_actionable(disposable_database, monkeypatch):
+def test_v19_undo_keeps_an_imported_application_actionable(disposable_database, monkeypatch):
     with monkeypatch.context() as previous:
-        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:14])  # Through v17.
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:15])  # Through v18.
         store.initialize()
     insert_job("imported")
     version = store.digest("imported")

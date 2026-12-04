@@ -199,7 +199,7 @@ the next successful check confirms the opening is absent.
 For version 16, stop the previous worker before migrating so its queued budget
 deferrals are picked up by the backfill. Start the updated worker after the upgrade.
 
-Version 18 converts saved USD pay caps and criteria to the current format and
+Version 19 converts saved USD pay caps and criteria to the current format and
 moves imported Incomplete and Unknown applications to Stage unknown. The
 migration waits for in-flight screening queue and application writes. If it
 finds pending legacy pay assessments, finish them with the previous worker
@@ -254,7 +254,16 @@ Compare volume usage, WAL bytes, and the largest table sizes with last week.
 The report groups workspace tables by name and includes indexes, TOAST,
 estimated dead rows, the oldest and newest recorded autovacuum, and the number
 of tables with no recorded autovacuum. Use [worker heartbeats](OBSERVABILITY.md)
-to check whether checkpoint pruning is keeping up.
+to track checkpoint pruning and retirement of obsolete assessment input.
+Autovacuum makes retired input space reusable for new assessments.
+
+Set `DATABASE_VOLUME_BYTES` on the Railway backup service to the allocated
+database volume size in bytes. Update this value when resizing the volume.
+After verifying each daily backup, the service checks for bloated checkpoint
+tables and compacts eligible tables one at a time. It skips busy tables and
+defers maintenance when there is insufficient estimated headroom or an old
+snapshot. Search for `checkpoint_compaction` in backup logs for reclaimed
+bytes or the reason a run deferred compaction.
 
 ## Workspaces
 

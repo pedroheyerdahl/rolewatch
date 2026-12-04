@@ -43,6 +43,7 @@ JOIN LATERAL (
    WHERE a.job_id=d.id AND r.kind IN ('live','search')
      AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
      AND a.state IN ('complete','review','superseded') AND a.review IS NULL
+     AND a.input IS NOT NULL
      AND COALESCE(a.result->>'reviewed_by_user','false') <> 'true'
      AND (d.decided_at IS NULL OR r.created_at <= d.decided_at)
    ORDER BY r.created_at DESC, a.version LIMIT 1

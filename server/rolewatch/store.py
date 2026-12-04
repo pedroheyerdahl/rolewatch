@@ -50,6 +50,7 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v16.sql",
     schema_v17.migrate,
     MIGRATIONS_DIR / "schema_v18.sql",
+    MIGRATIONS_DIR / "schema_v19.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
@@ -840,7 +841,8 @@ def assessment_version(posting, profile, policy):
 def queue_assessment(conn, version, job_id, run_id, envelope):
     return conn.execute(
         """INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)
-           ON CONFLICT (version) DO UPDATE SET state='queued',attempts=0,error=NULL,retry_at=NULL,run_id=excluded.run_id
+           ON CONFLICT (version) DO UPDATE SET state='queued',attempts=0,error=NULL,retry_at=NULL,run_id=excluded.run_id,
+               input=COALESCE(assessments.input,excluded.input)
            WHERE assessments.state=ANY(%s) RETURNING version""",
         (version, job_id, run_id, Jsonb(envelope), list(RETRYABLE_ASSESSMENT_STATES)),
     ).fetchone() is not None
