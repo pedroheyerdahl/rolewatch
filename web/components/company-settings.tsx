@@ -33,6 +33,9 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
       ]),
   });
   const busy = change.isPending;
+  function matchesAction(section: 'watch' | 'block', row?: string) {
+    return change.variables?.section === section && change.variables.row === row;
+  }
 
   return (
     <div id="companies" className="company-settings">
@@ -48,6 +51,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
             </p>
             <form
               className="add-input"
+              data-pending-action={busy || undefined}
               onChange={() => {
                 if (!busy) change.reset();
               }}
@@ -85,15 +89,17 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                   onChange={(event) => setUrl(event.target.value)}
                 />
               </label>
-              <button disabled={busy}>Watch company</button>
+              <button disabled={busy} aria-busy={(busy && matchesAction('watch')) || undefined}>
+                Watch company
+              </button>
             </form>
-            {change.variables?.section === 'watch' && !change.variables.row && change.error && (
+            {matchesAction('watch') && change.error && (
               <div className="error" role="alert">
                 {change.error.message}
               </div>
             )}
             {settings.watched.length ? (
-              <ul className="company-list">
+              <ul className="company-list" data-pending-action={busy || undefined}>
                 {settings.watched.map((company) => (
                   <li key={company.id}>
                     <span>{company.name}</span>
@@ -101,6 +107,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                       type="button"
                       className="quiet"
                       disabled={busy}
+                      aria-busy={(busy && matchesAction('watch', company.id)) || undefined}
                       aria-label={`Stop watching ${company.name}`}
                       onClick={() =>
                         change.mutate({
@@ -112,13 +119,11 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                     >
                       Remove
                     </button>
-                    {change.variables?.section === 'watch' &&
-                      change.variables.row === company.id &&
-                      change.error && (
-                        <div className="error" role="alert">
-                          {change.error.message}
-                        </div>
-                      )}
+                    {matchesAction('watch', company.id) && change.error && (
+                      <div className="error" role="alert">
+                        {change.error.message}
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -138,6 +143,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
           </p>
           <form
             className="add-input"
+            data-pending-action={busy || undefined}
             onChange={() => {
               if (!busy) change.reset();
             }}
@@ -163,15 +169,17 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                 onChange={(event) => setBlockedName(event.target.value)}
               />
             </label>
-            <button disabled={busy}>Avoid company</button>
+            <button disabled={busy} aria-busy={(busy && matchesAction('block')) || undefined}>
+              Avoid company
+            </button>
           </form>
-          {change.variables?.section === 'block' && !change.variables.row && change.error && (
+          {matchesAction('block') && change.error && (
             <div className="error" role="alert">
               {change.error.message}
             </div>
           )}
           {settings.blocked.length ? (
-            <ul className="company-list">
+            <ul className="company-list" data-pending-action={busy || undefined}>
               {settings.blocked.map((company) => (
                 <li key={company}>
                   <span>{company}</span>
@@ -179,6 +187,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                     type="button"
                     className="quiet"
                     disabled={busy}
+                    aria-busy={(busy && matchesAction('block', company)) || undefined}
                     aria-label={`Stop avoiding ${company}`}
                     onClick={() =>
                       change.mutate({
@@ -191,13 +200,11 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                   >
                     Remove
                   </button>
-                  {change.variables?.section === 'block' &&
-                    change.variables.row === company &&
-                    change.error && (
-                      <div className="error" role="alert">
-                        {change.error.message}
-                      </div>
-                    )}
+                  {matchesAction('block', company) && change.error && (
+                    <div className="error" role="alert">
+                      {change.error.message}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

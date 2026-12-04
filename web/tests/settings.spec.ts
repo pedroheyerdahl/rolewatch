@@ -301,6 +301,7 @@ test('profile adds a skill and retries a failed skill gap save before removing i
     await expect(adding).toBeDisabled();
     expect(await adding.boundingBox()).toEqual(buttonBounds);
     await expect(addSkill).toBeDisabled();
+    await expect(addSkill).toHaveCSS('opacity', '1');
   } finally {
     releaseSave.resolve();
   }
@@ -317,25 +318,41 @@ test('profile adds a skill and retries a failed skill gap save before removing i
   await expect(skill).toHaveValue('Rust');
   await page.reload();
   await expect(savedSkill).toBeVisible();
-  await savedGap.click();
+  const removal = Promise.withResolvers<void>();
+  await page.route('**/api/profile', async (route) => {
+    if (route.request().method() === 'PUT') await removal.promise;
+    await route.continue();
+  });
+  try {
+    await savedGap.click();
+    await expect(savedGap).toHaveCSS('opacity', '0.55');
+    for (const button of [savedSkill, page.getByRole('button', { name: 'Save profile' })]) {
+      await expect(button).toBeDisabled();
+      await expect(button).toHaveCSS('opacity', '1');
+    }
+  } finally {
+    removal.resolve();
+  }
   await expect(savedGap).toHaveCount(0);
 });
 
 test('watches and blocks companies from search preferences', async ({ page, request }) => {
-  const watchStarted = Promise.withResolvers<void>();
   const releaseWatch = Promise.withResolvers<void>();
   await page.route('**/api/companies/watch', async (route) => {
-    watchStarted.resolve();
     await releaseWatch.promise;
     await route.continue();
   });
   await page.goto('/app?view=criteria');
+  const sibling = await request.post('/api/companies/watch', {
+    data: { name: 'Second Hiring Fixture', url: 'https://jobs.lever.co/second-hiring-fixture' },
+    failOnStatusCode: true,
+  });
+  const { id: siblingId } = await sibling.json();
   try {
     await page.getByLabel('Company name').fill('Example Hiring Fixture');
     const careersUrl = page.getByLabel('Careers or job URL');
     await careersUrl.fill('https://jobs.lever.co/example-hiring-fixture');
     await careersUrl.press('Enter');
-    await watchStarted.promise;
     try {
       await expect(page.getByLabel('Company name')).not.toBeEditable();
       await expect(careersUrl).not.toBeEditable();
@@ -358,11 +375,25 @@ test('watches and blocks companies from search preferences', async ({ page, requ
     await expect(
       page.getByRole('button', { name: 'Stop avoiding example blocked fixture' }),
     ).toBeVisible();
-    await page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' }).click();
-    await expect(
-      page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' }),
-    ).toHaveCount(0);
+    const removal = Promise.withResolvers<void>();
+    await page.route('**/api/sources/*', async (route) => {
+      await removal.promise;
+      await route.continue();
+    });
+    const remove = page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' });
+    const otherRemove = page.getByRole('button', { name: 'Stop watching Second Hiring Fixture' });
+    try {
+      await remove.click();
+      await expect(remove).toHaveCSS('opacity', '0.55');
+      await expect(otherRemove).toBeDisabled();
+      await expect(otherRemove).toHaveCSS('opacity', '1');
+    } finally {
+      removal.resolve();
+    }
+    await expect(remove).toHaveCount(0);
+    await expect(otherRemove).toBeEnabled();
   } finally {
+    await request.delete(`/api/sources/${siblingId}`);
     await request.put('/api/companies/block', {
       data: { name: 'Example Blocked Fixture', blocked: false },
     });

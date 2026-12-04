@@ -26,6 +26,8 @@ import { WorkspaceDialog } from './workspace-dialog';
 // Keep in sync with the mobile workspace styles.
 export const MOBILE_WORKSPACE = '(max-width: 760px)';
 
+export type CompanyAction = 'watch' | 'avoid';
+
 type UpdateApplication = (
   job: JobDetail,
   status: ApplicationStatus,
@@ -110,6 +112,7 @@ export function SelectedJob({
   id,
   pollInterval,
   busy,
+  pendingCompanyAction,
   actionError,
   actionFeedback,
   onClose,
@@ -121,6 +124,7 @@ export function SelectedJob({
   id: string;
   pollInterval: number | false;
   busy: boolean;
+  pendingCompanyAction?: CompanyAction;
   actionError: string;
   onClose: () => void;
   actionFeedback: ReactNode;
@@ -133,7 +137,7 @@ export function SelectedJob({
     version: string,
     status: JobStatus,
   ) => void;
-  onCompanyAction?: (job: JobDetail, action: 'watch' | 'avoid') => void;
+  onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
   const detail = useRef<HTMLElement>(null);
   const {
@@ -168,7 +172,13 @@ export function SelectedJob({
   }, [loadedId]);
 
   return (
-    <aside ref={detail} className="job-detail" aria-label="Job details" tabIndex={job ? 0 : -1}>
+    <aside
+      ref={detail}
+      className="job-detail"
+      aria-label="Job details"
+      tabIndex={job ? 0 : -1}
+      data-pending-action={pendingCompanyAction}
+    >
       {actionError && (
         <div className="error" role="alert">
           {actionError}
@@ -192,6 +202,7 @@ export function SelectedJob({
         <JobPanel
           job={job}
           busy={busy}
+          pendingCompanyAction={pendingCompanyAction}
           actionFeedback={actionFeedback}
           onKeep={() => onKeep(job)}
           onApplication={onApplication}
@@ -209,6 +220,7 @@ export function SelectedJob({
 function JobPanel({
   job,
   busy,
+  pendingCompanyAction,
   actionFeedback,
   onKeep,
   onRestore,
@@ -218,12 +230,13 @@ function JobPanel({
 }: {
   job: JobDetail;
   busy: boolean;
+  pendingCompanyAction?: CompanyAction;
   actionFeedback: ReactNode;
   onKeep: () => void;
   onRestore: (reason: string, id: string, version: string, status: JobStatus) => void;
   onSkip: (reason: string, id: string, version: string, status: JobStatus) => void;
   onApplication: UpdateApplication;
-  onCompanyAction?: (job: JobDetail, action: 'watch' | 'avoid') => void;
+  onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
   const [pending, setPending] = useState<PendingDecision | null>(null);
   const [decisionValue, setDecisionValue] = useState('');
@@ -433,11 +446,22 @@ function JobPanel({
           className="company-actions"
           role="group"
           aria-label={`Company actions for ${job.company}`}
+          data-pending-action={(busy && !pendingCompanyAction) || undefined}
         >
-          <button type="button" disabled={busy} onClick={() => onCompanyAction(job, 'watch')}>
+          <button
+            type="button"
+            disabled={busy}
+            aria-busy={pendingCompanyAction === 'watch' || undefined}
+            onClick={() => onCompanyAction(job, 'watch')}
+          >
             Watch company
           </button>
-          <button type="button" disabled={busy} onClick={() => onCompanyAction(job, 'avoid')}>
+          <button
+            type="button"
+            disabled={busy}
+            aria-busy={pendingCompanyAction === 'avoid' || undefined}
+            onClick={() => onCompanyAction(job, 'avoid')}
+          >
             Avoid company
           </button>
         </div>

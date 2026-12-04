@@ -132,7 +132,7 @@
 .skill-submit {
   display: inline-grid;
 }
-.skill-submit[data-adding] {
+.skill-submit[aria-busy='true'] {
   opacity: 1;
   filter: none;
 }

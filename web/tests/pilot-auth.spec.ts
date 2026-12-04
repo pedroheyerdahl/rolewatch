@@ -317,6 +317,7 @@ test('Pilot Admin can retry, resend, and cancel a pending invitation', async ({ 
   });
   await page.reload();
   const sendEmail = earlier.getByRole('button', { name: `Send email to ${email}` });
+  const cancel = earlier.getByRole('button', { name: `Cancel invite for ${email}` });
   const otherSend = pending.getByRole('button', { name: `Send email to ${otherEmail}` });
   await expect(otherSend).toBeVisible();
   const release = await holdAdminAction(page, 'invitations/email');
@@ -324,6 +325,8 @@ test('Pilot Admin can retry, resend, and cancel a pending invitation', async ({ 
     await sendEmail.click();
     await expect(sendEmail).toBeDisabled();
     await expect(sendEmail).toHaveText('Sending…');
+    await expect(cancel).toBeDisabled();
+    await expect(cancel).toHaveCSS('opacity', '1');
     await expect(otherSend).toBeEnabled();
     await expect(otherSend).toHaveText('Send email');
     const sendBox = await sendEmail.boundingBox();
@@ -338,7 +341,6 @@ test('Pilot Admin can retry, resend, and cancel a pending invitation', async ({ 
   await expect(
     pending.getByRole('status').filter({ hasText: `Invitation resent to ${email}.` }),
   ).toBeVisible();
-  const cancel = earlier.getByRole('button', { name: `Cancel invite for ${email}` });
   page.once('dialog', (confirmation) => confirmation.dismiss());
   await cancel.click();
   await expect(earlier).toContainText('Email sent');

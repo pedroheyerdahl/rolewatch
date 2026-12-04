@@ -29,7 +29,7 @@ import {
 } from '../lib/run-state';
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
-import { MOBILE_WORKSPACE, SelectedJob } from './selected-job';
+import { MOBILE_WORKSPACE, SelectedJob, type CompanyAction } from './selected-job';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
 import { FeedbackCheck, RetryAlert } from './workflow-feedback';
 import type { JOB_VIEWS } from './workspace-sidebar';
@@ -224,7 +224,13 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
     isPending: busy,
     variables: action,
   } = useMutation({
-    mutationFn: ({ perform }: { target: string; perform: () => Promise<void> }) => perform(),
+    mutationFn: ({
+      perform,
+    }: {
+      target: string;
+      companyAction?: CompanyAction;
+      perform: () => Promise<void>;
+    }) => perform(),
     onMutate: () => {
       clearError();
       setNotice((current) => (current?.undo ? current : null));
@@ -301,9 +307,10 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
       },
     });
 
-  const companyAction = (job: JobDetail, action: 'watch' | 'avoid') =>
+  const companyAction = (job: JobDetail, action: CompanyAction) =>
     runAction({
       target: job.id,
+      companyAction: action,
       perform: async () => {
         if (action === 'watch') {
           const result = await send<
@@ -822,6 +829,9 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
                 id={activeSelection.id}
                 pollInterval={watching ? ACTIVE_RUN_POLL_MS : false}
                 busy={busy}
+                pendingCompanyAction={
+                  busy && action?.target === activeSelection.id ? action.companyAction : undefined
+                }
                 actionError={action?.target === activeSelection.id ? error : ''}
                 onClose={closeDetails}
                 actionFeedback={showFeedbackInDetails ? actionFeedback : null}
