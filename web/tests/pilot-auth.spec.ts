@@ -144,11 +144,20 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   const pending = page.getByRole('region', { name: 'Pending invitations' });
   await expect(pending.getByText(email, { exact: true })).toBeVisible();
   await expect(pending.getByRole('button', { name: 'Copy invite link' })).toBeVisible();
+  await expect(pending.and(page.locator('.pilot-admin-table ~ section'))).toBeVisible();
 
   await page.unroute(workspaces);
   await page.reload();
   await expect(pending.getByText(email, { exact: true })).toBeVisible();
 });
+
+async function submitInviteRequest(page: Page, email: string) {
+  await page.goto('/sign-in');
+  await page.getByRole('link', { name: 'Request an invite' }).click();
+  await page.getByRole('textbox', { name: 'Google account email' }).fill(email);
+  await page.getByRole('button', { name: 'Submit request' }).click();
+  await expect(page.getByRole('status')).toContainText('Request received.');
+}
 
 test('a visitor’s request can be approved and emailed from Pilot Admin', async ({
   page,
@@ -156,12 +165,7 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const email = `request-${Date.now()}@example.test`;
-  await page.goto('/sign-in');
-  await page.getByRole('link', { name: 'Request an invite' }).click();
-  await page.getByRole('textbox', { name: 'Google account email' }).fill(email);
-  await page.getByRole('button', { name: 'Submit request' }).click();
-  await expect(page.getByRole('status')).toContainText('Request received.');
-
+  await submitInviteRequest(page, email);
   await signIn(page, baseURL);
   const direct = await page.request.post('/api/invite-requests', {
     headers: { Origin: baseURL! },
@@ -193,23 +197,24 @@ async function holdAdminAction(page: Page, path: string) {
   return release;
 }
 
-test('Pilot Admin can decline a request without dimming other actions', async ({
+test('Pilot Admin can decline requests independently and restore focus after the last one', async ({
   page,
   baseURL,
 }) => {
-  const email = `decline-${Date.now()}@example.test`;
-  const otherEmail = 'other-request@example.test';
-  await page.goto('/sign-in');
-  await page.getByRole('link', { name: 'Request an invite' }).click();
-  await page.getByRole('textbox', { name: 'Google account email' }).fill(email);
-  await page.getByRole('button', { name: 'Submit request' }).click();
-  await expect(page.getByRole('status')).toContainText('Request received.');
+  await page.setViewportSize({ width: 390, height: 430 });
+  const stamp = Date.now();
+  const email = `decline-${stamp}@example.test`;
+  const otherEmail = `other-${stamp}@example.test`;
+  await submitInviteRequest(page, email);
+  await submitInviteRequest(page, otherEmail);
 
   await signIn(page, baseURL);
   await page.route('**/api/admin/workspaces', async (route) => {
     const response = await route.fetch();
     const overview = await response.json();
-    overview.invite_requests.push({ email: otherEmail, requested_at: new Date().toISOString() });
+    overview.invite_requests = overview.invite_requests.filter((request: { email: string }) =>
+      [email, otherEmail].includes(request.email),
+    );
     await route.fulfill({ response, json: overview });
   });
   await page.goto('/admin');
@@ -225,12 +230,22 @@ test('Pilot Admin can decline a request without dimming other actions', async ({
   } finally {
     release();
   }
-  await expect(requests.getByRole('status')).toHaveText('Request declined.');
   await expect(requests.getByText(email, { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.reload();
-  await expect(requests).toBeVisible();
+  await expect(otherDecline).toBeVisible();
   await expect(requests.getByText(email, { exact: true })).toHaveCount(0);
+
+  const inviteUser = page.getByRole('button', { name: 'Invite user', exact: true });
+  await otherDecline.focus();
+  await otherDecline.evaluate((button) => button.scrollIntoView({ block: 'center' }));
+  await expect(inviteUser).not.toBeInViewport();
+
+  await otherDecline.press('Enter');
+  await expect(requests).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'Request declined.' })).toBeVisible();
+  await expect(inviteUser).toBeFocused();
+  await expect(inviteUser).toBeInViewport({ ratio: 1 });
 });
 
 test('Pilot Admin can retry a failed invitation email', async ({ page, baseURL }) => {
