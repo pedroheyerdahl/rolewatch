@@ -153,15 +153,14 @@ export default async function Landing() {
             <div>
               <p>
                 Rolewatch starts with your résumé and search brief, then uses multi-step deep
-                research to find the work you want. It checks major hiring platforms like
-                Greenhouse, Lever, Ashby, and Workday and follows leads across the open web to find
-                openings buried on company career pages. It searches by meaning, so a good match can
-                surface under a job title you’d never think to type.
+                research to find the work you want. It checks hiring platforms like Greenhouse,
+                Lever, and Ashby and follows leads across the web to uncover openings on company
+                career pages. It searches by meaning, so good matches can surface under titles you’d
+                never think to type.
               </p>
               <p>
                 Rolewatch verifies openings at the source, then uses AI to screen and rank them
-                against your experience, location, and pay preferences. The roles that fit you best
-                rise to the top of your inbox.
+                against your preferences. The best matches rise to the top of your inbox.
               </p>
             </div>
           </div>
