@@ -170,7 +170,7 @@ def test_provider_stop_keeps_unattempted_companies_due(configure_preferred, monk
 
     if stage == "selection":
         def capped(*_):
-            raise PaidUsageLimit("openai", date(2026, 12, 3))
+            raise PaidUsageLimit("Daily OpenAI limit reached.", date(2026, 12, 3))
 
         monkeypatch.setattr(preferred, "invoke_openai", capped)
     monkeypatch.setattr(exa, "search", search)

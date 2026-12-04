@@ -12,7 +12,9 @@ from heapq import nsmallest
 from threading import local
 from uuid import UUID
 
+from langgraph.checkpoint.base import WRITES_IDX_MAP
 from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.checkpoint.serde.types import ERROR
 from langgraph.types import Command
 from openai import APIError
 from psycopg.types.json import Jsonb
@@ -24,14 +26,13 @@ from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, pilot
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
-from .graph import (TITLE_TRIAGE_PROMPT, ScreeningBudgetExhausted, build_graph, screening_call_guard,
-                    screening_result, triage_titles)
+from .graph import TITLE_TRIAGE_PROMPT, build_graph, screening_call_guard, screening_result, triage_titles
 from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
-from .store import (POLICY, CheckpointPool, WorkerOwnershipLost, bind_connection_pool, bind_workspace, check_run_cancelled,
-                    connection_pool, db, digest, enqueue_run,
+from .store import (POLICY, SCREENING_DAY, CheckpointPool, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
+                    check_run_cancelled, connection_pool, db, digest, enqueue_run,
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
                     record_presence, record_requisition_absences, require_workspace_schema, reserve_screening_usage,
                     saved_criteria, screening_profile, search_rule, version_posting, worker_ownership)
@@ -51,7 +52,8 @@ def reserve_screening_call(assessment_version=None):
         ).fetchone():
             raise CancelledError
         if not reserve_screening_usage(conn, DAILY_SCREENING_CALLS):
-            raise ScreeningBudgetExhausted
+            day = conn.execute(f"SELECT {SCREENING_DAY} AS day").fetchone()["day"]
+            raise PaidUsageLimit("Daily screening limit reached. Screening resumes at 00:00 UTC.", day)
 
 
 def board_title_filter(source, brief):
@@ -68,7 +70,7 @@ def board_title_filter(source, brief):
             attempted = True
             try:
                 excluded = triage_titles(pending, brief)
-            except (ScreeningBudgetExhausted, PaidUsageLimit):
+            except PaidUsageLimit:
                 source["triage_deferred"] = True
             except (APIError, ValueError, TimeoutError):
                 event("title_triage_unavailable", level="warn", reason="model_or_validation_failed")
@@ -385,8 +387,8 @@ class WorkerState:
 
 
 def prune_checkpoints(conn):
-    # Completed results are saved separately. A stopped screening can replay startup from its saved input.
-    # Step 1 ends at the deterministic gate. Pending writes can already contain later model results.
+    # Completed results are saved separately. Cancelled or superseded work can replay through the gate.
+    # Keep model progress recorded in a checkpoint or written after the gate while its next step was pending.
     return conn.execute("""
         WITH prunable AS (
             SELECT a.version FROM assessments a
@@ -397,13 +399,15 @@ def prune_checkpoints(conn):
                       AND NOT EXISTS (
                           SELECT FROM checkpoints c WHERE c.thread_id=a.version AND (
                               c.checkpoint_ns<>'' OR
-                              (c.metadata->'step' IN ('-1'::jsonb,'0'::jsonb,'1'::jsonb)) IS NOT TRUE
+                              jsonb_typeof(c.checkpoint->'versions_seen') IS DISTINCT FROM 'object' OR
+                              c.checkpoint->'versions_seen' ? 'assess'
                           )
                       )
                       AND NOT EXISTS (
-                          SELECT FROM checkpoint_writes w WHERE w.thread_id=a.version AND w.channel NOT IN (
-                              'input','branch:to:gate','branch:to:assess','__error__'
-                          )
+                          SELECT FROM checkpoint_writes w
+                          LEFT JOIN checkpoints c USING (thread_id,checkpoint_ns,checkpoint_id)
+                          WHERE w.thread_id=a.version AND w.idx<>%s
+                            AND (w.checkpoint_ns<>'' OR c.thread_id IS NULL OR c.checkpoint->'versions_seen' ? 'gate')
                       )
                   )
               )
@@ -418,7 +422,7 @@ def prune_checkpoints(conn):
             DELETE FROM checkpoints c USING prunable p WHERE c.thread_id=p.version RETURNING c.thread_id
         )
         SELECT count(DISTINCT thread_id) AS threads FROM deleted_checkpoints
-    """, (CHECKPOINT_PRUNE_BATCH_SIZE,)).fetchone()["threads"]
+    """, (WRITES_IDX_MAP[ERROR], CHECKPOINT_PRUNE_BATCH_SIZE)).fetchone()["threads"]
 
 
 def check_schedule(state: WorkerState, now: datetime, tick: float):
