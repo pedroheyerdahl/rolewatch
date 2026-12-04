@@ -25,8 +25,8 @@ def configure_preferred(search_stack, monkeypatch):
             **criteria, **search_targets, "preferred_employers": companies,
         }).status_code == 200
 
-    monkeypatch.setattr(preferred, "init_chat_model", lambda *a, **k: SimpleNamespace(
-        with_structured_output=lambda _: SimpleNamespace(invoke=lambda _: preferred.CompanySelection(ids=[1]))))
+    monkeypatch.setattr(preferred, "structured_model", lambda *_: SimpleNamespace(
+        invoke=lambda _: preferred.CompanySelection(ids=[1])))
     return configure
 
 
@@ -90,14 +90,14 @@ def search_stack(api_client, monkeypatch, search_connections):
         ], closures=[web_postings.Closure(page=i, quote="This position is closed.")
                      for i, p in enumerate(pages) if "This position is closed." in p["text"]])
 
-    monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k:
-                        SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=decide)))
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read_pages))
+    monkeypatch.setattr(discovery, "structured_model", lambda *_a, **_k:
+                        SimpleNamespace(invoke=decide))
+    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(invoke=read_pages))
     monkeypatch.setattr(discovery, "hacker_news", lambda _previous: ([], 0, []))
     monkeypatch.setattr(source_http, "fetch_json", lambda *_args, **_kwargs: {"jobs": []})
     monkeypatch.setattr(exa, "search", search)
     monkeypatch.setattr(discovery_leads, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
-    def review(_model, schema=graph.ModelAssessment):
+    def review(_model, schema, **_options):
         reply = lambda parsed: {"raw": SimpleNamespace(usage_metadata={}), "parsed": parsed}
         if schema is graph.TitleTriage:
             return SimpleNamespace(invoke=lambda _: reply({"excluded": []}))
@@ -112,7 +112,7 @@ def search_stack(api_client, monkeypatch, search_connections):
             "central_duty": None, "review_question": None, "eligibility": eligibility,
         }))
 
-    monkeypatch.setattr(graph, "reviewer", review)
+    monkeypatch.setattr(graph, "structured_model", review)
     monkeypatch.setattr(worker, "collect", lambda _source: [])
     return api_client, calls
 

@@ -21,7 +21,7 @@ from .telemetry import context, event, stage
 from . import resume
 from .auth import authenticated_workspace, is_admin, pilot_enabled, workos_config
 from .collector import watchable_board
-from .config import (DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, open_signup_cap,
+from .config import (DAILY_SCREENING_CALLS, model_configured, open_signup_cap,
                      provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES
 from .criteria import (
@@ -1112,7 +1112,7 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
         raise HTTPException(422, "Import a résumé or add and save profile experience first.")
     try:
         with stage("search_suggestions", provider="model"):
-            return suggest_search_targets(SEARCH_MODEL, data, request.prompt)
+            return suggest_search_targets(data, request.prompt)
     except (OpenAIError, ValueError) as exc:
         http_request.state.reason = "suggestions_failed"
         raise HTTPException(502, "Could not suggest search targets. Try again or enter your own titles and responsibilities.") from exc

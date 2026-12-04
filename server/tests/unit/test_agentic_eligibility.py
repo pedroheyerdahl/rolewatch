@@ -185,8 +185,7 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
         "assessment": result("strong", "Owns production agent engineering."), "eligibility": initial.model_dump(),
     })
     monkeypatch.setattr(graph, "research", lambda *_args, **_kw: [source])
-    monkeypatch.setattr(graph, "reviewer", lambda *_: object())
-    monkeypatch.setattr(graph, "invoke", lambda *_: (followup, {"model_calls": 1}))
+    monkeypatch.setattr(graph, "invoke_screening", lambda *_: (followup, {"model_calls": 1}))
     output = graph.build_graph(MemorySaver()).invoke(
         {"input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"}},
         {"configurable": {"thread_id": "remote-proof"}},
@@ -223,8 +222,7 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
         "eligibility": assessment(remote_quote=remote).model_dump(), "model_calls": 1,
     })
     monkeypatch.setattr(graph, "research", research)
-    monkeypatch.setattr(graph, "reviewer", lambda *_: object())
-    monkeypatch.setattr(graph, "invoke", lambda *_: ({
+    monkeypatch.setattr(graph, "invoke_screening", lambda *_: ({
         "remote": {"status": "unknown", "quote": None, "source": None},
         "employer": {"country": employer_country, "quote": (address if usable else "Unverified evidence") if employer_country else None,
                      "source": 1 if employer_country else None},
