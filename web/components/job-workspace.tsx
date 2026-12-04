@@ -84,6 +84,7 @@ function WorkspaceNotice({
 
 export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const jobView = JOB_VIEWS[queue];
+  const inInbox = queue === 'review';
   const searchParams = useSearchParams();
   const requestedDays = searchParams.get('days');
   const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
@@ -347,13 +348,16 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
         const recoverFocus = document.activeElement?.matches(':focus-visible');
         await send('companies/block', 'PUT', { name: job.company, blocked: true });
         await refreshJobs(['companies']);
-        setSelection((current) =>
-          current?.viewKey === viewKey &&
-          jobs?.some((row) => row.id === current.id && row.company === job.company)
-            ? null
-            : current,
-        );
+        if (inInbox) {
+          setSelection((current) =>
+            current?.viewKey === viewKey &&
+            jobs?.some((row) => row.id === current.id && row.company === job.company)
+              ? null
+              : current,
+          );
+        }
         setNotice({
+          jobId: inInbox ? undefined : job.id,
           recoverFocus,
           text: `Jobs from ${job.company} are now hidden from the Job inbox and Screened out.`,
         });
@@ -860,7 +864,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
               <SelectedJob
                 key={activeSelection.id}
                 id={activeSelection.id}
-                inInbox={queue === 'review'}
+                inInbox={inInbox}
                 pollInterval={watching ? ACTIVE_RUN_POLL_MS : false}
                 busy={busy}
                 pendingAction={
@@ -872,7 +876,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 onKeep={keep}
                 onApplication={application}
                 onDecide={decide}
-                onCompanyAction={queue === 'review' ? companyAction : undefined}
+                onCompanyAction={queue === 'screened_out' ? undefined : companyAction}
               />
             ) : jobs?.length ? (
               <aside className="job-detail" aria-label="Job details">

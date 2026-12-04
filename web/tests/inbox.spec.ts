@@ -160,9 +160,7 @@ test('the phone inbox can close details after a load failure @mobile', async ({ 
   await expect(card).toBeFocused();
 });
 
-test('company actions watch the selected employer and hide its jobs when avoided @mobile', async ({
-  page,
-}) => {
+test('company actions hide inbox jobs and keep saved jobs open @mobile', async ({ page }) => {
   const { promise: watching, resolve: releaseWatch } = Promise.withResolvers<void>();
   const otherRole = {
     ...pollingJob,
@@ -181,6 +179,7 @@ test('company actions watch the selected employer and hide its jobs when avoided
     return route.fulfill({ json: { mode: 'board' } });
   });
   await page.route('**/api/companies/block', (route) => {
+    expect(route.request().method()).toBe('PUT');
     expect(route.request().postDataJSON()).toEqual({ name: pollingJob.company, blocked: true });
     avoided = true;
     return route.fulfill({ json: { name: 'example', blocked: true } });
@@ -222,6 +221,23 @@ test('company actions watch the selected employer and hide its jobs when avoided
   await expect(
     page.getByRole('button', { name: /Analytics Engineer.*Other employer/ }),
   ).toBeVisible();
+
+  for (const [queue, status] of [
+    ['applications', 'Submitted'],
+    ['skipped', 'Decided not to apply'],
+  ]) {
+    await test.step(`Avoid company in ${queue}`, async () => {
+      const job = { ...pollingJob, status };
+      await mockBrowse(page, () => [job]);
+      await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
+      await page.goto(`/${queue}`);
+      await card.click();
+      await expect(watchButton).toBeVisible();
+      await avoidButton.click();
+      await expect(detail.getByRole('status')).toContainText('Jobs from Example are now hidden');
+      await expect(detail.getByLabel('Job status')).toHaveValue(status);
+    });
+  }
 });
 
 test('workspace navigation only loads data shown in the destination', async ({ page }) => {

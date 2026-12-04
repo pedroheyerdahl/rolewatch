@@ -31,13 +31,13 @@ from .discovery import suggest_search_targets
 from .invitation_email import send_invitation_email
 from .paid_usage import PaidUsageLimit
 from .queues import (APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH,
-                     NEEDS_REVIEW, NOT_BLOCKED, OPEN, REVIEW_RESULT, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
+                     NEEDS_REVIEW, NOT_BLOCKED, REVIEW_RESULT, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, STATUSES, UNDONE_DECISION_EVENTS, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
-                    db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, profile_data, record_invite_request,
-                    record_status, remove_watched_board, require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule,
-                    version_posting, _normalize_invite_email, _pilot_at_capacity, _workspace_schema)
+                    db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, lead_suppression, profile_data,
+                    record_invite_request, record_status, remove_watched_board, require_hosted_schema, save_profile,
+                    saved_criteria, search_rule, _normalize_invite_email, _pilot_at_capacity, _workspace_schema)
 
 
 @asynccontextmanager
@@ -1006,6 +1006,11 @@ def companies():
     return {"watched": watched, "blocked": [row["name"] for row in blocked]}
 
 
+def require_company_allowed_for_watch(conn, name: str):
+    if lead_suppression(conn, "", name):
+        raise HTTPException(409, "Remove this company from Companies to avoid in Search preferences before watching it.")
+
+
 @app.post("/api/companies/watch", status_code=201)
 def watch_company(company: WatchCompanyRequest):
     try:
@@ -1013,6 +1018,7 @@ def watch_company(company: WatchCompanyRequest):
         if not (name := " ".join(company.name.split())):
             raise ValueError("Enter the company name.")
         with db() as conn:
+            require_company_allowed_for_watch(conn, name)
             return add_source(conn, name, kind, url)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -1028,6 +1034,7 @@ def watch_job_company(job_id: str):
         name = " ".join(job["company"].split())
         if not name:
             raise HTTPException(422, "This posting has no company name.")
+        require_company_allowed_for_watch(conn, name)
         try:
             kind, url = watchable_board(job["url"])
         except ValueError:
@@ -1090,18 +1097,6 @@ def public_profile(data):
     return profile
 
 
-def save_and_rescreen(conn, old, updated, *, source):
-    save_profile(conn, updated)
-    if screening_profile(old) == screening_profile(updated):
-        return
-    jobs = conn.execute(f"SELECT j.posting FROM jobs j WHERE {CANONICAL_JOB} AND ({OPEN}) AND {NOT_BLOCKED}").fetchall()
-    if not jobs:
-        return
-    run_id = enqueue_run(conn, "live")
-    count = sum(version_posting(conn, job["posting"], updated, run_id) for job in jobs)
-    screening_runs.finish_profile_rescreen(conn, run_id, source, len(jobs), count)
-
-
 @app.get("/api/profile")
 def profile():
     with db() as conn:
@@ -1120,7 +1115,7 @@ def update_profile(profile: Profile):
                 saved[key] = [row.model_dump() for row in rows]
         saved["facts"] = resume.profile_facts(saved)
         update_skill_gaps(saved, profile.missing_skills)
-        save_and_rescreen(conn, old, saved, source="profile")
+        save_profile(conn, saved)
     return public_profile(saved)
 
 
@@ -1165,7 +1160,8 @@ def update_criteria(criteria: SearchCriteriaRequest):
     with db() as conn:
         old = profile_data(conn, lock=True)
         updated = {**old, "criteria": settings}
-        save_and_rescreen(conn, old, updated, source="criteria")
+        save_profile(conn, updated)
+        screening_runs.rescreen_for_criteria_change(conn, old, updated)
     return settings
 
 
@@ -1227,5 +1223,5 @@ def save_resume(request: resume.ResumeImport):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         update_skill_gaps(saved, None)
-        save_and_rescreen(conn, old, saved, source="profile")
+        save_profile(conn, saved)
     return public_profile(saved)

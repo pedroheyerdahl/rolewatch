@@ -192,7 +192,7 @@ def match_opening(adapter, parts, path):
 
 
 def exact_routes(source, adapter, urls, *, strict):
-    routes = {}
+    """Yield each validated requisition and path, including alternate URLs."""
     for url in urls:
         try:
             parts = https_parts(url)
@@ -206,8 +206,7 @@ def exact_routes(source, adapter, urls, *, strict):
             if strict:
                 raise ValueError("Opening link does not belong to this board")
             continue
-        routes[lead[2]] = path
-    return routes
+        yield lead[2], path
 
 
 def pages(fetch, rows_key, total_key, identity, *, first_page_total=False):
