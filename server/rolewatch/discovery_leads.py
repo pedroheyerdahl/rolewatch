@@ -234,7 +234,7 @@ def _record_removed_board(conn, run_id, leads):
 
 def _record_board_results(run_id, board, leads, postings, *, failure, ats_redirects):
     posted = {}
-    # Only a complete read can establish that the original link was missing.
+    # Replacing a posting requires the complete listing.
     listed_urls = {posting["url"] for posting in postings} if failure is None else None
     for posting in postings:
         # Use both the documented raw requisition ID and its public ATS URL.
@@ -250,18 +250,21 @@ def _record_board_results(run_id, board, leads, postings, *, failure, ats_redire
             return
         profile = profile_data(conn, lock=True)
         missing = {lead["requisition"] for lead in leads} - posted.keys()
-        if missing:
-            if failure is None:
-                record_requisition_absences(conn, board, missing)
-            else:
-                conn.execute("""UPDATE discovery_leads SET state='board_unavailable',error=%s,failure_category=%s
-                                WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
-                             (str(failure)[:ERROR_DETAIL_LIMIT], source_failure_category(failure_reason(failure)), run_id,
-                              [lead["url"] for lead in leads if lead["requisition"] in missing]))
+        confirmed = missing if failure is None else set()
+        if isinstance(failure, PartialBoardRead):
+            confirmed = missing & failure.closed_requisitions
+        if confirmed:
+            record_requisition_absences(conn, board, confirmed)
+        unavailable = missing - confirmed
+        if unavailable:
+            conn.execute("""UPDATE discovery_leads SET state='board_unavailable',error=%s,failure_category=%s
+                            WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
+                         (str(failure)[:ERROR_DETAIL_LIMIT], source_failure_category(failure_reason(failure)), run_id,
+                          [lead["url"] for lead in leads if lead["requisition"] in unavailable]))
         count = 0
         for lead in leads:
             posting = posted.get(lead["requisition"])
-            if posting is None and failure is not None:
+            if lead["requisition"] in unavailable:
                 continue
             error = None if posting else "The opening was not listed on the employer board."
             count += _record_result(conn, run_id, profile, lead["url"], posting, board["id"], "not_listed",

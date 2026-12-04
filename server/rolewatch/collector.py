@@ -12,9 +12,11 @@ from .boards.common import exact_routes, https_parts, plain
 
 
 class PartialBoardRead(Exception):
-    def __init__(self, postings, error):
+    def __init__(self, postings, error, *, closed_requisitions=()):
         self.postings = postings
+        self.closed_requisitions = frozenset(closed_requisitions)
         super().__init__(f"{type(error).__name__}: {error}")
+        self.__cause__ = error
 
 
 def _board_result(future):
@@ -44,19 +46,26 @@ def collect_boards(checks, collect_board, *, check_cancelled=None):
                 postings, failure = _board_result(future)
                 cause = failure.__cause__ if isinstance(failure, PartialBoardRead) else failure
                 if isinstance(cause, workday.WorkdayRateLimited):
-                    deferred.append((cause.attempted, source, options, started, postings))
+                    closed = failure.closed_requisitions if isinstance(failure, PartialBoardRead) else frozenset()
+                    deferred.append((cause.attempted, source, options, started, postings, closed))
                 else:
                     yield source, round((monotonic() - started) * 1000), postings, failure
 
         retry = workday.request_context(check_cancelled, retry=True)
         # Check boards that were blocked by the shared cooldown before retrying its cause.
-        for _, source, options, started, earlier in sorted(deferred, key=lambda item: item[0]):
+        for _, source, options, started, earlier, closed in sorted(deferred, key=lambda item: item[0]):
             if check_cancelled:
                 check_cancelled()
             postings, failure = _board_result(pool.submit(retry.run, collect_board, source, **options))
-            if earlier and isinstance(failure, (OSError, ValueError, PartialBoardRead)):
-                # An incomplete retry cannot invalidate openings verified before the cooldown.
-                postings = list({posting["key"]: posting for posting in (*earlier, *postings)}.values())
+            if isinstance(failure, (OSError, ValueError, PartialBoardRead)):
+                if earlier:
+                    # An incomplete retry cannot invalidate openings verified before the cooldown.
+                    postings = list({posting["key"]: posting for posting in (*earlier, *postings)}.values())
+                if closed:
+                    if isinstance(failure, PartialBoardRead):
+                        closed |= failure.closed_requisitions
+                        failure = failure.__cause__
+                    failure = PartialBoardRead(postings, failure, closed_requisitions=closed)
             yield source, round((monotonic() - started) * 1000), postings, failure
 
 
@@ -71,13 +80,15 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
             return _normalize_board_rows(source, rows)
         return [_normalize(source, row) for row in rows]
     if adapter.fetch_detail:
-        exact = exact_routes(source, adapter, exact_urls or known_urls, strict=bool(exact_urls))
+        routes = exact_routes(source, adapter, exact_urls or known_urls, strict=bool(exact_urls))
+        exact = tuple(routes) if kind == "workday" else dict(routes)
         options = ({"skip_titles": skip_titles, "known_keys": known_keys}
                    if kind == "workday" and not exact_urls and skip_titles else {})
         targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
                    if adapter.detail_targets else sorted(exact.values()))
         rows, error = [], None
         missing_schema = {}
+        closed_targets = set()
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in targets]
             try:
@@ -86,6 +97,8 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
                         row = future.result()
                         if row is not None:
                             rows.append(row)
+                        elif kind == "workday":
+                            closed_targets.add(target)
                     except career.MissingPostingSchema as exc:
                         missing_schema[target] = exc
                     except (OSError, ValueError) as exc:
@@ -109,9 +122,10 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
             error = error or next(iter(unresolved.values()), None)
         postings = _normalize_board_rows(source, rows)
         if error:
-            if not postings:
+            closed = workday.confirmed_closures(source, exact, targets, closed_targets) if closed_targets else ()
+            if not postings and not closed:
                 raise error
-            raise PartialBoardRead(postings, error) from error
+            raise PartialBoardRead(postings, error, closed_requisitions=closed)
         return postings
 
     payload = source_http.fetch_json(f"{source['url']}?{adapter.route[2]}")

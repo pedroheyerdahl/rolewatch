@@ -95,8 +95,24 @@ def _workday_lead(parts, path):
     return None
 
 
+def _detail_path(path):
+    return _WORKDAY_POSTING.fullmatch(path)[2]
+
+
+def confirmed_closures(source, exact, targets, closed):
+    requisitions = {req for req, path in exact if _detail_path(path) in closed}
+    if requisitions:
+        parts = urlsplit(source["url"])
+        site = parts.path.rsplit("/", 2)[1]
+        # A live or unread alternate URL can still represent the same opening.
+        for path in targets:
+            if path not in closed and (lead := _workday_lead(parts, f"/{site}{path}")):
+                requisitions.discard(lead[2])
+    return requisitions
+
+
 def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=()):
-    targets = {"/job/" + path.split("/job/", 1)[1] for path in exact.values()}
+    targets = {_detail_path(path) for _, path in exact}
     if not exact_only:
         board = source["url"]
         candidates = {}
@@ -132,6 +148,9 @@ def _workday_detail(source, path):
     try:
         data = fetch_json(board + path)
     except HTTPError as exc:
+        if exc.code in (404, 410):
+            exc.close()
+            return None
         if exc.code == 403:
             try:
                 if json.loads(exc.read(4096)).get("errorCode") == "S22":
