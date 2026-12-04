@@ -5,9 +5,10 @@ import httpx
 import pytest
 from openai import RateLimitError
 
+from rolewatch import screening_runs
 from rolewatch import discovery_leads, worker
 from rolewatch.boards import workday
-from rolewatch.store import digest, enqueue_run, ingest_posting, posting_id, record_presence, record_status, settle_run, version_posting
+from rolewatch.store import digest, enqueue_run, ingest_posting, posting_id, record_presence, record_status, version_posting
 
 from tests.search_fixtures import POSTING, verify_discovery_leads
 
@@ -28,7 +29,7 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     assert version_posting(conn, POSTING, profile, run_id)
     record_presence(conn, "retry-test", [posting_id(POSTING)])
     conn.execute("UPDATE assessments SET attempts=%s WHERE run_id=%s", (attempt - 1, run_id))
-    first, = worker.claim_assessments(conn)
+    first, = screening_runs.claim_assessments(conn)
     assert first["actionable"]
 
     def fail(*_):
@@ -47,11 +48,11 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     if delay:
         other = {**POSTING, "key": "fixture:unrelated", "title": "Data Engineer", "url": "https://example.test/another-posting"}
         assert version_posting(conn, other, profile, run_id)
-        other_task, = worker.claim_assessments(conn)
+        other_task, = screening_runs.claim_assessments(conn)
         assert other_task["job_id"] == posting_id(other)
-        assert not worker.claim_assessments(conn)
+        assert not screening_runs.claim_assessments(conn)
     conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (first["version"],))
-    retried, = worker.claim_assessments(conn)
+    retried, = screening_runs.claim_assessments(conn)
     assert retried["version"] == first["version"]
     assert retried["attempts"] == attempt + 1
     assert retried["retry_at"] is None
@@ -60,30 +61,30 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
 @pytest.mark.parametrize("legacy_queue", [False, True])
 def test_recovery_fails_only_the_exhausted_assessment(conn, profile, legacy_queue):
     failed_run, other_run = (enqueue_run(conn, "live") for _ in range(2))
-    for index in range(worker.CONCURRENT_ASSESSMENTS):
+    for index in range(screening_runs.CONCURRENT_ASSESSMENTS):
         posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
         assert version_posting(conn, posting, profile, other_run if index else failed_run)
     conn.execute("""UPDATE runs SET sources='[{"state":"ok"}]',created_at=now()-interval '1 minute' WHERE id=%s""",
                  (failed_run,))
-    settle_run(conn, failed_run, collected=True)
+    screening_runs.settle_run(conn, failed_run, collected=True)
 
-    for attempt in range(1, worker.MAX_ATTEMPTS):
-        batch = worker.claim_assessments(conn)
-        assert len(batch) == worker.CONCURRENT_ASSESSMENTS
+    for attempt in range(1, screening_runs.MAX_ATTEMPTS):
+        batch = screening_runs.claim_assessments(conn)
+        assert len(batch) == screening_runs.CONCURRENT_ASSESSMENTS
         assert all(task["attempts"] == attempt for task in batch)
-        worker.recover_work(conn)
+        screening_runs.recover_work(conn)
 
-    task, = worker.claim_assessments(conn)
-    assert (task["run_id"], task["attempts"]) == (failed_run, worker.MAX_ATTEMPTS)
+    task, = screening_runs.claim_assessments(conn)
+    assert (task["run_id"], task["attempts"]) == (failed_run, screening_runs.MAX_ATTEMPTS)
     if legacy_queue:
         conn.execute("UPDATE assessments SET state='queued' WHERE version=%s", (task["version"],))
-    worker.recover_work(conn)
+    screening_runs.recover_work(conn)
 
     saved = conn.execute("SELECT state,error FROM assessments WHERE version=%s", (task["version"],)).fetchone()
     assert saved == {"state": "error", "error": "Worker stopped repeatedly on this assessment"}
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (failed_run,)).fetchone()["state"] == "partial"
     others = conn.execute("SELECT state,attempts FROM assessments WHERE run_id=%s", (other_run,)).fetchall()
-    assert others == [{"state": "queued", "attempts": worker.MAX_ATTEMPTS - 1}] * (worker.CONCURRENT_ASSESSMENTS - 1)
+    assert others == [{"state": "queued", "attempts": screening_runs.MAX_ATTEMPTS - 1}] * (screening_runs.CONCURRENT_ASSESSMENTS - 1)
 
 
 def test_cross_source_opening_preserves_existing_application(conn, api_client, profile):
@@ -139,7 +140,7 @@ def test_tracked_application_is_refreshed_without_watching_the_employer(search_s
     record_presence(conn, board_id, [job_id])
     assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
-    worker.recover_work(conn)
+    screening_runs.recover_work(conn)
 
     if outcome != "open":
         def collect(source):
@@ -150,7 +151,7 @@ def test_tracked_application_is_refreshed_without_watching_the_employer(search_s
         monkeypatch.setattr(discovery_leads, "collect", collect)
 
     run_id = enqueue_run(conn, "live")
-    worker.process_run(worker.claim_run(conn))
+    worker.process_run(screening_runs.claim_run(conn))
     assert board["url"] in calls["boards"]
     assert client.get("/api/companies").json()["watched"] == []
     assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s",
@@ -263,7 +264,7 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert not version_posting(conn, new, changed, repeat)
     assert conn.execute("""SELECT disposition FROM run_postings WHERE run_id=%s
         ORDER BY disposition""", (repeat,)).fetchall() == [{"disposition": "new"}, {"disposition": "updated"}]
-    assert [task["job_id"] for task in worker.claim_assessments(conn)] == [new_id, old_id]
+    assert [task["job_id"] for task in screening_runs.claim_assessments(conn)] == [new_id, old_id]
 
 
 @pytest.mark.parametrize(("central_duty", "outcome", "role_fit", "quota", "refusal"), [
@@ -426,10 +427,10 @@ def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch
     job_id = digest(old["key"])[:24]
     record_presence(conn, "overlap-test", [job_id])
     evening = enqueue_run(conn, "live")
-    run, tasks = worker.claim_work(conn)
+    run, tasks = screening_runs.claim_work(conn)
     assert run["id"] == evening and run["collection_started_at"] and tasks == []
     assert version_posting(conn, changed, profile, evening)
-    first, second = worker.claim_assessments(conn)
+    first, second = screening_runs.claim_assessments(conn)
     obsolete = first if first["run_id"] == morning else second
     current = second if obsolete is first else first
     assert obsolete["actionable"] is False and current["actionable"] is True
@@ -438,7 +439,7 @@ def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch
     assert conn.execute("SELECT state FROM assessments WHERE version=%s",
                         (obsolete["version"],)).fetchone()["state"] == "superseded"
     assert version_posting(conn, old, profile, evening)
-    reclaimed, = worker.claim_assessments(conn)
+    reclaimed, = screening_runs.claim_assessments(conn)
     assert reclaimed["version"] == obsolete["version"]
 
 
@@ -653,7 +654,7 @@ def test_settle_run_waits_for_assessments_and_reports_collection_failures(
                  (state, Jsonb([{"state": state} for state in source_states]), run_id))
     if pending:
         assert version_posting(conn, POSTING, profile, run_id)
-    settle_run(conn, run_id)
+    screening_runs.settle_run(conn, run_id)
     row = conn.execute("SELECT state,finished_at FROM runs WHERE id=%s", (run_id,)).fetchone()
     assert row["state"] == expected
     assert (row["finished_at"] is not None) == (expected in ("complete", "partial"))
@@ -688,7 +689,7 @@ def test_worker_recovery_requeues_interrupted_work_only(conn):
                     ('saved-result',%s,'complete',%s,%s), ('interrupted',%s,'running',%s,NULL)""",
                  (job_id, data, Jsonb({"outcome": "strong"}), job_id, data))
 
-    worker.recover_work(conn)
+    screening_runs.recover_work(conn)
 
     assert conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone() == {
         "current_version": "saved-result",
@@ -779,9 +780,9 @@ def test_greenhouse_pay_read_limit_spans_boards_and_worker_restart(search_stack,
     monkeypatch.setattr(worker, "GREENHOUSE_PAY_DETAILS_PER_RUN", 2)
     run_id = enqueue_run(conn, "live")
     with pytest.raises(KeyboardInterrupt):
-        worker.process_run(worker.claim_run(conn))
-    worker.recover_work(conn)
-    worker.process_run(worker.claim_run(conn))
+        worker.process_run(screening_runs.claim_run(conn))
+    screening_runs.recover_work(conn)
+    worker.process_run(screening_runs.claim_run(conn))
 
     assert len(reads) == 2
     run = conn.execute("SELECT seen,greenhouse_pay_reads FROM runs WHERE id=%s", (run_id,)).fetchone()
@@ -832,7 +833,7 @@ def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, 
     new_url = "https://partial.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1"
     assert bool(conn.execute("SELECT 1 FROM jobs WHERE url=%s", (new_url,)).fetchone()) is (not whole_board)
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run_id,))
-    settle_run(conn, run_id)
+    screening_runs.settle_run(conn, run_id)
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "partial"
     result = next(row for row in search_stack[0].get("/api/runs").json() if row["id"] == str(run_id))
     expected = "temporarily_unavailable" if whole_board else "rate_limited"

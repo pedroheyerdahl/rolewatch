@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
+from rolewatch import screening_runs
 from rolewatch import api, graph, store, worker
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
@@ -25,7 +26,7 @@ def test_local_worker_reacquires_ownership_after_database_disconnect(disposable_
                                 WHERE datname=current_database() AND pid<>pg_backend_pid()""")
         ownership.execute("SELECT 1")
 
-    monkeypatch.setattr(worker, "claim_work", disconnect_then_stop)
+    monkeypatch.setattr(screening_runs, "claim_work", disconnect_then_stop)
     with pytest.raises(KeyboardInterrupt):
         worker.main()
     sleep.assert_called_once_with(5)
@@ -141,7 +142,7 @@ def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_databa
             assert worker.work_once(pool, graph_factory)
         with store.db() as conn:
             saved = conn.execute("SELECT version,state,error FROM assessments").fetchone()
-        assert (saved["state"], saved["error"]) == ("queued", worker.SCREENING_BUDGET_DEFERRED)
+            assert (saved["state"], saved["error"]) == ("queued", store.SCREENING_BUDGET_DEFERRED)
         config = {"configurable": {"thread_id": saved["version"]}}
         screening = graph_factory()
         assert screening.get_state(config).next == ("assess",)
@@ -187,7 +188,7 @@ def test_search_resumes_saved_review_and_preserves_application_history(disposabl
         # Leave an automatic check in the same run while the user keeps a reviewed job.
         with store.db() as conn:
             conn.execute("UPDATE assessments SET state='queued' WHERE job_id=%s", (ids["agent"],))
-            conn.execute("UPDATE assessments SET attempts=%s WHERE job_id=%s", (worker.MAX_ATTEMPTS, ids["ambiguous"]))
+            conn.execute("UPDATE assessments SET attempts=%s WHERE job_id=%s", (screening_runs.MAX_ATTEMPTS, ids["ambiguous"]))
             conn.execute("UPDATE runs SET state='screening',finished_at=NULL WHERE id=%s", (run_id,))
         assert client.put(f"/api/runs/{run_id}/screening", json={"paused": True}).status_code == 200
         if not legacy_answer:
@@ -200,12 +201,12 @@ def test_search_resumes_saved_review_and_preserves_application_history(disposabl
                 # The previous API queued the answer without starting a fresh attempt counter.
                 conn.execute("""UPDATE assessments SET review='{"decision":"accept","note":""}',state='queued'
                                 WHERE version=%s AND state='review'""", (paused["version"],))
-                worker.recover_work(conn)
+                screening_runs.recover_work(conn)
         assert ids["ambiguous"] in [job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]]
         assert client.get("/api/runs/latest").json()["watching"]
         with store.db() as conn:
             # The worker exits after claiming the answer, before resuming the graph.
-            task, = worker.claim_assessments(conn)
+            task, = screening_runs.claim_assessments(conn)
             assert task["version"] == paused["version"]
             assert task["attempts"] == 1
         assert client.post(f"/api/runs/{run_id}/cancel").status_code == 200

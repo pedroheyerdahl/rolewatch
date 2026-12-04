@@ -9,6 +9,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from rolewatch import screening_runs
 from rolewatch import api, store, worker
 
 def new_workspace(subject):
@@ -277,7 +278,7 @@ def test_workspace_upgrade_restarts_affected_screening_and_keeps_history_usable(
     with store.bind_workspace(workspace), store.db() as conn:
         historical, = conn.execute(matcher_replay.REPLAY_ROWS).fetchall()
         assert graph.facts_gate(historical["input"]["posting"], historical["input"]["profile"]) is None
-        current, = worker.claim_assessments(conn)
+        current, = screening_runs.claim_assessments(conn)
         assert current["version"] != "b" * 64 and current["job_id"] == "interrupted" and current["actionable"]
         assert graph.facts_gate(current["input"]["posting"], current["input"]["profile"]) is None
         assert conn.execute("SELECT state FROM assessments WHERE version=%s", ("b" * 64,)).fetchone()["state"] == "superseded"
@@ -799,7 +800,7 @@ def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_dat
 
     def fail_after_claim(_pool, _graph_factory, **_):
         with store.db() as conn:
-            claimed, _ = worker.claim_work(conn)
+            claimed, _ = screening_runs.claim_work(conn)
             assert claimed['id'] == run_id
         raise RuntimeError('Temporary checkpoint failure')
 
@@ -872,8 +873,8 @@ def test_pilot_drains_other_work_for_a_final_attempt(disposable_database, monkey
     with store.bind_workspace(final), store.db() as conn:
         run = store.enqueue_run(conn, "live")
         assert store.version_posting(conn, POSTING, {"facts": [], "languages": []}, run)
-        store.settle_run(conn, run, collected=True)
-        conn.execute("UPDATE assessments SET attempts=%s", (worker.MAX_ATTEMPTS - 1,))
+        screening_runs.settle_run(conn, run, collected=True)
+        conn.execute("UPDATE assessments SET attempts=%s", (screening_runs.MAX_ATTEMPTS - 1,))
 
     release = Event()
     assessed = []
@@ -885,12 +886,12 @@ def test_pilot_drains_other_work_for_a_final_attempt(disposable_database, monkey
         dispatcher = worker.PilotDispatcher(assessments, workspaces, checkpoints)
         running, deferred = dispatcher.dispatch(now, tick=0)
         try:
-            with pytest.raises(worker.FinalAttemptPending):
+            with pytest.raises(screening_runs.FinalAttemptPending):
                 deferred.result(timeout=4)
             assert dispatcher.dispatch(now, tick=1) == (running,)
             with store.bind_workspace(final), store.db() as conn:
                 assert conn.execute("SELECT state,attempts FROM assessments").fetchone() == {
-                    "state": "queued", "attempts": worker.MAX_ATTEMPTS - 1,
+                    "state": "queued", "attempts": screening_runs.MAX_ATTEMPTS - 1,
                 }
                 queued_run = store.enqueue_run(conn, "live")
         finally:
@@ -900,7 +901,7 @@ def test_pilot_drains_other_work_for_a_final_attempt(disposable_database, monkey
         assert exclusive.result(timeout=4)
 
     task, = assessed
-    assert task["attempts"] == worker.MAX_ATTEMPTS
+    assert task["attempts"] == screening_runs.MAX_ATTEMPTS
     with store.bind_workspace(final), store.db() as conn:
         assert conn.execute("SELECT state FROM runs WHERE id=%s", (queued_run,)).fetchone()["state"] == "queued"
 

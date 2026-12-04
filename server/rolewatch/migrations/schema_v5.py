@@ -22,7 +22,8 @@ def migrate(conn):
 
 def migrate_assessments(conn):
     from ..config import SEARCH_MODEL
-    from ..store import digest, settle_run
+    from ..screening_runs import settle_run
+    from ..store import digest
 
     # Fence the v4 worker, which can still hold a copy of the old profile in memory.
     conn.execute("LOCK TABLE assessments IN SHARE ROW EXCLUSIVE MODE")

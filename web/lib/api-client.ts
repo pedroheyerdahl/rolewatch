@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query';
+import { queryOptions, type QueryClient } from '@tanstack/react-query';
 import type { JobCounts, JobMetadata } from './types';
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -47,6 +47,13 @@ export function jobMetadataQuery(filtersQuery: string) {
     ]),
     ...countRefreshOptions,
   };
+}
+
+export function invalidateJobs(queryClient: QueryClient) {
+  const counts = { queryKey: ['jobs', 'counts'] };
+  // Discard counts started before the change while cards refresh independently.
+  void queryClient.cancelQueries(counts).then(() => queryClient.invalidateQueries(counts));
+  return queryClient.invalidateQueries({ queryKey: ['jobs', 'browse'] });
 }
 
 export function send<T>(url: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown) {
