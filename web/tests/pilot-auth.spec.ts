@@ -23,7 +23,7 @@ test('pilot protects private pages and APIs before any browser session', async (
     expect(response.headers()['cache-control']).toContain('no-store');
   }
   const clip = '/landing/light-desktop.mp4';
-  for (const path of ['/app', clip]) {
+  for (const path of ['/app', '/auth/callback', clip]) {
     const response = await request.post(path, { headers: { Origin: 'https://other.example' } });
     expect(response.status()).toBe(403);
   }
@@ -73,9 +73,69 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL('/app');
 }
 
-test('successful sign-in lands in the workspace', async ({ page }) => {
-  await signIn(page);
-  await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+test.describe('desktop Google signup', () => {
+  test.use({ isMobile: false, hasTouch: false, viewport: { width: 1280, height: 860 } });
+
+  async function openGoogleChooser(page: Page, verifyEmail = false) {
+    await page.context().setExtraHTTPHeaders({
+      'x-fixture-google-chooser': '1',
+      ...(verifyEmail && { 'x-fixture-verify-email': '1' }),
+    });
+    await page.goto('/auth/start?mode=sign-up');
+    const google = page.getByRole('link', { name: 'Continue with Google' });
+    await google.locator('img').evaluate((icon: HTMLImageElement) => icon.decode());
+    const [popup] = await Promise.all([page.context().waitForEvent('page'), google.click()]);
+    return popup;
+  }
+
+  test('hosted verification finishes in the original Rolewatch tab', async ({ page }) => {
+    const popup = await openGoogleChooser(page, true);
+    const hosted = popup.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname === '/user_management/authorize' &&
+        url.searchParams.get('provider') === 'authkit'
+      );
+    });
+    await popup.getByRole('link', { name: 'Use pilot account' }).click({ noWaitAfter: true });
+    expect(new URL((await hosted).url()).searchParams.get('screen_hint')).toBe('sign-up');
+    await expect(page).toHaveURL('/app');
+    await expect.poll(() => popup.isClosed()).toBe(true);
+    expect(
+      (await page.context().cookies()).some((cookie) => cookie.name.includes('rolewatch.')),
+    ).toBe(false);
+  });
+
+  test('only the current Google chooser can sign in to Rolewatch', async ({ page }) => {
+    const oldPopup = await openGoogleChooser(page);
+    const oldCallback = await oldPopup
+      .getByRole('link', { name: 'Use pilot account' })
+      .getAttribute('href');
+    await page.request.get(oldCallback!, { maxRedirects: 0 });
+    expect((await page.request.get('/app', { maxRedirects: 0 })).status()).toBe(307);
+
+    await page.bringToFront();
+    await page.getByRole('link', { name: 'Continue with Google' }).click();
+    expect(page.context().pages()).toEqual([page, oldPopup]);
+    const [retry] = await Promise.all([
+      page.context().waitForEvent('page'),
+      page.getByRole('button', { name: 'Start Google sign-in again' }).click(),
+    ]);
+    const abandoned = oldPopup.isClosed() ? await page.context().newPage() : oldPopup;
+    await abandoned.goto(oldCallback!);
+    expect((await page.request.get('/app', { maxRedirects: 0 })).status()).toBe(307);
+    await retry.getByRole('link', { name: 'Use pilot account' }).click({ noWaitAfter: true });
+    await expect(page).toHaveURL('/app');
+    await expect.poll(() => retry.isClosed()).toBe(true);
+  });
+
+  test('signs in in the current tab when popups are blocked', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.open = () => null;
+    });
+    await signIn(page);
+    await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+  });
 });
 
 test('an invitation opens Rolewatch with the configured sign-up methods', async ({ page }) => {
@@ -102,26 +162,6 @@ test('an invitation opens Rolewatch with the configured sign-up methods', async 
 test('the auth start route rejects other providers', async ({ request }) => {
   const response = await request.get('/auth/start?provider=GitHubOAuth', { maxRedirects: 0 });
   expect(response.status()).toBe(404);
-});
-
-test('an invited social signup can finish verification through hosted AuthKit', async ({
-  page,
-}) => {
-  await page.setExtraHTTPHeaders({ 'x-fixture-verify-email': '1' });
-  await page.goto('/auth/start?mode=sign-up');
-  const hosted = page.waitForRequest((request) => {
-    const url = new URL(request.url());
-    return (
-      url.pathname === '/user_management/authorize' &&
-      url.searchParams.get('provider') === 'authkit'
-    );
-  });
-  await page.getByRole('link', { name: 'Continue with Google' }).click();
-  expect(new URL((await hosted).url()).searchParams.get('screen_hint')).toBe('sign-up');
-  await expect(page).toHaveURL('/app');
-  expect(
-    (await page.context().cookies()).some((cookie) => cookie.name.includes('rolewatch.')),
-  ).toBe(false);
 });
 
 test('a saved invitation stays visible after the overview refreshes', async ({ page }) => {

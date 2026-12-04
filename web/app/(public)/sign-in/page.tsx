@@ -9,6 +9,7 @@ import {
   pilotEnabled,
   signupMode,
 } from '../../../auth-mode';
+import { GoogleSignIn } from './google-sign-in';
 import { InviteRequestForm, type InviteRequestResult } from './invite-request-form';
 
 export const dynamic = 'force-dynamic';
@@ -118,15 +119,16 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
                 </p>
               )}
               <div className="sign-in-options">
-                {enabledSocialProviders().map(({ id, label }) => (
-                  <a
-                    key={id}
-                    className={id === 'google' ? 'button-link' : 'button-link quiet'}
-                    href={`${authStart}${providerQuery}${id}`}
-                  >
-                    Continue with {label}
-                  </a>
-                ))}
+                {enabledSocialProviders().map(({ id, label }) => {
+                  const href = `${authStart}${providerQuery}${id}`;
+                  return id === 'google' ? (
+                    <GoogleSignIn key={id} href={href} />
+                  ) : (
+                    <a key={id} className="button-link quiet" href={href}>
+                      Continue with {label}
+                    </a>
+                  );
+                })}
                 <a className="button-link quiet" href={authStart}>
                   Continue with email
                 </a>

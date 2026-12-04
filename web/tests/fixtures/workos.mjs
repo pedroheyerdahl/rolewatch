@@ -59,13 +59,22 @@ createServer(async (request, response) => {
     ) {
       return response.writeHead(400).end('{}');
     }
-    const checkEmail =
-      params.get('provider') === 'GoogleOAuth' && request.headers['x-fixture-verify-email'];
+    const google = params.get('provider') === 'GoogleOAuth';
+    const checkEmail = google && request.headers['x-fixture-verify-email'];
     callback.searchParams.set('state', params.get('state'));
     callback.searchParams.set(
       'code',
       `${checkEmail ? 'verification-required' : 'success'}.${params.get('code_challenge')}`,
     );
+    if (google && request.headers['x-fixture-google-chooser']) {
+      return response
+        .writeHead(200, {
+          'Content-Type': 'text/html',
+          'Cross-Origin-Opener-Policy': 'same-origin',
+          'Cache-Control': 'no-store',
+        })
+        .end(`<a href="${callback.href.replaceAll('&', '&amp;')}">Use pilot account</a>`);
+    }
     return response.writeHead(302, { location: callback.href, 'Cache-Control': 'no-store' }).end();
   }
   if (request.url === `/sso/jwks/${process.env.WORKOS_CLIENT_ID}`) {
