@@ -631,8 +631,8 @@ export function SearchPreferences({
               </p>
             </section>
           )}
-          <PayRange criteria={criteria} onChange={onChange} compact={guidedSetup} />
         </fieldset>
+        <PayRange criteria={criteria} onChange={onChange} compact={guidedSetup} saving={busy} />
       </form>
       {active && !guidedSetup && (
         <CompanySettings>

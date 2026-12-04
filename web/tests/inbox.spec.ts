@@ -94,6 +94,14 @@ test('the phone inbox opens and closes details with screening verdicts @mobile',
   await page.keyboard.press('Tab');
   const close = detail.getByRole('button', { name: 'Close details' });
   await expect(close).toBeFocused();
+  await detail.getByRole('button', { name: 'Skip', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Skip this role?' });
+  const title = dialog.getByRole('heading');
+  const cancel = dialog.getByRole('button', { name: 'Cancel' });
+  await expect(title).toHaveCSS('font-size', '32px');
+  await expect(title).toHaveCSS('font-weight', '400');
+  await expect(cancel).toHaveCSS('min-height', '44px');
+  await cancel.click();
   await close.press('Enter');
   await expect(card).toBeVisible();
   await expect(card).toBeFocused();

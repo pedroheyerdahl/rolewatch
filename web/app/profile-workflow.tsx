@@ -53,7 +53,7 @@ function SkillForm({
         <input
           aria-describedby={error ? errorId : undefined}
           value={value}
-          disabled={busy}
+          readOnly={busy}
           maxLength={100}
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}

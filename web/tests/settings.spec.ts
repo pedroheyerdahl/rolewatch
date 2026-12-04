@@ -33,16 +33,25 @@ test('saves optional pay and any combination of work arrangements', async ({ pag
     });
   });
   await page.goto('/app?view=criteria');
+  const tabs = page.getByRole('navigation', { name: 'Settings' });
+  const searchTargets = page.getByRole('heading', { name: 'Search targets' });
+  const tabBounds = await tabs.boundingBox();
+  const cardBounds = await searchTargets.locator('..').boundingBox();
+  expect(cardBounds!.y - (tabBounds!.y + tabBounds!.height)).toBeCloseTo(22);
   await page.getByRole('checkbox', { name: 'Remote', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
-  await page.getByRole('button', { name: 'Save search preferences' }).click();
+  const minimumPay = page.getByLabel('Minimum pay', { exact: true });
+  await minimumPay.press('Enter');
   await saveStarted.promise;
   try {
     await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toBeDisabled();
+    await expect(minimumPay).toBeFocused();
+    await expect(minimumPay).not.toBeEditable();
   } finally {
     releaseSave.resolve();
   }
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
+  await expect(minimumPay).toBeFocused();
   expect(saved?.work_arrangements).toEqual(['remote', 'hybrid']);
   expect(saved?.pay_currency).toBeNull();
   expect(saved?.salary_minimum).toBeNull();
@@ -231,9 +240,11 @@ test('search preferences edit and reload authorization and location controls', a
 
 test('profile adds skills and removes a skill gap', async ({ page }) => {
   await page.goto('/app?view=profile');
-  await page.getByLabel('Add a skill', { exact: true }).fill('TypeScript');
-  await page.getByRole('button', { name: 'Add skill', exact: true }).click();
+  const skill = page.getByLabel('Add a skill', { exact: true });
+  await skill.fill('TypeScript');
+  await skill.press('Enter');
   await expect(page.getByRole('button', { name: 'Remove TypeScript', exact: true })).toBeVisible();
+  await expect(skill).toBeFocused();
   await page.getByLabel('Add a missing skill').fill('COBOL');
   await page.getByRole('button', { name: 'Add missing skill' }).click();
   const missingSkill = page.getByRole('button', { name: 'Remove missing skill COBOL' });
@@ -253,25 +264,28 @@ test('watches and blocks companies from search preferences', async ({ page, requ
   await page.goto('/app?view=criteria');
   try {
     await page.getByLabel('Company name').fill('Example Hiring Fixture');
-    await page
-      .getByLabel('Careers or job URL')
-      .fill('https://jobs.lever.co/example-hiring-fixture');
-    await page.getByRole('button', { name: 'Watch company' }).click();
+    const careersUrl = page.getByLabel('Careers or job URL');
+    await careersUrl.fill('https://jobs.lever.co/example-hiring-fixture');
+    await careersUrl.press('Enter');
     await watchStarted.promise;
     try {
-      await expect(page.getByLabel('Company name')).toBeDisabled();
-      await expect(page.getByLabel('Careers or job URL')).toBeDisabled();
+      await expect(page.getByLabel('Company name')).not.toBeEditable();
+      await expect(careersUrl).not.toBeEditable();
+      await expect(careersUrl).toBeFocused();
     } finally {
       releaseWatch.resolve();
     }
     await expect(
       page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' }),
     ).toBeVisible();
-    await page.getByLabel('Company to avoid').fill('Example Blocked Fixture');
-    await page.getByRole('button', { name: 'Avoid company' }).click();
+    await expect(careersUrl).toBeFocused();
+    const blockedCompany = page.getByLabel('Company to avoid');
+    await blockedCompany.fill('Example Blocked Fixture');
+    await blockedCompany.press('Enter');
     await expect(
       page.getByRole('button', { name: 'Stop avoiding example blocked fixture' }),
     ).toBeVisible();
+    await expect(blockedCompany).toBeFocused();
     await page.reload();
     await expect(
       page.getByRole('button', { name: 'Stop avoiding example blocked fixture' }),
