@@ -6,6 +6,7 @@ import re
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID, uuid4
@@ -228,18 +229,19 @@ def decline_invite_request(email: str) -> bool:
         """, (email,)).rowcount)
 
 
-def cancel_workspace_invitation(email: str) -> bool:
+def cancel_workspace_invitation(email: str, approved_at: datetime | None) -> bool:
     email = _normalize_invite_email(email)
     with db() as conn:
         conn.execute(WORKSPACE_SCHEMA_LOCK)
         return bool(conn.execute("""
-            DELETE FROM rolewatch_control.invitations WHERE email=%s AND accepted_by IS NULL
-        """, (email,)).rowcount)
+            DELETE FROM rolewatch_control.invitations
+            WHERE email=%s AND accepted_by IS NULL AND approved_at IS NOT DISTINCT FROM %s
+        """, (email, approved_at)).rowcount)
 
 
 def allow_workspace_email(
     email: str, *, initialize_pilot: bool = True, require_existing: bool = False,
-) -> dict[str, str | UUID]:
+) -> dict[str, str | UUID | datetime | None]:
     email = _normalize_invite_email(email)
     with db() as conn:
         if initialize_pilot:
@@ -252,18 +254,19 @@ def allow_workspace_email(
             if workspace["blocked_at"] is not None:
                 return {"email": email, "status": "blocked", "workspace_id": workspace["id"]}
             return {"email": email, "status": "already_joined"}
-        invitation = conn.execute("SELECT accepted_by FROM rolewatch_control.invitations WHERE email=%s",
+        invitation = conn.execute("SELECT accepted_by, approved_at FROM rolewatch_control.invitations WHERE email=%s",
                                   (email,)).fetchone()
         if invitation is None:
             if require_existing:
                 return {"email": email, "status": "missing"}
-            conn.execute("""
+            invitation = conn.execute("""
                 INSERT INTO rolewatch_control.invitations(email, approved_at) VALUES (%s, clock_timestamp())
-            """, (email,))
+                RETURNING approved_at
+            """, (email,)).fetchone()
         elif invitation["accepted_by"] is not None:
             return {"email": email, "status": "already_used"}
         status = "waiting_for_capacity" if _pilot_at_capacity(conn, open_signup_cap()) else "ready"
-    return {"email": email, "status": status}
+    return {"email": email, "status": status, "approved_at": invitation["approved_at"]}
 
 
 def provision_workspace(auth_subject: str, email: str) -> UUID:

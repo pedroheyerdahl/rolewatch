@@ -699,51 +699,75 @@ def request_pilot_invitation(invitation: WorkspaceInvitationRequest):
 
 class WorkspaceInvitationApproval(WorkspaceInvitationRequest):
     send_email: bool = False
-    pending_only: bool = False
+
+
+class PendingWorkspaceInvitation(WorkspaceInvitationRequest):
+    approved_at: AwareDatetime | None
+
+
+class WorkspaceInvitationEmail(PendingWorkspaceInvitation):
     resend_if_sent_at: AwareDatetime | None = None
 
 
-@app.post("/api/admin/invitations", dependencies=[Depends(require_admin)])
-def invite_workspace_user(invitation: WorkspaceInvitationApproval):
-    resend_if_sent_at = invitation.resend_if_sent_at
+PENDING_INVITATION_MISSING = "This invitation is no longer pending. Refresh Pilot Admin to see the current invitations."
+
+
+def _workspace_invitation(email: str, *, require_existing: bool = False):
     try:
-        result = allow_workspace_email(
-            invitation.email, initialize_pilot=False,
-            require_existing=invitation.pending_only or resend_if_sent_at is not None,
-        )
+        result = allow_workspace_email(email, initialize_pilot=False, require_existing=require_existing)
     except ValueError:
         raise HTTPException(422, "Enter a valid email address.") from None
     if result["status"] == "missing":
-        raise HTTPException(404, "There is no pending invitation for this email address.")
-    if result["status"] != "ready" or (not invitation.send_email and resend_if_sent_at is None):
+        raise HTTPException(404, PENDING_INVITATION_MISSING)
+    approved_at = result.pop("approved_at", None)
+    return result, approved_at
+
+
+def _email_workspace_invitation(result, approved_at, resend_if_sent_at=None):
+    if result["status"] != "ready":
         return result
 
     with db() as conn:
         pending = conn.execute("""
-            SELECT email, email_sent_at, approved_at FROM rolewatch_control.invitations
-            WHERE email=%s AND accepted_by IS NULL FOR UPDATE
-        """, (result["email"],)).fetchone()
+            SELECT email_sent_at FROM rolewatch_control.invitations
+            WHERE email=%s AND accepted_by IS NULL AND approved_at IS NOT DISTINCT FROM %s
+            FOR UPDATE
+        """, (result["email"], approved_at)).fetchone()
         if pending is None:
-            return {**result, "status": "already_used"}
+            raise HTTPException(404, PENDING_INVITATION_MISSING)
         sent_at = pending["email_sent_at"]
         if sent_at is None and resend_if_sent_at is not None:
             raise HTTPException(409, "Send the invitation before resending it.")
         if sent_at != resend_if_sent_at:
             return {**result, "email_sent": True}
-        sent = send_invitation_email(pending["email"], delivery_version=sent_at or pending["approved_at"])
+        sent = send_invitation_email(result["email"], delivery_version=sent_at or approved_at)
         if sent:
-            conn.execute("UPDATE rolewatch_control.invitations SET email_sent_at=clock_timestamp() WHERE email=%s", (pending["email"],))
+            conn.execute("UPDATE rolewatch_control.invitations SET email_sent_at=clock_timestamp() WHERE email=%s", (result["email"],))
     return {**result, "email_sent": sent}
 
 
+@app.post("/api/admin/invitations/approve", dependencies=[Depends(require_admin)])
+def invite_workspace_user(invitation: WorkspaceInvitationApproval):
+    result, approved_at = _workspace_invitation(invitation.email)
+    if invitation.send_email:
+        return _email_workspace_invitation(result, approved_at)
+    return result
+
+
+@app.post("/api/admin/invitations/email", dependencies=[Depends(require_admin)])
+def email_pending_invitation(invitation: WorkspaceInvitationEmail):
+    result, _ = _workspace_invitation(invitation.email, require_existing=True)
+    return _email_workspace_invitation(result, invitation.approved_at, invitation.resend_if_sent_at)
+
+
 @app.post("/api/admin/invitations/cancel", dependencies=[Depends(require_admin)])
-def cancel_invitation(invitation: WorkspaceInvitationRequest):
+def cancel_invitation(invitation: PendingWorkspaceInvitation):
     try:
-        canceled = cancel_workspace_invitation(invitation.email)
+        canceled = cancel_workspace_invitation(invitation.email, invitation.approved_at)
     except ValueError:
         raise HTTPException(422, "Enter a valid email address.") from None
     if not canceled:
-        raise HTTPException(404, "There is no pending invitation for this email address.")
+        raise HTTPException(404, PENDING_INVITATION_MISSING)
     return {"canceled": True}
 
 
@@ -798,7 +822,7 @@ def admin_workspaces(request: Request):
             workspace["first_search"] = searches[0] if searches else None
             workspace["latest_search"] = searches[-1] if searches else None
         pending_invitations = conn.execute("""
-            SELECT i.email, i.email_sent_at FROM rolewatch_control.invitations i
+            SELECT i.email, i.approved_at, i.email_sent_at FROM rolewatch_control.invitations i
             WHERE i.accepted_by IS NULL AND NOT EXISTS (
                 SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=i.email
             ) ORDER BY i.email
@@ -810,14 +834,16 @@ def admin_workspaces(request: Request):
               AND NOT EXISTS (SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=r.email)
             ORDER BY r.requested_at, r.email
         """).fetchall()
-    email_sent_at = {row["email"]: row["email_sent_at"] for row in pending_invitations if row["email_sent_at"] is not None}
     return {
         "workspaces": workspaces,
         "invite_requests": invite_requests,
         "workspace_limit": open_signup_cap(),
         "pending_invitations": [row["email"] for row in pending_invitations],
-        "emailed_invitations": list(email_sent_at),
-        "invitation_email_sent_at": email_sent_at,
+        "emailed_invitations": [row["email"] for row in pending_invitations if row["email_sent_at"] is not None],
+        "pending_invitation_details": {
+            row["email"]: {"approved_at": row["approved_at"], "email_sent_at": row["email_sent_at"]}
+            for row in pending_invitations
+        },
         "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}
                       for provider in ("openai", "exa")},
     }
