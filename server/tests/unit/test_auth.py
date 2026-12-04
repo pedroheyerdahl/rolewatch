@@ -1,9 +1,19 @@
 from datetime import timedelta
+from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
 
-from rolewatch.auth import _resolve_token
+from rolewatch import auth
+
+
+@pytest.fixture
+def workspace_lookup(monkeypatch):
+    lookup = Mock(side_effect=AssertionError('Unexpected workspace lookup'))
+    monkeypatch.setattr(auth, 'workspace_id_for_subject', lookup)
+    monkeypatch.setattr(auth, 'provision_workspace', Mock(side_effect=AssertionError('Unexpected workspace provisioning')))
+    return lookup
 
 
 @pytest.mark.parametrize('claims', [
@@ -14,7 +24,15 @@ from rolewatch.auth import _resolve_token
     {'sub_type': 'agent'},
     {'expires_in': timedelta(minutes=-2)},
 ], ids=['wrong-client', 'no-client', 'wrong-issuer', 'wrong-signature', 'agent', 'expired'])
-def test_invalid_auth_token_is_rejected_before_database_access(token, claims):
+def test_invalid_auth_token_is_rejected_before_database_access(token, claims, workspace_lookup):
     with pytest.raises(HTTPException) as error:
-        _resolve_token(token(**claims)['Authorization'])
+        auth._resolve_token(token(**claims)['Authorization'])
     assert error.value.status_code == 401
+
+
+def test_valid_auth_token_resolves_existing_workspace(token, workspace_lookup):
+    workspace_id = uuid4()
+    workspace_lookup.configure_mock(side_effect=None, return_value=workspace_id)
+
+    assert auth._resolve_token(token()['Authorization']) == (workspace_id, 'user_alice', 'alice@example.test')
+    workspace_lookup.assert_called_once_with('user_alice')
