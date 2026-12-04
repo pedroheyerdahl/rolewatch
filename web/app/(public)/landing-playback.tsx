@@ -12,7 +12,7 @@ export function Walkthrough({
   posterAlt,
   videoLabel,
 }: {
-  recording: 'setup' | 'management';
+  recording: 'setup' | 'management' | 'stats';
   label: string;
   posterAlt: string;
   videoLabel: string;
@@ -24,7 +24,7 @@ export function Walkthrough({
   const [playing, setPlaying] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [appearance, setAppearance] = useState<string>();
-  const asset = recording === 'setup' ? '/landing/' : '/landing/management-';
+  const asset = recording === 'setup' ? '/landing/' : `/landing/${recording}-`;
   const poster = (variant: string) =>
     `${asset}${variant}${recording === 'setup' ? '-poster' : ''}.webp`;
 

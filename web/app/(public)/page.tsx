@@ -101,7 +101,7 @@ export default async function Landing() {
                 <li>
                   <strong>Run your first search</strong>
                   <br />
-                  Open a match and see the evidence.
+                  See the results in your inbox.
                 </li>
               </ol>
             </div>
@@ -282,6 +282,40 @@ export default async function Landing() {
               Recent decisions help guide future searches
             </figcaption>
           </SearchFlowMotion>
+        </section>
+
+        <section className="demo page-width" aria-labelledby="stats-title">
+          <div className="demo-grid">
+            <div>
+              <h2 className="section-title" id="stats-title">
+                Strengthen your profile for the roles you want
+              </h2>
+              <ol className="demo-steps">
+                <li>
+                  <strong>Follow application outcomes</strong>
+                  <br />
+                  See how many applications reached an interview or offer and where they closed.
+                </li>
+                <li>
+                  <strong>Compare skills by role</strong>
+                  <br />
+                  See what the jobs you apply to ask for and which skills your profile shows.
+                </li>
+                <li>
+                  <strong>Improve your résumé and skills</strong>
+                  <br />
+                  Get suggestions for what to document and what to practice, with examples from job
+                  postings.
+                </li>
+              </ol>
+            </div>
+            <Walkthrough
+              recording="stats"
+              label="Rolewatch Stats & Trends recording"
+              posterAlt="Application flow chart showing the recorded stages and outcomes of 24 example applications"
+              videoLabel="Application outcomes, a comparison of Data Analyst and Analytics Engineer postings, and tips for building and documenting dbt and dimensional modeling skills"
+            />
+          </div>
         </section>
 
         <section className="closing page-width" aria-labelledby="closing-title">

@@ -267,7 +267,8 @@
       aspect-ratio: 390/660;
     }
   }
-  .demo + .demo {
+  .demo + .demo,
+  .engine + .demo {
     margin-top: 0;
     border-top: 1px solid var(--line);
   }
