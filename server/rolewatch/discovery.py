@@ -365,6 +365,8 @@ def run_search_agent(run_id, receipts):
             break
         with db() as conn:
             check_run_cancelled(conn, run_id)
+        if monotonic() >= deadline:
+            break
         urls = choose_leads(rows, step.inspect, inspections_left)
         lookup_ids = [i for i in dict.fromkeys(step.resolve_jobgether) if i in offers][:lookups_left]
         searches = next_searches(step.queries, previous_searches, searches_left, rows=rows)
