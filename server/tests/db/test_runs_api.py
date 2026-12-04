@@ -524,6 +524,25 @@ def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch
     assert api_client.get(f"/api/jobs/{first_id}").json()["has_live_source"]
 
 
+@pytest.mark.parametrize("url", ["https://jobs.lever.co/jobgether", "https://jobs.lever.co/jobgether/repost"])
+def test_watch_company_rejects_jobgether_reposts(api_client, url):
+    result = api_client.post("/api/companies/watch", json={"name": "Reposts", "url": url})
+    assert result.status_code == 422
+    assert "original employer" in result.json()["detail"]
+
+
+def test_watch_company_reuses_the_keyrus_board_for_official_links(api_client):
+    name = "Keyrus Brazil"
+    legacy = api_client.post("/api/companies/watch", json={
+        "name": name, "url": "https://keyrusbrazil.teamtailor.com/jobs",
+    })
+    assert legacy.status_code == 201
+    for path in ("/jobs", "/jobs/123-engineer"):
+        official = api_client.post("/api/companies/watch", json={"name": name, "url": f"https://jobs.keyrus.com.br{path}"})
+        assert official.status_code == 201
+        assert official.json() == legacy.json()
+
+
 @pytest.mark.parametrize("discovered", [False, True])
 def test_board_fetch_cannot_publish_after_removal(api_client, search_connections, conn, monkeypatch, discovered):
     url = "https://jobs.lever.co/fixture/first"

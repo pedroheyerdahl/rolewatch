@@ -12,10 +12,17 @@ from .boards.common import (SITE_SLUG, exact_routes, https_parts, match_opening,
                             matches_host, opening_path, plain, url_parts)
 
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,99}$")
+_JOBGETHER_REPOST_BOARDS = frozenset(
+    endpoint.format("jobgether") for kind, endpoint, _ in feeds.PUBLIC_FEEDS.values() if kind == "lever"
+)
+
+
+def is_jobgether_repost_board(board_url):
+    return board_url.casefold() in _JOBGETHER_REPOST_BOARDS
 
 
 def canonical_ats_url(parts):
-    host = "job-boards.greenhouse.io" if parts.hostname == "boards.greenhouse.io" else parts.hostname
+    host = "job-boards.greenhouse.io" if parts.hostname == "boards.greenhouse.io" else career.teamtailor_public_host(parts.hostname)
     return feeds.greenhouse_embed_url(parts) or urlunsplit(("https", host, opening_path(parts), "", ""))
 
 
@@ -24,16 +31,17 @@ def validate_source(kind: str, url: str) -> str:
     if kind not in ADAPTERS:
         raise ValueError("Unsupported public ATS endpoint")
     parts = https_parts(url)
+    hostname = career.teamtailor_board_host(parts.hostname) if kind == "teamtailor" else parts.hostname
     hosts, route, _ = ADAPTERS[kind].route
     match = route.fullmatch(parts.path)
     slug = unquote(match.group(1)) if match else ""
-    host = matches_host(hosts, parts.hostname)
+    host = matches_host(hosts, hostname)
     if (not host or parts.fragment or not match
             or (kind == "workday" and host.group(1) != slug)
             or not _SLUG.fullmatch(slug) or slug in (".", "..") or "  " in slug):
         raise ValueError("Unsupported public ATS endpoint")
     # Query parameters are not part of board identity and can carry provider options.
-    return urlunsplit(("https", parts.hostname, parts.path.rstrip("/"), "", ""))
+    return urlunsplit(("https", hostname, parts.path.rstrip("/"), "", ""))
 
 
 def posting_key(kind: str, board_url: str, requisition: str) -> str:
@@ -75,7 +83,15 @@ def ats_lead(url: str):
 def watchable_board(url: str) -> tuple[str, str]:
     """Resolve a supported careers page, job link, or board endpoint to its public feed."""
     if lead := ats_lead(url):
-        return lead[0]["kind"], lead[0]["url"]
+        kind, board_url = lead[0]["kind"], lead[0]["url"]
+    else:
+        kind, board_url = _board_index(url)
+    if is_jobgether_repost_board(board_url):
+        raise ValueError("Use the original employer's job board for postings found on Jobgether.")
+    return kind, board_url
+
+
+def _board_index(url):
     parts = url_parts(url)
     if parts:
         path = parts.path.rstrip("/")
@@ -159,14 +175,17 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
         targets = (adapter.detail_targets(source, exact, exact_only=bool(exact_urls), **options)
                    if adapter.detail_targets else sorted(exact.values()))
         rows, error = [], None
+        missing_schema = {}
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = [pool.submit(copy_context().run, adapter.fetch_detail, source, target) for target in targets]
             try:
-                for future in futures:
+                for target, future in zip(targets, futures, strict=True):
                     try:
                         row = future.result()
                         if row is not None:
                             rows.append(row)
+                    except career.MissingPostingSchema as exc:
+                        missing_schema[target] = exc
                     except (OSError, ValueError) as exc:
                         if error is None or (isinstance(exc, workday.WorkdayRateLimited)
                                              and (exc.attempted or not isinstance(error, workday.WorkdayRateLimited))):
@@ -174,6 +193,18 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
             except CancelledError:
                 pool.shutdown(cancel_futures=True)
                 raise
+        if missing_schema:
+            unresolved = {req: missing_schema[path] for req, path in exact.items() if path in missing_schema}
+            try:
+                for row in adapter.read_board(source, requisitions=unresolved):
+                    rows.append(row)
+                    del unresolved[row["id"]]
+                    if not unresolved:
+                        break
+            except (OSError, ValueError) as exc:
+                error = error or exc
+            # A page without structured data and absent from the feed is still unverified.
+            error = error or next(iter(unresolved.values()), None)
         postings = _normalize_board_rows(source, rows)
         if error:
             if not postings:

@@ -291,10 +291,17 @@ def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, 
     assert decision is None
 
 
-def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):
-    url = "https://virtasant.teamtailor.com/jobs/123-engineer"
+@pytest.mark.parametrize(("board_host", "public_host"), [
+    ("virtasant.teamtailor.com", "virtasant.teamtailor.com"),
+    ("keyrusbrazil.teamtailor.com", "jobs.keyrus.com.br"),
+])
+def test_teamtailor_feed_and_exact_pages_agree(monkeypatch, board_host, public_host):
+    url = f"https://{board_host}/jobs/123-engineer"
+    public_url = f"https://{public_host}/jobs/123-engineer"
     board, _ = ats_lead(url)
-    feed_url = board["url"] + ".json"
+    assert ats_lead(public_url) == ats_lead(url)
+    assert collector.canonical_ats_url(urlsplit(url)) == public_url
+    feed_url = f"https://{public_host}/jobs.json"
     job = {"@type": "JobPosting", "identifier": "123", "title": "Engineer", "description": "Build data systems",
            "validThrough": "2000-01-01T23:00:00-03:00",
            "applicantLocationRequirements": {"name": "United States"}, "jobLocationType": "TELECOMMUTE",
@@ -309,20 +316,55 @@ def test_teamtailor_feed_and_exact_pages_agree(monkeypatch):
     calls = []
     def fetch(target, accept, payload=None, **_options):
         calls.append(target)
-        if target == url:
+        if target == public_url:
             return f'<script type="application/ld+json">{json.dumps(job)}</script>'.encode()
         return json.dumps(pages[target]).encode()
     monkeypatch.setattr(source_http, "fetch", fetch)
     posting, other = collector.collect(board)
     assert calls == list(pages)
-    assert other["url"] == url.replace("123", "124")
+    assert other["url"] == public_url.replace("123", "124")
     assert posting["salary_cap"] == {"currency": "USD", "annual_maximum": 60000} and "60,000" in posting["salary"]
     assert posting["location_evidence"] == "United States" and posting["workplace"] == "remote"
-    assert collector.collect(board, exact_urls=[url]) == [posting]
-    assert calls[-1] == url
+    assert posting["url"] == public_url
+    assert collector.collect(board, exact_urls=[public_url]) == [posting]
+    assert calls[-1] == public_url
     job["identifier"] = ["123"]
     with pytest.raises(ValueError, match="identifier"):
         collector.collect(board, exact_urls=[url])
+
+
+@pytest.mark.parametrize("later_page_fails", [False, True])
+def test_teamtailor_uses_feed_to_verify_exact_postings_without_schema(monkeypatch, later_page_fails):
+    url = "https://weroad.teamtailor.com/jobs/123-engineer"
+    board, _ = ats_lead(url)
+    feed_url = board["url"] + ".json"
+    job = {"@type": "JobPosting", "identifier": "123", "title": "Engineer", "description": "Build data systems"}
+    feed = {"version": "https://jsonfeed.org/version/1.1", "items": [
+        {"url": url.replace("123", "124"), "_jobposting": None},
+        {"url": url, "_jobposting": job},
+    ]}
+    if later_page_fails:
+        feed["next_url"] = "?page=2"
+    calls = []
+
+    def fetch(target, _accept, **_options):
+        calls.append(target)
+        if target == feed_url + "?page=2":
+            raise HTTPError(target, 503, "Service Unavailable", {}, None)
+        return json.dumps(feed).encode() if target == feed_url else b"<h1>Engineer</h1>"
+
+    monkeypatch.setattr(source_http, "fetch", fetch)
+    posting, = collector.collect(board, exact_urls=[url])
+    assert posting["url"] == url
+    assert calls == [url, feed_url]
+
+    calls.clear()
+    with pytest.raises(collector.PartialBoardRead) as failure:
+        collector.collect(board, exact_urls=[url, url.replace("123", "125")])
+    assert failure.value.postings == [posting]
+    assert calls.count(feed_url) == 1
+    if later_page_fails:
+        assert failure.value.__cause__.code == 503
 
 
 @pytest.mark.parametrize("next_url", ["https://other.teamtailor.com/jobs.json", "/profile", "?page=2"])

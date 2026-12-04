@@ -20,7 +20,7 @@ from openai import APIError, APIStatusError
 from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
-from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
+from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay, is_jobgether_repost_board
 from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, validate_pilot_limits
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
@@ -241,7 +241,7 @@ def source_run(run):
     checks = []
     for source in sources:
         source_id = source["id"]
-        if source_id in finished:
+        if source_id in finished or is_jobgether_repost_board(source["url"]):
             continue
         options = {"known_urls": known[source_id]} if known[source_id] else {}
         if brief["titles"] or brief["skills"]:

@@ -353,9 +353,6 @@ body:has(.workspace-drawer[open]) {
   width: min(100%, 400px);
   accent-color: var(--accent);
 }
-.source-details {
-  overflow-wrap: anywhere;
-}
 .run-history-heading {
   display: flex;
   align-items: center;
