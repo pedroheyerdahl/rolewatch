@@ -9,6 +9,7 @@ from psycopg import OperationalError
 import pytest
 
 from rolewatch import api, discovery, telemetry
+from rolewatch.store import WorkspaceBlocked
 
 REQUEST_ID = "f7e62e72-3141-4f17-9fb8-fc2581331244"
 
@@ -96,15 +97,18 @@ def test_database_failure_logs_reason_and_hides_connection_details(monkeypatch, 
     assert event["request_id"] == response.headers["x-request-id"]
 
 
-def test_model_timeout_logs_timed_failure_with_run_id(capsys):
-    with pytest.raises(RuntimeError), telemetry.context(run_id="test-run"), telemetry.stage("model_call"):
-        raise RuntimeError("Model call failed") from TimeoutError("private provider detail")
+@pytest.mark.parametrize(("error", "cause", "level", "outcome", "reason"), [
+    (RuntimeError("Model call failed"), TimeoutError("private provider detail"), "error", "error", "timeout"),
+    (WorkspaceBlocked(), None, "info", "deferred", None),
+])
+def test_model_stage_logs_safe_outcome_with_run_id(capsys, error, cause, level, outcome, reason):
+    with pytest.raises(type(error)), telemetry.context(run_id="test-run"), telemetry.stage("model_call"):
+        raise error from cause
 
     logs = capsys.readouterr().out
     assert "private provider detail" not in logs
     event = json.loads(logs)
     assert event["stage"] == "model_call"
     assert event["run_id"] == "test-run"
-    assert event["outcome"] == "error"
-    assert event["reason"] == "timeout"
+    assert (event["level"], event["outcome"], event.get("reason")) == (level, outcome, reason)
     assert event["duration_ms"] >= 0

@@ -77,7 +77,27 @@ def test_shared_transport_preserves_stop_policy_for_search_and_contents(monkeypa
     assert contents_error.value.stop is True
 
 
-@pytest.mark.parametrize('body', [b'not json', b'x' * 2_000_001, b'{"error": "unavailable"}'])
+def test_link_heavy_contents_batch_fits_the_endpoint_limit(monkeypatch, exa_transport):
+    from rolewatch import exa
+
+    monkeypatch.setenv('EXA_API_KEY', 'fixture')
+    urls = [f'https://example.com/job/{n}' for n in range(10)]
+    links = [{'anchor': 'Apply for ' + 'X' * 200,
+              'url': f'https://example.com/application/{n}?source=' + 'x' * 1600} for n in range(100)]
+    exa_transport.body = json.dumps({
+        'results': [{'id': url, 'url': url, 'text': 'x' * 50_000, 'extras': {'richLinks': links}} for url in urls],
+        'statuses': [{'id': url, 'status': 'success'} for url in urls],
+    }).encode()
+    assert len(exa_transport.body) > 2_000_000
+    assert list(exa_client.get_live_pages(urls)) == urls
+    with pytest.raises(exa_client.ExaError, match="response exceeded the size limit"):
+        exa.search('query')
+    exa_transport.body = exa_transport.body.ljust(4_000_001)
+    with pytest.raises(exa_client.ContentsError, match="response exceeded the size limit"):
+        exa_client.get_live_pages(urls)
+
+
+@pytest.mark.parametrize('body', [b'not json', b'{"error": "unavailable"}'])
 def test_invalid_provider_responses_raise_in_both_flows(monkeypatch, exa_transport, body):
     from rolewatch import exa
 

@@ -12,40 +12,77 @@ from rolewatch.store import digest, enqueue_run, ingest_posting, posting_id, rec
 from tests.search_fixtures import POSTING, verify_discovery_leads
 
 
-@pytest.mark.parametrize(("headers", "delay"), [
-    ({"Retry-After": "120"}, 120),
-    ({"Retry-After": "120", "Retry-After-Ms": "30000"}, 30),
-    ({"Retry-After": "120", "Retry-After-Ms": "NaN"}, 120),
-    ({}, 15),
+@pytest.mark.parametrize(("headers", "attempt", "delay"), [
+    (None, 1, 15),
+    (None, 2, 60),
+    ({"Retry-After": "120"}, 1, 120),
+    ({"Retry-After": "120", "Retry-After-Ms": "30000"}, 1, 30),
+    ({"Retry-After": "120", "Retry-After-Ms": "NaN"}, 1, 120),
+    ({}, 1, 15),
+    ({"Retry-After-Ms": "0"}, 1, 0),
 ])
-def test_rate_limited_assessment_allows_other_work_until_retry_is_due(monkeypatch, conn, profile, headers, delay):
+def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, profile, headers, attempt, delay):
     run_id = enqueue_run(conn, "live")
     assert version_posting(conn, POSTING, profile, run_id)
     record_presence(conn, "retry-test", [posting_id(POSTING)])
+    conn.execute("UPDATE assessments SET attempts=%s WHERE run_id=%s", (attempt - 1, run_id))
     first, = worker.claim_assessments(conn)
     assert first["actionable"]
-    response = httpx.Response(429, headers=headers, request=httpx.Request("POST", "https://model.example"))
 
-    def rate_limited(*_):
+    def fail(*_):
+        if headers is None:
+            raise ValueError("Invalid model response")
+        response = httpx.Response(429, headers=headers, request=httpx.Request("POST", "https://model.example"))
         raise RateLimitError("Provider rate limit", response=response, body=None)
 
-    monkeypatch.setattr(worker, "process_assessment", rate_limited)
+    monkeypatch.setattr(worker, "process_assessment", fail)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     worker.assess(first, None)
 
-    other = {**POSTING, "key": "fixture:unrelated", "title": "Data Engineer", "url": "https://example.test/another-posting"}
-    assert version_posting(conn, other, profile, run_id)
-    other_task, = worker.claim_assessments(conn)
-    assert other_task["job_id"] == posting_id(other)
-    assert not worker.claim_assessments(conn)
     saved = conn.execute("SELECT extract(epoch FROM retry_at-now()) AS delay FROM assessments WHERE version=%s",
                          (first["version"],)).fetchone()
     assert saved["delay"] == delay
+    if delay:
+        other = {**POSTING, "key": "fixture:unrelated", "title": "Data Engineer", "url": "https://example.test/another-posting"}
+        assert version_posting(conn, other, profile, run_id)
+        other_task, = worker.claim_assessments(conn)
+        assert other_task["job_id"] == posting_id(other)
+        assert not worker.claim_assessments(conn)
     conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (first["version"],))
     retried, = worker.claim_assessments(conn)
     assert retried["version"] == first["version"]
-    assert retried["attempts"] == 2
+    assert retried["attempts"] == attempt + 1
     assert retried["retry_at"] is None
+
+
+@pytest.mark.parametrize("legacy_queue", [False, True])
+def test_recovery_fails_only_the_exhausted_assessment(conn, profile, legacy_queue):
+    failed_run, other_run = (enqueue_run(conn, "live") for _ in range(2))
+    for index in range(worker.CONCURRENT_ASSESSMENTS):
+        posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
+        assert version_posting(conn, posting, profile, other_run if index else failed_run)
+    conn.execute("""UPDATE runs SET sources='[{"state":"ok"}]',created_at=now()-interval '1 minute' WHERE id=%s""",
+                 (failed_run,))
+    settle_run(conn, failed_run, collected=True)
+
+    for attempt in range(1, worker.MAX_ATTEMPTS):
+        batch = worker.claim_assessments(conn)
+        assert len(batch) == worker.CONCURRENT_ASSESSMENTS
+        assert all(task["attempts"] == attempt for task in batch)
+        worker.recover_work(conn)
+
+    task, = worker.claim_assessments(conn)
+    assert (task["run_id"], task["attempts"]) == (failed_run, worker.MAX_ATTEMPTS)
+    if legacy_queue:
+        conn.execute("UPDATE assessments SET state='queued' WHERE version=%s", (task["version"],))
+    worker.recover_work(conn)
+
+    saved = conn.execute("SELECT state,error FROM assessments WHERE version=%s", (task["version"],)).fetchone()
+    assert saved == {"state": "error", "error": "Worker stopped repeatedly on this assessment"}
+    assert conn.execute("SELECT state FROM runs WHERE id=%s", (failed_run,)).fetchone()["state"] == "partial"
+    others = conn.execute("SELECT state,attempts FROM assessments WHERE run_id=%s", (other_run,)).fetchall()
+    assert others == [{"state": "queued", "attempts": worker.MAX_ATTEMPTS - 1}] * (worker.CONCURRENT_ASSESSMENTS - 1)
+
 
 def test_cross_source_opening_preserves_existing_application(conn, api_client, profile):
     from rolewatch.collector import _normalize

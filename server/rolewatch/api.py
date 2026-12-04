@@ -597,7 +597,7 @@ def review(job_id: str, request: ReviewRequest):
                       AND j.status='Not applied yet' AND {CANONICAL_JOB}
                     FOR UPDATE
                 )
-                UPDATE assessments a SET review=%(review)s, state='queued'
+                UPDATE assessments a SET review=%(review)s, state='queued', attempts=0
                 FROM current_job j WHERE a.version=j.current_version AND a.state='review' RETURNING a.version""",
             {"review": Jsonb(request.model_dump(exclude={"version"})), "id": job_id,
              "version": request.version},

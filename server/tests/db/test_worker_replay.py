@@ -1,14 +1,38 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
+import pytest
 from fastapi.testclient import TestClient
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg.types.json import Jsonb
 
 from rolewatch import api, graph, store, worker
 from tests.screening_cases import DEMO_PROFILE, screening_postings
+
+
+def test_local_worker_reacquires_ownership_after_database_disconnect(disposable_database, monkeypatch, capsys):
+    sleep = Mock()
+    monkeypatch.setattr(worker.time, "sleep", sleep)
+
+    def disconnect_then_stop(ownership, **_):
+        with store.db() as observer:
+            assert not observer.execute("SELECT pg_try_advisory_lock(111918) AS acquired").fetchone()["acquired"]
+            if sleep.called:
+                raise KeyboardInterrupt
+            observer.execute("""SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
+                                WHERE datname=current_database() AND pid<>pg_backend_pid()""")
+        ownership.execute("SELECT 1")
+
+    monkeypatch.setattr(worker, "claim_work", disconnect_then_stop)
+    with pytest.raises(KeyboardInterrupt):
+        worker.main()
+    sleep.assert_called_once_with(5)
+    failure, = [entry for entry in map(json.loads, capsys.readouterr().out.splitlines())
+                if entry["message"] == "worker_pass_failed"]
+    assert (failure["level"], failure["reason"]) == ("error", "database_error")
 
 
 @contextmanager
@@ -105,7 +129,8 @@ def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_databa
             ]
 
 
-def test_search_resumes_saved_review_and_preserves_application_history(disposable_database, monkeypatch):
+@pytest.mark.parametrize("legacy_answer", [False, True])
+def test_search_resumes_saved_review_and_preserves_application_history(disposable_database, monkeypatch, legacy_answer):
     postings = [job for job in screening_postings() if job["key"] in ("agent", "ambiguous")]
     ids = {job["key"]: store.posting_id(job) for job in postings}
     monkeypatch.setattr(worker, "collect", lambda _: postings)
@@ -133,18 +158,27 @@ def test_search_resumes_saved_review_and_preserves_application_history(disposabl
         # Leave an automatic check in the same run while the user keeps a reviewed job.
         with store.db() as conn:
             conn.execute("UPDATE assessments SET state='queued' WHERE job_id=%s", (ids["agent"],))
+            conn.execute("UPDATE assessments SET attempts=%s WHERE job_id=%s", (worker.MAX_ATTEMPTS, ids["ambiguous"]))
             conn.execute("UPDATE runs SET state='screening',finished_at=NULL WHERE id=%s", (run_id,))
         assert client.put(f"/api/runs/{run_id}/screening", json={"paused": True}).status_code == 200
-        response = client.post(f"/api/jobs/{ids['ambiguous']}/review", json={
-            "decision": "accept", "version": paused["version"],
-        })
-        assert response.status_code == 200
+        if not legacy_answer:
+            response = client.post(f"/api/jobs/{ids['ambiguous']}/review", json={
+                "decision": "accept", "version": paused["version"],
+            })
+            assert response.status_code == 200
+        else:
+            with store.db() as conn:
+                # The previous API queued the answer without starting a fresh attempt counter.
+                conn.execute("""UPDATE assessments SET review='{"decision":"accept","note":""}',state='queued'
+                                WHERE version=%s AND state='review'""", (paused["version"],))
+                worker.recover_work(conn)
         assert ids["ambiguous"] in [job["id"] for job in client.get("/api/jobs/browse?queue=review").json()["jobs"]]
         assert client.get("/api/runs/latest").json()["watching"]
         with store.db() as conn:
             # The worker exits after claiming the answer, before resuming the graph.
             task, = worker.claim_assessments(conn)
             assert task["version"] == paused["version"]
+            assert task["attempts"] == 1
         assert client.post(f"/api/runs/{run_id}/cancel").status_code == 200
         assert client.get("/api/runs/latest").json()["watching"]
         drain()
