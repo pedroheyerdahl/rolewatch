@@ -71,19 +71,23 @@ jobs:
           OPENAI_API_KEY: browser-test-placeholder
         with:
           script: |
+            const webCache = 'type=gha,scope=browser-web';
+            const build = {cache_from: [webCache + ',timeout=15s']};
+            if (context.eventName === 'push') {
+              // Export intermediate layers so the Docker npm install can be reused.
+              build.cache_to = [webCache + ',mode=max,timeout=45s,ignore-error=true'];
+            }
+            const input = Buffer.from(JSON.stringify({services: {web: {build}}}));
+
             await exec.exec('bash', ['-eo', 'pipefail', '-c', `
-              export COMPOSE_FILE=compose.yaml:.github/compose.browser-ci.yaml
-              if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-                export COMPOSE_FILE="$COMPOSE_FILE:.github/compose.browser-cache-export.yaml"
-              fi
               docker pull "$PLAYWRIGHT_IMAGE" &
               playwright_pull_pid=$!
               trap 'kill "$playwright_pull_pid" 2>/dev/null || true' EXIT
-              docker compose up -d --build --wait
+              docker compose -f compose.yaml -f - up -d --build --wait
               curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 http://localhost:3039/api/health
               wait "$playwright_pull_pid"
               trap - EXIT
-            `]);
+            `], {input});
 
       - name: Check the résumé upload proxy
         run: docker compose exec -T web node --test tests/api-proxy-check.cjs
