@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from rolewatch import screening_runs
 from rolewatch import discovery, discovery_leads, exa, graph, preferred, source_http, store, web_postings, worker
 from rolewatch.discovery import DiscoveryQuery, DiscoveryStep
 
@@ -119,7 +120,7 @@ def search_stack(api_client, monkeypatch, search_connections):
 
 def start_search(client, conn):
     run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
-    run = worker.claim_run(conn)
+    run = screening_runs.claim_run(conn)
     assert str(run["id"]) == run_id
     return run
 
@@ -136,7 +137,7 @@ def verify_discovery_leads(conn, *urls):
     run_id = queue_discovery_leads(conn, *urls)
     discovery_leads.verify_web_leads(run_id)
     discovery_leads.verify_board_leads(run_id)
-    store.settle_run(conn, run_id, collected=True)
+    screening_runs.settle_run(conn, run_id, collected=True)
     return run_id
 
 

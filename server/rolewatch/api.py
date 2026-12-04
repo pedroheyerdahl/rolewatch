@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 from .telemetry import context, event, stage
-from . import resume
+from . import resume, screening_runs
 from .auth import authenticated_workspace, is_admin, pilot_enabled, workos_config
 from .collector import watchable_board
 from .config import (DAILY_SCREENING_CALLS, model_configured, open_signup_cap,
@@ -35,11 +35,10 @@ from .queues import (CANONICAL_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLO
                      SCREENED_OUT, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, SCREENING_BUDGET_DEFERRED,
-                    SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK, STATUSES, WorkspaceBlocked,
+                    SCREENING_CALLS_USED, STATUSES, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, profile_data, record_invite_request,
-                    record_presence, record_status,
-                    require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule, settle_run,
+                    record_status, remove_watched_board, require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule,
                     version_posting, _normalize_invite_email, _pilot_at_capacity, _workspace_schema)
 
 
@@ -96,6 +95,12 @@ async def observe_request(request: Request, call_next):
 async def provider_budget_exhausted(request: Request, exc: PaidUsageLimit):
     request.state.reason = "rate_limited"
     return JSONResponse({"detail": str(exc)}, status_code=429)
+
+
+@app.exception_handler(screening_runs.RunControlError)
+async def run_control_error(_request: Request, exc: screening_runs.RunControlError):
+    status = {"not_found": 404, "conflict": 409, "worker_unavailable": 503}[exc.reason]
+    return JSONResponse(status_code=status, content={"detail": str(exc)})
 
 
 @app.exception_handler(WorkspaceBlocked)
@@ -603,18 +608,7 @@ def undo(job_id: str, request: UndoRequest):
 @app.post("/api/jobs/{job_id}/review")
 def review(job_id: str, request: ReviewRequest):
     with db() as conn:
-        queued = conn.execute(
-            f"""WITH current_job AS (
-                    SELECT j.current_version FROM jobs j
-                    WHERE j.id=%(id)s AND j.current_version=%(version)s
-                      AND j.status='Not applied yet' AND {CANONICAL_JOB}
-                    FOR UPDATE
-                )
-                UPDATE assessments a SET review=%(review)s, state='queued', attempts=0
-                FROM current_job j WHERE a.version=j.current_version AND a.state='review' RETURNING a.version""",
-            {"review": Jsonb(request.model_dump(exclude={"version"})), "id": job_id,
-             "version": request.version},
-        ).fetchone()
+        queued = screening_runs.queue_review(conn, job_id, request.version, request.model_dump(exclude={"version"}))
     if not queued:
         raise HTTPException(409, "This version no longer needs a review. Refresh the job.")
     return {"queued": True}
@@ -659,43 +653,18 @@ def run(request: RunRequest):
         return {"id": run_id}
 
 
-def lock_run_state(conn, run_id):
-    row = conn.execute("SELECT state FROM runs WHERE id=%s AND kind IN ('search','live') FOR UPDATE",
-                       (run_id,)).fetchone()
-    if not row:
-        raise HTTPException(404, "Run not found")
-    return row["state"]
-
-
 @app.put("/api/runs/{run_id}/screening")
 def set_screening_paused(run_id: UUID, control: ScreeningControl):
     with db() as conn:
-        if lock_run_state(conn, run_id) not in ("screening", "paused"):
-            raise HTTPException(409, "This run has no screening to pause or resume.")
-        if control.paused and pilot_enabled():
-            # Only the compatible worker holds the exclusive lock. Shared probes can run concurrently.
-            unavailable = conn.execute("SELECT pg_try_advisory_xact_lock_shared(%s) AS unavailable",
-                                       (SCREENING_PAUSE_READY_LOCK,)).fetchone()["unavailable"]
-            if unavailable:
-                raise HTTPException(503, "The screening worker is starting or updating. Try pausing again shortly.")
-        conn.execute("UPDATE runs SET state=%s WHERE id=%s", ("paused" if control.paused else "screening", run_id))
-        if not control.paused:
-            settle_run(conn, run_id)
+        screening_runs.set_screening_paused(conn, run_id, control.paused,
+                                            check_worker_ready=control.paused and pilot_enabled())
     return {"paused": control.paused}
 
 
 @app.post("/api/runs/{run_id}/cancel")
 def cancel_run(run_id: UUID):
     with db() as conn:
-        state = lock_run_state(conn, run_id)
-        if state == "cancelled":
-            return {"cancelled": True}
-        if state not in ("queued", "running", "screening", "paused"):
-            raise HTTPException(409, "This run has already finished.")
-        conn.execute("""UPDATE runs SET cancelled_after_collection=(state IN ('screening','paused')),
-                        state='cancelled',finished_at=now(),error=NULL WHERE id=%s""", (run_id,))
-        conn.execute("""UPDATE assessments SET state='cancelled',retry_at=NULL,error=NULL
-                        WHERE run_id=%s AND state IN ('queued','running') AND review IS NULL""", (run_id,))
+        screening_runs.cancel_run(conn, run_id)
     return {"cancelled": True}
 
 
@@ -1037,9 +1006,7 @@ def watch_job_company(job_id: str):
 @app.delete("/api/sources/{source_id}")
 def remove_source(source_id: str):
     with db() as conn:
-        removed = conn.execute("UPDATE sources SET watched=false WHERE id=%s RETURNING id", (source_id,)).fetchone()
-        if removed:
-            record_presence(conn, source_id, [], complete=True)
+        remove_watched_board(conn, source_id)
     return {"removed": True}
 
 
@@ -1087,10 +1054,7 @@ def save_and_rescreen(conn, old, updated, *, source):
         return
     run_id = enqueue_run(conn, "live")
     count = sum(version_posting(conn, job["posting"], updated, run_id) for job in jobs)
-    conn.execute("""UPDATE runs SET state='screening',collection_started_at=now(),sources=%s,
-                    seen=%s,new_versions=%s WHERE id=%s""",
-                 (Jsonb([{"id": source, "state": "ok"}]), len(jobs), count, run_id))
-    settle_run(conn, run_id, collected=True)
+    screening_runs.finish_profile_rescreen(conn, run_id, source, len(jobs), count)
 
 
 @app.get("/api/profile")

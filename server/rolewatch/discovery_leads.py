@@ -13,8 +13,9 @@ from .criteria import WORK_BRIEF_FIELDS, criteria_from
 from .exa_client import ContentsError, ContentsResponseTooLarge, ExaError, get_live_pages
 from .paid_usage import PaidUsageLimit
 from .store import (APPLICATION_STAGES, RETRYABLE_ASSESSMENT_STATES, TRACKED_BOARD_RECHECK, UNWATCHED_BOARD_RECHECK,
-                    check_run_cancelled, db, digest, ingest_posting, lead_suppression, posting_id,
-                    profile_data, record_presence, unwatched_board_recheck_candidates, web_source_id)
+                    check_run_cancelled, db, digest, ingest_posting, lead_suppression, lock_board_for_write,
+                    profile_data, record_presence, record_requisition_absences, unwatched_board_recheck_candidates,
+                    web_source_id)
 from .telemetry import ERROR_DETAIL_LIMIT, failure_reason, source_failure_category
 from .web_postings import host_of, verify_pages
 
@@ -212,9 +213,7 @@ def _reuse_refreshed_openings(run_id, board, leads, ats_redirects):
     if not candidates:
         return leads
     with db() as conn:
-        check_run_cancelled(conn, run_id, lock=True)
-        saved = conn.execute("SELECT watched FROM sources WHERE id=%s FOR UPDATE", (board["id"],)).fetchone()
-        if not saved or not saved["watched"]:
+        if not lock_board_for_write(conn, run_id, board["id"]):
             _record_removed_board(conn, run_id, leads)
             return []
         present = conn.execute("""SELECT j.id,j.url
@@ -255,17 +254,14 @@ def _record_board_results(run_id, board, leads, postings, *, failure, ats_redire
         if public and public[0]["url"] == board["url"]:
             posted[public[1]] = posting
     with db() as conn:
-        check_run_cancelled(conn, run_id, lock=True)
-        # Serialize this presence update with removal of a watched board during a read.
-        watched = conn.execute("SELECT watched FROM sources WHERE id=%s FOR UPDATE", (board["id"],)).fetchone()
-        if watched and not watched["watched"]:
+        if not lock_board_for_write(conn, run_id, board["id"], allow_unregistered=True):
             _record_removed_board(conn, run_id, leads)
             return
         profile = profile_data(conn, lock=True)
         missing = {lead["requisition"] for lead in leads} - posted.keys()
         if missing:
             if failure is None:
-                _record_board_absences(conn, board, missing)
+                record_requisition_absences(conn, board, missing)
             else:
                 conn.execute("""UPDATE discovery_leads SET state='board_unavailable',error=%s,failure_category=%s
                                 WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
@@ -280,29 +276,6 @@ def _record_board_results(run_id, board, leads, postings, *, failure, ats_redire
             count += _record_result(conn, run_id, profile, lead["url"], posting, board["id"], "not_listed",
                                     error=error, listed_urls=listed_urls, redirects=ats_redirects.get(lead["url"], ()))
         conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (count, run_id))
-
-
-def _record_board_absences(conn, board, missing):
-    keys = [posting_key(board["kind"], board["url"], req) for req in missing]
-    rows = conn.execute("""SELECT j.id,j.url,
-        (j.id=ANY(%s) OR j.identity_keys && %s OR EXISTS (
-            SELECT FROM discovery_leads prior WHERE prior.job_id=j.id
-            AND prior.board->>'url'=%s AND prior.requisition=ANY(%s))) AS linked
-        FROM job_sources s JOIN jobs j ON s.job_id=j.id WHERE s.source_id=%s AND s.on_board""",
-        ([posting_id({"key": key}) for key in keys], ["ats:" + key.casefold() for key in keys],
-         board["url"], list(missing), board["id"]))
-    absent = []
-    for job in rows:
-        # The current link wins when a live repost replaced the original requisition.
-        current = ats_lead(job["url"])
-        if current and current[0]["url"] == board["url"]:
-            if current[1] in missing:
-                absent.append(job["id"])
-        elif job["linked"]:
-            absent.append(job["id"])
-    if absent:
-        conn.execute("UPDATE job_sources SET on_board=false WHERE source_id=%s AND job_id=ANY(%s)",
-                     (board["id"], absent))
 
 
 def _record_result(conn, run_id, profile, url, posting, source_id, state, *,

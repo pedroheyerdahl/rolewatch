@@ -1,7 +1,7 @@
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiQuery, jobMetadataQuery, send } from '../lib/api-client';
+import { apiQuery, invalidateJobs, jobMetadataQuery, send } from '../lib/api-client';
 import { WorkspaceIcon } from './workspace-icon';
 import { Popup } from './popup';
 import type {
@@ -9,7 +9,6 @@ import type {
   JobBrowse,
   JobDetail,
   JobFacetName,
-  Run,
   RunSummary,
 } from '../lib/types';
 import {
@@ -21,21 +20,23 @@ import {
   type ApplicationStatus,
   type JobStatus,
 } from '../lib/job-status';
+import {
+  ACTIVE_RUN_PHASES,
+  ACTIVE_RUN_POLL_MS,
+  changeSearchRun,
+  IDLE_RUN_POLL_MS,
+  startSearch,
+} from '../lib/run-state';
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
-import { RunProgress } from './run-progress';
 import { MOBILE_WORKSPACE, SelectedJob } from './selected-job';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
-import { waitsForScreeningBudget } from '../lib/run-state';
 import { FeedbackCheck, RetryAlert } from './workflow-feedback';
 import type { JOB_VIEWS } from './workspace-sidebar';
 import { FirstSearch } from './first-search';
 
 const JOBS_PER_PAGE = 10;
-const POLL_INTERVAL = 3500;
-const IDLE_POLL_INTERVAL = 30_000;
 const NOTICE_DURATION = 8_000;
-const ACTIVE_PHASES = ['queued', 'collecting', 'screening'];
 
 function WorkspaceNotice({
   children,
@@ -79,13 +80,7 @@ function WorkspaceNotice({
   );
 }
 
-export function JobWorkspace({
-  section,
-  jobView,
-}: {
-  section: 'jobs' | 'runs';
-  jobView: (typeof JOB_VIEWS)[number];
-}) {
+export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] }) {
   const searchParams = useSearchParams();
   const requestedDays = searchParams.get('days');
   const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
@@ -123,7 +118,7 @@ export function JobWorkspace({
   }
   const filtersQuery = query.toString();
   const jobsQuery = `${filtersQuery}&sort=${sort}`;
-  const viewKey = `${section}:${jobsQuery}`;
+  const viewKey = `jobs:${jobsQuery}`;
   const [pagination, setPagination] = useState({ viewKey, index: 0 });
   const page = pagination.viewKey === viewKey ? pagination.index : 0;
   const [selection, setSelection] = useState<{ viewKey: string; id: string } | null>(null);
@@ -133,44 +128,15 @@ export function JobWorkspace({
   const searchField = useRef<HTMLInputElement>(null);
 
   const queryClient = useQueryClient();
-  const invalidate = useCallback(
+  const refreshJobs = useCallback(
     (...keys: string[][]) =>
-      Promise.all(
-        keys.map((queryKey) => {
-          if (queryKey[0] !== 'jobs') return queryClient.invalidateQueries({ queryKey });
-
-          const counts = { queryKey: ['jobs', 'counts'] };
-          // Discard any count request that started before the change. Cards can refresh independently.
-          void queryClient.cancelQueries(counts).then(() => queryClient.invalidateQueries(counts));
-          return queryClient.invalidateQueries({ queryKey: ['jobs', 'browse'] });
-        }),
-      ),
+      Promise.all([
+        invalidateJobs(queryClient),
+        ...keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      ]),
     [queryClient],
   );
-  const runView =
-    section === 'runs'
-      ? 'history'
-      : section === 'jobs' && (queue === 'review' || queue === 'screened_out')
-        ? queue
-        : null;
-  const historyQuery = useQuery({
-    ...apiQuery<Run[]>('runs'),
-    enabled: runView === 'history',
-    subscribed: runView === 'history',
-    refetchInterval: (query) =>
-      runView !== 'history'
-        ? false
-        : query.state.data?.some(
-              (run) =>
-                run.current_assessment ||
-                (run.phase !== 'paused' &&
-                  !waitsForScreeningBudget(run) &&
-                  (ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0)),
-            )
-          ? POLL_INTERVAL
-          : IDLE_POLL_INTERVAL,
-  });
-  const runs = historyQuery.data;
+  const runView = queue === 'review' || queue === 'screened_out' ? queue : null;
   const summaryQuery = useQuery({
     ...(runView === 'review'
       ? apiQuery<RunSummary>('runs/latest?include_onboarding=true', ['run-latest', 'onboarding'])
@@ -179,9 +145,9 @@ export function JobWorkspace({
     subscribed: runView === 'review' || runView === 'screened_out',
     refetchInterval: (query) =>
       query.state.data?.watching
-        ? POLL_INTERVAL
+        ? ACTIVE_RUN_POLL_MS
         : runView === 'review'
-          ? IDLE_POLL_INTERVAL
+          ? IDLE_RUN_POLL_MS
           : false,
   });
   const runSummary = summaryQuery.data;
@@ -191,16 +157,12 @@ export function JobWorkspace({
       `jobs/browse?${jobsQuery}&separate_counts=true&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`,
       ['jobs', 'browse', jobsQuery, String(page)],
     ),
-    enabled: section === 'jobs',
-    subscribed: section === 'jobs',
-    refetchInterval: watching ? POLL_INTERVAL : false,
+    refetchInterval: watching ? ACTIVE_RUN_POLL_MS : false,
   });
   const listing = browseQuery.data;
   const metadataQuery = useQuery({
     ...jobMetadataQuery(filtersQuery),
     placeholderData: keepPreviousData,
-    enabled: section === 'jobs',
-    subscribed: section === 'jobs',
   });
   const metadata = metadataQuery.data;
   const jobs = listing?.jobs ?? null;
@@ -219,16 +181,11 @@ export function JobWorkspace({
   }, [listing, page, pageCount, viewKey]);
 
   useEffect(() => {
-    if (
-      section === 'jobs' &&
-      firstId &&
-      !selectedId &&
-      !window.matchMedia(MOBILE_WORKSPACE).matches
-    ) {
+    if (firstId && !selectedId && !window.matchMedia(MOBILE_WORKSPACE).matches) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Select the first result for the desktop split view after loading.
       setSelection({ viewKey, id: firstId });
     }
-  }, [firstId, section, selectedId, viewKey]);
+  }, [firstId, selectedId, viewKey]);
 
   const summaryLoaded = !!runSummary;
   const finishedAt = runSummary?.latest?.finished_at;
@@ -243,10 +200,10 @@ export function JobWorkspace({
       !watching &&
       (previous.watching || finishedBetweenPolls)
     ) {
-      void invalidate(['jobs'], ['job']);
+      void refreshJobs(['job']);
     }
     lastRunStatus.current = { runView, watching, finishedAt, summaryLoaded };
-  }, [invalidate, runView, watching, finishedAt, summaryLoaded]);
+  }, [refreshJobs, runView, watching, finishedAt, summaryLoaded]);
 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{
@@ -261,7 +218,7 @@ export function JobWorkspace({
   const clearNotice = useCallback(() => setNotice(null), []);
 
   const clearError = () => setError('');
-  const refreshJob = (id: string) => invalidate(['job', id], ['jobs']);
+  const refreshJob = (id: string) => refreshJobs(['job', id]);
   const {
     mutate: runAction,
     isPending: busy,
@@ -278,27 +235,16 @@ export function JobWorkspace({
   const search = () =>
     runAction({
       target: 'workspace',
-      perform: async () => {
-        await send('runs', 'POST', { kind: 'search' });
-        await invalidate(['runs'], ['run-latest'], ['jobs']);
-      },
+      perform: () => startSearch(queryClient),
     });
 
-  const changeRun = (id: string, action: 'cancel' | 'pause' | 'resume') =>
+  const cancelRun = (id: string) =>
     runAction({
       target: 'workspace',
-      perform: async () => {
-        try {
-          if (action === 'cancel') {
-            await send(`runs/${id}/cancel`, 'POST', {});
-            if (section === 'jobs') setNotice({ text: 'Run cancelled.' });
-          } else {
-            await send(`runs/${id}/screening`, 'PUT', { paused: action === 'pause' });
-          }
-        } finally {
-          await invalidate(['runs'], ['run-latest'], ['jobs'], ['job']);
-        }
-      },
+      perform: () =>
+        changeSearchRun(queryClient, id, 'cancel', () => {
+          setNotice({ text: 'Run cancelled.' });
+        }),
     });
 
   const keep = (job: JobDetail) =>
@@ -313,7 +259,7 @@ export function JobWorkspace({
           });
           setNotice({ text: 'Job kept', jobId: job.id });
         } finally {
-          await invalidate(['job', job.id], ['jobs'], ['run-latest']);
+          await refreshJobs(['job', job.id], ['run-latest']);
         }
       },
     });
@@ -367,7 +313,7 @@ export function JobWorkspace({
             await queryClient.cancelQueries({ queryKey: ['criteria'] });
             queryClient.setQueryData(['criteria'], result.criteria);
           }
-          await invalidate(['companies']);
+          await queryClient.invalidateQueries({ queryKey: ['companies'] });
           setNotice({
             jobId: job.id,
             text:
@@ -379,7 +325,7 @@ export function JobWorkspace({
         }
         const recoverFocus = document.activeElement?.matches(':focus-visible');
         await send('companies/block', 'PUT', { name: job.company, blocked: true });
-        await invalidate(['companies'], ['jobs']);
+        await refreshJobs(['companies']);
         setSelection((current) =>
           current?.viewKey === viewKey &&
           jobs?.some((row) => row.id === current.id && row.company === job.company)
@@ -410,7 +356,7 @@ export function JobWorkspace({
             'POST',
             { version, reason, expected_status },
           );
-          await invalidate(['jobs'], ['job', id], ['screening-feedback']);
+          await refreshJobs(['job', id], ['screening-feedback']);
           setSelection((current) =>
             current?.viewKey === viewKey && current.id === id ? null : current,
           );
@@ -453,7 +399,7 @@ export function JobWorkspace({
             recoverFocus,
           });
         } finally {
-          await invalidate(['job', undo.id], ['jobs'], ['screening-feedback']);
+          await refreshJobs(['job', undo.id], ['screening-feedback']);
         }
       },
     });
@@ -464,14 +410,11 @@ export function JobWorkspace({
       target: 'workspace',
       perform: async () => {
         await send('onboarding/dismiss', 'POST', {});
-        await invalidate(['run-latest']);
+        await queryClient.invalidateQueries({ queryKey: ['run-latest'] });
       },
     });
 
-  const visibleQueries =
-    section === 'runs'
-      ? [historyQuery]
-      : [browseQuery, metadataQuery, ...(runView ? [summaryQuery] : [])];
+  const visibleQueries = [browseQuery, metadataQuery, ...(runView ? [summaryQuery] : [])];
   const queryError = visibleQueries.find((query) => query.error)?.error?.message;
 
   function clearSelection() {
@@ -529,35 +472,9 @@ export function JobWorkspace({
   const clearFiltersUrl = `/app?${new URLSearchParams({ queue, sort })}`;
   const latest =
     runSummary?.latest_search === undefined ? runSummary?.latest : runSummary.latest_search;
-  const activeSearch =
-    section === 'runs'
-      ? runs?.some((run) => run.kind === 'search' && ACTIVE_PHASES.includes(run.phase))
-      : latest && ACTIVE_PHASES.includes(latest.phase);
+  const activeSearch = latest && ACTIVE_RUN_PHASES.includes(latest.phase);
   const activeInboxRunId = runSummary?.active_run_id;
-  const latestSearch = runs?.find((run) => run.kind === 'search');
-  const retrySearch = latestSearch?.phase === 'error';
-  const secondarySearch =
-    section === 'jobs' ? filtered || !!jobs?.length : !!latestSearch && !retrySearch;
-  const recentRuns = runs?.filter((run) => run !== latestSearch) ?? [];
-  const runCard = (run: Run, earlierPending = 0) => (
-    <RunProgress
-      key={run.id}
-      run={run}
-      latest={run === latestSearch}
-      earlierPending={earlierPending}
-      busy={busy}
-      onCancel={
-        ACTIVE_PHASES.includes(run.phase) || run.phase === 'paused'
-          ? () => changeRun(run.id, 'cancel')
-          : undefined
-      }
-      onScreeningPause={
-        run.phase === 'screening' || run.phase === 'paused'
-          ? (paused) => changeRun(run.id, paused ? 'pause' : 'resume')
-          : undefined
-      }
-    />
-  );
+  const secondarySearch = filtered || !!jobs?.length;
   const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
   const showFirstSearch =
     onboarding && !onboarding.hidden && !onboarding.search_completed && jobs !== null;
@@ -593,11 +510,11 @@ export function JobWorkspace({
     <>
       <header className="app-toolbar">
         <div>
-          <h1>{section === 'runs' ? 'Search runs' : jobView.label}</h1>
+          <h1>{jobView.label}</h1>
         </div>
-        {((section === 'jobs' && queue === 'review') || section === 'runs') && (
+        {queue === 'review' && (
           <div className="search-toolbar-actions">
-            {section === 'jobs' && !firstSearchOwnsInbox && (
+            {!firstSearchOwnsInbox && (
               <span className={activity ? 'search-activity' : 'sr-only'} role="status">
                 {activity}
               </span>
@@ -609,15 +526,15 @@ export function JobWorkspace({
                 disabled={busy || !!activeSearch}
                 onClick={search}
               >
-                {retrySearch ? 'Run search again' : 'Run search'}
+                Run search
               </button>
             )}
-            {section === 'jobs' && activeInboxRunId && (
+            {activeInboxRunId && (
               <button
                 type="button"
                 className="quiet"
                 disabled={busy}
-                onClick={() => changeRun(activeInboxRunId, 'cancel')}
+                onClick={() => cancelRun(activeInboxRunId)}
               >
                 Cancel run
               </button>
@@ -659,7 +576,7 @@ export function JobWorkspace({
         />
       )}
 
-      {section === 'jobs' && !firstSearchOwnsInbox && (
+      {!firstSearchOwnsInbox && (
         <>
           <div className="jobs-filters" role="group" aria-label="Filter jobs">
             <form
@@ -899,7 +816,7 @@ export function JobWorkspace({
               <SelectedJob
                 key={activeSelection.id}
                 id={activeSelection.id}
-                pollInterval={watching ? POLL_INTERVAL : false}
+                pollInterval={watching ? ACTIVE_RUN_POLL_MS : false}
                 busy={busy}
                 actionError={action?.target === activeSelection.id ? error : ''}
                 onClose={closeDetails}
@@ -918,30 +835,6 @@ export function JobWorkspace({
             ) : null}
           </div>
         </>
-      )}
-
-      {section === 'runs' && (
-        <section className="runs-page">
-          <div className="run-history-heading">
-            <h2>{latestSearch ? 'Latest search' : 'Recent runs'}</h2>
-            <WorkspaceLink className="button-link quiet" href={workspaceHref('schedule')}>
-              Manage schedule
-            </WorkspaceLink>
-          </div>
-          {historyQuery.isPending && !queryError && <p role="status">Loading search runs…</p>}
-          {runs?.length === 0 && <p className="panel">No searches yet.</p>}
-          {latestSearch &&
-            runCard(
-              latestSearch,
-              runs
-                ?.slice(runs.indexOf(latestSearch) + 1)
-                .reduce((count, run) => count + run.pending_assessments, 0),
-            )}
-          {latestSearch && recentRuns.length > 0 && (
-            <h2 className="run-history-label">Recent runs</h2>
-          )}
-          {recentRuns.map((run) => runCard(run))}
-        </section>
       )}
     </>
   );

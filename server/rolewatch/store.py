@@ -529,6 +529,12 @@ def add_source(conn, name: str, kind: str, url: str) -> dict:
     ).fetchone()
 
 
+def remove_watched_board(conn, board_id):
+    removed = conn.execute("UPDATE sources SET watched=false WHERE id=%s RETURNING id", (board_id,)).fetchone()
+    if removed:
+        record_presence(conn, board_id, [], complete=True)
+
+
 def employer_suppression(conn, posting: dict) -> str | None:
     job_id = posting_id(posting)
     existing = conn.execute("SELECT status FROM jobs WHERE id=%s", (job_id,)).fetchone()
@@ -960,37 +966,11 @@ def record_status(conn, job_id: str, status: str, *, closed_at_stage=_USE_CURREN
     ).fetchone()["id"]
 
 
-def settle_run(conn, run_id, *, collected=False):
-    """Close a collected run once its assessments finish: screening, then complete or partial."""
-    row = conn.execute("SELECT sources,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
-    # A run interrupted during collection is queued again. Its assessments must not close it.
-    if not row or row["state"] == "cancelled" or not (collected or row["state"] in ("screening", "paused")):
-        return
-    pending = conn.execute(
-        "SELECT 1 FROM assessments WHERE run_id=%s AND state IN ('queued','running') LIMIT 1", (run_id,),
-    ).fetchone()
-    if pending and row["state"] == "paused":
-        return
-    failures = any(x.get("state") in ("error", "partial") for x in row["sources"])
-    if not row["sources"]:
-        failures = not conn.execute(
-            """SELECT 1 FROM discovery_leads WHERE run_id=%s AND query=%s
-               AND state IN ('verified','known','not_listed') LIMIT 1""",
-            (run_id, TRACKED_BOARD_RECHECK),
-        ).fetchone()
-    failures |= bool(conn.execute(
-        """SELECT 1 FROM discovery_leads WHERE run_id=%s
-           AND state='board_unavailable' LIMIT 1""",
-        (run_id,),
-    ).fetchone())
-    failures |= bool(conn.execute(
-        "SELECT 1 FROM assessments WHERE run_id=%s AND state='error' LIMIT 1", (run_id,),
-    ).fetchone())
-    state = "screening" if pending else ("partial" if failures else "complete")
-    conn.execute(
-        "UPDATE runs SET state=%s,finished_at=CASE WHEN %s THEN NULL ELSE now() END,error=%s WHERE id=%s",
-        (state, bool(pending), "Some sources or assessments failed." if failures else None, run_id),
-    )
+def lock_board_for_write(conn, run_id, board_id, *, allow_unregistered=False):
+    """Serialize board writes with run cancellation and board removal."""
+    check_run_cancelled(conn, run_id, lock=True)
+    board = conn.execute("SELECT watched FROM sources WHERE id=%s FOR UPDATE", (board_id,)).fetchone()
+    return allow_unregistered if board is None else board["watched"]
 
 
 def record_presence(conn, source_id: str, job_ids: list[str], *, complete=False):
@@ -1006,3 +986,26 @@ def record_presence(conn, source_id: str, job_ids: list[str], *, complete=False)
                ON CONFLICT (job_id,source_id) DO UPDATE SET on_board=true,last_seen_at=now()""",
             [(job_id, source_id) for job_id in job_ids],
         )
+
+
+def record_requisition_absences(conn, board, missing):
+    keys = [posting_key(board["kind"], board["url"], req) for req in missing]
+    rows = conn.execute("""SELECT j.id,j.url,
+        (j.id=ANY(%s) OR j.identity_keys && %s OR EXISTS (
+            SELECT FROM discovery_leads prior WHERE prior.job_id=j.id
+            AND prior.board->>'url'=%s AND prior.requisition=ANY(%s))) AS linked
+        FROM job_sources s JOIN jobs j ON j.id=s.job_id WHERE s.source_id=%s AND s.on_board""",
+        ([posting_id({"key": key}) for key in keys], ["ats:" + key.casefold() for key in keys],
+         board["url"], list(missing), board["id"]))
+    absent = []
+    for job in rows:
+        # The current link wins when a live repost replaced the original requisition.
+        current = ats_lead(job["url"])
+        if current and current[0]["url"] == board["url"]:
+            if current[1] in missing:
+                absent.append(job["id"])
+        elif job["linked"]:
+            absent.append(job["id"])
+    if absent:
+        conn.execute("UPDATE job_sources SET on_board=false WHERE source_id=%s AND job_id=ANY(%s)",
+                     (board["id"], absent))

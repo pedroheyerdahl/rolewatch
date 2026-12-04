@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { jobCountsQuery } from '../lib/api-client';
 import { PilotAdmin } from './pilot-admin';
 import { JobWorkspace } from './job-workspace';
+import { SearchRuns } from './search-runs';
 import { ScreeningFeedback } from './screening-feedback';
 import { SearchPreferences } from './search-preferences';
 import { ProfileEditor } from './profile-workflow';
@@ -72,12 +73,10 @@ export default function Workspace({
             onRetry={() => void countsQuery.refetch()}
           />
         )}
-        {section === 'jobs' || section === 'runs' ? (
-          <JobWorkspace
-            key={section === 'jobs' ? jobView.id : section}
-            section={section}
-            jobView={jobView}
-          />
+        {section === 'jobs' ? (
+          <JobWorkspace key={jobView.id} jobView={jobView} />
+        ) : section === 'runs' ? (
+          <SearchRuns />
         ) : section === 'admin' ? (
           canAdmin ? (
             <PilotAdmin />

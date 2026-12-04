@@ -1,0 +1,118 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiQuery } from '../lib/api-client';
+import {
+  ACTIVE_RUN_PHASES,
+  ACTIVE_RUN_POLL_MS,
+  changeSearchRun,
+  IDLE_RUN_POLL_MS,
+  startSearch,
+  waitsForScreeningBudget,
+} from '../lib/run-state';
+import type { Run } from '../lib/types';
+import { RunProgress } from './run-progress';
+import { RetryAlert } from './workflow-feedback';
+import { WorkspaceLink, workspaceHref } from './workspace-link';
+
+export function SearchRuns() {
+  const queryClient = useQueryClient();
+  const historyQuery = useQuery({
+    ...apiQuery<Run[]>('runs'),
+    refetchInterval: (query) =>
+      query.state.data?.some(
+        (run) =>
+          run.current_assessment ||
+          (run.phase !== 'paused' &&
+            !waitsForScreeningBudget(run) &&
+            (ACTIVE_RUN_PHASES.includes(run.phase) || run.pending_assessments > 0)),
+      )
+        ? ACTIVE_RUN_POLL_MS
+        : IDLE_RUN_POLL_MS,
+  });
+  const runs = historyQuery.data;
+  const latestSearch = runs?.find((run) => run.kind === 'search');
+  const recentRuns = runs?.filter((run) => run !== latestSearch) ?? [];
+  const activeSearch = runs?.some(
+    (run) => run.kind === 'search' && ACTIVE_RUN_PHASES.includes(run.phase),
+  );
+  const retrySearch = latestSearch?.phase === 'error';
+  const {
+    mutate: runAction,
+    isPending: busy,
+    error,
+  } = useMutation({
+    mutationFn: (perform: () => Promise<void>) => perform(),
+  });
+  const changeRun = (id: string, action: 'cancel' | 'pause' | 'resume') =>
+    runAction(() => changeSearchRun(queryClient, id, action));
+  const runCard = (run: Run, earlierPending = 0) => (
+    <RunProgress
+      key={run.id}
+      run={run}
+      latest={run === latestSearch}
+      earlierPending={earlierPending}
+      busy={busy}
+      onCancel={
+        ACTIVE_RUN_PHASES.includes(run.phase) || run.phase === 'paused'
+          ? () => changeRun(run.id, 'cancel')
+          : undefined
+      }
+      onScreeningPause={
+        run.phase === 'screening' || run.phase === 'paused'
+          ? (paused) => changeRun(run.id, paused ? 'pause' : 'resume')
+          : undefined
+      }
+    />
+  );
+  return (
+    <>
+      <header className="app-toolbar">
+        <div>
+          <h1>Search runs</h1>
+        </div>
+        <div className="search-toolbar-actions">
+          <button
+            id="run-search"
+            className={latestSearch && !retrySearch ? 'quiet' : undefined}
+            disabled={busy || !!activeSearch}
+            onClick={() => runAction(() => startSearch(queryClient))}
+          >
+            {retrySearch ? 'Run search again' : 'Run search'}
+          </button>
+        </div>
+      </header>
+      {error && (
+        <div className="error" role="alert">
+          {error.message}
+        </div>
+      )}
+      {historyQuery.error && (
+        <RetryAlert
+          error={historyQuery.error.message}
+          label="Refresh"
+          onRetry={() => void historyQuery.refetch({ cancelRefetch: false })}
+        />
+      )}
+      <section className="runs-page">
+        <div className="run-history-heading">
+          <h2>{latestSearch ? 'Latest search' : 'Recent runs'}</h2>
+          <WorkspaceLink className="button-link quiet" href={workspaceHref('schedule')}>
+            Manage schedule
+          </WorkspaceLink>
+        </div>
+        {historyQuery.isPending && !historyQuery.error && <p role="status">Loading search runs…</p>}
+        {runs?.length === 0 && <p className="panel">No searches yet.</p>}
+        {latestSearch &&
+          runCard(
+            latestSearch,
+            runs
+              ?.slice(runs.indexOf(latestSearch) + 1)
+              .reduce((count, run) => count + run.pending_assessments, 0),
+          )}
+        {latestSearch && recentRuns.length > 0 && (
+          <h2 className="run-history-label">Recent runs</h2>
+        )}
+        {recentRuns.map((run) => runCard(run))}
+      </section>
+    </>
+  );
+}

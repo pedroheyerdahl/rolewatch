@@ -9,8 +9,9 @@ from psycopg.types.json import Jsonb
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
+from rolewatch import screening_runs
 from rolewatch import config, discovery, discovery_leads, exa, exa_client, graph, jobgether, source_http, web_postings, worker
-from rolewatch.store import add_source, digest, enqueue_run, posting_id, profile_data, settle_run, version_posting
+from rolewatch.store import add_source, digest, enqueue_run, posting_id, profile_data, version_posting
 
 from tests.search_fixtures import LEADS, POSTING, employer_pages, queue_discovery_leads, verify_discovery_leads, start_search
 
@@ -371,7 +372,7 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
     skipped, version = _feedback_job(conn, run["id"], "skipped", "US-only ML Engineer")
     skip = client.post(f"{skipped}/skip", json={"version": version, "reason": "country-restriction"}).json()
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run["id"],))
-    settle_run(conn, run["id"])
+    screening_runs.settle_run(conn, run["id"])
 
     original_decide = discovery.structured_model(config.SEARCH_MODEL, discovery.DiscoveryStep, discovery.PROMPT).invoke
     feedback_steps = []
@@ -562,7 +563,7 @@ def test_failed_boards_make_the_run_partial_and_a_new_run_retries_failed_assessm
     profile = conn.execute("SELECT data FROM profile").fetchone()["data"]
     assert version_posting(conn, posting, profile, run["id"])
     assert not version_posting(conn, posting, profile, run["id"])
-    task, = worker.claim_assessments(conn)
+    task, = screening_runs.claim_assessments(conn)
     assert task["attempts"] == 1
     conn.execute("UPDATE assessments SET state='error',error='boom' WHERE version=%s", (task["version"],))
     assert version_posting(conn, posting, profile, run["id"])
@@ -611,7 +612,7 @@ def test_search_recovers_a_web_opening_with_current_criteria(search_stack, monke
         criteria = {"residence": "BR", "salary_minimum": minimum, "skills": ["Build production AI systems"]}
         assert client.put("/api/criteria", json=criteria).status_code == 200
         worker.process_run(start_search(client, conn))
-        assert not worker.claim_assessments(conn)
+        assert not screening_runs.claim_assessments(conn)
         assert client.put("/api/companies/block", json={**employer, "blocked": False}).status_code == 200
 
     second = start_search(client, conn)
@@ -619,7 +620,7 @@ def test_search_recovers_a_web_opening_with_current_criteria(search_stack, monke
 
     progress = next(run for run in client.get("/api/runs").json() if run["id"] == str(second["id"]))
     assert (progress["phase"], progress["new_versions"], progress["pending_assessments"]) == ("screening", 1, 1)
-    task, = worker.claim_assessments(conn)
+    task, = screening_runs.claim_assessments(conn)
     assert task["actionable"] and task["run_id"] == second["id"]
     assert task["input"]["profile"]["criteria"]["salary_minimum"] == minimum
     assert (task["version"] != original["version"]) == edit_criteria
@@ -635,7 +636,7 @@ def test_discovery_paths_share_one_read_per_board(search_stack, configure_prefer
         original = verify_discovery_leads(conn, closed_url)
     conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}' WHERE run_id=%s""",
                  (original,))
-    settle_run(conn, original)
+    screening_runs.settle_run(conn, original)
     conn.execute("UPDATE job_sources SET last_seen_at=now()-interval '8 days'")
     assert client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
 
@@ -819,7 +820,7 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
     assert [link["url"] for link in web["raw"]["publisher"]["links"]] == [index, alias]
     assert web["raw"]["redirects"] == [alias]
     assessment = graph.build_graph(InMemorySaver())
-    while tasks := worker.claim_assessments(conn):
+    while tasks := screening_runs.claim_assessments(conn):
         for task in tasks:
             worker.assess(task, assessment)
     inbox = client.get("/api/jobs/browse", params={"queue": "review", "eligibility": "unknown", "pay": "undisclosed"}).json()
@@ -1033,7 +1034,7 @@ def test_board_rechecks_limit_the_batch_and_rotate_after_failed_reads(search_sta
     monkeypatch.setattr(discovery_leads, "collect", lambda _: postings)
     original = verify_discovery_leads(conn, *(posting["url"] for posting in postings))
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (original,))
-    settle_run(conn, original)
+    screening_runs.settle_run(conn, original)
     fresh = digest(postings[-1]["key"])[:24]
     conn.execute("UPDATE job_sources SET last_seen_at=now()-interval '8 days' WHERE job_id<>%s", (fresh,))
 
@@ -1061,7 +1062,7 @@ def test_search_rechecks_each_unwatched_source_after_an_opening_moves(search_sta
         monkeypatch.setattr(discovery_leads, "collect", lambda _, listed=listed: [listed])
         original = verify_discovery_leads(conn, lead)
         conn.execute("UPDATE assessments SET state='complete'")
-        settle_run(conn, original)
+        screening_runs.settle_run(conn, original)
     assert conn.execute("SELECT url FROM jobs").fetchall() == [{"url": moved["url"]}]
     conn.execute("UPDATE job_sources SET last_seen_at=now()-interval '8 days'")
 
@@ -1161,7 +1162,7 @@ def test_weekly_recheck_retires_opening_after_redirect_to_closed_canonical_page(
     job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (original,)).fetchone()["job_id"]
     assert job_id
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (original,))
-    settle_run(conn, original)
+    screening_runs.settle_run(conn, original)
     conn.execute("UPDATE runs SET created_at=now()-interval '8 days' WHERE id=%s", (original,))
 
     closed = web_postings.LivePage("https://closefixture.com/jobs/42", "This position is closed.", page[1])
