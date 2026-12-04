@@ -42,6 +42,7 @@ WORKSPACE_MIGRATIONS = (
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCREENING_PAUSE_READY_LOCK = 111920
+JOB_IDENTITY_LOCK = 111921
 # Preserve the marker used by assessments already deferred on PostgreSQL.
 SCREENING_BUDGET_DEFERRED = "Daily screening limit reached. Screening resumes at 00:00 UTC."
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
@@ -892,7 +893,7 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
     keys = identity_keys(posting)
     web_id = native if posting["key"].startswith("web:") else None
     if keys or redirect_sources or web_id:
-        conn.execute("SELECT pg_advisory_xact_lock(111919)")
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (JOB_IDENTITY_LOCK,))
     match, blocked_web_id = find_job_identity(conn, keys, posting=posting, web_id=web_id,
                                               redirect_sources=redirect_sources)
     if blocked_web_id and not match:

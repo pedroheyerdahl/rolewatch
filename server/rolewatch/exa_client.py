@@ -1,12 +1,13 @@
 """Exa search and live page retrieval."""
 import json
 import math
+from contextlib import suppress
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 from .config import exa_api_key
 from .paid_usage import PaidUsageLimit, record_usage, reserve_call
-from .source_http import OPENER
+from .source_http import ResponseTooLarge, read_response
 from .telemetry import stage, event
 from .boards.common import host_of, public_url
 from .web_postings import LivePage, PageRedirect
@@ -39,17 +40,18 @@ def post(endpoint, payload, error_type=ExaError):
         raise error_type(str(error), stop=True) from error
     # Contents batches include full page excerpts and link metadata.
     response_limit = 4_000_000 if endpoint == "contents" else 2_000_000
+    body = None
     try:
-        with stage("exa_request", provider="exa"):
-            with OPENER.open(request, timeout=25) as response:
-                body = response.read(response_limit + 1)
+        # Contents callers handle capped responses by retrying smaller batches.
+        with stage("exa_request", provider="exa"), suppress(ResponseTooLarge):
+            body = read_response(request, timeout=25, max_bytes=response_limit)
     except HTTPError as error:
         event("provider_failed", level="warn", provider="exa", reason="http_error", status=error.code)
         raise error_type(f"Exa returned HTTP {error.code}. Check the key, credits, or rate limit.",
                          stop=error.code in (401, 402, 403, 429)) from error
     except (URLError, OSError, ValueError) as error:
         raise error_type(f"Exa did not return a readable {endpoint} response.") from error
-    if len(body) > response_limit:
+    if body is None:
         size_error = ContentsResponseTooLarge if endpoint == "contents" else error_type
         raise size_error("Exa response exceeded the size limit.")
     try:
