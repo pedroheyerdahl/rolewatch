@@ -126,10 +126,15 @@ dropped. Use recent samples to compare against the current live prompt. A provid
 error appears under `reason`. Retry with the same run ID to use the same sample.
 
 Use the same replay command with `--postings` to compare location screening using
-up to eight assessed postings with saved structured evidence. The report shows
-where Jev and the saved assessment disagree about an explicit location conflict.
-The replay sends published posting evidence and the candidate's residence country.
-It excludes resolved location decisions that cite an external research page.
+up to eight assessed postings with saved structured evidence. Jev classifies the
+opening as allowing work from the candidate's country, requiring work elsewhere,
+or unclear. The replay flags a conflict only when Jev selects the second option
+with a probability of at least 0.70. The report includes counts by choice and
+lists disagreements with the saved assessment.
+The replay sends published posting evidence, the candidate's residence country,
+and the work arrangements saved with the assessment. It omits decisions that
+cite an external research page or record a work-arrangement exclusion.
+The question treats a time-zone range by itself as unclear hiring geography.
 
 ## Schema upgrades and backfills
 
