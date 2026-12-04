@@ -203,6 +203,9 @@ test('search preferences edit and reload authorization and location controls', a
   const regions = page.getByRole('group', { name: 'Regions', exact: true });
   const subregions = page.getByRole('group', { name: 'Subregions', exact: true });
   await expect(page.getByRole('checkbox', { name: 'Afghanistan', exact: true })).toHaveCount(0);
+  await expect(regions.getByRole('checkbox', { name: 'Antarctica', exact: true })).toHaveCount(0);
+  await locationSearch.fill('Antarctica');
+  await expect(page.getByText('No matching countries or regions.')).toBeVisible();
   await locationSearch.fill('UK');
   await page.getByRole('checkbox', { name: 'United Kingdom', exact: true }).check();
   await locationSearch.fill('Europe');
