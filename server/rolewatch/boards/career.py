@@ -13,6 +13,27 @@ from .common import Adapter, TENANT, exact_routes, match_opening, opening_path, 
 _TEAMTAILOR_DOMAIN = "teamtailor.com"
 _FLYLANCE_HOST = "careers.flylance.com"
 _TEAMTAILOR_HOST = re.compile(rf"(?:{TENANT}\.{re.escape(_TEAMTAILOR_DOMAIN)}|{re.escape(_FLYLANCE_HOST)})")
+_KEYRUS_BOARD_HOST = "keyrusbrazil.teamtailor.com"
+_KEYRUS_CAREERS_HOST = "jobs.keyrus.com.br"
+
+
+class MissingPostingSchema(ValueError):
+    pass
+
+
+def teamtailor_board_host(host):
+    return _KEYRUS_BOARD_HOST if host == _KEYRUS_CAREERS_HOST else host
+
+
+def teamtailor_public_host(host):
+    return _KEYRUS_CAREERS_HOST if host == _KEYRUS_BOARD_HOST else host
+
+
+def _teamtailor_opening(parts, path):
+    host = teamtailor_board_host(parts.hostname)
+    if _TEAMTAILOR_HOST.fullmatch(host) and (match := re.fullmatch(r"/jobs/(\d+)(?:-[A-Za-z0-9-]+)?", path)):
+        return host.split(".")[0], f"https://{host}/jobs", match[1]
+    return None
 
 
 class _JobBoardHTML(HTMLParser):
@@ -38,7 +59,8 @@ class _JobBoardHTML(HTMLParser):
 
 
 def _structured_job_detail(source, path, *, suffix="", identify=None):
-    url = "https://" + urlsplit(source["url"]).hostname + path + suffix
+    host = teamtailor_public_host(urlsplit(source["url"]).hostname)
+    url = f"https://{host}{path}{suffix}"
     try:
         html = source_http.fetch(url, "text/html").decode("utf-8", errors="replace")
     except HTTPError as exc:
@@ -55,15 +77,19 @@ def _structured_job_detail(source, path, *, suffix="", identify=None):
             continue
         if isinstance(data, dict) and data.get("@type") == "JobPosting":
             jobs.append(data)
+    if not jobs and source["kind"] == "teamtailor":
+        raise MissingPostingSchema("Invalid teamtailor posting details")
     if len(jobs) != 1:
         raise ValueError(f"Invalid {source['kind']} posting details")
     return _structured_job(source, url, jobs[0], identify=identify)
 
 
-def _structured_job(source, url, job, *, identify=None):
+def _structured_job(source, url, job, *, identify=None, requisitions=None):
     kind = source["kind"]
     parts = url_parts(url)
     lead = match_opening(ADAPTERS[kind], parts, opening_path(parts)) if parts else None
+    if requisitions is not None and (not lead or lead[1] != source["url"] or lead[2] not in requisitions):
+        return None
     if not lead or lead[1] != source["url"] or not isinstance(job, dict) or job.get("@type") != "JobPosting":
         raise ValueError(f"Invalid {kind} posting details")
     req = lead[2]
@@ -76,6 +102,8 @@ def _structured_job(source, url, job, *, identify=None):
         value = identify(url, job, req, value)
     if value != req or not job.get("title") or not job.get("description"):
         raise ValueError(f"Invalid {kind} posting identity or description")
+    if parts.hostname == _KEYRUS_BOARD_HOST:
+        url = parts._replace(netloc=teamtailor_public_host(parts.hostname)).geturl()
     requirements = job.get("applicantLocationRequirements") or []
     if isinstance(requirements, dict):
         requirements = [requirements]
@@ -98,11 +126,11 @@ def _structured_job(source, url, job, *, identify=None):
             "employmentType": job.get("employmentType")}
 
 
-def _teamtailor_feed(source):
-    feed_url = source["url"] + ".json"
+def _teamtailor_feed(source, *, requisitions=None):
+    board = urlsplit(source["url"])
+    feed_url = f"https://{teamtailor_public_host(board.hostname)}{board.path}.json"
     page = feed_url
     visited = set()
-    rows = []
     while page:
         if page in visited:
             raise ValueError("Repeated Teamtailor feed page")
@@ -114,7 +142,8 @@ def _teamtailor_feed(source):
         for item in feed["items"]:
             if not isinstance(item, dict):
                 raise ValueError("Invalid Teamtailor feed item")
-            rows.append(_structured_job(source, item.get("url"), item.get("_jobposting")))
+            if posting := _structured_job(source, item.get("url"), item.get("_jobposting"), requisitions=requisitions):
+                yield posting
         next_url = feed.get("next_url")
         if next_url is None:
             break
@@ -124,7 +153,6 @@ def _teamtailor_feed(source):
         parts = url_parts(page)
         if not parts or parts.fragment or page.split("?", 1)[0] != feed_url:
             raise ValueError("Invalid Teamtailor feed pagination")
-    return rows
 
 
 def _index_targets(source, exact, *, exact_only, suffix=""):
@@ -216,7 +244,7 @@ ADAPTERS = {
     ),
     "teamtailor": Adapter(
         (_TEAMTAILOR_HOST, re.compile(r"/(jobs)/?"), ""),
-        opening=(r"/jobs/(?P<req>\d+)(?:-[A-Za-z0-9-]+)?", "https://{host}/jobs", None),
+        lead=_teamtailor_opening,
         read_board=_teamtailor_feed, fetch_detail=_structured_job_detail, salary=_salary,
         search_domains=(_TEAMTAILOR_DOMAIN,),
     ),

@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from psycopg.types.json import Jsonb
 
 from .collector import (DETAIL_BOARDS, PartialBoardRead, ats_lead, canonical_ats_url, collect,
-                        collect_boards, posting_key)
+                        collect_boards, is_jobgether_repost_board, posting_key)
 from .config import DISCOVERY_MAX_INSPECTIONS
 from .criteria import WORK_BRIEF_FIELDS, criteria_from
 from .exa_client import ContentsError, ContentsResponseTooLarge, ExaError, get_live_pages
@@ -179,6 +179,13 @@ def _verify_boards(run_id, sources, by_board, ats_redirects, refreshed):
 
     checks = []
     for board_url, leads in by_board.items():
+        if is_jobgether_repost_board(board_url):
+            with db() as conn:
+                check_run_cancelled(conn, run_id, lock=True)
+                conn.execute("""UPDATE discovery_leads SET state='excluded',error='Jobgether repost requires an employer posting.'
+                                WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
+                             (run_id, [lead["url"] for lead in leads]))
+            continue
         board = sources.get(board_url) or {**leads[0]["board"], "id": digest(board_url)[:20]}
         if not board.get("watched", True):
             with db() as conn:

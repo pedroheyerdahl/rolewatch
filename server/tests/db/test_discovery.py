@@ -169,9 +169,15 @@ def jobgether_search(search_stack, monkeypatch):
     return offer, direct, queries
 
 
-def test_jobgether_search_verifies_original_requisition(search_stack, jobgether_search, conn):
+def test_jobgether_search_verifies_original_requisition(search_stack, jobgether_search, conn, monkeypatch):
     client, calls = search_stack
     offer, direct, queries = jobgether_search
+    repost = "https://jobs.lever.co/jobgether/repost"
+    add_source(conn, "Saved under another name", "lever", "https://api.lever.co/v0/postings/jobgether")
+    monkeypatch.setattr(worker, "collect", lambda board: calls["boards"].append(board["url"]) or [])
+    monkeypatch.setattr(discovery, "hacker_news", lambda _: ([42], 1, [{
+        "url": repost, "title": "Repost", "highlight": "", "hn_id": 42,
+    }]))
     run = start_search(client, conn)
     worker.process_run(run)
     assert {tuple(q["locations"]) for q in queries} == {("brazil",)}
@@ -184,9 +190,10 @@ def test_jobgether_search_verifies_original_requisition(search_stack, jobgether_
     assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/discovery-fixture"]
     assert sum(q.startswith("Engineer, Applied AI") for q in calls["searches"]) == 2
     saved = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
-    lead = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s AND state='verified'",
-                        (run["id"],)).fetchone()
-    assert lead == {"url": direct, "state": "verified"}
+    leads = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s", (run["id"],)).fetchall()
+    assert {lead["url"]: lead["state"] for lead in leads if lead["url"] in (direct, repost)} == {
+        direct: "verified", repost: "excluded",
+    }
     receipt = next(r for r in saved["sources"] if r["id"] == "jobgether:jobs")
     assert (receipt["state"], receipt["seen"], receipt["error"]) == (
         "error", 2, "Senior Applied AI Engineer / brazil: timed out")

@@ -4,11 +4,11 @@ import type { Run } from '../lib/types';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
 
 const sourceFailureLabels = {
-  rate_limited: 'temporarily unavailable',
-  blocked: 'blocked',
-  unavailable: 'no longer available',
-  temporarily_unavailable: 'temporarily unavailable',
-  failed: 'failed',
+  rate_limited: 'Temporarily unavailable',
+  blocked: 'Blocked',
+  unavailable: 'No longer available',
+  temporarily_unavailable: 'Temporarily unavailable',
+  failed: 'Failed',
 };
 
 export function RunProgress({
@@ -41,17 +41,11 @@ export function RunProgress({
   }
   const processed = run.new_versions - run.pending_assessments;
   const timestamp = run.finished_at ?? run.created_at;
-  const sourceFailures = run.source_failures.filter(
-    (source) =>
-      source.category !== 'rate_limited' || run.phase === 'partial' || run.phase === 'error',
-  );
-  const technicalFailures = sourceFailures.filter((source) => source.category !== 'rate_limited');
-  const failures = new Map<string, Run['source_failures']>();
-  for (const source of sourceFailures) {
-    const label = sourceFailureLabels[source.category] ?? sourceFailureLabels.failed;
-    const group = failures.get(label);
-    if (group) group.push(source);
-    else failures.set(label, [source]);
+  const failures = new Map<string, number>();
+  for (const { category } of run.source_failures) {
+    if (category === 'rate_limited' && run.phase !== 'partial' && run.phase !== 'error') continue;
+    const label = sourceFailureLabels[category] ?? sourceFailureLabels.failed;
+    failures.set(label, (failures.get(label) ?? 0) + 1);
   }
   const finishedSearch =
     run.kind === 'search' && (run.phase === 'ready' || run.phase === 'partial');
@@ -161,7 +155,7 @@ export function RunProgress({
             <dd>{new Date(run.created_at).toLocaleString()}</dd>
           </div>
           <div>
-            <dt>Source checks</dt>
+            <dt>Collection steps</dt>
             <dd>{run.source_checks}</dd>
           </div>
           {run.postings && (
@@ -185,29 +179,14 @@ export function RunProgress({
         </dl>
         {failures.size > 0 && (
           <>
+            <p>Source issues</p>
             <ul aria-label="Source issues">
-              {Array.from(failures, ([label, sources]) => (
+              {Array.from(failures, ([label, count]) => (
                 <li key={label}>
-                  <strong>
-                    {sources.length} {pluralize(sources.length, 'source')} {label}
-                  </strong>
-                  <div>{sources.map((source) => source.name).join(', ')}</div>
+                  {label} ({count})
                 </li>
               ))}
             </ul>
-            {technicalFailures.length > 0 && (
-              <details className="source-details">
-                <summary>Technical source details</summary>
-                <ul>
-                  {technicalFailures.map(({ name, error }, index) => (
-                    <li key={index}>
-                      {name}
-                      {error && `: ${error}`}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
           </>
         )}
       </details>

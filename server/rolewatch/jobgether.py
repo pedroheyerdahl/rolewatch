@@ -7,7 +7,7 @@ from urllib.parse import urlencode, urlsplit
 
 from . import exa, source_http
 from .boards.common import plain
-from .collector import ats_lead
+from .collector import ats_lead, is_jobgether_repost_board
 from .countries import COUNTRIES
 from .telemetry import failure_reason, source_failure_category
 from .web_postings import employer_brand
@@ -81,8 +81,8 @@ def employer_leads(offer):
     for hit in hits:
         host = urlsplit(hit["url"]).hostname or ""
         native = ats_lead(hit["url"])
-        if host == "jobgether.com" or host.endswith(".jobgether.com") or (
-                native and employer_brand(native[0]["name"]) == "jobgether"):
+        if (host == "jobgether.com" or host.endswith(".jobgether.com")
+                or (native and is_jobgether_repost_board(native[0]["url"]))):
             continue
         highlight = f'Jobgether lead: {title} at {company}. Search excerpt: {hit.get("highlight", "")}'
         leads.append({**hit, "highlight": highlight[:650], "needs_offer_match": True})

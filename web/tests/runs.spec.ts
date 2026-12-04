@@ -81,7 +81,7 @@ test('screening shows the budget reset in local time and can be paused and resum
   await expect(notice).toHaveCount(0);
 });
 
-test('runs explain partial results and group source failures with expandable details', async ({
+test('runs explain partial results and report failed checks without employer details', async ({
   page,
 }) => {
   await page.clock.install();
@@ -110,7 +110,7 @@ test('runs explain partial results and group source failures with expandable det
           waiting_for_review: 0,
           failed_assessments: 1,
           pending_assessments: 0,
-          source_checks: 8,
+          source_checks: 1,
           new_versions: 2,
           source_failures: [
             {
@@ -118,7 +118,7 @@ test('runs explain partial results and group source failures with expandable det
               category: 'rate_limited',
               error: 'HTTPError: HTTP Error 429: Too Many Requests',
             },
-            { name: 'B', category: 'blocked', error: 'Forbidden' },
+            { name: 'Example Employer', category: 'blocked', error: 'Forbidden' },
             { name: 'C', category: 'unavailable', error: 'Not Found' },
             { name: 'D', category: 'unavailable', error: 'Gone' },
             { name: 'E', category: 'temporarily_unavailable', error: 'Service Unavailable' },
@@ -151,8 +151,9 @@ test('runs explain partial results and group source failures with expandable det
     featured.getByText('1 job awaiting screening from earlier runs', { exact: true }),
   ).toBeVisible();
   await featured.getByText('Run details', { exact: true }).click();
-  await expect(page.getByText('2 sources temporarily unavailable', { exact: true })).toBeVisible();
-  await expect(page.getByText('1 source rate-limited', { exact: true })).toHaveCount(0);
+  await expect(featured.getByText('Collection steps', { exact: true })).toBeVisible();
+  const issues = featured.getByRole('list', { name: 'Source issues' });
+  await expect(issues.getByText('Temporarily unavailable (2)', { exact: true })).toBeVisible();
 
   phase = 'partial';
   await page.clock.fastForward(4_000);
@@ -162,16 +163,15 @@ test('runs explain partial results and group source failures with expandable det
   ).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open job inbox' })).toHaveAttribute('href', '/app');
   for (const label of [
-    '1 source blocked',
-    '2 sources no longer available',
-    '3 sources temporarily unavailable',
-    '1 source failed',
+    'Blocked (1)',
+    'No longer available (2)',
+    'Temporarily unavailable (3)',
+    'Failed (1)',
   ]) {
-    await expect(page.getByText(label, { exact: true })).toBeVisible();
+    await expect(issues.getByText(label, { exact: true })).toBeVisible();
   }
-  await page.getByText('Technical source details', { exact: true }).click();
-  await expect(page.getByText(/HTTPError: HTTP Error 429: Too Many Requests/)).toHaveCount(0);
-  await expect(page.getByText('B: Forbidden')).toBeVisible();
+  await expect(featured).not.toContainText('Example Employer');
+  await expect(featured).not.toContainText('Forbidden');
 
   matches = 0;
   await page.clock.fastForward(30_000);
