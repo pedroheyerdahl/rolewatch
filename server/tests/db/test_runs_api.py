@@ -93,6 +93,8 @@ def test_resuming_a_paused_run_with_no_remaining_assessments_closes_it(api_clien
     assert run["phase"] == "ready"
     assert run["finished_at"]
     assert api_client.get("/api/runs/latest").json()["active_run_id"] is None
+    assert api_client.put(f"/api/runs/{run_id}/screening", json={"paused": True}).status_code == 409
+    assert api_client.post(f"/api/runs/{run_id}/cancel").status_code == 409
 
 
 def test_hosted_pause_waits_for_the_worker_that_supports_it(disposable_database, monkeypatch):

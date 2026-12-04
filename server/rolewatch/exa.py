@@ -1,8 +1,8 @@
 """Search Exa for published job posting leads."""
 from .boards.common import url_parts
-from .collector import PUBLIC_JOB_DOMAINS, ats_lead, canonical_ats_url, posting_key
+from .boards import PUBLIC_JOB_DOMAINS, ats_lead, canonical_ats_url, posting_key
 from .exa_client import ContentsError, post
-from .web_postings import public_url, registrable_domain
+from .boards.common import public_url, registrable_domain
 
 RESULTS_PER_QUERY = 25
 

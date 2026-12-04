@@ -9,8 +9,9 @@ from openai import APIError
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from . import discovery_leads, exa, jobgether, source_http
-from .collector import PUBLIC_JOB_DOMAINS, ats_lead
+from . import discovery_leads, exa, jobgether, screening_runs, source_http
+from .boards import PUBLIC_JOB_DOMAINS, ats_lead
+from .boards.common import host_of, public_url
 from .config import (DISCOVERY_MAX_INSPECTIONS, DISCOVERY_MAX_JOBGETHER_LOOKUPS, DISCOVERY_MAX_SEARCHES,
                      DISCOVERY_MAX_SECONDS, DISCOVERY_MAX_STEPS, DISCOVERY_SEARCHES_PER_STEP, SEARCH_MODEL,
                      exa_configured, model_configured)
@@ -22,7 +23,6 @@ from .queues import CANONICAL_JOB, NOT_BLOCKED
 from .store import (APPLICATION_STAGES, APPLIED_STATUSES, CLOSED_APPLICATION_STATUSES,
                     RETRYABLE_ASSESSMENT_STATES, check_run_cancelled, db, profile_data)
 from .telemetry import ERROR_DETAIL_LIMIT, failure_reason, source_failure_category, stage
-from .web_postings import host_of, public_url
 
 _HN_API = "https://hacker-news.firebaseio.com/v0"
 _FEEDBACK_QUERY_LIMIT = DISCOVERY_MAX_SEARCHES // 4
@@ -307,7 +307,7 @@ def discovery_run(run):
                             ORDER BY max(attempt.created_at), l.url LIMIT 10
                             ON CONFLICT DO NOTHING""", (run["id"], run["id"])).rowcount
             if rechecks:
-                conn.execute("UPDATE runs SET seen=seen+%s WHERE id=%s", (rechecks, run["id"]))
+                screening_runs.record_run_progress(conn, run["id"], seen=rechecks)
     discovery_leads.queue_board_rechecks(run["id"])
     # Resume interrupted inspections and process independent source refreshes.
     stop_failure = next((r for r in receipts if r.get("stop")), None)

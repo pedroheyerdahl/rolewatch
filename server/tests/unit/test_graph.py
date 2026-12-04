@@ -8,7 +8,7 @@ from tests.screening_cases import DEMO_PROFILE, screening_postings
 from rolewatch import graph, screening_facts
 from rolewatch.graph import facts_gate
 from rolewatch.paid_usage import PaidUsageLimit
-from rolewatch.collector import posting_employment
+from rolewatch.boards import posting_employment
 from rolewatch.screening_facts import quoted_annual_maximum
 
 
@@ -231,6 +231,8 @@ def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citatio
                  graph.ScreeningBudgetExhausted(), id="workspace-budget-exhausted"),
     pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
                  PaidUsageLimit("openai", date(2026, 1, 1)), id="shared-budget-exhausted"),
+    pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
+                 ValueError("Invalid pay confirmation"), id="pay-confirmation-unavailable"),
     ("The salary range is $4,500 – $6,000 per month (Gross in USD).", None, "6,000", "month", "per month", "below_minimum", None),
     ("Base salary is USD 80k to 105k annually.", None, "105k", "year", "annually", "below_minimum", None),
     ("Base salary is 105,000 US dollars per year.", None, "105,000", "year", "per year", "below_minimum", None),
@@ -273,6 +275,8 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
     output = graph.evaluate(state)
     if budget_error:
         assert len(seen) == 1
+        issue = "pay_confirmation_unavailable" if isinstance(budget_error, ValueError) else "pay_confirmation_deferred"
+        assert output["screening_issues"] == [issue]
     excluded = pay_fit == "below_minimum"
     assert output["assessment"]["outcome"] == ("excluded" if excluded else "strong")
     if excluded:

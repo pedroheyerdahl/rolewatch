@@ -20,6 +20,7 @@ from .screening_facts import posting_language, published_cap, quoted_annual_maxi
 from .telemetry import event, stage
 
 screening_call_guard = ContextVar("screening_call_guard", default=None)
+ARRANGEMENT_CONFLICT_REASON = "The posting rules out your selected work arrangements."
 
 
 class ScreeningBudgetExhausted(Exception):
@@ -103,6 +104,7 @@ class State(TypedDict, total=False):
     employer_name: str | None
     result: dict
     review_question: str | None
+    screening_issues: list[str]
     model_calls: int
     input_tokens: int
     output_tokens: int
@@ -268,7 +270,7 @@ def eligibility_result(card, eligibility, criteria, sources):
         proof = citation(conflict, sources)
         if proof:
             return {**data, "outcome": "excluded", "location_scope": "excluded", "screening_stage": "eligibility",
-                    "reason": "The posting rules out your selected work arrangements.", "evidence": [proof]}
+                    "reason": ARRANGEMENT_CONFLICT_REASON, "evidence": [proof]}
     if remote == "excluded":
         return {**data, "outcome": "excluded", "reason": "The posting rules out work from your country of residence.",
                 "evidence": [remote_proof]}
@@ -360,12 +362,13 @@ def evaluate(state: State):
     if isinstance(reply.get("parsing_error"), ModelRefusalError):
         card = result("needs_review", "The model could not assess this opening.",
                       uncertainties=["Compare the opening with your search requirements."])
-        return {"assessment": {**card, "location_scope": "unknown"}, **usage}
+        return {"assessment": {**card, "location_scope": "unknown"}, "screening_issues": ["model_refusal"], **usage}
     assessment = ModelAssessment.model_validate(reply["parsed"])
     minimum = criteria["salary_minimum"]
     currency = criteria["pay_currency"]
     maximum = published_cap(posting, currency)
     pay_gate = None
+    screening_issues = []
     if maximum is None and assessment.pay:
         maximum = quoted_annual_maximum(assessment.pay, posting["description"], currency)
         if quoted_pay_below_minimum(maximum, minimum, assessment.pay.quote):
@@ -380,9 +383,10 @@ def evaluate(state: State):
                 if confirmed.maximum == assessment.pay.maximum and confirmed.period == assessment.pay.period:
                     pay_gate = below_minimum(maximum, minimum, assessment.pay.quote, posting["url"])
             except (ScreeningBudgetExhausted, PaidUsageLimit):
-                pass  # Keep the main assessment with unconfirmed pay.
+                screening_issues.append("pay_confirmation_deferred")
             except (APIError, ValueError):
                 event("pay_confirmation_unavailable", level="warn", reason="model_or_validation_failed")
+                screening_issues.append("pay_confirmation_unavailable")
     payroll_gate = None
     if (criteria["residence"] and criteria["exclude_local_payroll"] and (quote := assessment.local_payroll_quote)
             and len(quote.strip()) >= 5 and quote in posting["description"]):
@@ -405,7 +409,8 @@ def evaluate(state: State):
     employer_name = assessment.employer_name
     if employer_name and employer_name not in posting["description"] and employer_name != posting["company"]:
         employer_name = None
-    return {"assessment": card, "eligibility": assessment.eligibility.model_dump(), "employer_name": employer_name, **usage}
+    return {"assessment": card, "eligibility": assessment.eligibility.model_dump(), "employer_name": employer_name,
+            "screening_issues": screening_issues, **usage}
 
 
 def gate(state: State) -> Command[Literal["assess", "__end__"]]:
@@ -447,13 +452,17 @@ def check_eligibility(state: State):
     need_remote, need_employer = eligibility_gaps(state["result"], criteria)
     if not country:
         return {}
-    external = research(posting, country, need_remote=need_remote, need_employer=need_employer,
-                        employer_name=state.get("employer_name"), work_arrangements=criteria["work_arrangements"])
+    external, research_unavailable = research(posting, country, need_remote=need_remote, need_employer=need_employer,
+                                              employer_name=state.get("employer_name"),
+                                              work_arrangements=criteria["work_arrangements"])
+    screening_issues = list(state.get("screening_issues", ()))
+    if research_unavailable:
+        screening_issues.append("employer_research_unavailable")
+    updates = {"screening_issues": screening_issues}
     if not external:
-        return {}
+        return updates
     sources = [*posting_sources(posting), *external]
     usage = {}
-    updates = {}
     try:
         reply, usage = invoke_screening(
             Eligibility, ELIGIBILITY_PROMPT,
@@ -469,11 +478,12 @@ def check_eligibility(state: State):
         if (need_remote or not previous) and (location := grounded_work_location(followup.work_location, sources)):
             if location["places"] or not previous:
                 eligibility.work_location = followup.work_location
-        updates = {"result": eligibility_result(state["assessment"], eligibility, criteria, sources)}
+        updates["result"] = eligibility_result(state["assessment"], eligibility, criteria, sources)
     except (ScreeningBudgetExhausted, PaidUsageLimit):
-        return {}  # The main assessment already records the unresolved eligibility questions.
+        screening_issues.append("eligibility_followup_deferred")
     except (APIError, ValueError):
         event("eligibility_followup_unavailable", level="warn", reason="model_or_validation_failed")
+        screening_issues.append("eligibility_followup_unavailable")
     # In-flight checkpoint writes store running usage totals.
     return {**updates, **{key: state.get(key, 0) + count for key, count in usage.items()}}
 

@@ -4,7 +4,8 @@ from types import SimpleNamespace
 import pytest
 
 from rolewatch import web_postings
-from rolewatch.web_postings import LivePage, Opening, Openings, PageLink, public_url, verify_pages
+from rolewatch.boards.common import public_url
+from rolewatch.web_postings import LivePage, Opening, Openings, PageLink, verify_pages
 
 
 def test_public_url_preserves_identity_and_removes_tracking():

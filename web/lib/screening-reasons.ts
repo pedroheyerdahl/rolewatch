@@ -1,12 +1,12 @@
 export const skipReasons = {
   'country-restriction': "Can't work from my country",
   'not-remote': 'Job is not remote',
-  'location-error': 'Wrong job location',
+  'location-error': 'Listed job location is incorrect',
   'local-employer': 'Employer is in my country',
   'below-minimum': 'Pay below my minimum',
-  'work-mismatch': "Work isn't a fit",
-  'target-level-mismatch': 'Outside target levels',
-  'missing-skills': 'Missing required skills',
+  'work-mismatch': "Job duties aren't a fit",
+  'target-level-mismatch': 'Seniority mismatch',
+  'missing-skills': "I'm missing required skills",
   'possible-duplicate': 'Possible duplicate',
 };
 

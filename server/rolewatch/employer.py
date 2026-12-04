@@ -5,8 +5,9 @@ from time import time
 
 from .telemetry import event
 from . import exa_client
-from .collector import ats_lead
-from .web_postings import employer_brand, public_url, registrable_domain
+from .boards import ats_lead
+from .boards.common import public_url, registrable_domain
+from .web_postings import employer_brand
 
 
 def linked_employer(text, board_url):
@@ -44,6 +45,7 @@ def _research(query, official_domain, board_url, company, _day):
 
 
 def research(posting, residence_country, *, need_remote, need_employer, employer_name=None, work_arrangements=()):
+    """Return available sources and whether a provider request failed."""
     url = public_url(posting["url"])
     board = ats_lead(url)
     official = None
@@ -52,7 +54,7 @@ def research(posting, residence_country, *, need_remote, need_employer, employer
         official = registrable_domain(public_url(publisher.get("homepage")) or url)
     company = (employer_name or posting["company"]).strip()
     if not company or not (official or board):
-        return ()
+        return (), False
     questions = []
     if need_employer:
         questions.append(f'{company} official company headquarters main office address corporate contact')
@@ -60,6 +62,7 @@ def research(posting, residence_country, *, need_remote, need_employer, employer
         modes = " or ".join("on-site" if mode == "onsite" else mode for mode in work_arrangements)
         questions.append(f'{company} careers {posting["title"]} hiring locations in {residence_country} {modes}'.strip())
     sources = {}
+    unavailable = False
     day = int(time()) // 86400
     board_url = board[0]["url"] if board else None
     for query in questions:
@@ -67,6 +70,7 @@ def research(posting, residence_country, *, need_remote, need_employer, employer
             found = _research(query, official, board_url, company, day)
         except exa_client.ExaError:
             event("employer_research_unavailable", level="warn", provider="exa", reason="provider_failed")
+            unavailable = True
             continue
         sources.update((source["url"], source) for source in found)
-    return tuple(sources.values())[:8]
+    return tuple(sources.values())[:8], unavailable

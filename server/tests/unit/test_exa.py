@@ -3,7 +3,7 @@ import json
 import pytest
 
 
-from rolewatch import collector, discovery, employer, exa, exa_client, source_http
+from rolewatch import boards, discovery, employer, exa, exa_client, source_http
 
 
 @pytest.mark.parametrize(("url", "kind", "req"), [
@@ -18,7 +18,7 @@ from rolewatch import collector, discovery, employer, exa, exa_client, source_ht
     ("https://jobs.smartrecruiters.com/Talan/744000000000001-staff-data-engineer", "smartrecruiters", "744000000000001"),
 ])
 def test_resolves_exact_supported_opening(url, kind, req):
-    board, requisition = collector.ats_lead(url)
+    board, requisition = boards.ats_lead(url)
     assert board["kind"] == kind
     assert requisition == req
     assert "api.eu.lever.co" in board["url"] if ".eu." in url else True
@@ -36,7 +36,7 @@ def test_resolves_exact_supported_opening(url, kind, req):
     "https://vigil-global.breezy.hr/p/%2e%2e",
 ])
 def test_unknown_or_untrusted_urls_are_never_fetched_as_boards(url):
-    assert collector.ats_lead(url) is None
+    assert boards.ats_lead(url) is None
 
 
 def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(monkeypatch, exa_transport):
@@ -115,12 +115,12 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
     monkeypatch.setattr(employer.exa_client, "post", search)
 
     def find_sources():
-        return [source["url"] for source in employer.research(
-            posting, "Brazil", need_remote=True, need_employer=True)]
+        sources, unavailable = employer.research(posting, "Brazil", need_remote=True, need_employer=True)
+        return [source["url"] for source in sources], unavailable
 
-    assert find_sources() == [remote]
-    assert find_sources() == [headquarters, remote]
-    assert find_sources() == [headquarters, remote]
+    assert find_sources() == ([remote], True)
+    assert find_sources() == ([headquarters, remote], False)
+    assert find_sources() == ([headquarters, remote], False)
     assert calls == [True, False, True]
 
 
@@ -137,7 +137,8 @@ def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch
         return {"results": [{"url": official, "text": "Headquarters evidence"}]}
 
     monkeypatch.setattr(employer.exa_client, "post", search)
-    sources = employer.research(posting, "Brazil", need_remote=False, need_employer=True)
+    sources, unavailable = employer.research(posting, "Brazil", need_remote=False, need_employer=True)
+    assert not unavailable
     assert [source["url"] for source in sources] == [official]
 
 

@@ -7,7 +7,7 @@ from openai import RateLimitError
 
 from rolewatch import screening_runs
 from rolewatch import discovery_leads, worker
-from rolewatch.boards import workday
+from rolewatch.boards import ats_lead, posting_key, workday
 from rolewatch.store import digest, enqueue_run, ingest_posting, posting_id, record_presence, record_status, version_posting
 
 from tests.search_fixtures import POSTING, verify_discovery_leads
@@ -130,12 +130,10 @@ def test_native_board_refresh_keeps_the_imported_application_snapshot(conn, prof
 
 @pytest.mark.parametrize("outcome", ["open", "closed", "unavailable"])
 def test_tracked_application_is_refreshed_without_watching_the_employer(search_stack, monkeypatch, conn, outcome):
-    from rolewatch import collector
-
     client, calls = search_stack
     run_id = enqueue_run(conn, "live")
     job_id, _, _ = ingest_posting(conn, POSTING, {"facts": [], "languages": []}, run_id)
-    board, _ = collector.ats_lead(POSTING["url"])
+    board, _ = ats_lead(POSTING["url"])
     board_id = digest(board["url"])[:20]
     record_presence(conn, board_id, [job_id])
     assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
@@ -290,7 +288,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     if quota:
         monkeypatch.setenv("EXA_API_KEY", "stub")
-        research = Mock(return_value=[{"url": "https://example.test/careers", "text": "We hire in Brazil."}])
+        research = Mock(return_value=(({"url": "https://example.test/careers", "text": "We hire in Brazil."},), False))
         monkeypatch.setattr(graph, "research", research)
         if quota == "workspace":
             monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
@@ -883,7 +881,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     brief = {key: criteria[key] for key in ("titles", "skills", "avoid")}
     previous = {"context": digest([worker.SEARCH_MODEL, brief]), "titles": {"Compliance Lead": False}}
     conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s", (Jsonb(previous), board["id"]))
-    old = {**POSTING, "key": collector.posting_key("workday", board["url"], "jr1"),
+    old = {**POSTING, "key": posting_key("workday", board["url"], "jr1"),
            "title": "Compliance Lead", "url": "https://title.wd1.myworkdayjobs.com/Careers/job/Old_Compliance_JR1"}
     prior = enqueue_run(conn, "live")
     version_posting(conn, old, store.profile_data(conn), prior)
@@ -981,7 +979,7 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
     assert conn.execute("SELECT id FROM jobs").fetchall() == [{"id": posting_id(known)}]
 
 
-def test_jev_location_replay_compares_only_posting_evidence(monkeypatch, conn, capsys):
+def test_jev_location_replay_uses_saved_arrangements_and_posting_evidence(monkeypatch, conn, capsys):
     import json
     import sys
 
@@ -990,20 +988,34 @@ def test_jev_location_replay_compares_only_posting_evidence(monkeypatch, conn, c
 
     run_id = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
-    source_facts = {"worksites": [{"value": {"country": "AR"}, "source": "location.country"}]}
-    for index, (scope, evidence_url) in enumerate([
-        ("excluded", "https://employer.com/eligibility"),
-        ("excluded", "https://jobs.example.com/1"),
-        ("unknown", None),
-    ]):
-        url = f"https://jobs.example.com/{index}"
-        posting = {**POSTING, "key": f"fixture:jev:{index}", "url": url,
+    source_facts = {"worksites": [{"value": {"country": "BR"}, "source": "location.country"}]}
+    mixed_modes = "Remote hiring is limited to the United States. Hybrid work is available in São Paulo, Brazil."
+    profile = {"facts": ["private candidate evidence"], "languages": [],
+               "criteria": {"residence": "BR", "work_arrangements": ["remote"]}}
+    cases = {
+        "external-evidence": ("excluded", None),
+        "mixed-arrangements": ("excluded", ("unclear", 0.4)),
+        "at-cutoff": ("unknown", ("residence_out_of_scope", 0.70)),
+        "legacy-below-cutoff": ("unknown", ("residence_out_of_scope", 0.69)),
+        "invalid-probability": ("unknown", ("residence_out_of_scope", True)),
+        "arrangement-exclusion": ("excluded", None),
+    }
+    for name, (scope, _) in cases.items():
+        url = f"https://jobs.example.com/{name}"
+        posting = {**POSTING, "key": f"fixture:jev:{name}", "url": url,
                    "source_facts": source_facts}
-        profile = {"facts": ["private candidate evidence"], "languages": [], "criteria": {"residence": "BR"}}
+        if name == "mixed-arrangements":
+            posting.update(location="São Paulo, Brazil", description=mixed_modes)
         assert version_posting(conn, posting, profile, run_id)
+        evidence_url = "https://employer.com/eligibility" if name == "external-evidence" else url
         result = {"location_scope": scope, "remote_evidence": {"source_url": evidence_url}}
+        if name == "arrangement-exclusion":
+            result["reason"] = "The posting rules out your selected work arrangements."
         conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
                      (Jsonb(result), posting_id(posting)))
+        if name == "legacy-below-cutoff":
+            conn.execute("UPDATE assessments SET input=input #- '{profile,criteria,work_arrangements}' WHERE job_id=%s",
+                         (posting_id(posting),))
 
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
     monkeypatch.setattr(jev, "db", lambda: nullcontext(conn))
@@ -1013,14 +1025,28 @@ def test_jev_location_replay_compares_only_posting_evidence(monkeypatch, conn, c
         assert state["residence_country"] == "Brazil"
         assert state["posting"]["source_facts"] == source_facts
         assert "private candidate evidence" not in payload["state"] and "raw" not in state["posting"]
-        return '{"answers":{"location_conflict":{"probability":0.1}}}'
+        question = payload["questions"]["location_scope"]
+        assert question["type"] == "choice"
+        assert set(question["criteria"]) == {"residence_in_scope", "residence_out_of_scope", "unclear"}
+        name = state["posting"]["url"].rsplit("/", 1)[1]
+        assert state["work_arrangements"] == ([] if name == "legacy-below-cutoff" else ["remote"])
+        if name == "mixed-arrangements":
+            assert mixed_modes in state["posting"]["text"]
+        _, answer = cases[name]
+        assert answer is not None, f"Replay sent the {name} assessment to Jev"
+        choice, conflict = answer
+        probabilities = {"residence_in_scope": 0, "residence_out_of_scope": conflict, "unclear": 1 - conflict}
+        return json.dumps({"answers": {"location_scope": {"choice": choice, "probabilities": probabilities}}})
 
     monkeypatch.setattr(jev, "read_response", respond)
     monkeypatch.setattr(sys, "argv", ["jev", str(run_id), "--postings"])
     jev.main()
 
     report = json.loads(capsys.readouterr().out)["postings"]
-    assert report["sampled"] == report["scored"] == 2
-    assert [item["job_id"] for item in report["disagreements"]] == [posting_id({
-        **POSTING, "key": "fixture:jev:1", "url": "https://jobs.example.com/1", "source_facts": source_facts,
-    })]
+    assert (report["sampled"], report["scored"]) == (4, 3)
+    assert [item["reason"] for item in report["failures"]] == ["validation_error"]
+    assert report["jev_scopes"] == {"unclear": 1, "residence_out_of_scope": 2}
+    assert {(item["current_location_scope"], item["jev_location_scope"], item["jev_excluded"])
+            for item in report["disagreements"]} == {
+        ("excluded", "unclear", False), ("unknown", "residence_out_of_scope", True),
+    }

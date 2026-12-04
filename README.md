@@ -28,11 +28,11 @@ Rolewatch searches for jobs you can do from your country of residence. Select re
 2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Save your country of residence and target responsibilities before your first search. Add preferred employers if you want some queries focused on them. Use the company controls on the same page to watch boards or block employers.
 3. Run a search from the **Job inbox**. Review each role's evidence, then **Mark applied** or **Skip**. Revisit decisions under **Applications**, **Screened out**, and **Skipped**. Open **Screening feedback** from **Screened out** or **Skipped** to see recorded reasons.
 
-Use **Settings → Schedule** to pick daily times or weekly days in your time zone. Select **Paused** to stop automatic searches. Open **Search runs** from the sidebar to see results and source issues. The first full search of the day checks public discovery sources, and later scheduled refreshes scan watched boards.
+Use **Settings → Schedule** to pick daily times or weekly days in your time zone. Select **Paused** to stop automatic searches. Open **Search runs** from the sidebar to see results and source issues. The first full search of the day checks broad public discovery sources. Later scheduled refreshes check watched boards and can also search for openings at preferred employers when OpenAI and Exa are configured.
 
 ### Model assessment and discovery
 
-Rolewatch requires `OPENAI_API_KEY` for résumé import, search suggestions, and screening. Set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. The models and discovery budgets are set in [Rolewatch config](server/rolewatch/config.py). Apply changes with `docker compose up -d --wait`.
+Rolewatch requires `OPENAI_API_KEY` for résumé import, search suggestions, and screening. Set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. The models and discovery budgets are set in [Rolewatch config](server/rolewatch/config.py). After editing that file, run `docker compose up --build -d --wait` to rebuild the image used by the API and worker.
 
 Rolewatch searches broadly even when you list preferred employers. The agent can search an employer’s website for individual postings after finding its careers page. Rolewatch checks supported ATS postings against the employer’s board and follows links from public web leads. Custom postings need quoted job evidence and a link path from the employer’s homepage or a careers index on the same host. Verified openings can appear when pay, eligibility, or the apply link is unknown.
 
@@ -41,14 +41,38 @@ When you click **Autofill profile**, Rolewatch sends the résumé’s extracted 
 ## Replay saved assessments
 
 For changes to prompts, models, or screening rules, compare the changed matcher
-with saved assessments on openings with a recorded application or skip. Use the
-summary to see how many considered openings moved out of the inbox and how many
-skipped openings moved in. Add `--current-brief` to replay with your current
-profile and brief. Model replay can incur provider charges.
+with saved assessments on openings with a recorded application or skip. The summary
+counts considered openings that would move out of the inbox and compares inbox
+totals for skipped openings before and after the replay. To find individual skips
+that would move in, look in `items` for rows with `label` set to `skip`,
+`original_queue` set to `excluded`, and `current` set to `strong`, `plausible`,
+or `needs_review`. Add `--current-brief` to replay with your current profile and
+brief. Model replay can incur provider charges.
 
 ```sh
 docker compose exec -T worker python -m rolewatch.matcher_replay
 ```
+
+To compare two matcher versions, save a baseline before changing the matcher.
+Then pass that report to the candidate replay.
+
+```sh
+docker compose exec -T worker python -m rolewatch.matcher_replay > baseline.json
+docker compose exec -T worker python -m rolewatch.matcher_replay --baseline - < baseline.json > candidate.json
+```
+
+The comparison lists every assessment version from either report. With a
+baseline, the candidate runs only for cases with a complete baseline screening
+and the same posting, profile, and decision label. The report counts missing,
+changed, and unavailable cases under `comparison.summary.by_status`. Each row
+in `comparison.items` gives both outcomes. Use its `version` to find the
+decision evidence in each run's `items`. Incomplete screenings show their
+fallback decision and the failed or deferred steps.
+
+The report includes decision evidence, elapsed time, and available usage.
+Zero means no provider usage or cost. JSON `null` means a value is unavailable,
+including total cost for cases that used a provider. Usage can be partial when
+a call fails or a provider omits usage.
 
 With `OPENAI_API_KEY` set, run the location and role-level regression cases against the configured
 screening model. This makes paid model calls and needs no database.
@@ -57,12 +81,11 @@ screening model. This makes paid model calls and needs no database.
 ROLEWATCH_TEST_LIVE_MODEL=1 uv run --locked --python 3.12 --directory server python -m pytest -q tests/model
 ```
 
-GitHub Actions runs these cases on `main` only. In the `model-regression`
-environment, allow only the `main` branch and store
-`ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY` exclusively as an environment secret.
-Once the workflow is on `main`, open **Actions** → **Model regression** →
-**Run workflow**. Each manual run makes paid model calls. Use the local command
-above to verify a reviewed PR branch before merging.
+The GitHub Actions workflow runs on demand. Restrict the `model-regression`
+environment to `main` and store `ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY`
+exclusively as an environment secret. Select `main` under **Actions → Model
+regression → Run workflow**. Each run makes paid model calls. Use the local
+command above to verify a reviewed PR branch before merging.
 
 ## Develop and verify
 
@@ -91,7 +114,8 @@ npx playwright install chromium
 ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test
 ```
 
-The database suite includes a synthetic worker replay that verifies saved review recovery and application history. Run it on its own with `python -m pytest tests/db/test_worker_replay.py` from `server/` in the uv environment.
+The database suite includes a [synthetic worker replay](docs/OBSERVABILITY.md#smoke-checks)
+that verifies saved review recovery and application history.
 
 For discovery changes, run `tests/db/test_discovery.py` and try a representative
 search in a disposable workspace. When checking a screening decision, compare

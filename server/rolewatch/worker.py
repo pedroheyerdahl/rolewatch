@@ -19,9 +19,9 @@ from openai import APIError
 from psycopg.types.json import Jsonb
 
 from . import screening_runs
-from .auth import pilot_enabled
-from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay, is_jobgether_repost_board
-from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, validate_pilot_limits
+from .boards import is_jobgether_repost_board
+from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
+from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, pilot_enabled, validate_pilot_limits
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import queue_tracked_board_rechecks, verify_board_leads
@@ -113,12 +113,7 @@ def enrich_board_pay(run_id, source, postings, skipped):
     enriched = {}
     for posting in shortlist:
         with db() as conn:
-            check_run_cancelled(conn, run_id, lock=True)
-            # A restart still counts reads attempted before the board receipt was saved.
-            reserved = conn.execute("""UPDATE runs SET greenhouse_pay_reads=greenhouse_pay_reads+1
-                WHERE id=%s AND greenhouse_pay_reads < %s RETURNING id""",
-                (run_id, GREENHOUSE_PAY_DETAILS_PER_RUN)).fetchone()
-            if reserved is None:
+            if not screening_runs.reserve_greenhouse_pay_read(conn, run_id, GREENHOUSE_PAY_DETAILS_PER_RUN):
                 break
         try:
             enriched[posting["key"]] = enrich_greenhouse_pay(source, posting)
@@ -209,9 +204,8 @@ def source_run(run):
                     if job_id:
                         seen_ids.append(job_id)
                 record_presence(conn, source["id"], seen_ids, complete=complete)
-                conn.execute(
-                    "UPDATE runs SET sources=%s, seen=seen+%s, new_versions=new_versions+%s WHERE id=%s",
-                    (Jsonb(receipts + [receipt]), len(postings), new, run["id"]),
+                screening_runs.record_run_progress(
+                    conn, run["id"], receipts=receipts + [receipt], seen=len(postings), new_versions=new,
                 )
         except CancelledError:
             raise
@@ -221,7 +215,7 @@ def source_run(run):
                            category=source_failure_category(reason))
             with db() as conn:
                 check_run_cancelled(conn, run["id"], lock=True)
-                conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts + [receipt]), run["id"]))
+                screening_runs.record_run_progress(conn, run["id"], receipts=receipts + [receipt])
         event("collection_completed", level="error" if reason else "info", run_id=str(run["id"]), stage="collection",
               reason=reason,
               kind=source.get("kind") if source.get("kind") in {"greenhouse", "lever", "ashby", "workable", "workday", "smartrecruiters"} else "other",
@@ -264,7 +258,7 @@ def process_run(run):
             """, (POLICY,)).fetchall())
         queued = sum(version_posting(conn, job["posting"], profile, run_id) for job in jobs)
         if queued:
-            conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (queued, run_id))
+            screening_runs.record_run_progress(conn, run_id, new_versions=queued)
         screening_runs.settle_run(conn, run_id, collected=True)
 
 

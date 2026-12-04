@@ -91,7 +91,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   await dialog
     .getByRole('combobox', { name: 'Reason' })
-    .selectOption({ label: 'Outside target levels' });
+    .selectOption({ label: 'Seniority mismatch' });
   await dialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(moved).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run search', exact: true })).toHaveCount(0);
@@ -179,7 +179,7 @@ test('screening feedback displays the reason and evidence', async ({ page }) => 
   );
   await page.goto('/app?queue=skipped');
   await page.getByRole('link', { name: 'Screening feedback' }).click();
-  await expect(page.getByText('Skipped · Outside target levels')).toBeVisible();
+  await expect(page.getByText('Skipped · Seniority mismatch')).toBeVisible();
   await expect(page.getByText(`Decision evidence: ${evidence.reason}`)).toBeVisible();
   await expect(page.getByText('Three days in the office.')).toBeVisible();
 });

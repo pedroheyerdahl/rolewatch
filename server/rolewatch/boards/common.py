@@ -4,13 +4,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from html import unescape
 from html.parser import HTMLParser
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
+
+from publicsuffixlist import PublicSuffixList
 
 _HTML_TAG = re.compile(r"</?[A-Za-z][\w:-]*(?=[\s/>])[^<>]*>")
 _HIDDEN_TAGS = ("script", "style", "noscript", "svg")
 _BLOCK_TAGS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr")
 TENANT = r"[a-z0-9][a-z0-9-]{0,62}"
 SITE_SLUG = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
+_SUFFIXES = PublicSuffixList()
+_TRACKING = re.compile(r'^(?:utm_.+|gclid|fbclid|msclkid|gh_src)$', re.I)
+_RESERVED = {'local', 'localhost', 'internal', 'intranet', 'invalid', 'test', 'example', 'onion'}
 
 
 class VisibleText(HTMLParser):
@@ -109,6 +114,39 @@ class Adapter:
         if self.fetch_detail:
             slug = board.hostname.split(".")[0] if kind == "breezy" else slug.lower()
         return f"{kind}:{board.hostname}:{slug}:{requisition}"
+
+
+def public_url(value):
+    """Canonicalize plausible public HTTPS DNS URLs without resolving them."""
+    if not isinstance(value, str) or "\\" in value or any(ord(c) < 33 or ord(c) == 127 for c in value):
+        return None
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+        if parts.scheme != 'https' or not host or parts.username is not None or parts.password is not None or parts.port is not None:
+            return None
+        host = host.encode('idna').decode('ascii').lower().rstrip('.')
+        labels = host.split('.')
+        if (len(labels) < 2 or labels[-1] in _RESERVED or len(labels[-1]) < 2
+                or not re.fullmatch(r'[a-z][a-z0-9-]*', labels[-1])
+                or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in labels)):
+            return None
+        if all(re.fullmatch(r'(?:0x[0-9a-f]+|[0-9]+)', label) for label in labels):
+            return None
+        query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not _TRACKING.match(k)])
+        url = urlunsplit(('https', host, parts.path or '/', query, ''))
+        return url if len(url) <= 2048 else None
+    except (ValueError, UnicodeError):
+        return None
+
+
+def host_of(url: str) -> str:
+    """Return the host of a public URL, ignoring its www prefix."""
+    return urlsplit(url).hostname.removeprefix("www.")
+
+
+def registrable_domain(url):
+    return _SUFFIXES.privatesuffix(urlsplit(url).hostname) if url else None
 
 
 def https_parts(value):
