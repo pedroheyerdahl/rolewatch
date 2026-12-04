@@ -602,7 +602,13 @@ def undo(job_id: str, request: UndoRequest):
         if not job:
             raise HTTPException(404, "Job not found")
         decision = conn.execute("SELECT *, (SELECT max(id) FROM application_events WHERE job_id=%s) AS current_event FROM decision_feedback WHERE job_id=%s ORDER BY id DESC LIMIT 1", (job_id, job_id)).fetchone()
-        if not decision or decision["id"] != request.decision_id or job["current_version"] != request.version or decision["version"] != request.version or decision["event_id"] != decision["current_event"]:
+        stale = not decision or (
+            decision["id"] != request.decision_id
+            or job["current_version"] != request.version
+            or decision["version"] != request.version
+            or decision["event_id"] != decision["current_event"]
+        )
+        if stale:
             raise HTTPException(409, "This job has changed. Refresh and try again.")
         if decision["action"] == "skip" and job["status"] == "Decided not to apply":
             previous_status = decision["evidence"].get("previous_status", "Not applied yet")
