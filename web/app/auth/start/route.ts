@@ -2,6 +2,7 @@ import { getWorkOS } from '@workos-inc/authkit-nextjs';
 import { redirect, notFound } from 'next/navigation';
 import { type NextRequest, NextResponse } from 'next/server';
 import {
+  authPopupId,
   authVerifierCookie,
   enabledSocialProviders,
   pilotCallback,
@@ -22,7 +23,9 @@ export async function GET(request: NextRequest) {
   const callback = pilotCallback();
   const signup = signupMode(mode);
   const workos = getWorkOS();
-  const state = `rolewatch.${social ? 'social' : 'hosted'}.${signup ?? 'sign-in'}.${crypto.randomUUID()}`;
+  const popupParam = params.get('popup');
+  const popup = popupParam && authPopupId.test(popupParam) ? popupParam : undefined;
+  const state = `rolewatch.${social ? 'social' : 'hosted'}.${signup ?? 'sign-in'}.${crypto.randomUUID()}${popup ? `.${popup}` : ''}`;
   const { codeVerifier, codeChallenge, codeChallengeMethod } = await workos.pkce.generate();
   const url = workos.userManagement.getAuthorizationUrl({
     provider: social?.provider ?? 'authkit',

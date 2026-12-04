@@ -27,7 +27,11 @@ export function enabledSocialProviders() {
   return socialProviders.filter(({ id }) => enabled.includes(id));
 }
 
-export const authState = /^rolewatch\.(hosted|social)\.(sign-in|invite|register)\.[a-f0-9-]{36}$/;
+const authId = '[a-f0-9-]{36}';
+export const authPopupId = new RegExp(`^${authId}$`);
+export const authState = new RegExp(
+  `^rolewatch\\.(hosted|social)\\.(sign-in|invite|register)\\.${authId}(?:\\.(${authId}))?$`,
+);
 
 export function authVerifierCookie(state: string, callback: URL) {
   const secure = callback.protocol === 'https:';

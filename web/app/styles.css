@@ -264,6 +264,19 @@ textarea {
   gap: 8px;
   margin-top: 24px;
 }
+.sign-in-options .google-sign-in {
+  position: relative;
+  padding-inline: 42px;
+  border-color: light-dark(#747775, #8e918f);
+  background: light-dark(#ffffff, #131314);
+  color: light-dark(#1f1f1f, #e3e3e3);
+  font-size: var(--text-control);
+}
+.google-sign-in img {
+  position: absolute;
+  inset-inline-start: 12px;
+  object-fit: contain;
+}
 .sign-in-beta {
   margin-top: 24px;
   padding-top: 16px;
