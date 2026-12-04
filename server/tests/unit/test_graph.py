@@ -28,7 +28,7 @@ def test_missing_eligibility_and_pay_preserve_candidate(postings):
     assert facts_gate(postings["ambiguous"], DEMO_PROFILE) is None
     assert facts_gate(postings["data"], DEMO_PROFILE) is None
     assert facts_gate(postings["modest"], DEMO_PROFILE) is None
-    assert facts_gate({**postings["data"], "salary_usd_max": 85000}, DEMO_PROFILE) is None
+    assert facts_gate({**postings["data"], "salary_cap": {"currency": "USD", "annual_maximum": 85000}}, DEMO_PROFILE) is None
 
 
 def test_hybrid_label_does_not_preempt_explicit_remote_alternative():
@@ -49,13 +49,13 @@ def test_quoted_cap_uses_the_full_numeric_unit(amount, maximum):
 def test_model_selects_the_applicable_ashby_pay_tier(monkeypatch, postings):
     title = "Brazil - Remote: USD 130000 - 160000 per year"
     description = "Build and own production agent orchestration\nLATAM: USD 80000 - 95000 per year\n" + title
-    posting = {**postings["agent"], "description": description, "salary_usd_max": None}
+    posting = {**postings["agent"], "description": description, "salary_cap": None}
     _, create_model = model_reply(dict(outcome="strong", reason="Production agent ownership.", uncertainties=[],
         evidence=[{"quote": "Build and own production agent orchestration", "fact_ids": ["agents"]}],
         primary_work="target", requirements_fit="met", central_duty="Build and own production agent orchestration", review_question=None,
         eligibility=UNKNOWN_ELIGIBILITY, pay={"quote": title, "maximum": "160000", "period": "year", "period_quote": "per year"}))
     monkeypatch.setattr(graph, "structured_model", create_model)
-    profile = {**DEMO_PROFILE, "criteria": {"salary_minimum": 144000}}
+    profile = {**DEMO_PROFILE, "criteria": {"pay_currency": "USD", "salary_minimum": 144000}}
     assert graph.evaluate({"input": {"posting": posting, "profile": profile}, "profile_facts": profile["facts"]})["assessment"]["outcome"] == "strong"
 
 
@@ -259,7 +259,7 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
     duty = "Build and own production agent orchestration"
     location = "Location: São Paulo, Brazil (remote)."
     posting = {**postings["agent"], "location": "São Paulo, Brazil", "workplace": "remote",
-               "description": f"{location}\n{duty}.\n{published}", "salary": "Not disclosed", "salary_usd_max": None}
+               "description": f"{location}\n{duty}.\n{published}", "salary": "Not disclosed", "salary_cap": None}
     seen, create_model = model_reply(dict(
         outcome="strong", reason="Central production agent ownership.", uncertainties=[],
         evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met", central_duty=duty,

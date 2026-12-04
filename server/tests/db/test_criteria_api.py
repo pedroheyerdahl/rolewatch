@@ -271,7 +271,7 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
     posting = {'key': 'fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
                'url': 'https://example.test/job', 'location': 'Remote Portugal',
                'location_scope': 'excluded', 'description': 'Build systems', 'salary': 'Not disclosed',
-               'salary_usd_max': None, 'raw': {'employmentType': 'PART_TIME'}}
+               'salary_cap': None, 'raw': {'employmentType': 'PART_TIME'}}
     run = enqueue_run(conn, 'live')
     assert version_posting(conn, posting, profile, run)
     job_id = digest(posting['key'])[:24]

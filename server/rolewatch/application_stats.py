@@ -15,10 +15,10 @@ from .graph import matching_posting_quote
 from .paid_usage import invoke_openai, structured_model
 from .queues import APPLICATIONS, CANONICAL_JOB
 from .resume import contains_text, profile_facts
-from .store import APPLICATION_STAGES, current_workspace_id, database_url, digest, profile_data
+from .store import APPLICATION_STAGES, UNKNOWN_APPLICATION_STAGE, current_workspace_id, database_url, digest, profile_data
 
 Days = Literal["30", "90", "all"]
-STAGE_GROUPS = ("Submitted", "Recruiter screen", "Interview", "Offer", "Stage unknown")
+STAGE_GROUPS = ("Submitted", "Recruiter screen", "Interview", "Offer", UNKNOWN_APPLICATION_STAGE)
 OUTCOMES = ("Active", "Rejected", "Declined", "Unknown")
 STAGE_INDEX = dict(zip(APPLICATION_STAGES, (0, 1, 2, 2, 2, 3), strict=True))
 FIT_RANK = {"missing": 0, "partial": 1, "documented": 2}

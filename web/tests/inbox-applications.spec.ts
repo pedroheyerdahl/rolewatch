@@ -150,7 +150,7 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
 test('a pending application update refreshes the job list and open details after navigation', async ({
   page,
 }) => {
-  let status = 'Submitted';
+  let status = 'Stage unknown';
   const updateStarted = Promise.withResolvers<void>();
   const releaseUpdate = Promise.withResolvers<void>();
   const job = () => ({
@@ -162,6 +162,7 @@ test('a pending application update refreshes the job list and open details after
   await mockBrowse(page, () => [job()]);
   await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: job() }));
   await page.route(`**/api/jobs/${pollingJob.id}/application`, async (route) => {
+    expect(route.request().postDataJSON().expected_status).toBe('Stage unknown');
     updateStarted.resolve();
     await releaseUpdate.promise;
     status = route.request().postDataJSON().status;
@@ -173,14 +174,14 @@ test('a pending application update refreshes the job list and open details after
   await page.goto('/applications');
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   const statusField = page.getByRole('combobox', { name: 'Job status' });
-  await expect(statusField).toHaveValue('Submitted');
+  await expect(statusField).toHaveValue('Stage unknown');
   await expect(page.getByRole('link', { name: /View job post/ })).toHaveCount(0);
   await statusField.selectOption('Interviewing');
   await updateStarted.promise;
   try {
     await nav.getByRole('link', { name: 'Settings' }).click();
     await nav.getByRole('link', { name: 'Applications' }).click();
-    await expect(statusField).toHaveValue('Submitted');
+    await expect(statusField).toHaveValue('Stage unknown');
   } finally {
     releaseUpdate.resolve();
   }

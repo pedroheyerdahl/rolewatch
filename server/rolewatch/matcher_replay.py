@@ -55,6 +55,18 @@ def decision_evidence(decision):
     return None if decision is None else {key: value for key, value in decision.items() if key in DECISION_FIELDS}
 
 
+def _restore_archived_pay(graph_input, *, saved_profile):
+    posting, profile = graph_input["posting"], graph_input["profile"]
+    if not posting.get("salary_cap") and (maximum := posting.get("salary_usd_max")) is not None:
+        posting = {**posting, "salary_cap": {"currency": "USD", "annual_maximum": maximum}}
+    criteria = profile.get("criteria", {})
+    if saved_profile and "pay_currency" not in criteria and (
+        criteria.get("salary_minimum") or criteria.get("salary_target")
+    ):
+        profile = {**profile, "criteria": {**criteria, "pay_currency": "USD"}}
+    return {"posting": posting, "profile": profile}
+
+
 def replay(rows, *, profile=None, baseline=None):
     """Full graph replay; model calls may incur charges."""
     from langchain_core.callbacks import UsageMetadataCallbackHandler
@@ -81,7 +93,8 @@ def replay(rows, *, profile=None, baseline=None):
             if baseline is not None and pairing_issue(baseline.get(version), item):
                 status = "not_run"
             else:
-                output = graph.invoke({"input": graph_input}, {"callbacks": [usage]})
+                restored_input = _restore_archived_pay(graph_input, saved_profile=profile is None)
+                output = graph.invoke({"input": restored_input}, {"callbacks": [usage]})
                 decision = decision_evidence(output.get("result"))
                 if issues := output.get("screening_issues"):
                     status = "incomplete"

@@ -199,6 +199,13 @@ the next successful check confirms the opening is absent.
 For version 16, stop the previous worker before migrating so its queued budget
 deferrals are picked up by the backfill. Start the updated worker after the upgrade.
 
+Version 18 converts saved USD pay caps and criteria to the current format and
+moves imported Incomplete and Unknown applications to Stage unknown. The
+migration waits for in-flight screening queue and application writes. If it
+finds pending legacy pay assessments, finish them with the previous worker
+before retrying. Saved assessment inputs retain their original format so
+existing versions and review checkpoints stay valid.
+
 Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades
 before removing tables, columns, or values.

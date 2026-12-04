@@ -1,6 +1,7 @@
 """Synthetic postings and expected assessment outcomes used by tests."""
 DEMO_PROFILE = {
-    "criteria": {"residence": "BR", "salary_minimum": 108_000, "skills": ["Build agent and data systems"]},
+    "criteria": {"residence": "BR", "pay_currency": "USD", "salary_minimum": 108_000,
+                 "skills": ["Build agent and data systems"]},
     "languages": ["portuguese", "english"],
     "facts": [
         {"id": "context", "text": "Built production context and retrieval systems using RAG, MCP, and knowledge graphs."},
@@ -23,6 +24,7 @@ def screening_postings():
     return [
         {"key": key, "title": title, "company": company, "url": f"https://example.test/jobs/{key}",
          "location": location, "description": description, "salary": f"${salary // 1000}k/year" if salary else "Not disclosed",
-         "location_scope": scope, "salary_usd_max": salary, "raw": {}}
+         "location_scope": scope, "salary_cap": {"currency": "USD", "annual_maximum": salary} if salary else None,
+         "raw": {}}
         for key, title, company, location, description, scope, salary in _ROWS
     ]

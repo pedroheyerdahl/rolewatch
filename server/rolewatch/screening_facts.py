@@ -6,9 +6,6 @@ from functools import lru_cache
 from langdetect import DetectorFactory, LangDetectException
 from langdetect.detector_factory import PROFILES_DIRECTORY
 
-from .boards import posting_pay_cap
-
-
 _PAY_AMOUNT = re.compile(
     r"(?<![\w.,])(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?"
     r"|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?"
@@ -73,5 +70,5 @@ def posting_language(description):
 
 
 def published_cap(posting, currency):
-    cap = posting_pay_cap(posting) if currency else None
-    return cap["annual_maximum"] if cap and cap["currency"] == currency else None
+    cap = posting.get("salary_cap")
+    return cap["annual_maximum"] if currency and cap and cap["currency"] == currency else None

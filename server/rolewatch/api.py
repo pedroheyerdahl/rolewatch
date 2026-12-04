@@ -113,10 +113,6 @@ async def observe_validation(request: Request, exc: RequestValidationError):
     return await request_validation_exception_handler(request, exc)
 
 
-# Preserve the saved status of previously imported applications.
-READABLE_STATUSES = (*STATUSES, "Incomplete", "Unknown")
-
-
 class RunRequest(BaseModel):
     kind: Literal["search"]
 
@@ -134,7 +130,7 @@ class ReviewRequest(BaseModel):
 class DecisionRequest(BaseModel):
     version: str = Field(pattern=r"^[0-9a-f]{64}$")
     reason: str = Field(default="", max_length=650)
-    expected_status: Literal[READABLE_STATUSES] | None = None
+    expected_status: Literal[STATUSES] | None = None
 
 
 class UndoRequest(BaseModel):
@@ -145,7 +141,7 @@ class UndoRequest(BaseModel):
 class ApplicationRequest(BaseModel):
     status: Literal[STATUSES]
     closed_at_stage: Literal[APPLICATION_STAGES] | None = None
-    expected_status: Literal[READABLE_STATUSES] | None = None
+    expected_status: Literal[STATUSES] | None = None
     expected_event_id: int | None = Field(default=None, gt=0)
 
 
@@ -340,7 +336,7 @@ def job_filters(status: list[str] = Query(default=[]),
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
                 days: Literal["7", "30"] | None = None):
     # Older tabs may still send the retired assessment filter until they reload.
-    if any(value not in (*READABLE_STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
+    if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
                          "Closed", "Assessment unavailable") for value in status):
         raise HTTPException(422, "Unknown job status")
     return {"status": status, "title": title, "place": place,

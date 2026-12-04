@@ -1,10 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from time import monotonic, sleep
 
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
-from psycopg.errors import DivisionByZero, LockNotAvailable
+from psycopg.errors import DivisionByZero, LockNotAvailable, RaiseException
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.types import ERROR
@@ -767,8 +768,8 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
     assert pilot_client.get('/api/jobs/same-opening', headers=alice).json()['role_level']['matches_target'] is True
     assert pilot_client.get('/api/jobs/same-opening', headers=bob).json()['role_level']['matches_target'] is False
     assert pilot_client.get('/api/jobs/alice-only', headers=bob).status_code == 404
-    assert pilot_client.put('/api/jobs/alice-only/application', headers=bob, json={'status': 'Rejected'}).status_code == 404
-    for subject, headers, status in [('user_alice', alice, 'Submitted'), ('user_bob', bob, 'Interviewing')]:
+    assert pilot_client.put('/api/jobs/alice-only/application', headers=bob, json={'status': 'Stage unknown'}).status_code == 404
+    for subject, headers, status in [('user_alice', alice, 'Submitted'), ('user_bob', bob, 'Stage unknown')]:
         assert pilot_client.put('/api/jobs/same-opening/application', headers=headers, json={'status': status}).status_code == 200
         with workspace_scope(subject), store.db() as conn:
             assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
@@ -1046,7 +1047,7 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
         }
         assert conn.execute("SELECT to_regclass('known_jobs') AS table_name").fetchone()["table_name"] is None
         assert {row["id"] for row in conn.execute("SELECT id FROM jobs")} == {"imported", pending_id}
-        assert conn.execute("SELECT status FROM application_events").fetchall() == [{"status": "Incomplete"}]
+        assert conn.execute("SELECT status FROM application_events").fetchall() == [{"status": "Stage unknown"}]
         assert conn.execute("SELECT thread_id FROM checkpoint_blobs").fetchall() == [{"thread_id": history_version}]
         current = conn.execute("""SELECT a.version,a.state FROM assessments a
             JOIN jobs j ON j.current_version=a.version WHERE j.id=%s""", (pending_id,)).fetchone()
@@ -1065,8 +1066,103 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
     with TestClient(api.app) as client:
         assert {run["kind"] for run in client.get("/api/runs").json()} == {"search", "live"}
         assert client.get("/api/jobs/fixture").status_code == 404
-        saved, = client.get("/api/jobs/browse", params={"queue": "applications", "status": "Incomplete"}).json()["jobs"]
+        params = {"queue": "applications", "status": "Stage unknown"}
+        saved, = client.get("/api/jobs/browse", params=params).json()["jobs"]
         assert saved["id"] == "imported" and saved["next_action"] == "Follow up"
         path = "/api/jobs/imported/application"
-        assert client.put(path, json={"status": "Unknown"}).status_code == 422
-        assert client.put(path, json={"status": "Submitted", "expected_status": "Incomplete"}).status_code == 200
+        assert client.get("/api/jobs/browse", params={**params, "status": "Incomplete"}).status_code == 422
+        assert client.put(path, json={"status": "Interviewing", "expected_status": "Incomplete"}).status_code == 422
+        assert client.put(path, json={"status": "Submitted", "expected_status": "Stage unknown"}).status_code == 200
+
+
+def test_v18_retries_pay_upgrade_after_in_flight_screening_finishes(disposable_database, monkeypatch):
+    from rolewatch.graph import facts_gate
+    from tests.search_fixtures import POSTING
+
+    with monkeypatch.context() as previous:
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:14])  # Through v17.
+        store.initialize()
+    profile = {"criteria": {"salary_minimum": 90_000}}
+    posting = {key: value for key, value in POSTING.items() if key != "salary_cap"}
+    posting.update(salary="USD 85,000 a year", salary_usd_max=85_000)
+    material = {key: value for key, value in posting.items() if key != "raw"}
+    envelope = {"posting": material, "profile": profile, "policy": store.POLICY}
+    version = store.assessment_version(material, profile, store.POLICY)
+    job_id = store.posting_id(posting)
+    with store.db() as conn:
+        conn.execute("UPDATE profile SET data=%s", (Jsonb(profile),))
+        conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting) VALUES (%s,%s,%s,%s,%s,%s)",
+                     (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)))
+        conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES (%s,'test-board')", (job_id,))
+        for other_id, pay in (
+            ("undisclosed", {"salary_usd_max": None}),
+            ("structured", {"salary_usd_max": 85_000, "salary_cap": {"currency": "CAD", "annual_maximum": 140_000}}),
+        ):
+            conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                VALUES (%s,'Engineer','Example','https://example.test',%s,%s)""",
+                         (other_id, version, Jsonb(pay)))
+
+    def migrate():
+        with store.db() as conn:
+            conn.execute("SET LOCAL application_name='v18_race_test'")
+            store._migrate_workspace(conn)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with store.db() as writer:
+            store.profile_data(writer, lock=True)
+            writer.execute("SELECT id FROM jobs WHERE id=%s FOR UPDATE", (job_id,))
+            upgrade = pool.submit(migrate)
+            with store.db() as observer:
+                observer.autocommit = True
+                deadline = monotonic() + 4
+                while not observer.execute("""SELECT 1 FROM pg_stat_activity
+                    WHERE datname=current_database() AND application_name='v18_race_test'
+                      AND %s=ANY(pg_blocking_pids(pid))""", (writer.info.backend_pid,)).fetchone():
+                    assert monotonic() < deadline, "Migration did not wait for the screening producer"
+                    sleep(0.01)
+            store.queue_assessment(writer, version, job_id, None, envelope)
+        with pytest.raises(RaiseException, match="Finish legacy pay assessments"):
+            upgrade.result(timeout=4)
+    with store.db() as conn:
+        assert conn.execute("SELECT max(version) AS version FROM schema_migrations").fetchone()["version"] == 17
+        conn.execute("UPDATE assessments SET state='complete' WHERE version=%s", (version,))
+    store.initialize()
+
+    with store.db() as conn:
+        jobs = {row["id"]: row["posting"] for row in conn.execute("SELECT id,posting FROM jobs")}
+        assert all("salary_usd_max" not in posting for posting in jobs.values())
+        assert jobs["undisclosed"] == {"salary_cap": None}
+        assert jobs["structured"]["salary_cap"] == {"currency": "CAD", "annual_maximum": 140_000}
+        assert jobs[job_id]["salary_cap"] == {"currency": "USD", "annual_maximum": 85_000}
+        saved_profile = store.profile_data(conn)
+        assert saved_profile["criteria"] == {**profile["criteria"], "pay_currency": "USD"}
+        assert facts_gate(jobs[job_id], saved_profile)["pay_fit"] == "below_minimum"
+        assert conn.execute("SELECT version,input FROM assessments").fetchone() == {"version": version, "input": envelope}
+
+
+def test_v18_undo_keeps_an_imported_application_actionable(disposable_database, monkeypatch):
+    with monkeypatch.context() as previous:
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:14])  # Through v17.
+        store.initialize()
+    insert_job("imported")
+    version = store.digest("imported")
+    with store.db() as conn:
+        conn.execute("UPDATE jobs SET current_version=%s WHERE id='imported'", (version,))
+        record_legacy_status(conn, "imported", "Unknown")
+        store.record_status(conn, "imported", "Decided not to apply")
+        decision_id = api.record_decision(conn, "imported", version, "skip", "review", "", {"previous_status": "Unknown"})
+
+    # Undo locks the job before reading the saved decision, even while skipped.
+    with store.db() as writer:
+        writer.execute("SELECT id FROM jobs WHERE id='imported' FOR UPDATE")
+        with pytest.raises(LockNotAvailable), store.db() as migration:
+            migration.execute("SET LOCAL lock_timeout='250ms'")
+            store._migrate_workspace(migration)
+
+    store.initialize()
+    with TestClient(api.app) as client:
+        assert client.post("/api/jobs/imported/undo", json={"version": version, "decision_id": decision_id}).status_code == 200
+        assert client.get("/api/jobs/imported").json()["status"] == "Stage unknown"
+        assert client.get("/api/stats/applications?days=all").json()["flow"] == [
+            {"stage": "Stage unknown", "counts": [0, 0, 0, 1]},
+        ]

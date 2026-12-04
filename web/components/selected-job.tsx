@@ -17,7 +17,6 @@ import {
   type ApplicationStage,
   type ApplicationStatus,
   type ClosedApplicationStatus,
-  type JobStatus,
 } from '../lib/job-status';
 import { ROLE_LEVEL_LABELS, type Evidence, type JobDetail } from '../lib/types';
 import { EvidenceQuote } from './evidence-quote';
@@ -138,7 +137,7 @@ export function SelectedJob({
     reason: string,
     id: string,
     version: string,
-    status: JobStatus,
+    status: ApplicationStatus,
   ) => void;
   onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
@@ -239,8 +238,8 @@ function JobPanel({
   pendingAction?: JobAction;
   actionFeedback: ReactNode;
   onKeep: () => void;
-  onRestore: (reason: string, id: string, version: string, status: JobStatus) => void;
-  onSkip: (reason: string, id: string, version: string, status: JobStatus) => void;
+  onRestore: (reason: string, id: string, version: string, status: ApplicationStatus) => void;
+  onSkip: (reason: string, id: string, version: string, status: ApplicationStatus) => void;
   onApplication: UpdateApplication;
   onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
@@ -294,9 +293,6 @@ function JobPanel({
           else onApplication(job, status);
         }}
       >
-        {!statuses.some((status) => status === job.status) && (
-          <option disabled>{job.status}</option>
-        )}
         {statuses.map((status) => (
           <option key={status} value={status}>
             {jobStatusLabel(status)}

@@ -1,4 +1,4 @@
-import type { ApplicationStage, JobStatus } from './job-status';
+import type { ApplicationStage, ApplicationStatus } from './job-status';
 
 export const ROLE_LEVEL_LABELS = {
   entry: 'Entry-level',
@@ -29,7 +29,7 @@ export type JobRow = {
   salary: string | null;
   outcome: string;
   reason: string;
-  status: JobStatus;
+  status: ApplicationStatus;
   posting_status: 'Closed' | 'Posting closed' | null;
   skip_reason?: string | null;
   fit: JobFit | null;

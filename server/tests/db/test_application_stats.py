@@ -28,7 +28,7 @@ def test_flow_uses_current_application_history_and_keeps_undated_imports(conn, a
     add_job(conn, "old")
     store.record_status(conn, "old", "Offer")
     conn.execute("UPDATE application_events SET recorded_at=%s WHERE job_id='old'", (today - timedelta(days=60),))
-    add_job(conn, "imported", status="Unknown")
+    add_job(conn, "imported", status="Stage unknown")
     add_job(conn, "skipped", status="Decided not to apply")
     add_job(conn, "duplicate", status="Submitted")
     conn.execute("UPDATE jobs SET duplicate_of='active' WHERE id='duplicate'")

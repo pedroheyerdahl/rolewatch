@@ -17,11 +17,11 @@ export type ClosedApplicationStatus = (typeof CLOSED_APPLICATION_STATUSES)[numbe
 export const STATUSES = [
   NOT_APPLIED,
   ...APPLICATION_STAGES,
+  'Stage unknown',
   ...CLOSED_APPLICATION_STATUSES,
   SKIPPED,
 ] as const;
 export type ApplicationStatus = (typeof STATUSES)[number];
-export type JobStatus = ApplicationStatus | 'Incomplete' | 'Unknown';
 
 export function isApplicationStage(status: string): status is ApplicationStage {
   return APPLICATION_STAGES.some((stage) => stage === status);
