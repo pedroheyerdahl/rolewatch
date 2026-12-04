@@ -20,5 +20,13 @@ For local debugging with LangSmith, set `LANGSMITH_TRACING=true` and `LANGSMITH_
 
 ## Smoke checks
 
-1. In a disposable Compose project without provider keys, open `/api/health` through the web service and match the web and API request IDs.
-2. Run the [worker restart replay](../README.md#develop-and-verify) and check worker events by run ID.
+1. In a disposable Compose project without provider keys, run
+   `docker compose up --build -d --wait web`. Open `/api/health` through the web
+   service and match the web and API request IDs.
+2. With the [test database](../README.md#develop-and-verify) configured, run the
+   worker replay with pytest output capture disabled. Take a `run_id` from
+   `run_queued` and follow it in the worker events in the test output.
+
+   ```sh
+   uv run --locked --python 3.12 --directory server python -m pytest -s tests/db/test_worker_replay.py
+   ```

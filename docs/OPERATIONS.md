@@ -1,6 +1,6 @@
 # Rolewatch operations
 
-Run hosted operator commands inside the Railway environment.
+Run hosted application commands inside the Railway environment.
 
 ## Hosted setup
 
@@ -175,10 +175,20 @@ existing records behave until then.
 
 ## Backups and recovery
 
-The Railway backup service uploads rotating daily PostgreSQL dumps. Use its
-`Verified backup` log to confirm the latest upload and check for backups older
-than 26 hours. Each month and before changing or removing important data,
-download the latest verified dump to a private temporary directory and run
+Create a separate Railway service with root directory `/ops/backup` so it builds
+the [backup Dockerfile](../ops/backup/Dockerfile). Leave the start command at its
+image default. Set `DATABASE_URL` to the same database the API uses. Set
+`BACKUP_BUCKET` and `BACKUP_ENDPOINT` to the S3-compatible bucket name and endpoint
+URL. The backup script uses virtual-hosted bucket URLs and the `auto` region.
+Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for a credential that can
+upload and read objects under `rolewatch/` in that bucket. Set a daily
+[Railway cron schedule](https://docs.railway.com/cron-jobs) in UTC, such as
+`0 3 * * *` for 03:00 UTC.
+
+The service rotates through seven PostgreSQL dumps, one per day of the week in
+UTC. Use its `Verified backup` log to confirm the latest upload and check for
+backups older than 26 hours. Each month and before changing or removing important
+data, download the latest verified dump to a private temporary directory and run
 `sh ops/backup/verify-restore.sh --require-history /path/to/rolewatch.dump`.
 The command requires a local Docker Unix socket and restores into an isolated,
 disposable PostgreSQL 16 container. Use `--require-history` for production
@@ -192,15 +202,20 @@ for writes made after the backup.
 ## Database maintenance
 
 Watch the production `db-volume` chart in Railway and investigate when usage
-reaches 75% of capacity. Each week, run
-[`ops/database-health.sql`](../ops/database-health.sql) with
-`psql -X -qAt -f ops/database-health.sql` against the database used by the API.
-Use an operator connection with permission to list WAL files. Compare volume
-usage, WAL bytes, and the largest table sizes with last week. The report groups
-workspace tables by name and includes indexes, TOAST, estimated dead rows,
-the oldest and newest recorded autovacuum, and the number of tables with no
-recorded autovacuum. Use [worker heartbeats](OBSERVABILITY.md) to check whether
-checkpoint pruning is keeping up.
+reaches 75% of capacity. Each week, run the report from the repository root in
+an environment with `psql` installed and network access to the database used by
+the API. Set `DATABASE_URL` to an operator connection URL with permission to
+list WAL files.
+
+```sh
+psql -X -qAt -d "$DATABASE_URL" -f ops/database-health.sql
+```
+
+Compare volume usage, WAL bytes, and the largest table sizes with last week.
+The report groups workspace tables by name and includes indexes, TOAST,
+estimated dead rows, the oldest and newest recorded autovacuum, and the number
+of tables with no recorded autovacuum. Use [worker heartbeats](OBSERVABILITY.md)
+to check whether checkpoint pruning is keeping up.
 
 ## Workspaces
 
