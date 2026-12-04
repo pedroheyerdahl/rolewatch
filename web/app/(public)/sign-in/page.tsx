@@ -60,6 +60,12 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const providerQuery = signup ? '&provider=' : '?provider=';
   const providers = enabledSocialProviders();
   const divider = providers.length > 0 && <div className="sign-in-divider">or</div>;
+  const inviteNotice = !open && (
+    <div className="sign-in-beta">
+      <p>Rolewatch is invite-only during beta.</p>
+      <a href="/sign-in?request=invite">Request an invite</a>
+    </div>
+  );
   const error =
     problem === 'invite'
       ? open
@@ -126,6 +132,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
                   {error}
                 </p>
               )}
+              {signup && inviteNotice}
               {signup && <EmailSignupForm action={startEmailSignup.bind(null, signup)} />}
               {(!signup || providers.length > 0) && (
                 <div className="sign-in-options">
@@ -155,14 +162,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
                   Already have an account? <a href="/sign-in">Sign in</a>
                 </p>
               )}
-              {!open && !signup && (
-                <div className="sign-in-beta">
-                  <p>Rolewatch is invite-only during beta.</p>
-                  <p>
-                    Want to check it out? <a href="/sign-in?request=invite">Request an invite</a>
-                  </p>
-                </div>
-              )}
+              {!signup && inviteNotice}
             </>
           )}
         </div>

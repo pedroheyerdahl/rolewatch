@@ -147,6 +147,8 @@ test.describe('desktop Google signup', () => {
 test('an invitation opens Rolewatch with the configured sign-up methods', async ({ page }) => {
   await page.goto('/auth/start?mode=sign-up');
   await expect(page).toHaveURL('/sign-in?mode=invite');
+  await expect(page.getByText('Rolewatch is invite-only during beta.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Request an invite' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Privacy notice' })).toHaveAttribute(
     'href',
     '/privacy',
@@ -276,17 +278,19 @@ test('an invited email user corrects a rejected password and verifies before sig
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
 
-test('a verified signup stays signed out if workspace admission is denied', async ({ page }) => {
+test('a denied signup can request an invite while signed out', async ({ page }) => {
   await page.goto('/auth/start?mode=sign-up');
   await fillSignupDetails(page, 'uninvited@example.test');
   await submitSignupPasswords(page);
   await page.getByLabel('Verification code').fill('123456');
   await page.getByRole('button', { name: 'Verify email' }).click();
-  await expect(page).toHaveURL('/sign-in?mode=invite&problem=invite');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Rolewatch invitation');
   expect((await page.context().cookies()).some((cookie) => cookie.name === 'wos-session')).toBe(
     false,
   );
   expect((await page.request.get('/inbox', { maxRedirects: 0 })).status()).toBe(307);
+  await page.getByRole('link', { name: 'Request an invite' }).click();
+  await expect(page.getByRole('heading', { name: 'Request a beta invite' })).toBeVisible();
 });
 
 test('email verification handles the WorkOS resend limit', async ({ page }) => {
