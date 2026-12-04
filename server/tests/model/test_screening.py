@@ -65,3 +65,77 @@ def test_known_level_outside_the_target_stays_eligible_for_the_inbox(monkeypatch
     assert result["outcome"] in ("strong", "plausible"), result
     assert result["role_level"]["level"] == "mid", result
     assert result["role_level"]["quote"] in posting["description"]
+
+
+@pytest.mark.parametrize((
+    "title", "duties", "requirements", "expected_outcomes", "expected_fit", "profile_fact",
+), [
+    pytest.param(
+        "Principal Product Scientist, Safety",
+        "We build AI agents that take drug-development work from intake through expert review.\n"
+        "You'll decide what our safety agents should do next and what a trustworthy result looks like.\n"
+        "Work with engineering to map how safety teams operate and break their workflows into agent tasks.\n"
+        "Design the evaluations with specialists and decide when each agent is ready for customers.\n"
+        "Take customer workshops through rollout and turn repeated requests into standard workflows.\n"
+        "Set the safety area's roadmap, priorities, and standard for release quality.",
+        "You must have eight years in drug safety at a pharma, CRO or safety technology company "
+        "and working knowledge of safety regulations.",
+        ("excluded",), {"primary_work": "other"}, None, id="domain-ownership-with-overlapping-evals",
+    ),
+    pytest.param(
+        "Senior AI Engineer, Safety",
+        "Build and operate the agent evaluation harness, rollout gates, and trace tooling used by safety teams.",
+        "Eight years of professional software engineering experience is required. Pharma experience is helpful.",
+        ("strong", "plausible"), {"primary_work": "target"}, None, id="transferable-engineering-across-titles-and-industries",
+    ),
+    pytest.param(
+        "Senior Cloud Data Engineer",
+        "Own cloud data pipelines and develop Python automations and APIs to support ingestion and delivery. "
+        "Administer the company's Databricks workspace and maintain its existing Java backend services.",
+        "Requirements: hands-on administration of Databricks Unity Catalog and experience maintaining "
+        "production Java backend services.",
+        ("needs_review",), {"primary_work": "target", "requirements_fit": "unknown"}, None,
+        id="related-work-with-unverified-required-tools",
+    ),
+    pytest.param(
+        "Senior AI Engineer, Safety",
+        "Build and operate the production evaluation infrastructure and agent rollout gates.",
+        "Experience operating production ML systems in a regulated clinical setting is mandatory.",
+        ("excluded",), {"primary_work": "target", "requirements_fit": "conflict"},
+        "I have never worked in a regulated clinical setting or shipped clinical software.",
+        id="relevant-role-with-confirmed-domain-conflict",
+    ),
+])
+def test_screening_prioritizes_primary_ownership_over_tools_and_industry(
+        monkeypatch, title, duties, requirements, expected_outcomes, expected_fit, profile_fact):
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    posting = {
+        **screening_postings()[0], "title": title, "company": "Example Safety",
+        "description": f"{duties}\n{requirements}\nWe hire worldwide, including Brazil. Annual base salary USD 190000.",
+    }
+    profile = {
+        **DEMO_PROFILE,
+        "criteria": {**DEMO_PROFILE["criteria"], "skills": [
+            "Build and own production data systems",
+            "Own applied agent orchestration, retrieval, or evaluation",
+        ]},
+        "work_history": [
+            {"id": "application-developer", "title": "Application Developer", "period": "2015-01 - 2020-01",
+             "responsibilities": ["Designed, deployed, and maintained software services and APIs."]},
+            {"id": "data-platform-lead", "title": "Data Platform Lead", "period": "2020-01 - 2026-01",
+             "responsibilities": ["Built and operated production software for agent workflows and evaluation."]},
+        ],
+    }
+    if profile_fact:
+        profile["facts"] = [*profile["facts"], {"id": "additional-experience", "text": profile_fact}]
+    result = build_graph(None).invoke({"input": {"posting": posting, "profile": profile}})["result"]
+    assert result["outcome"] in expected_outcomes, result
+    assert {field: result[field] for field in expected_fit} == expected_fit, result
+    assert result["central_duty"] in duties, result
+    if result["primary_work"] == "other":
+        assert any(item["quote"] == result["central_duty"] for item in result["evidence"]), result
+    if result["outcome"] == "needs_review":
+        assert result["review_question"], result
+    if profile_fact:
+        assert any(evidence["quote"] in requirements and "additional-experience" in evidence["fact_ids"]
+                   for evidence in result["evidence"]), result
