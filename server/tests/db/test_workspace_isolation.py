@@ -322,7 +322,7 @@ def test_workspace_upgrade_restarts_affected_screening_and_keeps_history_usable(
                              (version, key, run, state, Jsonb({"posting": {**posting, "key": key}, "profile": brief,
                               "policy": store.POLICY, "mode": "manual"}), Jsonb({"outcome": "strong"}) if state == "complete" else None))
             record_legacy_status(conn, "history", "Submitted")
-            store.record_presence(conn, "source", ["interrupted"])
+            conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES ('interrupted','source')")
 
     assert store.migrate_hosted() == 1
     with store.bind_workspace(workspace), store.db() as conn:
@@ -416,6 +416,8 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
             ))
             conn.execute("INSERT INTO assessments(version,job_id,state,input) VALUES ('v1','existing','error','{}')")
             store.record_status(conn, 'existing', 'Submitted')
+            conn.execute("""INSERT INTO job_sources(job_id,source_id,on_board)
+                VALUES ('existing','live-source',true), ('existing','inactive-source',false)""")
     with store.db() as conn:
         conn.execute("""INSERT INTO rolewatch_control.provider_usage (workspace_id, day, provider, calls, estimated_dollars)
             VALUES (%s, '2026-01-01', 'exa', 1, 0.50)""", (first,))
@@ -458,6 +460,10 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
             assert conn.execute('SELECT status FROM application_events').fetchall() == (
                 [{'status': 'Submitted'}] if workspace == first else []
             )
+            assert conn.execute('SELECT source_id,last_check_present FROM job_sources ORDER BY source_id').fetchall() == (
+                [{'source_id': 'inactive-source', 'last_check_present': None},
+                 {'source_id': 'live-source', 'last_check_present': None}] if workspace == first else []
+            )
 
 
 @pytest.mark.parametrize(('state', 'result'), [
@@ -473,7 +479,7 @@ def test_workspace_upgrade_keeps_the_available_result_for_a_pending_assessment(d
             with store.db() as conn:
                 conn.execute("""INSERT INTO assessments(version,job_id,state,input,result) VALUES
                     ('older','recheck',%s,'{}',%s), ('v1','recheck','queued','{}',NULL)""", (state, Jsonb(result)))
-                store.record_presence(conn, 'migration-source', ['recheck'])
+                conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES ('recheck','migration-source')")
 
     assert store.migrate_hosted() == 1
     with store.bind_workspace(workspace):
@@ -762,7 +768,12 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
         assert pilot_client.put('/api/jobs/same-opening/application', headers=headers, json={'status': status}).status_code == 200
         with workspace_scope(subject), store.db() as conn:
             assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
-    assert pilot_client.get('/api/jobs/same-opening', headers=alice).json()['status'] == 'Submitted'
+            store.record_presence(conn, 'shared-source', ['same-opening'])
+            if subject == 'user_alice':
+                store.record_presence(conn, 'shared-source', [], complete=True)
+    detail = pilot_client.get('/api/jobs/same-opening', headers=alice).json()
+    assert (detail['status'], detail['posting_status']) == ('Submitted', 'Closed')
+    assert pilot_client.get('/api/jobs/same-opening', headers=bob).json()['posting_status'] is None
     assert pilot_client.put('/api/jobs/alice-only/application', headers=alice, json={'status': 'Submitted'}).status_code == 200
     counts = '/api/jobs/metadata?scope=queues'
     assert pilot_client.get(counts).status_code == 401
@@ -1018,7 +1029,7 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
             conn.execute("INSERT INTO checkpoint_blobs VALUES (%s,'','result','old','empty',NULL)", (version,))
         record_legacy_status(conn, "imported", "Incomplete")
         record_legacy_status(conn, "fixture", "Submitted")
-        store.record_presence(conn, "fixture-board", ["fixture"])
+        conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES ('fixture','fixture-board')")
         conn.execute("INSERT INTO run_postings VALUES (%s,'fixture','new')", (demo_run,))
         conn.execute("""INSERT INTO decision_feedback(job_id,version,action,source)
                         VALUES ('fixture',%s,'skip','review')""", (demo_version,))

@@ -25,7 +25,7 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import SEARCH_MODEL, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
-from .migrations import schema_v5, schema_v7, schema_v15
+from .migrations import schema_v5, schema_v7, schema_v16
 from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
@@ -46,7 +46,8 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v12.sql",
     MIGRATIONS_DIR / "schema_v13.sql",
     MIGRATIONS_DIR / "schema_v14.sql",
-    schema_v15.migrate,
+    MIGRATIONS_DIR / "schema_v15.sql",
+    schema_v16.migrate,
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
@@ -590,7 +591,8 @@ def add_source(conn, name: str, kind: str, url: str) -> dict:
 def remove_watched_board(conn, board_id):
     removed = conn.execute("UPDATE sources SET watched=false WHERE id=%s RETURNING id", (board_id,)).fetchone()
     if removed:
-        record_presence(conn, board_id, [], complete=True)
+        conn.execute("""UPDATE job_sources SET on_board=false,last_check_present=true
+                        WHERE source_id=%s AND on_board""", (board_id,))
 
 
 def employer_suppression(conn, posting: dict) -> str | None:
@@ -1044,14 +1046,15 @@ def lock_board_for_write(conn, run_id, board_id, *, allow_unregistered=False):
 def record_presence(conn, source_id: str, job_ids: list[str], *, complete=False):
     if complete:
         conn.execute(
-            """UPDATE job_sources SET on_board=false
-               WHERE source_id=%s AND on_board AND NOT (job_id = ANY(%s))""",
+            """UPDATE job_sources SET on_board=false,last_check_present=false
+               WHERE source_id=%s AND (on_board OR last_check_present IS DISTINCT FROM false)
+                 AND NOT (job_id = ANY(%s))""",
             (source_id, job_ids),
         )
     with conn.cursor() as cursor:
         cursor.executemany(
-            """INSERT INTO job_sources(job_id,source_id) VALUES (%s,%s)
-               ON CONFLICT (job_id,source_id) DO UPDATE SET on_board=true,last_seen_at=now()""",
+            """INSERT INTO job_sources(job_id,source_id,last_check_present) VALUES (%s,%s,true)
+               ON CONFLICT (job_id,source_id) DO UPDATE SET on_board=true,last_seen_at=now(),last_check_present=true""",
             [(job_id, source_id) for job_id in job_ids],
         )
 
@@ -1062,7 +1065,8 @@ def record_requisition_absences(conn, board, missing):
         (j.id=ANY(%s) OR j.identity_keys && %s OR EXISTS (
             SELECT FROM discovery_leads prior WHERE prior.job_id=j.id
             AND prior.board->>'url'=%s AND prior.requisition=ANY(%s))) AS linked
-        FROM job_sources s JOIN jobs j ON j.id=s.job_id WHERE s.source_id=%s AND s.on_board""",
+        FROM job_sources s JOIN jobs j ON j.id=s.job_id
+        WHERE s.source_id=%s AND j.duplicate_of IS NULL AND (s.on_board OR s.last_check_present IS DISTINCT FROM false)""",
         ([posting_id({"key": key}) for key in keys], [ats_identity_key(key) for key in keys],
          board["url"], list(missing), board["id"]))
     absent = []
@@ -1075,5 +1079,5 @@ def record_requisition_absences(conn, board, missing):
         elif job["linked"]:
             absent.append(job["id"])
     if absent:
-        conn.execute("UPDATE job_sources SET on_board=false WHERE source_id=%s AND job_id=ANY(%s)",
+        conn.execute("UPDATE job_sources SET on_board=false,last_check_present=false WHERE source_id=%s AND job_id=ANY(%s)",
                      (board["id"], absent))
