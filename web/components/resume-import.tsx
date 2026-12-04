@@ -115,8 +115,6 @@ export function ResumeImport({
       work_source_quotes,
       education,
       certifications,
-      // The deployed API requires this field until the server update rolls out.
-      candidates: [],
     });
     await onImported(saved);
     setSelectedResume(null);

@@ -22,8 +22,7 @@ APPLICATIONS = f"{DECIDED} AND NOT ({SKIPPED})"
 OPEN = f"{AWAITING_DECISION} AND {ON_BOARD}"
 INBOX_CANDIDATE = f"""{AWAITING_DECISION}
     AND ({ON_BOARD} OR j.restore_override->>'restored_from' = 'skipped')"""
-AUTOMATED = """j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_user', 'false') <> 'true'
-               AND COALESCE(a.review->>'decision', '') <> 'decline'"""
+AUTOMATED = "j.restore_override IS NULL AND COALESCE(a.result->>'reviewed_by_user', 'false') <> 'true'"
 LOCATION_SCOPE = "COALESCE(a.result->>'location_scope', j.posting_location_scope)"
 MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
 NOT_BLOCKED = f"""NOT EXISTS (
