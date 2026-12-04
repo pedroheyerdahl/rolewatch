@@ -46,6 +46,13 @@ Compare a changed matcher with saved assessments on openings with a recorded app
 docker compose exec -T worker python -m rolewatch.matcher_replay
 ```
 
+With `OPENAI_API_KEY` set, run the location regression cases against the configured
+screening model. This makes paid model calls and needs no database.
+
+```sh
+ROLEWATCH_TEST_LIVE_MODEL=1 uv run --locked --python 3.12 --directory server python -m pytest -q tests/model/test_location_screening.py
+```
+
 ## Develop and verify
 
 Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. The unit lane needs no database. To run the database lane, set `ROLEWATCH_TEST_DB_URL` to a PostgreSQL database whose role can create and drop disposable test databases. The local [API docs](http://localhost:8039/docs) are available when Compose is running.
