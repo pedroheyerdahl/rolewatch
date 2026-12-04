@@ -3,7 +3,6 @@ import type { JobRow } from './types';
 export const NOT_APPLIED = 'Not applied yet';
 export const SKIPPED = 'Decided not to apply';
 export const SUBMITTED = 'Submitted';
-export const ASSESSMENT_UNAVAILABLE = 'Assessment unavailable';
 export const APPLICATION_STAGES = [
   SUBMITTED,
   'Recruiter screen',

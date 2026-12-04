@@ -494,11 +494,7 @@ test('Screened out receives new results during an active search', async ({ page 
 
 test('focusing the inbox refreshes an application changed elsewhere', async ({ page }) => {
   let submitted = false;
-  const job = {
-    ...pollingJob,
-    outcome: 'error',
-    posting_url: 'https://example.test/careers/data-engineer',
-  };
+  const job = { ...pollingJob, outcome: 'plausible' };
   await mockLatestRun(page, () => runSummary(false));
   await mockBrowse(page, () => (submitted ? [] : [job]));
   await page.route('**/api/jobs/metadata?*', (route) => {
@@ -512,14 +508,6 @@ test('focusing the inbox refreshes an application changed elsewhere', async ({ p
   );
   await page.goto('/inbox');
   const detail = page.getByRole('complementary', { name: 'Job details' });
-  await expect(page.getByRole('button', { name: /Data Engineer/ })).toContainText(
-    'Assessment unavailable',
-  );
-  await expect(detail.getByText('Assessment unavailable', { exact: true })).toBeVisible();
-  await expect(detail.getByRole('link', { name: 'View job post' })).toHaveAttribute(
-    'href',
-    job.posting_url,
-  );
   const status = page.getByRole('combobox', { name: 'Job status' });
   await expect(page.getByRole('button', { name: 'Mark applied' })).toBeVisible();
   await expect(status).toHaveCount(0);

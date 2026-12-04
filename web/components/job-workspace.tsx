@@ -14,7 +14,6 @@ import type {
   RunSummary,
 } from '../lib/types';
 import {
-  ASSESSMENT_UNAVAILABLE,
   jobStatusLabel,
   NOT_APPLIED,
   STATUSES,
@@ -98,7 +97,6 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
         (value) =>
           STATUSES.some((status) => status === value) ||
           [
-            ASSESSMENT_UNAVAILABLE,
             'Needs review',
             'Ready to review',
             'Restored',

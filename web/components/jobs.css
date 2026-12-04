@@ -460,7 +460,6 @@
   border-radius: var(--radius-round);
   background: currentColor;
 }
-.tag.assessment-unavailable,
 .tag.incomplete,
 .tag.needs-review {
   background: var(--status-review-surface);
