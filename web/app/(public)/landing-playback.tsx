@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 const PHONE = '(max-width: 600px)';
 const DARK = '(prefers-color-scheme: dark)';
+type PlaybackControl = 'paused' | 'blocked';
 
 export function Walkthrough({
   recording,
@@ -18,9 +19,9 @@ export function Walkthrough({
 }) {
   const frame = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [control, setControl] = useState<'paused' | 'blocked'>();
+  const togglePlayback = useRef<(() => void) | null>(null);
+  const [control, renderControl] = useState<PlaybackControl>();
   const [playing, setPlaying] = useState(false);
-  const [clip, setClip] = useState<string>();
   const [reducedMotion, setReducedMotion] = useState(false);
   const [appearance, setAppearance] = useState<string>();
   const asset = recording === 'setup' ? '/landing/' : '/landing/management-';
@@ -38,35 +39,49 @@ export function Walkthrough({
     setAppearance(appearance);
     let inView = false;
     let active = true;
+    let currentControl: PlaybackControl | undefined;
 
-    function updatePlayback() {
+    function updateControl(next: PlaybackControl | undefined) {
+      currentControl = next;
+      renderControl(next);
+    }
+
+    function updatePlayback(manualControl?: PlaybackControl) {
+      if (!active) return;
+      const motionAllowed = !document.hidden && !motion.matches;
       setReducedMotion(motion.matches);
-      if (document.hidden || motion.matches || (!inView && !clip)) {
-        video.pause();
-        if (motion.matches) setPlaying(false);
-        return;
+      if (motion.matches) setPlaying(false);
+      if (motionAllowed && (inView || manualControl || video.hasAttribute('src'))) {
+        const dark = appearance === 'dark' || (appearance !== 'light' && theme.matches);
+        const next = `${asset}${dark ? 'dark' : 'light'}-${narrow.matches ? 'phone' : 'desktop'}.mp4`;
+        if (video.getAttribute('src') !== next) {
+          setPlaying(false);
+          video.src = next;
+        }
       }
-      const dark = appearance === 'dark' || (appearance !== 'light' && theme.matches);
-      const next = `${asset}${dark ? 'dark' : 'light'}-${narrow.matches ? 'phone' : 'desktop'}.mp4`;
-      if (clip !== next) {
-        video.pause();
-        setPlaying(false);
-        setClip(next);
-        return;
-      }
-      if (!inView || control) {
-        video.pause();
+      if (!motionAllowed || (!inView && !manualControl) || currentControl) {
+        if (!video.paused) video.pause();
         return;
       }
       if (!video.paused) return;
+      const source = video.src;
       void video.play().catch((error: DOMException) => {
-        if (active && error.name === 'NotAllowedError') setControl('blocked');
+        if (!active || currentControl || video.src !== source || error.name === 'AbortError')
+          return;
+        if (error.name === 'NotAllowedError') updateControl('blocked');
+        else if (manualControl) updateControl(manualControl);
       });
     }
 
+    const refreshPlayback = () => updatePlayback();
+    togglePlayback.current = () => {
+      const previous = currentControl;
+      updateControl(previous ? undefined : 'paused');
+      updatePlayback(previous);
+    };
     const queries = [motion, theme, narrow];
-    queries.forEach((query) => query.addEventListener('change', updatePlayback));
-    document.addEventListener('visibilitychange', updatePlayback);
+    queries.forEach((query) => query.addEventListener('change', refreshPlayback));
+    document.addEventListener('visibilitychange', refreshPlayback);
     const observer = new IntersectionObserver(
       ([entry]) => {
         inView = entry.intersectionRatio >= 0.35;
@@ -76,17 +91,14 @@ export function Walkthrough({
     );
     observer.observe(media);
     return () => {
-      observer.disconnect();
       active = false;
-      queries.forEach((query) => query.removeEventListener('change', updatePlayback));
-      document.removeEventListener('visibilitychange', updatePlayback);
+      observer.disconnect();
+      queries.forEach((query) => query.removeEventListener('change', refreshPlayback));
+      document.removeEventListener('visibilitychange', refreshPlayback);
+      togglePlayback.current = null;
+      if (!video.paused) video.pause();
     };
-  }, [asset, clip, control]);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    return () => video?.pause();
-  }, []);
+  }, [asset]);
 
   return (
     <figure ref={frame} className="demo-media" aria-label={label} data-playing={playing}>
@@ -112,7 +124,6 @@ export function Walkthrough({
       </picture>
       <video
         ref={videoRef}
-        src={clip}
         muted
         loop
         playsInline
@@ -131,19 +142,7 @@ export function Walkthrough({
               : 'Pause walkthrough'
         }
         hidden={reducedMotion || (!playing && !control)}
-        onClick={() => {
-          if (!control) {
-            videoRef.current?.pause();
-            setControl('paused');
-          } else {
-            void videoRef.current?.play().then(
-              () => setControl(undefined),
-              (error: DOMException) => {
-                if (error.name === 'NotAllowedError') setControl('blocked');
-              },
-            );
-          }
-        }}
+        onClick={() => togglePlayback.current?.()}
       />
     </figure>
   );

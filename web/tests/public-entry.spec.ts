@@ -229,12 +229,26 @@ test('walkthroughs autoplay and offer manual playback if blocked', async ({ page
   const resume = management.getByRole('button', { name: 'Resume walkthrough', exact: true });
   await expect(video).toHaveAttribute('src', /management-.*-desktop\.mp4$/);
   const attempts = Number(await video.getAttribute('data-play-attempts'));
+  const { promise: phoneClip, resolve: releasePhoneClip } = Promise.withResolvers<void>();
+  await page.route('**/landing/management-*-phone.mp4', async (route) => {
+    await phoneClip;
+    await route.continue();
+  });
   await page.setViewportSize({ width: 540, height: 800 });
   await expect(video).toHaveAttribute('src', /management-.*-phone\.mp4$/);
-  await expect(video).toHaveJSProperty('paused', true);
-  await resume.click();
-  await expect(video).toHaveJSProperty('paused', false);
-  await expect(video).toHaveAttribute('data-play-attempts', String(attempts + 1));
+  await expect(video).toHaveAttribute('data-play-attempts', String(attempts));
+  try {
+    await resume.click();
+    await expect(video).toHaveAttribute('data-play-attempts', String(attempts + 1));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(video).toHaveJSProperty('paused', true);
+  } finally {
+    releasePhoneClip();
+  }
+  await video.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() => video.evaluate((element) => (element as HTMLVideoElement).currentTime))
+    .toBeGreaterThan(0);
 });
 
 test('old landing and workspace links redirect without losing their query parameters', async ({
