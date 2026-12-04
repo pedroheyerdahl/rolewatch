@@ -251,6 +251,20 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   });
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('link', { name: 'Admin', exact: true }).click();
+  const usage = page.getByRole('table', { name: 'Workspace activity and provider usage' });
+  const period = usage.getByText(
+    'Call counts are lifetime. OpenAI spend covers usage since tracking began.',
+  );
+  await expect(period).toBeVisible();
+  expect(
+    await period.evaluate((caption) => caption.clientWidth / caption.parentElement!.clientWidth),
+  ).toBeGreaterThan(0.9);
+  await expect(
+    usage.getByRole('cell', { name: '127 calls $0.70 estimated', exact: true }),
+  ).toBeVisible();
+  await expect(
+    usage.getByRole('cell', { name: '73 calls $0.77 estimated', exact: true }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Invite user' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
   const email = `invite-${Date.now()}@example.test`;

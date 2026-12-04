@@ -24,8 +24,7 @@ type Workspace = {
   latest_search: Search | null;
   applications: number;
   openai_calls: number;
-  input_tokens: number;
-  output_tokens: number;
+  openai_estimated_dollars?: number | null;
   exa_calls: number;
   exa_estimated_dollars: number | null;
 };
@@ -55,7 +54,6 @@ const number = new Intl.NumberFormat('en');
 const dollars = new Intl.NumberFormat('en', {
   style: 'currency',
   currency: 'USD',
-  maximumFractionDigits: 4,
 });
 function count(value: number, unit: string, plural?: string) {
   return `${number.format(value)} ${pluralize(value, unit, plural)}`;
@@ -448,7 +446,14 @@ export function PilotAdmin() {
             <p className="panel">No workspaces match.</p>
           ) : (
             <div className="pilot-admin-table">
-              <table aria-label="Workspace activity and provider usage" role="table">
+              <table
+                aria-label="Workspace activity and provider usage"
+                aria-describedby="pilot-admin-usage-period"
+                role="table"
+              >
+                <caption id="pilot-admin-usage-period">
+                  Call counts are lifetime. OpenAI spend covers usage since tracking began.
+                </caption>
                 <thead role="rowgroup">
                   <tr role="row">
                     <th scope="col" role="columnheader">
@@ -525,17 +530,19 @@ export function PilotAdmin() {
                         <td role="cell" data-label="Applications">
                           {number.format(row.applications)}
                         </td>
-                        <td role="cell" data-label="OpenAI">
-                          {number.format(row.input_tokens)} in · {number.format(row.output_tokens)}{' '}
-                          out
-                          <small>{count(row.openai_calls, 'call')}</small>
-                        </td>
-                        <td role="cell" data-label="Exa">
-                          {count(row.exa_calls, 'call')}
-                          {row.exa_estimated_dollars !== null && (
-                            <small>{dollars.format(row.exa_estimated_dollars)} estimated</small>
-                          )}
-                        </td>
+                        {(
+                          [
+                            ['OpenAI', row.openai_calls, row.openai_estimated_dollars],
+                            ['Exa', row.exa_calls, row.exa_estimated_dollars],
+                          ] as const
+                        ).map(([provider, calls, estimate]) => (
+                          <td key={provider} role="cell" data-label={provider}>
+                            {count(calls, 'call')}
+                            {typeof estimate === 'number' && (
+                              <small>{dollars.format(estimate)} estimated</small>
+                            )}
+                          </td>
+                        ))}
                       </tr>
                       {selected === row.id && (
                         <tr className="pilot-admin-detail" role="row" id={`workspace-${row.id}`}>

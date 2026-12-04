@@ -32,7 +32,7 @@ DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 POLICY = "2026-12-role-level-preference"
 WORKSPACE_BASELINE_VERSION = 4
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
-CONTROL_MIGRATIONS = (MIGRATIONS_DIR / "control_v1.sql",)
+CONTROL_MIGRATIONS = (MIGRATIONS_DIR / "control_v1.sql", MIGRATIONS_DIR / "control_v2.sql")
 WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema.sql",
     schema_v5.migrate,

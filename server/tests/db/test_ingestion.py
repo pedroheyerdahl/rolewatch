@@ -1,5 +1,6 @@
 from contextlib import nullcontext
 from datetime import date
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -362,7 +363,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     assert opening["screening_stage"] == "assessment"
     detail = api_client.get(f"/api/jobs/{job_id}").json()
     if refusal:
-        record.assert_called_once_with(call, input_tokens=1600, output_tokens=10)
+        record.assert_called_once_with(call, input_tokens=1600, output_tokens=10, estimated_dollars=Decimal("0.00165"))
         assert "Private refusal detail" not in json.dumps(detail)
         assert "Private refusal detail" not in capsys.readouterr().out
         saved = conn.execute("SELECT state,attempts,retry_at,result FROM assessments WHERE job_id=%s", (job_id,)).fetchone()

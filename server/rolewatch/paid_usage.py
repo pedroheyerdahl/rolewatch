@@ -1,6 +1,8 @@
 """Reserve shared daily provider capacity and record reported usage per workspace."""
 import json
+import re
 from datetime import datetime, time, timedelta, timezone
+from decimal import Decimal
 from functools import lru_cache
 from hashlib import sha256
 
@@ -8,11 +10,39 @@ from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.exceptions import ModelRefusalError
 from langchain_core.messages import AIMessage
+from langchain_core.messages.ai import UsageMetadata
 from openai import ContentFilterFinishReasonError
+from psycopg import sql
 
 from .config import open_signup_cap, provider_call_limit
 from .store import WorkspaceBlocked, current_workspace_id, db
 from .telemetry import event
+
+
+# Standard USD per million tokens (input, cache read, 30-minute cache write, output).
+# https://developers.openai.com/api/docs/pricing
+OPENAI_TOKEN_RATES = {
+    "gpt-6.1-terra": (Decimal("1.00"), Decimal("0.05"), Decimal("1.25"), Decimal("5.00")),
+    "gpt-6-luna": (Decimal("0.10"), Decimal("0.01"), Decimal("0.125"), Decimal("0.50")),
+}
+
+
+def _openai_cost(model_name: str, usage: UsageMetadata) -> Decimal | None:
+    alias = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model_name)
+    rates = OPENAI_TOKEN_RATES.get(alias)
+    if rates is None:
+        return None
+    input_rate, read_rate, write_rate, output_rate = rates
+    details = usage.get("input_token_details", {})
+    cached = details.get("cache_read", 0)
+    written = details.get("cache_creation", 0)
+    input_tokens = usage["input_tokens"]
+    input_cost = (input_tokens - cached - written) * input_rate + cached * read_rate + written * write_rate
+    output_cost = usage["output_tokens"] * output_rate
+    if input_tokens > 272_000:
+        input_cost *= 2
+        output_cost *= Decimal("1.5")
+    return (input_cost + output_cost) / 1_000_000
 
 
 class PaidUsageLimit(Exception):
@@ -60,12 +90,15 @@ def reserve_call(provider):
 
 
 def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None):
+    workspace, day, provider = call
+    # Older APIs sum estimated_dollars across providers to report Exa spend.
+    cost_column = sql.Identifier("openai_estimated_dollars" if provider == "openai" else "estimated_dollars")
     with db() as conn:
-        conn.execute("""UPDATE rolewatch_control.provider_usage SET
+        conn.execute(sql.SQL("""UPDATE rolewatch_control.provider_usage SET
             input_tokens=input_tokens+%s, output_tokens=output_tokens+%s,
-            estimated_dollars=COALESCE(estimated_dollars+%s, estimated_dollars, %s)
-            WHERE workspace_id=%s AND day=%s AND provider=%s""",
-            (input_tokens, output_tokens, estimated_dollars, estimated_dollars, *call))
+            {cost}=COALESCE({cost}+%s, {cost}, %s)
+            WHERE workspace_id=%s AND day=%s AND provider=%s""").format(cost=cost_column),
+            (input_tokens, output_tokens, estimated_dollars, estimated_dollars, workspace, day, provider))
 
 
 @lru_cache(maxsize=16)
@@ -83,28 +116,32 @@ def invoke_openai(model, prompt: str, payload: str | dict):
     messages = [("system", prompt), ("human", content)]
     call = reserve_call("openai")
     usage = UsageMetadataCallbackHandler() if call is not None else None
-    filtered_usage = None
     try:
         if usage is None:
             return model.invoke(messages)
         return model.invoke(messages, config={"callbacks": [usage]})
     except ContentFilterFinishReasonError as error:
         # The SDK can raise before LangChain has a response or runs its usage callback.
+        filtered_usage: UsageMetadata | None = None
         if error.completion is not None and (tokens := error.completion.usage) is not None:
             filtered_usage = {"input_tokens": tokens.prompt_tokens, "output_tokens": tokens.completion_tokens,
                               "total_tokens": tokens.total_tokens}
             if details := tokens.prompt_tokens_details:
                 filtered_usage["input_token_details"] = {"cache_read": details.cached_tokens or 0,
                                                          "cache_creation": details.cache_write_tokens or 0}
+            if usage is not None and not usage.usage_metadata:
+                usage.usage_metadata[error.completion.model or ""] = filtered_usage
         raise ModelRefusalError(raw_message=AIMessage(content="", usage_metadata=filtered_usage)) from None
     finally:
-        if usage is not None:
-            reported = usage.usage_metadata.values() or ((filtered_usage,) if filtered_usage else ())
-            if reported:
-                input_tokens = sum(item["input_tokens"] for item in reported)
-                details = [(kind, count) for item in reported for kind, count in item.get("input_token_details", {}).items()]
-                record_usage(call, input_tokens=input_tokens,
-                             output_tokens=sum(item["output_tokens"] for item in reported))
-                event("openai_input_usage", provider="openai", workspace_id=str(call[0]), input_tokens=input_tokens,
-                      cache_read_tokens=sum(count for kind, count in details if kind.endswith("cache_read")),
-                      cache_write_tokens=sum(count for kind, count in details if kind.endswith("cache_creation")))
+        if usage is not None and usage.usage_metadata:
+            reported = usage.usage_metadata.values()
+            input_tokens = sum(item["input_tokens"] for item in reported)
+            details = [(kind, count) for item in reported for kind, count in item.get("input_token_details", {}).items()]
+            estimates = [cost for name, tokens in usage.usage_metadata.items()
+                         if (cost := _openai_cost(name, tokens)) is not None]
+            record_usage(call, input_tokens=input_tokens,
+                         output_tokens=sum(item["output_tokens"] for item in reported),
+                         estimated_dollars=sum(estimates) if estimates else None)
+            event("openai_input_usage", provider="openai", workspace_id=str(call[0]), input_tokens=input_tokens,
+                  cache_read_tokens=sum(count for kind, count in details if kind.endswith("cache_read")),
+                  cache_write_tokens=sum(count for kind, count in details if kind.endswith("cache_creation")))
