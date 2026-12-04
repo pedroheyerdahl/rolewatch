@@ -52,7 +52,8 @@ def reserve_screening_call(assessment_version=None):
         ).fetchone():
             raise CancelledError
         if not reserve_screening_usage(conn, DAILY_SCREENING_CALLS):
-            raise ScreeningBudgetExhausted
+            reset = conn.execute("SELECT date_trunc('day', now(), 'UTC') + interval '24 hours' AS retry_at").fetchone()
+            raise ScreeningBudgetExhausted(reset["retry_at"])
 
 
 def board_title_filter(source, brief):

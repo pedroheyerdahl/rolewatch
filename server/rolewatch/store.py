@@ -44,16 +44,14 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v11.sql",
     MIGRATIONS_DIR / "schema_v12.sql",
     MIGRATIONS_DIR / "schema_v13.sql",
+    MIGRATIONS_DIR / "schema_v14.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
 SCREENING_PAUSE_READY_LOCK = 111920
 JOB_IDENTITY_LOCK = 111921
 WORKER_HANDOFF_LOCK = 111922
-# Preserve the marker used by assessments already deferred on PostgreSQL.
-SCREENING_BUDGET_DEFERRED = "Daily screening limit reached. Screening resumes at 00:00 UTC."
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
-SCREENING_CALLS_USED = f"COALESCE((SELECT used FROM screening_usage WHERE day={SCREENING_DAY}), 0)"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
 TRACKED_BOARD_RECHECK = "tracked"

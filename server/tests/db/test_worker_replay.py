@@ -234,7 +234,7 @@ def test_new_screening_saves_assessment_before_eligibility_research(disposable_d
 
 def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_database, monkeypatch):
     def defer(_):
-        raise graph.ScreeningBudgetExhausted
+        worker.reserve_screening_call()
 
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool, checkpoints):
@@ -243,11 +243,14 @@ def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_databa
         assert run.status_code == 202
         assert worker.work_once(pool, graph_factory)
         with monkeypatch.context() as limited:
+            limited.setattr(worker, "DAILY_SCREENING_CALLS", 1)
+            worker.reserve_screening_call()
             limited.setattr(graph, "evaluate", defer)
             assert worker.work_once(pool, graph_factory)
         with store.db() as conn:
-            saved = conn.execute("SELECT version,state,error FROM assessments").fetchone()
-            assert (saved["state"], saved["error"]) == ("queued", store.SCREENING_BUDGET_DEFERRED)
+            saved = conn.execute("SELECT version,state,budget_deferred,retry_at FROM assessments").fetchone()
+            assert saved["state"] == "queued" and saved["budget_deferred"]
+            assert saved["retry_at"] > datetime.now(timezone.utc)
         config = {"configurable": {"thread_id": saved["version"]}}
         screening = graph_factory()
         assert screening.get_state(config).next == ("assess",)

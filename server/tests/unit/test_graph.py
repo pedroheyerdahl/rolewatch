@@ -1,6 +1,6 @@
 import json
 from contextvars import ContextVar
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -228,7 +228,8 @@ def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citatio
 @pytest.mark.parametrize(("published", "quote", "maximum", "period", "period_quote", "pay_fit", "budget_error"), [
     ("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "below_minimum", None),
     pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
-                 graph.ScreeningBudgetExhausted(), id="workspace-budget-exhausted"),
+                 graph.ScreeningBudgetExhausted(datetime(2026, 1, 2, tzinfo=timezone.utc)),
+                 id="workspace-budget-exhausted"),
     pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
                  PaidUsageLimit("openai", date(2026, 1, 1)), id="shared-budget-exhausted"),
     pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",

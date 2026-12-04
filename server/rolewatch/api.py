@@ -22,8 +22,7 @@ from .telemetry import context, event, stage
 from . import application_stats, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, workos_config
 from .boards import watchable_board
-from .config import (DAILY_SCREENING_CALLS, model_configured, open_signup_cap,
-                     pilot_enabled, provider_call_limit, validate_pilot_limits)
+from .config import model_configured, open_signup_cap, pilot_enabled, provider_call_limit, validate_pilot_limits
 from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
@@ -34,8 +33,7 @@ from .paid_usage import PaidUsageLimit
 from .queues import (APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH,
                      NEEDS_REVIEW, NOT_BLOCKED, OPEN, REVIEW_RESULT, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
-from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, SCREENING_BUDGET_DEFERRED,
-                    SCREENING_CALLS_USED, STATUSES, UNDONE_DECISION_EVENTS, WorkspaceBlocked,
+from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, STATUSES, UNDONE_DECISION_EVENTS, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, profile_data, record_invite_request,
                     record_status, remove_watched_board, require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule,
@@ -962,7 +960,7 @@ def dismiss_onboarding():
 
 @app.get("/api/runs")
 def runs():
-    quota_errors = [PaidUsageLimit.message_for("openai", workspace_share=share) for share in (False, True)]
+    budget_wait = "r.state='screening' AND a.state='queued' AND a.budget_deferred AND a.retry_at>now()"
     with db() as conn:
         return conn.execute(f"""
             SELECT r.id,r.kind,r.created_at,r.finished_at,r.seen,r.new_versions,r.error,
@@ -986,27 +984,18 @@ def runs():
                 UNION
                 SELECT id FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running','screening','paused')
             ) history USING (id)
-            CROSS JOIN (SELECT CASE WHEN {SCREENING_CALLS_USED} >= %s
-                THEN date_trunc('day',now(),'UTC')+interval '24 hours' END AS resumes_at) budget
             CROSS JOIN LATERAL (
               SELECT count(*) FILTER (WHERE state IN ('queued','running')) AS pending,
-                     count(deferred.retry_at) AS budget_deferred,
-                     min(deferred.retry_at) AS resumes_at,
+                     count(*) FILTER (WHERE {budget_wait}) AS budget_deferred,
+                     min(a.retry_at) FILTER (WHERE {budget_wait}) AS resumes_at,
                      count(*) FILTER (WHERE state='review') AS review,
                      count(*) FILTER (WHERE state='error') AS errors,
                      count(*) FILTER (WHERE {MATCH}) AS matches
               FROM assessments a
-              CROSS JOIN LATERAL (
-                  SELECT CASE
-                      WHEN r.state<>'screening' OR a.state<>'queued' THEN NULL
-                      WHEN a.error=%s THEN budget.resumes_at
-                      WHEN a.retry_at>now() AND a.error=ANY(%s) THEN a.retry_at
-                  END AS retry_at
-              ) deferred
               WHERE a.run_id=r.id
             ) m
             ORDER BY r.created_at DESC, r.id DESC
-        """, (DAILY_SCREENING_CALLS, SCREENING_BUDGET_DEFERRED, quota_errors)).fetchall()
+        """).fetchall()
 
 
 @app.get("/api/companies")

@@ -4,13 +4,11 @@ from datetime import datetime, timezone
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from .config import DAILY_SCREENING_CALLS
 from .graph import ScreeningBudgetExhausted
 from .paid_usage import PaidUsageLimit
 from .queues import CANONICAL_JOB
 from .source_http import retry_after_seconds
-from .store import (SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
-                    TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled)
+from .store import SCREENING_PAUSE_READY_LOCK, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled
 from .telemetry import ERROR_DETAIL_LIMIT, event
 
 MAX_ATTEMPTS = 3
@@ -57,7 +55,7 @@ def cancel_run(conn, run_id):
         raise RunControlError("conflict", "This run has already finished.")
     conn.execute("""UPDATE runs SET cancelled_after_collection=(state IN ('screening','paused')),
                     state='cancelled',finished_at=now(),error=NULL WHERE id=%s""", (run_id,))
-    conn.execute("""UPDATE assessments SET state='cancelled',retry_at=NULL,error=NULL
+    conn.execute("""UPDATE assessments SET state='cancelled',retry_at=NULL,budget_deferred=false,error=NULL
                     WHERE run_id=%s AND state IN ('queued','running') AND review IS NULL""", (run_id,))
 
 
@@ -98,8 +96,7 @@ def claim_assessments(conn):
             WHERE a.state='queued'
               AND (a.attempts < %(max_attempts)s OR ({UNSTARTED_REVIEW}))
               AND (r.state IS DISTINCT FROM 'paused' OR a.review IS NOT NULL)
-              AND CASE WHEN a.error=%(budget_deferred)s THEN {SCREENING_CALLS_USED} < %(daily_calls)s
-                       ELSE a.retry_at IS NULL OR a.retry_at <= now() END
+              AND (a.retry_at IS NULL OR a.retry_at <= now())
             ORDER BY automatic,recheck,r.created_at,a.version
             LIMIT %(batch_size)s
         ), ranked AS (
@@ -112,7 +109,7 @@ def claim_assessments(conn):
             WHERE position=1 OR GREATEST(next_attempt,first_attempt) < %(max_attempts)s
         ), claimed AS (
             -- The last attempt is counted when an assessment thread starts it.
-            UPDATE assessments task SET state='running',retry_at=NULL,
+            UPDATE assessments task SET state='running',retry_at=NULL,budget_deferred=false,
                 attempts=CASE WHEN c.next_attempt=%(max_attempts)s THEN c.attempts ELSE c.next_attempt END
             FROM batch c JOIN jobs j ON j.id=c.job_id
             WHERE task.version=c.version AND task.state='queued' AND task.attempts=c.attempts
@@ -122,8 +119,7 @@ def claim_assessments(conn):
         )
         SELECT claimed.* FROM batch c JOIN claimed USING (version)
         ORDER BY c.position
-    """, {"max_attempts": MAX_ATTEMPTS, "budget_deferred": SCREENING_BUDGET_DEFERRED,
-          "daily_calls": DAILY_SCREENING_CALLS, "batch_size": CONCURRENT_ASSESSMENTS}).fetchall()
+    """, {"max_attempts": MAX_ATTEMPTS, "batch_size": CONCURRENT_ASSESSMENTS}).fetchall()
 
 
 def claim_work(conn):
@@ -147,7 +143,8 @@ def recover_work(conn):
     affected_runs = conn.execute(f"""SELECT id FROM runs WHERE state IN ('screening','paused') AND id IN (
         SELECT run_id FROM assessments a WHERE {exhausted}
     ) ORDER BY id FOR UPDATE""", (MAX_ATTEMPTS,)).fetchall()
-    conn.execute(f"""UPDATE assessments a SET state='error',retry_at=NULL,error='Worker stopped repeatedly on this assessment'
+    conn.execute(f"""UPDATE assessments a SET state='error',retry_at=NULL,budget_deferred=false,
+                         error='Worker stopped repeatedly on this assessment'
                      WHERE {exhausted}""", (MAX_ATTEMPTS,))
     assessments = conn.execute("UPDATE assessments SET state='queued' WHERE state='running'").rowcount
     for run in affected_runs:
@@ -251,12 +248,12 @@ def supersede_assessment(conn, task):
 
 def record_assessment_failure(conn, task, exc):
     _lock_assessment_run(conn, task)
-    if isinstance(exc, (ScreeningBudgetExhausted, PaidUsageLimit, WorkspaceBlocked)):
-        error = SCREENING_BUDGET_DEFERRED if isinstance(exc, ScreeningBudgetExhausted) else str(exc)
-        retry_at = exc.retry_at if isinstance(exc, PaidUsageLimit) else None
-        conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=%s,retry_at=%s
+    budget_deferred = isinstance(exc, (ScreeningBudgetExhausted, PaidUsageLimit))
+    if budget_deferred or isinstance(exc, WorkspaceBlocked):
+        retry_at = exc.retry_at if budget_deferred else None
+        conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s
                         WHERE version=%s AND state='running'""",
-                     (error, retry_at, task["version"]))
+                     (str(exc), retry_at, budget_deferred, task["version"]))
         return
     retry = task["attempt"] < MAX_ATTEMPTS
     delay = _assessment_retry_delay(exc, task["attempt"]) if retry else None

@@ -114,77 +114,115 @@ def test_hosted_pause_waits_for_the_worker_that_supports_it(disposable_database,
 
 
 @pytest.mark.parametrize("workspace_share", [False, True], ids=["pilot", "workspace"])
-def test_budget_deferrals_wait_for_capacity_across_utc_days(
+def test_budget_deferrals_wait_until_the_saved_retry_time(
     api_client, conn, profile, search_connections, monkeypatch, workspace_share, capsys,
 ):
     run_id = enqueue_run(conn, "live")
-    for suffix in ("budget", "provider"):
-        assert version_posting(conn, {**POSTING, "key": f"fixture:{suffix}"}, profile, run_id)
+    provider = {**POSTING, "key": "fixture:provider"}
+    workspace = {**POSTING, "key": "fixture:workspace"}
+    provider_id, workspace_id = [store.posting_id(job) for job in (provider, workspace)]
+    assert version_posting(conn, provider, profile, run_id)
     screening_runs.settle_run(conn, run_id, collected=True)
-    conn.execute("INSERT INTO screening_usage VALUES ((now() AT TIME ZONE 'UTC')::date,%s)",
-                 (worker.DAILY_SCREENING_CALLS,))
-    conn.execute("""UPDATE assessments SET retry_at=date_trunc('day', now(), 'UTC'),error=%s
-                    WHERE job_id=%s""", (store.SCREENING_BUDGET_DEFERRED, digest("fixture:budget")[:24]))
-    provider_id = digest("fixture:provider")[:24]
     record_presence(conn, "budget-board", [provider_id])
     day = conn.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
     provider_limit = PaidUsageLimit("openai", day, workspace_share=workspace_share)
-    provider_limit.retry_at += timedelta(minutes=5)  # Distinguish it from the screening counter's reset.
+    provider_limit.retry_at += timedelta(minutes=5)
 
     def stop_at_provider_limit(*_):
         raise provider_limit
 
-    with monkeypatch.context() as provider:
-        provider.setattr(graph, "structured_model", lambda *_, **__: None)
-        provider.setattr(graph, "invoke_openai", stop_at_provider_limit)
-        provider.setattr(worker, "reserve_screening_call", lambda _: None)
-        provider.setattr(worker, "process_assessment", lambda *_: graph.invoke_screening(None, "", {}))
+    with monkeypatch.context() as provider_model:
+        provider_model.setattr(graph, "structured_model", lambda *_, **__: None)
+        provider_model.setattr(graph, "invoke_openai", stop_at_provider_limit)
+        provider_model.setattr(worker, "process_assessment", lambda *_: graph.invoke_screening(None, "", {}))
         task, = screening_runs.claim_assessments(conn)
-        assert task["job_id"] == provider_id
         worker.assess(task, None)
-    saved = conn.execute("SELECT state,attempts,error,retry_at FROM assessments WHERE job_id=%s",
-                         (provider_id,)).fetchone()
-    assert saved == {"state": "queued", "attempts": 0, "error": str(provider_limit), "retry_at": provider_limit.retry_at}
 
+    assert version_posting(conn, workspace, profile, run_id)
+    record_presence(conn, "budget-board", [provider_id, workspace_id])
+    conn.execute("UPDATE screening_usage SET used=%s", (worker.DAILY_SCREENING_CALLS,))
+    monkeypatch.setattr(worker, "process_assessment", lambda task, _: worker.reserve_screening_call(task["version"]))
+    task, = screening_runs.claim_assessments(conn)
+    assert task["job_id"] == workspace_id
+    worker.assess(task, None)
+
+    reset_at = conn.execute("SELECT date_trunc('day', now(), 'UTC')+interval '24 hours' AS at").fetchone()["at"]
+    deferred = conn.execute("SELECT job_id,state,attempts,error,retry_at FROM assessments").fetchall()
+    assert {row["job_id"]: (row["state"], row["attempts"], row["retry_at"]) for row in deferred} == {
+        provider_id: ("queued", 0, provider_limit.retry_at),
+        workspace_id: ("queued", 0, reset_at),
+    }
     assert screening_runs.claim_work(conn) == (None, [])
     mixed, = api_client.get("/api/runs").json()
     assert mixed["phase"] == "screening"
     assert (mixed["screening_budget_deferred"], mixed["pending_assessments"]) == (2, 2)
-    reset_at = conn.execute("SELECT date_trunc('day', now(), 'UTC')+interval '24 hours' AS at").fetchone()["at"]
     assert datetime.fromisoformat(mixed["screening_resumes_at"]) == reset_at
-
-    fresh = {**POSTING, "key": "fixture:fresh"}
-    assert version_posting(conn, fresh, profile, run_id)
-    fresh_id = digest(fresh["key"])[:24]
-    record_presence(conn, "budget-board", [fresh_id])
-    monkeypatch.setattr(worker, "process_assessment", lambda task, _: worker.reserve_screening_call(task["version"]))
-    task, = screening_runs.claim_assessments(conn)
-    assert task["job_id"] == fresh_id
-    worker.assess(task, None)
-    deferred = conn.execute("SELECT state,attempts,error,retry_at FROM assessments WHERE job_id=%s",
-                            (fresh_id,)).fetchone()
-    assert deferred == {"state": "queued", "attempts": 0, "error": store.SCREENING_BUDGET_DEFERRED, "retry_at": None}
     stages = [(entry["stage"], entry["level"], entry["outcome"])
               for entry in map(json.loads, capsys.readouterr().out.splitlines()) if entry["message"] == "stage_completed"]
     assert stages == [("model_call", "info", "deferred"), ("assessment", "info", "deferred"),
                       ("assessment", "info", "deferred")]
 
-    raised_limit = worker.DAILY_SCREENING_CALLS + 1
-    monkeypatch.setattr(screening_runs, "DAILY_SCREENING_CALLS", raised_limit)
-    monkeypatch.setattr(api, "DAILY_SCREENING_CALLS", raised_limit)
+    conn.execute("UPDATE screening_usage SET day=day-1")
+    conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (workspace_id,))
     available, = api_client.get("/api/runs").json()
     assert available["screening_budget_deferred"] == 1
     assert datetime.fromisoformat(available["screening_resumes_at"]) == provider_limit.retry_at
-    _, reclaimable = screening_runs.claim_work(conn)
-    assert {task["job_id"] for task in reclaimable} == {digest("fixture:budget")[:24], fresh_id}
-
+    resumed, = screening_runs.claim_assessments(conn)
+    assert resumed["job_id"] == workspace_id
+    assert resumed["attempts"] == 1
+    screening_runs.record_assessment_failure(conn, resumed, TimeoutError("Request timed out"))
 
     conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (provider_id,))
-    conn.execute("""UPDATE assessments SET state='queued',error='TimeoutError: request timed out',
-                    retry_at=now()+interval '15 seconds' WHERE job_id=%s""", (fresh_id,))
     run, = api_client.get("/api/runs").json()
-    assert run["screening_budget_deferred"] == 0
-    assert run["screening_resumes_at"] is None
+    assert (run["screening_budget_deferred"], run["screening_resumes_at"]) == (0, None)
+    resumed, = screening_runs.claim_assessments(conn)
+    assert resumed["job_id"] == provider_id
+    assert resumed["attempts"] == 1
+
+
+@pytest.mark.parametrize("exhausted_today", [True, False], ids=["current-day", "past-day"])
+def test_workspace_upgrade_preserves_legacy_budget_deferrals(
+    disposable_database, monkeypatch, profile, exhausted_today,
+):
+    with monkeypatch.context() as old_version:
+        old_version.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:10])
+        store.initialize()
+        with store.db() as conn:
+            run_id = enqueue_run(conn, "live")
+            conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
+            for kind in ("workspace", "provider", "timeout"):
+                assert version_posting(conn, {**POSTING, "key": f"fixture:{kind}"}, profile, run_id)
+            conn.execute("""
+                INSERT INTO screening_usage(day,used) VALUES ((now() AT TIME ZONE 'UTC')::date-%s,%s)
+            """, (0 if exhausted_today else 1, worker.DAILY_SCREENING_CALLS))
+            conn.execute("UPDATE assessments SET error=%s WHERE job_id=%s", (
+                "Daily screening limit reached. Screening resumes at 00:00 UTC.",
+                store.posting_id({**POSTING, "key": "fixture:workspace"}),
+            ))
+            for kind, error in (
+                ("provider", "Rolewatch reached its daily openai call limit. Try again after midnight UTC."),
+                ("timeout", "TimeoutError: Request timed out"),
+            ):
+                conn.execute("""UPDATE assessments SET error=%s,retry_at=now()+interval '1 hour'
+                                WHERE job_id=%s""",
+                             (error, store.posting_id({**POSTING, "key": f"fixture:{kind}"})))
+            existing_retries = conn.execute(
+                "SELECT job_id,retry_at FROM assessments WHERE retry_at IS NOT NULL ORDER BY job_id"
+            ).fetchall()
+
+    store.initialize()
+    run, = TestClient(api.app).get("/api/runs").json()
+    assert run["screening_budget_deferred"] == 1 + exhausted_today
+    with store.db() as conn:
+        assert conn.execute(
+            "SELECT job_id,retry_at FROM assessments WHERE error LIKE 'Rolewatch%%' OR error LIKE 'TimeoutError%%' ORDER BY job_id"
+        ).fetchall() == existing_retries
+        workspace_id = store.posting_id({**POSTING, "key": "fixture:workspace"})
+        if exhausted_today:
+            assert not screening_runs.claim_assessments(conn)
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (workspace_id,))
+        resumed, = screening_runs.claim_assessments(conn)
+        assert resumed["job_id"] == workspace_id
 
 
 def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_client, conn):

@@ -28,6 +28,10 @@ class ScreeningBudgetExhausted(Exception):
 
     work_deferred = True
 
+    def __init__(self, retry_at):
+        super().__init__("Daily screening limit reached. Screening resumes at 00:00 UTC.")
+        self.retry_at = retry_at
+
 
 class Evidence(BaseModel):
     quote: str = Field(min_length=5, max_length=800)
