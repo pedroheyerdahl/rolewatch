@@ -1,9 +1,11 @@
 """Supported job boards, posting identity, and structured posting facts."""
 import re
+from functools import partial
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from . import breezy, career, codelitt, feeds, smartrecruiters, workday
-from .common import SITE_SLUG, https_parts, match_opening, matches_host, opening_path, plain, url_parts
+from .common import (SITE_SLUG, add_place_fact, add_source_fact, add_workplace_fact, https_parts,
+                     match_opening, matches_host, opening_path, plain, url_parts)
 
 ADAPTERS = {
     **feeds.ADAPTERS,
@@ -129,22 +131,9 @@ def posting_pay_cap(posting):
 def structured_source_facts(kind, raw):
     """Preserve structured source evidence without equating worksites to hiring areas."""
     facts = {}
-
-    def add(group, path, value, **scope):
-        if value is not None and value != "" and value != [] and value != {}:
-            facts.setdefault(group, []).append({"source": path, "value": value, **scope})
-
-    def place(group, path, label=None, country=None, region=None, city=None):
-        value = {key: item for key, item in (("label", label), ("country", country),
-                                           ("region", region), ("city", city)) if isinstance(item, str) and item}
-        add(group, path, value)
-
-    def mode(path, value, **scope):
-        if isinstance(value, str):
-            cleaned = re.sub(r"[\s_-]", "", value).casefold()
-            normalized = {"remote": "remote", "fullyremote": "remote", "hybrid": "hybrid",
-                          "partiallyremote": "hybrid", "onsite": "onsite"}.get(cleaned)
-            add("workplace", path, normalized, **scope)
+    add = partial(add_source_fact, facts)
+    place = partial(add_place_fact, facts)
+    mode = partial(add_workplace_fact, facts)
 
     if kind in ("ashby", "lever", "workable"):
         mode("workplaceType", raw.get("workplaceType"))
@@ -174,19 +163,11 @@ def structured_source_facts(kind, raw):
         for index, field in enumerate(raw.get("metadata") or []):
             if isinstance(field, dict) and str(field.get("name", "")).strip().casefold() == "workplace type":
                 mode(f"metadata[{index}].value", field.get("value"))
-        add("pay", "pay_input_ranges", raw.get("pay_input_ranges"))
+        _set_greenhouse_pay_fact(facts, raw.get("pay_input_ranges"))
     elif kind == "workday":
         info = raw.get("jobPostingInfo") or {}
         if isinstance(info, dict):
-            primary = info.get("jobRequisitionLocation") or {}
-            country = primary.get("country") if isinstance(primary, dict) else None
-            country = country or info.get("country") or {}
-            name = (country.get("alpha2Code") or country.get("descriptor")) if isinstance(country, dict) else None
-            place("worksites", "jobPostingInfo.location, jobRequisitionLocation.country", info.get("location"), name)
-            for index, label in enumerate(info.get("additionalLocations") or []):
-                place("worksites", f"jobPostingInfo.additionalLocations[{index}]", label)
-            scope = {"scope": "primary_worksite"} if info.get("additionalLocations") else {}
-            mode("jobPostingInfo.remoteType", info.get("remoteType"), **scope)
+            workday.location_fields(info, facts)
     elif kind == "smartrecruiters":
         location = raw.get("location") or {}
         if isinstance(location, dict):
@@ -224,6 +205,24 @@ def structured_source_facts(kind, raw):
             add("workplace", "jobPosting.jobLocationType", "remote")
         add("pay", "jobPosting.baseSalary", job.get("baseSalary"))
     return facts
+
+
+def _set_greenhouse_pay_fact(facts, ranges):
+    facts.pop("pay", None)
+    add_source_fact(facts, "pay", "pay_input_ranges", ranges)
+
+
+def with_greenhouse_pay(posting, ranges, *, salary=None):
+    raw = {**(posting.get("raw") or {}), "pay_input_ranges": ranges}
+    facts = posting.get("source_facts")
+    if facts is None:
+        facts = structured_source_facts("greenhouse", raw)
+    else:
+        facts = dict(facts)
+        _set_greenhouse_pay_fact(facts, ranges)
+    if salary is None:
+        salary, _ = ADAPTERS["greenhouse"].salary(raw)
+    return {**posting, "raw": raw, "salary": salary, "source_facts": facts}
 
 
 _TYPES = {

@@ -44,9 +44,11 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     worker.assess(first, None)
 
-    saved = conn.execute("SELECT extract(epoch FROM retry_at-now()) AS delay FROM assessments WHERE version=%s",
+    saved = conn.execute("""SELECT extract(epoch FROM retry_at-now()) AS delay,had_terminal_failure
+                         FROM assessments WHERE version=%s""",
                          (first["version"],)).fetchone()
     assert saved["delay"] == delay
+    assert not saved["had_terminal_failure"]
     if delay:
         other = {**POSTING, "key": "fixture:unrelated", "title": "Data Engineer", "url": "https://example.test/another-posting"}
         assert version_posting(conn, other, profile, run_id)
@@ -58,6 +60,47 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     assert retried["version"] == first["version"]
     assert retried["attempt"] == attempt + 1
     assert retried["retry_at"] is None
+
+
+def test_verified_opening_stays_in_inbox_through_screening_retries(api_client, conn, profile):
+    run_id = enqueue_run(conn, "search")
+    assert version_posting(conn, POSTING, profile, run_id)
+    job_id = posting_id(POSTING)
+    record_presence(conn, "verified-source", [job_id])
+    conn.execute("UPDATE assessments SET attempts=%s WHERE job_id=%s", (screening_runs.MAX_ATTEMPTS - 1, job_id))
+
+    def inbox():
+        return api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+
+    assert inbox() == []
+    task, = screening_runs.claim_assessments(conn)
+    assert screening_runs.start_final_attempt(conn, task)
+    screening_runs.record_assessment_failure(conn, task, TimeoutError("Provider diagnostic"))
+    job, = inbox()
+    assert (job["id"], job["outcome"], job["reason"]) == (job_id, "error", "")
+
+    retry_id = enqueue_run(conn, "search")
+    assert version_posting(conn, POSTING, profile, retry_id)
+    assert inbox() == [job]
+    assert api_client.post(f"/api/runs/{retry_id}/cancel").status_code == 200
+    assert inbox() == [job]
+
+    revised = {**POSTING, "description": "Own and improve production agent workflows."}
+    assert version_posting(conn, revised, profile, enqueue_run(conn, "search"))
+    retry, = screening_runs.claim_assessments(conn)
+    metadata = api_client.get("/api/jobs/metadata?queue=review").json()
+    assert metadata["totals"]["review"] == 1
+    assert metadata["facets"]["status"] == [{"value": "Assessment unavailable", "count": 1}]
+    filtered = api_client.get("/api/jobs/browse", params={"queue": "review", "status": "Assessment unavailable"})
+    assert [row["id"] for row in filtered.json()["jobs"]] == [job_id]
+    assert not api_client.get("/api/jobs/browse?queue=screened_out").json()["jobs"]
+    detail = api_client.get(f"/api/jobs/{job_id}").json()
+    assert (detail["outcome"], detail["posting_url"]) == ("error", POSTING["url"])
+
+    screening_runs.record_assessment_result(conn, retry, {"outcome": "excluded", "reason": "Verified conflict"}, paused=False)
+    assert inbox() == []
+    screened_out, = api_client.get("/api/jobs/browse?queue=screened_out").json()["jobs"]
+    assert (screened_out["id"], screened_out["outcome"]) == (job_id, "excluded")
 
 
 @pytest.mark.parametrize("legacy_queue", [False, True])
@@ -90,8 +133,9 @@ def test_recovery_fails_only_the_exhausted_assessment(conn, profile, legacy_queu
         conn.execute("UPDATE assessments SET state='queued' WHERE version=%s", (task["version"],))
     screening_runs.recover_work(conn)
 
-    saved = conn.execute("SELECT state,error FROM assessments WHERE version=%s", (task["version"],)).fetchone()
-    assert saved == {"state": "error", "error": "Worker stopped repeatedly on this assessment"}
+    saved = conn.execute("SELECT state,error,had_terminal_failure FROM assessments WHERE version=%s",
+                         (task["version"],)).fetchone()
+    assert saved == {"state": "error", "error": "Worker stopped repeatedly on this assessment", "had_terminal_failure": True}
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (failed_run,)).fetchone()["state"] == "partial"
     others = conn.execute("SELECT state,attempts FROM assessments WHERE run_id=%s", (other_run,)).fetchall()
     assert others == [{"state": "queued", "attempts": screening_runs.MAX_ATTEMPTS - 1}] * (screening_runs.CONCURRENT_ASSESSMENTS - 1)
@@ -222,8 +266,11 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
 
     labels = ["Hybrid, United States", "Remote, Brazil"]
     posting = {**POSTING, "key": "workday:fixture:mixed", "location": " | ".join(labels),
+               "url": "https://fixture.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1",
                "location_evidence": " | ".join(labels), "location_scope": "excluded",
-               "raw": {"place_labels": labels, "screening_locations": [labels[1]]}}
+               "raw": {"place_labels": labels, "screening_locations": [labels[1]], "jobPostingInfo": {
+                   "location": labels[0], "country": {"alpha2Code": "US"},
+                   "additionalLocations": [labels[1]], "remoteType": "Hybrid"}}}
     profile = {"criteria": {"residence": "US"}, "languages": [], "facts": []}
     run = enqueue_run(conn, "live")
     assert version_posting(conn, posting, profile, run)
@@ -231,6 +278,9 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
     assert saved["location"] == posting["location"]
     assert saved["location_evidence"] == "Remote, Brazil"
     assert saved["location_scope"] == "unknown"
+    assert saved["source_facts"]["workplace"] == [
+        {"source": "jobPostingInfo.remoteType", "value": "hybrid", "scope": "primary_worksite"},
+    ]
     assert facts_gate(saved, profile) is None
 
 
@@ -781,14 +831,16 @@ def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(
     ranges = [{"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD"}]
     calls = []
 
-    def fetch(url, *, timeout, max_bytes):
-        assert (timeout, max_bytes) == (5, 2_000_000)
+    def fetch(url, **options):
+        if url == board["url"] + "?content=true":
+            return {"jobs": [raw, other]}
+        assert options == {"timeout": 5, "max_bytes": 2_000_000}
         calls.append(url)
         if len(calls) > 1:
             raise TimeoutError("detail unavailable")
-        return {"id": raw["id"], "pay_input_ranges": ranges}
+        return {"id": raw["id"], "title": "Detail title", "pay_input_ranges": ranges}
 
-    monkeypatch.setattr(worker, "collect", lambda source, **_: [collector._normalize(source, row) for row in (raw, other)])
+    monkeypatch.setattr(worker, "collect", collector.collect)
     monkeypatch.setattr(worker, "triage_titles", lambda *_: {"Sales Manager"})
     monkeypatch.setattr(source_http, "fetch_json", fetch)
 
@@ -802,6 +854,7 @@ def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(
         versions.append(saved["version"])
         posting = saved["input"]["posting"]
         assert posting["url"] == raw["absolute_url"]
+        assert posting["title"] == raw["title"]
         assert posting["workplace"] == "remote" and posting["salary_cap"] is None
         assert "raw" not in posting
         if revision.startswith("2026-12-02"):

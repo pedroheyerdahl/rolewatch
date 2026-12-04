@@ -176,6 +176,35 @@ def test_resume_txt_and_docx_preview_uploads(api_client, resume_model):
         assert response.json()['skills'] == ['Python', 'SQL']
 
 
+def test_correcting_work_history_does_not_restore_an_older_duplicate(conn, api_client):
+    from rolewatch import store
+
+    skill = {"id": "skill-snowflake", "text": "Skill: Snowflake"}
+    duty = {"id": "resume-old", "text": "Built Snowflake pipelines."}
+    old_skill = {"id": "manual-snowflake", "text": " snowflake "}
+    note = {"id": "manual-unique", "text": "Volunteered at a food bank."}
+    role = {"id": "example", "title": "Data Engineer", "company": "Example",
+            "responsibilities": ["Built Snowflake pipelines."]}
+    original = {"facts": [skill, duty, old_skill, note], "languages": [], "work_history": [role]}
+    store.save_profile(conn, original)
+
+    public = api_client.get("/api/profile").json()
+    assert {f["id"] for f in public["facts"] if not f["id"].startswith("work-")} == {skill["id"], note["id"]}
+
+    # A profile loaded before the duplicate cleanup may still send the old notes.
+    revised = {**role, "responsibilities": ["Maintained internal reports."]}
+    stale = api_client.put("/api/profile", json={**original, "work_history": [revised]})
+    assert stale.status_code == 409, stale.text
+    assert store.profile_data(conn)["work_history"] == [role]
+
+    response = api_client.put("/api/profile", json={**public, "work_history": [revised]})
+    assert response.status_code == 200, response.text
+    saved = store.profile_data(conn)
+    assert {f["text"] for f in saved["facts"]} == {
+        skill["text"], note["text"], "Work: Data Engineer · Example", "Maintained internal reports.",
+    }
+
+
 def test_resume_dismissal_preserves_unreviewed_and_manual_skills(api_client):
     manual = {"id": "skill-manual-fixture", "text": "Skill: Rust"}
     assert api_client.put("/api/profile", json={"facts": [manual], "languages": []}).status_code == 200

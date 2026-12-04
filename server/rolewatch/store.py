@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .boards import (ats_lead, posting_employment, posting_key, posting_location, posting_pay_cap,
-                     structured_source_facts, validate_source)
+                     structured_source_facts, validate_source, with_greenhouse_pay)
 from .boards.common import public_url, registrable_domain
 from .config import SEARCH_MODEL, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
@@ -44,6 +44,7 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v11.sql",
     MIGRATIONS_DIR / "schema_v12.sql",
     MIGRATIONS_DIR / "schema_v13.sql",
+    MIGRATIONS_DIR / "schema_v14.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
@@ -93,6 +94,10 @@ class WorkspaceBlocked(RuntimeError):
         super().__init__("This workspace is blocked.")
 
 
+class WorkerOwnershipLost(CancelledError):
+    """The worker's database session no longer owns the lock."""
+
+
 class SignupCapacityReached(RuntimeError):
     """The open pilot has reached its workspace cap."""
 
@@ -139,6 +144,7 @@ def worker_ownership():
         # Drain authorized database operations before recovering work from the previous owner.
         with ownership.transaction():
             ownership.execute("SELECT pg_advisory_xact_lock(%s)", (WORKER_HANDOFF_LOCK,))
+        # The outgoing API can still probe this during a worker-first rollout.
         ownership.execute("SELECT pg_advisory_lock(%s)", (SCREENING_PAUSE_READY_LOCK,))
         token = _worker_lock.set(worker_lock)
         try:
@@ -170,7 +176,7 @@ def _guard_worker_connection(conn):
         raise
     try:
         if not guard["owned"]:
-            raise CancelledError("Worker ownership changed")
+            raise WorkerOwnershipLost("Worker ownership changed")
         yield
     finally:
         if autocommit and guard["acquired"] and not conn.closed:
@@ -865,9 +871,9 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     if (kind == "greenhouse" and lead and previous_lead == lead
             and current["pay_checked"] and "pay_input_ranges" not in raw
             and raw.get("updated_at") and raw["updated_at"] == current["revision"]):
-        raw = {**raw, "pay_input_ranges": current["pay_input_ranges"]}
-        posting.update(raw=raw, salary=current["salary"] or posting["salary"],
-                       source_facts=structured_source_facts(kind, raw))
+        posting = with_greenhouse_pay(posting, current["pay_input_ranges"],
+                                      salary=current["salary"] or posting["salary"])
+        raw = posting["raw"]
     facts = posting.get("source_facts")
     if facts is None:
         facts = structured_source_facts(kind, raw)

@@ -9,7 +9,7 @@ from .graph import ScreeningBudgetExhausted
 from .paid_usage import PaidUsageLimit
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .source_http import retry_after_seconds
-from .store import (SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
+from .store import (SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED,
                     TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, enqueue_run,
                     screening_profile, version_posting)
 from .telemetry import ERROR_DETAIL_LIMIT, event
@@ -35,16 +35,9 @@ def _lock_search_run_state(conn, run_id):
     return row["state"]
 
 
-def set_screening_paused(conn, run_id, paused, *, check_worker_ready=False):
+def set_screening_paused(conn, run_id, paused):
     if _lock_search_run_state(conn, run_id) not in ("screening", "paused"):
         raise RunControlError("conflict", "This run has no screening to pause or resume.")
-    if paused and check_worker_ready:
-        # Only the compatible worker holds the exclusive lock. Shared probes can run concurrently.
-        unavailable = conn.execute("SELECT pg_try_advisory_xact_lock_shared(%s) AS unavailable",
-                                   (SCREENING_PAUSE_READY_LOCK,)).fetchone()["unavailable"]
-        if unavailable:
-            raise RunControlError("worker_unavailable",
-                                  "The screening worker is starting or updating. Try pausing again shortly.")
     conn.execute("UPDATE runs SET state=%s WHERE id=%s", ("paused" if paused else "screening", run_id))
     if not paused:
         settle_run(conn, run_id)
@@ -148,7 +141,8 @@ def recover_work(conn):
     affected_runs = conn.execute(f"""SELECT id FROM runs WHERE state IN ('screening','paused') AND id IN (
         SELECT run_id FROM assessments a WHERE {exhausted}
     ) ORDER BY id FOR UPDATE""", (MAX_ATTEMPTS,)).fetchall()
-    conn.execute(f"""UPDATE assessments a SET state='error',retry_at=NULL,error='Worker stopped repeatedly on this assessment'
+    conn.execute(f"""UPDATE assessments a SET state='error',had_terminal_failure=true,retry_at=NULL,
+                     error='Worker stopped repeatedly on this assessment'
                      WHERE {exhausted}""", (MAX_ATTEMPTS,))
     assessments = conn.execute("UPDATE assessments SET state='queued' WHERE state='running'").rowcount
     for run in affected_runs:
@@ -269,9 +263,10 @@ def record_assessment_failure(conn, task, exc):
     retry = task["attempt"] < MAX_ATTEMPTS
     delay = _assessment_retry_delay(exc, task["attempt"]) if retry else None
     conn.execute(
-        """UPDATE assessments SET state=%s,error=%s,retry_at=now()+%s*interval '1 second'
+        """UPDATE assessments SET state=%s,had_terminal_failure=had_terminal_failure OR %s,
+           error=%s,retry_at=now()+%s*interval '1 second'
            WHERE version=%s AND state='running'""",
-        ("queued" if retry else "error", f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}", delay, task["version"]),
+        ("queued" if retry else "error", not retry, f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}", delay, task["version"]),
     )
     if task["run_id"]:
         settle_run(conn, task["run_id"])

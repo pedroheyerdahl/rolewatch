@@ -31,10 +31,15 @@ NOT_BLOCKED = f"""NOT EXISTS (
 UNACTED = f"""{INBOX_CANDIDATE} AND {NOT_BLOCKED}
              AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"""
 REVIEW_RESULT = """(a.state='review' OR (a.version<>j.current_version AND a.result->>'review_question' IS NOT NULL))"""
+ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT})"
 INBOX_ASSESSMENT = f"""({REVIEW_RESULT}
     OR (a.state='complete' AND a.result->>'outcome' IN ('strong','plausible','needs_review')))"""
 NEEDS_REVIEW = f"{UNACTED} AND {REVIEW_RESULT}"
+ASSESSMENT_UNAVAILABLE = f"""(CASE WHEN {ASSESSED} THEN false ELSE EXISTS (
+    SELECT FROM assessments failed WHERE failed.job_id=j.id AND (failed.state='error' OR failed.had_terminal_failure)
+) END)"""
 TO_REVIEW = f"""{UNACTED} AND ({INBOX_ASSESSMENT} OR j.restore_override IS NOT NULL
+    OR {ASSESSMENT_UNAVAILABLE}
     OR (current_assessment.state IN ('queued','running') AND current_assessment.review->>'decision'='accept'))"""
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""

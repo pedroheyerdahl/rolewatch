@@ -31,8 +31,9 @@ from .criteria import (
 from .discovery import suggest_search_targets
 from .invitation_email import send_invitation_email
 from .paid_usage import PaidUsageLimit
-from .queues import (APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH,
-                     NEEDS_REVIEW, NOT_BLOCKED, REVIEW_RESULT, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
+from .queues import (APPLICATIONS, ASSESSED, ASSESSMENT_UNAVAILABLE, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
+                     INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED,
+                     SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, SCREENING_BUDGET_DEFERRED,
                     SCREENING_CALLS_USED, STATUSES, UNDONE_DECISION_EVENTS, WorkspaceBlocked,
@@ -99,7 +100,7 @@ async def provider_budget_exhausted(request: Request, exc: PaidUsageLimit):
 
 @app.exception_handler(screening_runs.RunControlError)
 async def run_control_error(_request: Request, exc: screening_runs.RunControlError):
-    status = {"not_found": 404, "conflict": 409, "worker_unavailable": 503}[exc.reason]
+    status = {"not_found": 404, "conflict": 409}[exc.reason]
     return JSONResponse(status_code=status, content={"detail": str(exc)})
 
 
@@ -232,6 +233,7 @@ def session_access(request: Request):
 
 QUEUE_FILTERS = {"review": TO_REVIEW, "applications": APPLICATIONS, "screened_out": SCREENED_OUT,
                  "skipped": SKIPPED, "all": VISIBLE}
+ASSESSMENT_UNAVAILABLE_LABEL = "Assessment unavailable"
 JOB_ORDER = """
     newest_at DESC NULLS LAST, fit_rank DESC NULLS LAST,
     queue_date DESC NULLS LAST, job_date DESC NULLS LAST, id
@@ -260,7 +262,6 @@ SKIP_REASON = f"""(
 )"""
 SALARY = """CASE WHEN lower(trim(j.posting->>'salary')) NOT IN ('', 'not disclosed', 'undisclosed')
               THEN j.posting->>'salary' END"""
-ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT})"
 ASSESSED_RESULT = f"(CASE WHEN {ASSESSED} THEN a.result END)"
 ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
@@ -312,11 +313,13 @@ JOB_CARD_COLUMNS = f"""
        j.id,j.title,j.company,j.url,work_location.location,
        {SALARY} AS salary,j.status,j.next_action, {CLOSED_STAGE} AS closed_at_stage,
        j.posting->>'application_url' AS application_url,
-       CASE WHEN a.version=j.current_version AND a.state IN ('queued','running','error') THEN a.state
+       CASE WHEN {ASSESSMENT_UNAVAILABLE} THEN 'error'
+            WHEN a.version=j.current_version AND a.state IN ('queued','running') THEN a.state
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
        CASE WHEN {ASSESSED_RESULT} IS NOT NULL OR {LOCATION_SCOPE} IN ('eligible','excluded') THEN jsonb_build_object(
             'role', {ROLE_FIT}, 'requirements', {REQUIREMENTS_FIT}, 'location', {LOCATION_FIT}, 'pay', {PAY_FIT}) END AS fit,
-       COALESCE(a.result->>'reason', a.error, CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
+       COALESCE({ASSESSED_RESULT}->>'reason',
+                CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
        COALESCE(a.state='review' AND a.version=j.current_version, false) AS review_pending,
        COALESCE(({SCREENED_OUT}), false) AS screened_out,
        (j.restore_override IS NOT NULL) AS restored, j.current_version AS version,
@@ -332,7 +335,8 @@ def job_filters(status: list[str] = Query(default=[]),
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
                 days: Literal["7", "30"] | None = None):
-    if any(value not in (*READABLE_STATUSES, "Ready to review", "Needs review", "Restored", "Screened out") for value in status):
+    if any(value not in (*READABLE_STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
+                         ASSESSMENT_UNAVAILABLE_LABEL) for value in status):
         raise HTTPException(422, "Unknown job status")
     return {"status": status, "title": title, "place": place,
             "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility}
@@ -349,7 +353,8 @@ def job_choices(params, *, ordered: bool = False):
     return f"""
         entries AS (
             SELECT j.id, j.title,
-                CASE WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
+                CASE WHEN %(queue)s='review' AND {ASSESSMENT_UNAVAILABLE} THEN '{ASSESSMENT_UNAVAILABLE_LABEL}'
+                     WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
                      WHEN %(queue)s='screened_out' THEN 'Screened out'
                      WHEN {NEEDS_REVIEW} THEN 'Needs review'
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
@@ -626,6 +631,7 @@ def review(job_id: str, request: ReviewRequest):
     return {"queued": True}
 
 
+# Keep PUT until pilot users have refreshed or closed their pre-#122 tabs.
 @app.put("/api/jobs/{job_id}/application")
 @app.patch("/api/jobs/{job_id}/application")
 def application(job_id: str, request: ApplicationRequest):
@@ -711,8 +717,7 @@ def run(request: RunRequest):
 @app.put("/api/runs/{run_id}/screening")
 def set_screening_paused(run_id: UUID, control: ScreeningControl):
     with db() as conn:
-        screening_runs.set_screening_paused(conn, run_id, control.paused,
-                                            check_worker_ready=control.paused and pilot_enabled())
+        screening_runs.set_screening_paused(conn, run_id, control.paused)
     return {"paused": control.paused}
 
 
@@ -1111,7 +1116,8 @@ def public_profile(data):
 @app.get("/api/profile")
 def profile():
     with db() as conn:
-        return public_profile(profile_data(conn))
+        saved = profile_data(conn)
+        return public_profile({**saved, "facts": resume.profile_facts(saved)})
 
 
 @app.put("/api/profile")
@@ -1119,12 +1125,17 @@ def update_profile(profile: Profile):
     languages = sorted({language.strip().casefold() for language in profile.languages if language.strip()})
     with db() as conn:
         old = profile_data(conn, lock=True)
+        active_ids = {fact["id"] for fact in resume.profile_facts(old)}
+        retired = {(fact["id"], fact["text"]) for fact in old["facts"] if fact["id"] not in active_ids}
         saved = {**old, "facts": profile.model_dump()["facts"], "languages": languages}
         for key in ("work_history", "education", "certifications"):
             rows = getattr(profile, key)
             if rows is not None:
                 saved[key] = [row.model_dump() for row in rows]
         saved["facts"] = resume.profile_facts(saved)
+        # An older client can resubmit a duplicate after editing its structured source.
+        if any((fact["id"], fact["text"]) in retired for fact in saved["facts"]):
+            raise HTTPException(409, "Refresh Profile and apply your edits again to update older screening notes.")
         update_skill_gaps(saved, profile.missing_skills)
         save_profile(conn, saved)
     return public_profile(saved)

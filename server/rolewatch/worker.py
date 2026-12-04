@@ -4,7 +4,6 @@ import os
 import time
 from collections import defaultdict
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
-from contextlib import contextmanager
 from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -31,7 +30,7 @@ from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
-from .store import (POLICY, CheckpointPool, bind_connection_pool, bind_workspace, check_run_cancelled,
+from .store import (POLICY, CheckpointPool, WorkerOwnershipLost, bind_connection_pool, bind_workspace, check_run_cancelled,
                     connection_pool, db, digest, enqueue_run,
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
                     record_presence, record_requisition_absences, require_workspace_schema, reserve_screening_usage,
@@ -423,21 +422,10 @@ def prune_checkpoints(conn):
     """, (CHECKPOINT_PRUNE_BATCH_SIZE,)).fetchone()["threads"]
 
 
-@contextmanager
-def turn_connection(ownership):
-    if ownership is None:
-        with db() as conn:
-            yield conn
-    else:
-        # Use the session holding the advisory lock so a lost lock prevents more work.
-        with ownership.transaction():
-            yield ownership
-
-
-def check_schedule(state: WorkerState, now: datetime, tick: float, *, ownership=None):
+def check_schedule(state: WorkerState, now: datetime, tick: float):
     if tick < state.next_check:
         return
-    with turn_connection(ownership) as conn:
+    with db() as conn:
         checkpoint_threads_pruned = prune_checkpoints(conn)
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
             (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,
@@ -466,8 +454,8 @@ def prepare_workspace(checkpoints: CheckpointPool):
     PostgresSaver(checkpoints).setup()
 
 
-def work_once(pool, graph_factory=None, *, ownership=None):
-    with turn_connection(ownership) as conn:
+def work_once(pool, graph_factory=None):
+    with db() as conn:
         run, tasks = screening_runs.claim_work(conn)
     token = screening_call_guard.set(reserve_screening_call)
     try:
@@ -562,31 +550,32 @@ def main():
         validate_pilot_limits()
     logging.basicConfig(level=logging.WARNING)
     with ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as pool:
-        if hosted:
-            with (worker_ownership() as ownership,
-                  connection_pool() as connections, bind_connection_pool(connections),
-                  CheckpointPool(screening_runs.CONCURRENT_ASSESSMENTS, hosted=True) as checkpoints,
-                  ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces):
-                dispatcher = PilotDispatcher(pool, workspaces, checkpoints)
-                while True:
-                    ownership.execute("SELECT 1")
-                    dispatcher.dispatch(datetime.now(timezone.utc), time.monotonic())
-                    time.sleep(1)
-        else:
-            while True:
-                try:
-                    with (worker_ownership() as ownership,
-                          CheckpointPool(screening_runs.CONCURRENT_ASSESSMENTS, hosted=False) as checkpoints):
+        while True:
+            try:
+                with (worker_ownership() as ownership,
+                      connection_pool() as connections, bind_connection_pool(connections),
+                      CheckpointPool(screening_runs.CONCURRENT_ASSESSMENTS, hosted=hosted) as checkpoints):
+                    if hosted:
+                        with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces:
+                            dispatcher = PilotDispatcher(pool, workspaces, checkpoints)
+                            while True:
+                                ownership.execute("SELECT 1")
+                                dispatcher.dispatch(datetime.now(timezone.utc), time.monotonic())
+                                time.sleep(1)
+                    else:
                         prepare_workspace(checkpoints)
                         graph_factory = screening_graph_factory(checkpoints)
                         state = WorkerState()
                         while True:
-                            check_schedule(state, datetime.now(timezone.utc), time.monotonic(), ownership=ownership)
-                            if not work_once(pool, graph_factory, ownership=ownership):
+                            check_schedule(state, datetime.now(timezone.utc), time.monotonic())
+                            if not work_once(pool, graph_factory):
                                 time.sleep(1)
-                except Exception as exc:
-                    event("worker_pass_failed", level="error", reason=failure_reason(exc))
-                    time.sleep(5)
+            except Exception as exc:
+                if hosted:
+                    raise
+                reason = "worker_ownership_lost" if isinstance(exc, WorkerOwnershipLost) else failure_reason(exc)
+                event("worker_pass_failed", level="error", reason=reason)
+                time.sleep(5)
 
 
 if __name__ == "__main__":
