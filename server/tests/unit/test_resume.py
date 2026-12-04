@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from rolewatch.criteria import criteria_from
-from rolewatch.resume import ResumeImport, merge, preview, resume_reader
+from rolewatch.resume import ResumeImport, merge, preview
 
 TEXT = """Skills
 • Rust, robotics and machine learning benchmarks
@@ -22,14 +22,14 @@ EVIDENCE = [
 PROFILE = {"facts": [{"id": "manual", "text": "Led a data modeling project."}], "languages": ["english"]}
 
 
-def stub_resume_reader(monkeypatch, **suggestions):
+def stub_resume_model(monkeypatch, **suggestions):
     from rolewatch import resume
 
-    monkeypatch.setattr(resume, "resume_reader", lambda _: SimpleNamespace(invoke=lambda _: suggestions))
+    monkeypatch.setattr(resume, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(invoke=lambda _: suggestions))
 
 
 def test_resume_builder_imports_past_roles_and_explicit_languages(monkeypatch):
-    stub_resume_reader(monkeypatch, work_history=[{"title": "Staff Engineer", "company": "Example Company"}],
+    stub_resume_model(monkeypatch, work_history=[{"title": "Staff Engineer", "company": "Example Company"}],
                        languages=["English", "Portuguese"])
     proposed = preview(PROFILE, TEXT + "\nLanguages: English (fluent), Portuguese, Python\n", "resume.txt")
     assert proposed["work_history"][0]["title"] == "Staff Engineer"
@@ -56,7 +56,7 @@ def test_resume_preview_keeps_grounded_suggestions_when_some_are_unsupported(mon
     source = "Liderei migração usando ClickHouse para relatórios."
     rewrite = "Led a ClickHouse migration for reporting."
 
-    stub_resume_reader(monkeypatch, work_history=[{"title": "Engenheiro de Dados",
+    stub_resume_model(monkeypatch, work_history=[{"title": "Engenheiro de Dados",
                        "responsibilities": [{"source": f"• {source}", "rewrite": rewrite}, *responsibilities]}],
                        skills=["ClickHouse", *skills])
     warning = Mock()
@@ -89,7 +89,7 @@ def test_resume_preview_keeps_responsibilities_across_roles(monkeypatch):
     second_role = [f"Built reports for department {index}." for index in range(1, 22)]
     text = "\n".join(["Staff Engineer", *first_role, "Data Analyst", *second_role])
 
-    stub_resume_reader(monkeypatch, work_history=[
+    stub_resume_model(monkeypatch, work_history=[
         {"title": "Staff Engineer", "responsibilities": [{"source": bullet} for bullet in first_role]},
         {"title": "Data Analyst", "responsibilities": [{"source": bullet} for bullet in second_role]},
     ])
@@ -100,7 +100,7 @@ def test_resume_preview_keeps_responsibilities_across_roles(monkeypatch):
 @pytest.mark.parametrize("rewrite", [None, "", pytest.param("A" * 2001, id="too-long")])
 def test_resume_preview_keeps_source_when_rewrite_is_unavailable_or_invalid(monkeypatch, rewrite):
     source = "Led the move to ClickHouse for reporting and analytics."
-    stub_resume_reader(monkeypatch, work_history=[{"title": "Staff Engineer", "company": "Example Co",
+    stub_resume_model(monkeypatch, work_history=[{"title": "Staff Engineer", "company": "Example Co",
                        "responsibilities": [{"source": source, "rewrite": rewrite}]}])
     proposed = preview(PROFILE, f"Work History\nStaff Engineer | Example Co\n• {source}", "cv.txt")
     role = proposed["work_history"][0]
@@ -144,13 +144,13 @@ def test_reimport_regroups_only_unchanged_legacy_facts_for_accepted_roles(accept
 
 
 def test_resume_skills_are_reviewable_matching_facts_and_refresh_preserves_manual(monkeypatch):
-    stub_resume_reader(monkeypatch, skills=['Python', 'SQL'])
+    stub_resume_model(monkeypatch, skills=['Python', 'SQL'])
     proposed = preview(PROFILE, 'Skills\nPython, SQL', 'cv.txt')
     assert proposed['skills'] == ['Python', 'SQL']
     saved = merge(PROFILE, ResumeImport(filename='cv.txt', skills=['Python', 'SQL']), 'today')
     assert {'Skill: Python', 'Skill: SQL'} <= {f['text'] for f in saved['facts']}
     saved['facts'].append({'id': 'skill-manual-abc', 'text': 'Skill: Rust'})
-    stub_resume_reader(monkeypatch, skills=['SQL'])
+    stub_resume_model(monkeypatch, skills=['SQL'])
     assert preview(saved, 'Skills\nPython, SQL', 'new.txt')['skills'] == ['Python', 'SQL']
     refreshed = merge(saved, ResumeImport(filename='new.txt', skills=['SQL']), 'tomorrow')
     assert {f['text'] for f in refreshed['facts']} == {'Led a data modeling project.', 'Skill: SQL', 'Skill: Rust'}
@@ -188,7 +188,7 @@ def test_docx_reader_preserves_tabs_and_line_breaks():
 
 def test_structured_resume_import_projects_and_updates_work(monkeypatch):
     text = '''Skills\nPython, Apache Flink, SQL\nExperience\nStaff Engineer | Example Company | 2020 - 2024\n• Built production retrieval services and\n  shipped a hybrid search API.\nEducation\nBSc Computer Science | Example University | 2015 - 2019\nCertifications\nCloud Certificate | Example Institute | 2020\n'''
-    stub_resume_reader(monkeypatch, skills=['Python', 'Apache Flink', 'SQL'],
+    stub_resume_model(monkeypatch, skills=['Python', 'Apache Flink', 'SQL'],
                        work_history=[{'title': 'Staff Engineer', 'company': 'Example Company', 'period': '2020 - 2024',
                                       'responsibilities': [{'source': EVIDENCE[0]}]}],
                        education=[{'name': 'BSc Computer Science', 'organization': 'Example University', 'period': '2015 - 2019'}],
@@ -258,7 +258,7 @@ def test_model_import_grounds_each_field_and_keeps_valid_portuguese_nursing_reco
             'Educação: Enfermagem | Universidade Federal\n'
             'Certificação: Suporte Avançado de Vida | Conselho de Enfermagem\n'
             'Idiomas: Português\nHabilidades: Node.js, triagem')
-    stub_resume_reader(monkeypatch,
+    stub_resume_model(monkeypatch,
                     work_history=[{'title': 'Enfermeira Registrada', 'company': 'Hospital Central',
                     'location': 'Mars', 'period': '2020 - 2024',
                     'responsibilities': [{'source': 'Coordenei o cuidado de pacientes em terapia intensiva.'},
@@ -288,18 +288,20 @@ def test_profile_facts_include_saved_work_history_details():
 
 @pytest.mark.parametrize("legacy_models", [False, True])
 def test_resume_preview_uses_repository_model(monkeypatch, legacy_models):
-    from rolewatch import config, resume
+    from rolewatch import config, paid_usage, resume
 
     class Model:
-        def with_structured_output(self, schema):
-            assert schema is resume.ResumeSuggestions
+        def with_structured_output(self, schema, *, include_raw):
+            assert schema is resume.ResumeSuggestions and not include_raw
             return self
 
-        def invoke(self, _messages):
+        def invoke(self, messages):
+            assert messages[-1] == ("human", "Skills: SQL")
             return {"skills": ["SQL"]}
 
-    def connect(name, **_options):
+    def connect(name, **options):
         assert name == config.RESUME_REVIEW_MODEL
+        assert options == {"timeout": 40, "max_retries": 0, "reasoning_effort": "none"}
         return Model()
 
     if legacy_models:
@@ -308,19 +310,6 @@ def test_resume_preview_uses_repository_model(monkeypatch, legacy_models):
     else:
         monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
         monkeypatch.delenv("ROLEWATCH_RESUME_MODEL", raising=False)
-    monkeypatch.setattr(resume, "resume_reader", resume_reader.__wrapped__)
-    monkeypatch.setattr(resume, "init_chat_model", connect)
+    monkeypatch.setattr(resume, "structured_model", paid_usage.structured_model.__wrapped__)
+    monkeypatch.setattr(paid_usage, "init_chat_model", connect)
     assert preview(PROFILE, "Skills: SQL", "cv.txt")["skills"] == ["SQL"]
-
-
-def test_resume_reader_disables_reasoning_for_luna(monkeypatch):
-    from types import SimpleNamespace
-
-    from rolewatch import resume
-
-    def connect(name, **options):
-        assert options == {"timeout": 40, "max_retries": 0, "reasoning_effort": "none"}
-        return SimpleNamespace(with_structured_output=lambda schema: schema)
-
-    monkeypatch.setattr(resume, "init_chat_model", connect)
-    assert resume_reader.__wrapped__("openai:gpt-6-luna") is resume.ResumeSuggestions

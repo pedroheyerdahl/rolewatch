@@ -2,11 +2,13 @@ from contextlib import nullcontext
 import json
 from unittest.mock import Mock
 
+import httpx
 from fastapi.testclient import TestClient
+from openai import APITimeoutError
 from psycopg import OperationalError
 import pytest
 
-from rolewatch import api, telemetry
+from rolewatch import api, discovery, telemetry
 
 REQUEST_ID = "f7e62e72-3141-4f17-9fb8-fc2581331244"
 
@@ -27,6 +29,30 @@ def test_api_validation_logs_safe_reason_and_propagates_request_id(capsys):
     assert event["reason"] == "validation_error"
 
 
+@pytest.mark.parametrize("reason", ["timeout", "validation_error"])
+def test_search_suggestions_logs_one_failed_stage(monkeypatch, capsys, reason):
+    model = Mock()
+    if reason == "timeout":
+        model.invoke.side_effect = APITimeoutError(request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
+    else:
+        model.invoke.return_value = {"parsed": None}
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(api, "db", nullcontext)
+    monkeypatch.setattr(api, "profile_data", lambda _: {"facts": [{"id": "skill-python", "text": "Skill: Python"}]})
+    monkeypatch.setattr(discovery, "structured_model", lambda *_args, **_kwargs: model)
+
+    response = TestClient(api.app).post("/api/profile/work-suggestions", json={"prompt": "Focus on data engineering"},
+                                        headers={"x-request-id": REQUEST_ID})
+
+    assert response.status_code == 502
+    model.invoke.assert_called_once()
+    event, = [record for record in map(json.loads, capsys.readouterr().out.splitlines())
+              if record["message"] == "stage_completed"]
+    assert (event["stage"], event["outcome"], event["reason"], event["request_id"]) == (
+        "search_suggestions", "error", reason, REQUEST_ID,
+    )
+
+
 def test_resume_preview_logs_rejected_suggestion_without_document_text(monkeypatch, capsys):
     title = "Data Engineer"
     source = "Built a scheduled reporting pipeline in Python."
@@ -37,7 +63,7 @@ def test_resume_preview_logs_rejected_suggestion_without_document_text(monkeypat
     ]}], "skills": ["Python"]}
     monkeypatch.setattr(api, "db", nullcontext)
     monkeypatch.setattr(api, "profile_data", lambda _: {"facts": [], "languages": []})
-    monkeypatch.setattr(api.resume, "resume_reader", lambda _: reader)
+    monkeypatch.setattr(api.resume, "structured_model", lambda *_a, **_kw: reader)
 
     response = TestClient(api.app).post("/api/profile/resume/preview", content=f"{title}\n{source}",
                                         headers={"content-type": "text/plain", "x-request-id": REQUEST_ID})

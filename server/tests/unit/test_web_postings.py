@@ -51,7 +51,7 @@ def test_page_verification_requires_literal_evidence_and_a_careers_link_path(mon
             Opening(page=5, **(good | {"career_path": [PageLink(page=1, link=0)]})),
         ])
 
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read))
+    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(invoke=read))
     found = verify_pages({url: LivePage(url, *content) for url, content in pages.items()}).postings
     assert list(found) == [posting_url]
     assert found[posting_url]["application_url"] == apply_url
@@ -67,7 +67,7 @@ def test_model_closure_requires_literal_quote(monkeypatch):
         SimpleNamespace(page=0, quote="We have filled this position."),
         SimpleNamespace(page=1, quote="This position is closed."),
     ])
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=lambda _: findings))
+    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(invoke=lambda _: findings))
     result = verify_pages({url: LivePage(url, *content) for url, content in pages.items()})
     assert result.postings == {}
     assert result.closures == {"https://acme.com/jobs/42": "We have filled this position."}
@@ -79,7 +79,7 @@ def test_conflicting_closure_and_opening_preserves_existing_presence(monkeypatch
     text = "Acme Data Engineer. Build data pipelines. Apply now. We have filled this position."
     finding = Opening(page=0, title="Data Engineer", employer="Acme", duty="Build data pipelines",
                       apply="Apply now", application_link=None, location=None)
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=lambda _: Openings(
+    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(invoke=lambda _: Openings(
         openings=[finding], closures=[web_postings.Closure(page=0, quote="We have filled this position.")]
     )))
     result = verify_pages({url: LivePage(url, text, "Data Engineer | Acme")})
@@ -91,7 +91,7 @@ def test_page_reader_follows_public_links_to_an_exact_ats_requisition(monkeypatc
     url = "https://career-reposts.com/data-engineer"
     opening = "https://jobs.ashbyhq.com/employer/req"
     page = LivePage(url, f"[Malformed](https://[bad) [Private](//127.0.0.1/job) [Opening]({opening})", "Repost")
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=lambda _: Openings(
+    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(invoke=lambda _: Openings(
         openings=[], follow=[PageLink(page=1, link=0), PageLink(page=0, link=1), PageLink(page=0, link=0)],
     )))
     visits = []
@@ -123,7 +123,7 @@ def test_branded_same_host_careers_index_can_link_to_the_publisher_opening(monke
     finding = Opening(page=2, title="Data Engineer", employer="Nordic Widgets", duty="Build data pipelines",
                       location=None, apply=None, application_link=None, publisher_page=0,
                       publisher_quote="Nordic Widgets makes scientific equipment.", career_path=[PageLink(page=1, link=0)])
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(
+    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(
         invoke=lambda _: Openings(openings=[finding])))
     publisher = verify_pages(pages).postings[opening]["raw"]["publisher"]
     assert publisher["homepage"] == home
@@ -144,7 +144,7 @@ def test_branded_careers_subdomain_can_link_to_publisher_opening(monkeypatch):
                       location=None, apply=None, application_link=None, publisher_page=0,
                       publisher_quote="Nordic Widgets makes scientific equipment.",
                       career_path=[PageLink(page=1, link=0)])
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(
+    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(
         invoke=lambda _: Openings(openings=[finding])))
 
     assert opening in verify_pages(pages).postings

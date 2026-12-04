@@ -1,15 +1,14 @@
 """Exa search and live page retrieval."""
 import json
 import math
-import os
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
 from urllib.request import Request
 
+from .config import exa_api_key
 from .paid_usage import PaidUsageLimit, record_usage, reserve_call
 from .source_http import OPENER
 from .telemetry import stage, event
-from .web_postings import LivePage, PageRedirect, public_url
+from .web_postings import LivePage, PageRedirect, host_of, public_url
 
 
 class ExaError(RuntimeError):
@@ -24,7 +23,7 @@ class ContentsError(ExaError, OSError):
 
 def post(endpoint, payload, error_type=ExaError):
     """Post to a fixed Exa endpoint, with shared limits and failure handling."""
-    key = os.getenv("EXA_API_KEY", "").strip()
+    key = exa_api_key()
     if not key:
         raise error_type("Set EXA_API_KEY in .env and recreate the worker.", stop=True)
     request = Request(f"https://api.exa.ai/{endpoint}", data=json.dumps(payload).encode(),
@@ -84,8 +83,7 @@ def get_live_pages(urls: list[str]) -> dict[str, LivePage | PageRedirect | None]
         fetched = public_url(item.get("url"))
         if not fetched:
             continue
-        requested, returned = urlsplit(original), urlsplit(fetched)
-        if returned.hostname.removeprefix("www.") != requested.hostname.removeprefix("www."):
+        if host_of(fetched) != host_of(original):
             # A different host is a new lead. Its text cannot stand in for the requested page.
             pages[original] = PageRedirect(fetched)
             continue
