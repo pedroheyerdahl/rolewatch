@@ -476,43 +476,62 @@ class WorkerState:
     ready: bool = False
 
 
-def prune_completed_checkpoints(conn):
-    # A completed assessment has its final result in assessments. Other states may still resume.
-    conn.execute("""
-        WITH finished AS (
+def prune_checkpoints(conn):
+    # Completed results are saved separately. A stopped screening can replay startup from its saved input.
+    # Step 1 ends at the deterministic gate. Pending writes can already contain later model results.
+    return conn.execute("""
+        WITH prunable AS (
             SELECT a.version FROM assessments a
-            WHERE a.state='complete' AND a.result IS NOT NULL
-              AND EXISTS (SELECT FROM checkpoints c WHERE c.thread_id=a.version)
+            WHERE EXISTS (SELECT FROM checkpoints c WHERE c.thread_id=a.version)
+              AND (
+                  (a.state='complete' AND a.result IS NOT NULL)
+                  OR (a.state IN ('cancelled','superseded') AND a.review IS NULL
+                      AND NOT EXISTS (
+                          SELECT FROM checkpoints c WHERE c.thread_id=a.version AND (
+                              c.checkpoint_ns<>'' OR
+                              (c.metadata->'step' IN ('-1'::jsonb,'0'::jsonb,'1'::jsonb)) IS NOT TRUE
+                          )
+                      )
+                      AND NOT EXISTS (
+                          SELECT FROM checkpoint_writes w WHERE w.thread_id=a.version AND w.channel NOT IN (
+                              'input','branch:to:gate','branch:to:assess','__error__'
+                          )
+                      )
+                  )
+              )
             ORDER BY a.version
             LIMIT %s
             FOR UPDATE OF a SKIP LOCKED
         ), deleted_writes AS (
-            DELETE FROM checkpoint_writes w USING finished f WHERE w.thread_id=f.version
+            DELETE FROM checkpoint_writes w USING prunable p WHERE w.thread_id=p.version
         ), deleted_blobs AS (
-            DELETE FROM checkpoint_blobs b USING finished f WHERE b.thread_id=f.version
+            DELETE FROM checkpoint_blobs b USING prunable p WHERE b.thread_id=p.version
+        ), deleted_checkpoints AS (
+            DELETE FROM checkpoints c USING prunable p WHERE c.thread_id=p.version RETURNING c.thread_id
         )
-        DELETE FROM checkpoints c USING finished f WHERE c.thread_id=f.version
-    """, (CHECKPOINT_PRUNE_BATCH_SIZE,))
+        SELECT count(DISTINCT thread_id) AS threads FROM deleted_checkpoints
+    """, (CHECKPOINT_PRUNE_BATCH_SIZE,)).fetchone()["threads"]
 
 
 def check_schedule(state: WorkerState, now: datetime, tick: float):
     if tick < state.next_check:
         return
     with db() as conn:
-        prune_completed_checkpoints(conn)
+        checkpoint_threads_pruned = prune_checkpoints(conn)
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
             (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,
             (SELECT max(finished_at) FROM runs WHERE kind='search' AND state='complete') AS last_successful_search_at,
             EXTRACT(EPOCH FROM now()-min(created_at))*1000 AS oldest_run_ms
             FROM runs WHERE state='queued'
         """).fetchone()
-        last_success = backlog["last_successful_search_at"]
-        event("worker_heartbeat", queued_runs=backlog["queued_runs"], queued_assessments=backlog["queued_assessments"],
-              last_successful_search_at=last_success.isoformat() if last_success else None,
-              queue_age_ms=round(backlog["oldest_run_ms"]) if backlog["oldest_run_ms"] is not None else None)
         rule = search_rule(conn, lock=True)
         if rule and search_setup_error(saved_criteria(conn)) is None:
             scheduled_run(conn, now, rule)
+    last_success = backlog["last_successful_search_at"]
+    event("worker_heartbeat", queued_runs=backlog["queued_runs"], queued_assessments=backlog["queued_assessments"],
+          last_successful_search_at=last_success.isoformat() if last_success else None,
+          queue_age_ms=round(backlog["oldest_run_ms"]) if backlog["oldest_run_ms"] is not None else None,
+          checkpoint_threads_pruned=checkpoint_threads_pruned)
     state.next_check = tick + 30
 
 

@@ -156,15 +156,32 @@ existing records behave until then.
 
 ## Backups and recovery
 
-Railway uploads rotating daily PostgreSQL backups. Before changing or removing
-important data, check the latest upload and use
-`pg_restore --exit-on-error --no-owner --no-privileges` to restore it into a
-disposable PostgreSQL database outside production. Verify a workspace, a known
-posting, and its application history. Remove the test database and record
-the archive date and outcome.
+The Railway backup service uploads rotating daily PostgreSQL dumps. Use its
+`Verified backup` log to confirm the latest upload and check for backups older
+than 26 hours. Each month and before changing or removing important data,
+download the latest verified dump to a private temporary directory and run
+`sh ops/backup/verify-restore.sh --require-history /path/to/rolewatch.dump`.
+The command requires a local Docker Unix socket and restores into an isolated,
+disposable PostgreSQL 16 container. Use `--require-history` for production
+backups with known application history. For a new workspace, omit it to
+report what the backup contains even if nobody has applied yet. Record the
+archive date and result, then remove the downloaded dump.
 
 Fix schema errors with a forward migration. When restoring production, account
 for writes made after the backup.
+
+## Database maintenance
+
+Watch the production `db-volume` chart in Railway and investigate when usage
+reaches 75% of capacity. Each week, run
+[`ops/database-health.sql`](../ops/database-health.sql) with
+`psql -X -qAt -f ops/database-health.sql` against the database used by the API.
+Use an operator connection with permission to list WAL files. Compare volume
+usage, WAL bytes, and the largest table sizes with last week. The report groups
+workspace tables by name and includes indexes, TOAST, estimated dead rows,
+the oldest and newest recorded autovacuum, and the number of tables with no
+recorded autovacuum. Use [worker heartbeats](OBSERVABILITY.md) to check whether
+checkpoint pruning is keeping up.
 
 ## Workspaces
 
