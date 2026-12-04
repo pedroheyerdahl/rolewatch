@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from threading import Event
 from time import monotonic, sleep
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -12,7 +13,7 @@ from psycopg import OperationalError
 from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs
-from rolewatch import api, graph, store, worker
+from rolewatch import api, discovery, graph, store, worker
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
@@ -25,26 +26,43 @@ def disconnect_worker_ownership():
         assert stopped["terminated"]
 
 
-def test_local_worker_reacquires_ownership_after_database_disconnect(disposable_database, monkeypatch, capsys):
-    sleep = Mock()
-    monkeypatch.setattr(worker.time, "sleep", sleep)
+def test_local_worker_rejects_stale_claim_and_reacquires_ownership(disposable_database, monkeypatch, capsys):
+    def check_queued(_delay):
+        run, = client.get("/api/runs").json()
+        assert (run["id"], run["phase"]) == (run_id, "queued")
 
-    def disconnect_then_stop(ownership, **_):
+    backoff = Mock(side_effect=check_queued)
+    work_once = worker.work_once
+
+    def disconnect_before_claim(pool, graph_factory):
         with store.db() as observer:
             assert not observer.execute("SELECT pg_try_advisory_lock(%s) AS acquired",
                                         (store.WORKER_OWNERSHIP_LOCK,)).fetchone()["acquired"]
-        if sleep.called:
-            raise KeyboardInterrupt
-        disconnect_worker_ownership()
-        ownership.execute("SELECT 1")
+        if not backoff.called:
+            disconnect_worker_ownership()
+        assert work_once(pool, graph_factory)
+        raise KeyboardInterrupt
 
-    monkeypatch.setattr(screening_runs, "claim_work", disconnect_then_stop)
-    with pytest.raises(KeyboardInterrupt):
-        worker.main()
-    sleep.assert_called_once_with(5)
-    failure, = [entry for entry in map(json.loads, capsys.readouterr().out.splitlines())
-                if entry["message"] == "worker_pass_failed"]
-    assert (failure["level"], failure["reason"]) == ("error", "database_error")
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    monkeypatch.setattr(discovery, "hacker_news", lambda _: ([], 0, []))
+    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=monotonic, sleep=backoff))
+    monkeypatch.setattr(worker, "work_once", disconnect_before_claim)
+    with TestClient(api.app) as client:
+        with store.db() as conn:
+            store.save_profile(conn, DEMO_PROFILE)
+        response = client.post("/api/runs", json={"kind": "search"})
+        assert response.status_code == 202
+        run_id = response.json()["id"]
+
+        with pytest.raises(KeyboardInterrupt):
+            worker.main()
+
+        backoff.assert_called_once_with(5)
+        failure, = [entry for entry in map(json.loads, capsys.readouterr().out.splitlines())
+                    if entry["message"] == "worker_pass_failed"]
+        assert (failure["level"], failure["reason"]) == ("error", "worker_ownership_lost")
+        run, = client.get("/api/runs").json()
+        assert (run["id"], run["phase"]) == (run_id, "ready")
 
 
 def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monkeypatch):
