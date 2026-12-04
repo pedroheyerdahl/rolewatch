@@ -157,6 +157,8 @@ def _initialize_pilot(conn):
             email text PRIMARY KEY, accepted_by text REFERENCES rolewatch_control.workspaces(auth_subject));
         CREATE TABLE IF NOT EXISTS rolewatch_control.invite_requests (
             email text PRIMARY KEY, requested_at timestamptz NOT NULL DEFAULT now());
+        ALTER TABLE rolewatch_control.invitations ADD COLUMN IF NOT EXISTS email_sent_at timestamptz;
+        ALTER TABLE rolewatch_control.invite_requests ADD COLUMN IF NOT EXISTS declined_at timestamptz;
         CREATE TABLE IF NOT EXISTS rolewatch_control.migration_targets (version integer PRIMARY KEY);
         ALTER TABLE rolewatch_control.workspaces
             ADD COLUMN IF NOT EXISTS email text,
@@ -210,6 +212,18 @@ def record_invite_request(email: str):
         conn.execute("""
             INSERT INTO rolewatch_control.invite_requests (email) VALUES (%s) ON CONFLICT DO NOTHING
         """, (email,))
+
+
+def decline_invite_request(email: str) -> bool:
+    email = _normalize_invite_email(email)
+    with db() as conn:
+        conn.execute(WORKSPACE_SCHEMA_LOCK)
+        return bool(conn.execute("""
+            UPDATE rolewatch_control.invite_requests r SET declined_at=COALESCE(r.declined_at, now())
+            WHERE r.email=%s
+              AND NOT EXISTS (SELECT 1 FROM rolewatch_control.invitations i WHERE i.email=r.email)
+              AND NOT EXISTS (SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=r.email)
+        """, (email,)).rowcount)
 
 
 def allow_workspace_email(email: str, *, initialize_pilot: bool = True) -> dict[str, str | UUID]:
@@ -541,8 +555,11 @@ def _select_workspace(conn, workspace_id: UUID):
 
 def pilot_control_schema_ready(conn) -> bool:
     return conn.execute(
-        "SELECT to_regclass('rolewatch_control.workspace_admin_actions') IS NOT NULL "
-        "AND to_regclass('rolewatch_control.invite_requests') IS NOT NULL AS ready",
+        """SELECT to_regclass('rolewatch_control.workspace_admin_actions') IS NOT NULL
+           AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('rolewatch_control.invite_requests')
+                       AND attname='declined_at' AND NOT attisdropped)
+           AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('rolewatch_control.invitations')
+                       AND attname='email_sent_at' AND NOT attisdropped) AS ready""",
     ).fetchone()["ready"]
 
 

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${heading}</title>
+  <style>
+    @media only screen and (max-width: 600px) {
+      .outer { padding: 16px !important; }
+      .content { padding: 28px 24px !important; }
+      .heading { font-size: 29px !important; }
+    }
+  </style>
+</head>
+<body style="margin:0;padding:0;background:#eff7f1;color:#171c26;font-family:'DM Sans',Arial,sans-serif;">
+  <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">${preheader}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#eff7f1">
+    <tr>
+      <td class="outer" align="center" style="padding:40px 24px;">
+        <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff"
+          style="max-width:600px;border:1px solid #dce1e7;border-radius:16px;">
+          <tr>
+            <td class="content" style="padding:40px 48px;">
+              <table role="presentation" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td valign="middle"><img src="cid:rolewatch-logo" alt="" width="34" height="34" style="display:block;border:0;"></td>
+                  <td valign="middle" style="padding-left:9px;font-family:'Exo 2',Arial,sans-serif;font-size:23px;font-weight:700;letter-spacing:-0.5px;color:#174b38;">Rolewatch</td>
+                </tr>
+              </table>
+              <h1 class="heading" style="margin:34px 0 14px;font-size:36px;font-weight:700;line-height:1.15;letter-spacing:-0.8px;">${heading}</h1>
+              <p style="margin:0 0 24px;font-size:16px;line-height:1.6;">${body}</p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td align="center" bgcolor="#206048" style="border-radius:10px;mso-padding-alt:14px 22px;">
+                    <a href="${signup_url}" style="display:block;padding:14px 22px;border-radius:10px;font-size:16px;line-height:22px;font-weight:700;background-color:#206048;color:#ffffff;text-decoration:none;mso-padding-alt:0;">${action}</a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:14px 0 0;font-size:14px;line-height:1.55;color:#535d6b;">${instruction}</p>
+              <p style="margin:26px 0 0;padding-top:20px;border-top:1px solid #dce1e7;font-size:13px;line-height:1.55;color:#535d6b;">${footer}</p>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

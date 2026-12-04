@@ -72,11 +72,16 @@ async function signIn(page, baseURL) {
   const startPath = await page
     .getByRole('link', { name: 'Continue with Google' })
     .getAttribute('href');
+  await finishAuth(page, baseURL, startPath, 'sign-in');
+}
+
+async function finishAuth(page, baseURL, startPath, screenHint) {
   const start = await page.request.get(startPath, { maxRedirects: 0 });
   expect(start.status()).toBe(307);
   const authorization = new URL(start.headers().location);
   const callback = new URL('/auth/callback', baseURL);
   expect(authorization.searchParams.get('redirect_uri')).toBe(callback.href);
+  expect(authorization.searchParams.get('screen_hint')).toBe(screenHint);
   const state = authorization.searchParams.get('state');
   expect(state).toBeTruthy();
   callback.searchParams.set('state', state);
@@ -90,6 +95,11 @@ test('successful sign-in lands in the workspace', async ({ page, baseURL }) => {
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
 
+test('the invitation link opens sign-up and lands in the workspace', async ({ page, baseURL }) => {
+  await finishAuth(page, baseURL, '/auth/start?mode=sign-up', 'sign-up');
+  await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+});
+
 test('a saved invitation stays visible while the API is on the previous release', async ({
   page,
   baseURL,
@@ -99,7 +109,7 @@ test('a saved invitation stays visible while the API is on the previous release'
   let overviewReads = 0;
   await page.route(workspaces, async (route) => {
     const response = await route.fetch();
-    const { pending_invitations, ...previousRelease } = await response.json();
+    const { pending_invitations, emailed_invitations, ...previousRelease } = await response.json();
     previousRelease.providers.openai.calls = ++overviewReads;
     await route.fulfill({ response, json: previousRelease });
   });
@@ -127,7 +137,11 @@ test('a saved invitation stays visible while the API is on the previous release'
   await expect(pending.getByText(email, { exact: true })).toBeVisible();
 });
 
-test('a visitor’s request can be approved from Pilot Admin', async ({ page, baseURL }) => {
+test('a visitor’s request can be approved and emailed from Pilot Admin', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   const email = `request-${Date.now()}@example.test`;
   await page.goto('/sign-in');
   await page.getByRole('link', { name: 'Request an invite' }).click();
@@ -147,11 +161,52 @@ test('a visitor’s request can be approved from Pilot Admin', async ({ page, ba
   await approve.click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
   await expect(dialog.getByRole('textbox', { name: 'Google account email' })).toHaveValue(email);
-  await dialog.getByRole('button', { name: 'Create invitation' }).click();
+  await dialog.getByRole('button', { name: 'Approve and email' }).click();
   await expect(approve).toHaveCount(0);
   const pending = page.getByRole('region', { name: 'Pending invitations' });
   await expect(pending.getByText(email, { exact: true })).toBeVisible();
+  await expect(pending.getByRole('listitem').filter({ hasText: email })).toContainText(
+    'Email sent',
+  );
   await expect(pending.getByRole('button', { name: 'Copy invite link' })).toBeVisible();
+});
+
+test('Pilot Admin can decline a request', async ({ page, baseURL }) => {
+  const email = `decline-${Date.now()}@example.test`;
+  await page.goto('/sign-in');
+  await page.getByRole('link', { name: 'Request an invite' }).click();
+  await page.getByRole('textbox', { name: 'Google account email' }).fill(email);
+  await page.getByRole('button', { name: 'Submit request' }).click();
+  await expect(page.getByRole('status')).toContainText('Request received.');
+
+  await signIn(page, baseURL);
+  await page.goto('/admin');
+  const requests = page.getByRole('region', { name: 'Invite requests' });
+  await requests.getByRole('button', { name: `Decline ${email}` }).click();
+  await expect(requests.getByRole('status')).toHaveText('Request declined.');
+  await expect(requests.getByText(email, { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.reload();
+  await expect(requests).toBeVisible();
+  await expect(requests.getByText(email, { exact: true })).toHaveCount(0);
+});
+
+test('Pilot Admin can retry a failed invitation email', async ({ page, baseURL }) => {
+  await signIn(page, baseURL);
+  await page.goto('/admin');
+  const email = `retry-${Date.now()}@example.test`;
+  await page.getByRole('button', { name: 'Invite user' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Invite user' });
+  await dialog.getByRole('textbox', { name: 'Google account email' }).fill(email);
+  await dialog.getByRole('button', { name: 'Approve and email' }).click();
+
+  const pending = page.getByRole('region', { name: 'Pending invitations' });
+  const earlier = pending.getByRole('listitem').filter({ hasText: email });
+  await expect(pending.getByRole('alert')).toContainText(email);
+  await expect(earlier).toContainText('Email not sent');
+  await page.reload();
+  await earlier.getByRole('button', { name: `Send email to ${email}` }).click();
+  await expect(earlier).toContainText('Email sent');
 });
 
 test('Railway returns 503 when WorkOS is disabled', async ({ request }) => {
