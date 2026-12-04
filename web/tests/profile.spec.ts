@@ -79,6 +79,10 @@ test('shows résumé save progress and keeps the selected file when review is ca
       page.getByRole('status').filter({ hasText: 'Saving résumé details' }),
     ).toBeVisible();
     await expect(submit).toBeDisabled();
+    await expect(submit).toHaveCSS('opacity', '0.55');
+    const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(cancel).toBeDisabled();
+    await expect(cancel).toHaveCSS('opacity', '1');
   } finally {
     releaseSave();
   }

@@ -9,18 +9,26 @@ export function Chip({
   removeLabel,
   onRemove,
   disabled,
+  busy,
   listItem = false,
 }: {
   label: string;
   removeLabel: string;
   onRemove: () => void;
   disabled?: boolean;
+  busy?: boolean;
   listItem?: boolean;
 }) {
   const content = (
     <>
       {label}
-      <button type="button" disabled={disabled} aria-label={removeLabel} onClick={onRemove}>
+      <button
+        type="button"
+        disabled={disabled}
+        aria-busy={busy || undefined}
+        aria-label={removeLabel}
+        onClick={onRemove}
+      >
         ×
       </button>
     </>

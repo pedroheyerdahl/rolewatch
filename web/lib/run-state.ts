@@ -38,10 +38,12 @@ export async function startSearch(queryClient: QueryClient) {
   await invalidateRuns(queryClient);
 }
 
+export type SearchRunAction = 'cancel' | 'pause' | 'resume';
+
 export async function changeSearchRun(
   queryClient: QueryClient,
   id: string,
-  action: 'cancel' | 'pause' | 'resume',
+  action: SearchRunAction,
   onSuccess?: () => void,
 ) {
   try {

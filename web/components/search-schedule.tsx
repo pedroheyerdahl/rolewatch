@@ -69,7 +69,11 @@ export function SearchSchedule() {
             save.mutate();
           }}
         >
-          <fieldset className="form-controls" disabled={save.isPending}>
+          <fieldset
+            className="form-controls"
+            disabled={save.isPending}
+            data-pending-action={save.isPending || undefined}
+          >
             <label>
               Frequency
               <select
@@ -153,13 +157,17 @@ export function SearchSchedule() {
                 type="button"
                 className="quiet"
                 disabled={times.length >= 24}
+                data-unavailable={times.length >= 24 || undefined}
                 onClick={() => setDraft({ ...form, times: [...times, ''] })}
               >
                 Add time
               </button>
             )}
             <div className="schedule-actions">
-              <button disabled={frequency === 'weekly' && !weekdays.length}>
+              <button
+                disabled={frequency === 'weekly' && !weekdays.length}
+                aria-busy={save.isPending || undefined}
+              >
                 {save.isPending ? 'Saving…' : 'Save schedule'}
               </button>
               {save.error && (

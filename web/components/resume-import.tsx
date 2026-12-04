@@ -206,7 +206,7 @@ export function ResumeImport({
                 <strong>{selectedResume.file.name}</strong>
                 <span>Selected file</span>
               </div>
-              <div className="resume-actions">
+              <div className="resume-actions" data-pending-action={(busy && !dirty) || undefined}>
                 <button
                   type="button"
                   className="quiet"
@@ -222,6 +222,7 @@ export function ResumeImport({
                 <button
                   type="button"
                   disabled={resumeDisabled}
+                  aria-busy={(busy && action === 'resume-preview') || undefined}
                   aria-describedby={resumeUploadDescription}
                   onClick={() => {
                     setFileError(undefined);
@@ -292,6 +293,7 @@ function ResumeReviewForm({
   const focusReview = useCallback((heading: HTMLHeadingElement | null) => heading?.focus(), []);
   return (
     <form
+      data-pending-action={busy || undefined}
       onSubmit={(event) => {
         event.preventDefault();
         onSave();
@@ -363,6 +365,7 @@ function ResumeReviewForm({
           <button
             type="submit"
             disabled={busy}
+            aria-busy={saving || undefined}
             aria-describedby={resumeError ? 'resume-save-error' : undefined}
           >
             Save to profile

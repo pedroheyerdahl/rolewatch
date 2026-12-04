@@ -42,11 +42,12 @@ function SkillForm({
   placeholder?: string;
   children?: ReactNode;
 }) {
+  const name = value.trim();
   return (
     <form
+      data-pending-action={(busy && !dirty && !!name) || undefined}
       onSubmit={(event) => {
         event.preventDefault();
-        const name = value.trim();
         if (name && !busy && !dirty) onSubmit(name);
       }}
     >
@@ -64,8 +65,8 @@ function SkillForm({
       <button
         className="skill-submit"
         type="submit"
-        data-adding={adding || undefined}
-        disabled={busy || dirty || !value.trim()}
+        disabled={busy || dirty || !name}
+        aria-busy={adding || undefined}
       >
         <span aria-hidden={adding}>{buttonLabel}</span>
         <span aria-hidden={!adding}>Adding…</span>
@@ -117,6 +118,7 @@ export function ProfileEditor({
     }: {
       section: ProfileAction;
       clearSkillInput?: () => void;
+      removedSkill?: string;
       perform: () => Promise<void>;
     }) => perform(),
     onMutate: () => setInputError(null),
@@ -128,6 +130,10 @@ export function ProfileEditor({
   const profileError = profileQuery.error?.message;
   const savedSection = isSuccess && action?.section;
   const addingSection = busy && action?.clearSkillInput && action.section;
+  const lockSkills = busy && !dirty;
+  function skillRemovalPending(section: 'skills' | 'missing', key: string) {
+    return lockSkills && action?.section === section && action.removedSkill === key;
+  }
   const savedMessage = 'Profile saved.';
 
   async function applySaved(saved: Profile) {
@@ -141,16 +147,19 @@ export function ProfileEditor({
     facts,
     missingSkills,
     clearSkillInput,
+    removedSkill,
     section = 'profile',
   }: {
     facts: Fact[];
     missingSkills?: string[];
     clearSkillInput?: () => void;
+    removedSkill?: string;
     section?: 'profile' | 'skills' | 'missing';
   }) {
     runAction({
       section,
       clearSkillInput,
+      removedSkill,
       perform: async () => {
         const saved = await send<Profile>('profile', 'PUT', {
           facts: facts.filter(editableFact),
@@ -237,7 +246,7 @@ export function ProfileEditor({
             Skills you have
           </h2>
           {skills.length ? (
-            <ul className="skill-chips" role="list">
+            <ul className="skill-chips" role="list" data-pending-action={lockSkills || undefined}>
               {skills.map((item) => (
                 <Chip
                   listItem
@@ -245,10 +254,12 @@ export function ProfileEditor({
                   label={item.name}
                   removeLabel={`Remove ${item.name}`}
                   disabled={busy || dirty}
+                  busy={skillRemovalPending('skills', item.id)}
                   onRemove={() =>
                     save({
                       facts: profile.facts.filter((fact) => fact.id !== item.id),
                       section: 'skills',
+                      removedSkill: item.id,
                     })
                   }
                 />
@@ -341,7 +352,7 @@ export function ProfileEditor({
             )}
           </SkillForm>
           {missingSkills.length > 0 && (
-            <ul className="skill-chips" role="list">
+            <ul className="skill-chips" role="list" data-pending-action={lockSkills || undefined}>
               {missingSkills.map((item) => (
                 <Chip
                   listItem
@@ -349,11 +360,13 @@ export function ProfileEditor({
                   label={item}
                   removeLabel={`Remove missing skill ${item}`}
                   disabled={busy || dirty}
+                  busy={skillRemovalPending('missing', item)}
                   onRemove={() =>
                     save({
                       facts: profile.facts,
                       missingSkills: missingSkills.filter((skill) => skill !== item),
                       section: 'missing',
+                      removedSkill: item,
                     })
                   }
                 />
@@ -368,7 +381,11 @@ export function ProfileEditor({
             save({ facts: profile.facts });
           }}
         >
-          <fieldset className="form-controls" disabled={busy}>
+          <fieldset
+            className="form-controls"
+            disabled={busy}
+            data-pending-action={busy || undefined}
+          >
             <WorkHistory
               roles={profile.work_history ?? []}
               onChange={(work_history) => editProfile({ work_history })}
@@ -451,7 +468,7 @@ export function ProfileEditor({
                 ))}
               </div>
             </details>
-            <button type="submit">
+            <button type="submit" aria-busy={(busy && action?.section === 'profile') || undefined}>
               {busy && action?.section === 'profile' ? 'Saving…' : 'Save profile'}
             </button>
             {sectionError('profile') && (

@@ -144,6 +144,7 @@ test('the phone inbox can close details after a load failure @mobile', async ({ 
 test('company actions watch the selected employer and hide its jobs when avoided @mobile', async ({
   page,
 }) => {
+  const { promise: watching, resolve: releaseWatch } = Promise.withResolvers<void>();
   const otherRole = {
     ...pollingJob,
     id: 'other-role',
@@ -156,9 +157,10 @@ test('company actions watch the selected employer and hide its jobs when avoided
   for (const job of [pollingJob, otherRole]) {
     await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
   }
-  await page.route(`**/api/jobs/${pollingJob.id}/watch-company`, (route) =>
-    route.fulfill({ json: { mode: 'board' } }),
-  );
+  await page.route(`**/api/jobs/${pollingJob.id}/watch-company`, async (route) => {
+    await watching;
+    return route.fulfill({ json: { mode: 'board' } });
+  });
   await page.route('**/api/companies/block', (route) => {
     expect(route.request().postDataJSON()).toEqual({ name: pollingJob.company, blocked: true });
     avoided = true;
@@ -172,16 +174,29 @@ test('company actions watch the selected employer and hide its jobs when avoided
   const companyActions = detail.getByRole('group', { name: 'Company actions for Example' });
   const watchButton = companyActions.getByRole('button', { name: 'Watch company' });
   const avoidButton = companyActions.getByRole('button', { name: 'Avoid company' });
+  const markApplied = detail.getByRole('button', { name: 'Mark applied' });
+  const skip = detail.getByRole('button', { name: 'Skip', exact: true });
   await expect(watchButton).toBeVisible();
   await expect(avoidButton).toBeVisible();
-  const skip = await detail.getByRole('button', { name: 'Skip', exact: true }).boundingBox();
+  const skipBox = await skip.boundingBox();
   const company = await companyActions.boundingBox();
-  if (!skip || !company)
+  if (!skipBox || !company)
     throw new Error('The skip button and company actions must both have a visible box.');
-  expect(company.y).toBeGreaterThanOrEqual(skip.y + skip.height);
+  expect(company.y).toBeGreaterThanOrEqual(skipBox.y + skipBox.height);
   const watch = page.waitForRequest(`**/api/jobs/${pollingJob.id}/watch-company`);
   await watchButton.press('Enter');
-  expect((await watch).method()).toBe('POST');
+  try {
+    expect((await watch).method()).toBe('POST');
+    await expect(watchButton).toBeDisabled();
+    await expect(watchButton).toHaveCSS('opacity', '0.55');
+    await expect(avoidButton).toHaveCSS('opacity', '1');
+    for (const button of [markApplied, skip]) {
+      await expect(button).toBeDisabled();
+      await expect(button).toHaveCSS('opacity', '1');
+    }
+  } finally {
+    releaseWatch();
+  }
   await expect(page.getByRole('status').filter({ hasText: 'Watching Example' })).toBeVisible();
   await avoidButton.click();
   await expect(card).toHaveCount(0);

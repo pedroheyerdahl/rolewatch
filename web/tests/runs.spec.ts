@@ -2,11 +2,14 @@ import { expect, test } from '@playwright/test';
 import type { Run } from '../lib/types';
 import { emptyMetadata, mockBrowse, mockLatestRun, pollingJob, runSummary } from './responses.mjs';
 
-test('cancelling a collecting run updates Search runs and hides Cancel', async ({ page }) => {
+test('cancelling a screening run updates Search runs and keeps Pause visually steady', async ({
+  page,
+}) => {
+  const cancellation = Promise.withResolvers<void>();
   const run = {
     id: 'active-search',
     kind: 'search',
-    phase: 'collecting',
+    phase: 'screening',
     created_at: '2026-11-26T12:00:00Z',
     finished_at: null as Run['finished_at'],
     matches: 0,
@@ -18,15 +21,26 @@ test('cancelling a collecting run updates Search runs and hides Cancel', async (
     source_failures: [],
   };
   await page.route('**/api/runs', (route) => route.fulfill({ json: [run] }));
-  await page.route(`**/api/runs/${run.id}/cancel`, (route) => {
+  await page.route(`**/api/runs/${run.id}/cancel`, async (route) => {
     expect(route.request().method()).toBe('POST');
+    await cancellation.promise;
     run.phase = 'cancelled';
     run.finished_at = '2026-11-26T12:00:15Z';
     return route.fulfill({ json: { cancelled: true } });
   });
   await page.goto('/app?view=runs');
   const progress = page.getByRole('region', { name: 'Search progress' });
-  await progress.getByRole('button', { name: 'Cancel run' }).click();
+  const cancel = progress.getByRole('button', { name: 'Cancel run' });
+  const pause = progress.getByRole('button', { name: 'Pause screening' });
+  await cancel.click();
+  try {
+    await expect(cancel).toHaveCSS('opacity', '0.55');
+    await expect(pause).toBeDisabled();
+    await expect(pause).toHaveCSS('opacity', '1');
+    await expect(page.getByRole('button', { name: 'Run search' })).toHaveCSS('opacity', '0.55');
+  } finally {
+    cancellation.resolve();
+  }
   await expect(progress.getByText(/^Cancelled/)).toBeVisible();
   await expect(progress.getByRole('button', { name: 'Cancel run' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Run search' })).toBeEnabled();
@@ -222,6 +236,7 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   let phase = 'ready';
   let activeRun: string | null = null;
   const initialStatus = Promise.withResolvers<void>();
+  const cancellation = Promise.withResolvers<void>();
   await page.route('**/api/runs/latest*', async (route) => {
     await initialStatus.promise;
     const summary = runSummary(activeRun !== null);
@@ -229,8 +244,9 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
       json: { ...summary, active_run_id: activeRun, latest_search: { ...summary.latest, phase } },
     });
   });
-  await page.route('**/api/runs/older-refresh/cancel', (route) => {
+  await page.route('**/api/runs/older-refresh/cancel', async (route) => {
     expect(route.request().method()).toBe('POST');
+    await cancellation.promise;
     activeRun = null;
     return route.fulfill({ json: { cancelled: true } });
   });
@@ -264,6 +280,13 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   await expect(page.getByRole('status').filter({ hasText: 'Updates in progress' })).toBeVisible();
   const cancel = page.getByRole('button', { name: 'Cancel run' });
   await cancel.click();
+  try {
+    await expect(cancel).toHaveCSS('opacity', '0.55');
+    await expect(runSearch).toBeDisabled();
+    await expect(runSearch).toHaveCSS('opacity', '1');
+  } finally {
+    cancellation.resolve();
+  }
   await expect(cancel).toHaveCount(0);
   await expect(runSearch).toBeEnabled();
   await expect(

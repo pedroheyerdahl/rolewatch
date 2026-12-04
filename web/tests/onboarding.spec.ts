@@ -93,8 +93,10 @@ test(
       briefSaved = true;
       return route.fulfill({ json: brief });
     });
-    await page.route('**/api/runs', (route) => {
+    const starting = Promise.withResolvers<void>();
+    await page.route('**/api/runs', async (route) => {
       expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
+      await starting.promise;
       phase = 'queued';
       return route.fulfill({ json: { id: 'first-search' } });
     });
@@ -138,6 +140,14 @@ test(
     await expect(checklist.locator('[aria-current="step"]')).toContainText('First search');
     await expect(firstSearch).toBeInViewport();
     await firstSearch.press('Enter');
+    try {
+      await expect(firstSearch).toHaveCSS('opacity', '0.55');
+      const dismiss = checklist.getByRole('button', { name: 'Dismiss setup' });
+      await expect(dismiss).toBeDisabled();
+      await expect(dismiss).toHaveCSS('opacity', '1');
+    } finally {
+      starting.resolve();
+    }
     await expect(
       checklist.getByRole('heading', { name: 'Your first search is running' }),
     ).toBeVisible();
