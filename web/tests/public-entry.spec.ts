@@ -262,6 +262,28 @@ test('walkthroughs autoplay and offer manual playback if blocked', async ({ page
   await expect(pause).toBeVisible();
 });
 
+test('loads the Stats & Trends walkthrough and its responsive posters', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await page.goto('/');
+  const walkthrough = page.getByRole('figure', { name: 'Rolewatch Stats & Trends recording' });
+  await expect(walkthrough).toBeVisible();
+  const poster = walkthrough.getByRole('img');
+  const posterSource = () => poster.evaluate((image: HTMLImageElement) => image.currentSrc);
+  await expect.poll(posterSource).toMatch(/stats-dark-desktop\.webp$/);
+  await expect(poster).toHaveJSProperty('naturalWidth', 1090);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(posterSource).toMatch(/stats-dark-phone\.webp$/);
+  await expect(poster).toHaveJSProperty('naturalWidth', 390);
+  const video = walkthrough.locator('video');
+  await expect(video).toHaveJSProperty('paused', true);
+
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
+  await video.scrollIntoViewIfNeeded();
+  await expect(video).toHaveAttribute('src', '/landing/stats-dark-phone.mp4');
+  await expect(video).toHaveJSProperty('paused', false);
+});
+
 test('old landing and workspace links redirect without losing their query parameters', async ({
   request,
 }) => {
