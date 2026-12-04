@@ -39,7 +39,7 @@ test('an older tab explains a stale decision and shows the updated application',
   await applied;
   await dialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'This job has changed' })).toBeVisible();
-  await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveValue('Submitted');
+  await expect(detail.getByText('Submitted', { exact: true })).toBeVisible();
 });
 
 test('an imported application status stays visible until it is updated', async ({ page }) => {
@@ -57,7 +57,7 @@ test('an imported application status stays visible until it is updated', async (
     return route.fulfill({ json: { status } });
   });
 
-  await page.goto('/app?view=applications');
+  await page.goto('/app?queue=applications');
   const select = page.getByRole('combobox', { name: 'Job status' });
   await expect(select).toHaveValue('Incomplete');
   await expect(select.locator('option', { hasText: 'Incomplete' })).toBeDisabled();

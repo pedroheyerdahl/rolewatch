@@ -111,6 +111,7 @@ function reasonOptions(options: Record<string, string>) {
 
 export function SelectedJob({
   id,
+  inInbox,
   pollInterval,
   busy,
   pendingAction,
@@ -123,6 +124,7 @@ export function SelectedJob({
   onCompanyAction,
 }: {
   id: string;
+  inInbox: boolean;
   pollInterval: number | false;
   busy: boolean;
   pendingAction?: JobAction;
@@ -202,6 +204,7 @@ export function SelectedJob({
       {job ? (
         <JobPanel
           job={job}
+          inInbox={inInbox}
           busy={busy}
           pendingAction={pendingAction}
           actionFeedback={actionFeedback}
@@ -220,6 +223,7 @@ export function SelectedJob({
 
 function JobPanel({
   job,
+  inInbox,
   busy,
   pendingAction,
   actionFeedback,
@@ -230,6 +234,7 @@ function JobPanel({
   onCompanyAction,
 }: {
   job: JobDetail;
+  inInbox: boolean;
   busy: boolean;
   pendingAction?: JobAction;
   actionFeedback: ReactNode;
@@ -267,6 +272,8 @@ function JobPanel({
   const canRestore = job.screened_out || job.status === SKIPPED;
   const original = job.restored_screening;
   const roleLevel = job.role_level;
+  const locationSource =
+    inInbox && job.location_source === job.posting_url ? null : job.location_source;
   const closingOutcome = isClosedApplication(job.status) ? job.status : null;
   const statuses = STATUSES.filter(
     (status) => status !== SKIPPED || unacted || job.status === status,
@@ -447,7 +454,7 @@ function JobPanel({
             </button>
           </>
         )}
-        {closingOutcome && (
+        {!inInbox && closingOutcome && (
           <button className="quiet" disabled={busy} onClick={() => promptOutcome(closingOutcome)}>
             Edit closing stage
           </button>
@@ -477,7 +484,7 @@ function JobPanel({
           </button>
         </div>
       )}
-      {!inReview && statusPicker}
+      {!inInbox && !inReview && statusPicker}
       {actionFeedback}
       {nextAction && (
         <p className="job-activity">
@@ -548,52 +555,59 @@ function JobPanel({
           ))}
         </details>
       )}
-      {inReview && (
-        <details className="posting">
-          <summary>Set application status</summary>
-          {statusPicker}
-        </details>
-      )}
-      <details className="posting" open>
-        <summary>Location and compensation</summary>
-        <dl className="posting-facts">
-          <dt>Work location</dt>
-          <dd>
-            {job.location || 'Location unclear'}
-            {job.location_source && (
+      {(!inInbox || locationSource || job.hq_evidence) && (
+        <details className="posting" open={!inInbox}>
+          <summary>{inInbox ? 'Location evidence' : 'Location and compensation'}</summary>
+          <dl className="posting-facts">
+            {(!inInbox || locationSource) && (
               <>
-                {' '}
-                <a
-                  href={job.location_source}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label="Work location source"
-                >
-                  Source
-                </a>
-              </>
-            )}
-          </dd>
-          <dt>Published compensation</dt>
-          <dd>{job.salary ?? 'Not disclosed'}</dd>
-          {job.hq_evidence && (
-            <>
-              <dt>Employer headquarters</dt>
-              <dd>
-                {job.hq_evidence}
-                {job.hq_source && (
-                  <>
-                    {' '}
-                    <a href={job.hq_source} target="_blank" rel="noreferrer">
+                <dt>Work location</dt>
+                <dd>
+                  {!inInbox && (job.location || 'Location unclear')}
+                  {!inInbox && locationSource && ' '}
+                  {locationSource && (
+                    <a
+                      href={locationSource}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label="Work location source"
+                    >
                       Source
                     </a>
-                  </>
-                )}
-              </dd>
-            </>
-          )}
-        </dl>
-      </details>
+                  )}
+                </dd>
+              </>
+            )}
+            {!inInbox && (
+              <>
+                <dt>Published compensation</dt>
+                <dd>{job.salary ?? 'Not disclosed'}</dd>
+              </>
+            )}
+            {job.hq_evidence && (
+              <>
+                <dt>Employer headquarters</dt>
+                <dd>
+                  {job.hq_evidence}
+                  {job.hq_source && (
+                    <>
+                      {' '}
+                      <a
+                        href={job.hq_source}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label="Employer headquarters source"
+                      >
+                        Source
+                      </a>
+                    </>
+                  )}
+                </dd>
+              </>
+            )}
+          </dl>
+        </details>
+      )}
       {job.description && (
         <details className="posting">
           <summary>Full job description</summary>

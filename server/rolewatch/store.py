@@ -63,6 +63,17 @@ STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES,
 )
 
+# Undo follows the previous decision for the job. Remove both status transitions in each pair.
+UNDONE_DECISION_EVENTS = """
+    SELECT u.job_id, undone.id
+    FROM decision_feedback u
+    JOIN LATERAL (
+        SELECT event_id FROM decision_feedback WHERE job_id=u.job_id AND id<u.id ORDER BY id DESC LIMIT 1
+    ) target ON true
+    CROSS JOIN LATERAL (VALUES (u.event_id), (target.event_id)) undone(id)
+    WHERE u.action='undo' AND u.source IN ('review','skipped') AND undone.id IS NOT NULL
+"""
+
 _workspace = ContextVar[UUID | None]("rolewatch_workspace", default=None)
 _pool = ContextVar[ConnectionPool | None]("rolewatch_pool", default=None)
 _worker_lock = ContextVar[int | None]("rolewatch_worker_lock", default=None)

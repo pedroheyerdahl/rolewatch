@@ -5,6 +5,7 @@ import {
   NOT_APPLIED,
   SUBMITTED,
 } from '../lib/job-status';
+import { screeningReasonLabel } from '../lib/screening-reasons';
 import type { JobRow } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
 
@@ -83,7 +84,13 @@ export function JobCard({
       <h3>{job.title}</h3>
       <div className="job-card-heading">
         <span>{job.company}</span>
-        <StatusBadge job={job} />
+        {job.skip_reason !== undefined ? (
+          <span className="skip-reason">
+            {job.skip_reason ? screeningReasonLabel(job.skip_reason) : 'No reason given'}
+          </span>
+        ) : (
+          <StatusBadge job={job} />
+        )}
       </div>
       <JobFacts job={job} compact />
       {nextAction && <small className="job-activity">Next action · {nextAction}</small>}

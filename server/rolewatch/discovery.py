@@ -21,7 +21,7 @@ from .exa_client import ExaError
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .queues import CANONICAL_JOB, NOT_BLOCKED
 from .store import (APPLICATION_STAGES, APPLIED_STATUSES, CLOSED_APPLICATION_STATUSES,
-                    RETRYABLE_ASSESSMENT_STATES, check_run_cancelled, db, profile_data)
+                    RETRYABLE_ASSESSMENT_STATES, UNDONE_DECISION_EVENTS, check_run_cancelled, db, profile_data)
 from .telemetry import ERROR_DETAIL_LIMIT, failure_reason, source_failure_category, stage
 
 _HN_API = "https://hacker-news.firebaseio.com/v0"
@@ -346,17 +346,8 @@ def _record_failures(receipt, failures):
 
 
 def search_feedback(conn):
-    # Undo follows the previous decision for the job. Remove both status transitions in each pair.
     return conn.execute(f"""
-        WITH undone_events AS MATERIALIZED (
-            SELECT undone.id
-            FROM decision_feedback u
-            JOIN LATERAL (
-                SELECT event_id FROM decision_feedback WHERE job_id=u.job_id AND id<u.id ORDER BY id DESC LIMIT 1
-            ) target ON true
-            CROSS JOIN LATERAL (VALUES (u.event_id), (target.event_id)) undone(id)
-            WHERE u.action='undo' AND u.source IN ('review','skipped') AND undone.id IS NOT NULL
-        ), effective AS (
+        WITH undone_events AS MATERIALIZED ({UNDONE_DECISION_EVENTS}), effective AS (
             SELECT j.id AS job_id, j.current_version, j.status AS current_status, e.*
             FROM jobs j
             JOIN LATERAL (

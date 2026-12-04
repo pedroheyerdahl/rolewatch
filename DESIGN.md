@@ -50,6 +50,8 @@ type, and corner roles. Reuse them when applying the inbox's visual language
 to Applications, Search runs, and Settings. In the inbox, the posting link
 leads while reviewing an opening. Run search leads when the inbox is empty.
 Restore leads when reviewing a skipped or screened-out opening.
+Use Mark applied in the inbox and edit application stages in Applications.
+Keep the full job description collapsed by default.
 
 Keep action confirmations and Undo beside the controls that triggered them.
 When a job moves out of the current queue, place the confirmation above the

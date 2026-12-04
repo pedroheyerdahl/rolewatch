@@ -166,9 +166,7 @@ test('a pending application update refreshes the job list and open details after
   await expect(statusField).toHaveValue('Interviewing');
 });
 
-test('records an interview directly from the inbox and keeps the stage when declined', async ({
-  page,
-}) => {
+test('records an interview in Applications and keeps the stage when declined', async ({ page }) => {
   let job: typeof pollingJob & {
     closed_at_stage: string | null;
     application_event_id: number | null;
@@ -183,7 +181,7 @@ test('records an interview directly from the inbox and keeps the stage when decl
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
   await page.route(`**/api/jobs/${job.id}/application`, (route) => {
     const update = route.request().postDataJSON();
-    if (job.status === pollingJob.status) expect(update.status).toBe('Technical interview');
+    if (job.status === pollingJob.status) expect(update.status).toBe('Submitted');
     expect(update.expected_status).toBe(job.status);
     expect(update.expected_event_id).toBe(job.application_event_id);
     expect(route.request().method()).toBe('PATCH');
@@ -199,11 +197,13 @@ test('records an interview directly from the inbox and keeps the stage when decl
   await page.goto('/app');
   const card = page.getByRole('button', { name: /Data Engineer/ });
   const status = page.getByRole('combobox', { name: 'Job status' });
-  await expect(status).toHaveCount(0);
-  await page.getByText('Set application status', { exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Mark applied' }).click();
+  await expect(page.getByText('Application marked submitted', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Applications' }).click();
+  await expect(status).toHaveValue('Submitted');
+  await expect(page.getByText('Location and compensation', { exact: true })).toBeVisible();
   await status.selectOption('Technical interview');
   await expect(page.getByText('Application status updated', { exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Applications' }).click();
   await expect(card).toContainText('Technical interview');
   await status.selectOption('Declined');
   const dialog = page.getByRole('dialog', { name: 'Declined by you' });

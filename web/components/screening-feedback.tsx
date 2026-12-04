@@ -3,10 +3,8 @@ import { apiQuery } from '../lib/api-client';
 import { EvidenceQuote } from './evidence-quote';
 import { pluralize } from '../lib/pluralize';
 import { RetryAlert } from './workflow-feedback';
-import { restoreReasons, skipReasons } from '../lib/screening-reasons';
+import { screeningReasonLabel } from '../lib/screening-reasons';
 import type { FeedbackEntry } from '../lib/types';
-
-const reasonLabels: Record<string, string> = { ...skipReasons, ...restoreReasons };
 
 export function ScreeningFeedback() {
   const { data, error, refetch } = useQuery(
@@ -37,7 +35,7 @@ export function ScreeningFeedback() {
               : entry.source === 'screened'
                 ? 'Restored screened role'
                 : 'Restored skipped role'}{' '}
-            · {reasonLabels[entry.reason] || entry.reason}
+            · {screeningReasonLabel(entry.reason)}
           </p>
           {entry.evidence.reason && <p>Decision evidence: {entry.evidence.reason}</p>}
           {entry.evidence.evidence?.map((item, index) => (

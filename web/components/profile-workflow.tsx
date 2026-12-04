@@ -439,21 +439,20 @@ export function ProfileEditor({
               <div>
                 {experience.map((fact, index) => (
                   <div className="fact-edit-row" key={fact.id}>
-                    <label>
-                      Experience
-                      <input
-                        value={fact.text}
-                        required
-                        minLength={5}
-                        onChange={(event) =>
-                          editProfile({
-                            facts: profile.facts.map((row) =>
-                              row.id === fact.id ? { ...row, text: event.target.value } : row,
-                            ),
-                          })
-                        }
-                      />
-                    </label>
+                    <textarea
+                      aria-label={`Experience ${index + 1}`}
+                      value={fact.text}
+                      rows={3}
+                      required
+                      minLength={5}
+                      onChange={(event) =>
+                        editProfile({
+                          facts: profile.facts.map((row) =>
+                            row.id === fact.id ? { ...row, text: event.target.value } : row,
+                          ),
+                        })
+                      }
+                    />
                     <button
                       className="icon-button"
                       type="button"
