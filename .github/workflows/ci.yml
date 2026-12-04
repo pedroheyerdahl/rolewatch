@@ -64,16 +64,22 @@ jobs:
           echo "PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v${playwright_version}-noble" >> "$GITHUB_ENV"
 
       - name: Build and start the app
+        # Node actions have access to the Actions cache credentials BuildKit needs.
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          ACTIONS_CACHE_SERVICE_V2: 'true'
           OPENAI_API_KEY: browser-test-placeholder
-        run: |
-          docker pull "$PLAYWRIGHT_IMAGE" &
-          playwright_pull_pid=$!
-          trap 'kill "$playwright_pull_pid" 2>/dev/null || true' EXIT
-          docker compose up -d --build --wait
-          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 http://localhost:3039/api/health
-          wait "$playwright_pull_pid"
-          trap - EXIT
+        with:
+          script: |
+            await exec.exec('bash', ['-eo', 'pipefail', '-c', `
+              docker pull "$PLAYWRIGHT_IMAGE" &
+              playwright_pull_pid=$!
+              trap 'kill "$playwright_pull_pid" 2>/dev/null || true' EXIT
+              docker compose -f compose.yaml -f .github/compose.browser-ci.yaml up -d --build --wait
+              curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 http://localhost:3039/api/health
+              wait "$playwright_pull_pid"
+              trap - EXIT
+            `]);
 
       - name: Check the résumé upload proxy
         run: docker compose exec -T web node --test tests/api-proxy-check.cjs
