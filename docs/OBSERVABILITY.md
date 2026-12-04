@@ -10,8 +10,11 @@
 | `@message:collection_completed AND @outcome:error` | Failed board checks. |
 | `@message:worker_heartbeat` | Worker activity, queue counts, oldest queued run age in milliseconds, `last_successful_search_at`, and `checkpoint_threads_pruned` in the last committed batch per workspace. |
 | `@message:worker_recovered` | Work requeued after restart. |
+| `@message:openai_input_usage` | Hosted OpenAI input and reported cache reads and writes. Divide the sum of `cache_read_tokens` by the sum of `input_tokens` for the same period to measure the input-token cache hit rate. |
 
 `/api/health` checks database connectivity. Use worker heartbeats for progress and Run details for outcomes. The last successful search is a full search in the `complete` state. Board refreshes and partial searches do not advance it. Keep URLs, payloads, filenames, résumé text, prompts, and exception messages out of telemetry.
+
+For local debugging with LangSmith, set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` only for a process running the synthetic [location-screening tests](../server/tests/model/test_location_screening.py). LangSmith traces can contain the model inputs and outputs. [LangChain tracing setup](https://docs.langchain.com/oss/python/integrations/llms/openai#credentials)
 
 ## Smoke checks
 

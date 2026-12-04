@@ -271,7 +271,7 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     assert next(item for item in after if item["auth_subject"] == "user_bob") == row
 
 
-def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client, token, monkeypatch, exa_transport):
+def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client, token, monkeypatch, exa_transport, capsys):
     alice, bob = token(), token("user_bob", "bob@example.test")
     for email, headers in (("alice@example.test", alice), ("bob@example.test", bob)):
         store.allow_workspace_email(email)
@@ -282,7 +282,8 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client,
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     model = FakeMessagesListChatModel(responses=[
         AIMessage(content="Example", response_metadata={"model_name": "test"},
-                  usage_metadata={"input_tokens": 12, "output_tokens": 4, "total_tokens": 16}),
+                  usage_metadata={"input_tokens": 12, "output_tokens": 4, "total_tokens": 16,
+                                  "input_token_details": {"cache_read": 8, "cache_creation": 2}}),
     ])
     exa_transport.body = b'{"results":[],"costDollars":{"total":0.005}}'
 
@@ -290,6 +291,11 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client,
     bob_id = store.workspace_id_for_subject("user_bob")
     with store.bind_workspace(alice_id):
         invoke_openai(model, "Test prompt", "test")
+    usage, = [event for event in map(json.loads, capsys.readouterr().out.splitlines())
+              if event["message"] == "openai_input_usage"]
+    assert (usage["workspace_id"], usage["input_tokens"], usage["cache_read_tokens"], usage["cache_write_tokens"]) == (
+        str(alice_id), 12, 8, 2,
+    )
 
     def search(workspace_id):
         with store.bind_workspace(workspace_id):

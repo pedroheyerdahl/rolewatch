@@ -11,6 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse
+from langchain_core.exceptions import ModelRefusalError
 from psycopg import sql
 from openai import OpenAIError
 from psycopg import Error as DatabaseError
@@ -1125,7 +1126,7 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
     try:
         with stage("search_suggestions", provider="model"):
             return suggest_search_targets(data, request.prompt)
-    except (OpenAIError, ValueError) as exc:
+    except (OpenAIError, ModelRefusalError, ValueError) as exc:
         http_request.state.reason = "suggestions_failed"
         raise HTTPException(502, "Could not suggest search targets. Try again or enter your own titles and responsibilities.") from exc
 

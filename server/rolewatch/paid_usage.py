@@ -5,8 +5,12 @@ from functools import lru_cache
 
 from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import UsageMetadataCallbackHandler
+from langchain_core.exceptions import ModelRefusalError
+from langchain_core.messages import AIMessage
+from openai import ContentFilterFinishReasonError
 
 from .config import open_signup_cap, provider_call_limit
+from .telemetry import event
 
 
 class PaidUsageLimit(Exception):
@@ -69,6 +73,7 @@ def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=Non
 @lru_cache(maxsize=16)
 def structured_model(name, schema, *, timeout=35, include_raw=False, reasoning_effort=None):
     options = {} if reasoning_effort is None else {"reasoning_effort": reasoning_effort}
+    # The worker owns retries so each provider attempt goes through the call ledger.
     return init_chat_model(name, timeout=timeout, max_retries=0, **options).with_structured_output(
         schema, include_raw=include_raw,
     )
@@ -78,14 +83,29 @@ def invoke_openai(model, prompt: str, payload: str | dict):
     content = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     messages = [("system", prompt), ("human", content)]
     call = reserve_call("openai")
-    if call is None:
-        return model.invoke(messages)
-    usage = UsageMetadataCallbackHandler()
+    usage = UsageMetadataCallbackHandler() if call is not None else None
+    filtered_usage = None
     try:
+        if usage is None:
+            return model.invoke(messages)
         return model.invoke(messages, config={"callbacks": [usage]})
+    except ContentFilterFinishReasonError as error:
+        # The SDK can raise before LangChain has a response or runs its usage callback.
+        if error.completion is not None and (tokens := error.completion.usage) is not None:
+            filtered_usage = {"input_tokens": tokens.prompt_tokens, "output_tokens": tokens.completion_tokens,
+                              "total_tokens": tokens.total_tokens}
+            if details := tokens.prompt_tokens_details:
+                filtered_usage["input_token_details"] = {"cache_read": details.cached_tokens or 0,
+                                                         "cache_creation": details.cache_write_tokens or 0}
+        raise ModelRefusalError(raw_message=AIMessage(content="", usage_metadata=filtered_usage)) from None
     finally:
-        if usage.usage_metadata:
-            reported = usage.usage_metadata.values()
-            record_usage(call,
-                         input_tokens=sum(item["input_tokens"] for item in reported),
-                         output_tokens=sum(item["output_tokens"] for item in reported))
+        if usage is not None:
+            reported = usage.usage_metadata.values() or ((filtered_usage,) if filtered_usage else ())
+            if reported:
+                input_tokens = sum(item["input_tokens"] for item in reported)
+                details = [(kind, count) for item in reported for kind, count in item.get("input_token_details", {}).items()]
+                record_usage(call, input_tokens=input_tokens,
+                             output_tokens=sum(item["output_tokens"] for item in reported))
+                event("openai_input_usage", provider="openai", workspace_id=str(call[0]), input_tokens=input_tokens,
+                      cache_read_tokens=sum(count for kind, count in details if kind.endswith("cache_read")),
+                      cache_write_tokens=sum(count for kind, count in details if kind.endswith("cache_creation")))

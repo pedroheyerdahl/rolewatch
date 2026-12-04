@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import httpx
 from fastapi.testclient import TestClient
-from openai import APITimeoutError
+from openai import APITimeoutError, ContentFilterFinishReasonError
 from psycopg import OperationalError
 import pytest
 
@@ -29,11 +29,15 @@ def test_api_validation_logs_safe_reason_and_propagates_request_id(capsys):
     assert event["reason"] == "validation_error"
 
 
-@pytest.mark.parametrize("reason", ["timeout", "validation_error"])
-def test_search_suggestions_logs_one_failed_stage(monkeypatch, capsys, reason):
+@pytest.mark.parametrize(("failure", "reason"), [
+    ("timeout", "timeout"), ("validation", "validation_error"), ("content_filter", "operation_failed"),
+])
+def test_search_suggestions_logs_one_failed_stage(monkeypatch, capsys, failure, reason):
     model = Mock()
-    if reason == "timeout":
+    if failure == "timeout":
         model.invoke.side_effect = APITimeoutError(request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
+    elif failure == "content_filter":
+        model.invoke.side_effect = ContentFilterFinishReasonError()
     else:
         model.invoke.return_value = {"parsed": None}
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
