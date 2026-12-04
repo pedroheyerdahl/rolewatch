@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
+from secrets import randbits
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID, uuid4
 
@@ -41,7 +42,9 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v10.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
+WORKER_OWNERSHIP_LOCK = 111918
 SCREENING_PAUSE_READY_LOCK = 111920
+WORKER_HANDOFF_LOCK = 111921
 # Preserve the marker used by assessments already deferred on PostgreSQL.
 SCREENING_BUDGET_DEFERRED = "Daily screening limit reached. Screening resumes at 00:00 UTC."
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
@@ -58,6 +61,7 @@ STATUSES = (
 
 _workspace = ContextVar[UUID | None]("rolewatch_workspace", default=None)
 _pool = ContextVar[ConnectionPool | None]("rolewatch_pool", default=None)
+_worker_lock = ContextVar[int | None]("rolewatch_worker_lock", default=None)
 
 
 class WorkspaceNotFound(LookupError):
@@ -104,6 +108,62 @@ def connection_pool():
                           min_size=1, max_size=8, timeout=5, open=False)
 
 
+@contextmanager
+def worker_ownership():
+    with db() as ownership:
+        ownership.autocommit = True
+        acquired = ownership.execute("SELECT pg_try_advisory_lock(%s) AS acquired",
+                                     (WORKER_OWNERSHIP_LOCK,)).fetchone()["acquired"]
+        if not acquired:
+            raise SystemExit("Another Rolewatch worker owns this database")
+        # Only this session holds this key. Keep it outside the fixed lock range.
+        worker_lock = -1 - randbits(63)
+        ownership.execute("SELECT pg_advisory_lock(%s)", (worker_lock,))
+        # Drain authorized database operations before recovering work from the previous owner.
+        with ownership.transaction():
+            ownership.execute("SELECT pg_advisory_xact_lock(%s)", (WORKER_HANDOFF_LOCK,))
+        ownership.execute("SELECT pg_advisory_lock(%s)", (SCREENING_PAUSE_READY_LOCK,))
+        token = _worker_lock.set(worker_lock)
+        try:
+            yield ownership
+        finally:
+            _worker_lock.reset(token)
+
+
+@contextmanager
+def _guard_worker_connection(conn):
+    worker_lock = _worker_lock.get()
+    if worker_lock is None:
+        yield
+        return
+    # Checkpoint connections use a session lock because each statement can commit independently.
+    autocommit = conn.autocommit
+    acquire = "pg_try_advisory_lock_shared" if autocommit else "pg_try_advisory_xact_lock_shared"
+    # Only the owner holds the key exclusively, so concurrent probes cannot look like a live owner.
+    try:
+        guard = conn.execute(f"""
+            WITH handoff AS MATERIALIZED (SELECT {acquire}(%s) AS acquired)
+            SELECT acquired,
+                   CASE WHEN acquired THEN NOT pg_try_advisory_xact_lock_shared(%s) ELSE false END AS owned
+            FROM handoff
+        """, (WORKER_HANDOFF_LOCK, worker_lock)).fetchone()
+    except psycopg.Error:
+        if autocommit:
+            conn.close()  # The interrupted query may have acquired the session lock.
+        raise
+    try:
+        if not guard["owned"]:
+            raise CancelledError("Worker ownership changed")
+        yield
+    finally:
+        if autocommit and guard["acquired"] and not conn.closed:
+            try:
+                conn.execute("SELECT pg_advisory_unlock_shared(%s)", (WORKER_HANDOFF_LOCK,))
+            except psycopg.Error:
+                conn.close()  # Release the lock before the pool can reuse the connection.
+                raise
+
+
 class CheckpointPool(ConnectionPool):
     """Autocommit connections for LangGraph with the workspace selected on checkout."""
 
@@ -118,7 +178,7 @@ class CheckpointPool(ConnectionPool):
         workspace_id = _workspace.get()
         if self.hosted != (workspace_id is not None):
             raise RuntimeError("Checkpoint pool requires the matching workspace scope")
-        with super().connection(timeout=timeout) as conn:
+        with super().connection(timeout=timeout) as conn, _guard_worker_connection(conn):
             if workspace_id is not None:
                 # Each checkout selects exactly one schema, including after a different workspace used it.
                 conn.execute("SELECT set_config('search_path', %s, false)", (_workspace_schema(workspace_id),))
@@ -144,7 +204,8 @@ def db(*, read_snapshot: bool = False):
         if pool is not None and (workspace_id := _workspace.get()) is not None:
             # A transaction-local path is discarded before another request can check out this connection.
             conn.execute("SELECT set_config('search_path', %s, true)", (_workspace_schema(workspace_id),))
-        yield conn
+        with _guard_worker_connection(conn):
+            yield conn
 
 
 def workspace_id_for_subject(auth_subject: str) -> UUID | None:

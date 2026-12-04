@@ -2,15 +2,27 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from threading import Event
+from time import monotonic, sleep
 from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg import OperationalError
 from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs
 from rolewatch import api, graph, store, worker
 from tests.screening_cases import DEMO_PROFILE, screening_postings
+
+
+def disconnect_worker_ownership():
+    with store.db() as observer:
+        stopped, = observer.execute("""SELECT pg_terminate_backend(pid, 5000) AS terminated FROM pg_locks
+            WHERE locktype='advisory' AND granted AND classid=0 AND objid=%s
+            AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+            """, (store.SCREENING_PAUSE_READY_LOCK,)).fetchall()
+        assert stopped["terminated"]
 
 
 def test_local_worker_reacquires_ownership_after_database_disconnect(disposable_database, monkeypatch, capsys):
@@ -19,11 +31,11 @@ def test_local_worker_reacquires_ownership_after_database_disconnect(disposable_
 
     def disconnect_then_stop(ownership, **_):
         with store.db() as observer:
-            assert not observer.execute("SELECT pg_try_advisory_lock(111918) AS acquired").fetchone()["acquired"]
-            if sleep.called:
-                raise KeyboardInterrupt
-            observer.execute("""SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
-                                WHERE datname=current_database() AND pid<>pg_backend_pid()""")
+            assert not observer.execute("SELECT pg_try_advisory_lock(%s) AS acquired",
+                                        (store.WORKER_OWNERSHIP_LOCK,)).fetchone()["acquired"]
+        if sleep.called:
+            raise KeyboardInterrupt
+        disconnect_worker_ownership()
         ownership.execute("SELECT 1")
 
     monkeypatch.setattr(screening_runs, "claim_work", disconnect_then_stop)
@@ -33,6 +45,93 @@ def test_local_worker_reacquires_ownership_after_database_disconnect(disposable_
     failure, = [entry for entry in map(json.loads, capsys.readouterr().out.splitlines())
                 if entry["message"] == "worker_pass_failed"]
     assert (failure["level"], failure["reason"]) == ("error", "database_error")
+
+
+def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    monkeypatch.setattr(worker, "discovery_run", lambda _: None)
+    collect = Mock(side_effect=AssertionError("A completed board should not be fetched again"))
+    turns = Mock(wraps=worker.workspace_turn)
+    monkeypatch.setattr(worker, "collect", collect)
+    monkeypatch.setattr(worker, "workspace_turn", turns)
+    old_lock = -43
+    monkeypatch.setattr(store, "randbits", Mock(side_effect=[-1 - old_lock, 43]))
+    store.allow_workspace_email("worker-replay@example.test")
+    workspace = store.provision_workspace("user_worker_replay", "worker-replay@example.test")
+    with store.bind_workspace(workspace), store.db() as conn:
+        source = store.add_source(conn, "Example", "lever", "https://api.lever.co/v0/postings/example")
+        receipts = [{"id": source["id"], "state": "ok", "seen": 0, "error": None}]
+        run_id = store.enqueue_run(conn, "search")
+        conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
+    collecting, finish_collection = Event(), Event()
+    process_run = worker.process_run
+
+    def interrupt_first_collection(run):
+        assert run["id"] == run_id
+        if collecting.is_set():
+            return process_run(run)
+        collecting.set()
+        assert finish_collection.wait(10)
+        raise RuntimeError("Synthetic provider failure")
+
+    monkeypatch.setattr(worker, "process_run", interrupt_first_collection)
+    with ThreadPoolExecutor(max_workers=2) as launcher, store.CheckpointPool(1, hosted=True) as checkpoints:
+        original = launcher.submit(worker.main)
+        try:
+            assert collecting.wait(10)
+            disconnect_worker_ownership()
+            with store.worker_ownership():
+                replacement = worker.PilotDispatcher(launcher, launcher, checkpoints)
+                turn, = replacement.dispatch(datetime.now(timezone.utc), monotonic())
+                assert turn.result(timeout=10)
+                with store.db() as probe:
+                    # Another probe of the old key is still open when the stale turn tries to write.
+                    probe.execute("SELECT pg_advisory_xact_lock_shared(%s)", (old_lock,))
+                    finish_collection.set()
+                    with pytest.raises(OperationalError):
+                        original.result(timeout=10)
+        finally:
+            finish_collection.set()
+    with store.bind_workspace(workspace), store.db() as conn:
+        run = conn.execute("SELECT state,sources FROM runs WHERE id=%s", (run_id,)).fetchone()
+        assert run == {"state": "complete", "sources": receipts}
+    assert turns.call_count == 2
+    collect.assert_not_called()
+
+
+@pytest.mark.parametrize("checkpoint", [False, True], ids=["transaction", "checkpoint"])
+def test_worker_handoff_waits_for_open_database_work(disposable_database, checkpoint):
+    connected, finish_operation = Event(), Event()
+
+    def run_original(checkout):
+        with store.worker_ownership(), checkout():
+            connected.set()
+            assert finish_operation.wait(10)
+
+    def acquire_replacement():
+        with store.worker_ownership():
+            pass
+
+    with store.CheckpointPool(1, hosted=False) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool:
+        original = pool.submit(run_original, checkpoints.connection if checkpoint else store.db)
+        try:
+            assert connected.wait(10)
+            disconnect_worker_ownership()
+            replacement = pool.submit(acquire_replacement)
+            with store.db() as observer:
+                deadline = monotonic() + 5
+                while not observer.execute("""SELECT 1 FROM pg_locks
+                    WHERE locktype='advisory' AND NOT granted AND classid=0 AND objid=%s
+                    AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+                    """, (store.WORKER_HANDOFF_LOCK,)).fetchone():
+                    assert not replacement.done(), "Replacement started while the previous operation was open"
+                    assert monotonic() < deadline, "Replacement did not reach the handoff lock"
+                    sleep(0.01)
+        finally:
+            finish_operation.set()
+        original.result(timeout=10)
+        replacement.result(timeout=10)
 
 
 @contextmanager
