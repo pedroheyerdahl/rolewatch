@@ -160,7 +160,8 @@ def _index_targets(source, exact, *, exact_only, suffix=""):
         index = source["url"] + suffix
         parser = _JobBoardHTML()
         parser.feed(source_http.fetch(index, "text/html").decode("utf-8"))
-        listed = exact_routes(source, ADAPTERS[source["kind"]], [urljoin(index, link) for link in parser.links], strict=False)
+        listed = dict(exact_routes(source, ADAPTERS[source["kind"]],
+                                   [urljoin(index, link) for link in parser.links], strict=False))
         if not listed:
             raise ValueError(f"{source['name']} returned no recognizable opening links")
         exact.update(listed)
