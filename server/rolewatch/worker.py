@@ -358,9 +358,13 @@ def scheduled_run(conn, now, rule):
         return
     midnight = slot.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
     conn.execute("SELECT pg_advisory_xact_lock(111917)")
+    # Rescreens enter screening directly. The recent-run check also sees historical profile rescreens.
     due = conn.execute("""
         SELECT NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
-            AND (state IN ('queued','running') OR COALESCE(collection_started_at, created_at) >= %s)) AS due,
+            AND state IN ('queued','running'))
+        AND NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
+            AND COALESCE(collection_started_at, created_at) >= %s
+            AND NOT (sources @> '[{"id":"profile"}]' OR sources @> '[{"id":"criteria"}]')) AS due,
             EXISTS (SELECT FROM runs WHERE kind='search'
                 AND (state<>'cancelled' OR cancelled_after_collection)
                 AND COALESCE(collection_started_at, created_at) >= %s) AS searched_today

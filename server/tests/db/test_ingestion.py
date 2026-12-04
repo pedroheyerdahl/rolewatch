@@ -373,7 +373,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
-def test_profile_edit_reuses_role_and_arrangement_exclusions_but_rechecks_qualifications(
+def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     conn, api_client, search_connections, monkeypatch,
 ):
     from concurrent.futures import ThreadPoolExecutor
@@ -420,11 +420,15 @@ def test_profile_edit_reuses_role_and_arrangement_exclusions_but_rechecks_qualif
 
     profile["facts"][0]["text"] = "Built and operated agent systems."
     assert api_client.put("/api/profile", json=profile).status_code == 200
-    assert [task["job_id"] for task in screening_runs.claim_assessments(conn)] == [posting_id(POSTING)]
+    updated = store.profile_data(conn)
+    refresh = enqueue_run(conn, "live")
+    assert version_posting(conn, POSTING, updated, refresh)
+    for posting in (outside_role, onsite):
+        assert not version_posting(conn, posting, updated, refresh)
     openings = api_client.get("/api/jobs/browse", params={"queue": "screened_out"}).json()["jobs"]
     arrangement = next(job for job in openings if job["id"] == posting_id(onsite))
     assert (arrangement["screening_stage"], arrangement["reason"]) == ("geography", graph.ARRANGEMENT_CONFLICT_REASON)
-    assert version_posting(conn, {**outside_role, "description": "Own something new."}, store.profile_data(conn), run)
+    assert version_posting(conn, {**outside_role, "description": "Own something new."}, updated, refresh)
 
 
 def test_screening_budget_is_atomic_and_scoped_to_the_workspace(disposable_database, monkeypatch):
