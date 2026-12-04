@@ -57,7 +57,7 @@ jobs:
       - name: Check frontend lint and formatting
         working-directory: web
         run: |
-          npm ci
+          npm ci --no-audit
           npm run lint
           npm run format:check
           playwright_version=$(node -p "require('@playwright/test/package.json').version")
