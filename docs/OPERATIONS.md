@@ -16,11 +16,17 @@ Run hosted operator commands inside the Railway environment.
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
 
 Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `ROLEWATCH_AUTH_CALLBACK_URL`. Include `email` and `email_verified` in the WorkOS JWT template. [.env.example](../.env.example) points to the issuer and JWKS discovery URL.
+
+In WorkOS, enable **Authentication → Features → Sign-up** so invitees can
+create their accounts. In invite-only mode, Rolewatch creates workspaces only
+for approved email addresses.
+
 For branded invitation emails, verify a [sending domain in Resend](https://resend.com/docs/dashboard/domains/introduction).
 Set `ROLEWATCH_INVITE_FROM_EMAIL` to a bare address on that domain and put a
-Resend sending key on the API. **Accept invite** starts WorkOS sign-up on the
-same host as the configured callback. Rolewatch creates the workspace after
-Google verifies the invited address.
+Resend sending key on the API. **Accept invite** opens Rolewatch’s entry page
+on the same host as the configured callback. **Continue with Google** starts
+WorkOS sign-up. Rolewatch creates the workspace after Google verifies the
+invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 

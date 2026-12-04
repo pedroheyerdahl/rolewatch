@@ -103,8 +103,15 @@ test('successful sign-in lands in the workspace', async ({ page, baseURL }) => {
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
 
-test('the invitation link opens sign-up and lands in the workspace', async ({ page, baseURL }) => {
-  await finishAuth(page, baseURL, '/auth/start?mode=sign-up', 'sign-up');
+test('the invitation opens Rolewatch before starting Google sign-up', async ({ page, baseURL }) => {
+  await page.goto('/auth/start?mode=sign-up');
+  await expect(page).toHaveURL('/sign-in?mode=invite');
+  await expect(page.getByRole('heading', { name: 'Sign up for Rolewatch' })).toBeVisible();
+  const startPath = await page
+    .getByRole('link', { name: 'Continue with Google' })
+    .getAttribute('href');
+  if (!startPath) throw new Error('Sign-up link is missing');
+  await finishAuth(page, baseURL, startPath, 'sign-up');
   await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
 });
 
