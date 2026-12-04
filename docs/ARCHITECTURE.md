@@ -22,7 +22,7 @@ Adapters retain provider payloads and map advertised worksites, applicant locati
 
 Postings from different sources can resolve to the same opening through the ATS requisition or exact application URL. Employer-site postings on distinct URLs also need the same publisher domain or an observed redirect from the saved posting. Successful board reads update presence. Failed reads and drops in search ranking preserve the last known state.
 
-For an opening awaiting a decision, changes to the posting, profile, policy, or model configuration can queue a new assessment. The inbox labels and keeps the previous result visible while a recheck is pending, failed, or cancelled. A screening answer applies to the current assessment. Application decisions have their own history.
+For an opening awaiting a decision, changes to the posting, profile, policy, or model configuration can queue a new assessment. A full search also rechecks up to 100 open, automatically assessed inbox jobs under an older policy, even if discovery does not find those jobs again. The inbox labels and keeps the previous result visible while a recheck is pending, failed, or cancelled. A screening answer applies to the current assessment. Application decisions have their own history.
 
 Watched boards batch unseen titles against the Search Brief and cache decisions for titles on the latest complete listing. Only clearly off-target titles are filtered for new openings. Workday applies this filter before fetching details. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
 

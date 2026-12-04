@@ -1,6 +1,7 @@
-import { displayDate } from './api-client';
+import { pluralize } from './pluralize';
+import { RUN_PHASES, waitsForScreeningBudget } from './run-state';
 import type { Run } from './types';
-import { WorkspaceLink } from './workspace-link';
+import { WorkspaceLink, workspaceHref } from './workspace-link';
 
 const sourceFailureLabels = {
   rate_limited: 'temporarily unavailable',
@@ -31,17 +32,13 @@ export function RunProgress({
   const screening = run.phase === 'screening' || paused;
   const resumesAt = paused ? null : run.screening_resumes_at;
   const budgetDeferred = run.screening_budget_deferred;
-  const waitingForBudget = !!resumesAt && budgetDeferred === run.pending_assessments;
-  const phases = {
-    queued: 'Queued',
-    collecting: 'Collecting openings',
-    screening: waitingForBudget ? 'Waiting to screen' : 'Screening',
-    paused: 'Screening paused',
-    ready: run.kind === 'live' ? 'Update complete' : hasResults ? 'Search complete' : 'No matches',
-    partial: 'Completed with issues',
-    error: 'Search failed',
-    cancelled: 'Cancelled',
-  };
+  const waitingForBudget = waitsForScreeningBudget(run);
+  let phaseLabel = RUN_PHASES[run.phase];
+  if (waitingForBudget && run.phase === 'screening') phaseLabel = 'Waiting to screen';
+  if (run.phase === 'ready') {
+    phaseLabel =
+      run.kind === 'live' ? 'Update complete' : hasResults ? RUN_PHASES.ready : 'No matches';
+  }
   const processed = run.new_versions - run.pending_assessments;
   const timestamp = run.finished_at ?? run.created_at;
   const sourceFailures = run.source_failures.filter(
@@ -70,7 +67,7 @@ export function RunProgress({
           data-phase={waitingForBudget ? 'budget-wait' : run.phase}
           aria-live="polite"
         >
-          {phases[run.phase]}
+          {phaseLabel}
         </h3>
         <time dateTime={timestamp}>
           {new Date(timestamp).toLocaleString(undefined, {
@@ -81,12 +78,12 @@ export function RunProgress({
       </div>
       {(hasResults || screening || run.phase === 'partial') && (
         <p className="search-outcomes">
-          <strong>{run.matches}</strong> newly screened {run.matches === 1 ? 'match' : 'matches'} ·{' '}
-          <strong>{run.waiting_for_review}</strong> need review
+          <strong>{run.matches}</strong> newly screened {pluralize(run.matches, 'match', 'matches')}{' '}
+          · <strong>{run.waiting_for_review}</strong> need review
           {reused > 0 && (
             <>
               {' '}
-              · <strong>{reused}</strong> {reused === 1 ? 'assessment' : 'assessments'} reused
+              · <strong>{reused}</strong> {pluralize(reused, 'assessment')} reused
             </>
           )}
         </p>
@@ -98,8 +95,8 @@ export function RunProgress({
       )}
       {resumesAt && (
         <p className="search-outcomes">
-          Daily screening limit reached. {budgetDeferred}{' '}
-          {budgetDeferred === 1 ? 'job can' : 'jobs can'} retry automatically after{' '}
+          Daily screening limit reached. {budgetDeferred} {pluralize(budgetDeferred, 'job')} can
+          retry automatically after{' '}
           <time dateTime={resumesAt}>
             {new Date(resumesAt).toLocaleString(undefined, {
               dateStyle: 'medium',
@@ -111,7 +108,7 @@ export function RunProgress({
       )}
       {earlierPending > 0 && (
         <p className="search-outcomes">
-          {earlierPending} jobs awaiting screening from earlier runs
+          {earlierPending} {pluralize(earlierPending, 'job')} awaiting screening from earlier runs
         </p>
       )}
       {screening && run.new_versions > 0 && (
@@ -147,7 +144,7 @@ export function RunProgress({
         </WorkspaceLink>
       )}
       {latest && run.phase === 'ready' && !hasResults && (
-        <WorkspaceLink className="button-link quiet" href="/app?view=criteria">
+        <WorkspaceLink className="button-link quiet" href={workspaceHref('search-preferences')}>
           Review search preferences
         </WorkspaceLink>
       )}
@@ -161,7 +158,7 @@ export function RunProgress({
         <dl>
           <div>
             <dt>Started</dt>
-            <dd>{displayDate(run.created_at)}</dd>
+            <dd>{new Date(run.created_at).toLocaleString()}</dd>
           </div>
           <div>
             <dt>Source checks</dt>
@@ -192,7 +189,7 @@ export function RunProgress({
               {Array.from(failures, ([label, sources]) => (
                 <li key={label}>
                   <strong>
-                    {sources.length} {sources.length === 1 ? 'source' : 'sources'} {label}
+                    {sources.length} {pluralize(sources.length, 'source')} {label}
                   </strong>
                   <div>{sources.map((source) => source.name).join(', ')}</div>
                 </li>

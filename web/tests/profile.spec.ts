@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 const resumeText = {
   name: 'resume.txt',
@@ -9,7 +9,7 @@ const resumeText = {
 };
 
 const previewURL = '**/api/profile/resume/preview';
-async function mockResumePreview(page) {
+async function mockResumePreview(page: Page) {
   await page.route(previewURL, (route) =>
     route.fulfill({
       json: {
@@ -58,15 +58,21 @@ test('shows résumé save progress and keeps the selected file when review is ca
   page,
 }) => {
   const message = 'Keep at most 40 entries in each résumé section.';
-  const { promise: saving, resolve: releaseSave } = Promise.withResolvers();
+  const { promise: saving, resolve: releaseSave } = Promise.withResolvers<void>();
+  await page.route('**/api/profile', (route) =>
+    route.fulfill({ json: { facts: [], languages: [] } }),
+  );
   await page.route('**/api/profile/resume', async (route) => {
     await saving;
     return route.fulfill({ status: 422, json: { detail: message } });
   });
   await mockResumePreview(page);
   await page.goto('/app?view=profile');
+  const language = page.getByRole('textbox', { name: 'Add a language' });
+  await language.fill('Japanese');
   await page.getByLabel('Choose résumé').setInputFiles(resumeText);
   await page.getByRole('button', { name: 'Autofill profile' }).click();
+  await expect(language).toBeHidden();
   const submit = page.getByRole('button', { name: 'Save to profile' });
   await submit.click();
   try {
@@ -85,6 +91,7 @@ test('shows résumé save progress and keeps the selected file when review is ca
   await expect(page.getByLabel('Choose another résumé')).toBeVisible();
   await expect(page.getByText('resume.txt', { exact: true })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: message })).toHaveCount(0);
+  await expect(language).toHaveValue('Japanese');
 });
 
 test('saves the dismissed skill by name when the last suggestion is removed', async ({ page }) => {
@@ -141,7 +148,7 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
     expect(reset.ok()).toBe(true);
     await page.goto('/app?view=profile&onboarding=1');
     const experience = 'Built production retrieval services and shipped a hybrid search API.';
-    const { promise: previewReady, resolve: releasePreview } = Promise.withResolvers();
+    const { promise: previewReady, resolve: releasePreview } = Promise.withResolvers<void>();
     let previewRequests = 0;
     await page.route(previewURL, async (route) => {
       previewRequests++;

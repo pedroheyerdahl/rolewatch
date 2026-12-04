@@ -31,16 +31,19 @@ export default async function Landing() {
         </Link>
         <nav className="auth-links" aria-label="Account">
           {destination === '/app' ? (
-            <Link className="primary" href="/app">
+            <Link className="button-link" href="/app">
               Open workspace
             </Link>
           ) : (
             <>
-              <Link className={openSignup ? 'primary sign-in-link' : 'primary'} href="/sign-in">
+              <Link
+                className={openSignup ? 'button-link sign-in-link' : 'button-link'}
+                href="/sign-in"
+              >
                 Sign in
               </Link>
               {openSignup && (
-                <Link className="primary" href="/sign-in">
+                <Link className="button-link" href="/sign-in">
                   Sign up
                 </Link>
               )}
@@ -62,7 +65,7 @@ export default async function Landing() {
                 Rolewatch’s AI runs a deep, adaptive search to find and screen openings, so you can
                 focus on applying to the roles that fit you best.
               </p>
-              <a className="primary" href={destination}>
+              <a className="button-link" href={destination}>
                 Find my matches
               </a>
               {pilot && (
@@ -158,10 +161,7 @@ export default async function Landing() {
             </div>
           </div>
 
-          <figure
-            className="engine-flow"
-            aria-label="Your résumé and search brief guide adaptive search. Verified matches go to your inbox, where you can decide which roles to pursue and track your applications. A planned feedback loop uses those decisions to improve future searches."
-          >
+          <SearchFlowMotion label="Your résumé and search brief guide adaptive search. Verified matches go to your inbox, where you can decide which roles to pursue and track your applications. A planned feedback loop uses those decisions to improve future searches.">
             <svg
               className="flow-edges"
               viewBox="0 0 1000 430"
@@ -276,15 +276,14 @@ export default async function Landing() {
             <figcaption className="flow-return-label">
               Planned feedback to improve future searches
             </figcaption>
-          </figure>
-          <SearchFlowMotion />
+          </SearchFlowMotion>
         </section>
 
         <section className="closing page-width" aria-labelledby="closing-title">
           <h2 className="section-title" id="closing-title">
             Ready to find your next role?
           </h2>
-          <a className="primary" href={destination}>
+          <a className="button-link" href={destination}>
             Find my matches
           </a>
         </section>

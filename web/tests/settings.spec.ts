@@ -1,9 +1,13 @@
 import { expect, test } from '@playwright/test';
 
 test('saves optional pay and any combination of work arrangements', async ({ page }) => {
-  let saved;
+  let saved: Record<string, unknown> | undefined;
+  const saveStarted = Promise.withResolvers<void>();
+  const releaseSave = Promise.withResolvers<void>();
   await page.route('**/api/criteria', async (route) => {
     if (route.request().method() === 'PUT') {
+      saveStarted.resolve();
+      await releaseSave.promise;
       saved = route.request().postDataJSON();
       return route.fulfill({ json: saved });
     }
@@ -32,10 +36,16 @@ test('saves optional pay and any combination of work arrangements', async ({ pag
   await page.getByRole('checkbox', { name: 'Remote', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
   await page.getByRole('button', { name: 'Save search preferences' }).click();
+  await saveStarted.promise;
+  try {
+    await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toBeDisabled();
+  } finally {
+    releaseSave.resolve();
+  }
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
-  expect(saved.work_arrangements).toEqual(['remote', 'hybrid']);
-  expect(saved.pay_currency).toBeNull();
-  expect(saved.salary_minimum).toBeNull();
+  expect(saved?.work_arrangements).toEqual(['remote', 'hybrid']);
+  expect(saved?.pay_currency).toBeNull();
+  expect(saved?.salary_minimum).toBeNull();
   await page.reload();
   await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Hybrid', exact: true })).toBeChecked();
@@ -45,16 +55,16 @@ test('saves optional pay and any combination of work arrangements', async ({ pag
   await page.getByLabel('Minimum pay', { exact: true }).fill('15000000');
   await page.getByRole('checkbox', { name: 'On-site', exact: true }).check();
   await page.getByRole('button', { name: 'Save search preferences' }).click();
-  await expect.poll(() => saved.pay_currency).toBe('VND');
-  expect(saved.salary_minimum).toBe(180000000);
-  expect(saved.work_arrangements).toEqual(['remote', 'hybrid', 'onsite']);
+  await expect.poll(() => saved?.pay_currency).toBe('VND');
+  expect(saved?.salary_minimum).toBe(180000000);
+  expect(saved?.work_arrangements).toEqual(['remote', 'hybrid', 'onsite']);
 });
 
 test('preferred employer drafts preserve additions and removals from other saves', async ({
   page,
 }) => {
   let serverEmployers = ['Acme', 'Keep'];
-  let saved;
+  let saved: Record<string, unknown> | undefined;
   await page.route('**/api/criteria', async (route) => {
     if (route.request().method() === 'PUT') {
       saved = route.request().postDataJSON();
@@ -82,12 +92,12 @@ test('preferred employer drafts preserve additions and removals from other saves
   ).toBeVisible();
   await page.getByRole('button', { name: 'Save search preferences' }).click();
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
-  expect(saved.preferred_employers).toEqual(['Fresh', 'Beta']);
+  expect(saved?.preferred_employers).toEqual(['Fresh', 'Beta']);
 });
 
 test('suggested targets remain editable drafts until preferences are saved', async ({ page }) => {
   let saves = 0;
-  let saved;
+  let saved: Record<string, unknown> | undefined;
   await page.route('**/api/criteria', async (route) => {
     if (route.request().method() === 'PUT') {
       saves += 1;
@@ -107,10 +117,8 @@ test('suggested targets remain editable drafts until preferences are saved', asy
       },
     });
   });
-  let releaseSuggestions;
-  const pendingSuggestions = new Promise((resolve) => {
-    releaseSuggestions = resolve;
-  });
+  const { promise: pendingSuggestions, resolve: releaseSuggestions } =
+    Promise.withResolvers<void>();
   await page.route('**/api/profile/work-suggestions', async (route) => {
     await pendingSuggestions;
     return route.fulfill({ json: { titles: ['Suggested title'], work: ['Suggested work'] } });
@@ -129,7 +137,7 @@ test('suggested targets remain editable drafts until preferences are saved', asy
     await save.evaluate((button) =>
       ['watch-heading', 'avoid-heading'].every(
         (id) =>
-          document.getElementById(id)?.compareDocumentPosition(button) &
+          (document.getElementById(id)?.compareDocumentPosition(button) ?? 0) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ),
     ),
@@ -153,12 +161,12 @@ test('suggested targets remain editable drafts until preferences are saved', asy
   await page.getByLabel('Add Target responsibilities').press('Enter');
   await save.click();
   await expect.poll(() => saves).toBe(1);
-  expect(saved.skills).toEqual(['Reviewed work']);
-  expect(saved.avoid).toEqual(['Sales']);
+  expect(saved?.skills).toEqual(['Reviewed work']);
+  expect(saved?.avoid).toEqual(['Sales']);
 });
 
 test('search preferences edit and reload authorization and location controls', async ({ page }) => {
-  let saved;
+  let saved: Record<string, unknown> | undefined;
   await page.route('**/api/criteria', async (route) => {
     if (route.request().method() === 'PUT') saved = route.request().postDataJSON();
     return saved ? route.fulfill({ json: saved }) : route.continue();
@@ -200,14 +208,16 @@ test('search preferences edit and reload authorization and location controls', a
   await page.getByRole('button', { name: 'Save search preferences' }).click();
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Remove CA authorization' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Remove GB authorization' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove Canada authorization' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Remove United Kingdom authorization' }),
+  ).toBeVisible();
   await expect(locations).toHaveText('United Kingdom, Europe, Northern America');
   await expect(page.getByRole('checkbox', { name: 'Full-time', exact: true })).toBeChecked();
   await expect(
     page.getByRole('button', { name: 'Remove Tulip Software from Preferred employers' }),
   ).toBeVisible();
-  expect(saved.preferred_employers).toEqual(['Tulip Software']);
+  expect(saved?.preferred_employers).toEqual(['Tulip Software']);
   await expect(
     page.getByRole('button', { name: 'Remove Portuguese language exclusion' }),
   ).toBeVisible();
@@ -233,6 +243,13 @@ test('profile adds skills and removes a skill gap', async ({ page }) => {
 });
 
 test('watches and blocks companies from search preferences', async ({ page, request }) => {
+  const watchStarted = Promise.withResolvers<void>();
+  const releaseWatch = Promise.withResolvers<void>();
+  await page.route('**/api/companies/watch', async (route) => {
+    watchStarted.resolve();
+    await releaseWatch.promise;
+    await route.continue();
+  });
   await page.goto('/app?view=criteria');
   try {
     await page.getByLabel('Company name').fill('Example Hiring Fixture');
@@ -240,6 +257,13 @@ test('watches and blocks companies from search preferences', async ({ page, requ
       .getByLabel('Careers or job URL')
       .fill('https://jobs.lever.co/example-hiring-fixture');
     await page.getByRole('button', { name: 'Watch company' }).click();
+    await watchStarted.promise;
+    try {
+      await expect(page.getByLabel('Company name')).toBeDisabled();
+      await expect(page.getByLabel('Careers or job URL')).toBeDisabled();
+    } finally {
+      releaseWatch.resolve();
+    }
     await expect(
       page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' }),
     ).toBeVisible();

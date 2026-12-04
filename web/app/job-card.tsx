@@ -1,0 +1,92 @@
+import {
+  isClosedApplication,
+  jobNextAction,
+  jobStatusLabel,
+  NOT_APPLIED,
+  SUBMITTED,
+} from './job-status';
+import type { JobRow } from './types';
+import { WorkspaceIcon } from './workspace-icon';
+
+const yearOnly = { year: 'numeric' } as const;
+
+function JobDate({ job, compact }: { job: JobRow; compact: boolean }) {
+  const date = job.status_changed_at || job.posted_at || job.found_at;
+  if (!date) return null;
+  const label = job.status_changed_at ? 'Status updated' : job.posted_at ? 'Posted' : 'Found';
+  const timestamp = new Date(date);
+  const showYear =
+    !compact ||
+    timestamp.toLocaleDateString(undefined, yearOnly) !==
+      new Date().toLocaleDateString(undefined, yearOnly);
+  return (
+    <time dateTime={date}>
+      {label}{' '}
+      {timestamp.toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: showYear ? 'numeric' : undefined,
+      })}
+    </time>
+  );
+}
+
+export function StatusBadge({ job }: { job: JobRow }) {
+  const closed = isClosedApplication(job.status);
+  const label = job.screened_out
+    ? 'Screened out'
+    : job.status !== NOT_APPLIED
+      ? jobStatusLabel(job.status)
+      : job.restored
+        ? 'Restored'
+        : job.review_pending
+          ? 'Needs review'
+          : null;
+  if (!label) return null;
+  const style = (closed ? job.status : label).toLowerCase().replaceAll(' ', '-');
+  return (
+    <span className={`tag ${style}`}>
+      {label === SUBMITTED && <WorkspaceIcon name="check" />}
+      {label}
+      {closed && ` · ${job.closed_at_stage ?? 'Stage unknown'}`}
+    </span>
+  );
+}
+
+export function JobFacts({ job, compact = false }: { job: JobRow; compact?: boolean }) {
+  return (
+    <div className="job-facts">
+      <span>
+        {job.location || 'Location unknown'}&nbsp;· {job.salary ?? 'Pay not disclosed'}
+      </span>
+      <JobDate job={job} compact={compact} />
+    </div>
+  );
+}
+
+export function JobCard({
+  job,
+  selected,
+  onOpen,
+}: {
+  job: JobRow;
+  selected: boolean;
+  onOpen: () => void;
+}) {
+  const nextAction = jobNextAction(job);
+  return (
+    <button
+      className={`job-card ${selected ? 'chosen' : ''}`}
+      aria-pressed={selected}
+      onClick={onOpen}
+    >
+      <h3>{job.title}</h3>
+      <div className="job-card-heading">
+        <span>{job.company}</span>
+        <StatusBadge job={job} />
+      </div>
+      <JobFacts job={job} compact />
+      {nextAction && <small className="job-activity">Next action · {nextAction}</small>}
+    </button>
+  );
+}
