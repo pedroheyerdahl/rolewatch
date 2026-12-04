@@ -245,16 +245,16 @@
   min-height: 136px;
   padding: 16px;
   text-align: center;
-  border: 1px dashed var(--dropzone-line);
+  border: 1px dashed var(--control-line);
   border-radius: var(--radius-tile);
-  background: var(--dropzone-surface);
-  color: var(--accent);
+  background: var(--hover-surface);
+  color: var(--ink);
   cursor: pointer;
 }
 .resume-dropzone:hover,
 .resume-dropzone[data-dragging='true'] {
-  border-color: var(--accent);
-  background: var(--accent-surface);
+  border-color: var(--muted);
+  background: var(--surface);
 }
 .resume-dropzone:focus-within {
   outline: 3px solid var(--focus);
@@ -278,7 +278,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-inset);
   background: var(--surface);
-  color: var(--accent);
+  color: var(--ink);
   font-size: 20px;
   font-weight: 600;
 }
@@ -338,22 +338,6 @@
   margin: 12px 0 0;
   color: var(--accent);
   font-weight: 600;
-}
-.fact-edit-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin: 8px 0;
-}
-.fact-edit-row > textarea {
-  flex: 1;
-  min-width: 0;
-  min-height: 44px;
-  field-sizing: content;
-}
-.fact-edit-row > button {
-  min-width: 44px;
-  min-height: 44px;
 }
 .schedule label {
   max-width: 350px;
@@ -435,6 +419,22 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+details.profile-record {
+  padding-block: 0;
+}
+details.profile-record[open] {
+  padding-block-end: 12px;
+}
+.profile-record > summary {
+  margin-inline: -12px;
+  padding: 12px;
+  border-radius: var(--radius-inset);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.profile-record > summary:hover {
+  background: var(--hover-surface);
+}
 .profile-record-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
@@ -457,6 +457,12 @@
 .profile-record > label,
 .profile-record > button {
   margin-top: 10px;
+}
+.older-screening-notes button {
+  margin-block-start: 8px;
+}
+.older-screening-notes > div + div {
+  margin-block-start: 12px;
 }
 .schedule-days {
   border: 0;

@@ -27,8 +27,6 @@
   --chip-action-hover: light-dark(#d9ece1, #344d40);
   --evidence-line: light-dark(#87a996, #6e9a80);
   --progress-line: light-dark(#a8c3ad, #6e9a80);
-  --dropzone-surface: light-dark(#f4f7f1, #1d3027);
-  --dropzone-line: light-dark(#9cb2a1, #6e9a80);
 
   /* Status and feedback */
   --uncertain-surface: light-dark(#faf1d9, #2a2211);
