@@ -45,6 +45,7 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v12.sql",
     MIGRATIONS_DIR / "schema_v13.sql",
     MIGRATIONS_DIR / "schema_v14.sql",
+    MIGRATIONS_DIR / "schema_v15.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918

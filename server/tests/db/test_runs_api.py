@@ -115,7 +115,7 @@ def test_workspace_upgrade_preserves_legacy_budget_deferrals(
     disposable_database, monkeypatch, profile, exhausted_today,
 ):
     with monkeypatch.context() as old_version:
-        old_version.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:10])
+        old_version.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:11])  # Through v14.
         store.initialize()
         with store.db() as conn:
             run_id = enqueue_run(conn, "live")

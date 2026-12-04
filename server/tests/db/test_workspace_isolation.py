@@ -415,6 +415,7 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
             conn.execute("UPDATE jobs SET posting = %s WHERE id = 'existing'", (
                 Jsonb({'location_scope': 'excluded', 'raw': {'first_published': '2025-01-07'}}),
             ))
+            conn.execute("INSERT INTO assessments(version,job_id,state,input) VALUES ('v1','existing','error','{}')")
             store.record_status(conn, 'existing', 'Submitted')
     with store.db() as conn:
         conn.execute("""INSERT INTO rolewatch_control.provider_usage (workspace_id, day, provider, calls, estimated_dollars)
@@ -451,6 +452,9 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
             ]
             assert conn.execute('SELECT posting_published, posting_location_scope FROM jobs').fetchall() == (
                 [{'posting_published': '2025-01-07', 'posting_location_scope': 'excluded'}] if workspace == first else []
+            )
+            assert conn.execute('SELECT had_terminal_failure FROM assessments').fetchall() == (
+                [{'had_terminal_failure': True}] if workspace == first else []
             )
             assert conn.execute('SELECT status FROM application_events').fetchall() == (
                 [{'status': 'Submitted'}] if workspace == first else []

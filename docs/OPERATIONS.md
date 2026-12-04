@@ -183,7 +183,7 @@ Version 12 rewrites each workspace's jobs table to store location scope and
 publication date text for inbox queries. The pre-deploy command commits the
 pilot control schema baseline before upgrading workspace tables.
 
-For version 14, stop the previous worker before migrating so its queued budget
+For version 15, stop the previous worker before migrating so its queued budget
 deferrals are picked up by the backfill. Start the updated worker after the upgrade.
 
 Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files

@@ -30,8 +30,9 @@ from .criteria import (
 from .discovery import suggest_search_targets
 from .invitation_email import send_invitation_email
 from .paid_usage import PaidUsageLimit
-from .queues import (APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH,
-                     NEEDS_REVIEW, NOT_BLOCKED, REVIEW_RESULT, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
+from .queues import (APPLICATIONS, ASSESSED, ASSESSMENT_UNAVAILABLE, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
+                     INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED,
+                     SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, STATUSES, UNDONE_DECISION_EVENTS, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
@@ -230,6 +231,7 @@ def session_access(request: Request):
 
 QUEUE_FILTERS = {"review": TO_REVIEW, "applications": APPLICATIONS, "screened_out": SCREENED_OUT,
                  "skipped": SKIPPED, "all": VISIBLE}
+ASSESSMENT_UNAVAILABLE_LABEL = "Assessment unavailable"
 JOB_ORDER = """
     newest_at DESC NULLS LAST, fit_rank DESC NULLS LAST,
     queue_date DESC NULLS LAST, job_date DESC NULLS LAST, id
@@ -258,7 +260,6 @@ SKIP_REASON = f"""(
 )"""
 SALARY = """CASE WHEN lower(trim(j.posting->>'salary')) NOT IN ('', 'not disclosed', 'undisclosed')
               THEN j.posting->>'salary' END"""
-ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT})"
 ASSESSED_RESULT = f"(CASE WHEN {ASSESSED} THEN a.result END)"
 ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
@@ -310,11 +311,13 @@ JOB_CARD_COLUMNS = f"""
        j.id,j.title,j.company,j.url,work_location.location,
        {SALARY} AS salary,j.status,j.next_action, {CLOSED_STAGE} AS closed_at_stage,
        j.posting->>'application_url' AS application_url,
-       CASE WHEN a.version=j.current_version AND a.state IN ('queued','running','error') THEN a.state
+       CASE WHEN {ASSESSMENT_UNAVAILABLE} THEN 'error'
+            WHEN a.version=j.current_version AND a.state IN ('queued','running') THEN a.state
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
        CASE WHEN {ASSESSED_RESULT} IS NOT NULL OR {LOCATION_SCOPE} IN ('eligible','excluded') THEN jsonb_build_object(
             'role', {ROLE_FIT}, 'requirements', {REQUIREMENTS_FIT}, 'location', {LOCATION_FIT}, 'pay', {PAY_FIT}) END AS fit,
-       COALESCE(a.result->>'reason', a.error, CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
+       COALESCE({ASSESSED_RESULT}->>'reason',
+                CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
        COALESCE(a.state='review' AND a.version=j.current_version, false) AS review_pending,
        COALESCE(({SCREENED_OUT}), false) AS screened_out,
        (j.restore_override IS NOT NULL) AS restored, j.current_version AS version,
@@ -330,7 +333,8 @@ def job_filters(status: list[str] = Query(default=[]),
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
                 days: Literal["7", "30"] | None = None):
-    if any(value not in (*READABLE_STATUSES, "Ready to review", "Needs review", "Restored", "Screened out") for value in status):
+    if any(value not in (*READABLE_STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
+                         ASSESSMENT_UNAVAILABLE_LABEL) for value in status):
         raise HTTPException(422, "Unknown job status")
     return {"status": status, "title": title, "place": place,
             "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility}
@@ -347,7 +351,8 @@ def job_choices(params, *, ordered: bool = False):
     return f"""
         entries AS (
             SELECT j.id, j.title,
-                CASE WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
+                CASE WHEN %(queue)s='review' AND {ASSESSMENT_UNAVAILABLE} THEN '{ASSESSMENT_UNAVAILABLE_LABEL}'
+                     WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
                      WHEN %(queue)s='screened_out' THEN 'Screened out'
                      WHEN {NEEDS_REVIEW} THEN 'Needs review'
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
