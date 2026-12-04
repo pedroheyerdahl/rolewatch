@@ -18,6 +18,8 @@ from tests.search_fixtures import POSTING, verify_discovery_leads
     ({"Retry-After": "120"}, 1, 120),
     ({"Retry-After": "120", "Retry-After-Ms": "30000"}, 1, 30),
     ({"Retry-After": "120", "Retry-After-Ms": "NaN"}, 1, 120),
+    ({"Retry-After": "9" * 30}, 1, 15),
+    ({"Retry-After": "120", "Retry-After-Ms": "9" * 30}, 1, 120),
     ({}, 1, 15),
     ({"Retry-After-Ms": "0"}, 1, 0),
 ])

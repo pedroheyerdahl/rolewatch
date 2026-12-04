@@ -10,7 +10,7 @@ from .collector import (DETAIL_BOARDS, PartialBoardRead, ats_lead, canonical_ats
                         collect_boards, posting_key)
 from .config import DISCOVERY_MAX_INSPECTIONS
 from .criteria import WORK_BRIEF_FIELDS, criteria_from
-from .exa_client import ContentsError, ExaError, get_live_pages
+from .exa_client import ContentsError, ContentsResponseTooLarge, ExaError, get_live_pages
 from .paid_usage import PaidUsageLimit
 from .store import (APPLICATION_STAGES, RETRYABLE_ASSESSMENT_STATES, TRACKED_BOARD_RECHECK, UNWATCHED_BOARD_RECHECK,
                     check_run_cancelled, db, digest, ingest_posting, lead_suppression, posting_id,
@@ -321,6 +321,30 @@ def _record_result(conn, run_id, profile, url, posting, source_id, state, *,
     return queued
 
 
+def _read_web_pages(run_id, urls, deadline):
+    """Keep completed reads if a split fails. The caller checks the run before the first request."""
+    pending = [urls]
+    pages = {}
+    overflow = None
+    while pending:
+        if overflow is not None:
+            if deadline is not None and monotonic() >= deadline:
+                return pages, overflow
+            with db() as conn:
+                check_run_cancelled(conn, run_id)
+        batch = pending.pop()
+        try:
+            pages.update(get_live_pages(batch))
+        except ContentsResponseTooLarge as exc:
+            overflow = exc
+            if len(batch) > 1:
+                midpoint = len(batch) // 2
+                pending.extend((batch[midpoint:], batch[:midpoint]))
+        except ExaError as exc:
+            return pages, exc
+    return pages, None if pages else overflow
+
+
 def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspection_limit, deadline, company_receipt):
     page_receipt = (company_receipt if company_receipt is not None
                     else next((r for r in receipts if r["id"] == _PAGE_INSPECTIONS), None))
@@ -368,18 +392,17 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             count = reserve_inspections(len(targets))
             if not count:
                 return {}
-            try:
-                return get_live_pages(targets[:count])
-            except ExaError as exc:
-                crawl_failure = exc
-                return {}
+            recovered, crawl_failure = _read_web_pages(run_id, targets[:count], deadline)
+            return recovered
 
         try:
-            with db() as conn:
-                check_run_cancelled(conn, run_id)
             if stop_failure:
                 raise ContentsError(stop_failure["error"], stop=True)
-            pages = get_live_pages([lead["url"] for lead in batch])
+            with db() as conn:
+                check_run_cancelled(conn, run_id)
+            pages, crawl_failure = _read_web_pages(run_id, [lead["url"] for lead in batch], deadline)
+            if crawl_failure and not pages:
+                raise crawl_failure
             missing = {url for url, page in pages.items() if page is None}
             if missing:
                 _record_missing_pages(run_id, [lead["url"] for lead in batch if lead["url"] in missing])

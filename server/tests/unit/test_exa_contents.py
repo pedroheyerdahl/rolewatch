@@ -93,7 +93,7 @@ def test_link_heavy_contents_batch_fits_the_endpoint_limit(monkeypatch, exa_tran
     with pytest.raises(exa_client.ExaError, match="response exceeded the size limit"):
         exa.search('query')
     exa_transport.body = exa_transport.body.ljust(4_000_001)
-    with pytest.raises(exa_client.ContentsError, match="response exceeded the size limit"):
+    with pytest.raises(exa_client.ContentsResponseTooLarge, match="response exceeded the size limit"):
         exa_client.get_live_pages(urls)
 
 
