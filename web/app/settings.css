@@ -288,7 +288,6 @@
   font-weight: 600;
 }
 .resume-selection,
-.resume-review-header,
 .resume-last-import {
   display: flex;
   flex-wrap: wrap;
@@ -333,6 +332,9 @@
 .resume-review-header .resume-filename {
   margin: 2px 0 0;
   font-weight: 600;
+}
+.resume-review-footer {
+  margin-top: 16px;
 }
 .resume-import .resume-progress {
   display: flex;
@@ -415,7 +417,7 @@
   padding: 0;
   border: 0;
 }
-.profile-records {
+.profile-records:not(:last-child) {
   border-bottom: 1px solid var(--line);
   margin-bottom: 18px;
   padding-bottom: 18px;
@@ -566,10 +568,6 @@
 }
 .company-list .error {
   flex-basis: 100%;
-}
-
-.resume-changes summary {
-  font-weight: 600;
 }
 
 @media (max-width: 1050px) {

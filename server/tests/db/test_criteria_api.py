@@ -28,9 +28,10 @@ def resume_model(monkeypatch):
         if messages[-1][1] != TEXT:
             return {"skills": ["Python", "SQL"]}
         return {
-            "work_history": [{"title": "Staff Engineer", "company": "Example Company", "responsibilities": [EVIDENCE[0]]}],
-            "experience": [{"source": EVIDENCE[0], "text": "Shipped a hybrid search API with production retrieval services."},
-                           {"source": EVIDENCE[1], "text": "Evaluated deployed agent workflows."}],
+            "work_history": [{"title": "Staff Engineer", "company": "Example Company", "responsibilities": [
+                {"source": EVIDENCE[0], "rewrite": "Shipped a hybrid search API with production retrieval services."},
+                {"source": EVIDENCE[1], "rewrite": "Evaluated deployed agent workflows."},
+            ]}],
         }
 
     monkeypatch.setattr(resume, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=suggest))
@@ -102,19 +103,26 @@ def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
     criteria.update(titles=["AI Architect"], skills=["Knowledge graphs"], avoid=["Presales"],
                     residence="PT", salary_minimum=72000, employer_locations=["EUROPE", "CA"])
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
-    drafted = api_client.post("/api/profile/resume/preview", content=TEXT,
-                              headers={"Content-Type": "text/plain", "X-Resume-Name": "test-resume.txt"}).json()
+    response = api_client.post("/api/profile/resume/preview", content=TEXT,
+                               headers={"Content-Type": "text/plain", "X-Resume-Name": "test-resume.txt"})
+    assert response.status_code == 200, response.text
+    drafted = response.json()
+    assert drafted["unassigned_candidates"] == []
+    role, = drafted["work_history"]
+    assert role["responsibilities"] == [
+        "Shipped a hybrid search API with production retrieval services.", "Evaluated deployed agent workflows.",
+    ]
     assert api_client.get("/api/profile").json()["facts"] == initial["facts"]
     request = {key: drafted[key] for key in (
         "filename", "work_history", "work_source_quotes", "education", "certifications", "languages",
     )}
-    request["candidates"] = drafted["unassigned_candidates"]
-    first = api_client.put("/api/profile/resume", json=request).json()
+    response = api_client.put("/api/profile/resume", json=request)
+    assert response.status_code == 200, response.text
+    first = response.json()
     assert first["resume"]["filename"] == drafted["filename"]
-    assert drafted["work_source_quotes"] == {drafted["work_history"][0]["id"]: [EVIDENCE[0]]}
+    assert drafted["work_source_quotes"] == {role["id"]: EVIDENCE}
     assert {fact["text"] for fact in first["facts"]} == {
-        "Work: Staff Engineer · Example Company", "Shipped a hybrid search API with production retrieval services.",
-        "Evaluated deployed agent workflows.",
+        "Work: Staff Engineer · Example Company", *role["responsibilities"],
     }
     saved = api_client.put("/api/profile", json={"facts": first["facts"], "languages": [" English", "english"]}).json()
     assert saved["languages"] == ["english"] and saved["resume"] == first["resume"]
@@ -146,12 +154,22 @@ def test_resume_dismissal_preserves_unreviewed_and_manual_skills(api_client):
     manual = {"id": "skill-manual-fixture", "text": "Skill: Rust"}
     assert api_client.put("/api/profile", json={"facts": [manual], "languages": []}).status_code == 200
     path = "/api/profile/resume"
-    assert api_client.put(path, json={"candidates": [], "skills": ["Python", "SQL"]}).status_code == 200
+    assert api_client.put(path, json={"skills": ["Python", "SQL"]}).status_code == 200
 
     response = api_client.put(path, json={"candidates": [], "dismissed_skills": ["python", "rust"]})
     assert response.status_code == 200
     saved = api_client.get("/api/profile").json()
     assert {fact["text"] for fact in saved["facts"]} == {"Skill: Rust", "Skill: SQL"}
+
+
+def test_resume_rejects_stale_draft_with_standalone_experience(api_client):
+    before = api_client.get("/api/profile").json()
+    response = api_client.put("/api/profile/resume", json={
+        "candidates": [{"source": EVIDENCE[0], "text": EVIDENCE[0]}], "skills": ["Python"],
+    })
+    assert response.status_code == 422
+    assert "autofill" in response.json()["detail"].lower()
+    assert api_client.get("/api/profile").json() == before
 
 
 def test_profile_edit_queues_rescreening_during_board_refresh(conn, api_client, search_connections, monkeypatch):

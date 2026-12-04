@@ -1,12 +1,7 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { api, send } from './api-client';
 import { Chip } from './input-controls';
-import {
-  ProfileCredentials,
-  ResumeQuotes,
-  WorkHistory,
-  workHistoryForSave,
-} from './profile-records';
+import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
 import type { ParsedResume, Profile } from './types';
 import { SavedNotice } from './workflow-feedback';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
@@ -93,7 +88,6 @@ export function ResumeImport({
         result.work_history,
         result.education,
         result.certifications,
-        result.unassigned_candidates,
       ].some((values) => values?.length)
     )
       throw new Error(
@@ -111,7 +105,6 @@ export function ResumeImport({
       work_source_quotes,
       education,
       certifications,
-      unassigned_candidates,
     } = result;
     const saved = await send<Profile>('profile/resume', 'PUT', {
       filename,
@@ -122,7 +115,8 @@ export function ResumeImport({
       work_source_quotes,
       education,
       certifications,
-      candidates: unassigned_candidates,
+      // The deployed API requires this field until the server update rolls out.
+      candidates: [],
     });
     await onImported(saved);
     setSelectedResume(null);
@@ -304,40 +298,16 @@ function ResumeReviewForm({
       }}
     >
       <header className="resume-review-header">
-        <div>
-          <h3 ref={focusReview} tabIndex={-1}>
-            Review profile draft
-          </h3>
-          <p className="resume-filename">{preview.filename}</p>
-          <p>
-            Check that the draft reflects your experience. Open{' '}
-            <strong>Original résumé wording</strong> where available to compare it with the draft.
-          </p>
-          {hasResume && <p>Saving can update previously imported details.</p>}
-        </div>
-        <div className="resume-actions">
-          <button type="button" className="quiet" disabled={busy} onClick={onCancel}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={busy}
-            aria-describedby={resumeError ? 'resume-save-error' : undefined}
-          >
-            Save to profile
-          </button>
-        </div>
-      </header>
-      {saving && (
-        <p className="resume-progress" role="status">
-          Saving résumé details to your profile…
+        <h3 ref={focusReview} tabIndex={-1}>
+          Review profile draft
+        </h3>
+        <p className="resume-filename">{preview.filename}</p>
+        <p>
+          Check that the draft reflects your experience. Open{' '}
+          <strong>Original résumé wording</strong> where available to compare it with the draft.
         </p>
-      )}
-      {resumeError && (
-        <div id="resume-save-error" className="error" role="alert">
-          {resumeError}
-        </div>
-      )}
+        {hasResume && <p>Saving can update previously imported details.</p>}
+      </header>
       <fieldset className="form-controls" disabled={busy}>
         {(
           [
@@ -384,52 +354,31 @@ function ResumeReviewForm({
           records={preview.certifications}
           onChange={(certifications) => onChange({ ...preview, certifications })}
         />
-        {preview.unassigned_candidates.length > 0 && (
-          <details className="resume-changes" open>
-            <summary>Other experience</summary>
-            {preview.unassigned_candidates.map((candidate, index) => (
-              <div key={candidate.source}>
-                <div className="fact-edit-row">
-                  <label>
-                    Experience
-                    <textarea
-                      value={candidate.text}
-                      required
-                      minLength={5}
-                      maxLength={2000}
-                      onChange={(event) =>
-                        onChange({
-                          ...preview,
-                          unassigned_candidates: preview.unassigned_candidates.map((row, i) =>
-                            i === index ? { ...row, text: event.target.value } : row,
-                          ),
-                        })
-                      }
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    aria-label={`Remove suggested experience ${index + 1}`}
-                    onClick={() =>
-                      onChange({
-                        ...preview,
-                        unassigned_candidates: preview.unassigned_candidates.filter(
-                          (_, i) => i !== index,
-                        ),
-                      })
-                    }
-                  >
-                    ×
-                  </button>
-                </div>
-                {candidate.source !== candidate.text && (
-                  <ResumeQuotes quotes={[candidate.source]} />
-                )}
-              </div>
-            ))}
-          </details>
-        )}
       </fieldset>
+      <footer className="resume-review-footer">
+        <div className="resume-actions">
+          <button type="button" className="quiet" disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={busy}
+            aria-describedby={resumeError ? 'resume-save-error' : undefined}
+          >
+            Save to profile
+          </button>
+        </div>
+        {saving && (
+          <p className="resume-progress" role="status">
+            Saving résumé details to your profile…
+          </p>
+        )}
+        {resumeError && (
+          <div id="resume-save-error" className="error" role="alert">
+            {resumeError}
+          </div>
+        )}
+      </footer>
     </form>
   );
 }

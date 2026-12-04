@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import type { Credential, WorkRole } from './types';
 
-export function ResumeQuotes({ quotes }: { quotes?: string[] }) {
+function ResumeQuotes({ quotes }: { quotes?: string[] }) {
   if (!quotes?.length) return null;
   return (
     <details>

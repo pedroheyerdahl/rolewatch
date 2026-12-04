@@ -20,7 +20,6 @@ async function mockResumePreview(page: Page) {
         work_source_quotes: {},
         education: [],
         certifications: [],
-        unassigned_candidates: [],
       },
     }),
   );
@@ -157,7 +156,6 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
       return route.fulfill({
         json: {
           filename: 'resume.pdf',
-          unassigned_candidates: [],
           skills: ['Python', 'Qdrant'],
           languages: ['English'],
           work_history: [
@@ -245,8 +243,10 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
     await expect(
       page.getByRole('region', { name: 'Certifications' }).getByLabel('Certification'),
     ).toHaveValue('AWS Solutions Architect');
+    const saveProfile = page.getByRole('button', { name: 'Save profile' });
+    await expect(saveProfile).toBeEnabled();
     await role.getByLabel('Company').fill('Example Co Ltd');
-    await page.getByRole('button', { name: 'Save profile' }).click();
+    await saveProfile.click();
     await expect(page.getByText('Profile saved.')).toBeVisible();
     await page.goto('/?view=profile&onboarding=1');
     await expect(page).toHaveURL(/\/app\?view=profile&onboarding=1$/);
@@ -303,9 +303,7 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
   await review.getByText('Original résumé wording').click();
   await expect(review.getByText(original)).toBeVisible();
   await review.getByLabel('Responsibilities').fill(edited);
-  await page
-    .getByRole('textbox', { name: 'Experience', exact: true })
-    .fill('Maintained our reporting models in dbt.');
+  await expect(page.getByText('Other experience', { exact: true })).toHaveCount(0);
   const save = page.waitForRequest(
     (request) => new URL(request.url()).pathname === '/api/profile/resume',
   );
@@ -315,8 +313,6 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
   expect(payload).not.toHaveProperty('dismissed_skills');
   expect(payload.work_history[0].responsibilities).toEqual([edited]);
   expect(payload.work_source_quotes).toEqual({ [role.id]: [original] });
-  expect(payload.candidates).toEqual([
-    { ...candidate, text: 'Maintained our reporting models in dbt.' },
-  ]);
+  expect(payload.candidates).toEqual([]);
   await expect(page.getByText('Résumé imported.')).toBeVisible();
 });

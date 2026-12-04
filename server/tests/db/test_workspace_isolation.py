@@ -301,9 +301,12 @@ def test_workspace_upgrade_keeps_legacy_resume_fact_on_reimport(disposable_datab
         profile = store.profile_data(conn)
         fact_id = resume.fact_id(source)
         assert profile["resume_evidence"] == [{**entry, "id": fact_id} for entry in evidence]
-        request = resume.ResumeImport(filename="same.pdf", candidates=[{"source": source, "text": source}])
+        request = resume.ResumeImport(filename="same.pdf", work_history=[{
+            "id": "work_history-example", "title": "Engineer", "responsibilities": [source],
+        }])
         updated = resume.merge(profile, request, "today")
-        assert updated["facts"] == [{"id": fact_id, "text": text}]
+        assert {"id": fact_id, "text": text} in updated["facts"]
+        assert updated["resume_evidence"] == profile["resume_evidence"]
 
 
 def test_current_workspace_upgrade_keeps_tracked_posting_identity(disposable_database, monkeypatch):
