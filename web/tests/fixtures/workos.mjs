@@ -9,6 +9,24 @@ const user = {
   first_name: 'Pilot',
   last_name: 'Tester',
 };
+const workspace = {
+  id: 'pilot-workspace',
+  auth_subject: user.id,
+  email: user.email,
+  joined_at: null,
+  last_activity_at: null,
+  blocked_at: null,
+  is_self: true,
+  last_admin_action: null,
+  first_search: null,
+  latest_search: null,
+  applications: 0,
+  openai_calls: 0,
+  input_tokens: 0,
+  output_tokens: 0,
+  exa_calls: 0,
+  exa_estimated_dollars: null,
+};
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'browser-test', alg: 'RS256' };
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -92,7 +110,7 @@ createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/api/admin/workspaces') {
       return response.end(
         JSON.stringify({
-          workspaces: [],
+          workspaces: [workspace],
           workspace_limit: null,
           invitations: [...invitations].map(([email, state]) => ({ email, ...state })),
           invite_requests: [...requests.values()].filter(({ email }) => !invitations.has(email)),

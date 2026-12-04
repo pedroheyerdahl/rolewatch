@@ -8,7 +8,7 @@
 .pilot-invite-dialog strong {
   overflow-wrap: anywhere;
 }
-.pilot-invite-requests > p {
+.pilot-admin-feedback {
   margin-top: 8px;
   color: var(--muted);
 }
@@ -64,8 +64,7 @@
 }
 .pilot-admin-limits dt,
 .pilot-admin-detail dt,
-.pilot-admin-filters p,
-#pilot-admin-note {
+.pilot-admin-filters p {
   color: var(--muted);
   font-size: var(--text-control);
 }
@@ -165,10 +164,6 @@
 .pilot-admin .workspace-dialog .dialog-actions {
   margin-top: 16px;
 }
-#pilot-admin-note {
-  margin-top: 10px;
-}
-
 @container (max-width:760px) {
   .pilot-admin table,
   .pilot-admin tbody {
