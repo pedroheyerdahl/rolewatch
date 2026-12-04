@@ -23,7 +23,7 @@ const payload = encode({
 const unsigned = `${encode({ alg: jwk.alg, kid: jwk.kid })}.${payload}`;
 const token = `${unsigned}.${sign('sha256', Buffer.from(unsigned), privateKey).toString('base64url')}`;
 const invitations = new Set();
-const emailed = new Set();
+const emailed = new Map();
 const requests = new Map();
 
 createServer(async (request, response) => {
@@ -61,18 +61,25 @@ createServer(async (request, response) => {
           workspaces: [],
           workspace_limit: null,
           pending_invitations: [...invitations],
-          emailed_invitations: [...emailed],
+          emailed_invitations: [...emailed.keys()],
+          invitation_email_sent_at: Object.fromEntries(emailed),
           invite_requests: [...requests.values()],
           providers: { openai: { calls: 0, limit: null }, exa: { calls: 0, limit: null } },
         }),
       );
     }
     if (request.method === 'POST' && request.url === '/api/admin/invitations') {
-      const { email, send_email } = await json(request);
+      const { email, send_email, resend_if_sent_at } = await json(request);
       const firstApproval = !invitations.has(email);
       invitations.add(email);
       requests.delete(email);
-      if (send_email && !(firstApproval && email.startsWith('retry-'))) emailed.add(email);
+      if (
+        send_email &&
+        emailed.get(email) === resend_if_sent_at &&
+        !(firstApproval && email.startsWith('retry-'))
+      ) {
+        emailed.set(email, new Date().toISOString());
+      }
       return response.end(
         JSON.stringify({
           email,

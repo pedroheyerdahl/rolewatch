@@ -36,6 +36,7 @@ type AdminOverview = {
   workspace_limit: number | null;
   pending_invitations: string[];
   emailed_invitations?: string[];
+  invitation_email_sent_at?: Record<string, string>;
   invite_requests?: { email: string; requested_at: string }[];
   providers: { openai: Usage; exa: Usage };
 };
@@ -273,8 +274,17 @@ export function PilotAdmin() {
   });
   const emailInvite = useMutation({
     mutationKey: sendInviteKey,
-    mutationFn: (email: string) =>
-      send<Invitation>('admin/invitations', 'POST', { email, send_email: true }),
+    mutationFn: async ({ email, lastSentAt }: { email: string; lastSentAt?: string }) => {
+      const result = await send<Invitation>('admin/invitations', 'POST', {
+        email,
+        send_email: true,
+        resend_if_sent_at: lastSentAt,
+      });
+      if (result.status === 'ready' && result.email_sent === false) {
+        throw new Error(`Rolewatch couldn’t email ${email}. Try again or copy the invite link.`);
+      }
+      return result;
+    },
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: adminQueryKey });
       invitationsHeading.current?.focus({ preventScroll: true });
@@ -286,7 +296,7 @@ export function PilotAdmin() {
   });
   const sendingEmails = useMutationState({
     filters: { mutationKey: sendInviteKey, status: 'pending' },
-    select: (mutation) => mutation.state.variables,
+    select: (mutation) => (mutation.state.variables as { email: string }).email,
   });
   const change = useMutation({
     mutationFn: ({ row, reason }: { row: Workspace; reason: string }) =>
@@ -307,13 +317,13 @@ export function PilotAdmin() {
   const query = search.trim().toLowerCase();
   const invitations = data?.pending_invitations ?? [];
   const emailed = data?.emailed_invitations && new Set(data.emailed_invitations);
-  const failedEmail = [emailInvite.data, savedInvite].find(
-    (result) =>
-      result?.status === 'ready' &&
-      result.email_sent === false &&
-      invitations.includes(result.email) &&
-      !emailed?.has(result.email),
-  );
+  const failedEmail =
+    savedInvite?.status === 'ready' &&
+    savedInvite.email_sent === false &&
+    invitations.includes(savedInvite.email) &&
+    !emailed?.has(savedInvite.email)
+      ? savedInvite.email
+      : undefined;
   const rows =
     data?.workspaces.filter(
       (row) =>
@@ -461,32 +471,39 @@ export function PilotAdmin() {
                   {emailInvite.error.message}
                 </p>
               )}
+              {emailInvite.data?.status === 'ready' && emailInvite.data.email_sent && (
+                <p role="status">
+                  Invitation {emailInvite.variables?.lastSentAt ? 'resent' : 'emailed'} to{' '}
+                  {emailInvite.data.email}.
+                </p>
+              )}
               {failedEmail && (
                 <p className="error" role="alert">
-                  Rolewatch couldn’t email <strong>{failedEmail.email}</strong>. Try again or copy
-                  the invite link.
+                  Rolewatch couldn’t email <strong>{failedEmail}</strong>. Try again or copy the
+                  invite link.
                 </p>
               )}
               <ul className="pilot-invite-list">
                 {invitations.map((email) => {
                   const isSending = sendingEmails.includes(email);
+                  const wasEmailed = emailed?.has(email);
+                  const lastSentAt = data.invitation_email_sent_at?.[email];
+                  const action = wasEmailed ? 'Resend email' : 'Send email';
                   return (
                     <li key={email}>
                       <div>
                         <span>{email}</span>
-                        {emailed && (
-                          <small>{emailed.has(email) ? 'Email sent' : 'Email not sent'}</small>
-                        )}
+                        {emailed && <small>{wasEmailed ? 'Email sent' : 'Email not sent'}</small>}
                       </div>
-                      {emailed && !emailed.has(email) && !data.at_capacity && (
+                      {emailed && (!wasEmailed || lastSentAt) && !data.at_capacity && (
                         <button
                           type="button"
                           className="quiet"
-                          aria-label={`Send email to ${email}`}
+                          aria-label={`${action} to ${email}`}
                           disabled={isSending}
-                          onClick={() => emailInvite.mutate(email)}
+                          onClick={() => emailInvite.mutate({ email, lastSentAt })}
                         >
-                          {isSending ? 'Sending…' : 'Send email'}
+                          {isSending ? 'Sending…' : action}
                         </button>
                       )}
                     </li>

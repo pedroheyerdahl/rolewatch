@@ -93,7 +93,7 @@ def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch
         assert sign_in(name) == (200 if status == 200 else 403)
 
 
-def test_invitation_email_can_be_retried_without_sending_twice(pilot_client, token, monkeypatch):
+def test_invitation_email_can_be_retried_and_resent_without_duplicates(pilot_client, token, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     monkeypatch.setenv("RESEND_API_KEY", "test-key")
     monkeypatch.setenv("ROLEWATCH_INVITE_FROM_EMAIL", "invites@example.test")
@@ -126,11 +126,14 @@ def test_invitation_email_can_be_retried_without_sending_twice(pilot_client, tok
         attempts.append(request.get_header("Idempotency-key"))
         with store.db() as conn:
             assert conn.execute("SELECT 1 FROM rolewatch_control.invitations WHERE email=%s", (email,)).fetchone()
-        if len(attempts) == 1:
+        if len(attempts) in (1, 3):
             raise HTTPError(request.full_url, 503, "Unavailable", {}, None)
         return BytesIO(b'{"id":"invitation_test"}')
 
     monkeypatch.setattr(source_http.OPENER, "open", send)
+    resend_without_invitation = {**approval, "resend_if_sent_at": "2026-12-04T00:00:00Z"}
+    assert pilot_client.post(path, headers=admin, json=resend_without_invitation).status_code == 404
+    assert attempts == []
     assert pilot_client.post("/internal/invite-requests", json={"email": email}).status_code == 201
     failed = pilot_client.post(path, headers=admin, json=approval).json()
     assert failed == {"email": email, "status": "ready", "email_sent": False}
@@ -143,8 +146,20 @@ def test_invitation_email_can_be_retried_without_sending_twice(pilot_client, tok
         sent = list(pool.map(lambda _: pilot_client.post(path, headers=admin, json=approval).json(), range(2)))
     assert sent == [{"email": email, "status": "ready", "email_sent": True}] * 2
     assert len(attempts) == 2 and attempts[0] and attempts[0] == attempts[1]
-    assert pilot_client.get(overview, headers=admin).json()["emailed_invitations"] == [email]
+    saved = pilot_client.get(overview, headers=admin).json()
+    assert saved["emailed_invitations"] == [email]
+    first_sent_at = saved["invitation_email_sent_at"][email]
+    resend = {**approval, "resend_if_sent_at": first_sent_at}
+    assert pilot_client.post(path, headers=admin, json=resend).json()["email_sent"] is False
+    assert pilot_client.get(overview, headers=admin).json()["invitation_email_sent_at"][email] == first_sent_at
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        resent = list(pool.map(lambda _: pilot_client.post(path, headers=admin, json=resend).json(), range(2)))
+    assert resent == sent
+    assert len(attempts) == 4 and attempts[2] == attempts[3] and attempts[0] != attempts[2]
+    assert pilot_client.get(overview, headers=admin).json()["invitation_email_sent_at"][email] != first_sent_at
     assert pilot_client.get("/api/session", headers=token("user_new", email)).status_code == 200
+    assert pilot_client.post(path, headers=admin, json=resend).json()["status"] == "already_joined"
+    assert len(attempts) == 4
 
 
 def test_only_admin_can_decline_a_pending_invite_request(pilot_client, token, monkeypatch):

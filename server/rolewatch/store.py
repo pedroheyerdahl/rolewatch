@@ -226,7 +226,9 @@ def decline_invite_request(email: str) -> bool:
         """, (email,)).rowcount)
 
 
-def allow_workspace_email(email: str, *, initialize_pilot: bool = True) -> dict[str, str | UUID]:
+def allow_workspace_email(
+    email: str, *, initialize_pilot: bool = True, require_existing: bool = False,
+) -> dict[str, str | UUID]:
     email = _normalize_invite_email(email)
     with db() as conn:
         if initialize_pilot:
@@ -242,6 +244,8 @@ def allow_workspace_email(email: str, *, initialize_pilot: bool = True) -> dict[
         invitation = conn.execute("SELECT accepted_by FROM rolewatch_control.invitations WHERE email=%s",
                                   (email,)).fetchone()
         if invitation is None:
+            if require_existing:
+                return {"email": email, "status": "missing"}
             conn.execute("INSERT INTO rolewatch_control.invitations(email) VALUES (%s)", (email,))
         elif invitation["accepted_by"] is not None:
             return {"email": email, "status": "already_used"}

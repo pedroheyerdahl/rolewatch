@@ -233,7 +233,7 @@ test('Pilot Admin can decline a request without dimming other actions', async ({
   await expect(requests.getByText(email, { exact: true })).toHaveCount(0);
 });
 
-test('Pilot Admin can retry a failed invitation email', async ({ page, baseURL }) => {
+test('Pilot Admin can retry and resend an invitation email', async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await signIn(page, baseURL);
   await page.goto('/admin');
@@ -273,6 +273,18 @@ test('Pilot Admin can retry a failed invitation email', async ({ page, baseURL }
     release();
   }
   await expect(earlier).toContainText('Email sent');
+  const resendRequest = page.waitForRequest(
+    (request) => request.url().endsWith('/api/admin/invitations') && request.method() === 'POST',
+  );
+  await earlier.getByRole('button', { name: `Resend email to ${email}` }).click();
+  expect((await resendRequest).postDataJSON()).toEqual({
+    email,
+    send_email: true,
+    resend_if_sent_at: expect.any(String),
+  });
+  await expect(
+    pending.getByRole('status').filter({ hasText: `Invitation resent to ${email}.` }),
+  ).toBeVisible();
 });
 
 test('Railway returns 503 when WorkOS is disabled', async ({ request }) => {

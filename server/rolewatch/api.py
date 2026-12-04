@@ -15,7 +15,7 @@ from psycopg import sql
 from openai import OpenAIError
 from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 from .telemetry import context, event, stage
 from . import resume
@@ -699,15 +699,21 @@ def request_pilot_invitation(invitation: WorkspaceInvitationRequest):
 
 class WorkspaceInvitationApproval(WorkspaceInvitationRequest):
     send_email: bool = False
+    resend_if_sent_at: AwareDatetime | None = None
 
 
 @app.post("/api/admin/invitations", dependencies=[Depends(require_admin)])
 def invite_workspace_user(invitation: WorkspaceInvitationApproval):
+    resend_if_sent_at = invitation.resend_if_sent_at
     try:
-        result = allow_workspace_email(invitation.email, initialize_pilot=False)
+        result = allow_workspace_email(
+            invitation.email, initialize_pilot=False, require_existing=resend_if_sent_at is not None,
+        )
     except ValueError:
         raise HTTPException(422, "Enter a valid email address.") from None
-    if not invitation.send_email or result["status"] != "ready":
+    if result["status"] == "missing":
+        raise HTTPException(404, "There is no pending invitation for this email address.")
+    if result["status"] != "ready" or (not invitation.send_email and resend_if_sent_at is None):
         return result
 
     with db() as conn:
@@ -717,11 +723,14 @@ def invite_workspace_user(invitation: WorkspaceInvitationApproval):
         """, (result["email"],)).fetchone()
         if pending is None:
             return {**result, "status": "already_used"}
-        if pending["email_sent_at"] is not None:
+        sent_at = pending["email_sent_at"]
+        if sent_at is None and resend_if_sent_at is not None:
+            raise HTTPException(409, "Send the invitation before resending it.")
+        if sent_at != resend_if_sent_at:
             return {**result, "email_sent": True}
-        sent = send_invitation_email(pending["email"])
+        sent = send_invitation_email(pending["email"], previous_send=sent_at)
         if sent:
-            conn.execute("UPDATE rolewatch_control.invitations SET email_sent_at=now() WHERE email=%s", (pending["email"],))
+            conn.execute("UPDATE rolewatch_control.invitations SET email_sent_at=clock_timestamp() WHERE email=%s", (pending["email"],))
     return {**result, "email_sent": sent}
 
 
@@ -788,12 +797,14 @@ def admin_workspaces(request: Request):
               AND NOT EXISTS (SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=r.email)
             ORDER BY r.requested_at, r.email
         """).fetchall()
+    email_sent_at = {row["email"]: row["email_sent_at"] for row in pending_invitations if row["email_sent_at"] is not None}
     return {
         "workspaces": workspaces,
         "invite_requests": invite_requests,
         "workspace_limit": open_signup_cap(),
         "pending_invitations": [row["email"] for row in pending_invitations],
-        "emailed_invitations": [row["email"] for row in pending_invitations if row["email_sent_at"] is not None],
+        "emailed_invitations": list(email_sent_at),
+        "invitation_email_sent_at": email_sent_at,
         "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}
                       for provider in ("openai", "exa")},
     }
