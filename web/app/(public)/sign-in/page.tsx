@@ -14,7 +14,7 @@ type EntryPageProps = {
 
 export async function generateMetadata({ searchParams }: EntryPageProps): Promise<Metadata> {
   const { mode } = await searchParams;
-  return { title: mode === 'sign-up' ? 'Sign up | Rolewatch' : 'Sign in | Rolewatch' };
+  return { title: mode === 'invite' ? 'Sign up | Rolewatch' : 'Sign in | Rolewatch' };
 }
 
 const requestsByIp = new Map<string, number>();
@@ -68,7 +68,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   if (!pilotEnabled()) notFound();
   const { problem, request, mode } = await searchParams;
   const open = openSignupEnabled();
-  const signingUp = mode === 'sign-up';
+  const signingUp = mode === 'invite';
   const requesting = !signingUp && !open && request === 'invite';
   const error =
     problem === 'invite'

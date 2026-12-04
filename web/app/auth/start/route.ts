@@ -6,8 +6,8 @@ import { pilotCallback, pilotEnabled } from '../../../auth-mode';
 export async function GET(request: NextRequest) {
   if (!pilotEnabled()) notFound();
   const mode = request.nextUrl.searchParams.get('mode');
-  // Invitation emails, including those already sent, use this URL.
-  if (mode === 'sign-up') redirect('/sign-in?mode=sign-up');
+  // Keep the emailed URL stable for existing invites and safe send retries.
+  if (mode === 'sign-up') redirect('/sign-in?mode=invite');
   const authUrl = mode === 'invite' ? getSignUpUrl : getSignInUrl;
   redirect(await authUrl({ redirectUri: pilotCallback().href }));
 }
