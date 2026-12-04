@@ -13,20 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  server-unit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
-        with:
-          version: '0.10.9'
-      - run: uv run --locked --python 3.12 --directory server ruff check .
-      - run: uv run --locked --python 3.12 --directory server python -m pytest -q tests/unit
-
-  server-db:
+  server:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,12 +23,19 @@ jobs:
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           version: '0.10.9'
-      - env:
+      - run: uv run --locked --python 3.12 --directory server ruff check .
+      - name: Run unit tests
+        run: >-
+          uv run --locked --python 3.12 --directory server python -m pytest -q
+          tests/unit --cov=rolewatch --cov-branch --cov-report=
+      - name: Run PostgreSQL tests and report server coverage
+        env:
           ROLEWATCH_TEST_DB_URL: postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch_test
         run: |
           docker compose up -d --wait db
           docker compose exec -T db createdb -U rolewatch rolewatch_test
-          uv run --locked --python 3.12 --directory server python -m pytest -q tests/db
+          uv run --locked --python 3.12 --directory server python -m pytest -q \
+            tests/db --cov=rolewatch --cov-branch --cov-append --cov-report=term-missing
 
   browser:
     runs-on: ubuntu-latest
@@ -135,11 +129,10 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     if: always()
-    needs: [server-unit, server-db, browser]
+    needs: [server, browser]
     steps:
       - name: Require all test jobs
         env:
-          UNIT: ${{ needs.server-unit.result }}
-          DB: ${{ needs.server-db.result }}
+          SERVER: ${{ needs.server.result }}
           BROWSER: ${{ needs.browser.result }}
-        run: test "$UNIT" = success && test "$DB" = success && test "$BROWSER" = success
+        run: test "$SERVER" = success && test "$BROWSER" = success
