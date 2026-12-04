@@ -16,6 +16,7 @@ from .telemetry import event
 
 class PaidUsageLimit(Exception):
     status_code = 429
+    work_deferred = True
 
     def __init__(self, provider, day, *, workspace_share=False):
         super().__init__(self.message_for(provider, workspace_share=workspace_share))

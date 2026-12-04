@@ -67,6 +67,8 @@ class WorkspaceNotFound(LookupError):
 class WorkspaceBlocked(RuntimeError):
     """Pilot access was suspended by an admin."""
 
+    work_deferred = True
+
     def __init__(self):
         super().__init__("This workspace is blocked.")
 

@@ -1,12 +1,13 @@
 from contextlib import nullcontext
 from concurrent.futures import CancelledError
 from datetime import datetime, timedelta
+import json
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from rolewatch import api, collector, discovery_leads, store, worker
+from rolewatch import api, collector, discovery_leads, graph, store, worker
 from rolewatch.boards import workday
 from rolewatch.paid_usage import PaidUsageLimit
 from rolewatch.store import add_source, digest, enqueue_run, profile_data, record_presence, record_status, settle_run, version_posting
@@ -112,7 +113,7 @@ def test_hosted_pause_waits_for_the_worker_that_supports_it(disposable_database,
 
 @pytest.mark.parametrize("workspace_share", [False, True], ids=["pilot", "workspace"])
 def test_budget_deferrals_wait_for_capacity_across_utc_days(
-    api_client, conn, profile, search_connections, monkeypatch, workspace_share,
+    api_client, conn, profile, search_connections, monkeypatch, workspace_share, capsys,
 ):
     run_id = enqueue_run(conn, "live")
     for suffix in ("budget", "provider"):
@@ -128,11 +129,14 @@ def test_budget_deferrals_wait_for_capacity_across_utc_days(
     provider_limit = PaidUsageLimit("openai", day, workspace_share=workspace_share)
     provider_limit.retry_at += timedelta(minutes=5)  # Distinguish it from the screening counter's reset.
 
-    def stop_at_provider_limit(_task, _graph):
+    def stop_at_provider_limit(*_):
         raise provider_limit
 
     with monkeypatch.context() as provider:
-        provider.setattr(worker, "process_assessment", stop_at_provider_limit)
+        provider.setattr(graph, "structured_model", lambda *_, **__: None)
+        provider.setattr(graph, "invoke_openai", stop_at_provider_limit)
+        provider.setattr(worker, "reserve_screening_call", lambda _: None)
+        provider.setattr(worker, "process_assessment", lambda *_: graph.invoke_screening(None, "", {}))
         task, = worker.claim_assessments(conn)
         assert task["job_id"] == provider_id
         worker.assess(task, None)
@@ -158,6 +162,10 @@ def test_budget_deferrals_wait_for_capacity_across_utc_days(
     deferred = conn.execute("SELECT state,attempts,error,retry_at FROM assessments WHERE job_id=%s",
                             (fresh_id,)).fetchone()
     assert deferred == {"state": "queued", "attempts": 0, "error": store.SCREENING_BUDGET_DEFERRED, "retry_at": None}
+    stages = [(entry["stage"], entry["level"], entry["outcome"])
+              for entry in map(json.loads, capsys.readouterr().out.splitlines()) if entry["message"] == "stage_completed"]
+    assert stages == [("model_call", "info", "deferred"), ("assessment", "info", "deferred"),
+                      ("assessment", "info", "deferred")]
 
     raised_limit = worker.DAILY_SCREENING_CALLS + 1
     monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", raised_limit)

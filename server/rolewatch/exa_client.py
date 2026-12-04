@@ -32,17 +32,19 @@ def post(endpoint, payload, error_type=ExaError):
         call = reserve_call("exa")
     except PaidUsageLimit as error:
         raise error_type(str(error), stop=True) from error
+    # Contents batches include full page excerpts and link metadata.
+    response_limit = 4_000_000 if endpoint == "contents" else 2_000_000
     try:
         with stage("exa_request", provider="exa"):
             with OPENER.open(request, timeout=25) as response:
-                body = response.read(2_000_001)
+                body = response.read(response_limit + 1)
     except HTTPError as error:
         event("provider_failed", level="warn", provider="exa", reason="http_error", status=error.code)
         raise error_type(f"Exa returned HTTP {error.code}. Check the key, credits, or rate limit.",
                          stop=error.code in (401, 402, 403, 429)) from error
     except (URLError, OSError, ValueError) as error:
         raise error_type(f"Exa did not return a readable {endpoint} response.") from error
-    if len(body) > 2_000_000:
+    if len(body) > response_limit:
         raise error_type("Exa response exceeded the size limit.")
     try:
         result = json.loads(body)

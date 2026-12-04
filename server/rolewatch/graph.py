@@ -25,6 +25,8 @@ screening_call_guard = ContextVar("screening_call_guard", default=None)
 class ScreeningBudgetExhausted(Exception):
     """The workspace has used its screening calls for this UTC day."""
 
+    work_deferred = True
+
 
 class Evidence(BaseModel):
     quote: str = Field(min_length=5, max_length=800)

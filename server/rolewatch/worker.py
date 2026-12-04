@@ -4,9 +4,11 @@ import os
 import time
 from collections import defaultdict
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from enum import Enum, auto
 from functools import partial
 from heapq import nsmallest
 from threading import local
@@ -14,7 +16,7 @@ from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
-from openai import APIConnectionError, APIError, APIStatusError
+from openai import APIError, APIStatusError
 from psycopg.types.json import Jsonb
 
 from .auth import pilot_enabled
@@ -38,6 +40,8 @@ from .store import (POLICY, SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCR
 from .telemetry import ERROR_DETAIL_LIMIT, context, event, failure_reason, source_failure_category, stage
 
 MAX_ATTEMPTS = 3
+# The previous API could queue a saved answer without resetting its screening attempts.
+UNSTARTED_REVIEW = "a.review IS NOT NULL AND a.error IS NULL AND a.retry_at IS NULL"
 # Assessments wait on the model, so a few run at once.
 CONCURRENT_ASSESSMENTS = 4
 CONCURRENT_WORKSPACES = 2
@@ -103,38 +107,68 @@ def claim_run(conn):
     """).fetchone()
 
 
-def claim_assessments(conn):
-    """Claim a batch, giving saved user reviews and new postings priority."""
-    return conn.execute(f"""
+class TurnMode(Enum):
+    LOCAL = auto()
+    SHARED = auto()
+    FINAL = auto()
+
+
+class FinalAttemptPending(Exception):
+    """The pilot dispatcher must give this workspace an exclusive turn."""
+
+
+def claim_assessments(conn, *, mode=TurnMode.LOCAL):
+    """Give saved reviews and new postings priority, and claim final attempts alone."""
+    tasks = conn.execute(f"""
         WITH candidates AS (
-            SELECT a.version, a.job_id, a.review IS NULL AS automatic,
+            SELECT a.version, a.job_id, a.attempts, a.review IS NULL AS automatic,
+                   CASE WHEN a.attempts >= %(max_attempts)s THEN 1 ELSE a.attempts+1 END AS next_attempt,
                    COALESCE(p.disposition<>'new', EXISTS (
                        SELECT FROM assessments prior WHERE prior.job_id=a.job_id AND prior.version<>a.version
                    )) AS recheck, r.created_at
             FROM assessments a
             LEFT JOIN run_postings p ON p.run_id=a.run_id AND p.job_id=a.job_id
             LEFT JOIN runs r ON r.id=a.run_id
-            WHERE a.state='queued' AND (r.state IS DISTINCT FROM 'paused' OR a.review IS NOT NULL)
-              AND CASE WHEN a.error=%s THEN {SCREENING_CALLS_USED} < %s
+            WHERE a.state='queued'
+              AND (a.attempts < %(max_attempts)s OR ({UNSTARTED_REVIEW}))
+              AND (NOT %(final_only)s OR a.attempts=%(max_attempts)s-1)
+              AND (r.state IS DISTINCT FROM 'paused' OR a.review IS NOT NULL)
+              AND CASE WHEN a.error=%(budget_deferred)s THEN {SCREENING_CALLS_USED} < %(daily_calls)s
                        ELSE a.retry_at IS NULL OR a.retry_at <= now() END
             ORDER BY automatic,recheck,r.created_at,a.version
-            LIMIT %s
+            LIMIT %(batch_size)s
+        ), ranked AS (
+            SELECT *, row_number() OVER priority AS position, first_value(next_attempt) OVER priority AS first_attempt
+            FROM candidates
+            WINDOW priority AS (ORDER BY automatic,recheck,created_at,version)
+        ), batch AS (
+            SELECT *, NOT %(allow_final)s AND first_attempt=%(max_attempts)s AS needs_exclusive
+            FROM ranked
+            WHERE position=1 OR GREATEST(next_attempt,first_attempt) < %(max_attempts)s
         ), claimed AS (
-            UPDATE assessments task SET state='running',attempts=task.attempts+1,retry_at=NULL
-            FROM candidates c JOIN jobs j ON j.id=c.job_id
-            WHERE task.version=c.version AND task.state='queued'
+            UPDATE assessments task SET state='running',attempts=c.next_attempt,retry_at=NULL
+            FROM batch c JOIN jobs j ON j.id=c.job_id
+            WHERE task.version=c.version AND task.state='queued' AND task.attempts=c.attempts
+              AND NOT c.needs_exclusive
             RETURNING task.*,
                 j.duplicate_of IS NULL AND j.current_version=task.version AND j.status='Not applied yet'
                 AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS actionable
         )
-        SELECT claimed.* FROM claimed JOIN candidates c USING (version)
-        ORDER BY c.automatic,c.recheck,c.created_at,claimed.version
-    """, (SCREENING_BUDGET_DEFERRED, DAILY_SCREENING_CALLS, CONCURRENT_ASSESSMENTS)).fetchall()
+        SELECT claimed.* FROM batch c LEFT JOIN claimed USING (version)
+        WHERE c.needs_exclusive OR claimed.version IS NOT NULL
+        ORDER BY c.position
+    """, {"max_attempts": MAX_ATTEMPTS, "budget_deferred": SCREENING_BUDGET_DEFERRED,
+          "daily_calls": DAILY_SCREENING_CALLS, "batch_size": CONCURRENT_ASSESSMENTS,
+          "allow_final": mode is not TurnMode.SHARED, "final_only": mode is TurnMode.FINAL}).fetchall()
+    # A shared turn sees a final candidate without updating its row.
+    if tasks and tasks[0]["version"] is None:
+        raise FinalAttemptPending
+    return tasks
 
 
-def claim_work(conn):
-    run = claim_run(conn)
-    return run, [] if run else claim_assessments(conn)
+def claim_work(conn, *, mode=TurnMode.LOCAL):
+    run = None if mode is TurnMode.FINAL else claim_run(conn)
+    return run, [] if run else claim_assessments(conn, mode=mode)
 
 
 def enrich_board_pay(run_id, source, postings, skipped):
@@ -380,8 +414,6 @@ def process_assessment(task, graph):
 
 def assessment_retry_delay(exc, attempt):
     delay = 15 if attempt == 1 else 60
-    if isinstance(exc, (APIConnectionError, TimeoutError)):
-        return delay
     if isinstance(exc, APIStatusError) and (exc.status_code in (408, 429) or 500 <= exc.status_code < 600):
         headers = exc.response.headers
         try:
@@ -392,7 +424,7 @@ def assessment_retry_delay(exc, attempt):
             if 0 <= delay_ms < float("inf"):
                 return delay_ms / 1000
         return retry_after_seconds(headers.get("Retry-After", ""), default=delay)
-    return None
+    return delay
 
 
 def assess(task, graph):
@@ -489,7 +521,18 @@ def scheduled_run(conn, now, rule):
 
 def recover_work(conn):
     runs = conn.execute("UPDATE runs SET state='queued' WHERE state='running'").rowcount
+    exhausted = f"""a.attempts >= %s AND (
+        a.state='running' OR (a.state='queued' AND NOT ({UNSTARTED_REVIEW}))
+    )"""
+    # Lock collected runs before changing their assessments, as cancellation and completion do.
+    affected_runs = conn.execute(f"""SELECT id FROM runs WHERE state IN ('screening','paused') AND id IN (
+        SELECT run_id FROM assessments a WHERE {exhausted}
+    ) ORDER BY id FOR UPDATE""", (MAX_ATTEMPTS,)).fetchall()
+    conn.execute(f"""UPDATE assessments a SET state='error',retry_at=NULL,error='Worker stopped repeatedly on this assessment'
+                     WHERE {exhausted}""", (MAX_ATTEMPTS,))
     assessments = conn.execute("UPDATE assessments SET state='queued' WHERE state='running'").rowcount
+    for run in affected_runs:
+        settle_run(conn, run["id"])
     event("worker_recovered", recovered_runs=runs, recovered_assessments=assessments)
 
 
@@ -537,10 +580,21 @@ def prune_checkpoints(conn):
     """, (CHECKPOINT_PRUNE_BATCH_SIZE,)).fetchone()["threads"]
 
 
-def check_schedule(state: WorkerState, now: datetime, tick: float):
+@contextmanager
+def turn_connection(ownership):
+    if ownership is None:
+        with db() as conn:
+            yield conn
+    else:
+        # Use the session holding the advisory lock so a lost lock prevents more work.
+        with ownership.transaction():
+            yield ownership
+
+
+def check_schedule(state: WorkerState, now: datetime, tick: float, *, ownership=None):
     if tick < state.next_check:
         return
-    with db() as conn:
+    with turn_connection(ownership) as conn:
         checkpoint_threads_pruned = prune_checkpoints(conn)
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
             (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,
@@ -569,9 +623,9 @@ def prepare_workspace(checkpoints: CheckpointPool):
     PostgresSaver(checkpoints).setup()
 
 
-def work_once(pool, graph_factory=None):
-    with db() as conn:
-        run, tasks = claim_work(conn)
+def work_once(pool, graph_factory=None, *, mode=TurnMode.LOCAL, ownership=None):
+    with turn_connection(ownership) as conn:
+        run, tasks = claim_work(conn, mode=mode)
     token = screening_call_guard.set(reserve_screening_call)
     try:
         if tasks:
@@ -595,14 +649,16 @@ def work_once(pool, graph_factory=None):
 
 
 def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, tick: float,
-                   checkpoints: CheckpointPool, graph_factory) -> bool:
+                   checkpoints: CheckpointPool, graph_factory, mode: TurnMode) -> bool:
     try:
         with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
             if not state.ready:
                 prepare_workspace(checkpoints)
                 state.ready = True
             check_schedule(state, now, tick)
-            return work_once(pool, graph_factory)
+            return work_once(pool, graph_factory, mode=mode)
+    except FinalAttemptPending:
+        raise
     except Exception:
         event("worker_pass_failed", level="error", workspace_id=str(workspace_id), reason="workspace_pass_failed")
         state.ready = False
@@ -619,13 +675,22 @@ class PilotDispatcher:
         self.states: dict[UUID, WorkerState] = {}
         self.active: dict[UUID, Future[bool]] = {}
         self.last: UUID | None = None
+        self.exclusive: UUID | None = None
 
     def dispatch(self, now: datetime, tick: float) -> tuple[Future[bool], ...]:
         for workspace_id, future in list(self.active.items()):
-            if future.done():
+            if not future.done():
+                continue
+            try:
                 future.result()
-                self.active.pop(workspace_id)
-        if len(self.active) >= CONCURRENT_WORKSPACES:
+            except FinalAttemptPending:
+                if self.exclusive is None:
+                    self.exclusive = workspace_id
+            else:
+                if self.exclusive == workspace_id:
+                    self.exclusive = None
+            self.active.pop(workspace_id)
+        if len(self.active) >= CONCURRENT_WORKSPACES or (self.exclusive is not None and self.active):
             return tuple(self.active.values())
 
         with db() as conn:
@@ -633,8 +698,12 @@ class PilotDispatcher:
                 return tuple(self.active.values())
             workspace_ids = {row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL")}
 
+        if self.exclusive not in workspace_ids:
+            self.exclusive = None
         # Resume after the last workspace served so a busy queue can't monopolize a slot.
-        for workspace_id in sorted(workspace_ids, key=lambda item: (self.last is not None and item <= self.last, item)):
+        ordered = ([self.exclusive] if self.exclusive is not None else
+                   sorted(workspace_ids, key=lambda item: (self.last is not None and item <= self.last, item)))
+        for workspace_id in ordered:
             if len(self.active) >= CONCURRENT_WORKSPACES:
                 break
             if workspace_id in self.active:
@@ -643,9 +712,21 @@ class PilotDispatcher:
             if tick >= state.retry_at:
                 self.active[workspace_id] = self.workspaces.submit(
                     workspace_turn, workspace_id, state, self.assessments, now, tick, self.checkpoints, self.graph_factory,
+                    TurnMode.FINAL if self.exclusive == workspace_id else TurnMode.SHARED,
                 )
                 self.last = workspace_id
         return tuple(self.active.values())
+
+
+@contextmanager
+def worker_ownership():
+    with db() as ownership:
+        ownership.autocommit = True
+        # The session lock outlives commits and dies with this process.
+        if not ownership.execute("SELECT pg_try_advisory_lock(111918) AS acquired").fetchone()["acquired"]:
+            raise SystemExit("Another Rolewatch worker owns this database")
+        ownership.execute("SELECT pg_advisory_lock(%s)", (SCREENING_PAUSE_READY_LOCK,))
+        yield ownership
 
 
 def main():
@@ -655,27 +736,29 @@ def main():
     if hosted:
         validate_pilot_limits()
     logging.basicConfig(level=logging.WARNING)
-    with (db() as ownership, CheckpointPool(CONCURRENT_ASSESSMENTS, hosted=hosted) as checkpoints,
-          ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS) as pool):
-        # The session lock outlives commits and dies with this process.
-        if not ownership.execute("SELECT pg_try_advisory_lock(111918) AS acquired").fetchone()["acquired"]:
-            raise RuntimeError("Another Rolewatch worker owns this database")
-        ownership.execute("SELECT pg_advisory_lock(%s)", (SCREENING_PAUSE_READY_LOCK,))
-        ownership.commit()
+    with ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS) as pool:
         if hosted:
-            with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces:
+            with (worker_ownership(), CheckpointPool(CONCURRENT_ASSESSMENTS, hosted=True) as checkpoints,
+                  ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces):
                 dispatcher = PilotDispatcher(pool, workspaces, checkpoints)
                 while True:
                     dispatcher.dispatch(datetime.now(timezone.utc), time.monotonic())
                     time.sleep(1)
         else:
-            prepare_workspace(checkpoints)
-            graph_factory = screening_graph_factory(checkpoints)
-            state = WorkerState()
             while True:
-                check_schedule(state, datetime.now(timezone.utc), time.monotonic())
-                if not work_once(pool, graph_factory):
-                    time.sleep(1)
+                try:
+                    with (worker_ownership() as ownership,
+                          CheckpointPool(CONCURRENT_ASSESSMENTS, hosted=False) as checkpoints):
+                        prepare_workspace(checkpoints)
+                        graph_factory = screening_graph_factory(checkpoints)
+                        state = WorkerState()
+                        while True:
+                            check_schedule(state, datetime.now(timezone.utc), time.monotonic(), ownership=ownership)
+                            if not work_once(pool, graph_factory, ownership=ownership):
+                                time.sleep(1)
+                except Exception as exc:
+                    event("worker_pass_failed", level="error", reason=failure_reason(exc))
+                    time.sleep(5)
 
 
 if __name__ == "__main__":
