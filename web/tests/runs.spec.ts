@@ -28,7 +28,7 @@ test('cancelling a screening run updates Search runs and keeps Pause visually st
     run.finished_at = '2026-11-26T12:00:15Z';
     return route.fulfill({ json: { cancelled: true } });
   });
-  await page.goto('/app?view=runs');
+  await page.goto('/runs');
   const progress = page.getByRole('region', { name: 'Search progress' });
   const cancel = progress.getByRole('button', { name: 'Cancel run' });
   const pause = progress.getByRole('button', { name: 'Pause screening' });
@@ -73,7 +73,7 @@ test('screening shows the budget reset in local time and can be paused and resum
     run.phase = route.request().postDataJSON().paused ? 'paused' : 'screening';
     return route.fulfill({ json: { paused: run.phase === 'paused' } });
   });
-  await page.goto('/app?view=runs');
+  await page.goto('/runs');
   const progress = page.getByRole('region', { name: 'Search progress' });
   const notice = progress.getByText(/Daily screening limit reached/);
   await expect(notice).toContainText('10000 jobs');
@@ -158,7 +158,7 @@ test('runs explain partial results and report failed checks without employer det
       ],
     }),
   );
-  await page.goto('/app?view=runs');
+  await page.goto('/runs');
   const featured = page.getByRole('region', { name: 'Search progress' }).first();
   await expect(featured.getByText('Collecting openings', { exact: true })).toBeVisible();
   await expect(
@@ -180,7 +180,10 @@ test('runs explain partial results and report failed checks without employer det
   await expect(
     page.getByText('Some sources or jobs could not be checked.', { exact: false }),
   ).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open job inbox' })).toHaveAttribute('href', '/app');
+  await expect(page.getByRole('link', { name: 'Open job inbox' })).toHaveAttribute(
+    'href',
+    '/inbox',
+  );
   for (const label of [
     'Blocked (1)',
     'No longer available (2)',
@@ -200,7 +203,7 @@ test('runs explain partial results and report failed checks without employer det
   phase = 'ready';
   await page.clock.fastForward(30_000);
   await featured.getByRole('link', { name: 'Review search preferences' }).click();
-  await expect(page).toHaveURL(/\/app\?view=criteria$/);
+  await expect(page).toHaveURL(/\/settings\/search-preferences$/);
 });
 
 test('a completed search expands to show reused assessments and new matches', async ({ page }) => {
@@ -224,7 +227,7 @@ test('a completed search expands to show reused assessments and new matches', as
       ],
     }),
   );
-  await page.goto('/app?view=runs');
+  await page.goto('/runs');
   const run = page.getByRole('region', { name: 'Search progress' });
   const outcomes = run.getByText('0 newly screened matches · 0 need review · 2 assessments reused');
   const summary = run.locator('summary');
@@ -260,7 +263,7 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   await mockBrowse(page, () => []);
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
   try {
-    await page.goto('/app');
+    await page.goto('/inbox');
     await expect(
       page.getByRole('heading', { name: 'No jobs to review', exact: true }),
     ).toBeVisible();
@@ -324,7 +327,7 @@ test('Search runs picks up a scheduled search without closing the previous run',
     await historyReady;
     await route.fulfill({ json: runs });
   });
-  await page.goto('/app?view=runs');
+  await page.goto('/runs');
   try {
     await expect(page.getByRole('status')).toHaveText('Loading search runs…');
   } finally {
@@ -398,7 +401,7 @@ test('a run that finishes between idle polls refreshes the inbox, counts, and op
     }),
   );
 
-  await page.goto('/app');
+  await page.goto('/inbox');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await expect(detail.getByText('Original assessment', { exact: true })).toBeVisible();
   const inbox = page
@@ -448,17 +451,14 @@ test('a failed search shows a temporary link to its history even with jobs in th
     return route.fulfill({ status: 202, json: { id: run.id } });
   });
 
-  await page.goto('/app');
+  await page.goto('/inbox');
   await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
   await page.getByRole('button', { name: 'Run search', exact: true }).click();
   await expect(page.getByText('Search in progress', { exact: true })).toBeVisible();
   phase = 'error';
   await page.clock.fastForward(4_000);
   const notice = page.getByRole('alert').filter({ hasText: 'Search failed' });
-  await expect(notice.getByRole('link', { name: 'Search runs' })).toHaveAttribute(
-    'href',
-    '/app?view=runs',
-  );
+  await expect(notice.getByRole('link', { name: 'Search runs' })).toHaveAttribute('href', '/runs');
   await page.clock.fastForward(10_000);
   await expect(notice).toHaveCount(0);
 

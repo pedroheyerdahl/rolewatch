@@ -19,7 +19,7 @@ export default async function Landing() {
   const session = pilot ? await withAuth() : null;
   const openSignup = openSignupEnabled();
   const signupPath = '/sign-in?mode=register';
-  const destination = pilot && !session?.user ? '/sign-in' : '/app';
+  const destination = pilot && !session?.user ? '/sign-in' : '/inbox';
 
   return (
     <div className="landing">
@@ -32,8 +32,8 @@ export default async function Landing() {
           Rolewatch
         </Link>
         <nav className="auth-links" aria-label="Account">
-          {destination === '/app' ? (
-            <Link className="button-link" href="/app">
+          {destination === '/inbox' ? (
+            <Link className="button-link" href="/inbox">
               Open workspace
             </Link>
           ) : (

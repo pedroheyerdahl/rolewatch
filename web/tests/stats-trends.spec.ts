@@ -39,7 +39,7 @@ test('traces outcomes and aligns volume bars after changing the date range', asy
       },
     });
   });
-  await page.goto('/app?view=runs');
+  await page.goto('/runs');
   await page.getByRole('button', { name: 'Collapse navigation' }).click();
   const report = page.getByRole('link', { name: 'Stats & Trends' });
   await report.click();
@@ -126,7 +126,7 @@ test('retains verified skills after a batch error and continues on retry', async
     });
   });
 
-  await page.goto('/app?view=stats');
+  await page.goto('/stats');
   await page.getByRole('button', { name: 'Skills', exact: true }).click();
   await page.getByRole('button', { name: 'Analyze skills' }).click();
   const range = page.getByRole('combobox', { name: 'Application date range' });
@@ -184,7 +184,7 @@ test('keeps small Sankey outcomes inside the chart on a narrow screen', async ({
     }),
   );
 
-  await page.goto('/app?view=stats');
+  await page.goto('/stats');
   const unknown = page.getByRole('button', { name: 'Unknown, 1 application' });
   await expect(unknown).toBeVisible();
   const chart = await page.getByRole('img').boundingBox();

@@ -27,13 +27,13 @@ test('an older tab explains a stale decision and shows the updated application',
     });
   });
 
-  await page.goto('/app');
+  await page.goto('/inbox');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Skip this role?' });
 
   const secondTab = await context.newPage();
-  await secondTab.goto('/app');
+  await secondTab.goto('/inbox');
   const applied = secondTab.waitForResponse(`**/api/jobs/${job.id}/application`);
   await secondTab.getByRole('button', { name: 'Mark applied' }).click();
   await applied;
@@ -57,7 +57,7 @@ test('an imported application status stays visible until it is updated', async (
     return route.fulfill({ json: { status } });
   });
 
-  await page.goto('/app?queue=applications');
+  await page.goto('/applications');
   const select = page.getByRole('combobox', { name: 'Job status' });
   await expect(select).toHaveValue('Incomplete');
   await expect(select.locator('option', { hasText: 'Incomplete' })).toBeDisabled();

@@ -1,7 +1,7 @@
 import { ACTIVE_RUN_PHASES } from '../lib/run-state';
 import type { OnboardingStatus, Run } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
-import { WorkspaceLink, workspaceHref } from './workspace-link';
+import Link from 'next/link';
 
 const steps = ['Experience', 'Search preferences', 'First search'];
 
@@ -62,12 +62,9 @@ export function FirstSearch({
                 ? 'You can resume screening or cancel this run.'
                 : 'Openings will appear here as Rolewatch checks their location, pay, and fit.'}
             </p>
-            <WorkspaceLink
-              className={paused ? 'button-link' : 'button-link quiet'}
-              href={workspaceHref('runs')}
-            >
+            <Link className={paused ? 'button-link' : 'button-link quiet'} href="/runs">
               {paused ? 'View Search runs' : 'View search progress'}
-            </WorkspaceLink>
+            </Link>
           </>
         ) : step === 0 ? (
           <>
@@ -76,23 +73,17 @@ export function FirstSearch({
               Import a résumé or add a skill manually so Rolewatch can explain how the work fits
               your background.
             </p>
-            <WorkspaceLink
-              className="button-link"
-              href={workspaceHref('profile', { guidedSetup: true })}
-            >
+            <Link className="button-link" href="/settings?onboarding=1">
               Add your experience
-            </WorkspaceLink>
+            </Link>
           </>
         ) : step === 1 ? (
           <>
             <h3>Tell us what you’re looking for</h3>
             <p>Confirm the work you want and where you live, then add any other preferences.</p>
-            <WorkspaceLink
-              className="button-link"
-              href={workspaceHref('search-preferences', { guidedSetup: true })}
-            >
+            <Link className="button-link" href="/settings/search-preferences?onboarding=1">
               Confirm search preferences
-            </WorkspaceLink>
+            </Link>
           </>
         ) : (
           <>
@@ -111,9 +102,7 @@ export function FirstSearch({
               >
                 {retryMessage ? 'Run search again' : 'Run first search'}
               </button>
-              {retryMessage && (
-                <WorkspaceLink href={workspaceHref('runs')}>View Search runs</WorkspaceLink>
-              )}
+              {retryMessage && <Link href="/runs">View Search runs</Link>}
             </div>
           </>
         )}

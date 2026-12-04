@@ -101,7 +101,7 @@ test(
       return route.fulfill({ json: { id: 'first-search' } });
     });
 
-    await page.goto('/app');
+    await page.goto('/inbox');
     const checklist = page.getByRole('region', { name: 'Find your first roles' });
     await expect(checklist.getByRole('button', { name: 'Run first search' })).toHaveCount(0);
     await checklist.getByRole('link', { name: 'Add your experience' }).click();
@@ -153,7 +153,7 @@ test(
     ).toBeVisible();
     await expect(checklist.getByRole('link', { name: 'View search progress' })).toHaveAttribute(
       'href',
-      '/app?view=runs',
+      '/runs',
     );
     phase = 'error';
     await expect(
@@ -210,7 +210,7 @@ test('opens controls for a paused first search from the empty inbox', async ({ p
     };
     await page.route(path, delay);
     try {
-      await page.goto('/app');
+      await page.goto('/inbox');
       await expect(page.getByText(loadedText, { exact: true })).toBeVisible();
       await expect(runSearch, `Run search while ${endpoint} loads`).toBeDisabled();
     } finally {
@@ -225,7 +225,7 @@ test('opens controls for a paused first search from the empty inbox', async ({ p
   ).toBeVisible();
   await expect(page.getByRole('button', { name: /^Run (first )?search$/ })).toHaveCount(0);
   await checklist.getByRole('link', { name: 'View Search runs' }).click();
-  await expect(page).toHaveURL('/app?view=runs');
+  await expect(page).toHaveURL('/runs');
   const progress = page.getByRole('region', { name: 'Search progress' });
   await expect(progress.getByRole('button', { name: 'Resume screening' })).toBeEnabled();
   await expect(progress.getByRole('button', { name: 'Cancel run' })).toBeEnabled();
@@ -233,9 +233,20 @@ test('opens controls for a paused first search from the empty inbox', async ({ p
   expect(newSearches).toBe(0);
 });
 
-test('clears filters when the inbox has no matches', async ({ page }) => {
-  await page.goto('/app?q=filtered');
+test('clears an empty inbox and accepts a new search without a route request', async ({ page }) => {
+  await mockLatestRun(page, () => runSummary(false));
+  await page.route(
+    (url) => url.pathname === '/inbox' && !url.searchParams.has('q'),
+    (route) => route.abort(),
+  );
+  await page.goto('/inbox?q=filtered&sort=newest');
   const empty = page.getByRole('heading', { name: 'No jobs match these filters' }).locator('..');
+  const search = page.getByRole('searchbox', { name: 'Search titles or companies' });
   await empty.getByRole('link', { name: 'Clear filters' }).click();
-  await expect(page).not.toHaveURL(/q=filtered/);
+  await expect(page).toHaveURL('/inbox?sort=newest');
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+  await search.fill('engineer');
+  await search.press('Enter');
+  await expect(page).toHaveURL('/inbox?sort=newest&q=engineer');
 });

@@ -1,4 +1,5 @@
 'use client';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent } from 'react';
@@ -156,6 +157,7 @@ export function SearchPreferences({
   active: boolean;
   guidedSetup?: boolean;
 }) {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const criteriaQuery = useQuery({
     ...apiQuery<SearchPreferencesData>('criteria'),
@@ -205,8 +207,9 @@ export function SearchPreferences({
           queryClient.invalidateQueries({ queryKey: [key] }),
         ),
       );
-      if (returnAfterSave && window.location.search === submittedFrom) {
-        window.history.pushState(null, '', '/app');
+      const { pathname, search } = window.location;
+      if (returnAfterSave && pathname + search === submittedFrom) {
+        router.push('/inbox');
         window.scrollTo(0, 0);
       }
     },
@@ -263,7 +266,7 @@ export function SearchPreferences({
       save.mutate({
         criteria,
         returnAfterSave: !!guidedSetup,
-        submittedFrom: window.location.search,
+        submittedFrom: window.location.pathname + window.location.search,
       });
     }
   };

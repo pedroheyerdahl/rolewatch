@@ -1,5 +1,5 @@
+import Link from 'next/link';
 import { useState, type CSSProperties } from 'react';
-import { WorkspaceLink } from './workspace-link';
 
 export type ApplicationReport = {
   applications: number;
@@ -330,7 +330,7 @@ export function ApplicationFlow({
         {undated || (
           <p className="stats-meta">Mark jobs as applied to start tracking their progress.</p>
         )}
-        <WorkspaceLink href="/app?queue=applications">View applications</WorkspaceLink>
+        <Link href="/applications">View applications</Link>
       </section>
     );
   return (

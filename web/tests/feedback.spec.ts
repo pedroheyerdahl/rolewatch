@@ -5,7 +5,7 @@ test('suggestion failures are alerts beside the suggestion action', async ({ pag
   await page.route('**/api/profile/work-suggestions', (route) =>
     route.fulfill({ status: 503, json: { detail: 'Suggestions unavailable' } }),
   );
-  await page.goto('/app?view=criteria');
+  await page.goto('/settings/search-preferences');
   const section = page.getByRole('button', { name: 'Suggest search targets' }).locator('..');
   await section.getByRole('button', { name: 'Suggest search targets' }).click();
   await expect(section.getByRole('alert')).toHaveText('Suggestions unavailable');
@@ -21,7 +21,7 @@ test('schedule feedback follows save and clears when the form changes', async ({
       ? route.fulfill({ status: 422, json: { detail: 'Invalid schedule' } })
       : route.fulfill({ json: route.request().postDataJSON() });
   });
-  await page.goto('/app?view=schedule');
+  await page.goto('/settings/schedule');
   const form = page.locator('.schedule form');
   await form.getByRole('button', { name: 'Save schedule' }).click();
   await expect(form.getByRole('alert')).toHaveText('Invalid schedule');
@@ -41,7 +41,7 @@ test('company failures appear in the section that failed', async ({ page }) => {
   await page.route('**/api/companies/block', (route) =>
     route.fulfill({ status: 422, json: { detail: 'Block failed' } }),
   );
-  await page.goto('/app?view=criteria');
+  await page.goto('/settings/search-preferences');
   const watch = page.getByRole('region', { name: 'Companies to watch' });
   const block = page.getByRole('region', { name: 'Companies to avoid' });
   await watch.getByLabel('Company name').fill('Example');
@@ -65,7 +65,7 @@ test('duplicate profile skills show feedback beside the relevant input', async (
       },
     });
   });
-  await page.goto('/app?view=profile');
+  await page.goto('/settings');
   const skill = page.getByLabel('Add a skill', { exact: true });
   await skill.fill('Python');
   await page.getByRole('button', { name: 'Add skill', exact: true }).click();
@@ -86,7 +86,7 @@ test('failed job actions show the error in job details without a misleading refr
   await page.route(`**/api/jobs/${pollingJob.id}/skip`, (route) =>
     route.fulfill({ status: 503, json: { detail: 'Skip failed' } }),
   );
-  await page.goto('/app');
+  await page.goto('/inbox');
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Skip role' }).click();
@@ -101,7 +101,7 @@ test('feedback history can recover after a load failure', async ({ page }) => {
       ? route.fulfill({ status: 503, json: { detail: 'Feedback unavailable' } })
       : route.fulfill({ json: { entries: [] } }),
   );
-  await page.goto('/app?view=feedback');
+  await page.goto('/feedback');
   const alert = page.getByRole('alert').filter({ hasText: 'Feedback unavailable' });
   await expect(alert).toBeVisible();
   await expect(alert).toHaveClass(/\berror\b/);
@@ -125,7 +125,7 @@ test('company removal failures appear by the affected row', async ({ page }) => 
   await page.route('**/api/companies/block', (route) =>
     route.fulfill({ status: 503, json: { detail: 'Unblock failed' } }),
   );
-  await page.goto('/app?view=criteria');
+  await page.goto('/settings/search-preferences');
   const watched = page
     .getByRole('button', { name: 'Stop watching Watched Example' })
     .locator('xpath=ancestor::li');

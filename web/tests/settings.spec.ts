@@ -29,7 +29,7 @@ test('saves and reloads pay, work arrangements, and target levels', async ({ pag
       },
     });
   });
-  await page.goto('/app?view=criteria');
+  await page.goto('/settings/search-preferences');
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   const searchTargets = page.getByRole('heading', { name: 'Search targets' });
   const tabBounds = await tabs.boundingBox();
@@ -122,7 +122,7 @@ test('preferred employer drafts preserve additions and removals from other saves
       },
     });
   });
-  await page.goto('/app?view=criteria');
+  await page.goto('/settings/search-preferences');
   const employers = page.getByLabel('Add Preferred employers');
   await employers.fill('Beta');
   await employers.press('Enter');
@@ -165,7 +165,7 @@ test('suggested targets remain editable drafts until preferences are saved', asy
     await pendingSuggestions;
     return route.fulfill({ json: { titles: ['Suggested title'], work: ['Suggested work'] } });
   });
-  await page.goto('/app?view=criteria');
+  await page.goto('/settings/search-preferences');
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   await expect(tabs.getByRole('link')).toHaveText(['Profile', 'Search preferences', 'Schedule']);
   await expect(tabs.getByRole('link', { name: 'Search preferences' })).toHaveAttribute(
@@ -216,7 +216,7 @@ test('search preferences edit and reload authorization and location controls', a
     if (route.request().method() === 'PUT') saved = route.request().postDataJSON();
     return saved ? route.fulfill({ json: saved }) : route.continue();
   });
-  await page.goto('/app?view=criteria');
+  await page.goto('/settings/search-preferences');
   await page.getByLabel('Country of residence').selectOption('BR');
   const country = page.getByRole('combobox', { name: 'Choose an authorized country' });
   for (const code of ['CA', 'GB']) {
@@ -277,7 +277,7 @@ test('profile adds a skill and retries a failed skill gap save before removing i
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/app?view=profile');
+  await page.goto('/settings');
   const skill = page.getByLabel('Add a skill', { exact: true });
   await skill.fill('TypeScript');
   await skill.press('Enter');
@@ -345,7 +345,7 @@ test('watches and blocks companies from search preferences', async ({ page, requ
     await releaseWatch.promise;
     await route.continue();
   });
-  await page.goto('/app?view=criteria');
+  await page.goto('/settings/search-preferences');
   const sibling = await request.post('/api/companies/watch', {
     data: { name: 'Second Hiring Fixture', url: 'https://jobs.lever.co/second-hiring-fixture' },
     failOnStatusCode: true,
@@ -419,7 +419,7 @@ test('search preferences retry their own data and keep feedback and drafts local
       });
     return route.continue();
   });
-  await page.goto('/app?view=criteria');
+  await page.goto('/settings/search-preferences');
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   const save = page.getByRole('button', { name: 'Save search preferences' });
   await expect(
@@ -439,8 +439,10 @@ test('search preferences retry their own data and keep feedback and drafts local
   await tabs.getByRole('link', { name: 'Search preferences' }).click();
   await page.getByLabel('Add Role titles').fill('Draft title');
   await page.getByLabel('Add Role titles').press('Enter');
-  await tabs.getByRole('link', { name: 'Profile' }).click();
-  await tabs.getByRole('link', { name: 'Search preferences' }).click();
+  await page.getByRole('link', { name: 'Stats & Trends' }).click();
+  await expect(page).toHaveURL('/stats');
+  await page.goBack();
+  await expect(page).toHaveURL('/settings/search-preferences');
   await expect(
     page.getByRole('button', { name: 'Remove Draft title from Role titles' }),
   ).toBeVisible();

@@ -3,7 +3,7 @@ import { pluralize } from '../lib/pluralize';
 import { RUN_PHASES, waitsForScreeningBudget, type SearchRunAction } from '../lib/run-state';
 import type { Run } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
-import { WorkspaceLink, workspaceHref } from './workspace-link';
+import Link from 'next/link';
 
 const sourceFailureLabels = {
   rate_limited: 'Temporarily unavailable',
@@ -165,17 +165,14 @@ export function RunProgress({
               </div>
             )}
             {latest && finishedSearch && hasResults && (
-              <WorkspaceLink className="button-link" href="/app">
+              <Link className="button-link" href="/inbox">
                 Open job inbox
-              </WorkspaceLink>
+              </Link>
             )}
             {latest && run.phase === 'ready' && !hasResults && (
-              <WorkspaceLink
-                className="button-link quiet"
-                href={workspaceHref('search-preferences')}
-              >
+              <Link className="button-link quiet" href="/settings/search-preferences">
                 Review search preferences
-              </WorkspaceLink>
+              </Link>
             )}
             <div className="run-details">
               {run.current_assessment && (

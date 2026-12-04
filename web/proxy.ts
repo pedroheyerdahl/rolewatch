@@ -2,20 +2,6 @@ import { authkit, handleAuthkitProxy } from '@workos-inc/authkit-nextjs';
 import { type NextRequest, NextResponse } from 'next/server';
 import { pilotCallback, pilotEnabled } from './lib/auth-mode';
 
-const WORKSPACE_QUERY_KEYS = [
-  'view',
-  'queue',
-  'q',
-  'sort',
-  'title',
-  'place',
-  'status',
-  'days',
-  'pay',
-  'eligibility',
-  'onboarding',
-];
-
 export async function proxy(request: NextRequest) {
   const pilot = pilotEnabled();
   if (!pilot && process.env.RAILWAY_ENVIRONMENT_ID) {
@@ -31,18 +17,6 @@ export async function proxy(request: NextRequest) {
       return NextResponse.next({ headers: { 'Cache-Control': 'no-cache' } });
     }
     if (path === '/icon.svg' || path.startsWith('/landing/')) return NextResponse.next();
-    const workspaceLink =
-      path === '/' && WORKSPACE_QUERY_KEYS.some((key) => request.nextUrl.searchParams.has(key));
-    if (path === '/welcome' || workspaceLink) {
-      const destination = new URL(
-        workspaceLink ? '/app' : '/',
-        pilot ? pilotCallback() : request.nextUrl.origin,
-      );
-      destination.search = request.nextUrl.search;
-      const response = NextResponse.redirect(destination);
-      response.headers.set('Cache-Control', 'no-store');
-      return response;
-    }
   }
   if (!pilot || path.startsWith('/_next/static/')) return NextResponse.next();
   const callback = pilotCallback();
