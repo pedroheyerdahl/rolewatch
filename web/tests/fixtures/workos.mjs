@@ -40,8 +40,7 @@ const payload = encode({
 });
 const unsigned = `${encode({ alg: jwk.alg, kid: jwk.kid })}.${payload}`;
 const token = `${unsigned}.${sign('sha256', Buffer.from(unsigned), privateKey).toString('base64url')}`;
-const invitations = new Set();
-const emailed = new Set();
+const invitations = new Map();
 const requests = new Map();
 
 createServer(async (request, response) => {
@@ -78,26 +77,48 @@ createServer(async (request, response) => {
         JSON.stringify({
           workspaces: [workspace],
           workspace_limit: null,
-          pending_invitations: [...invitations],
-          emailed_invitations: [...emailed],
-          invite_requests: [...requests.values()],
+          pending_invitations: [...invitations.keys()],
+          emailed_invitations: [...invitations.keys()].filter(
+            (email) => invitations.get(email).email_sent_at,
+          ),
+          pending_invitation_details: Object.fromEntries(invitations),
+          invite_requests: [...requests.values()].filter(({ email }) => !invitations.has(email)),
           providers: { openai: { calls: 0, limit: null }, exa: { calls: 0, limit: null } },
         }),
       );
     }
-    if (request.method === 'POST' && request.url === '/api/admin/invitations') {
+    if (request.method === 'POST' && request.url === '/api/admin/invitations/approve') {
       const { email, send_email } = await json(request);
-      const firstApproval = !invitations.has(email);
-      invitations.add(email);
-      requests.delete(email);
-      if (send_email && !(firstApproval && email.startsWith('retry-'))) emailed.add(email);
+      const saved = invitations.get(email) ?? {
+        approved_at: new Date().toISOString(),
+        email_sent_at: null,
+      };
+      if (send_email && !email.startsWith('retry-'))
+        saved.email_sent_at ??= new Date().toISOString();
+      invitations.set(email, saved);
       return response.end(
         JSON.stringify({
           email,
           status: 'ready',
-          email_sent: send_email ? emailed.has(email) : undefined,
+          email_sent: send_email ? Boolean(saved.email_sent_at) : undefined,
         }),
       );
+    }
+    if (request.method === 'POST' && request.url === '/api/admin/invitations/email') {
+      const { email, approved_at, resend_if_sent_at } = await json(request);
+      const saved = invitations.get(email);
+      if (saved?.approved_at !== approved_at) return response.writeHead(404).end('{}');
+      if (saved.email_sent_at === (resend_if_sent_at ?? null)) {
+        saved.email_sent_at = new Date().toISOString();
+      }
+      return response.end(JSON.stringify({ email, status: 'ready', email_sent: true }));
+    }
+    if (request.method === 'POST' && request.url === '/api/admin/invitations/cancel') {
+      const { email, approved_at } = await json(request);
+      if (invitations.get(email)?.approved_at !== approved_at)
+        return response.writeHead(404).end('{}');
+      invitations.delete(email);
+      return response.end(JSON.stringify({ canceled: true }));
     }
     if (request.method === 'POST' && request.url === '/api/admin/invite-requests/decline') {
       const { email } = await json(request);
