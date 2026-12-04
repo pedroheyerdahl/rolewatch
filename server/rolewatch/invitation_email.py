@@ -49,7 +49,7 @@ def invitation_message(email: str, sender: str, signup_url: str) -> dict:
     }
 
 
-def send_invitation_email(email: str, *, previous_send: datetime | None = None) -> bool:
+def send_invitation_email(email: str, *, delivery_version: datetime | None = None) -> bool:
     api_key = os.getenv("RESEND_API_KEY", "").strip()
     sender = os.getenv("ROLEWATCH_INVITE_FROM_EMAIL", "").strip()
     try:
@@ -63,8 +63,8 @@ def send_invitation_email(email: str, *, previous_send: datetime | None = None) 
                                 invitation_message(email, sender, signup_url))
         request.add_header("Authorization", f"Bearer {api_key}")
         identity = f"{callback.netloc}\n{email}"
-        if previous_send is not None:
-            identity += f"\n{previous_send.astimezone(UTC).isoformat()}"
+        if delivery_version is not None:
+            identity += f"\n{delivery_version.astimezone(UTC).isoformat()}"
         invite_key = hashlib.sha256(identity.encode()).hexdigest()
         request.add_header("Idempotency-Key", f"rolewatch/invitation/{invite_key}")
         response = json.loads(read_response(request, timeout=5, max_bytes=64_000))

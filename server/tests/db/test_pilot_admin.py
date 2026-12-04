@@ -93,7 +93,7 @@ def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch
         assert sign_in(name) == (200 if status == 200 else 403)
 
 
-def test_invitation_email_can_be_retried_and_resent_without_duplicates(pilot_client, token, monkeypatch):
+def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     monkeypatch.setenv("RESEND_API_KEY", "test-key")
     monkeypatch.setenv("ROLEWATCH_INVITE_FROM_EMAIL", "invites@example.test")
@@ -103,6 +103,7 @@ def test_invitation_email_can_be_retried_and_resent_without_duplicates(pilot_cli
     email = "new.user@example.test"
     approval = {"email": email, "send_email": True}
     path = "/api/admin/invitations"
+    cancel_path = f"{path}/cancel"
     overview = "/api/admin/workspaces"
     attempts = []
 
@@ -142,8 +143,9 @@ def test_invitation_email_can_be_retried_and_resent_without_duplicates(pilot_cli
     assert saved["pending_invitations"] == [email]
     assert saved["emailed_invitations"] == []
 
+    pending_send = {**approval, "pending_only": True}
     with ThreadPoolExecutor(max_workers=2) as pool:
-        sent = list(pool.map(lambda _: pilot_client.post(path, headers=admin, json=approval).json(), range(2)))
+        sent = list(pool.map(lambda _: pilot_client.post(path, headers=admin, json=pending_send).json(), range(2)))
     assert sent == [{"email": email, "status": "ready", "email_sent": True}] * 2
     assert len(attempts) == 2 and attempts[0] and attempts[0] == attempts[1]
     saved = pilot_client.get(overview, headers=admin).json()
@@ -157,9 +159,28 @@ def test_invitation_email_can_be_retried_and_resent_without_duplicates(pilot_cli
     assert resent == sent
     assert len(attempts) == 4 and attempts[2] == attempts[3] and attempts[0] != attempts[2]
     assert pilot_client.get(overview, headers=admin).json()["invitation_email_sent_at"][email] != first_sent_at
-    assert pilot_client.get("/api/session", headers=token("user_new", email)).status_code == 200
-    assert pilot_client.post(path, headers=admin, json=resend).json()["status"] == "already_joined"
+    newcomer = token("user_new", email)
+    member = token("user_member", "member@example.test")
+    store.allow_workspace_email("member@example.test")
+    assert pilot_client.get("/api/session", headers=member).status_code == 200
+    cancellation = {"email": email.upper()}
+    assert pilot_client.post(cancel_path, json=cancellation).status_code == 401
+    assert pilot_client.post(cancel_path, headers=member, json=cancellation).status_code == 403
+    assert pilot_client.post(cancel_path, headers=admin, json=cancellation).json() == {"canceled": True}
+    saved = pilot_client.get(overview, headers=admin).json()
+    assert saved["pending_invitations"] == []
+    assert [request["email"] for request in saved["invite_requests"]] == [email]
+    assert pilot_client.get("/api/session", headers=newcomer).status_code == 403
+    for action in (pending_send, resend):
+        assert pilot_client.post(path, headers=admin, json=action).status_code == 404
     assert len(attempts) == 4
+
+    assert pilot_client.post(path, headers=admin, json=approval).json()["email_sent"] is True
+    assert len(attempts) == 5 and attempts[-1] not in attempts[:4]
+    assert pilot_client.get("/api/session", headers=newcomer).status_code == 200
+    assert pilot_client.post(cancel_path, headers=admin, json=cancellation).status_code == 404
+    assert pilot_client.post(path, headers=admin, json=resend).json()["status"] == "already_joined"
+    assert len(attempts) == 5
 
 
 def test_only_admin_can_decline_a_pending_invite_request(pilot_client, token, monkeypatch):

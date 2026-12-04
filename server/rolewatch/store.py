@@ -157,7 +157,9 @@ def _initialize_pilot(conn):
             email text PRIMARY KEY, accepted_by text REFERENCES rolewatch_control.workspaces(auth_subject));
         CREATE TABLE IF NOT EXISTS rolewatch_control.invite_requests (
             email text PRIMARY KEY, requested_at timestamptz NOT NULL DEFAULT now());
-        ALTER TABLE rolewatch_control.invitations ADD COLUMN IF NOT EXISTS email_sent_at timestamptz;
+        ALTER TABLE rolewatch_control.invitations
+            ADD COLUMN IF NOT EXISTS email_sent_at timestamptz,
+            ADD COLUMN IF NOT EXISTS approved_at timestamptz;
         ALTER TABLE rolewatch_control.invite_requests ADD COLUMN IF NOT EXISTS declined_at timestamptz;
         CREATE TABLE IF NOT EXISTS rolewatch_control.migration_targets (version integer PRIMARY KEY);
         ALTER TABLE rolewatch_control.workspaces
@@ -226,6 +228,15 @@ def decline_invite_request(email: str) -> bool:
         """, (email,)).rowcount)
 
 
+def cancel_workspace_invitation(email: str) -> bool:
+    email = _normalize_invite_email(email)
+    with db() as conn:
+        conn.execute(WORKSPACE_SCHEMA_LOCK)
+        return bool(conn.execute("""
+            DELETE FROM rolewatch_control.invitations WHERE email=%s AND accepted_by IS NULL
+        """, (email,)).rowcount)
+
+
 def allow_workspace_email(
     email: str, *, initialize_pilot: bool = True, require_existing: bool = False,
 ) -> dict[str, str | UUID]:
@@ -246,7 +257,9 @@ def allow_workspace_email(
         if invitation is None:
             if require_existing:
                 return {"email": email, "status": "missing"}
-            conn.execute("INSERT INTO rolewatch_control.invitations(email) VALUES (%s)", (email,))
+            conn.execute("""
+                INSERT INTO rolewatch_control.invitations(email, approved_at) VALUES (%s, clock_timestamp())
+            """, (email,))
         elif invitation["accepted_by"] is not None:
             return {"email": email, "status": "already_used"}
         status = "waiting_for_capacity" if _pilot_at_capacity(conn, open_signup_cap()) else "ready"
@@ -562,8 +575,8 @@ def pilot_control_schema_ready(conn) -> bool:
         """SELECT to_regclass('rolewatch_control.workspace_admin_actions') IS NOT NULL
            AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('rolewatch_control.invite_requests')
                        AND attname='declined_at' AND NOT attisdropped)
-           AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('rolewatch_control.invitations')
-                       AND attname='email_sent_at' AND NOT attisdropped) AS ready""",
+           AND (SELECT count(*) FROM pg_attribute WHERE attrelid=to_regclass('rolewatch_control.invitations')
+                 AND attname IN ('email_sent_at', 'approved_at') AND NOT attisdropped)=2 AS ready""",
     ).fetchone()["ready"]
 
 

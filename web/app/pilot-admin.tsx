@@ -45,6 +45,7 @@ type AdminData = AdminOverview & { at_capacity: boolean };
 const adminQueryKey = ['admin/workspaces'] as const;
 const declineInviteKey = ['admin/decline-invite-request'] as const;
 const sendInviteKey = ['admin/send-invitation-email'] as const;
+const cancelInviteKey = ['admin/cancel-invitation'] as const;
 const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
 const dateTime = new Intl.DateTimeFormat('en', {
   dateStyle: 'medium',
@@ -278,6 +279,7 @@ export function PilotAdmin() {
       const result = await send<Invitation>('admin/invitations', 'POST', {
         email,
         send_email: true,
+        pending_only: true,
         resend_if_sent_at: lastSentAt,
       });
       if (result.status === 'ready' && result.email_sent === false) {
@@ -290,6 +292,15 @@ export function PilotAdmin() {
       invitationsHeading.current?.focus({ preventScroll: true });
     },
   });
+  const cancelInvite = useMutation({
+    mutationKey: cancelInviteKey,
+    mutationFn: (email: string) => send('admin/invitations/cancel', 'POST', { email }),
+    onSuccess: async (_, email) => {
+      setSavedInvite((previous) => (previous?.email === email ? undefined : previous));
+      await client.invalidateQueries({ queryKey: adminQueryKey });
+      invitationsHeading.current?.focus({ preventScroll: true });
+    },
+  });
   const decliningEmails = useMutationState({
     filters: { mutationKey: declineInviteKey, status: 'pending' },
     select: (mutation) => mutation.state.variables,
@@ -297,6 +308,10 @@ export function PilotAdmin() {
   const sendingEmails = useMutationState({
     filters: { mutationKey: sendInviteKey, status: 'pending' },
     select: (mutation) => (mutation.state.variables as { email: string }).email,
+  });
+  const cancelingEmails = useMutationState({
+    filters: { mutationKey: cancelInviteKey, status: 'pending' },
+    select: (mutation) => mutation.state.variables,
   });
   const change = useMutation({
     mutationFn: ({ row, reason }: { row: Workspace; reason: string }) =>
@@ -458,7 +473,7 @@ export function PilotAdmin() {
               )}
             </section>
           )}
-          {invitations.length > 0 && (
+          {(invitations.length > 0 || cancelInvite.isSuccess) && (
             <section
               className="panel pilot-pending-invitations"
               aria-labelledby="pending-invitations-title"
@@ -466,17 +481,27 @@ export function PilotAdmin() {
               <h2 id="pending-invitations-title" ref={invitationsHeading} tabIndex={-1}>
                 Pending invitations
               </h2>
+              {cancelInvite.isSuccess && (
+                <p role="status">Invitation canceled for {cancelInvite.variables}.</p>
+              )}
+              {cancelInvite.error && (
+                <p className="error" role="alert">
+                  {cancelInvite.error.message}
+                </p>
+              )}
               {emailInvite.error && (
                 <p className="error" role="alert">
                   {emailInvite.error.message}
                 </p>
               )}
-              {emailInvite.data?.status === 'ready' && emailInvite.data.email_sent && (
-                <p role="status">
-                  Invitation {emailInvite.variables?.lastSentAt ? 'resent' : 'emailed'} to{' '}
-                  {emailInvite.data.email}.
-                </p>
-              )}
+              {emailInvite.data?.status === 'ready' &&
+                emailInvite.data.email_sent &&
+                invitations.includes(emailInvite.data.email) && (
+                  <p role="status">
+                    Invitation {emailInvite.variables?.lastSentAt ? 'resent' : 'emailed'} to{' '}
+                    {emailInvite.data.email}.
+                  </p>
+                )}
               {failedEmail && (
                 <p className="error" role="alert">
                   Rolewatch couldn’t email <strong>{failedEmail}</strong>. Try again or copy the
@@ -486,6 +511,7 @@ export function PilotAdmin() {
               <ul className="pilot-invite-list">
                 {invitations.map((email) => {
                   const isSending = sendingEmails.includes(email);
+                  const isCanceling = cancelingEmails.includes(email);
                   const wasEmailed = emailed?.has(email);
                   const lastSentAt = data.invitation_email_sent_at?.[email];
                   const action = wasEmailed ? 'Resend email' : 'Send email';
@@ -495,17 +521,34 @@ export function PilotAdmin() {
                         <span>{email}</span>
                         {emailed && <small>{wasEmailed ? 'Email sent' : 'Email not sent'}</small>}
                       </div>
-                      {emailed && (!wasEmailed || lastSentAt) && !data.at_capacity && (
-                        <button
-                          type="button"
-                          className="quiet"
-                          aria-label={`${action} to ${email}`}
-                          disabled={isSending}
-                          onClick={() => emailInvite.mutate({ email, lastSentAt })}
-                        >
-                          {isSending ? 'Sending…' : action}
-                        </button>
-                      )}
+                      <div className="pilot-invite-actions">
+                        {emailed && (!wasEmailed || lastSentAt) && !data.at_capacity && (
+                          <button
+                            type="button"
+                            className="quiet"
+                            aria-label={`${action} to ${email}`}
+                            disabled={isSending || isCanceling}
+                            onClick={() => emailInvite.mutate({ email, lastSentAt })}
+                          >
+                            {isSending ? 'Sending…' : action}
+                          </button>
+                        )}
+                        {data.invitation_email_sent_at && (
+                          <button
+                            type="button"
+                            className="quiet"
+                            aria-label={`Cancel invite for ${email}`}
+                            disabled={isSending || isCanceling}
+                            onClick={() => {
+                              if (window.confirm(`Cancel the pending invitation for ${email}?`)) {
+                                cancelInvite.mutate(email);
+                              }
+                            }}
+                          >
+                            {isCanceling ? 'Canceling…' : 'Cancel invite'}
+                          </button>
+                        )}
+                      </div>
                     </li>
                   );
                 })}

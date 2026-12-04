@@ -63,16 +63,18 @@ createServer(async (request, response) => {
           pending_invitations: [...invitations],
           emailed_invitations: [...emailed.keys()],
           invitation_email_sent_at: Object.fromEntries(emailed),
-          invite_requests: [...requests.values()],
+          invite_requests: [...requests.values()].filter(({ email }) => !invitations.has(email)),
           providers: { openai: { calls: 0, limit: null }, exa: { calls: 0, limit: null } },
         }),
       );
     }
     if (request.method === 'POST' && request.url === '/api/admin/invitations') {
-      const { email, send_email, resend_if_sent_at } = await json(request);
+      const { email, send_email, pending_only, resend_if_sent_at } = await json(request);
       const firstApproval = !invitations.has(email);
+      if (firstApproval && (pending_only || resend_if_sent_at)) {
+        return response.writeHead(404).end('{}');
+      }
       invitations.add(email);
-      requests.delete(email);
       if (
         send_email &&
         emailed.get(email) === resend_if_sent_at &&
@@ -87,6 +89,12 @@ createServer(async (request, response) => {
           email_sent: send_email ? emailed.has(email) : undefined,
         }),
       );
+    }
+    if (request.method === 'POST' && request.url === '/api/admin/invitations/cancel') {
+      const { email } = await json(request);
+      if (!invitations.delete(email)) return response.writeHead(404).end('{}');
+      emailed.delete(email);
+      return response.end(JSON.stringify({ canceled: true }));
     }
     if (request.method === 'POST' && request.url === '/api/admin/invite-requests/decline') {
       const { email } = await json(request);

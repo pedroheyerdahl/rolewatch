@@ -42,8 +42,10 @@ registered workspace, choose **Admin** in the workspace menu. Select **Invite
 user**, enter the recipient's Google account email, then select **Approve and
 email**. The recipient appears under **Pending invitations** until they first
 sign in. Use **Send email** for an earlier approval or a failed first send, and
-**Resend email** for a pending invitation that was already emailed. You can
-also copy the sign-in link to share it yourself. When the pilot is full,
+**Resend email** for a pending invitation that was already emailed.
+**Cancel invite** revokes the pending approval and returns any original
+request to the review queue. You can also copy the sign-in link to share it
+yourself. When the pilot is full,
 Rolewatch saves the approval. You can send the email when a slot opens. For
 a blocked account, **View workspace** takes you to the existing access controls.
 In invite-only mode, visitors can request an invite from the sign-in page.

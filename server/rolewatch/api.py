@@ -35,7 +35,7 @@ from .queues import (CANONICAL_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLO
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, SCREENING_BUDGET_DEFERRED,
                     SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK, STATUSES, WorkspaceBlocked,
-                    add_source, allow_workspace_email, bind_connection_pool, connection_pool,
+                    add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, profile_data, record_invite_request,
                     record_presence, record_status,
                     require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule, settle_run,
@@ -699,6 +699,7 @@ def request_pilot_invitation(invitation: WorkspaceInvitationRequest):
 
 class WorkspaceInvitationApproval(WorkspaceInvitationRequest):
     send_email: bool = False
+    pending_only: bool = False
     resend_if_sent_at: AwareDatetime | None = None
 
 
@@ -707,7 +708,8 @@ def invite_workspace_user(invitation: WorkspaceInvitationApproval):
     resend_if_sent_at = invitation.resend_if_sent_at
     try:
         result = allow_workspace_email(
-            invitation.email, initialize_pilot=False, require_existing=resend_if_sent_at is not None,
+            invitation.email, initialize_pilot=False,
+            require_existing=invitation.pending_only or resend_if_sent_at is not None,
         )
     except ValueError:
         raise HTTPException(422, "Enter a valid email address.") from None
@@ -718,7 +720,7 @@ def invite_workspace_user(invitation: WorkspaceInvitationApproval):
 
     with db() as conn:
         pending = conn.execute("""
-            SELECT email, email_sent_at FROM rolewatch_control.invitations
+            SELECT email, email_sent_at, approved_at FROM rolewatch_control.invitations
             WHERE email=%s AND accepted_by IS NULL FOR UPDATE
         """, (result["email"],)).fetchone()
         if pending is None:
@@ -728,10 +730,21 @@ def invite_workspace_user(invitation: WorkspaceInvitationApproval):
             raise HTTPException(409, "Send the invitation before resending it.")
         if sent_at != resend_if_sent_at:
             return {**result, "email_sent": True}
-        sent = send_invitation_email(pending["email"], previous_send=sent_at)
+        sent = send_invitation_email(pending["email"], delivery_version=sent_at or pending["approved_at"])
         if sent:
             conn.execute("UPDATE rolewatch_control.invitations SET email_sent_at=clock_timestamp() WHERE email=%s", (pending["email"],))
     return {**result, "email_sent": sent}
+
+
+@app.post("/api/admin/invitations/cancel", dependencies=[Depends(require_admin)])
+def cancel_invitation(invitation: WorkspaceInvitationRequest):
+    try:
+        canceled = cancel_workspace_invitation(invitation.email)
+    except ValueError:
+        raise HTTPException(422, "Enter a valid email address.") from None
+    if not canceled:
+        raise HTTPException(404, "There is no pending invitation for this email address.")
+    return {"canceled": True}
 
 
 @app.post("/api/admin/invite-requests/decline", dependencies=[Depends(require_admin)])
