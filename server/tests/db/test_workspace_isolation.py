@@ -761,7 +761,7 @@ def test_pilot_worker_waits_for_control_schema_upgrade(disposable_database, monk
 
 
 def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(disposable_database, monkeypatch):
-    from datetime import datetime, timedelta
+    from datetime import datetime
     from zoneinfo import ZoneInfo
 
     for subject, schedule in [('user_alice', 'bad'), ('user_bob', '08:30')]:

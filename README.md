@@ -40,7 +40,11 @@ When you click **Autofill profile**, Rolewatch sends the résumé’s extracted 
 
 ## Replay saved assessments
 
-Compare a changed matcher with saved assessments on openings with a recorded application or skip. Add `--current-brief` to replay with your current profile and brief. Model replay can incur provider charges.
+For changes to prompts, models, or screening rules, compare the changed matcher
+with saved assessments on openings with a recorded application or skip. Use the
+summary to see how many considered openings moved out of the inbox and how many
+skipped openings moved in. Add `--current-brief` to replay with your current
+profile and brief. Model replay can incur provider charges.
 
 ```sh
 docker compose exec -T worker python -m rolewatch.matcher_replay
@@ -53,11 +57,19 @@ screening model. This makes paid model calls and needs no database.
 ROLEWATCH_TEST_LIVE_MODEL=1 uv run --locked --python 3.12 --directory server python -m pytest -q tests/model
 ```
 
+GitHub Actions runs these cases on `main` only. In the `model-regression`
+environment, allow only the `main` branch and store
+`ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY` exclusively as an environment secret.
+Once the workflow is on `main`, open **Actions** → **Model regression** →
+**Run workflow**. Each manual run makes paid model calls. Use the local command
+above to verify a reviewed PR branch before merging.
+
 ## Develop and verify
 
 Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. The unit lane needs no database. To run the database lane, set `ROLEWATCH_TEST_DB_URL` to a PostgreSQL database whose role can create and drop disposable test databases. The local [API docs](http://localhost:8039/docs) are available when Compose is running.
 
 ```sh
+uv run --locked --python 3.12 --directory server ruff check .
 uv run --locked --python 3.12 --directory server python -m pytest tests/unit
 uv run --locked --python 3.12 --directory server python -m pytest tests/db
 npm --prefix web ci
@@ -77,5 +89,10 @@ ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test
 ```
 
 The database suite includes a synthetic worker replay that verifies saved review recovery and application history. Run it on its own with `python -m pytest tests/db/test_worker_replay.py` from `server/` in the uv environment.
+
+For discovery changes, run `tests/db/test_discovery.py` and try a representative
+search in a disposable workspace. When checking a screening decision, compare
+the explanation with the posting evidence. Verify that openings stay visible
+when eligibility or pay is unknown and that exclusions cite evidence of a conflict.
 
 For production logs and worker health checks, see [Observability](docs/OBSERVABILITY.md).

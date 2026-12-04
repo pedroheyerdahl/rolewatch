@@ -199,9 +199,16 @@ test('walkthroughs autoplay and offer manual playback if blocked', async ({ page
     );
     HTMLMediaElement.prototype.play = function () {
       this.dataset.playAttempts = String(Number(this.dataset.playAttempts ?? 0) + 1);
-      return !clicked && this.src.includes('/management-')
-        ? Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'))
-        : play.call(this);
+      const management = this.src.includes('/management-');
+      if (!clicked && management) {
+        return Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'));
+      }
+      const playback = play.call(this);
+      if (management && this.src.endsWith('-phone.mp4')) {
+        // Recheck playback while the new clip is still starting.
+        document.dispatchEvent(new Event('visibilitychange'));
+      }
+      return playback;
     };
   });
   await page.goto('/');
@@ -224,7 +231,8 @@ test('walkthroughs autoplay and offer manual playback if blocked', async ({ page
   await expect
     .poll(() => video.evaluate((element) => (element as HTMLVideoElement).currentTime))
     .toBeGreaterThan(0);
-  await management.getByRole('button', { name: 'Pause walkthrough', exact: true }).press('Space');
+  const pause = management.getByRole('button', { name: 'Pause walkthrough', exact: true });
+  await pause.press('Space');
   await expect(video).toHaveJSProperty('paused', true);
   const resume = management.getByRole('button', { name: 'Resume walkthrough', exact: true });
   await expect(video).toHaveAttribute('src', /management-.*-desktop\.mp4$/);
@@ -237,6 +245,7 @@ test('walkthroughs autoplay and offer manual playback if blocked', async ({ page
   await page.setViewportSize({ width: 540, height: 800 });
   await expect(video).toHaveAttribute('src', /management-.*-phone\.mp4$/);
   await expect(video).toHaveAttribute('data-play-attempts', String(attempts));
+  await video.scrollIntoViewIfNeeded();
   try {
     await resume.click();
     await expect(video).toHaveAttribute('data-play-attempts', String(attempts + 1));
@@ -249,6 +258,7 @@ test('walkthroughs autoplay and offer manual playback if blocked', async ({ page
   await expect
     .poll(() => video.evaluate((element) => (element as HTMLVideoElement).currentTime))
     .toBeGreaterThan(0);
+  await expect(pause).toBeVisible();
 });
 
 test('old landing and workspace links redirect without losing their query parameters', async ({
