@@ -648,11 +648,14 @@ def test_checkpoint_cleanup_preserves_results_and_resumable_threads(disposable_d
                     )
                     config = {'configurable': {'thread_id': version, 'checkpoint_ns': ''}}
                     checkpoint = empty_checkpoint()
-                    channel = 'input' if state == 'superseded' else 'evidence'
+                    channel = 'input' if version == 'startup-superseded' else 'assessment'
                     checkpoint['channel_values'][channel] = ['saved']
                     checkpoint['channel_versions'][channel] = 'v1'
-                    step = 2 if version == 'superseded' else -1
-                    saved = saver.put(config, checkpoint, {'source': 'input', 'step': step, 'parents': {}},
+                    if version in ('cancelled', 'superseded'):
+                        checkpoint['versions_seen']['gate'] = {'branch:to:gate': 'v1'}
+                    if version == 'superseded':
+                        checkpoint['versions_seen']['assess'] = {'branch:to:assess': 'v1'}
+                    saved = saver.put(config, checkpoint, {'source': 'loop', 'step': 1, 'parents': {}},
                                       {channel: 'v1'})
                     saver.put_writes(saved, [(channel, ['pending'])], 'task')
 

@@ -13,7 +13,9 @@ from heapq import nsmallest
 from threading import local
 from uuid import UUID
 
+from langgraph.checkpoint.base import WRITES_IDX_MAP
 from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.checkpoint.serde.types import ERROR
 from langgraph.types import Command
 from openai import APIError
 from psycopg.types.json import Jsonb
@@ -382,8 +384,8 @@ class WorkerState:
 
 
 def prune_checkpoints(conn):
-    # Completed results are saved separately. A stopped screening can replay startup from its saved input.
-    # Step 1 ends at the deterministic gate. Pending writes can already contain later model results.
+    # Completed results are saved separately. Cancelled or superseded work can replay through the gate.
+    # Keep model progress recorded in a checkpoint or written after the gate while its next step was pending.
     return conn.execute("""
         WITH prunable AS (
             SELECT a.version FROM assessments a
@@ -394,13 +396,15 @@ def prune_checkpoints(conn):
                       AND NOT EXISTS (
                           SELECT FROM checkpoints c WHERE c.thread_id=a.version AND (
                               c.checkpoint_ns<>'' OR
-                              (c.metadata->'step' IN ('-1'::jsonb,'0'::jsonb,'1'::jsonb)) IS NOT TRUE
+                              jsonb_typeof(c.checkpoint->'versions_seen') IS DISTINCT FROM 'object' OR
+                              c.checkpoint->'versions_seen' ? 'assess'
                           )
                       )
                       AND NOT EXISTS (
-                          SELECT FROM checkpoint_writes w WHERE w.thread_id=a.version AND w.channel NOT IN (
-                              'input','branch:to:gate','branch:to:assess','__error__'
-                          )
+                          SELECT FROM checkpoint_writes w
+                          LEFT JOIN checkpoints c USING (thread_id,checkpoint_ns,checkpoint_id)
+                          WHERE w.thread_id=a.version AND w.idx<>%s
+                            AND (w.checkpoint_ns<>'' OR c.thread_id IS NULL OR c.checkpoint->'versions_seen' ? 'gate')
                       )
                   )
               )
@@ -415,7 +419,7 @@ def prune_checkpoints(conn):
             DELETE FROM checkpoints c USING prunable p WHERE c.thread_id=p.version RETURNING c.thread_id
         )
         SELECT count(DISTINCT thread_id) AS threads FROM deleted_checkpoints
-    """, (CHECKPOINT_PRUNE_BATCH_SIZE,)).fetchone()["threads"]
+    """, (WRITES_IDX_MAP[ERROR], CHECKPOINT_PRUNE_BATCH_SIZE)).fetchone()["threads"]
 
 
 @contextmanager

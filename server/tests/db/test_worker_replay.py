@@ -255,6 +255,10 @@ def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_databa
         screening = graph_factory()
         assert screening.get_state(config).next == ("assess",)
 
+        # The same startup work can occur at a different step as the graph changes.
+        with store.db() as conn:
+            conn.execute("""UPDATE checkpoints SET metadata=jsonb_set(metadata, '{step}', '5')
+                            WHERE thread_id=%s""", (saved["version"],))
         assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
         worker.check_schedule(worker.WorkerState(), datetime.now(timezone.utc), 0)
         assert screening.checkpointer.get(config) is None
@@ -268,6 +272,39 @@ def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_databa
             ]
             assert conn.execute("SELECT count(*) AS count FROM checkpoints WHERE thread_id=%s",
                                 (saved["version"],)).fetchone()["count"] == 1
+
+
+@pytest.mark.parametrize("pending", [False, True], ids=["saved", "pending-write"])
+def test_cancelled_screening_keeps_model_progress(disposable_database, monkeypatch, pending):
+    posting = next(job for job in screening_postings() if job["key"] == "agent")
+    with screening_replay(monkeypatch, [posting]) as (client, pool, checkpoints):
+        graph_factory = worker.screening_graph_factory(checkpoints)
+        run = client.post("/api/runs", json={"kind": "search"})
+        assert run.status_code == 202
+        assert worker.work_once(pool, graph_factory)
+        with store.db() as conn:
+            task = conn.execute("SELECT version,input FROM assessments").fetchone()
+
+        config = {"configurable": {"thread_id": task["version"]}}
+        screening = graph_factory()
+        if pending:
+            screening.invoke({"input": task["input"]}, config, interrupt_before=["assess"], durability="exit")
+            checkpoint = screening.get_state(config)
+            assess_task, = checkpoint.tasks
+            update = graph.assess(checkpoint.values)
+            screening.checkpointer.put_writes(checkpoint.config, list(update.items()), assess_task.id)
+        else:
+            screening.invoke({"input": task["input"]}, config, durability="exit")
+
+        assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
+        with store.db() as conn:
+            assert worker.prune_checkpoints(conn) == 0
+        saved = screening.checkpointer.get_tuple(config)
+        assert saved is not None
+        if pending:
+            assert any(channel == "assessment" for _, channel, _ in saved.pending_writes)
+        else:
+            assert screening.get_state(config).values["assessment"]["outcome"] == "strong"
 
 
 @pytest.mark.parametrize("legacy_answer", [False, True])
