@@ -31,7 +31,8 @@ from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
-from .store import (POLICY, CheckpointPool, bind_workspace, check_run_cancelled, db, digest, enqueue_run,
+from .store import (POLICY, CheckpointPool, bind_connection_pool, bind_workspace, check_run_cancelled,
+                    connection_pool, db, digest, enqueue_run,
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
                     record_presence, require_workspace_schema, reserve_screening_usage, saved_criteria,
                     screening_profile, search_rule, version_posting, worker_ownership)
@@ -508,6 +509,7 @@ class PilotDispatcher:
         self.states: dict[UUID, WorkerState] = {}
         self.active: dict[UUID, Future[bool]] = {}
         self.last: UUID | None = None
+        self.control_ready = False
 
     def dispatch(self, now: datetime, tick: float) -> tuple[Future[bool], ...]:
         for workspace_id, future in list(self.active.items()):
@@ -519,9 +521,15 @@ class PilotDispatcher:
             return tuple(self.active.values())
 
         with db() as conn:
-            if not pilot_control_schema_ready(conn):
-                return tuple(self.active.values())
-            workspace_ids = {row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL")}
+            if not self.control_ready:
+                if not pilot_control_schema_ready(conn):
+                    return tuple(self.active.values())
+                self.control_ready = True
+            workspace_ids = {row["id"] for row in conn.execute("""
+                SELECT id
+                FROM rolewatch_control.workspaces
+                WHERE blocked_at IS NULL
+            """)}
 
         # Resume after the last workspace served so a busy queue can't monopolize a slot.
         ordered = sorted(workspace_ids, key=lambda item: (self.last is not None and item <= self.last, item))
@@ -550,6 +558,7 @@ def main():
     with ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as pool:
         if hosted:
             with (worker_ownership() as ownership,
+                  connection_pool() as connections, bind_connection_pool(connections),
                   CheckpointPool(screening_runs.CONCURRENT_ASSESSMENTS, hosted=True) as checkpoints,
                   ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces):
                 dispatcher = PilotDispatcher(pool, workspaces, checkpoints)

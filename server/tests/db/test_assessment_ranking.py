@@ -52,7 +52,15 @@ def test_recommended_uses_assessment_verdicts_before_paginating(api_client, rank
     assert api_client.get("/api/jobs/above-minimum").json()["fit"] == first["jobs"][1]["fit"]
 
 
-def test_newest_keeps_posting_order_regardless_of_assessment(api_client, ranked_jobs):
+def test_newest_keeps_posting_order_regardless_of_assessment(api_client, conn, ranked_jobs):
+    conn.execute(
+        "UPDATE jobs SET posting = %s WHERE id = 'legacy-plausible'",
+        (Jsonb({"raw": {"first_published": "2025-01-07"}}),),
+    )
+    conn.execute(
+        "UPDATE jobs SET posting = %s WHERE id = 'above-target'",
+        (Jsonb({"raw": {"publishedAt": "invalid", "first_published": "2025-01-08"}}),),
+    )
     response = api_client.get("/api/jobs/browse", params={
         "queue": "review", "q": "Assessment ranking fixture", "limit": 2, "sort": "newest",
     })

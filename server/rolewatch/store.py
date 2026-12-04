@@ -32,6 +32,7 @@ DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 POLICY = "2026-12-role-level-preference"
 WORKSPACE_BASELINE_VERSION = 4
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
+CONTROL_MIGRATIONS = (MIGRATIONS_DIR / "control_v1.sql",)
 WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema.sql",
     schema_v5.migrate,
@@ -41,6 +42,7 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v9.sql",
     MIGRATIONS_DIR / "schema_v10.sql",
     MIGRATIONS_DIR / "schema_v11.sql",
+    MIGRATIONS_DIR / "schema_v12.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
@@ -238,49 +240,17 @@ def _initialize_pilot(conn):
     conn.execute(WORKSPACE_SCHEMA_LOCK)
     if conn.execute("SELECT to_regclass('public.profile') AS relation").fetchone()["relation"]:
         raise RuntimeError("Use a dedicated database for pilot workspaces")
-    conn.execute("""
-        CREATE SCHEMA IF NOT EXISTS rolewatch_control;
-        CREATE TABLE IF NOT EXISTS rolewatch_control.workspaces (
-            id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE);
-        CREATE TABLE IF NOT EXISTS rolewatch_control.invitations (
-            email text PRIMARY KEY, accepted_by text REFERENCES rolewatch_control.workspaces(auth_subject));
-        CREATE TABLE IF NOT EXISTS rolewatch_control.invite_requests (
-            email text PRIMARY KEY, requested_at timestamptz NOT NULL DEFAULT now());
-        ALTER TABLE rolewatch_control.invitations
-            ADD COLUMN IF NOT EXISTS email_sent_at timestamptz,
-            ADD COLUMN IF NOT EXISTS approved_at timestamptz;
-        ALTER TABLE rolewatch_control.invite_requests ADD COLUMN IF NOT EXISTS declined_at timestamptz;
-        CREATE TABLE IF NOT EXISTS rolewatch_control.migration_targets (version integer PRIMARY KEY);
-        ALTER TABLE rolewatch_control.workspaces
-            ADD COLUMN IF NOT EXISTS email text,
-            ADD COLUMN IF NOT EXISTS joined_at timestamptz,
-            ADD COLUMN IF NOT EXISTS blocked_at timestamptz,
-            ADD COLUMN IF NOT EXISTS last_activity_at timestamptz;
-        ALTER TABLE rolewatch_control.workspaces ALTER COLUMN joined_at SET DEFAULT now();
-        UPDATE rolewatch_control.workspaces w SET email=i.email
-            FROM rolewatch_control.invitations i WHERE i.accepted_by=w.auth_subject AND w.email IS NULL;
-        CREATE TABLE IF NOT EXISTS rolewatch_control.provider_usage (
-            workspace_id uuid REFERENCES rolewatch_control.workspaces(id),
-            day date,
-            provider text,
-            calls bigint NOT NULL DEFAULT 0,
-            input_tokens bigint NOT NULL DEFAULT 0,
-            output_tokens bigint NOT NULL DEFAULT 0,
-            estimated_dollars numeric,
-            PRIMARY KEY (workspace_id, day, provider)
-        );
-        CREATE INDEX IF NOT EXISTS provider_usage_day_provider ON rolewatch_control.provider_usage(day, provider);
-        CREATE TABLE IF NOT EXISTS rolewatch_control.workspace_admin_actions (
-            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-            workspace_id uuid NOT NULL REFERENCES rolewatch_control.workspaces(id),
-            admin_subject text NOT NULL,
-            blocked boolean NOT NULL,
-            reason text NOT NULL,
-            recorded_at timestamptz NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS workspace_admin_actions_latest
-            ON rolewatch_control.workspace_admin_actions(workspace_id, id DESC);
-    """)
+    version = _pilot_control_schema_version(conn)
+    if version > len(CONTROL_MIGRATIONS):
+        raise RuntimeError("Pilot database schema requires a newer Rolewatch release.")
+    if version == len(CONTROL_MIGRATIONS):
+        return
+    if version == 0:
+        conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_control")
+        conn.execute("CREATE TABLE IF NOT EXISTS rolewatch_control.schema_migrations (version integer PRIMARY KEY)")
+    for number, migration in enumerate(CONTROL_MIGRATIONS[version:], start=version + 1):
+        conn.execute(migration.read_text())
+        conn.execute("INSERT INTO rolewatch_control.schema_migrations (version) VALUES (%s)", (number,))
 
 
 def _pilot_at_capacity(conn, cap: int | None) -> bool:
@@ -653,8 +623,6 @@ def require_workspace_schema(conn):
 
 
 def _hosted_workspaces(conn) -> list[UUID]:
-    if not conn.execute("SELECT to_regclass('rolewatch_control.migration_targets') AS registry").fetchone()["registry"]:
-        raise RuntimeError("Hosted database is uninitialized. Run python -m rolewatch.pilot migrate.")
     return [row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces ORDER BY id")]
 
 
@@ -664,14 +632,18 @@ def _select_workspace(conn, workspace_id: UUID):
         raise WorkspaceNotFound(f"No database schema for workspace {workspace_id}")
 
 
-def pilot_control_schema_ready(conn) -> bool:
+def _pilot_control_schema_version(conn) -> int:
+    if not conn.execute(
+        "SELECT to_regclass('rolewatch_control.schema_migrations') AS ledger"
+    ).fetchone()["ledger"]:
+        return 0
     return conn.execute(
-        """SELECT to_regclass('rolewatch_control.workspace_admin_actions') IS NOT NULL
-           AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('rolewatch_control.invite_requests')
-                       AND attname='declined_at' AND NOT attisdropped)
-           AND (SELECT count(*) FROM pg_attribute WHERE attrelid=to_regclass('rolewatch_control.invitations')
-                 AND attname IN ('email_sent_at', 'approved_at') AND NOT attisdropped)=2 AS ready""",
-    ).fetchone()["ready"]
+        "SELECT COALESCE(max(version), 0) AS version FROM rolewatch_control.schema_migrations"
+    ).fetchone()["version"]
+
+
+def pilot_control_schema_ready(conn) -> bool:
+    return _pilot_control_schema_version(conn) == len(CONTROL_MIGRATIONS)
 
 
 def require_hosted_schema():
@@ -689,6 +661,9 @@ def migrate_hosted() -> int:
         conn.execute("SET lock_timeout = '5s'")
         conn.execute("SET statement_timeout = '60s'")
         _initialize_pilot(conn)
+        # Release the control table locks before waiting on any workspace tables.
+        conn.commit()
+        conn.execute(WORKSPACE_SCHEMA_LOCK)
         conn.execute("INSERT INTO rolewatch_control.migration_targets (version) VALUES (%s) ON CONFLICT DO NOTHING",
                      (workspace_schema_version(),))
         upgraded = 0
@@ -816,15 +791,16 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
     # A second sighting on another source must not overwrite an assessment queued by this run.
     # Rediscovering an assessment still queued in an earlier run is not a reused result.
     conn.execute(
-        """INSERT INTO run_postings(run_id,job_id,disposition)
-           SELECT %s,%s,%s
-           WHERE %s<>'reused' OR EXISTS (
-               SELECT FROM jobs j JOIN assessments a ON a.version=j.current_version
-               WHERE j.id=%s AND a.state IN ('complete','review')
+        """INSERT INTO run_postings (run_id, job_id, disposition)
+           SELECT %(run_id)s, %(job_id)s, %(disposition)s
+           WHERE %(disposition)s <> 'reused' OR EXISTS (
+               SELECT FROM jobs j
+               JOIN assessments a ON a.version = j.current_version
+               WHERE j.id = %(job_id)s AND a.state IN ('complete', 'review')
            )
-           ON CONFLICT (run_id,job_id) DO UPDATE SET disposition=excluded.disposition
-           WHERE run_postings.disposition='reused' AND excluded.disposition<>'reused'""",
-        (run_id, job_id, disposition, disposition, job_id),
+           ON CONFLICT (run_id, job_id) DO UPDATE SET disposition = excluded.disposition
+           WHERE run_postings.disposition = 'reused' AND excluded.disposition <> 'reused'""",
+        {"run_id": run_id, "job_id": job_id, "disposition": disposition},
     )
 
 
@@ -955,7 +931,9 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
     keys = identity_keys(posting)
     web_id = native if posting["key"].startswith("web:") else None
     if keys or redirect_sources or web_id:
-        conn.execute("SELECT pg_advisory_xact_lock(%s)", (JOB_IDENTITY_LOCK,))
+        # Use the schema OID to serialize identity resolution only within this workspace.
+        conn.execute("SELECT pg_advisory_xact_lock(%s, current_schema()::regnamespace::oid::integer)",
+                     (JOB_IDENTITY_LOCK,))
     match, blocked_web_id = find_job_identity(conn, keys, posting=posting, web_id=web_id,
                                               redirect_sources=redirect_sources)
     if blocked_web_id and not match:
