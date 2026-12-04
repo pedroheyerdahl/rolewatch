@@ -1,4 +1,4 @@
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createServer } from 'node:http';
 import { json } from 'node:stream/consumers';
 
@@ -15,8 +15,12 @@ const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url
 const now = Math.floor(Date.now() / 1000);
 const payload = encode({
   iss: process.env.WORKOS_ISSUER,
+  client_id: process.env.WORKOS_CLIENT_ID,
   sub: user.id,
+  email: user.email,
+  email_verified: true,
   sid: 'session_fixture',
+  iat: now,
   auth_time: now,
   exp: now + 3600,
 });
@@ -27,13 +31,44 @@ const requests = new Map();
 
 createServer(async (request, response) => {
   response.setHeader('Content-Type', 'application/json');
+  const url = new URL(request.url, 'http://localhost');
+  if (request.method === 'GET' && url.pathname === '/user_management/authorize') {
+    const params = url.searchParams;
+    const callback = new URL(process.env.ROLEWATCH_AUTH_CALLBACK_URL);
+    if (
+      params.get('redirect_uri') !== callback.href ||
+      params.get('code_challenge_method') !== 'S256'
+    ) {
+      return response.writeHead(400).end('{}');
+    }
+    const checkEmail =
+      params.get('provider') === 'GoogleOAuth' && request.headers['x-fixture-verify-email'];
+    callback.searchParams.set('state', params.get('state'));
+    callback.searchParams.set(
+      'code',
+      `${checkEmail ? 'verification-required' : 'success'}.${params.get('code_challenge')}`,
+    );
+    return response.writeHead(302, { location: callback.href, 'Cache-Control': 'no-store' }).end();
+  }
   if (request.url === `/sso/jwks/${process.env.WORKOS_CLIENT_ID}`) {
     return response.end(JSON.stringify({ keys: [jwk] }));
   }
   if (request.method === 'POST' && request.url === '/user_management/authenticate') {
     try {
       const { code, code_verifier } = await json(request);
-      if (code !== 'browser-test-code' || !code_verifier) throw new Error('Invalid fixture code');
+      const [result, challenge] = code.split('.');
+      if (challenge !== createHash('sha256').update(code_verifier).digest('base64url')) {
+        throw new Error('Invalid fixture code verifier');
+      }
+      if (result === 'verification-required') {
+        return response.writeHead(400).end(
+          JSON.stringify({
+            code: 'email_verification_required',
+            pending_authentication_token: 'fixture-pending-authentication-token',
+          }),
+        );
+      }
+      if (result !== 'success') throw new Error('Invalid fixture code');
       response.end(
         JSON.stringify({ user, access_token: token, refresh_token: 'fixture-refresh-token' }),
       );
@@ -105,4 +140,7 @@ createServer(async (request, response) => {
     }
   }
   response.writeHead(404).end('{}');
-}).listen(Number(process.env.WORKOS_API_PORT), '127.0.0.1');
+}).listen(
+  Number(process.env.WORKOS_API_PORT),
+  process.env.ROLEWATCH_TEST_WORKOS_HOST ?? '127.0.0.1',
+);

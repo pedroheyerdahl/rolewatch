@@ -21,12 +21,29 @@ In WorkOS, enable **Authentication → Features → Sign-up** so invitees can
 create their accounts. In invite-only mode, Rolewatch creates workspaces only
 for approved email addresses.
 
+Under **Authentication → Methods**, enable **Email + Password**. AuthKit handles
+email verification for new signups. If no organization uses enterprise SSO,
+disable **Enterprise SSO in AuthKit** to remove **Continue with SSO** from the
+hosted page used for email sign-in.
+
+Under **Authentication → Providers**, configure [Google](https://workos.com/docs/integrations/google-oauth),
+[Microsoft](https://workos.com/docs/integrations/microsoft-oauth),
+[LinkedIn](https://workos.com/docs/integrations/linkedin-oauth), or
+[Apple](https://workos.com/docs/integrations/apple) as needed. Set
+`ROLEWATCH_SOCIAL_PROVIDERS` on the web service to the comma-separated list of
+configured providers to show as direct buttons. The default is `google`. An
+empty value hides those buttons on Rolewatch. For email-and-password-only access,
+disable social providers and other sign-in methods in WorkOS as well.
+Social sign-in starts with the chosen provider and falls back to hosted AuthKit
+if WorkOS cannot complete the direct exchange. In invite-only mode, Apple users
+should share the email address on their invitation because Apple’s private relay
+address will differ from the invited address.
+
 For branded invitation emails, verify a [sending domain in Resend](https://resend.com/docs/dashboard/domains/introduction).
 Set `ROLEWATCH_INVITE_FROM_EMAIL` to a bare address on that domain and put a
 Resend sending key on the API. **Accept invite** opens Rolewatch’s entry page
-on the same host as the configured callback. **Continue with Google** starts
-WorkOS sign-up. Rolewatch creates the workspace after Google verifies the
-invited address.
+on the same host as the configured callback. Rolewatch creates the workspace
+after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
@@ -39,7 +56,7 @@ Before upgrading an installation that uses `ROLEWATCH_SEARCH_TIMES`, save those 
 Invite-only is the default. Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
 operator's immutable WorkOS user ID (`user_…`). After signing in to a
 registered workspace, choose **Admin** in the workspace menu. Select **Invite
-user**, enter the recipient's Google account email, then select **Approve and
+user**, enter the email address the recipient will sign in with, then select **Approve and
 email**. The recipient appears under **Pending invitations** until they first
 sign in. Use **Send email** for an earlier approval or a failed first send, and
 **Resend email** for a pending invitation that was already emailed.
@@ -64,8 +81,8 @@ When ready for limited signup:
    `ROLEWATCH_OPENAI_DAILY_CALL_LIMIT` and `ROLEWATCH_EXA_DAILY_CALL_LIMIT`
    to the same positive values on both services. Set these values while
    signup is still closed.
-2. Confirm the WorkOS environment offers [Google sign-in](https://workos.com/docs/authkit/social-login)
-   and returns a verified email claim. Set `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive
+2. Confirm each enabled sign-in method returns a verified email claim. Set
+   `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive
    value on the web, API, and worker. The cap includes existing workspaces.
    Test with a fresh account in staging before turning it on in production.
 3. Clear `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` on all three services to return

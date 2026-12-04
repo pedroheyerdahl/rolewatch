@@ -3,7 +3,12 @@ import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { apiOrigin } from '../../../api-upstream';
-import { openSignupEnabled, pilotEnabled } from '../../../auth-mode';
+import {
+  enabledSocialProviders,
+  openSignupEnabled,
+  pilotEnabled,
+  signupMode,
+} from '../../../auth-mode';
 import { InviteRequestForm, type InviteRequestResult } from './invite-request-form';
 
 export const dynamic = 'force-dynamic';
@@ -14,7 +19,7 @@ type EntryPageProps = {
 
 export async function generateMetadata({ searchParams }: EntryPageProps): Promise<Metadata> {
   const { mode } = await searchParams;
-  return { title: mode === 'invite' ? 'Sign up | Rolewatch' : 'Sign in | Rolewatch' };
+  return { title: signupMode(mode) ? 'Sign up | Rolewatch' : 'Sign in | Rolewatch' };
 }
 
 const requestsByIp = new Map<string, number>();
@@ -68,15 +73,17 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   if (!pilotEnabled()) notFound();
   const { problem, request, mode } = await searchParams;
   const open = openSignupEnabled();
-  const signingUp = mode === 'invite';
-  const requesting = !signingUp && !open && request === 'invite';
+  const signup = signupMode(mode);
+  const requesting = !signup && !open && request === 'invite';
+  const authStart = signup ? `/auth/start?mode=${signup}` : '/auth/start';
+  const providerQuery = signup ? '&provider=' : '?provider=';
   const error =
     problem === 'invite'
       ? open
-        ? 'Use a Google account with a verified email address.'
-        : 'Use the Google account that received your Rolewatch invitation.'
+        ? 'Use an account with a verified email address.'
+        : 'Use the email address that received your Rolewatch invitation.'
       : problem === 'full'
-        ? 'The pilot is full. If you already joined, use the Google account you signed up with.'
+        ? 'The pilot is full. If you already joined, sign in with the email address you used to sign up.'
         : problem === 'blocked'
           ? 'This workspace is blocked. Contact the pilot owner if you need help.'
           : problem === 'session'
@@ -103,26 +110,28 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
             </>
           ) : (
             <>
-              <h1>{signingUp ? 'Sign up for Rolewatch' : 'Sign in to Rolewatch'}</h1>
-              {problem !== 'invite' && problem !== 'full' && problem !== 'blocked' && (
-                <p>
-                  {open && !signingUp
-                    ? 'Use your Google account to get started.'
-                    : 'Use the Google account on your invitation.'}
-                </p>
-              )}
+              <h1>{signup ? 'Sign up for Rolewatch' : 'Sign in to Rolewatch'}</h1>
+              {signup === 'invite' && !error && <p>Use the email address on your invitation.</p>}
               {error && (
                 <p className="error" role="alert">
                   {error}
                 </p>
               )}
-              <a
-                className="button-link"
-                href={signingUp ? '/auth/start?mode=invite' : '/auth/start'}
-              >
-                Continue with Google
-              </a>
-              {!open && !signingUp && (
+              <div className="sign-in-options">
+                {enabledSocialProviders().map(({ id, label }) => (
+                  <a
+                    key={id}
+                    className={id === 'google' ? 'button-link' : 'button-link quiet'}
+                    href={`${authStart}${providerQuery}${id}`}
+                  >
+                    Continue with {label}
+                  </a>
+                ))}
+                <a className="button-link quiet" href={authStart}>
+                  Continue with email
+                </a>
+              </div>
+              {!open && !signup && (
                 <div className="sign-in-beta">
                   <p>Rolewatch is invite-only during beta.</p>
                   <p>

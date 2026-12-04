@@ -151,9 +151,9 @@ function InviteUser({
             invite.mutate(email);
           }}
         >
-          <p>Enter the email address they use to sign in with Google.</p>
+          <p>Use the email address they’ll use to sign in.</p>
           <label>
-            Google account email{' '}
+            Email address{' '}
             <input
               type="email"
               required

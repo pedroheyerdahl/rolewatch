@@ -1,13 +1,42 @@
-import { getSignInUrl, getSignUpUrl } from '@workos-inc/authkit-nextjs';
+import { getWorkOS } from '@workos-inc/authkit-nextjs';
 import { redirect, notFound } from 'next/navigation';
-import type { NextRequest } from 'next/server';
-import { pilotCallback, pilotEnabled } from '../../../auth-mode';
+import { type NextRequest, NextResponse } from 'next/server';
+import {
+  authVerifierCookie,
+  enabledSocialProviders,
+  pilotCallback,
+  pilotEnabled,
+  signupMode,
+} from '../../../auth-mode';
 
 export async function GET(request: NextRequest) {
   if (!pilotEnabled()) notFound();
-  const mode = request.nextUrl.searchParams.get('mode');
+  const params = request.nextUrl.searchParams;
+  const mode = params.get('mode');
   // Keep the emailed URL stable for existing invites and safe send retries.
   if (mode === 'sign-up') redirect('/sign-in?mode=invite');
-  const authUrl = mode === 'invite' ? getSignUpUrl : getSignInUrl;
-  redirect(await authUrl({ redirectUri: pilotCallback().href }));
+  const provider = params.get('provider');
+  const social = enabledSocialProviders().find(({ id }) => id === provider);
+  if (provider !== null && !social) notFound();
+
+  const callback = pilotCallback();
+  const signup = signupMode(mode);
+  const workos = getWorkOS();
+  const state = `rolewatch.${social ? 'social' : 'hosted'}.${signup ?? 'sign-in'}.${crypto.randomUUID()}`;
+  const { codeVerifier, codeChallenge, codeChallengeMethod } = await workos.pkce.generate();
+  const url = workos.userManagement.getAuthorizationUrl({
+    provider: social?.provider ?? 'authkit',
+    screenHint: social ? undefined : signup ? 'sign-up' : 'sign-in',
+    redirectUri: callback.href,
+    state,
+    codeChallenge,
+    codeChallengeMethod,
+  });
+  const response = NextResponse.redirect(url);
+  response.cookies.set({
+    ...authVerifierCookie(state, callback),
+    value: codeVerifier,
+    maxAge: 600,
+  });
+  return response;
 }

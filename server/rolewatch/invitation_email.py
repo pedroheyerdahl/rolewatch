@@ -16,14 +16,14 @@ from .telemetry import event
 
 SUBJECT = "Your Rolewatch invite is here"
 HEADING = "Let’s find your next role"
-PREHEADER = "Your beta access is ready. Set up your account with Google."
+PREHEADER = "Your beta access is ready. Set up your Rolewatch account."
 BODY = (
     "Your beta access is ready. "
     "Rolewatch finds open jobs that match your experience and where you can work. "
     "Set up your profile and we’ll show you openings that fit what you’re looking for."
 )
 ACTION = "Accept invite"
-INSTRUCTION = "Use the Google account that received this invitation to get started."
+INSTRUCTION = "Use the email address that received this invitation."
 FOOTER = "If you weren’t expecting this invitation, you can ignore this email."
 
 
