@@ -347,6 +347,39 @@ def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_databa
                                 (saved["version"],)).fetchone()["count"] == 1
 
 
+def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(disposable_database, monkeypatch):
+    posting = next(job for job in screening_postings() if job["key"] == "agent")
+    with screening_replay(monkeypatch, [posting]) as (client, pool, checkpoints):
+        graph_factory = worker.screening_graph_factory(checkpoints)
+        run = client.post("/api/runs", json={"kind": "search"})
+        assert run.status_code == 202
+        assert worker.work_once(pool, graph_factory)
+        assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
+        with store.db() as conn:
+            old = conn.execute("SELECT version,job_id,run_id,input FROM assessments").fetchone()
+            conn.execute("UPDATE jobs SET previous_assessment_version=%s WHERE id=%s",
+                         (old["version"], old["job_id"]))
+            new_run = store.enqueue_run(conn, "live")
+            changed = {**posting, "description": f"{posting['description']} Revised requirements."}
+            assert store.version_posting(conn, changed, store.profile_data(conn), new_run)
+
+        worker.check_schedule(worker.WorkerState(), datetime.now(timezone.utc), 0)
+        with store.db() as conn:
+            assert conn.execute("SELECT input FROM assessments WHERE version=%s",
+                                (old["version"],)).fetchone()["input"] == old["input"]
+            conn.execute("UPDATE jobs SET previous_assessment_version=NULL WHERE id=%s", (old["job_id"],))
+
+        worker.check_schedule(worker.WorkerState(), datetime.now(timezone.utc), 0)
+        with store.db() as conn:
+            assert conn.execute("SELECT run_id,state,input FROM assessments WHERE version=%s",
+                                (old["version"],)).fetchone() == {
+                "run_id": old["run_id"], "state": "cancelled", "input": None,
+            }
+            assert store.version_posting(conn, posting, store.profile_data(conn), new_run)
+            assert conn.execute("SELECT state,input FROM assessments WHERE version=%s",
+                                (old["version"],)).fetchone() == {"state": "queued", "input": old["input"]}
+
+
 @pytest.mark.parametrize("legacy_answer", [False, True])
 def test_search_resumes_saved_review_and_preserves_application_history(disposable_database, monkeypatch, legacy_answer):
     postings = [job for job in screening_postings() if job["key"] in ("agent", "ambiguous")]
