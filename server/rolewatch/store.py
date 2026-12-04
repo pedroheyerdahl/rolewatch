@@ -101,6 +101,27 @@ def connection_pool():
                           min_size=1, max_size=8, timeout=5, open=False)
 
 
+class CheckpointPool(ConnectionPool):
+    """Autocommit connections for LangGraph with the workspace selected on checkout."""
+
+    def __init__(self, max_size: int, *, hosted: bool):
+        self.hosted = hosted
+        super().__init__(_configured_database_url(),
+                         kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+                         min_size=0, max_size=max_size, open=False)
+
+    @contextmanager
+    def connection(self, timeout=None):
+        workspace_id = _workspace.get()
+        if self.hosted != (workspace_id is not None):
+            raise RuntimeError("Checkpoint pool requires the matching workspace scope")
+        with super().connection(timeout=timeout) as conn:
+            if workspace_id is not None:
+                # Each checkout selects exactly one schema, including after a different workspace used it.
+                conn.execute("SELECT set_config('search_path', %s, false)", (_workspace_schema(workspace_id),))
+            yield conn
+
+
 @contextmanager
 def bind_connection_pool(pool: ConnectionPool | None):
     token = _pool.set(pool)

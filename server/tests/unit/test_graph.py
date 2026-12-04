@@ -95,7 +95,7 @@ def model_reply(parsed, *, confirmed=True):
 
     sent = []
 
-    def create_model(_name, schema, *, timeout, include_raw):
+    def create_model(_name, schema, _prompt, *, timeout, include_raw):
         assert timeout == 40 and include_raw
         output = parsed
         if schema is not graph.ModelAssessment:

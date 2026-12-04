@@ -513,21 +513,24 @@ def test_failed_first_workspace_migration_keeps_previous_release_usable(disposab
 def test_assessment_threads_isolate_equal_checkpoint_ids(disposable_database, monkeypatch):
     config = {'configurable': {'thread_id': 'same-assessment', 'checkpoint_ns': ''}}
 
-    def assess(subject, _graph):
-        with PostgresSaver.from_conn_string(store.database_url()) as saver:
-            saver.setup()
-            assert saver.get(config) is None
-            checkpoint = empty_checkpoint()
-            checkpoint['channel_values']['private'] = subject
-            saver.put(config, checkpoint, {'source': 'input', 'step': -1, 'parents': {}}, {})
+    def assess(subject, screening):
+        saver = screening.checkpointer
+        saver.setup()
+        assert saver.get(config) is None
+        checkpoint = empty_checkpoint()
+        checkpoint['channel_values']['private'] = subject
+        saver.put(config, checkpoint, {'source': 'input', 'step': -1, 'parents': {}}, {})
 
     monkeypatch.setattr(worker, 'assess', assess)
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with store.CheckpointPool(1, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=1) as pool:
+        with pytest.raises(RuntimeError, match='workspace scope'), checkpoints.connection():
+            pytest.fail('Hosted checkout requires a workspace')
+        graph_factory = worker.screening_graph_factory(checkpoints)
         for subject in ('user_alice', 'user_bob'):
             with store.bind_workspace(new_workspace(subject)):
-                worker.assess_batch(pool, [subject], None)
-    with workspace_scope('user_alice'), PostgresSaver.from_conn_string(store.database_url()) as saver:
-        assert saver.get(config)['channel_values']['private'] == 'user_alice'
+                worker.assess_batch(pool, [subject], graph_factory)
+        with workspace_scope('user_alice'):
+            assert PostgresSaver(checkpoints).get(config)['channel_values']['private'] == 'user_alice'
 
 
 def test_checkpoint_cleanup_preserves_results_and_resumable_threads(disposable_database, monkeypatch):
@@ -741,8 +744,8 @@ def test_pilot_worker_waits_for_control_schema_upgrade(disposable_database, monk
             CREATE TABLE rolewatch_control.workspaces (id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)""")
     monkeypatch.setattr(worker, 'workspace_turn', lambda workspace_id, *_: workspace_id)
     now = datetime.now(timezone.utc)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        dispatcher = worker.PilotDispatcher(pool, pool)
+    with store.CheckpointPool(1, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=1) as pool:
+        dispatcher = worker.PilotDispatcher(pool, pool, checkpoints)
         assert dispatcher.dispatch(now, tick=0) == ()
         store.migrate_hosted()
         workspace = new_workspace('user_after_control_upgrade')
@@ -761,10 +764,11 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
             store.save_profile(conn, {"facts": [], "languages": [], "criteria": {
                 "residence": "BR", "salary_minimum": 80000, "skills": ["Build data pipelines"],
             }})
-    monkeypatch.setattr(worker, 'work_once', lambda _: False)
+    monkeypatch.setattr(worker, 'work_once', lambda *_: False)
     now = datetime(2026, 12, 1, 9, tzinfo=ZoneInfo('America/Sao_Paulo'))
-    with ThreadPoolExecutor(max_workers=2) as pool, ThreadPoolExecutor(max_workers=2) as workspaces:
-        dispatcher = worker.PilotDispatcher(pool, workspaces)
+    with (store.CheckpointPool(2, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool,
+          ThreadPoolExecutor(max_workers=2) as workspaces):
+        dispatcher = worker.PilotDispatcher(pool, workspaces, checkpoints)
         for turn in dispatcher.dispatch(now, tick=0):
             turn.result(timeout=8)
         with workspace_scope('user_bob'), store.db() as conn:
@@ -786,7 +790,7 @@ def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_dat
     with workspace_scope('user_alice'), store.db() as conn:
         run_id = store.enqueue_run(conn, 'live')
 
-    def fail_after_claim(pool):
+    def fail_after_claim(_pool, _graph_factory):
         with store.db() as conn:
             claimed, _ = worker.claim_work(conn)
             assert claimed['id'] == run_id
@@ -794,8 +798,9 @@ def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_dat
 
     real_work = worker.work_once
     now = datetime.now(timezone.utc)
-    with ThreadPoolExecutor(max_workers=2) as pool, ThreadPoolExecutor(max_workers=2) as workspaces:
-        dispatcher = worker.PilotDispatcher(pool, workspaces)
+    with (store.CheckpointPool(2, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool,
+          ThreadPoolExecutor(max_workers=2) as workspaces):
+        dispatcher = worker.PilotDispatcher(pool, workspaces, checkpoints)
         monkeypatch.setattr(worker, 'work_once', fail_after_claim)
         (turn,) = dispatcher.dispatch(now, tick=0)
         assert not turn.result(timeout=8)
@@ -831,8 +836,9 @@ def test_a_blocked_search_does_not_hold_up_the_next_workspace(disposable_databas
 
     monkeypatch.setattr(worker, 'process_run', process_run)
     now = datetime.now(timezone.utc)
-    with ThreadPoolExecutor(max_workers=4) as assessments, ThreadPoolExecutor(max_workers=2) as workspaces:
-        dispatcher = worker.PilotDispatcher(assessments, workspaces)
+    with (store.CheckpointPool(4, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=4) as assessments,
+          ThreadPoolExecutor(max_workers=2) as workspaces):
+        dispatcher = worker.PilotDispatcher(assessments, workspaces, checkpoints)
         slow_turn, second_turn = dispatcher.dispatch(now, tick=0)
         try:
             assert blocked.wait(4)
