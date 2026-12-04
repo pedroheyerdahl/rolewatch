@@ -82,9 +82,10 @@ def profile():
 
 @pytest.fixture
 def exa_transport(monkeypatch):
+    from io import BytesIO
     from types import SimpleNamespace
 
-    from rolewatch import exa_client
+    from rolewatch import source_http
 
     state = SimpleNamespace(requests=[], body=b"", error=None)
 
@@ -92,9 +93,9 @@ def exa_transport(monkeypatch):
         state.requests.append(request)
         if state.error:
             raise state.error
-        return nullcontext(SimpleNamespace(read=lambda _limit: state.body))
+        return BytesIO(state.body)
 
-    monkeypatch.setattr(exa_client.OPENER, "open", open_request)
+    monkeypatch.setattr(source_http.OPENER, "open", open_request)
     return state
 
 

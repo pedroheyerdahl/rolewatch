@@ -8,6 +8,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 MAX_RESPONSE_BYTES = 60_000_000
 
 
+class ResponseTooLarge(ValueError):
+    """An HTTP response exceeded the caller's read limit."""
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
         return None
@@ -36,7 +40,7 @@ def read_response(request, timeout, *, max_bytes=MAX_RESPONSE_BYTES):
     with OPENER.open(request, timeout=timeout) as response:
         body = response.read(max_bytes + 1)
     if len(body) > max_bytes:
-        raise ValueError("ATS response exceeded the size limit")
+        raise ResponseTooLarge("ATS response exceeded the size limit")
     return body
 
 
