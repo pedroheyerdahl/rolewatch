@@ -15,6 +15,8 @@ from .store import (
 )
 from .telemetry import context, event
 
+EXISTING_SESSION_PATH = "/api/session/existing"
+
 
 def is_admin(request: Request) -> bool:
     subject = os.getenv("ROLEWATCH_ADMIN_SUBJECT")
@@ -37,7 +39,7 @@ def _jwks(url):
     return jwt.PyJWKClient(url, timeout=4)
 
 
-def _resolve_token(header: str):
+def _resolve_token(header: str, *, existing_only: bool = False):
     def unauthorized():
         return HTTPException(401, "Sign in to Rolewatch", headers={"WWW-Authenticate": "Bearer"})
 
@@ -64,6 +66,8 @@ def _resolve_token(header: str):
     email = email.strip().casefold() if claims.get("email_verified") is True and isinstance(email, str) else ""
     workspace_id = workspace_id_for_subject(subject)
     if workspace_id is None:
+        if existing_only:
+            raise HTTPException(412, "Finish signing up on Rolewatch")
         if not email:
             raise WorkspaceNotFound("A verified email address is required")
         workspace_id = provision_workspace(subject, email)
@@ -77,7 +81,10 @@ async def authenticated_workspace(request: Request):
         yield
         return
     try:
-        workspace_id, subject, email = await run_in_threadpool(_resolve_token, request.headers.get("authorization", ""))
+        workspace_id, subject, email = await run_in_threadpool(
+            _resolve_token, request.headers.get("authorization", ""),
+            existing_only=request.url.path == EXISTING_SESSION_PATH,
+        )
     except WorkspaceNotFound:
         raise HTTPException(403, "An invitation is required to use Rolewatch") from None
     except WorkspaceBlocked as exc:
@@ -89,7 +96,7 @@ async def authenticated_workspace(request: Request):
     request.state.auth_subject = subject
     with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
         yield
-        sign_in = request.url.path == "/api/session"
+        sign_in = request.url.path in ("/api/session", EXISTING_SESSION_PATH)
         if sign_in or request.method in ("POST", "PUT", "PATCH", "DELETE"):
             try:
                 await run_in_threadpool(record_workspace_activity, workspace_id, email if sign_in and email else None)

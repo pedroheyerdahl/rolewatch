@@ -271,18 +271,43 @@ textarea {
   gap: 8px;
   margin-top: 24px;
 }
-.sign-in-options .google-sign-in {
+.sign-in-divider {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  margin-block: 4px;
+  color: var(--muted);
+  font-size: var(--text-control);
+}
+.sign-in-divider::before,
+.sign-in-divider::after {
+  content: '';
+  border-block-start: 1px solid var(--line);
+}
+.sign-in-options .provider-sign-in {
   position: relative;
   padding-inline: 42px;
+  font-size: var(--text-control);
+}
+.sign-in-options .google-sign-in {
   border-color: light-dark(#747775, #8e918f);
   background: light-dark(#ffffff, #131314);
   color: light-dark(#1f1f1f, #e3e3e3);
-  font-size: var(--text-control);
 }
-.google-sign-in img {
+.provider-sign-in img {
   position: absolute;
   inset-inline-start: 12px;
   object-fit: contain;
+}
+.sign-in-options .apple-sign-in {
+  background: #000;
+  color: #fff;
+}
+.apple-sign-in img {
+  inset-inline-start: 3px;
+  width: 40px;
+  height: 40px;
 }
 .sign-in-beta {
   margin-top: 24px;
@@ -297,23 +322,37 @@ textarea {
   min-height: 44px;
   text-underline-offset: 3px;
 }
-.invite-request-form {
+.entry-form {
   margin-top: 20px;
   text-align: left;
 }
-.invite-request-form label {
+.entry-form label {
   display: grid;
   gap: 5px;
   font-size: var(--text-control);
   font-weight: 600;
 }
-.invite-request-form input {
+.entry-form input {
   min-height: 44px;
   font-size: 16px;
   font-weight: 400;
 }
-.invite-request-form .error {
+.entry-form .error {
   margin-top: 8px;
+}
+.signup-form,
+.signup-name {
+  display: grid;
+  gap: 12px;
+}
+.signup-name {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.signup-form input {
+  width: 100%;
+}
+.sign-in-panel > p strong {
+  overflow-wrap: anywhere;
 }
 .sign-in-back {
   display: inline-flex;

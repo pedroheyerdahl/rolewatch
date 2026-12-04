@@ -1,83 +1,57 @@
-import { isIP } from 'node:net';
-import { headers } from 'next/headers';
+import Image from 'next/image';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
-import { apiOrigin } from '../../../lib/api-upstream';
 import {
   enabledSocialProviders,
   openSignupEnabled,
   pilotEnabled,
   signupMode,
+  signupPath,
 } from '../../../lib/auth-mode';
-import { GoogleSignIn } from './google-sign-in';
-import { InviteRequestForm, type InviteRequestResult } from './invite-request-form';
+import appleMark from './apple.png';
+import googleMark from './google-g.png';
+import linkedinMark from './linkedin.png';
+import microsoftMark from './microsoft.png';
+import {
+  signupVerificationEmail,
+  startEmailSignup,
+  submitInviteRequest,
+  verifyEmailSignup,
+} from './entry-actions';
+import { EmailSignupForm, EmailVerificationForm } from './email-signup-form';
+import { InviteRequestForm } from './invite-request-form';
 
 export const dynamic = 'force-dynamic';
 
+const providerMarks = {
+  google: googleMark,
+  microsoft: microsoftMark,
+  linkedin: linkedinMark,
+  apple: appleMark,
+};
+
 type EntryPageProps = {
-  searchParams: Promise<{ problem?: string; request?: string; mode?: string }>;
+  searchParams: Promise<{ problem?: string; request?: string; mode?: string; verify?: string }>;
 };
 
 export async function generateMetadata({ searchParams }: EntryPageProps): Promise<Metadata> {
-  const { mode } = await searchParams;
+  const { mode, verify } = await searchParams;
+  if (signupMode(mode) && verify === '1') return { title: 'Verify your email | Rolewatch' };
   return { title: signupMode(mode) ? 'Sign up | Rolewatch' : 'Sign in | Rolewatch' };
-}
-
-const requestsByIp = new Map<string, number>();
-let requestWindow = 0;
-
-function allowInviteRequest(ip: string) {
-  const hour = Math.floor(Date.now() / (60 * 60 * 1000));
-  if (hour !== requestWindow) {
-    requestsByIp.clear();
-    requestWindow = hour;
-  }
-  const attempts = requestsByIp.get(ip) ?? 0;
-  if (attempts >= 10) return false;
-  requestsByIp.set(ip, attempts + 1);
-  return true;
-}
-
-async function submitInviteRequest(
-  _previous: InviteRequestResult,
-  formData: FormData,
-): Promise<InviteRequestResult> {
-  'use server';
-  if (!pilotEnabled() || openSignupEnabled()) notFound();
-  const email = formData.get('email');
-  if (typeof email !== 'string' || !email.trim() || email.length > 254) {
-    return { error: 'Enter a valid email address.' };
-  }
-  if (process.env.RAILWAY_ENVIRONMENT_ID) {
-    const ip = (await headers()).get('x-real-ip') ?? '';
-    if (isIP(ip) && !allowInviteRequest(ip)) {
-      return { error: 'Too many requests. Try again later.' };
-    }
-  }
-  const response = await fetch(`${apiOrigin()}/internal/invite-requests`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email }),
-    cache: 'no-store',
-    signal: AbortSignal.timeout(5_000),
-  }).catch(() => null);
-  if (response?.ok) return { submitted: true };
-  return {
-    error:
-      response?.status === 422
-        ? 'Enter a valid email address.'
-        : 'We couldn’t submit your request. Try again.',
-  };
 }
 
 export default async function SignIn({ searchParams }: EntryPageProps) {
   if (!pilotEnabled()) notFound();
-  const { problem, request, mode } = await searchParams;
+  const { problem, request, mode, verify } = await searchParams;
   const open = openSignupEnabled();
   const signup = signupMode(mode);
+  const verifying = signup && verify === '1';
+  const email = verifying ? await signupVerificationEmail(signup) : undefined;
   const requesting = !signup && !open && request === 'invite';
   const authStart = signup ? `/auth/start?mode=${signup}` : '/auth/start';
   const providerQuery = signup ? '&provider=' : '?provider=';
+  const providers = enabledSocialProviders();
+  const divider = providers.length > 0 && <div className="sign-in-divider">or</div>;
   const error =
     problem === 'invite'
       ? open
@@ -109,30 +83,67 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
               <h1>Request a beta invite</h1>
               <InviteRequestForm action={submitInviteRequest} />
             </>
+          ) : verifying ? (
+            <>
+              <h1>Verify your email</h1>
+              {email ? (
+                <>
+                  <p>
+                    Enter the six-digit code we sent to <strong>{email}</strong>.
+                  </p>
+                  <EmailVerificationForm action={verifyEmailSignup.bind(null, signup)} />
+                </>
+              ) : (
+                <p role="alert">
+                  This verification expired. Start signup again to request a new code.
+                </p>
+              )}
+              <a className="sign-in-back" href={signupPath(signup)}>
+                Back to sign up
+              </a>
+            </>
           ) : (
             <>
               <h1>{signup ? 'Sign up for Rolewatch' : 'Sign in to Rolewatch'}</h1>
-              {signup === 'invite' && !error && <p>Use the email address on your invitation.</p>}
+              {signup && problem === 'password-confirmation' ? (
+                <p>Finish signing up here by confirming your password.</p>
+              ) : (
+                signup === 'invite' && !error && <p>Use the email address on your invitation.</p>
+              )}
               {error && (
                 <p className="error" role="alert">
                   {error}
                 </p>
               )}
-              <div className="sign-in-options">
-                {enabledSocialProviders().map(({ id, label }) => {
-                  const href = `${authStart}${providerQuery}${id}`;
-                  return id === 'google' ? (
-                    <GoogleSignIn key={id} href={href} />
-                  ) : (
-                    <a key={id} className="button-link quiet" href={href}>
+              {signup && <EmailSignupForm action={startEmailSignup.bind(null, signup)} />}
+              {(!signup || providers.length > 0) && (
+                <div className="sign-in-options">
+                  {signup && divider}
+                  {providers.map(({ id, label }) => (
+                    <a
+                      key={id}
+                      className={`button-link quiet provider-sign-in ${id}-sign-in`}
+                      href={`${authStart}${providerQuery}${id}`}
+                    >
+                      <Image src={providerMarks[id]} width={22} height={22} alt="" unoptimized />
                       Continue with {label}
                     </a>
-                  );
-                })}
-                <a className="button-link quiet" href={authStart}>
-                  Continue with email
-                </a>
-              </div>
+                  ))}
+                  {!signup && (
+                    <>
+                      {divider}
+                      <a className="button-link quiet" href={authStart}>
+                        Continue with email
+                      </a>
+                    </>
+                  )}
+                </div>
+              )}
+              {signup && (
+                <p>
+                  Already have an account? <a href="/sign-in">Sign in</a>
+                </p>
+              )}
               {!open && !signup && (
                 <div className="sign-in-beta">
                   <p>Rolewatch is invite-only during beta.</p>

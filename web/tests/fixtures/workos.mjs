@@ -1,6 +1,6 @@
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { createServer } from 'node:http';
-import { json } from 'node:stream/consumers';
+import { json, text } from 'node:stream/consumers';
 
 const user = {
   id: 'user_fixture',
@@ -30,75 +30,227 @@ const workspace = {
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'browser-test', alg: 'RS256' };
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-const now = Math.floor(Date.now() / 1000);
-const payload = encode({
-  iss: process.env.WORKOS_ISSUER,
-  client_id: process.env.WORKOS_CLIENT_ID,
-  sub: user.id,
-  email: user.email,
-  email_verified: true,
-  sid: 'session_fixture',
-  iat: now,
-  auth_time: now,
-  exp: now + 3600,
-});
-const unsigned = `${encode({ alg: jwk.alg, kid: jwk.kid })}.${payload}`;
-const token = `${unsigned}.${sign('sha256', Buffer.from(unsigned), privateKey).toString('base64url')}`;
+const sessions = new Map();
+const workspaceOwners = new Set([user.id]);
 const invitations = new Map();
 const requests = new Map();
+const accounts = new Map([[user.email, { user, resendRequests: 0 }]]);
+const authorizationCodes = new Map();
+const pendingVerifications = new Map();
+const fixturePassword = 'Fixture password 74!';
+const providerNames = new Map([
+  ['authkit', 'Email'],
+  ['GoogleOAuth', 'Google'],
+  ['MicrosoftOAuth', 'Microsoft'],
+  ['LinkedInOAuth', 'LinkedIn'],
+  ['AppleOAuth', 'Apple'],
+]);
+
+function sendJson(response, body, status = 200) {
+  return response.writeHead(status).end(JSON.stringify(body));
+}
+
+function normalizeEmail(email) {
+  return String(email ?? '')
+    .trim()
+    .toLowerCase();
+}
+
+function passwordAccount(email, password) {
+  if (password === fixturePassword) return accounts.get(normalizeEmail(email));
+}
+
+function createAccount(email, first_name = 'Pilot', last_name = 'Tester', email_verified = false) {
+  const account = {
+    user: { id: `user_${randomUUID()}`, email, first_name, last_name, email_verified },
+    resendRequests: 0,
+  };
+  accounts.set(email, account);
+  return account;
+}
+
+createAccount('hosted@example.test', undefined, undefined, true);
+
+function authenticate(response, account, authentication_method) {
+  const now = Math.floor(Date.now() / 1000);
+  const payload = encode({
+    iss: process.env.WORKOS_ISSUER,
+    client_id: process.env.WORKOS_CLIENT_ID,
+    sub: account.id,
+    email: account.email,
+    email_verified: account.email_verified,
+    sid: `session_${account.id}`,
+    iat: now,
+    auth_time: now,
+    exp: now + 3600,
+  });
+  const unsigned = `${encode({ alg: jwk.alg, kid: jwk.kid })}.${payload}`;
+  const token = `${unsigned}.${sign('sha256', Buffer.from(unsigned), privateKey).toString('base64url')}`;
+  sessions.set(`Bearer ${token}`, account);
+  return sendJson(response, {
+    user: account,
+    access_token: token,
+    refresh_token: 'fixture-refresh-token',
+    authentication_method,
+  });
+}
+
+function previewSignIn(response, url, provider, { verification = false, invalid = false } = {}) {
+  const email = provider === 'authkit' && !verification;
+  const title = verification
+    ? 'Verify your email'
+    : email
+      ? 'Sign in with email'
+      : `Continue with ${providerNames.get(provider)}`;
+  const action = url.searchParams.toString().replaceAll('&', '&amp;');
+  const fields = email
+    ? `<label>Email address <input name="email" type="email" value="${user.email}" required></label>
+      <label>Password <input name="password" type="password" required></label>`
+    : `<p>Pilot Tester<br>${verification ? 'google@example.test' : user.email}</p>`;
+  const button = verification ? 'Verify email' : email ? 'Sign in' : 'Continue as Pilot Tester';
+  return response.writeHead(invalid ? 400 : 200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'same-origin',
+  }).end(`<!doctype html>
+      <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>${title} | Rolewatch preview</title>
+      <style>
+        :root { color-scheme: light dark; font: 16px system-ui; }
+        main { max-width: 24rem; margin: 15vh auto 0; padding: 0 1.25rem; }
+        form, label { display: grid; gap: .5rem; }
+        form { gap: 1rem; }
+        input, button { font: inherit; min-height: 2.5rem; }
+      </style>
+      <main>
+        <p>Rolewatch local preview</p>
+        <h1>${title}</h1>
+        ${email ? '<p>Use test credentials for this form.</p>' : ''}
+        ${invalid ? '<p role="alert">Enter a verified test email and the fixture password.</p>' : ''}
+        <form method="post" action="?${action}" autocomplete="off">
+          ${fields}
+          <button type="submit">${button}</button>
+        </form>
+      </main></html>`);
+}
 
 createServer(async (request, response) => {
   response.setHeader('Content-Type', 'application/json');
   const url = new URL(request.url, 'http://localhost');
-  if (request.method === 'GET' && url.pathname === '/user_management/authorize') {
+  if (url.pathname === '/user_management/authorize') {
     const params = url.searchParams;
     const callback = new URL(process.env.ROLEWATCH_AUTH_CALLBACK_URL);
+    const provider = params.get('provider');
+    const challenge = params.get('code_challenge');
     if (
       params.get('redirect_uri') !== callback.href ||
-      params.get('code_challenge_method') !== 'S256'
+      params.get('code_challenge_method') !== 'S256' ||
+      !providerNames.has(provider) ||
+      !challenge
     ) {
       return response.writeHead(400).end('{}');
     }
-    const google = params.get('provider') === 'GoogleOAuth';
-    const checkEmail = google && request.headers['x-fixture-verify-email'];
-    callback.searchParams.set('state', params.get('state'));
-    callback.searchParams.set(
-      'code',
-      `${checkEmail ? 'verification-required' : 'success'}.${params.get('code_challenge')}`,
-    );
-    if (google && request.headers['x-fixture-google-chooser']) {
-      return response
-        .writeHead(200, {
-          'Content-Type': 'text/html',
-          'Cross-Origin-Opener-Policy': 'same-origin',
-          'Cache-Control': 'no-store',
-        })
-        .end(`<a href="${callback.href.replaceAll('&', '&amp;')}">Use pilot account</a>`);
+    const googleChallenge = request.headers['x-fixture-auth'] === 'verify-google';
+    const verification = provider === 'authkit' && googleChallenge;
+    if (request.method === 'GET') return previewSignIn(response, url, provider, { verification });
+    if (request.method !== 'POST' || request.headers.origin !== `http://${request.headers.host}`) {
+      return response.writeHead(403).end('{}');
     }
-    return response.writeHead(302, { location: callback.href, 'Cache-Control': 'no-store' }).end();
+    const withPassword = provider === 'authkit' && !verification;
+    const method = withPassword ? 'Password' : verification ? 'GoogleOAuth' : provider;
+    let signedInUser = user;
+    if (withPassword) {
+      const form = new URLSearchParams(await text(request));
+      const account = passwordAccount(form.get('email'), form.get('password'));
+      if (!account?.user.email_verified) {
+        return previewSignIn(response, url, provider, { invalid: true });
+      }
+      signedInUser = account.user;
+    } else if (verification) {
+      signedInUser = { ...user, id: 'user_google', email: 'google@example.test' };
+    }
+    const needsVerification = provider === 'GoogleOAuth' && googleChallenge;
+    const code = randomUUID();
+    authorizationCodes.set(code, { challenge, method, signedInUser, needsVerification });
+    setTimeout(() => authorizationCodes.delete(code), 600_000).unref();
+    callback.searchParams.set('state', params.get('state'));
+    callback.searchParams.set('code', code);
+    return response.writeHead(303, { location: callback.href, 'Cache-Control': 'no-store' }).end();
+  }
+  if (request.method === 'GET' && url.pathname === '/user_management/sessions/logout') {
+    const signIn = new URL('/sign-in', process.env.ROLEWATCH_AUTH_CALLBACK_URL).href;
+    if (url.searchParams.get('return_to') !== signIn) return response.writeHead(400).end('{}');
+    return response.writeHead(302, { location: signIn, 'Cache-Control': 'no-store' }).end();
   }
   if (request.url === `/sso/jwks/${process.env.WORKOS_CLIENT_ID}`) {
     return response.end(JSON.stringify({ keys: [jwk] }));
   }
+  if (url.pathname === '/user_management/users') {
+    if (request.method === 'GET') {
+      const account = accounts.get(normalizeEmail(url.searchParams.get('email')));
+      return sendJson(response, {
+        data: account ? [account.user] : [],
+        list_metadata: { before: null, after: null },
+      });
+    }
+    const { email: submittedEmail, password, first_name, last_name } = await json(request);
+    const email = normalizeEmail(submittedEmail);
+    if (password === 'weak') return sendJson(response, { code: 'password_strength_error' }, 422);
+    if (accounts.has(email)) return sendJson(response, { code: 'user_already_exists' }, 409);
+    if (!email.endsWith('@example.test') || password !== fixturePassword) {
+      return response.writeHead(422).end('{}');
+    }
+    return sendJson(response, createAccount(email, first_name, last_name).user, 201);
+  }
+  const resend = /^\/user_management\/users\/([^/]+)\/email_verification\/send$/.exec(url.pathname);
+  if (request.method === 'POST' && resend) {
+    const account = [...accounts.values()].find(({ user }) => user.id === resend[1]);
+    if (!account || account.user.email_verified) return response.writeHead(400).end('{}');
+    if (++account.resendRequests > 1)
+      return response.writeHead(429, { 'Retry-After': '0' }).end('{}');
+    return sendJson(response, { user: account.user });
+  }
   if (request.method === 'POST' && request.url === '/user_management/authenticate') {
     try {
-      const { code, code_verifier } = await json(request);
-      const [result, challenge] = code.split('.');
-      if (challenge !== createHash('sha256').update(code_verifier).digest('base64url')) {
-        throw new Error('Invalid fixture code verifier');
-      }
-      if (result === 'verification-required') {
-        return response.writeHead(400).end(
-          JSON.stringify({
+      const { code, code_verifier, grant_type, pending_authentication_token, email, password } =
+        await json(request);
+      if (grant_type === 'password') {
+        const account = passwordAccount(email, password);
+        if (!account) return response.writeHead(400).end('{}');
+        if (account.user.email_verified) return authenticate(response, account.user, 'Password');
+        const pendingToken = randomUUID();
+        pendingVerifications.set(pendingToken, account);
+        return sendJson(
+          response,
+          {
             code: 'email_verification_required',
-            pending_authentication_token: 'fixture-pending-authentication-token',
-          }),
+            pending_authentication_token: pendingToken,
+          },
+          400,
         );
       }
-      if (result !== 'success') throw new Error('Invalid fixture code');
-      response.end(
-        JSON.stringify({ user, access_token: token, refresh_token: 'fixture-refresh-token' }),
-      );
+      if (grant_type === 'urn:workos:oauth:grant-type:email-verification:code') {
+        const account = pendingVerifications.get(pending_authentication_token);
+        if (!account || account.user.email_verified || code !== '123456') {
+          return response.writeHead(400).end('{}');
+        }
+        pendingVerifications.delete(pending_authentication_token);
+        account.user.email_verified = true;
+        return authenticate(response, account.user, 'Password');
+      }
+      const authorization = authorizationCodes.get(code);
+      if (
+        !authorization ||
+        authorization.challenge !== createHash('sha256').update(code_verifier).digest('base64url')
+      ) {
+        throw new Error('Invalid fixture code verifier');
+      }
+      authorizationCodes.delete(code);
+      const { needsVerification, signedInUser, method } = authorization;
+      if (needsVerification) {
+        return sendJson(response, { code: 'email_verification_required' }, 400);
+      }
+      return authenticate(response, signedInUser, method);
     } catch {
       response.writeHead(400).end('{}');
     }
@@ -109,11 +261,24 @@ createServer(async (request, response) => {
     requests.set(email, { email, requested_at: new Date().toISOString() });
     return response.writeHead(201).end(JSON.stringify({ ok: true }));
   }
-  if (request.headers.authorization === `Bearer ${token}`) {
-    if (
-      request.method === 'GET' &&
-      (request.url === '/api/session' || request.url === '/api/session/access')
-    ) {
+  const authenticated = sessions.get(request.headers.authorization);
+  const existingOnly = url.pathname === '/api/session/existing';
+  if (
+    authenticated &&
+    request.method === 'GET' &&
+    (url.pathname === '/api/session' || existingOnly)
+  ) {
+    if (existingOnly && !workspaceOwners.has(authenticated.id)) {
+      return response.writeHead(412).end('{}');
+    }
+    if (!authenticated.email_verified || authenticated.email === 'uninvited@example.test') {
+      return response.writeHead(403).end('{}');
+    }
+    workspaceOwners.add(authenticated.id);
+    return response.end(JSON.stringify({ ok: true }));
+  }
+  if (authenticated?.id === user.id) {
+    if (request.method === 'GET' && request.url === '/api/session/access') {
       return response.end(JSON.stringify({ is_admin: true }));
     }
     if (request.method === 'GET' && request.url === '/api/admin/workspaces') {

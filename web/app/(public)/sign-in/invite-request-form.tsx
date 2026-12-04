@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState } from 'react';
 
-export type InviteRequestResult = { submitted: true } | { error: string } | null;
+import type { InviteRequestResult } from './entry-actions';
 
 export function InviteRequestForm({
   action,
@@ -27,7 +27,7 @@ export function InviteRequestForm({
   }
 
   return (
-    <form action={submit} className="invite-request-form">
+    <form action={submit} className="entry-form">
       <label>
         Email address{' '}
         <input
