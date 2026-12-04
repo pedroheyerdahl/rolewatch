@@ -37,12 +37,25 @@ type AdminData = AdminOverview & { pending_invitations: string[]; at_capacity: b
 
 const adminQueryKey = ['admin/workspaces'] as const;
 const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
-const dateTime = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+const dateTime = new Intl.DateTimeFormat('en', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'UTC',
+});
 const number = new Intl.NumberFormat('en');
-const dollars = new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 });
+const dollars = new Intl.NumberFormat('en', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 4,
+});
 const phases: Record<string, string> = {
-  queued: 'Queued', collecting: 'Collecting', screening: 'Screening',
-  ready: 'Complete', partial: 'Partial', error: 'Failed', cancelled: 'Cancelled',
+  queued: 'Queued',
+  collecting: 'Collecting',
+  screening: 'Screening',
+  ready: 'Complete',
+  partial: 'Partial',
+  error: 'Failed',
+  cancelled: 'Cancelled',
 };
 
 function count(value: number, unit: string) {
@@ -54,7 +67,7 @@ function limit(used: number, cap: number | null) {
 }
 
 type Invitation = { email: string } & (
-  { status: 'blocked'; workspace_id: string }
+  | { status: 'blocked'; workspace_id: string }
   | { status: 'ready' }
   | { status: 'waiting_for_capacity' }
   | { status: 'already_joined' | 'already_used' }
@@ -76,15 +89,38 @@ function CopyInviteLink() {
       setStatus('manual');
     }
   }
-  return <>
-    <button type="button" className="quiet" onClick={copyLink}>Copy invite link</button>
-    <span role="status">{status === 'copied' ? 'Link copied.' : status === 'manual' ? 'Copy the sign-in link manually.' : ''}</span>
-    {status === 'manual' && <input className="pilot-invite-fallback" aria-label="Sign-in link" readOnly autoFocus
-      value={new URL('/sign-in', window.location.origin).href} onFocus={(event) => event.currentTarget.select()} />}
-  </>;
+  return (
+    <>
+      <button type="button" className="quiet" onClick={copyLink}>
+        Copy invite link
+      </button>
+      <span role="status">
+        {status === 'copied'
+          ? 'Link copied.'
+          : status === 'manual'
+            ? 'Copy the sign-in link manually.'
+            : ''}
+      </span>
+      {status === 'manual' && (
+        <input
+          className="pilot-invite-fallback"
+          aria-label="Sign-in link"
+          readOnly
+          autoFocus
+          value={new URL('/sign-in', window.location.origin).href}
+          onFocus={(event) => event.currentTarget.select()}
+        />
+      )}
+    </>
+  );
 }
 
-function InviteUser({ initialEmail, onClose, onSaved, onViewWorkspace }: {
+function InviteUser({
+  initialEmail,
+  onClose,
+  onSaved,
+  onViewWorkspace,
+}: {
   initialEmail: string;
   onClose: () => void;
   onSaved: (result: Invitation) => void;
@@ -103,40 +139,93 @@ function InviteUser({ initialEmail, onClose, onSaved, onViewWorkspace }: {
     },
   });
   const result = invite.data;
-  const feedback = result?.status === 'ready' || result?.status === 'waiting_for_capacity' ? undefined : result;
+  const feedback =
+    result?.status === 'ready' || result?.status === 'waiting_for_capacity' ? undefined : result;
 
-  useEffect(() => { dialog.current?.showModal(); }, []);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
   useEffect(() => {
     if (feedback) message.current?.focus();
   }, [feedback]);
 
-  return <dialog ref={dialog} className="feedback-dialog pilot-invite-dialog" aria-labelledby="pilot-invite-title"
-    onCancel={(event) => { if (invite.isPending) event.preventDefault(); }} onClose={onClose}>
-    <h2 id="pilot-invite-title">Invite user</h2>
-    {feedback ? <>
-      <p ref={message} tabIndex={-1}><strong>{feedback.email}</strong>{inviteMessages[feedback.status]}</p>
-      <div className="application-actions">
-        <button type="button" className="quiet" onClick={() => dialog.current?.close()}>Done</button>
-        {feedback.status === 'already_joined' && <CopyInviteLink />}
-        {feedback.status === 'blocked' && <button type="button" onClick={() => {
-          dialog.current?.close();
-          onViewWorkspace(feedback.workspace_id, feedback.email);
-        }}>View workspace</button>}
-      </div>
-    </> : <form onSubmit={(event) => {
-      event.preventDefault();
-      invite.mutate(email);
-    }}>
-      <p>Enter the email address they use to sign in with Google.</p>
-      <label>Google account email <input type="email" required maxLength={254} autoComplete="off"
-        value={email} readOnly={invite.isPending} onChange={(event) => setEmail(event.target.value)} /></label>
-      {invite.error && <p className="error" role="alert">{invite.error.message}</p>}
-      <div className="application-actions">
-        <button type="button" className="quiet" disabled={invite.isPending} onClick={() => dialog.current?.close()}>Cancel</button>
-        <button type="submit" disabled={invite.isPending}>{invite.isPending ? 'Approving…' : 'Create invitation'}</button>
-      </div>
-    </form>}
-  </dialog>;
+  return (
+    <dialog
+      ref={dialog}
+      className="feedback-dialog pilot-invite-dialog"
+      aria-labelledby="pilot-invite-title"
+      onCancel={(event) => {
+        if (invite.isPending) event.preventDefault();
+      }}
+      onClose={onClose}
+    >
+      <h2 id="pilot-invite-title">Invite user</h2>
+      {feedback ? (
+        <>
+          <p ref={message} tabIndex={-1}>
+            <strong>{feedback.email}</strong>
+            {inviteMessages[feedback.status]}
+          </p>
+          <div className="application-actions">
+            <button type="button" className="quiet" onClick={() => dialog.current?.close()}>
+              Done
+            </button>
+            {feedback.status === 'already_joined' && <CopyInviteLink />}
+            {feedback.status === 'blocked' && (
+              <button
+                type="button"
+                onClick={() => {
+                  dialog.current?.close();
+                  onViewWorkspace(feedback.workspace_id, feedback.email);
+                }}
+              >
+                View workspace
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            invite.mutate(email);
+          }}
+        >
+          <p>Enter the email address they use to sign in with Google.</p>
+          <label>
+            Google account email{' '}
+            <input
+              type="email"
+              required
+              maxLength={254}
+              autoComplete="off"
+              value={email}
+              readOnly={invite.isPending}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </label>
+          {invite.error && (
+            <p className="error" role="alert">
+              {invite.error.message}
+            </p>
+          )}
+          <div className="application-actions">
+            <button
+              type="button"
+              className="quiet"
+              disabled={invite.isPending}
+              onClick={() => dialog.current?.close()}
+            >
+              Cancel
+            </button>
+            <button type="submit" disabled={invite.isPending}>
+              {invite.isPending ? 'Approving…' : 'Create invitation'}
+            </button>
+          </div>
+        </form>
+      )}
+    </dialog>
+  );
 }
 
 export function PilotAdmin() {
@@ -149,13 +238,15 @@ export function PilotAdmin() {
       if (invitations === undefined) {
         // The web service can finish deploying before the API.
         const cached = client.getQueryData<AdminData>(adminQueryKey);
-        const joined = new Set(overview.workspaces.map(workspace => workspace.email));
-        invitations = (cached?.pending_invitations ?? []).filter(email => !joined.has(email));
+        const joined = new Set(overview.workspaces.map((workspace) => workspace.email));
+        invitations = (cached?.pending_invitations ?? []).filter((email) => !joined.has(email));
       }
       return {
         ...overview,
         pending_invitations: invitations,
-        at_capacity: overview.workspace_limit !== null && overview.workspaces.length >= overview.workspace_limit,
+        at_capacity:
+          overview.workspace_limit !== null &&
+          overview.workspaces.length >= overview.workspace_limit,
       };
     },
     retry: false,
@@ -172,9 +263,11 @@ export function PilotAdmin() {
   const searchInput = useRef<HTMLInputElement>(null);
   const invitationsHeading = useRef<HTMLHeadingElement>(null);
   const change = useMutation({
-    mutationFn: ({ row, reason }: { row: Workspace; reason: string }) => send<{ blocked: boolean }>(
-      `admin/workspaces/${row.id}`, 'PATCH', { blocked: !row.blocked_at, reason },
-    ),
+    mutationFn: ({ row, reason }: { row: Workspace; reason: string }) =>
+      send<{ blocked: boolean }>(`admin/workspaces/${row.id}`, 'PATCH', {
+        blocked: !row.blocked_at,
+        reason,
+      }),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: adminQueryKey });
       dialog.current?.close();
@@ -191,154 +284,383 @@ export function PilotAdmin() {
 
   const query = search.trim().toLowerCase();
   const invitations = data?.pending_invitations ?? [];
-  const rows = data?.workspaces.filter(row => (
-    (filter === 'all' || (filter === 'blocked') === Boolean(row.blocked_at))
-    && (row.email?.toLowerCase().includes(query) || row.auth_subject.toLowerCase().includes(query))
-  )) ?? [];
+  const rows =
+    data?.workspaces.filter(
+      (row) =>
+        (filter === 'all' || (filter === 'blocked') === Boolean(row.blocked_at)) &&
+        (row.email?.toLowerCase().includes(query) ||
+          row.auth_subject.toLowerCase().includes(query)),
+    ) ?? [];
 
-  return <section className="pilot-admin" aria-labelledby="pilot-admin-title">
-    <header className="app-toolbar pilot-admin-toolbar">
-      <h1 id="pilot-admin-title">Pilot workspaces</h1>
-      {data && <button type="button" onClick={() => setInviteEmail('')}>Invite user</button>}
-    </header>
-    {inviteEmail !== null && <InviteUser initialEmail={inviteEmail} onClose={() => setInviteEmail(null)}
-      onSaved={(result) => {
-        client.setQueryData<AdminData>(adminQueryKey, (current) => current && {
-          ...current,
-          pending_invitations: [...new Set([result.email, ...current.pending_invitations])],
-          at_capacity: result.status === 'waiting_for_capacity',
-        });
-        setSavedInvite(result);
-        void client.invalidateQueries({ queryKey: adminQueryKey });
-      }} onViewWorkspace={(id, email) => {
-        setSearch(email);
-        setFilter('all');
-        setSelected(id);
-        searchInput.current?.focus();
-        void refetch();
-      }} />}
-    {isPending && <p className="panel" role="status">Loading workspaces…</p>}
-    {error && <div className="error" role="alert">{error.message} <button className="quiet" type="button" onClick={() => refetch()}>Retry</button></div>}
-    {data && <>
-      <dl className="pilot-admin-limits">
-        <div><dt>Workspaces</dt><dd>{limit(data.workspaces.length, data.workspace_limit)}
-          {data.workspace_limit === null && <small>Invite-only</small>}</dd></div>
-        <div><dt>OpenAI calls today</dt><dd>{limit(data.providers.openai.calls, data.providers.openai.limit)}</dd></div>
-        <div><dt>Exa calls today</dt><dd>{limit(data.providers.exa.calls, data.providers.exa.limit)}</dd></div>
-      </dl>
-      {data.invite_requests && <section className="panel pilot-invite-requests" aria-labelledby="invite-requests-title">
-        <h2 id="invite-requests-title">Invite requests</h2>
-        {data.invite_requests.length === 0 ? <p>No pending requests.</p> : <ul>
-          {data.invite_requests.map(({ email, requested_at }) => <li key={email}>
-            <div><strong>{email}</strong><time dateTime={requested_at}>{date.format(new Date(requested_at))}</time></div>
-            <button className="quiet" type="button" aria-label={`Invite ${email}`} onClick={() => setInviteEmail(email)}>Invite</button>
-          </li>)}
-        </ul>}
-      </section>}
-      {invitations.length > 0 && <section className="panel pilot-pending-invitations" aria-labelledby="pending-invitations-title">
-        <h2 id="pending-invitations-title" ref={invitationsHeading} tabIndex={-1}>Pending invitations</h2>
-        <ul>{invitations.map(email => <li key={email}>{email}</li>)}</ul>
-        {data.at_capacity ? <p>The pilot is full. Share the link when a slot opens.</p>
-          : <div className="pilot-invite-actions"><CopyInviteLink /></div>}
-      </section>}
-      <div className="pilot-admin-filters">
-        <label>Find an account <input ref={searchInput} type="search" value={search} placeholder="Email or WorkOS ID"
-          onChange={(event) => setSearch(event.target.value)} /></label>
-        <label><span id="pilot-admin-status">Status</span><select aria-labelledby="pilot-admin-status" value={filter} onChange={(event) => setFilter(event.target.value)}>
-          <option value="all">All</option><option value="active">Active</option><option value="blocked">Blocked</option>
-        </select></label>
-        <p role="status">{count(rows.length, 'workspace')}</p>
-      </div>
-      {rows.length === 0 ? <p className="panel">No workspaces match.</p> : <div className="pilot-admin-table">
-        <table aria-label="Workspace activity and provider usage" aria-describedby="pilot-admin-note" role="table">
-          <thead role="rowgroup"><tr role="row">
-            <th scope="col" role="columnheader">Account</th>
-            <th scope="col" role="columnheader">Joined</th>
-            <th scope="col" role="columnheader">Last active</th>
-            <th scope="col" role="columnheader">First search</th>
-            <th scope="col" role="columnheader">Applications</th>
-            <th scope="col" role="columnheader">OpenAI</th>
-            <th scope="col" role="columnheader">Exa</th>
-          </tr></thead>
-          <tbody role="rowgroup">
-            {rows.map(row => <Fragment key={row.id}><tr role="row">
-              <th scope="row" role="rowheader">
-                <button className="pilot-admin-account" type="button" aria-expanded={selected === row.id}
-                  aria-controls={selected === row.id ? `workspace-${row.id}` : undefined}
-                  onClick={() => setSelected(selected === row.id ? undefined : row.id)}>{row.email ?? row.auth_subject}</button>
-                {row.blocked_at ? <small className="pilot-admin-blocked">Blocked</small> : <small>Active</small>}
-              </th>
-              <td role="cell" data-label="Joined">
-                {row.joined_at ? <time dateTime={row.joined_at}>{date.format(new Date(row.joined_at))}</time> : 'Unknown'}
-              </td>
-              <td role="cell" data-label="Last active">
-                {row.last_activity_at ? <time dateTime={row.last_activity_at}>{dateTime.format(new Date(row.last_activity_at))}</time> : 'Unrecorded'}
-              </td>
-              <td role="cell" data-label="First search">
-                {row.first_search ? <>
-                  {phases[row.first_search.phase] ?? row.first_search.phase}
-                  <small>{number.format(row.first_search.matches)} {row.first_search.matches === 1 ? 'match' : 'matches'}</small>
-                </> : 'Not started'}
-              </td>
-              <td role="cell" data-label="Applications">{number.format(row.applications)}</td>
-              <td role="cell" data-label="OpenAI">
-                {number.format(row.input_tokens)} in · {number.format(row.output_tokens)} out
-                <small>{count(row.openai_calls, 'call')}</small>
-              </td>
-              <td role="cell" data-label="Exa">
-                {count(row.exa_calls, 'call')}
-                {row.exa_estimated_dollars !== null && <small>{dollars.format(row.exa_estimated_dollars)} estimated</small>}
-              </td>
-            </tr>{selected === row.id && <tr className="pilot-admin-detail" role="row" id={`workspace-${row.id}`}>
-              <td colSpan={7} role="cell">
-                <dl>
-                  <div><dt>WorkOS ID</dt><dd>{row.auth_subject}</dd></div>
-                  <div><dt>Latest search</dt><dd>{row.latest_search ? <>
-                    {phases[row.latest_search.phase] ?? row.latest_search.phase} · <time dateTime={row.latest_search.created_at}>
-                      {dateTime.format(new Date(row.latest_search.created_at))}
-                    </time>
-                  </> : 'Not started'}</dd></div>
-                  {row.last_admin_action && <div><dt>{row.last_admin_action.blocked ? 'Blocked' : 'Unblocked'}</dt>
-                    <dd>{row.last_admin_action.reason}
-                      <small>{dateTime.format(new Date(row.last_admin_action.recorded_at))} by {row.last_admin_action.admin_subject}</small>
-                    </dd>
-                  </div>}
-                </dl>
-                {!row.is_self && <button className="quiet" type="button" onClick={(event) => {
-                  actionButton.current = event.currentTarget;
-                  change.reset();
-                  setReason('');
-                  setPending(row);
-                }}>{row.blocked_at ? 'Unblock workspace' : 'Block workspace'}</button>}
-              </td>
-            </tr>}</Fragment>)}
-          </tbody>
-        </table>
-      </div>}
-      <p id="pilot-admin-note">Times and daily limits use UTC. Rows show lifetime metered usage. Activity records sign-ins and successful actions.</p>
-    </>}
-    <dialog ref={dialog} className="feedback-dialog" aria-labelledby="pilot-admin-action" onClose={() => {
-      setPending(undefined);
-      (actionButton.current?.isConnected ? actionButton.current : searchInput.current)?.focus();
-    }} onCancel={(event) => { if (change.isPending) event.preventDefault(); }}>
-      {pending && <form onSubmit={(event) => {
-        event.preventDefault();
-        change.mutate({ row: pending, reason: reason.trim() });
-      }}>
-        <h2 id="pilot-admin-action">{pending.blocked_at ? 'Unblock workspace?' : 'Block workspace?'}</h2>
-        <p>{pending.email ?? pending.auth_subject}</p>
-        <p>{pending.blocked_at ? 'The workspace can sign in and run searches again.'
-          : 'This account loses access and the worker stops starting paid requests for it.'}</p>
-        <label>Reason <textarea required maxLength={280} value={reason} rows={3}
-          onChange={(event) => setReason(event.target.value)} /></label>
-        {change.error && <p className="error" role="alert">{change.error.message}</p>}
-        <div className="application-actions">
-          <button type="button" className="quiet" disabled={change.isPending} onClick={() => dialog.current?.close()}>Cancel</button>
-          <button type="submit" disabled={change.isPending || !reason.trim()}>
-            {pending.blocked_at ? 'Unblock workspace' : 'Block workspace'}
+  return (
+    <section className="pilot-admin" aria-labelledby="pilot-admin-title">
+      <header className="app-toolbar pilot-admin-toolbar">
+        <h1 id="pilot-admin-title">Pilot workspaces</h1>
+        {data && (
+          <button type="button" onClick={() => setInviteEmail('')}>
+            Invite user
+          </button>
+        )}
+      </header>
+      {inviteEmail !== null && (
+        <InviteUser
+          initialEmail={inviteEmail}
+          onClose={() => setInviteEmail(null)}
+          onSaved={(result) => {
+            client.setQueryData<AdminData>(
+              adminQueryKey,
+              (current) =>
+                current && {
+                  ...current,
+                  pending_invitations: [...new Set([result.email, ...current.pending_invitations])],
+                  at_capacity: result.status === 'waiting_for_capacity',
+                },
+            );
+            setSavedInvite(result);
+            void client.invalidateQueries({ queryKey: adminQueryKey });
+          }}
+          onViewWorkspace={(id, email) => {
+            setSearch(email);
+            setFilter('all');
+            setSelected(id);
+            searchInput.current?.focus();
+            void refetch();
+          }}
+        />
+      )}
+      {isPending && (
+        <p className="panel" role="status">
+          Loading workspaces…
+        </p>
+      )}
+      {error && (
+        <div className="error" role="alert">
+          {error.message}{' '}
+          <button className="quiet" type="button" onClick={() => refetch()}>
+            Retry
           </button>
         </div>
-      </form>}
-    </dialog>
-  </section>;
+      )}
+      {data && (
+        <>
+          <dl className="pilot-admin-limits">
+            <div>
+              <dt>Workspaces</dt>
+              <dd>
+                {limit(data.workspaces.length, data.workspace_limit)}
+                {data.workspace_limit === null && <small>Invite-only</small>}
+              </dd>
+            </div>
+            <div>
+              <dt>OpenAI calls today</dt>
+              <dd>{limit(data.providers.openai.calls, data.providers.openai.limit)}</dd>
+            </div>
+            <div>
+              <dt>Exa calls today</dt>
+              <dd>{limit(data.providers.exa.calls, data.providers.exa.limit)}</dd>
+            </div>
+          </dl>
+          {data.invite_requests && (
+            <section
+              className="panel pilot-invite-requests"
+              aria-labelledby="invite-requests-title"
+            >
+              <h2 id="invite-requests-title">Invite requests</h2>
+              {data.invite_requests.length === 0 ? (
+                <p>No pending requests.</p>
+              ) : (
+                <ul>
+                  {data.invite_requests.map(({ email, requested_at }) => (
+                    <li key={email}>
+                      <div>
+                        <strong>{email}</strong>
+                        <time dateTime={requested_at}>{date.format(new Date(requested_at))}</time>
+                      </div>
+                      <button
+                        className="quiet"
+                        type="button"
+                        aria-label={`Invite ${email}`}
+                        onClick={() => setInviteEmail(email)}
+                      >
+                        Invite
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+          {invitations.length > 0 && (
+            <section
+              className="panel pilot-pending-invitations"
+              aria-labelledby="pending-invitations-title"
+            >
+              <h2 id="pending-invitations-title" ref={invitationsHeading} tabIndex={-1}>
+                Pending invitations
+              </h2>
+              <ul>
+                {invitations.map((email) => (
+                  <li key={email}>{email}</li>
+                ))}
+              </ul>
+              {data.at_capacity ? (
+                <p>The pilot is full. Share the link when a slot opens.</p>
+              ) : (
+                <div className="pilot-invite-actions">
+                  <CopyInviteLink />
+                </div>
+              )}
+            </section>
+          )}
+          <div className="pilot-admin-filters">
+            <label>
+              Find an account{' '}
+              <input
+                ref={searchInput}
+                type="search"
+                value={search}
+                placeholder="Email or WorkOS ID"
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </label>
+            <label>
+              <span id="pilot-admin-status">Status</span>
+              <select
+                aria-labelledby="pilot-admin-status"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              >
+                <option value="all">All</option>
+                <option value="active">Active</option>
+                <option value="blocked">Blocked</option>
+              </select>
+            </label>
+            <p role="status">{count(rows.length, 'workspace')}</p>
+          </div>
+          {rows.length === 0 ? (
+            <p className="panel">No workspaces match.</p>
+          ) : (
+            <div className="pilot-admin-table">
+              <table
+                aria-label="Workspace activity and provider usage"
+                aria-describedby="pilot-admin-note"
+                role="table"
+              >
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th scope="col" role="columnheader">
+                      Account
+                    </th>
+                    <th scope="col" role="columnheader">
+                      Joined
+                    </th>
+                    <th scope="col" role="columnheader">
+                      Last active
+                    </th>
+                    <th scope="col" role="columnheader">
+                      First search
+                    </th>
+                    <th scope="col" role="columnheader">
+                      Applications
+                    </th>
+                    <th scope="col" role="columnheader">
+                      OpenAI
+                    </th>
+                    <th scope="col" role="columnheader">
+                      Exa
+                    </th>
+                  </tr>
+                </thead>
+                <tbody role="rowgroup">
+                  {rows.map((row) => (
+                    <Fragment key={row.id}>
+                      <tr role="row">
+                        <th scope="row" role="rowheader">
+                          <button
+                            className="pilot-admin-account"
+                            type="button"
+                            aria-expanded={selected === row.id}
+                            aria-controls={selected === row.id ? `workspace-${row.id}` : undefined}
+                            onClick={() => setSelected(selected === row.id ? undefined : row.id)}
+                          >
+                            {row.email ?? row.auth_subject}
+                          </button>
+                          {row.blocked_at ? (
+                            <small className="pilot-admin-blocked">Blocked</small>
+                          ) : (
+                            <small>Active</small>
+                          )}
+                        </th>
+                        <td role="cell" data-label="Joined">
+                          {row.joined_at ? (
+                            <time dateTime={row.joined_at}>
+                              {date.format(new Date(row.joined_at))}
+                            </time>
+                          ) : (
+                            'Unknown'
+                          )}
+                        </td>
+                        <td role="cell" data-label="Last active">
+                          {row.last_activity_at ? (
+                            <time dateTime={row.last_activity_at}>
+                              {dateTime.format(new Date(row.last_activity_at))}
+                            </time>
+                          ) : (
+                            'Unrecorded'
+                          )}
+                        </td>
+                        <td role="cell" data-label="First search">
+                          {row.first_search ? (
+                            <>
+                              {phases[row.first_search.phase] ?? row.first_search.phase}
+                              <small>
+                                {number.format(row.first_search.matches)}{' '}
+                                {row.first_search.matches === 1 ? 'match' : 'matches'}
+                              </small>
+                            </>
+                          ) : (
+                            'Not started'
+                          )}
+                        </td>
+                        <td role="cell" data-label="Applications">
+                          {number.format(row.applications)}
+                        </td>
+                        <td role="cell" data-label="OpenAI">
+                          {number.format(row.input_tokens)} in · {number.format(row.output_tokens)}{' '}
+                          out
+                          <small>{count(row.openai_calls, 'call')}</small>
+                        </td>
+                        <td role="cell" data-label="Exa">
+                          {count(row.exa_calls, 'call')}
+                          {row.exa_estimated_dollars !== null && (
+                            <small>{dollars.format(row.exa_estimated_dollars)} estimated</small>
+                          )}
+                        </td>
+                      </tr>
+                      {selected === row.id && (
+                        <tr className="pilot-admin-detail" role="row" id={`workspace-${row.id}`}>
+                          <td colSpan={7} role="cell">
+                            <dl>
+                              <div>
+                                <dt>WorkOS ID</dt>
+                                <dd>{row.auth_subject}</dd>
+                              </div>
+                              <div>
+                                <dt>Latest search</dt>
+                                <dd>
+                                  {row.latest_search ? (
+                                    <>
+                                      {phases[row.latest_search.phase] ?? row.latest_search.phase} ·{' '}
+                                      <time dateTime={row.latest_search.created_at}>
+                                        {dateTime.format(new Date(row.latest_search.created_at))}
+                                      </time>
+                                    </>
+                                  ) : (
+                                    'Not started'
+                                  )}
+                                </dd>
+                              </div>
+                              {row.last_admin_action && (
+                                <div>
+                                  <dt>{row.last_admin_action.blocked ? 'Blocked' : 'Unblocked'}</dt>
+                                  <dd>
+                                    {row.last_admin_action.reason}
+                                    <small>
+                                      {dateTime.format(new Date(row.last_admin_action.recorded_at))}{' '}
+                                      by {row.last_admin_action.admin_subject}
+                                    </small>
+                                  </dd>
+                                </div>
+                              )}
+                            </dl>
+                            {!row.is_self && (
+                              <button
+                                className="quiet"
+                                type="button"
+                                onClick={(event) => {
+                                  actionButton.current = event.currentTarget;
+                                  change.reset();
+                                  setReason('');
+                                  setPending(row);
+                                }}
+                              >
+                                {row.blocked_at ? 'Unblock workspace' : 'Block workspace'}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p id="pilot-admin-note">
+            Times and daily limits use UTC. Rows show lifetime metered usage. Activity records
+            sign-ins and successful actions.
+          </p>
+        </>
+      )}
+      <dialog
+        ref={dialog}
+        className="feedback-dialog"
+        aria-labelledby="pilot-admin-action"
+        onClose={() => {
+          setPending(undefined);
+          (actionButton.current?.isConnected ? actionButton.current : searchInput.current)?.focus();
+        }}
+        onCancel={(event) => {
+          if (change.isPending) event.preventDefault();
+        }}
+      >
+        {pending && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              change.mutate({ row: pending, reason: reason.trim() });
+            }}
+          >
+            <h2 id="pilot-admin-action">
+              {pending.blocked_at ? 'Unblock workspace?' : 'Block workspace?'}
+            </h2>
+            <p>{pending.email ?? pending.auth_subject}</p>
+            <p>
+              {pending.blocked_at
+                ? 'The workspace can sign in and run searches again.'
+                : 'This account loses access and the worker stops starting paid requests for it.'}
+            </p>
+            <label>
+              Reason{' '}
+              <textarea
+                required
+                maxLength={280}
+                value={reason}
+                rows={3}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </label>
+            {change.error && (
+              <p className="error" role="alert">
+                {change.error.message}
+              </p>
+            )}
+            <div className="application-actions">
+              <button
+                type="button"
+                className="quiet"
+                disabled={change.isPending}
+                onClick={() => dialog.current?.close()}
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={change.isPending || !reason.trim()}>
+                {pending.blocked_at ? 'Unblock workspace' : 'Block workspace'}
+              </button>
+            </div>
+          </form>
+        )}
+      </dialog>
+    </section>
+  );
 }

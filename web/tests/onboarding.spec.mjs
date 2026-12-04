@@ -2,85 +2,143 @@ import { expect, test } from '@playwright/test';
 import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
-  await page.route('**/api/jobs/metadata?*', route => route.fulfill({ json: emptyMetadata }));
-  await page.route('**/api/jobs/browse?*', route => route.fulfill({ json: browseResponse([]) }));
+  await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
+  await page.route('**/api/jobs/browse?*', (route) => route.fulfill({ json: browseResponse([]) }));
 });
 
-test('guides a phone user from résumé import through their first search', { tag: '@mobile' }, async ({ page }) => {
-  let briefSaved = false;
-  let phase = null;
-  let profile = { facts: [], languages: [] };
-  await page.route('**/api/jobs/browse?*', route => route.fulfill({
-    json: browseResponse(phase === 'ready' ? [{ ...pollingJob, outcome: 'plausible' }] : []),
-  }));
-  await page.route('**/api/profile', route => route.fulfill({ json: profile }));
-  await page.route('**/api/profile/resume/preview', route => route.fulfill({ json: {
-    filename: 'resume.txt', skills: ['Python'], languages: [], work_history: [],
-    work_source_quotes: {}, education: [], certifications: [], unassigned_candidates: [],
-  } }));
-  await page.route('**/api/profile/resume', route => {
-    profile = { ...profile, facts: [{ id: 'skill-python', text: 'Skill: Python' }], resume: { filename: 'resume.txt' } };
-    return route.fulfill({ json: profile });
-  });
-  await page.route('**/api/runs/latest*', route => route.fulfill({ json: {
-    watching: phase === 'queued', latest_search: phase ? { ...runSummary(phase === 'queued').latest, phase } : null,
-    onboarding: { brief_saved: briefSaved, has_evidence: profile.facts.length > 0, search_completed: phase === 'ready', hidden: phase === 'ready' },
-  } }));
-  await page.route('**/api/criteria', route => {
-    if (route.request().method() !== 'PUT') return route.fulfill({ json: {
-      titles: [], skills: [], avoid: [], preferred_employers: [], residence: null, authorized: [],
-      employer_locations: [], employment_types: [], excluded_posting_languages: [], exclude_local_payroll: false,
-      pay_period: 'annual', pay_currency: null, salary_minimum: null, salary_target: null, work_arrangements: [],
-    } });
-    const brief = route.request().postDataJSON();
-    expect(brief.salary_minimum).toBeNull();
-    expect(brief.pay_currency).toBeNull();
-    expect(brief.work_arrangements).toEqual(['hybrid']);
-    briefSaved = true;
-    return route.fulfill({ json: brief });
-  });
-  await page.route('**/api/runs', route => {
-    expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
-    phase = 'queued';
-    return route.fulfill({ json: { id: 'first-search' } });
-  });
+test(
+  'guides a phone user from résumé import through their first search',
+  { tag: '@mobile' },
+  async ({ page }) => {
+    let briefSaved = false;
+    let phase = null;
+    let profile = { facts: [], languages: [] };
+    await page.route('**/api/jobs/browse?*', (route) =>
+      route.fulfill({
+        json: browseResponse(phase === 'ready' ? [{ ...pollingJob, outcome: 'plausible' }] : []),
+      }),
+    );
+    await page.route('**/api/profile', (route) => route.fulfill({ json: profile }));
+    await page.route('**/api/profile/resume/preview', (route) =>
+      route.fulfill({
+        json: {
+          filename: 'resume.txt',
+          skills: ['Python'],
+          languages: [],
+          work_history: [],
+          work_source_quotes: {},
+          education: [],
+          certifications: [],
+          unassigned_candidates: [],
+        },
+      }),
+    );
+    await page.route('**/api/profile/resume', (route) => {
+      profile = {
+        ...profile,
+        facts: [{ id: 'skill-python', text: 'Skill: Python' }],
+        resume: { filename: 'resume.txt' },
+      };
+      return route.fulfill({ json: profile });
+    });
+    await page.route('**/api/runs/latest*', (route) =>
+      route.fulfill({
+        json: {
+          watching: phase === 'queued',
+          latest_search: phase ? { ...runSummary(phase === 'queued').latest, phase } : null,
+          onboarding: {
+            brief_saved: briefSaved,
+            has_evidence: profile.facts.length > 0,
+            search_completed: phase === 'ready',
+            hidden: phase === 'ready',
+          },
+        },
+      }),
+    );
+    await page.route('**/api/criteria', (route) => {
+      if (route.request().method() !== 'PUT')
+        return route.fulfill({
+          json: {
+            titles: [],
+            skills: [],
+            avoid: [],
+            preferred_employers: [],
+            residence: null,
+            authorized: [],
+            employer_locations: [],
+            employment_types: [],
+            excluded_posting_languages: [],
+            exclude_local_payroll: false,
+            pay_period: 'annual',
+            pay_currency: null,
+            salary_minimum: null,
+            salary_target: null,
+            work_arrangements: [],
+          },
+        });
+      const brief = route.request().postDataJSON();
+      expect(brief.salary_minimum).toBeNull();
+      expect(brief.pay_currency).toBeNull();
+      expect(brief.work_arrangements).toEqual(['hybrid']);
+      briefSaved = true;
+      return route.fulfill({ json: brief });
+    });
+    await page.route('**/api/runs', (route) => {
+      expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
+      phase = 'queued';
+      return route.fulfill({ json: { id: 'first-search' } });
+    });
 
-  await page.goto('/app');
-  const checklist = page.getByRole('region', { name: 'Find your first roles' });
-  await expect(checklist.getByRole('button', { name: 'Run first search' })).toHaveCount(0);
-  await checklist.getByRole('link', { name: 'Add your experience' }).click();
-  await expect(page.getByRole('heading', { name: 'Add your experience' })).toBeFocused();
-  await expect(page.getByRole('link', { name: 'Add a skill manually' })).toBeVisible();
-  await page.getByLabel('Choose résumé').setInputFiles({
-    name: 'resume.txt', mimeType: 'text/plain', buffer: Buffer.from('Built data pipelines in Python.'),
-  });
-  await page.getByRole('button', { name: 'Autofill profile' }).click();
-  await page.getByRole('button', { name: 'Save to profile' }).click();
-  const next = page.getByRole('link', { name: 'Review search preferences' });
-  await expect(next).toBeInViewport();
-  await next.click();
-  await expect(page.getByRole('heading', { name: 'Confirm your search preferences' })).toBeFocused();
-  await expect(page.getByLabel('Country of residence')).toHaveValue('');
-  await expect(page.getByLabel('Minimum pay', { exact: true })).toHaveValue('');
-  await page.getByLabel('Add Target responsibilities').fill('Build retrieval services');
-  await page.getByLabel('Add Target responsibilities').press('Enter');
-  await page.getByLabel('Country of residence').selectOption('PT');
-  await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
-  await page.getByRole('button', { name: 'Save and continue' }).click();
-  const firstSearch = checklist.getByRole('button', { name: 'Run first search' });
-  await expect(checklist.locator('[aria-current="step"]')).toContainText('First search');
-  await expect(firstSearch).toBeInViewport();
-  await firstSearch.press('Enter');
-  await expect(checklist.getByRole('heading', { name: 'Your first search is running' })).toBeVisible();
-  await expect(checklist.getByRole('link', { name: 'View search progress' })).toHaveAttribute('href', '/app?view=runs');
-  phase = 'error';
-  await expect(checklist.getByRole('heading', { name: 'Your first search couldn’t finish.' })).toBeVisible({ timeout: 10_000 });
-  await checklist.getByRole('button', { name: 'Run search again' }).click();
-  await expect(checklist.getByRole('heading', { name: 'Your first search is running' })).toBeVisible();
-  phase = 'ready';
-  await expect(checklist).toHaveCount(0, { timeout: 10_000 });
-  await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
-});
+    await page.goto('/app');
+    const checklist = page.getByRole('region', { name: 'Find your first roles' });
+    await expect(checklist.getByRole('button', { name: 'Run first search' })).toHaveCount(0);
+    await checklist.getByRole('link', { name: 'Add your experience' }).click();
+    await expect(page.getByRole('heading', { name: 'Add your experience' })).toBeFocused();
+    await expect(page.getByRole('link', { name: 'Add a skill manually' })).toBeVisible();
+    await page.getByLabel('Choose résumé').setInputFiles({
+      name: 'resume.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Built data pipelines in Python.'),
+    });
+    await page.getByRole('button', { name: 'Autofill profile' }).click();
+    await page.getByRole('button', { name: 'Save to profile' }).click();
+    const next = page.getByRole('link', { name: 'Review search preferences' });
+    await expect(next).toBeInViewport();
+    await next.click();
+    await expect(
+      page.getByRole('heading', { name: 'Confirm your search preferences' }),
+    ).toBeFocused();
+    await expect(page.getByLabel('Country of residence')).toHaveValue('');
+    await expect(page.getByLabel('Minimum pay', { exact: true })).toHaveValue('');
+    await page.getByLabel('Add Target responsibilities').fill('Build retrieval services');
+    await page.getByLabel('Add Target responsibilities').press('Enter');
+    await page.getByLabel('Country of residence').selectOption('PT');
+    await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
+    await page.getByRole('button', { name: 'Save and continue' }).click();
+    const firstSearch = checklist.getByRole('button', { name: 'Run first search' });
+    await expect(checklist.locator('[aria-current="step"]')).toContainText('First search');
+    await expect(firstSearch).toBeInViewport();
+    await firstSearch.press('Enter');
+    await expect(
+      checklist.getByRole('heading', { name: 'Your first search is running' }),
+    ).toBeVisible();
+    await expect(checklist.getByRole('link', { name: 'View search progress' })).toHaveAttribute(
+      'href',
+      '/app?view=runs',
+    );
+    phase = 'error';
+    await expect(
+      checklist.getByRole('heading', { name: 'Your first search couldn’t finish.' }),
+    ).toBeVisible({ timeout: 10_000 });
+    await checklist.getByRole('button', { name: 'Run search again' }).click();
+    await expect(
+      checklist.getByRole('heading', { name: 'Your first search is running' }),
+    ).toBeVisible();
+    phase = 'ready';
+    await expect(checklist).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
+  },
+);
 
 test('clears filters when the inbox has no matches', async ({ page }) => {
   await page.goto('/app?q=filtered');

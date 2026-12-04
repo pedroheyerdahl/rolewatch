@@ -27,12 +27,20 @@ export default async function WorkspacePage() {
     if (access?.status === 423) redirect('/sign-in?problem=blocked');
     if (access?.ok) canAdmin = (await access.json()).is_admin === true;
   }
-  const account = user ? {
-    name: [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email,
-    email: user.email,
-    photoUrl: user.profilePictureUrl,
-  } : undefined;
-  return <Suspense fallback={<main>Loading Rolewatch…</main>}>
-    <Workspace account={account} canAdmin={canAdmin} signOutAction={signedInMode ? signOutAction : undefined} />
-  </Suspense>;
+  const account = user
+    ? {
+        name: [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email,
+        email: user.email,
+        photoUrl: user.profilePictureUrl,
+      }
+    : undefined;
+  return (
+    <Suspense fallback={<main>Loading Rolewatch…</main>}>
+      <Workspace
+        account={account}
+        canAdmin={canAdmin}
+        signOutAction={signedInMode ? signOutAction : undefined}
+      />
+    </Suspense>
+  );
 }

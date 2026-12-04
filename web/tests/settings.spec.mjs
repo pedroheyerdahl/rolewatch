@@ -2,16 +2,31 @@ import { expect, test } from '@playwright/test';
 
 test('saves optional pay and any combination of work arrangements', async ({ page }) => {
   let saved;
-  await page.route('**/api/criteria', async route => {
+  await page.route('**/api/criteria', async (route) => {
     if (route.request().method() === 'PUT') {
       saved = route.request().postDataJSON();
       return route.fulfill({ json: saved });
     }
     if (saved) return route.fulfill({ json: saved });
-    return route.fulfill({ json: { titles: [], skills: ['Build products'], avoid: [], preferred_employers: [],
-      residence: 'PT', authorized: [], employer_locations: [], employment_types: [], excluded_posting_languages: [],
-      exclude_local_payroll: false, pay_period: 'annual', pay_currency: null, salary_minimum: null,
-      salary_target: null, work_arrangements: [] } });
+    return route.fulfill({
+      json: {
+        titles: [],
+        skills: ['Build products'],
+        avoid: [],
+        preferred_employers: [],
+        residence: 'PT',
+        authorized: [],
+        employer_locations: [],
+        employment_types: [],
+        excluded_posting_languages: [],
+        exclude_local_payroll: false,
+        pay_period: 'annual',
+        pay_currency: null,
+        salary_minimum: null,
+        salary_target: null,
+        work_arrangements: [],
+      },
+    });
   });
   await page.goto('/app?view=criteria');
   await page.getByRole('checkbox', { name: 'Remote', exact: true }).check();
@@ -35,17 +50,25 @@ test('saves optional pay and any combination of work arrangements', async ({ pag
   expect(saved.work_arrangements).toEqual(['remote', 'hybrid', 'onsite']);
 });
 
-test('preferred employer drafts preserve additions and removals from other saves', async ({ page }) => {
+test('preferred employer drafts preserve additions and removals from other saves', async ({
+  page,
+}) => {
   let serverEmployers = ['Acme', 'Keep'];
   let saved;
-  await page.route('**/api/criteria', async route => {
+  await page.route('**/api/criteria', async (route) => {
     if (route.request().method() === 'PUT') {
       saved = route.request().postDataJSON();
       return route.fulfill({ json: saved });
     }
     const response = await route.fetch();
-    return route.fulfill({ json: { ...await response.json(), residence: 'BR', skills: ['Build products'],
-      preferred_employers: serverEmployers } });
+    return route.fulfill({
+      json: {
+        ...(await response.json()),
+        residence: 'BR',
+        skills: ['Build products'],
+        preferred_employers: serverEmployers,
+      },
+    });
   });
   await page.goto('/app?view=criteria');
   const employers = page.getByLabel('Add Preferred employers');
@@ -54,7 +77,9 @@ test('preferred employer drafts preserve additions and removals from other saves
   await page.getByRole('button', { name: 'Remove Keep from Preferred employers' }).click();
   serverEmployers = ['Keep', 'Fresh'];
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
-  await expect(page.getByRole('button', { name: 'Remove Fresh from Preferred employers' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Remove Fresh from Preferred employers' }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Save search preferences' }).click();
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
   expect(saved.preferred_employers).toEqual(['Fresh', 'Beta']);
@@ -63,7 +88,7 @@ test('preferred employer drafts preserve additions and removals from other saves
 test('suggested targets remain editable drafts until preferences are saved', async ({ page }) => {
   let saves = 0;
   let saved;
-  await page.route('**/api/criteria', async route => {
+  await page.route('**/api/criteria', async (route) => {
     if (route.request().method() === 'PUT') {
       saves += 1;
       saved = route.request().postDataJSON();
@@ -71,23 +96,44 @@ test('suggested targets remain editable drafts until preferences are saved', asy
     }
     const response = await route.fetch();
     const criteria = await response.json();
-    return route.fulfill({ json: { ...criteria, residence: 'BR', salary_minimum: 85000, titles: ['Existing title'], skills: ['Existing work'], avoid: ['Sales'] } });
+    return route.fulfill({
+      json: {
+        ...criteria,
+        residence: 'BR',
+        salary_minimum: 85000,
+        titles: ['Existing title'],
+        skills: ['Existing work'],
+        avoid: ['Sales'],
+      },
+    });
   });
   let releaseSuggestions;
-  const pendingSuggestions = new Promise(resolve => { releaseSuggestions = resolve; });
-  await page.route('**/api/profile/work-suggestions', async route => {
+  const pendingSuggestions = new Promise((resolve) => {
+    releaseSuggestions = resolve;
+  });
+  await page.route('**/api/profile/work-suggestions', async (route) => {
     await pendingSuggestions;
     return route.fulfill({ json: { titles: ['Suggested title'], work: ['Suggested work'] } });
   });
   await page.goto('/app?view=criteria');
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   await expect(tabs.getByRole('link')).toHaveText(['Profile', 'Search preferences', 'Schedule']);
-  await expect(tabs.getByRole('link', { name: 'Search preferences' })).toHaveAttribute('aria-current', 'page');
+  await expect(tabs.getByRole('link', { name: 'Search preferences' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   await expect(page.getByRole('heading', { name: 'Companies to watch' })).toBeVisible();
   const save = page.getByRole('button', { name: 'Save search preferences' });
   await expect(page.getByRole('region', { name: 'Companies to avoid' })).toBeVisible();
-  expect(await save.evaluate(button => ['watch-heading', 'avoid-heading'].every(id =>
-    document.getElementById(id)?.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+  expect(
+    await save.evaluate((button) =>
+      ['watch-heading', 'avoid-heading'].every(
+        (id) =>
+          document.getElementById(id)?.compareDocumentPosition(button) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ),
+  ).toBe(true);
   await page.getByRole('button', { name: 'Suggest search targets' }).click();
   try {
     await expect(page.getByLabel('Add Role titles')).toBeDisabled();
@@ -95,10 +141,14 @@ test('suggested targets remain editable drafts until preferences are saved', asy
   } finally {
     releaseSuggestions();
   }
-  await expect(page.getByRole('button', { name: 'Remove Suggested title from Role titles' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Remove Suggested title from Role titles' }),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Remove Sales from Work to avoid' })).toBeVisible();
   expect(saves).toBe(0);
-  await page.getByRole('button', { name: 'Remove Suggested work from Target responsibilities' }).click();
+  await page
+    .getByRole('button', { name: 'Remove Suggested work from Target responsibilities' })
+    .click();
   await page.getByLabel('Add Target responsibilities').fill('Reviewed work');
   await page.getByLabel('Add Target responsibilities').press('Enter');
   await save.click();
@@ -109,7 +159,7 @@ test('suggested targets remain editable drafts until preferences are saved', asy
 
 test('search preferences edit and reload authorization and location controls', async ({ page }) => {
   let saved;
-  await page.route('**/api/criteria', async route => {
+  await page.route('**/api/criteria', async (route) => {
     if (route.request().method() === 'PUT') saved = route.request().postDataJSON();
     return saved ? route.fulfill({ json: saved }) : route.continue();
   });
@@ -144,7 +194,9 @@ test('search preferences edit and reload authorization and location controls', a
   await preferredEmployer.fill('Tulip Software');
   await preferredEmployer.press('Enter');
   await page.getByLabel('Exclude job postings written in').selectOption('pt');
-  await page.getByRole('checkbox', { name: 'Hide jobs requiring local payroll in my country' }).check();
+  await page
+    .getByRole('checkbox', { name: 'Hide jobs requiring local payroll in my country' })
+    .check();
   await page.getByRole('button', { name: 'Save search preferences' }).click();
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
   await page.reload();
@@ -152,10 +204,16 @@ test('search preferences edit and reload authorization and location controls', a
   await expect(page.getByRole('button', { name: 'Remove GB authorization' })).toBeVisible();
   await expect(locations).toHaveText('United Kingdom, Europe, Northern America');
   await expect(page.getByRole('checkbox', { name: 'Full-time', exact: true })).toBeChecked();
-  await expect(page.getByRole('button', { name: 'Remove Tulip Software from Preferred employers' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Remove Tulip Software from Preferred employers' }),
+  ).toBeVisible();
   expect(saved.preferred_employers).toEqual(['Tulip Software']);
-  await expect(page.getByRole('button', { name: 'Remove Portuguese language exclusion' })).toBeVisible();
-  await expect(page.getByRole('checkbox', { name: 'Hide jobs requiring local payroll in my country' })).toBeChecked();
+  await expect(
+    page.getByRole('button', { name: 'Remove Portuguese language exclusion' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('checkbox', { name: 'Hide jobs requiring local payroll in my country' }),
+  ).toBeChecked();
   await locations.click();
   await page.getByRole('button', { name: 'Clear locations' }).click();
   await expect(locations).toHaveText('Any headquarters');
@@ -178,34 +236,55 @@ test('watches and blocks companies from search preferences', async ({ page, requ
   await page.goto('/app?view=criteria');
   try {
     await page.getByLabel('Company name').fill('Example Hiring Fixture');
-    await page.getByLabel('Careers or job URL').fill('https://jobs.lever.co/example-hiring-fixture');
+    await page
+      .getByLabel('Careers or job URL')
+      .fill('https://jobs.lever.co/example-hiring-fixture');
     await page.getByRole('button', { name: 'Watch company' }).click();
-    await expect(page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' }),
+    ).toBeVisible();
     await page.getByLabel('Company to avoid').fill('Example Blocked Fixture');
     await page.getByRole('button', { name: 'Avoid company' }).click();
-    await expect(page.getByRole('button', { name: 'Stop avoiding example blocked fixture' })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Stop avoiding example blocked fixture' }),
+    ).toBeVisible();
     await page.reload();
-    await expect(page.getByRole('button', { name: 'Stop avoiding example blocked fixture' })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Stop avoiding example blocked fixture' }),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' }).click();
-    await expect(page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' })).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Stop watching Example Hiring Fixture' }),
+    ).toHaveCount(0);
   } finally {
-    await request.put('/api/companies/block', { data: { name: 'Example Blocked Fixture', blocked: false } });
+    await request.put('/api/companies/block', {
+      data: { name: 'Example Blocked Fixture', blocked: false },
+    });
   }
 });
 
-test('search preferences retry their own data and keep feedback and drafts local', async ({ page }) => {
+test('search preferences retry their own data and keep feedback and drafts local', async ({
+  page,
+}) => {
   let loads = 0;
   let unavailable = true;
-  await page.route('**/api/criteria', route => {
-    if (route.request().method() === 'PUT') return route.fulfill({ json: route.request().postDataJSON() });
+  await page.route('**/api/criteria', (route) => {
+    if (route.request().method() === 'PUT')
+      return route.fulfill({ json: route.request().postDataJSON() });
     loads += 1;
-    if (unavailable) return route.fulfill({ status: 503, json: { detail: 'Search preferences temporarily unavailable.' } });
+    if (unavailable)
+      return route.fulfill({
+        status: 503,
+        json: { detail: 'Search preferences temporarily unavailable.' },
+      });
     return route.continue();
   });
   await page.goto('/app?view=criteria');
   const tabs = page.getByRole('navigation', { name: 'Settings' });
   const save = page.getByRole('button', { name: 'Save search preferences' });
-  await expect(page.getByRole('alert').filter({ hasText: 'Search preferences temporarily unavailable.' })).toBeVisible();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Search preferences temporarily unavailable.' }),
+  ).toBeVisible();
   const failedLoads = loads;
   unavailable = false;
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
@@ -222,5 +301,7 @@ test('search preferences retry their own data and keep feedback and drafts local
   await page.getByLabel('Add Role titles').press('Enter');
   await tabs.getByRole('link', { name: 'Profile' }).click();
   await tabs.getByRole('link', { name: 'Search preferences' }).click();
-  await expect(page.getByRole('button', { name: 'Remove Draft title from Role titles' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Remove Draft title from Role titles' }),
+  ).toBeVisible();
 });

@@ -11,26 +11,35 @@ export type WorkspaceAccount = {
   photoUrl: string | null;
 };
 
-export function AccountMenu({ account, signOutAction }: {
+export function AccountMenu({
+  account,
+  signOutAction,
+}: {
   account?: WorkspaceAccount;
   signOutAction?: () => Promise<void>;
 }) {
   const [appearance, setAppearance] = useState<Appearance>('system');
   const label = account?.name ?? 'Account';
-  const initials = account?.name.split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+  const initials = account?.name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join('')
+    .toUpperCase();
   const themeLabel = appearanceModes.find(({ value }) => value === appearance)?.label;
 
   useEffect(() => {
     const selected = document.documentElement.dataset.appearance;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Read the browser-restored theme after hydration.
     if (selected === 'light' || selected === 'dark') setAppearance(selected);
   }, []);
 
   function changeAppearance(next: Appearance) {
     setAppearance(next);
     if (next === 'system') {
-      delete document.documentElement.dataset.appearance;
+      document.documentElement.removeAttribute('data-appearance');
     } else {
-      document.documentElement.dataset.appearance = next;
+      document.documentElement.setAttribute('data-appearance', next);
     }
     try {
       localStorage.setItem(appearanceKey, next);
@@ -39,42 +48,74 @@ export function AccountMenu({ account, signOutAction }: {
     }
   }
 
-  return <Popup className="account-menu">
-    <summary aria-label={account ? `${account.name}, account menu` : 'Account menu'}>
-      <span className="account-avatar" aria-hidden="true">
-        {initials || <WorkspaceIcon name="person" />}
-        {account?.photoUrl && <img src={account.photoUrl} alt="" referrerPolicy="no-referrer"
-          onError={(event) => { event.currentTarget.hidden = true; }} />}
-      </span>
-      <span className="account-trigger-name">{label}</span>
-      <span className="account-trigger-chevron"><WorkspaceIcon name="chevronDown" /></span>
-    </summary>
-    <div className="popup-panel account-panel">
-      <div className="account-identity">
-        <strong>{label}</strong>
-        {account ? (account.email !== label && <small>{account.email}</small>) : <small>Local workspace</small>}
+  return (
+    <Popup className="account-menu">
+      <summary aria-label={account ? `${account.name}, account menu` : 'Account menu'}>
+        <span className="account-avatar" aria-hidden="true">
+          {initials || <WorkspaceIcon name="person" />}
+          {account?.photoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element -- Load the identity provider's avatar directly with no referrer.
+            <img
+              src={account.photoUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={(event) => {
+                event.currentTarget.hidden = true;
+              }}
+            />
+          )}
+        </span>
+        <span className="account-trigger-name">{label}</span>
+        <span className="account-trigger-chevron">
+          <WorkspaceIcon name="chevronDown" />
+        </span>
+      </summary>
+      <div className="popup-panel account-panel">
+        <div className="account-identity">
+          <strong>{label}</strong>
+          {account ? (
+            account.email !== label && <small>{account.email}</small>
+          ) : (
+            <small>Local workspace</small>
+          )}
+        </div>
+        <Popup className="account-theme">
+          <summary className="account-item">
+            <WorkspaceIcon name="theme" />
+            Theme
+            <span className="account-theme-value">{themeLabel}</span>
+            <span className="account-theme-chevron">
+              <WorkspaceIcon name="chevronDown" />
+            </span>
+          </summary>
+          <fieldset className="theme-options">
+            <legend className="sr-only">Theme</legend>
+            {appearanceModes.map(({ value, label }) => (
+              <label key={value}>
+                <input
+                  type="radio"
+                  name="workspace-appearance"
+                  value={value}
+                  checked={appearance === value}
+                  onChange={() => changeAppearance(value)}
+                />
+                <span>{label}</span>
+              </label>
+            ))}
+          </fieldset>
+        </Popup>
+        <form className="account-sign-out" action={signOutAction}>
+          <button
+            type="submit"
+            className="account-item"
+            disabled={!signOutAction}
+            title={signOutAction ? undefined : 'The local workspace has no sign-in session'}
+          >
+            <WorkspaceIcon name="logout" />
+            Log out
+          </button>
+        </form>
       </div>
-      <Popup className="account-theme">
-        <summary className="account-item">
-          <WorkspaceIcon name="theme" />Theme
-          <span className="account-theme-value">{themeLabel}</span>
-          <span className="account-theme-chevron"><WorkspaceIcon name="chevronDown" /></span>
-        </summary>
-        <fieldset className="theme-options">
-          <legend className="sr-only">Theme</legend>
-          {appearanceModes.map(({ value, label }) => <label key={value}>
-            <input type="radio" name="workspace-appearance" value={value} checked={appearance === value}
-              onChange={() => changeAppearance(value)} />
-            <span>{label}</span>
-          </label>)}
-        </fieldset>
-      </Popup>
-      <form className="account-sign-out" action={signOutAction}>
-        <button type="submit" className="account-item" disabled={!signOutAction}
-          title={signOutAction ? undefined : 'The local workspace has no sign-in session'}>
-          <WorkspaceIcon name="logout" />Log out
-        </button>
-      </form>
-    </div>
-  </Popup>;
+    </Popup>
+  );
 }

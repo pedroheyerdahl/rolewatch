@@ -50,17 +50,27 @@ const submittedJob = {
 };
 
 async function mockInbox(page) {
-  await page.route('**/api/runs/latest*', route => route.fulfill({ json: runSummary(false) }));
-  await page.route('**/api/jobs/metadata?*', route => route.fulfill({
-    json: { ...emptyMetadata, totals: { review: 2, applications: 1, skipped: 0, screened_out: 0 } },
-  }));
-  await page.route('**/api/jobs/browse?*', route => {
+  await page.route('**/api/runs/latest*', (route) => route.fulfill({ json: runSummary(false) }));
+  await page.route('**/api/jobs/metadata?*', (route) =>
+    route.fulfill({
+      json: {
+        ...emptyMetadata,
+        totals: { review: 2, applications: 1, skipped: 0, screened_out: 0 },
+      },
+    }),
+  );
+  await page.route('**/api/jobs/browse?*', (route) => {
     const queue = new URL(route.request().url()).searchParams.get('queue');
-    const jobs = queue === 'review' ? [platformJob, uncertainJob] : queue === 'applications' ? [submittedJob] : [];
+    const jobs =
+      queue === 'review'
+        ? [platformJob, uncertainJob]
+        : queue === 'applications'
+          ? [submittedJob]
+          : [];
     return route.fulfill({ json: browseResponse(jobs) });
   });
   for (const job of [platformJob, uncertainJob, submittedJob]) {
-    await page.route(`**/api/jobs/${job.id}`, route => route.fulfill({ json: job }));
+    await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
   }
 }
 
@@ -82,19 +92,27 @@ try {
       ['desktop', { viewport: { width: 1440, height: 900 } }],
       ['phone', devices['Pixel 7']],
     ]) {
-      const page = await browser.newPage({ ...device, colorScheme, locale: 'en-US', timezoneId: 'UTC', reducedMotion: 'reduce' });
+      const page = await browser.newPage({
+        ...device,
+        colorScheme,
+        locale: 'en-US',
+        timezoneId: 'UTC',
+        reducedMotion: 'reduce',
+      });
       try {
         await mockInbox(page);
         await page.goto(inboxUrl);
         const queue = page.getByRole('region', { name: 'Job inbox' });
         const card = queue.getByRole('button', { name: /Senior Data Platform Engineer/ });
         const detail = page.getByRole('complementary', { name: 'Job details' });
-        await expect(queue.getByRole('button', { name: /Customer Data and Revenue Operations/ })).toBeVisible();
+        await expect(
+          queue.getByRole('button', { name: /Customer Data and Revenue Operations/ }),
+        ).toBeVisible();
         if (size === 'phone') {
           await capture(page, `${colorScheme}-phone-queue.png`);
           await card.click();
           await expect(detail.getByRole('heading', { name: platformJob.title })).toBeVisible();
-          await detail.evaluate(panel => panel.scrollIntoView({ block: 'start' }));
+          await detail.evaluate((panel) => panel.scrollIntoView({ block: 'start' }));
           await capture(page, `${colorScheme}-phone-details.png`);
         } else {
           await expect(detail.getByRole('heading', { name: platformJob.title })).toBeVisible();

@@ -25,11 +25,18 @@ export async function GET(request: NextRequest) {
       if (response.status === 423) throw new WorkspaceBlocked();
       if (!response.ok) throw new Error('Could not validate the Rolewatch session');
     },
-    onError: ({ error }) => NextResponse.redirect(new URL(
-      error instanceof InvitationRequired ? '/sign-in?problem=invite'
-        : error instanceof PilotFull ? '/sign-in?problem=full'
-        : error instanceof WorkspaceBlocked ? '/sign-in?problem=blocked' : '/sign-in?problem=session',
-      callback,
-    )),
+    onError: ({ error }) =>
+      NextResponse.redirect(
+        new URL(
+          error instanceof InvitationRequired
+            ? '/sign-in?problem=invite'
+            : error instanceof PilotFull
+              ? '/sign-in?problem=full'
+              : error instanceof WorkspaceBlocked
+                ? '/sign-in?problem=blocked'
+                : '/sign-in?problem=session',
+          callback,
+        ),
+      ),
   })(request);
 }

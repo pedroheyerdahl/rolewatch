@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-test('the account menu saves an appearance override and can follow the system again', async ({ page }) => {
+test('the account menu saves an appearance override and can follow the system again', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/app');
@@ -43,7 +45,9 @@ test('the account menu keeps workspace Settings separate', async ({ page }) => {
   await page.getByRole('heading', { name: 'Job inbox', exact: true }).click();
   await expect(panel).toBeHidden();
 
-  const settings = page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Settings', exact: true });
+  const settings = page
+    .getByRole('navigation', { name: 'Workspace' })
+    .getByRole('link', { name: 'Settings', exact: true });
   await account.press('Enter');
   await account.press('Shift+Tab');
   await expect(settings).toBeFocused();

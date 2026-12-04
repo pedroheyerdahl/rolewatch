@@ -16,14 +16,24 @@ const paths = {
   skipped: 'm5 5 10 7-10 7Zm13 0v14',
   screenedOut: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-12-3 6 6m0-6-6 6',
   history: 'M3 12a9 9 0 1 1 2.7 6.4M3 6v6h6m3-5v5l3 2',
-  settings: 'M10 3h4l.7 2.5 1.9 1.1 2.6-.7 2 3.5-1.9 1.8v2.2l1.9 1.8-2 3.5-2.6-.7-1.9 1.1L14 22h-4l-.7-2.9-1.9-1.1-2.6.7-2-3.5 1.9-1.8v-2.2L2.8 9.4l2-3.5 2.6.7 1.9-1.1ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
-
+  settings:
+    'M10 3h4l.7 2.5 1.9 1.1 2.6-.7 2 3.5-1.9 1.8v2.2l1.9 1.8-2 3.5-2.6-.7-1.9 1.1L14 22h-4l-.7-2.9-1.9-1.1-2.6.7-2-3.5 1.9-1.8v-2.2L2.8 9.4l2-3.5 2.6.7 1.9-1.1ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
 };
 
 export function WorkspaceIcon({ name }: { name: keyof typeof paths }) {
-  return <svg className="workspace-icon" aria-hidden="true" focusable="false"
-    viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-    strokeLinecap="round" strokeLinejoin="round">
-    <path d={paths[name]} />
-  </svg>;
+  return (
+    <svg
+      className="workspace-icon"
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
 }

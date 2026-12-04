@@ -10,7 +10,10 @@ export const skipReasons = {
 };
 
 export const restoreReasons = {
-  eligible: 'I can work from my location', 'pay-acceptable': 'The compensation works for me',
-  'work-relevant': 'The work is relevant to me', 'skills-sufficient': 'My experience is a good fit',
-  'want-to-consider': "I'd like to consider this role", 'changed-mind': 'I changed my mind',
+  eligible: 'I can work from my location',
+  'pay-acceptable': 'The compensation works for me',
+  'work-relevant': 'The work is relevant to me',
+  'skills-sufficient': 'My experience is a good fit',
+  'want-to-consider': "I'd like to consider this role",
+  'changed-mind': 'I changed my mind',
 };
