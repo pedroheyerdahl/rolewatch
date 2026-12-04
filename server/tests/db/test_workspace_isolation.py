@@ -408,6 +408,31 @@ def test_workspace_upgrade_keeps_the_available_result_for_a_pending_assessment(d
         assert detail['review_question'] == result.get('review_question') and not detail['review_pending']
 
 
+def test_workspace_upgrade_corrects_saved_work_arrangement_stages(disposable_database, monkeypatch):
+    url = "https://example.test/job"
+    legacy = {
+        "outcome": "excluded", "location_scope": "excluded", "screening_stage": "assessment",
+        "reason": "The posting rules out your selected work arrangements.",
+        "evidence": [{"quote": "This role is on-site only.", "fact_ids": [], "source_url": url}],
+    }
+    qualification = {**legacy, "evidence": [{"quote": "Build data pipelines.", "fact_ids": ["work-1"]}]}
+    with monkeypatch.context() as previous:
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:7])  # Through v10.
+        workspace = new_workspace("user_work_arrangement")
+        with store.bind_workspace(workspace):
+            insert_job("opening")
+            with store.db() as conn:
+                for version, result in (("v1", legacy), ("older", qualification)):
+                    conn.execute("""INSERT INTO assessments(version,job_id,state,input,result)
+                                    VALUES (%s,'opening','complete',%s,%s)""",
+                                 (version, Jsonb({"posting": {"url": url}}), Jsonb(result)))
+
+    assert store.migrate_hosted() == 1
+    with store.bind_workspace(workspace), store.db() as conn:
+        saved = {row["version"]: row["result"] for row in conn.execute("SELECT version,result FROM assessments")}
+        assert saved == {"v1": {**legacy, "screening_stage": "eligibility"}, "older": qualification}
+
+
 @pytest.mark.parametrize("legacy_undos", [0, 2])
 def test_workspace_upgrade_uses_recorded_stage_for_legacy_rejections(disposable_database, monkeypatch, legacy_undos):
     version = 'a' * 64
@@ -821,89 +846,52 @@ def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_dat
         assert finished == [run_id]
 
 
-def test_a_blocked_search_does_not_hold_up_the_next_workspace(disposable_database, monkeypatch):
-    from datetime import datetime, timezone
-    from threading import Event
-
-    workspaces = sorted(new_workspace(f'user_{name}') for name in ('alice', 'bob', 'carol'))
-    runs = []
-    for workspace in workspaces:
-        with store.bind_workspace(workspace), store.db() as conn:
-            runs.append(store.enqueue_run(conn, 'live'))
-    slow_run, second_run, third_run = runs
-
-    blocked, release = Event(), Event()
-    completed = []
-
-    def process_run(run):
-        if run['id'] == slow_run:
-            blocked.set()
-            assert release.wait(15)
-        else:
-            completed.append(run['id'])
-
-    monkeypatch.setattr(worker, 'process_run', process_run)
-    now = datetime.now(timezone.utc)
-    with (store.CheckpointPool(4, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=4) as assessments,
-          ThreadPoolExecutor(max_workers=2) as workspaces):
-        dispatcher = worker.PilotDispatcher(assessments, workspaces, checkpoints)
-        slow_turn, second_turn = dispatcher.dispatch(now, tick=0)
-        try:
-            assert blocked.wait(4)
-            assert second_turn.result(timeout=4)
-            assert completed == [second_run]
-            active_turn, third_turn = dispatcher.dispatch(now, tick=1)
-            assert active_turn is slow_turn
-            assert third_turn.result(timeout=4)
-            assert completed == [second_run, third_run]
-            assert not slow_turn.done()
-        finally:
-            release.set()
-            slow_turn.result(timeout=4)
-
-
-def test_pilot_drains_other_work_for_a_final_attempt(disposable_database, monkeypatch):
+def test_final_attempt_does_not_block_other_workspaces(disposable_database, monkeypatch):
     from threading import Event
 
     from tests.search_fixtures import POSTING
 
-    ordinary, final = sorted(new_workspace(f"user_{name}") for name in ("ordinary", "final"))
-    with store.bind_workspace(ordinary), store.db() as conn:
-        store.enqueue_run(conn, "live")
+    slow, final, waiting = sorted(new_workspace(f"user_{name}") for name in ("slow", "final", "waiting"))
+    with store.bind_workspace(slow), store.db() as conn:
+        slow_run = store.enqueue_run(conn, "live")
     with store.bind_workspace(final), store.db() as conn:
         run = store.enqueue_run(conn, "live")
         assert store.version_posting(conn, POSTING, {"facts": [], "languages": []}, run)
+        store.record_presence(conn, "final-retry", [store.posting_id(POSTING)])
         screening_runs.settle_run(conn, run, collected=True)
         conn.execute("UPDATE assessments SET attempts=%s", (screening_runs.MAX_ATTEMPTS - 1,))
+    with store.bind_workspace(waiting), store.db() as conn:
+        waiting_run = store.enqueue_run(conn, "live")
 
-    release = Event()
-    assessed = []
-    monkeypatch.setattr(worker, "process_run", lambda _: release.wait(8))
-    monkeypatch.setattr(worker, "assess_batch", lambda _, tasks, __: assessed.extend(tasks))
+    started, release = Event(), Event()
+    processed = []
+
+    def process_run(run):
+        if run["id"] == slow_run:
+            started.set()
+            assert release.wait(15)
+        processed.append(run["id"])
+
+    monkeypatch.setattr(worker, "process_run", process_run)
+    monkeypatch.setattr(worker, "process_assessment", lambda *_: None)
     now = datetime.now(timezone.utc)
     with (store.CheckpointPool(4, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=4) as assessments,
           ThreadPoolExecutor(max_workers=2) as workspaces):
         dispatcher = worker.PilotDispatcher(assessments, workspaces, checkpoints)
-        running, deferred = dispatcher.dispatch(now, tick=0)
+        slow_turn, final_turn = dispatcher.dispatch(now, tick=0)
         try:
-            with pytest.raises(screening_runs.FinalAttemptPending):
-                deferred.result(timeout=4)
-            assert dispatcher.dispatch(now, tick=1) == (running,)
+            assert started.wait(4)
+            assert final_turn.result(timeout=4)
             with store.bind_workspace(final), store.db() as conn:
-                assert conn.execute("SELECT state,attempts FROM assessments").fetchone() == {
-                    "state": "queued", "attempts": screening_runs.MAX_ATTEMPTS - 1,
-                }
-                queued_run = store.enqueue_run(conn, "live")
+                assert conn.execute("SELECT attempts FROM assessments").fetchone()["attempts"] == screening_runs.MAX_ATTEMPTS
+            active_turn, waiting_turn = dispatcher.dispatch(now, tick=1)
+            assert active_turn is slow_turn
+            assert waiting_turn.result(timeout=4)
+            assert processed == [waiting_run]
+            assert not slow_turn.done()
         finally:
             release.set()
-        assert running.result(timeout=4)
-        (exclusive,) = dispatcher.dispatch(now, tick=2)
-        assert exclusive.result(timeout=4)
-
-    task, = assessed
-    assert task["attempts"] == screening_runs.MAX_ATTEMPTS
-    with store.bind_workspace(final), store.db() as conn:
-        assert conn.execute("SELECT state FROM runs WHERE id=%s", (queued_run,)).fetchone()["state"] == "queued"
+            slow_turn.result(timeout=4)
 
 
 def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, monkeypatch):

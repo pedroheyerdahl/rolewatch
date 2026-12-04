@@ -26,6 +26,9 @@ import { WorkspaceDialog } from './workspace-dialog';
 // Keep in sync with the mobile workspace styles.
 export const MOBILE_WORKSPACE = '(max-width: 760px)';
 
+export type CompanyAction = 'watch' | 'avoid';
+export type JobAction = CompanyAction | 'application' | 'keep' | 'skip' | 'restore';
+
 type UpdateApplication = (
   job: JobDetail,
   status: ApplicationStatus,
@@ -110,6 +113,7 @@ export function SelectedJob({
   id,
   pollInterval,
   busy,
+  pendingAction,
   actionError,
   actionFeedback,
   onClose,
@@ -121,6 +125,7 @@ export function SelectedJob({
   id: string;
   pollInterval: number | false;
   busy: boolean;
+  pendingAction?: JobAction;
   actionError: string;
   onClose: () => void;
   actionFeedback: ReactNode;
@@ -133,7 +138,7 @@ export function SelectedJob({
     version: string,
     status: JobStatus,
   ) => void;
-  onCompanyAction?: (job: JobDetail, action: 'watch' | 'avoid') => void;
+  onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
   const detail = useRef<HTMLElement>(null);
   const {
@@ -168,7 +173,13 @@ export function SelectedJob({
   }, [loadedId]);
 
   return (
-    <aside ref={detail} className="job-detail" aria-label="Job details" tabIndex={job ? 0 : -1}>
+    <aside
+      ref={detail}
+      className="job-detail"
+      aria-label="Job details"
+      tabIndex={job ? 0 : -1}
+      data-pending-action={busy || undefined}
+    >
       {actionError && (
         <div className="error" role="alert">
           {actionError}
@@ -192,6 +203,7 @@ export function SelectedJob({
         <JobPanel
           job={job}
           busy={busy}
+          pendingAction={pendingAction}
           actionFeedback={actionFeedback}
           onKeep={() => onKeep(job)}
           onApplication={onApplication}
@@ -209,6 +221,7 @@ export function SelectedJob({
 function JobPanel({
   job,
   busy,
+  pendingAction,
   actionFeedback,
   onKeep,
   onRestore,
@@ -218,12 +231,13 @@ function JobPanel({
 }: {
   job: JobDetail;
   busy: boolean;
+  pendingAction?: JobAction;
   actionFeedback: ReactNode;
   onKeep: () => void;
   onRestore: (reason: string, id: string, version: string, status: JobStatus) => void;
   onSkip: (reason: string, id: string, version: string, status: JobStatus) => void;
   onApplication: UpdateApplication;
-  onCompanyAction?: (job: JobDetail, action: 'watch' | 'avoid') => void;
+  onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
   const [pending, setPending] = useState<PendingDecision | null>(null);
   const [decisionValue, setDecisionValue] = useState('');
@@ -392,6 +406,7 @@ function JobPanel({
           <>
             <button
               disabled={busy}
+              aria-busy={pendingAction === 'restore' || undefined}
               onClick={() => void onRestore('', job.id, job.version, job.status)}
             >
               Restore to inbox
@@ -414,10 +429,20 @@ function JobPanel({
         )}
         {inReview && (
           <>
-            <button className="quiet" disabled={busy} onClick={() => onApplication(job, SUBMITTED)}>
+            <button
+              className="quiet"
+              disabled={busy}
+              aria-busy={pendingAction === 'application' || undefined}
+              onClick={() => onApplication(job, SUBMITTED)}
+            >
               Mark applied
             </button>
-            <button className="quiet" disabled={busy} onClick={() => prompt('skip')}>
+            <button
+              className="quiet"
+              disabled={busy}
+              aria-busy={pendingAction === 'skip' || undefined}
+              onClick={() => prompt('skip')}
+            >
               Skip
             </button>
           </>
@@ -434,10 +459,20 @@ function JobPanel({
           role="group"
           aria-label={`Company actions for ${job.company}`}
         >
-          <button type="button" disabled={busy} onClick={() => onCompanyAction(job, 'watch')}>
+          <button
+            type="button"
+            disabled={busy}
+            aria-busy={pendingAction === 'watch' || undefined}
+            onClick={() => onCompanyAction(job, 'watch')}
+          >
             Watch company
           </button>
-          <button type="button" disabled={busy} onClick={() => onCompanyAction(job, 'avoid')}>
+          <button
+            type="button"
+            disabled={busy}
+            aria-busy={pendingAction === 'avoid' || undefined}
+            onClick={() => onCompanyAction(job, 'avoid')}
+          >
             Avoid company
           </button>
         </div>
@@ -478,7 +513,12 @@ function JobPanel({
           <b>Before applying</b>
           <p>{job.review_question}</p>
           {needsReview && (
-            <button className="quiet" disabled={busy} onClick={() => void onKeep()}>
+            <button
+              className="quiet"
+              disabled={busy}
+              aria-busy={pendingAction === 'keep' || undefined}
+              onClick={() => void onKeep()}
+            >
               Keep job
             </button>
           )}

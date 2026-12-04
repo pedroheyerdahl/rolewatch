@@ -150,6 +150,13 @@ button:disabled {
   opacity: 0.55;
   cursor: default;
 }
+/* A sibling action can be locked without showing pending feedback. */
+button:disabled:is([data-pending-action], [data-pending-action] *):not(
+    [aria-busy='true'],
+    [data-unavailable]
+  ) {
+  opacity: 1;
+}
 input,
 select,
 textarea,

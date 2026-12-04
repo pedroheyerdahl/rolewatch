@@ -1,6 +1,5 @@
 """Persist search-run and screening transitions for the request and worker paths."""
 from datetime import datetime, timezone
-from enum import Enum, auto
 
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
@@ -84,19 +83,9 @@ def claim_run(conn):
     """).fetchone()
 
 
-class TurnMode(Enum):
-    LOCAL = auto()
-    SHARED = auto()
-    FINAL = auto()
-
-
-class FinalAttemptPending(Exception):
-    """The pilot dispatcher must give this workspace an exclusive turn."""
-
-
-def claim_assessments(conn, *, mode=TurnMode.LOCAL):
+def claim_assessments(conn):
     """Give saved reviews and new postings priority, and claim final attempts alone."""
-    tasks = conn.execute(f"""
+    return conn.execute(f"""
         WITH candidates AS (
             SELECT a.version, a.job_id, a.attempts, a.review IS NULL AS automatic,
                    CASE WHEN a.attempts >= %(max_attempts)s THEN 1 ELSE a.attempts+1 END AS next_attempt,
@@ -108,7 +97,6 @@ def claim_assessments(conn, *, mode=TurnMode.LOCAL):
             LEFT JOIN runs r ON r.id=a.run_id
             WHERE a.state='queued'
               AND (a.attempts < %(max_attempts)s OR ({UNSTARTED_REVIEW}))
-              AND (NOT %(final_only)s OR a.attempts=%(max_attempts)s-1)
               AND (r.state IS DISTINCT FROM 'paused' OR a.review IS NOT NULL)
               AND CASE WHEN a.error=%(budget_deferred)s THEN {SCREENING_CALLS_USED} < %(daily_calls)s
                        ELSE a.retry_at IS NULL OR a.retry_at <= now() END
@@ -119,33 +107,35 @@ def claim_assessments(conn, *, mode=TurnMode.LOCAL):
             FROM candidates
             WINDOW priority AS (ORDER BY automatic,recheck,created_at,version)
         ), batch AS (
-            SELECT *, NOT %(allow_final)s AND first_attempt=%(max_attempts)s AS needs_exclusive
+            SELECT *
             FROM ranked
             WHERE position=1 OR GREATEST(next_attempt,first_attempt) < %(max_attempts)s
         ), claimed AS (
-            UPDATE assessments task SET state='running',attempts=c.next_attempt,retry_at=NULL
+            -- The last attempt is counted when an assessment thread starts it.
+            UPDATE assessments task SET state='running',retry_at=NULL,
+                attempts=CASE WHEN c.next_attempt=%(max_attempts)s THEN c.attempts ELSE c.next_attempt END
             FROM batch c JOIN jobs j ON j.id=c.job_id
             WHERE task.version=c.version AND task.state='queued' AND task.attempts=c.attempts
-              AND NOT c.needs_exclusive
-            RETURNING task.*,
+            RETURNING task.*, c.next_attempt AS attempt,
                 {CANONICAL_JOB} AND j.current_version=task.version AND j.status='Not applied yet'
                 AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS actionable
         )
-        SELECT claimed.* FROM batch c LEFT JOIN claimed USING (version)
-        WHERE c.needs_exclusive OR claimed.version IS NOT NULL
+        SELECT claimed.* FROM batch c JOIN claimed USING (version)
         ORDER BY c.position
     """, {"max_attempts": MAX_ATTEMPTS, "budget_deferred": SCREENING_BUDGET_DEFERRED,
-          "daily_calls": DAILY_SCREENING_CALLS, "batch_size": CONCURRENT_ASSESSMENTS,
-          "allow_final": mode is not TurnMode.SHARED, "final_only": mode is TurnMode.FINAL}).fetchall()
-    # A shared turn sees a final candidate without updating its row.
-    if tasks and tasks[0]["version"] is None:
-        raise FinalAttemptPending
-    return tasks
+          "daily_calls": DAILY_SCREENING_CALLS, "batch_size": CONCURRENT_ASSESSMENTS}).fetchall()
 
 
-def claim_work(conn, *, mode=TurnMode.LOCAL):
-    run = None if mode is TurnMode.FINAL else claim_run(conn)
-    return run, [] if run else claim_assessments(conn, mode=mode)
+def claim_work(conn):
+    run = claim_run(conn)
+    return run, [] if run else claim_assessments(conn)
+
+
+def start_final_attempt(conn, task):
+    return conn.execute(
+        "UPDATE assessments SET attempts=%s WHERE version=%s AND state='running' AND attempts=%s",
+        (task["attempt"], task["version"], task["attempts"]),
+    ).rowcount == 1
 
 
 def recover_work(conn):
@@ -276,8 +266,8 @@ def record_assessment_failure(conn, task, exc):
                         WHERE version=%s AND state='running'""",
                      (error, retry_at, task["version"]))
         return
-    retry = task["attempts"] < MAX_ATTEMPTS
-    delay = _assessment_retry_delay(exc, task["attempts"]) if retry else None
+    retry = task["attempt"] < MAX_ATTEMPTS
+    delay = _assessment_retry_delay(exc, task["attempt"]) if retry else None
     conn.execute(
         """UPDATE assessments SET state=%s,error=%s,retry_at=now()+%s*interval '1 second'
            WHERE version=%s AND state='running'""",

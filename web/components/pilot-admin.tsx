@@ -169,7 +169,7 @@ function InviteUser({
               {invite.error.message}
             </p>
           )}
-          <div className="dialog-actions">
+          <div className="dialog-actions" data-pending-action={invite.isPending || undefined}>
             <button
               type="button"
               className="quiet"
@@ -178,7 +178,11 @@ function InviteUser({
             >
               Cancel
             </button>
-            <button type="submit" disabled={invite.isPending}>
+            <button
+              type="submit"
+              disabled={invite.isPending}
+              aria-busy={invite.isPending || undefined}
+            >
               {invite.isPending
                 ? 'Approving…'
                 : emailOnApproval
@@ -630,6 +634,7 @@ export function PilotAdmin() {
                 {invitations.map(({ email, approved_at, email_sent_at }) => {
                   const isSending = sendingEmails.includes(email);
                   const isCanceling = cancelingEmails.includes(email);
+                  const busy = isSending || isCanceling;
                   const action = email_sent_at ? 'Resend email' : 'Send email';
                   return (
                     <li key={email}>
@@ -637,13 +642,14 @@ export function PilotAdmin() {
                         <span>{email}</span>
                         <small>{email_sent_at ? 'Email sent' : 'Email not sent'}</small>
                       </div>
-                      <div className="pilot-invite-actions">
+                      <div className="pilot-invite-actions" data-pending-action={busy || undefined}>
                         {!data.at_capacity && (
                           <button
                             type="button"
                             className="quiet"
                             aria-label={`${action} to ${email}`}
-                            disabled={isSending || isCanceling}
+                            disabled={busy}
+                            aria-busy={isSending || undefined}
                             onClick={() =>
                               emailInvite.mutate({
                                 email,
@@ -659,7 +665,8 @@ export function PilotAdmin() {
                           type="button"
                           className="quiet"
                           aria-label={`Cancel invite for ${email}`}
-                          disabled={isSending || isCanceling}
+                          disabled={busy}
+                          aria-busy={isCanceling || undefined}
                           onClick={() => {
                             if (window.confirm(`Cancel the pending invitation for ${email}?`)) {
                               cancelInvite.mutate({ email, approved_at });
@@ -723,7 +730,7 @@ export function PilotAdmin() {
                 {change.error.message}
               </p>
             )}
-            <div className="dialog-actions">
+            <div className="dialog-actions" data-pending-action={change.isPending || undefined}>
               <button
                 type="button"
                 className="quiet"
@@ -732,7 +739,11 @@ export function PilotAdmin() {
               >
                 Cancel
               </button>
-              <button type="submit" disabled={change.isPending || !reason.trim()}>
+              <button
+                type="submit"
+                disabled={change.isPending || !reason.trim()}
+                aria-busy={change.isPending || undefined}
+              >
                 {pending.blocked_at ? 'Unblock workspace' : 'Block workspace'}
               </button>
             </div>

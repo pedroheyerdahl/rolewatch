@@ -11,11 +11,13 @@ import pytest
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
 from psycopg import sql
+from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
 from rolewatch import discovery, exa_client, source_http, store, worker
 from rolewatch.config import validate_pilot_limits
 from rolewatch.paid_usage import PaidUsageLimit, invoke_openai, reserve_call
+from tests.search_fixtures import POSTING
 
 
 def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
@@ -321,6 +323,19 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client,
     for workspace_id, row in zip((alice_id, bob_id), (rows["user_alice"], rows["user_bob"])):
         assert row["exa_calls"] == int(allowed[workspace_id])
         assert row["exa_estimated_dollars"] == (0.005 if allowed[workspace_id] else None)
+
+
+def test_job_identity_matching_does_not_block_paid_reservations(disposable_database, monkeypatch, profile):
+    store.migrate_hosted()
+    store.allow_workspace_email("alice@example.test")
+    workspace = store.provision_workspace("user_alice", "alice@example.test")
+    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "1")
+    monkeypatch.setenv("DATABASE_URL", make_conninfo(store.database_url(), options="-clock_timeout=500ms"))
+
+    with store.bind_workspace(workspace), store.db() as conn:
+        run = store.enqueue_run(conn, "live")
+        assert store.ingest_posting(conn, POSTING, profile, run)[1]
+        assert reserve_call("openai")
 
 
 def test_capped_signup_preserves_provider_capacity_for_other_workspaces(pilot_client, token, monkeypatch):

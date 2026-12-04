@@ -25,7 +25,8 @@ from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, pilot
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import queue_tracked_board_rechecks, verify_board_leads
-from .graph import TITLE_TRIAGE_PROMPT, ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
+from .graph import (TITLE_TRIAGE_PROMPT, ScreeningBudgetExhausted, build_graph, screening_call_guard,
+                    screening_result, triage_titles)
 from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
@@ -262,12 +263,6 @@ def process_run(run):
         screening_runs.settle_run(conn, run_id, collected=True)
 
 
-def screening_stage(output):
-    if "assessment" in output:
-        return "assessment"
-    return "eligibility"
-
-
 def process_assessment(task, graph):
     config = {"configurable": {"thread_id": task["version"]}}
     snapshot = graph.get_state(config)
@@ -290,7 +285,7 @@ def process_assessment(task, graph):
             output = graph.invoke(None, config)
             snapshot = graph.get_state(config)
         paused = any(item.interrupts for item in snapshot.tasks)
-    data = {**output["result"], "screening_stage": screening_stage(output)}
+    data = screening_result(output)
     for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
         if key in output:
             data[key] = output[key]
@@ -307,10 +302,14 @@ def assess(task, graph):
         with db() as conn:
             screening_runs.supersede_assessment(conn, task)
         return
+    if task["attempts"] < task["attempt"]:
+        with db() as conn:
+            if not screening_runs.start_final_attempt(conn, task):
+                return
     token = screening_call_guard.set(partial(reserve_screening_call, task["version"]))
     try:
         with context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]):
-            with stage("assessment", attempt=task["attempts"]):
+            with stage("assessment", attempt=task["attempt"]):
                 process_assessment(task, graph)
     except CancelledError:
         return
@@ -460,9 +459,9 @@ def prepare_workspace(checkpoints: CheckpointPool):
     PostgresSaver(checkpoints).setup()
 
 
-def work_once(pool, graph_factory=None, *, mode=screening_runs.TurnMode.LOCAL, ownership=None):
+def work_once(pool, graph_factory=None, *, ownership=None):
     with turn_connection(ownership) as conn:
-        run, tasks = screening_runs.claim_work(conn, mode=mode)
+        run, tasks = screening_runs.claim_work(conn)
     token = screening_call_guard.set(reserve_screening_call)
     try:
         if tasks:
@@ -485,16 +484,14 @@ def work_once(pool, graph_factory=None, *, mode=screening_runs.TurnMode.LOCAL, o
 
 
 def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, tick: float,
-                   checkpoints: CheckpointPool, graph_factory, mode: screening_runs.TurnMode) -> bool:
+                   checkpoints: CheckpointPool, graph_factory) -> bool:
     try:
         with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
             if not state.ready:
                 prepare_workspace(checkpoints)
                 state.ready = True
             check_schedule(state, now, tick)
-            return work_once(pool, graph_factory, mode=mode)
-    except screening_runs.FinalAttemptPending:
-        raise
+            return work_once(pool, graph_factory)
     except Exception:
         event("worker_pass_failed", level="error", workspace_id=str(workspace_id), reason="workspace_pass_failed")
         state.ready = False
@@ -511,22 +508,14 @@ class PilotDispatcher:
         self.states: dict[UUID, WorkerState] = {}
         self.active: dict[UUID, Future[bool]] = {}
         self.last: UUID | None = None
-        self.exclusive: UUID | None = None
 
     def dispatch(self, now: datetime, tick: float) -> tuple[Future[bool], ...]:
         for workspace_id, future in list(self.active.items()):
             if not future.done():
                 continue
-            try:
-                future.result()
-            except screening_runs.FinalAttemptPending:
-                if self.exclusive is None:
-                    self.exclusive = workspace_id
-            else:
-                if self.exclusive == workspace_id:
-                    self.exclusive = None
+            future.result()
             self.active.pop(workspace_id)
-        if len(self.active) >= CONCURRENT_WORKSPACES or (self.exclusive is not None and self.active):
+        if len(self.active) >= CONCURRENT_WORKSPACES:
             return tuple(self.active.values())
 
         with db() as conn:
@@ -534,11 +523,8 @@ class PilotDispatcher:
                 return tuple(self.active.values())
             workspace_ids = {row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL")}
 
-        if self.exclusive not in workspace_ids:
-            self.exclusive = None
         # Resume after the last workspace served so a busy queue can't monopolize a slot.
-        ordered = ([self.exclusive] if self.exclusive is not None else
-                   sorted(workspace_ids, key=lambda item: (self.last is not None and item <= self.last, item)))
+        ordered = sorted(workspace_ids, key=lambda item: (self.last is not None and item <= self.last, item))
         for workspace_id in ordered:
             if len(self.active) >= CONCURRENT_WORKSPACES:
                 break
@@ -549,7 +535,6 @@ class PilotDispatcher:
                 self.active[workspace_id] = self.workspaces.submit(
                     copy_context().run, workspace_turn, workspace_id, state, self.assessments, now, tick,
                     self.checkpoints, self.graph_factory,
-                    screening_runs.TurnMode.FINAL if self.exclusive == workspace_id else screening_runs.TurnMode.SHARED,
                 )
                 self.last = workspace_id
         return tuple(self.active.values())

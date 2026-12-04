@@ -5,7 +5,8 @@ test(
   { tag: '@mobile' },
   async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 740 });
-    await page.route('**/api/schedule', (route) => {
+    const saving = Promise.withResolvers<void>();
+    await page.route('**/api/schedule', async (route) => {
       if (route.request().method() === 'GET')
         return route.fulfill({ json: { mode: 'daily', times: [], timezone: null } });
       const schedule = route.request().postDataJSON();
@@ -14,6 +15,7 @@ test(
         times: ['09:00', '17:30'],
         timezone: 'Europe/Lisbon',
       });
+      await saving.promise;
       return route.fulfill({ json: schedule });
     });
     await page.route('**/api/jobs/metadata?scope=queues&*', (route) =>
@@ -52,6 +54,13 @@ test(
     await page.getByRole('button', { name: 'Add time' }).click();
     await page.getByLabel('Time 2', { exact: true }).fill('17:30');
     await page.getByRole('button', { name: 'Save schedule' }).press('Enter');
+    try {
+      const remove = page.getByRole('button', { name: 'Remove time 2' });
+      await expect(remove).toBeDisabled();
+      await expect(remove).toHaveCSS('opacity', '1');
+    } finally {
+      saving.resolve();
+    }
     await expect(page.getByText('Scheduled daily at 09:00, 17:30.')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,

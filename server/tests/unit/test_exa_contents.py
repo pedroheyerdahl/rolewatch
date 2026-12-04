@@ -77,7 +77,7 @@ def test_shared_transport_preserves_stop_policy_for_search_and_contents(monkeypa
     assert contents_error.value.stop is True
 
 
-def test_link_heavy_contents_batch_fits_the_endpoint_limit(monkeypatch, exa_transport):
+def test_link_heavy_contents_batch_fits_the_endpoint_limit(monkeypatch, exa_transport, capsys):
     from rolewatch import exa
 
     monkeypatch.setenv('EXA_API_KEY', 'fixture')
@@ -95,6 +95,8 @@ def test_link_heavy_contents_batch_fits_the_endpoint_limit(monkeypatch, exa_tran
     exa_transport.body = exa_transport.body.ljust(4_000_001)
     with pytest.raises(exa_client.ContentsResponseTooLarge, match="response exceeded the size limit"):
         exa_client.get_live_pages(urls)
+    events = map(json.loads, capsys.readouterr().out.splitlines())
+    assert [event["outcome"] for event in events if event.get("stage") == "exa_request"] == ["ok"] * 3
 
 
 @pytest.mark.parametrize('body', [b'not json', b'{"error": "unavailable"}'])

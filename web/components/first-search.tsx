@@ -9,12 +9,14 @@ export function FirstSearch({
   status,
   phase,
   busy,
+  pendingAction,
   onRun,
   onDismiss,
 }: {
   status: OnboardingStatus;
   phase?: Run['phase'];
   busy: boolean;
+  pendingAction?: 'first-search' | 'dismiss-setup';
   onRun: () => void;
   onDismiss: () => void;
 }) {
@@ -31,7 +33,11 @@ export function FirstSearch({
           : '';
 
   return (
-    <section className="panel first-search" aria-labelledby="first-search-title">
+    <section
+      className="panel first-search"
+      aria-labelledby="first-search-title"
+      data-pending-action={busy || undefined}
+    >
       <h2 id="first-search-title">Find your first roles</h2>
       <ol className="first-search-steps" role="list" aria-label="First-search steps">
         {steps.map((label, index) => {
@@ -97,7 +103,12 @@ export function FirstSearch({
                 : 'Rolewatch will look for openings that match your search preferences.'}
             </p>
             <div className="first-search-actions">
-              <button type="button" disabled={busy} onClick={onRun}>
+              <button
+                type="button"
+                disabled={busy}
+                aria-busy={pendingAction === 'first-search' || undefined}
+                onClick={onRun}
+              >
                 {retryMessage ? 'Run search again' : 'Run first search'}
               </button>
               {retryMessage && (
@@ -107,7 +118,13 @@ export function FirstSearch({
           </>
         )}
       </div>
-      <button type="button" className="first-search-dismiss" disabled={busy} onClick={onDismiss}>
+      <button
+        type="button"
+        className="first-search-dismiss"
+        disabled={busy}
+        aria-busy={pendingAction === 'dismiss-setup' || undefined}
+        onClick={onDismiss}
+      >
         Dismiss setup
       </button>
     </section>

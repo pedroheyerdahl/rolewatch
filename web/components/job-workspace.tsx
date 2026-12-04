@@ -29,7 +29,7 @@ import {
 } from '../lib/run-state';
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
-import { MOBILE_WORKSPACE, SelectedJob } from './selected-job';
+import { MOBILE_WORKSPACE, SelectedJob, type CompanyAction, type JobAction } from './selected-job';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
 import { FeedbackCheck, RetryAlert } from './workflow-feedback';
 import type { JOB_VIEWS } from './workspace-sidebar';
@@ -224,23 +224,33 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
     isPending: busy,
     variables: action,
   } = useMutation({
-    mutationFn: ({ perform }: { target: string; perform: () => Promise<void> }) => perform(),
+    mutationFn: ({
+      perform,
+    }: {
+      target: string;
+      jobAction?: JobAction;
+      workspaceAction?: 'search' | 'first-search' | 'cancel' | 'undo' | 'dismiss-setup';
+      perform: () => Promise<void>;
+    }) => perform(),
     onMutate: () => {
       clearError();
       setNotice((current) => (current?.undo ? current : null));
     },
     onError: (error) => setError(error.message),
   });
+  const pendingAction = busy ? action?.workspaceAction : undefined;
 
-  const search = () =>
+  const search = (source: 'search' | 'first-search') =>
     runAction({
       target: 'workspace',
+      workspaceAction: source,
       perform: () => startSearch(queryClient),
     });
 
   const cancelRun = (id: string) =>
     runAction({
       target: 'workspace',
+      workspaceAction: 'cancel',
       perform: () =>
         changeSearchRun(queryClient, id, 'cancel', () => {
           setNotice({ text: 'Run cancelled.' });
@@ -250,6 +260,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
   const keep = (job: JobDetail) =>
     runAction({
       target: job.id,
+      jobAction: 'keep',
       perform: async () => {
         try {
           await send(`jobs/${job.id}/review`, 'POST', {
@@ -271,6 +282,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
   ) =>
     runAction({
       target: job.id,
+      jobAction: 'application',
       perform: async () => {
         const recoverFocus = document.activeElement?.matches(':focus-visible');
         try {
@@ -301,9 +313,10 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
       },
     });
 
-  const companyAction = (job: JobDetail, action: 'watch' | 'avoid') =>
+  const companyAction = (job: JobDetail, action: CompanyAction) =>
     runAction({
       target: job.id,
+      jobAction: action,
       perform: async () => {
         if (action === 'watch') {
           const result = await send<
@@ -348,6 +361,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
   ) =>
     runAction({
       target: id,
+      jobAction: action,
       perform: async () => {
         const recoverFocus = document.activeElement?.matches(':focus-visible');
         try {
@@ -379,6 +393,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
     const recoverFocus = document.activeElement?.matches(':focus-visible');
     runAction({
       target: 'workspace',
+      workspaceAction: 'undo',
       perform: async () => {
         try {
           if (undo.kind === 'decision') {
@@ -408,6 +423,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
   const dismissFirstSearch = () =>
     runAction({
       target: 'workspace',
+      workspaceAction: 'dismiss-setup',
       perform: async () => {
         await send('onboarding/dismiss', 'POST', {});
         await queryClient.invalidateQueries({ queryKey: ['run-latest'] });
@@ -482,6 +498,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
   const firstSearchOwnsInbox = showFirstSearch && jobs?.length === 0 && !filtered;
   const checkingFirstSearch =
     runView === 'review' && !filtered && (!summaryLoaded || (needsFirstSearch && jobs === null));
+  const searchUnavailable = !!activeSearch || checkingFirstSearch;
   const activity = activeSearch ? 'Search in progress' : watching ? 'Updates in progress' : '';
   const caughtUp = summaryQuery.isSuccess && !activity;
   const emptyInboxTitle = activity
@@ -500,7 +517,13 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
       <FeedbackCheck />
       <span className="job-feedback-text">{notice.text}</span>
       {notice.undo && (
-        <button className="quiet" disabled={busy} onClick={undo}>
+        <button
+          className="quiet"
+          disabled={busy}
+          data-pending-action={busy || undefined}
+          aria-busy={pendingAction === 'undo' || undefined}
+          onClick={undo}
+        >
           Undo
         </button>
       )}
@@ -516,7 +539,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
           <h1>{jobView.label}</h1>
         </div>
         {queue === 'review' && (
-          <div className="search-toolbar-actions">
+          <div className="search-toolbar-actions" data-pending-action={busy || undefined}>
             {!firstSearchOwnsInbox && (
               <span className={activity ? 'search-activity' : 'sr-only'} role="status">
                 {activity}
@@ -526,8 +549,10 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
               <button
                 id="run-search"
                 className={secondarySearch ? 'quiet' : undefined}
-                disabled={busy || !!activeSearch || checkingFirstSearch}
-                onClick={search}
+                disabled={busy || searchUnavailable}
+                data-unavailable={searchUnavailable || undefined}
+                aria-busy={pendingAction === 'search' || undefined}
+                onClick={() => search('search')}
               >
                 Run search
               </button>
@@ -537,6 +562,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
                 type="button"
                 className="quiet"
                 disabled={busy}
+                aria-busy={pendingAction === 'cancel' || undefined}
                 onClick={() => cancelRun(activeInboxRunId)}
               >
                 Cancel run
@@ -573,7 +599,12 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
           status={onboarding}
           phase={latest?.phase}
           busy={busy}
-          onRun={search}
+          pendingAction={
+            pendingAction === 'first-search' || pendingAction === 'dismiss-setup'
+              ? pendingAction
+              : undefined
+          }
+          onRun={() => search('first-search')}
           onDismiss={dismissFirstSearch}
         />
       )}
@@ -822,6 +853,9 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
                 id={activeSelection.id}
                 pollInterval={watching ? ACTIVE_RUN_POLL_MS : false}
                 busy={busy}
+                pendingAction={
+                  busy && action?.target === activeSelection.id ? action.jobAction : undefined
+                }
                 actionError={action?.target === activeSelection.id ? error : ''}
                 onClose={closeDetails}
                 actionFeedback={showFeedbackInDetails ? actionFeedback : null}
