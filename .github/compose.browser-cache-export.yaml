@@ -1,9 +1,5 @@
 # Publish from main so subsequent PRs can reuse the layers without uploading them.
 services:
-  api:
-    build:
-      cache_to:
-        - type=gha,scope=browser-api,timeout=45s,ignore-error=true
   web:
     build:
       # Retain npm ci from the intermediate build stage.

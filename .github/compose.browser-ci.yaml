@@ -1,9 +1,5 @@
 services:
-  api:
-    build:
-      cache_from:
-        - type=gha,scope=browser-api
   web:
     build:
       cache_from:
-        - type=gha,scope=browser-web
+        - type=gha,scope=browser-web,timeout=15s
