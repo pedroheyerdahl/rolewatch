@@ -14,7 +14,13 @@ const yearOnly = { year: 'numeric' } as const;
 function JobDate({ job, compact }: { job: JobRow; compact: boolean }) {
   const date = job.status_changed_at || job.posted_at || job.found_at;
   if (!date) return null;
-  const label = job.status_changed_at ? 'Status updated' : job.posted_at ? 'Posted' : 'Found';
+  const label = job.status_changed_at
+    ? job.posting_status === 'Closed'
+      ? 'Submitted'
+      : 'Status updated'
+    : job.posted_at
+      ? 'Posted'
+      : 'Found';
   const timestamp = new Date(date);
   const showYear =
     !compact ||
@@ -37,7 +43,7 @@ export function StatusBadge({ job }: { job: JobRow }) {
   const label = job.screened_out
     ? 'Screened out'
     : job.status !== NOT_APPLIED
-      ? jobStatusLabel(job.status)
+      ? jobStatusLabel(job.posting_status === 'Closed' ? job.posting_status : job.status)
       : job.restored
         ? 'Restored'
         : job.review_pending
@@ -50,6 +56,7 @@ export function StatusBadge({ job }: { job: JobRow }) {
       {label === SUBMITTED && <WorkspaceIcon name="check" />}
       {label}
       {closed && ` · ${job.closed_at_stage ?? 'Stage unknown'}`}
+      {job.posting_status === 'Posting closed' && ` · ${job.posting_status}`}
     </span>
   );
 }

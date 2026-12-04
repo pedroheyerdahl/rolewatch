@@ -101,6 +101,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             'Ready to review',
             'Restored',
             'Screened out',
+            'Closed',
             'Incomplete',
             'Unknown',
           ].includes(value),

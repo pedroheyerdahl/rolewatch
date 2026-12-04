@@ -506,6 +506,7 @@ def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch
     assert api_client.get("/api/companies").json()["watched"] == [other]
     first_detail = api_client.get(f"/api/jobs/{first_id}").json()
     assert first_detail["status"] == "Submitted" and not first_detail["has_live_source"]
+    assert first_detail["posting_status"] is None
     assert api_client.get(f"/api/jobs/{second_id}").json()["has_live_source"]
 
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
@@ -520,7 +521,8 @@ def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch
     assert checks == [other["id"]]
 
     assert api_client.post("/api/companies/watch", json={"name": "Fixture", "url": job_url}).json() == board
-    assert not api_client.get(f"/api/jobs/{first_id}").json()["has_live_source"]
+    first_detail = api_client.get(f"/api/jobs/{first_id}").json()
+    assert not first_detail["has_live_source"]
     worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
     assert checks == [other["id"], board["id"]]
     assert api_client.get(f"/api/jobs/{first_id}").json()["has_live_source"]

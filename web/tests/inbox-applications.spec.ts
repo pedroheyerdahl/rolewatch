@@ -51,7 +51,7 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
     outcome: 'plausible',
   };
   const submitted = { ...job, status: 'Submitted', status_changed_at: '2026-11-24T12:00:00Z' };
-  let application: typeof submitted | undefined;
+  let application: (typeof submitted & { posting_status?: 'Closed' }) | undefined;
   let submissionEvent: number | null = 42;
   await page.route('**/api/runs/latest*', (route) =>
     route.fulfill({
@@ -123,6 +123,28 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   await expect(card).toContainText('Submitted');
   await expect(card).not.toContainText('Role · Unclear');
   await expect(detail.getByText('Role · Unclear', { exact: true })).toBeVisible();
+
+  application = { ...submitted, posting_status: 'Closed' };
+  await page.route('**/api/jobs/metadata?*', (route) =>
+    route.fulfill({
+      json: {
+        ...emptyMetadata,
+        facets: {
+          ...emptyMetadata.facets,
+          status: [{ value: 'Closed', count: 1 }],
+        },
+      },
+    }),
+  );
+  await page.reload();
+  await expect(card.getByText('Closed', { exact: true })).toBeVisible();
+  await expect(detail.getByRole('combobox', { name: 'Application stage' })).toHaveValue(
+    'Submitted',
+  );
+  await expect(card.locator('time')).toContainText('Submitted');
+  await page.locator('summary[aria-label="Status"]').click();
+  await page.getByRole('checkbox', { name: /^Closed/ }).click();
+  await expect(page).toHaveURL(/status=Closed/);
 });
 
 test('a pending application update refreshes the job list and open details after navigation', async ({
@@ -168,6 +190,7 @@ test('a pending application update refreshes the job list and open details after
 
 test('records an interview in Applications and keeps the stage when declined', async ({ page }) => {
   let job: typeof pollingJob & {
+    posting_status?: 'Posting closed';
     closed_at_stage: string | null;
     application_event_id: number | null;
   } = { ...pollingJob, closed_at_stage: null, application_event_id: null };
@@ -188,6 +211,7 @@ test('records an interview in Applications and keeps the stage when declined', a
     job = {
       ...job,
       status: update.status,
+      posting_status: update.status === 'Technical interview' ? 'Posting closed' : undefined,
       closed_at_stage: update.closed_at_stage ?? null,
       application_event_id: (job.application_event_id ?? 40) + 1,
     };
@@ -196,7 +220,7 @@ test('records an interview in Applications and keeps the stage when declined', a
 
   await page.goto('/inbox');
   const card = page.getByRole('button', { name: /Data Engineer/ });
-  const status = page.getByRole('combobox', { name: 'Job status' });
+  const status = page.getByRole('combobox', { name: /^(Job status|Application stage)$/ });
   await page.getByRole('button', { name: 'Mark applied' }).click();
   await expect(page.getByText('Application marked submitted', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Applications' }).click();
@@ -204,7 +228,7 @@ test('records an interview in Applications and keeps the stage when declined', a
   await expect(page.getByText('Location and compensation', { exact: true })).toBeVisible();
   await status.selectOption('Technical interview');
   await expect(page.getByText('Application status updated', { exact: true })).toBeVisible();
-  await expect(card).toContainText('Technical interview');
+  await expect(card).toContainText('Technical interview · Posting closed');
   await status.selectOption('Declined');
   const dialog = page.getByRole('dialog', { name: 'Declined by you' });
   const stage = dialog.getByRole('combobox', { name: 'Stage at close' });

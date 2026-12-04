@@ -30,6 +30,7 @@ export type JobRow = {
   outcome: string;
   reason: string;
   status: JobStatus;
+  posting_status: 'Closed' | 'Posting closed' | null;
   skip_reason?: string | null;
   fit: JobFit | null;
   closed_at_stage: ApplicationStage | null;

@@ -183,6 +183,10 @@ Version 12 rewrites each workspace's jobs table to store location scope and
 publication date text for inbox queries. The pre-deploy command commits the
 pilot control schema baseline before upgrading workspace tables.
 
+Version 14 records the last successful listing check separately from watched
+board membership. Previously inactive sources can show a closed posting after
+the next successful check confirms the opening is absent.
+
 Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades
 before removing tables, columns, or values.
