@@ -124,15 +124,6 @@ def _board_index(url):
     raise ValueError("Use a supported company board or a job link from that board, such as Greenhouse, Lever, or Ashby.")
 
 
-def posting_pay_cap(posting):
-    cap = posting.get("salary_cap")
-    if cap:
-        return cap
-    if (legacy := posting.get("salary_usd_max")) is not None:
-        return {"currency": "USD", "annual_maximum": legacy}
-    return None
-
-
 def structured_source_facts(kind, raw):
     """Preserve structured source evidence without equating worksites to hiring areas."""
     facts = {}

@@ -1,4 +1,4 @@
-def test_replay_selects_the_latest_screening_before_each_decision(conn):
+def test_replay_selects_the_latest_retained_screening_before_each_decision(conn):
     from uuid import uuid4
     from psycopg.types.json import Jsonb
     from rolewatch.matcher_replay import REPLAY_ROWS
@@ -21,6 +21,11 @@ def test_replay_selects_the_latest_screening_before_each_decision(conn):
             conn.execute("INSERT INTO assessments(version,job_id,run_id,input,state,result) VALUES (%s,%s,%s,%s,'complete',%s)",
                          (version, job, run, Jsonb({'posting': posting, 'profile': {}, 'mode': 'model'}),
                           Jsonb({'outcome': current_outcome})))
+    retired_run = uuid4()
+    conn.execute("INSERT INTO runs(id,kind,created_at) VALUES (%s,'search','2025-01-20')", (retired_run,))
+    conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
+                    VALUES (%s,%s,%s,'superseded',NULL,'{"outcome":"needs_review"}')""",
+                 (f'{jobs[0][0]}-retired', jobs[0][0], retired_run))
     assert {row['version']: (row['label'], row['stratum']) for row in conn.execute(REPLAY_ROWS)} == {
         f'{jobs[0][0]}-old': ('consider', 'excluded'),
         f'{jobs[1][0]}-old': ('skip', 'inbox'),

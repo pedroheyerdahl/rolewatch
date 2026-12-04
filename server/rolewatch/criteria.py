@@ -60,15 +60,6 @@ class SearchCriteria(BaseModel):
     pay_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     pay_period: Literal["annual", "monthly"] = "annual"
 
-    @model_validator(mode="before")
-    @classmethod
-    def preserve_legacy_pay_currency(cls, data):
-        if isinstance(data, dict) and "pay_currency" not in data and (
-            data.get("salary_minimum") or data.get("salary_target")
-        ):
-            return {**data, "pay_currency": "USD"}
-        return data
-
     @field_validator("salary_minimum", mode="before")
     @classmethod
     def zero_minimum_is_unset(cls, value):

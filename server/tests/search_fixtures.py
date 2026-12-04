@@ -36,7 +36,7 @@ POSTING = {
     "key": "ashby:api.ashbyhq.com:fixture:exact", "title": "AI Engineer", "company": "Fixture",
     "url": "https://jobs.ashbyhq.com/fixture/exact", "location": "Brazil remote",
     "description": "Own production agent workflows.", "salary": "Not disclosed", "countries": ["BR"],
-    "location_scope": "eligible", "salary_usd_max": None, "raw": {"id": "exact"},
+    "location_scope": "eligible", "salary_cap": None, "raw": {"id": "exact"},
 }
 LEADS = [
     {"url": POSTING["url"], "title": "Exact opening", "highlight": "Own production agent workflows."},
@@ -49,7 +49,7 @@ def search_stack(api_client, monkeypatch, search_connections):
     """A real database and API with the network replaced by fixed search and board results."""
 
     assert api_client.put("/api/criteria", json={
-        "residence": "BR", "salary_minimum": 90000, "skills": ["Build production AI systems"],
+        "residence": "BR", "pay_currency": "USD", "salary_minimum": 90000, "skills": ["Build production AI systems"],
     }).status_code == 200
     monkeypatch.setenv("EXA_API_KEY", "stub")
     monkeypatch.setenv("OPENAI_API_KEY", "stub")

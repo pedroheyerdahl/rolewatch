@@ -262,7 +262,7 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     with store.bind_workspace(workspace_id), store.db() as conn:
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)
             VALUES ('private-job','Private title','Example','https://example.test/job','v1',%s,'Not applied yet'),
-                   ('legacy-job','Imported title','Example','https://example.test/imported','v2',%s,'Incomplete')""",
+                   ('imported-job','Imported title','Example','https://example.test/imported','v2',%s,'Stage unknown')""",
                      (Jsonb({}), Jsonb({})))
         first = store.enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='partial', created_at='2026-01-01' WHERE id=%s", (first,))

@@ -105,15 +105,24 @@ def test_cli_rejects_an_unusable_baseline_before_replay(monkeypatch, capsys, ite
     assert "No usable baseline cases" in capsys.readouterr().err
 
 
-def test_replay_reports_zero_usage_for_a_decision_without_provider_calls(monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True], ids=["structured", "legacy"])
+def test_replay_pairs_pay_exclusions_without_provider_calls(monkeypatch, legacy):
     posting = next(posting for posting in screening_postings() if posting["key"] == "lowpay")
+    profile = DEMO_PROFILE
+    if legacy:
+        posting["salary_usd_max"] = posting.pop("salary_cap")["annual_maximum"]
+        profile = {**DEMO_PROFILE, "criteria": {"salary_minimum": 108_000}}
     row = {"version": "v1", "label": "consider", "stratum": "excluded",
-           "input": {"posting": posting, "profile": DEMO_PROFILE}}
+           "input": {"posting": posting, "profile": profile}}
+    original_digest = matcher_replay.digest(row["input"])
+    baseline = {"v1": {**row, "current": "excluded", "input_digest": original_digest}}
     monkeypatch.setattr(matcher_replay, "model_configured", lambda: True)
     monkeypatch.setattr(graph, "invoke_openai", lambda *_args: pytest.fail("Deterministic decision called provider"))
 
-    item, = matcher_replay.replay([row])
+    item, = matcher_replay.replay([row], baseline=baseline)
 
     assert item["current"] == "excluded"
+    assert item["result"]["pay_fit"] == "below_minimum"
+    assert item["input_digest"] == matcher_replay.digest(row["input"]) == original_digest
     assert item["usage"] == {"model_calls": 0, "input_tokens": 0, "output_tokens": 0}
     assert item["cost_usd"] == 0

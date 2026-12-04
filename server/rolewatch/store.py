@@ -19,7 +19,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key, posting_location, posting_pay_cap,
+from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key, posting_location,
                      structured_source_facts, validate_source, with_greenhouse_pay)
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
@@ -50,6 +50,7 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v16.sql",
     schema_v17.migrate,
     MIGRATIONS_DIR / "schema_v18.sql",
+    MIGRATIONS_DIR / "schema_v19.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
@@ -58,13 +59,14 @@ JOB_IDENTITY_LOCK = 111921
 WORKER_HANDOFF_LOCK = 111922
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
+UNKNOWN_APPLICATION_STAGE = "Stage unknown"
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
 TRACKED_BOARD_RECHECK = "tracked"
 UNWATCHED_BOARD_RECHECK = "Unwatched board recheck"
 APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
 RETRYABLE_ASSESSMENT_STATES = ("error", "superseded", "cancelled")
 STATUSES = (
-    "Not applied yet", "Decided not to apply", *APPLIED_STATUSES,
+    "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, UNKNOWN_APPLICATION_STAGE,
 )
 
 # Undo follows the previous decision for the job. Remove both status transitions in each pair.
@@ -469,9 +471,9 @@ def matching_copy(conn, posting):
           AND md5(posting->>'description')=md5(%s)
         ORDER BY (status='Not applied yet'), (status <> ALL(%s)), id""",
         (posting["company"], posting["title"], posting["description"], list(APPLIED_STATUSES)))
-    cap = posting_pay_cap(posting)
+    cap = posting.get("salary_cap")
     for row in rows:
-        other_cap = posting_pay_cap(row["posting"])
+        other_cap = row["posting"].get("salary_cap")
         if cap and other_cap and cap != other_cap:
             continue
         if copy_identity({**row["posting"], "url": row["url"]}) == fingerprint:

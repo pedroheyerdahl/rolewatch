@@ -199,6 +199,9 @@ the next successful check confirms the opening is absent.
 For version 16, stop the previous worker before migrating so its queued budget
 deferrals are picked up by the backfill. Start the updated worker after the upgrade.
 
+If migration 19 reports pending legacy pay assessments, let the previous worker
+finish them before retrying.
+
 Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades
 before removing tables, columns, or values.

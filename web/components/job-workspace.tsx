@@ -20,7 +20,6 @@ import {
   SUBMITTED,
   type ApplicationStage,
   type ApplicationStatus,
-  type JobStatus,
 } from '../lib/job-status';
 import {
   ACTIVE_RUN_PHASES,
@@ -96,15 +95,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       .filter(
         (value) =>
           STATUSES.some((status) => status === value) ||
-          [
-            'Needs review',
-            'Ready to review',
-            'Restored',
-            'Screened out',
-            'Closed',
-            'Incomplete',
-            'Unknown',
-          ].includes(value),
+          ['Needs review', 'Ready to review', 'Restored', 'Screened out', 'Closed'].includes(value),
       ),
   };
   const q = searchParams.get('q') || '';
@@ -370,7 +361,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     reason: string,
     id: string,
     version: string,
-    expected_status: JobStatus,
+    expected_status: ApplicationStatus,
   ) =>
     runAction({
       target: id,

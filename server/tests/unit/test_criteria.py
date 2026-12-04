@@ -38,9 +38,3 @@ def test_search_target_lists_allow_25_items(field):
 def test_search_brief_rejects_invalid_target(settings):
     with pytest.raises(ValueError):
         SearchCriteria(**settings)
-
-
-def test_legacy_pay_keeps_usd_without_adding_a_default_for_new_searches():
-    assert criteria_from({})["pay_currency"] is None
-    assert criteria_from({"criteria": {"salary_minimum": 85000}})["pay_currency"] == "USD"
-    assert criteria_from({"criteria": {"salary_minimum": 85000, "pay_currency": None}})["pay_currency"] is None
