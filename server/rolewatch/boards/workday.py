@@ -8,9 +8,10 @@ from urllib.error import HTTPError
 from urllib.parse import unquote, urlsplit
 
 from .. import source_http
-from .common import Adapter, SITE_SLUG, TENANT, https_parts, pages, plain
 from ..countries import COUNTRIES
 from ..telemetry import event
+from .common import (Adapter, SITE_SLUG, TENANT, add_place_fact, add_source_fact, add_workplace_fact,
+                     https_parts, pages, plain)
 
 _WORKDAY_DOMAIN = "myworkdayjobs.com"
 _WORKDAY_HOST = re.compile(rf"({TENANT})\.wd[0-9]+\.{re.escape(_WORKDAY_DOMAIN)}")
@@ -138,6 +139,41 @@ def _workday_targets(source, exact, *, exact_only, skip_titles=None, known_keys=
     return sorted(targets)
 
 
+def location_fields(info, facts):
+    primary = info.get("location")
+    requisition_location = info.get("jobRequisitionLocation")
+    country = requisition_location.get("country") if isinstance(requisition_location, dict) else None
+    country = country or info.get("country")
+    code, descriptor = (country.get("alpha2Code"), country.get("descriptor")) if isinstance(country, dict) else (None, None)
+    # The country and remote type can describe just the primary worksite.
+    add_place_fact(facts, "worksites", "jobPostingInfo.location, jobRequisitionLocation.country", primary, code or descriptor)
+    country_name = (COUNTRIES["names"].get(code) if isinstance(code, str) else None) or descriptor
+    places = []
+    if isinstance(primary, str) and primary and isinstance(country_name, str) and country_name:
+        if country_name.casefold() not in primary.casefold():
+            primary = f"{primary}, {country_name}"
+    if isinstance(primary, str) and primary.strip():
+        places.append(plain(primary))
+    additional = info.get("additionalLocations") or []
+    for index, label in enumerate(additional):
+        add_place_fact(facts, "worksites", f"jobPostingInfo.additionalLocations[{index}]", label)
+        if isinstance(label, str) and label.strip():
+            places.append(plain(label))
+    remote_type = info.get("remoteType")
+    scope = {"scope": "primary_worksite"} if additional else {}
+    add_workplace_fact(facts, "jobPostingInfo.remoteType", remote_type, **scope)
+    workplace = {"partially remote": "Hybrid", "hybrid": "Hybrid", "on-site": "OnSite", "onsite": "OnSite",
+                 "remote": "Remote", "fully remote": "Remote"}.get(str(remote_type).casefold())
+    return places, workplace if len(places) <= 1 else None
+
+
+def posting_fields(raw):
+    facts = {}
+    add_source_fact(facts, "employment", "timeType", raw.get("timeType"))
+    places, workplace = location_fields(raw["jobPostingInfo"], facts)
+    return {**raw, "place_labels": places, "screening_locations": places, "workplaceType": workplace}, facts
+
+
 def _workday_detail(source, path):
     board = source["url"][:-len("/jobs")]
     parts = urlsplit(board)
@@ -166,21 +202,9 @@ def _workday_detail(source, path):
     job_id, description = info.get("jobReqId"), info.get("jobDescription")
     if not job_id or not info.get("title") or not description:
         raise ValueError("Workday posting lacks an ID, title or description")
-    primary = info.get("location")
-    # Workday's country describes the primary job location, not the additional options.
-    country = (info.get("jobRequisitionLocation") or {}).get("country") or info.get("country") or {}
-    country_name = COUNTRIES["names"].get(country.get("alpha2Code")) or country.get("descriptor")
-    if primary and country_name and country_name.casefold() not in primary.casefold():
-        primary = f"{primary}, {country_name}"
-    locations = [primary, *(info.get("additionalLocations") or [])]
-    places = [plain(value) for value in locations if isinstance(value, str) and value.strip()]
-    workplace = {"partially remote": "Hybrid", "hybrid": "Hybrid", "on-site": "OnSite", "onsite": "OnSite",
-                 "remote": "Remote", "fully remote": "Remote"}.get(str(info.get("remoteType", "")).casefold())
     return {"jobPostingInfo": info, "id": str(job_id), "title": info["title"], "url": public_url,
             "company": data.get("hiringOrganization"),
             "applyUrl": public_url + "/apply", "description": description,
-            "place_labels": places, "screening_locations": places,
-            "workplaceType": workplace if len(places) <= 1 else None,
             "first_published": info.get("startDate"), "timeType": info.get("timeType")}
 
 

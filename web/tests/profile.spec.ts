@@ -10,39 +10,41 @@ const resumeText = {
 
 const previewURL = '**/api/profile/resume/preview';
 
-test('other experience wraps long entries on phones and saves multiline edits', async ({
-  page,
-}) => {
-  const text =
-    'Built and maintained a data platform that supported finance, product analytics, and reporting across several teams. Wrote the migration plan and ran the rollout.';
-  const edited = `${text}\nDocumented the new workflows.`;
-  await page.setViewportSize({ width: 390, height: 844 });
+test('lets users edit and remove older screening notes', async ({ page }) => {
+  let facts = [{ id: 'manual-example', text: 'Volunteered at a food bank.' }];
   await page.route('**/api/profile', (route) => {
-    const saved = route.request().method() === 'PUT';
-    return route.fulfill({
-      json: {
-        facts: saved ? route.request().postDataJSON().facts : [{ id: 'manual-example', text }],
-        languages: [],
-      },
-    });
+    if (route.request().method() === 'PUT') facts = route.request().postDataJSON().facts;
+    return route.fulfill({ json: { facts, languages: [] } });
   });
   await page.goto('/settings');
-  const summary = page.getByText('Other experience (1)', { exact: true });
-  await summary.click();
-  const experience = summary.locator('..').getByRole('textbox');
-  await expect(experience).toHaveValue(text);
-  await expect
-    .poll(() =>
-      experience.evaluate(
-        (field) =>
-          field.scrollWidth <= field.clientWidth && field.scrollHeight <= field.clientHeight,
-      ),
-    )
-    .toBe(true);
-  await experience.fill(edited);
-  await page.getByRole('button', { name: 'Save profile' }).click();
+  const section = page.getByText('Older screening notes', { exact: true });
+  const note = page.getByRole('textbox', { name: 'Screening note 1', exact: true });
+  await expect(section).toBeVisible();
+  await expect(note).toBeHidden();
+  await section.click();
+  await note.fill('Built a website for a food bank.');
+  const save = page.getByRole('button', { name: 'Save profile' });
+  await save.click();
   await expect(page.getByText('Profile saved.')).toBeVisible();
-  await expect(experience).toHaveValue(edited);
+  expect(facts).toEqual([{ id: 'manual-example', text: 'Built a website for a food bank.' }]);
+
+  await page.getByRole('button', { name: 'Remove screening note 1' }).click();
+  await save.click();
+  await expect(page.getByText('Profile saved.')).toBeVisible();
+  await expect(section).toHaveCount(0);
+  expect(facts).toEqual([]);
+});
+
+test('reveals a missing role title when saving a collapsed work history item', async ({ page }) => {
+  await page.route('**/api/profile', (route) =>
+    route.fulfill({ json: { facts: [], languages: [], work_history: [] } }),
+  );
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Add role' }).click();
+  const title = page.getByLabel('Role title');
+  await expect(title).toBeHidden();
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await expect(title).toBeFocused();
 });
 
 async function mockResumePreview(page: Page) {
@@ -97,8 +99,15 @@ test('shows résumé save progress and keeps the selected file when review is ca
 }) => {
   const message = 'Keep at most 40 entries in each résumé section.';
   const { promise: saving, resolve: releaseSave } = Promise.withResolvers<void>();
+  const role = {
+    id: 'saved-role',
+    title: 'Staff Engineer',
+    company: 'Example Co',
+    period: '',
+    responsibilities: [],
+  };
   await page.route('**/api/profile', (route) =>
-    route.fulfill({ json: { facts: [], languages: [] } }),
+    route.fulfill({ json: { facts: [], languages: [], work_history: [role] } }),
   );
   await page.route('**/api/profile/resume', async (route) => {
     await saving;
@@ -106,6 +115,9 @@ test('shows résumé save progress and keeps the selected file when review is ca
   });
   await mockResumePreview(page);
   await page.goto('/settings');
+  const summary = page.getByText('Staff Engineer · Example Co', { exact: true });
+  await summary.click();
+  await expect(page.getByLabel('Role title')).toBeVisible();
   const language = page.getByRole('textbox', { name: 'Add a language' });
   await language.fill('Japanese');
   await page.getByLabel('Choose résumé').setInputFiles(resumeText);
@@ -130,6 +142,8 @@ test('shows résumé save progress and keeps the selected file when review is ca
   await expect(error).toHaveClass(/\berror\b/);
   await expect(submit).toHaveAccessibleDescription(message);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(summary).toBeVisible();
+  await expect(page.getByLabel('Role title')).toBeHidden();
   await expect(page.getByLabel('Choose another résumé')).toBeVisible();
   await expect(page.getByText('resume.txt', { exact: true })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: message })).toHaveCount(0);
@@ -269,15 +283,17 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
     await expect(removePython).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await removePython.click();
     await expect(pythonChip).toHaveCount(0);
-    await expect(
-      page
-        .getByRole('region', { name: 'Work history' })
-        .getByRole('group', { name: 'Staff Engineer', exact: true }),
-    ).toBeVisible();
+    const history = page.getByRole('region', { name: 'Work history' });
+    const roleSummary = history.getByText('Staff Engineer · Example Co', { exact: true });
+    const responsibilities = history.getByLabel('Responsibilities');
+    const company = history.getByLabel('Company');
     await page.getByRole('button', { name: 'Save to profile' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Résumé imported.' })).toBeVisible();
-    const role = page.getByRole('group', { name: 'Staff Engineer', exact: true });
-    await expect(role.getByLabel('Responsibilities')).toHaveValue(experience);
+    await expect(roleSummary).toBeVisible();
+    await expect(responsibilities).toBeHidden();
+    await roleSummary.press('Enter');
+    await expect(responsibilities).toBeVisible();
+    await expect(responsibilities).toHaveValue(experience);
     await expect(page.getByRole('button', { name: 'Remove Qdrant', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Remove Python', exact: true })).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Education' }).getByLabel('School')).toHaveValue(
@@ -288,11 +304,13 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
     ).toHaveValue('AWS Solutions Architect');
     const saveProfile = page.getByRole('button', { name: 'Save profile' });
     await expect(saveProfile).toBeEnabled();
-    await role.getByLabel('Company').fill('Example Co Ltd');
+    await company.fill('Example Co Ltd');
     await saveProfile.click();
     await expect(page.getByText('Profile saved.')).toBeVisible();
     await page.goto('/settings?onboarding=1');
-    await expect(role.getByLabel('Company')).toHaveValue('Example Co Ltd');
+    await history.getByText('Staff Engineer · Example Co Ltd', { exact: true }).click();
+    await expect(company).toBeVisible();
+    await expect(company).toHaveValue('Example Co Ltd');
   } finally {
     const restored = await request.put('/api/profile', { data: { ...emptyProfile, ...initial } });
     expect(restored.ok()).toBe(true);
@@ -334,11 +352,20 @@ test('reviews résumé source text and saves the edited rewrite for search', asy
     buffer: Buffer.from(original),
   });
   await page.getByRole('button', { name: 'Autofill profile' }).click();
-  const review = page.getByRole('group', { name: role.title, exact: true });
+  const review = page.getByRole('region', { name: 'Work history' });
+  await review.getByText(`${role.title} · ${role.company}`, { exact: true }).click();
   await expect(review.getByLabel('Responsibilities')).toHaveValue(rewrite);
   await review.getByText('Original résumé wording').click();
   await expect(review.getByText(original)).toBeVisible();
   await review.getByLabel('Responsibilities').fill(edited);
+  await page.getByRole('link', { name: 'Search preferences', exact: true }).click();
+  await page.getByRole('link', { name: 'Profile', exact: true }).click();
+  const summary = review.getByText(`${role.title} · ${role.company}`, { exact: true });
+  await expect(summary).toBeVisible();
+  await expect(review.getByLabel('Responsibilities')).toBeHidden();
+  await summary.click();
+  await expect(review.getByLabel('Responsibilities')).toBeVisible();
+  await expect(review.getByLabel('Responsibilities')).toHaveValue(edited);
   const save = page.waitForRequest(
     (request) => new URL(request.url()).pathname === '/api/profile/resume',
   );

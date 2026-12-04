@@ -296,8 +296,11 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
 
     labels = ["Hybrid, United States", "Remote, Brazil"]
     posting = {**POSTING, "key": "workday:fixture:mixed", "location": " | ".join(labels),
+               "url": "https://fixture.wd1.myworkdayjobs.com/Careers/job/Engineer_JR1",
                "location_evidence": " | ".join(labels), "location_scope": "excluded",
-               "raw": {"place_labels": labels, "screening_locations": [labels[1]]}}
+               "raw": {"place_labels": labels, "screening_locations": [labels[1]], "jobPostingInfo": {
+                   "location": labels[0], "country": {"alpha2Code": "US"},
+                   "additionalLocations": [labels[1]], "remoteType": "Hybrid"}}}
     profile = {"criteria": {"residence": "US"}, "languages": [], "facts": []}
     run = enqueue_run(conn, "live")
     assert version_posting(conn, posting, profile, run)
@@ -305,6 +308,9 @@ def test_rescreen_preserves_mixed_workday_locations_for_the_assessment(conn):
     assert saved["location"] == posting["location"]
     assert saved["location_evidence"] == "Remote, Brazil"
     assert saved["location_scope"] == "unknown"
+    assert saved["source_facts"]["workplace"] == [
+        {"source": "jobPostingInfo.remoteType", "value": "hybrid", "scope": "primary_worksite"},
+    ]
     assert facts_gate(saved, profile) is None
 
 
@@ -855,14 +861,16 @@ def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(
     ranges = [{"min_cents": 10000000, "max_cents": 12000000, "currency_type": "USD"}]
     calls = []
 
-    def fetch(url, *, timeout, max_bytes):
-        assert (timeout, max_bytes) == (5, 2_000_000)
+    def fetch(url, **options):
+        if url == board["url"] + "?content=true":
+            return {"jobs": [raw, other]}
+        assert options == {"timeout": 5, "max_bytes": 2_000_000}
         calls.append(url)
         if len(calls) > 1:
             raise TimeoutError("detail unavailable")
-        return {"id": raw["id"], "pay_input_ranges": ranges}
+        return {"id": raw["id"], "title": "Detail title", "pay_input_ranges": ranges}
 
-    monkeypatch.setattr(worker, "collect", lambda source, **_: [collector._normalize(source, row) for row in (raw, other)])
+    monkeypatch.setattr(worker, "collect", collector.collect)
     monkeypatch.setattr(worker, "triage_titles", lambda *_: {"Sales Manager"})
     monkeypatch.setattr(source_http, "fetch_json", fetch)
 
@@ -876,6 +884,7 @@ def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(
         versions.append(saved["version"])
         posting = saved["input"]["posting"]
         assert posting["url"] == raw["absolute_url"]
+        assert posting["title"] == raw["title"]
         assert posting["workplace"] == "remote" and posting["salary_cap"] is None
         assert "raw" not in posting
         if revision.startswith("2026-12-02"):

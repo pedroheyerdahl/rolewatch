@@ -293,16 +293,18 @@ def test_public_detail_adapters_preserve_remote_brazil_exceptions(monkeypatch):
     assert "Remote worldwide except Brazil" in opening["location_evidence"]
 
 
-@pytest.mark.parametrize(("place", "country", "extra", "remote_type", "workplace"), [
-    ("Warsaw, Poland", "PL", [], None, None),
-    ("India, Bengaluru", "IN", [], None, None),
-    ("California - San Francisco", "US", [], None, None),
-    ("Liverpool Office Hub", "GB", [], "Partially Remote", "hybrid"),
-    ("Warsaw", "PL", ["Remote, Brazil"], "Hybrid", None),
-    ("São Paulo", "BR", [], "Partially Remote", "hybrid"),
-    ("Remote", None, [], None, None),
+@pytest.mark.parametrize(("place", "country", "extra", "remote_type", "workplace", "display_location"), [
+    ("Warsaw, Poland", "PL", [], None, None, "Warsaw, Poland"),
+    ("India, Bengaluru", "IN", [], None, None, "India, Bengaluru"),
+    ("California - San Francisco", "US", [], None, None, "California - San Francisco, United States"),
+    ("Liverpool Office Hub", "GB", [], "Partially Remote", "hybrid", "Liverpool Office Hub, United Kingdom"),
+    ("Warsaw", "PL", ["Remote, Brazil"], "Hybrid", None, "Warsaw, Poland | Remote, Brazil"),
+    ("São Paulo", "BR", [], "Partially Remote", "hybrid", "São Paulo, Brazil"),
+    ("Remote", None, [], None, None, "Remote"),
 ])
-def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, country, extra, remote_type, workplace):
+def test_workday_country_and_remote_options_reach_screening(
+    monkeypatch, place, country, extra, remote_type, workplace, display_location,
+):
     from rolewatch.graph import facts_gate
 
     url = "https://test.wd3.myworkdayjobs.com/Careers/job/Engineer_JR1234"
@@ -310,11 +312,18 @@ def test_workday_country_and_remote_options_reach_screening(monkeypatch, place, 
     monkeypatch.setattr(workday, "fetch_json", lambda _: {"jobPostingInfo": {
         "jobReqId": "JR1234", "title": "Engineer", "jobDescription": "Build systems.", "location": place,
         "jobRequisitionLocation": {"country": {"alpha2Code": country}}, "remoteType": remote_type,
-        "additionalLocations": extra}})
+        "additionalLocations": extra, "timeType": "Full time"}})
     opening, = collector.collect(board, exact_urls=[url])
-    assert opening["workplace"] == workplace and place in opening["location_evidence"]
+    assert opening["workplace"] == workplace
+    assert opening["location"] == opening["location_evidence"] == display_location
     assert opening["raw"]["jobPostingInfo"]["jobRequisitionLocation"]["country"]["alpha2Code"] == country
-    assert opening["source_facts"]["worksites"][0]["value"].get("country") == country
+    primary_worksite = {"label": place}
+    if country:
+        primary_worksite["country"] = country
+    assert opening["source_facts"]["worksites"][0] == {
+        "source": "jobPostingInfo.location, jobRequisitionLocation.country", "value": primary_worksite,
+    }
+    assert opening["source_facts"]["employment"] == [{"source": "timeType", "value": "Full time"}]
     if extra:
         assert opening["source_facts"]["worksites"][1]["value"]["label"] == extra[0]
         assert opening["source_facts"]["workplace"] == [
