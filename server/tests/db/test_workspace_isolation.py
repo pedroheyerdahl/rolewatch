@@ -644,11 +644,18 @@ def test_company_watch_block_isolation(pilot_client, pilot_accounts):
 
 def test_job_application_isolation(pilot_client, pilot_accounts):
     alice, bob = pilot_accounts
-    for subject in ('user_alice', 'user_bob'):
+    for subject, target_level in (('user_alice', 'senior'), ('user_bob', 'mid')):
         with workspace_scope(subject):
             insert_job('same-opening')
+            with store.db() as conn:
+                store.save_profile(conn, {**store.profile_data(conn), 'criteria': {'target_levels': [target_level]}})
+                conn.execute("""INSERT INTO assessments(version,job_id,state,input,result)
+                             VALUES ('v1','same-opening','complete','{}',%s)""",
+                             (Jsonb({'role_level': {'level': 'senior', 'quote': 'Senior role.'}}),))
             if subject == 'user_alice':
                 insert_job('alice-only')
+    assert pilot_client.get('/api/jobs/same-opening', headers=alice).json()['role_level']['matches_target'] is True
+    assert pilot_client.get('/api/jobs/same-opening', headers=bob).json()['role_level']['matches_target'] is False
     assert pilot_client.get('/api/jobs/alice-only', headers=bob).status_code == 404
     assert pilot_client.put('/api/jobs/alice-only/application', headers=bob, json={'status': 'Rejected'}).status_code == 404
     for subject, headers, status in [('user_alice', alice, 'Submitted'), ('user_bob', bob, 'Interviewing')]:

@@ -28,7 +28,7 @@ from .web_postings import public_url, registrable_domain
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
-POLICY = "2026-12-published-job-location"
+POLICY = "2026-12-role-level-preference"
 WORKSPACE_BASELINE_VERSION = 4
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 WORKSPACE_MIGRATIONS = (
