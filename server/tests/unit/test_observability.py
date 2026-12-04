@@ -1,10 +1,11 @@
 from contextlib import nullcontext
 import json
 from unittest.mock import Mock
+from urllib.error import HTTPError
 
 import httpx
 from fastapi.testclient import TestClient
-from openai import APITimeoutError, ContentFilterFinishReasonError
+from openai import APITimeoutError, ContentFilterFinishReasonError, RateLimitError
 from psycopg import OperationalError
 import pytest
 
@@ -99,6 +100,12 @@ def test_database_failure_logs_reason_and_hides_connection_details(monkeypatch, 
 
 @pytest.mark.parametrize(("error", "cause", "level", "outcome", "reason"), [
     (RuntimeError("Model call failed"), TimeoutError("private provider detail"), "error", "error", "timeout"),
+    (RateLimitError("private provider detail", response=httpx.Response(
+        429, request=httpx.Request("POST", "https://api.openai.com/v1/responses")),
+        body={"code": "insufficient_quota"}), None, "error", "error", "openai_billing"),
+    (RuntimeError("Model call failed"), HTTPError("https://api.exa.ai/search?private-query", 402,
+                                                "private provider detail", {}, None),
+     "error", "error", "exa_billing"),
     (WorkspaceBlocked(), None, "info", "deferred", None),
 ])
 def test_model_stage_logs_safe_outcome_with_run_id(capsys, error, cause, level, outcome, reason):
@@ -107,6 +114,7 @@ def test_model_stage_logs_safe_outcome_with_run_id(capsys, error, cause, level, 
 
     logs = capsys.readouterr().out
     assert "private provider detail" not in logs
+    assert "private-query" not in logs
     event = json.loads(logs)
     assert event["stage"] == "model_call"
     assert event["run_id"] == "test-run"

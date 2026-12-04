@@ -4,12 +4,13 @@ from datetime import datetime, timezone
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from .paid_usage import PaidUsageLimit
+from .config import DAILY_SCREENING_CALLS
+from .paid_usage import ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .source_http import retry_after_seconds
-from .store import (TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, enqueue_run,
+from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, enqueue_run,
                     screening_profile, version_posting)
-from .telemetry import ERROR_DETAIL_LIMIT, event
+from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
 # The previous API could queue a saved answer without resetting its screening attempts.
@@ -140,6 +141,11 @@ def recover_work(conn):
                      error='Worker stopped repeatedly on this assessment'
                      WHERE {exhausted}""", (MAX_ATTEMPTS,))
     assessments = conn.execute("UPDATE assessments SET state='queued' WHERE state='running'").rowcount
+    # A new worker can have a higher allowance than the one that deferred this work.
+    conn.execute(f"""UPDATE assessments SET retry_at=NULL,budget_deferred=false,error=NULL
+                     WHERE state='queued' AND budget_deferred AND retry_at>now() AND error IN (%s,%s)
+                       AND COALESCE((SELECT used FROM screening_usage WHERE day={SCREENING_DAY}), 0)<%s""",
+                 (ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, DAILY_SCREENING_CALLS))
     for run in affected_runs:
         settle_run(conn, run["id"])
     event("worker_recovered", recovered_runs=runs, recovered_assessments=assessments)
@@ -227,7 +233,7 @@ def _lock_assessment_run(conn, task):
         conn.execute("SELECT id FROM runs WHERE id=%s FOR UPDATE", (task["run_id"],))
 
 
-def record_assessment_result(conn, task, data, *, paused):
+def record_assessment_result(conn, task, data, *, paused, issues=()):
     _lock_assessment_run(conn, task)
     # A paused assessment can predate the saved location while the user finishes reviewing it.
     changed = conn.execute("""UPDATE assessments SET state=%s, error=NULL,
@@ -235,6 +241,12 @@ def record_assessment_result(conn, task, data, *, paused):
                                   ELSE '{}'::jsonb END) || %s WHERE version=%s AND state='running'""",
                            ("review" if paused else "complete", Jsonb(data), task["version"])).rowcount
     if changed and task["run_id"]:
+        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR}.intersection(issues)):
+            receipt = {"id": f"screening:{category}", "name": "Screening follow-up", "stage": "screening",
+                       "state": "partial", "category": category}
+            conn.execute("""UPDATE runs SET sources=sources || %s
+                            WHERE id=%s AND state IN ('screening','paused') AND NOT sources @> %s""",
+                         (Jsonb([receipt]), task["run_id"], Jsonb([{"id": receipt["id"]}])))
         settle_run(conn, task["run_id"])
 
 
@@ -248,12 +260,21 @@ def supersede_assessment(conn, task):
 
 def record_assessment_failure(conn, task, exc):
     _lock_assessment_run(conn, task)
+    if task['run_id'] and task['review'] is None and failure_reason(exc) == OPENAI_QUOTA_ERROR:
+        paused = conn.execute("""UPDATE runs SET state='paused',error=%s
+            WHERE id=%s AND state IN ('screening','paused')
+              AND EXISTS (SELECT FROM assessments WHERE version=%s AND state='running')""",
+                              (OPENAI_QUOTA_ERROR, task['run_id'], task['version'])).rowcount
+        if paused:
+            conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=NULL
+                            WHERE version=%s""", (task['version'],))
+            return
     budget_deferred = isinstance(exc, PaidUsageLimit)
     if budget_deferred or isinstance(exc, WorkspaceBlocked):
         retry_at = exc.retry_at if budget_deferred else None
         conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s
                         WHERE version=%s AND state='running'""",
-                     (str(exc), retry_at, budget_deferred, task["version"]))
+                     (exc.reason if budget_deferred else str(exc), retry_at, budget_deferred, task["version"]))
         return
     retry = task["attempt"] < MAX_ATTEMPTS
     delay = _assessment_retry_delay(exc, task["attempt"]) if retry else None

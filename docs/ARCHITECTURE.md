@@ -66,7 +66,7 @@ Watched boards batch unseen titles against the Search Brief and cache decisions 
 
 Collection uses the latest saved profile when it checks an opening. For an opening awaiting a decision, changes to the posting, profile, search preferences, policy, or model configuration can queue a new assessment. A full search also rechecks up to 100 open, automatically assessed inbox jobs under an older policy, even if discovery does not find those jobs again. The inbox labels and keeps the previous result visible while a recheck is pending, failed, or cancelled. A screening answer applies to the current assessment. Application decisions have their own history.
 
-Each workspace can make up to 2,000 screening model calls per UTC day, including title triage, follow-ups, and retries. Shared provider limits can reduce the available calls further. At the screening limit, known openings still refresh, untriaged new titles wait for the next board refresh, and Search runs shows when deferred assessments can resume. Users can pause screening for a run while in-flight checks finish, then resume or cancel it from Search runs. If the main assessment used the last call, it can finish with pay unconfirmed.
+Each workspace has a daily screening allowance for title triage, follow-ups, and retries. See [pilot usage](OPERATIONS.md#pilot-access-and-usage) for the cap. At the screening limit, known openings still refresh, untriaged new titles wait for the next board refresh, and Search runs shows when deferred assessments can resume. Users can pause screening for a run while in-flight checks finish, then resume or cancel it from Search runs. If the main assessment used the last call, it can finish with pay unconfirmed.
 
 ## Service boundaries
 

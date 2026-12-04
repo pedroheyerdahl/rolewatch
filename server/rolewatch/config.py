@@ -4,7 +4,7 @@ import os
 
 RESUME_REVIEW_MODEL = "openai:gpt-6-luna"
 SEARCH_MODEL = "openai:gpt-6.1-terra"
-DAILY_SCREENING_CALLS = 2_000
+DAILY_SCREENING_CALLS = 2_500  # Per workspace, per UTC day.
 
 DISCOVERY_MAX_SEARCHES = 24
 DISCOVERY_SEARCHES_PER_STEP = 2

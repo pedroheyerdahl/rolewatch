@@ -17,7 +17,7 @@ from .employer import research
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .resume import profile_facts
 from .screening_facts import posting_language, published_cap, quoted_annual_maximum
-from .telemetry import event, stage
+from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
 screening_call_guard = ContextVar("screening_call_guard", default=None)
 ARRANGEMENT_CONFLICT_REASON = "The posting rules out your selected work arrangements."
@@ -387,9 +387,10 @@ def evaluate(state: State):
                     pay_gate = below_minimum(maximum, minimum, assessment.pay.quote, posting["url"])
             except PaidUsageLimit:
                 screening_issues.append("pay_confirmation_deferred")
-            except (APIError, ValueError):
-                event("pay_confirmation_unavailable", level="warn", reason="model_or_validation_failed")
-                screening_issues.append("pay_confirmation_unavailable")
+            except (APIError, ValueError) as error:
+                reason = failure_reason(error)
+                event("pay_confirmation_unavailable", level="warn", reason=reason)
+                screening_issues.append(OPENAI_QUOTA_ERROR if reason == OPENAI_QUOTA_ERROR else "pay_confirmation_unavailable")
     payroll_gate = None
     if (criteria["residence"] and criteria["exclude_local_payroll"] and (quote := assessment.local_payroll_quote)
             and len(quote.strip()) >= 5 and quote in posting["description"]):
@@ -455,12 +456,12 @@ def check_eligibility(state: State):
     need_remote, need_employer = eligibility_gaps(state["result"], criteria)
     if not country:
         return {}
-    external, research_unavailable = research(posting, country, need_remote=need_remote, need_employer=need_employer,
-                                              employer_name=state.get("employer_name"),
-                                              work_arrangements=criteria["work_arrangements"])
+    external, research_issue = research(posting, country, need_remote=need_remote, need_employer=need_employer,
+                                        employer_name=state.get("employer_name"),
+                                        work_arrangements=criteria["work_arrangements"])
     screening_issues = list(state.get("screening_issues", ()))
-    if research_unavailable:
-        screening_issues.append("employer_research_unavailable")
+    if research_issue:
+        screening_issues.append(research_issue)
     updates = {"screening_issues": screening_issues}
     if not external:
         return updates
@@ -484,9 +485,10 @@ def check_eligibility(state: State):
         updates["result"] = eligibility_result(state["assessment"], eligibility, criteria, sources)
     except PaidUsageLimit:
         screening_issues.append("eligibility_followup_deferred")
-    except (APIError, ValueError):
-        event("eligibility_followup_unavailable", level="warn", reason="model_or_validation_failed")
-        screening_issues.append("eligibility_followup_unavailable")
+    except (APIError, ValueError) as error:
+        reason = failure_reason(error)
+        event("eligibility_followup_unavailable", level="warn", reason=reason)
+        screening_issues.append(OPENAI_QUOTA_ERROR if reason == OPENAI_QUOTA_ERROR else "eligibility_followup_unavailable")
     # In-flight checkpoint writes store running usage totals.
     return {**updates, **{key: state.get(key, 0) + count for key, count in usage.items()}}
 
