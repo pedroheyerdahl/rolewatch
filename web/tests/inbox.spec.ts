@@ -513,22 +513,50 @@ test('Escape closes the innermost filter menu and restores focus', async ({ page
   await expect(title).toBeHidden();
 });
 
-test('the title facet displays and filters the original title', async ({ page }) => {
+test('the title facet recovers after metadata fails and keeps cached options', async ({ page }) => {
   await mockJobWithVerdicts(page);
-  await page.route('**/api/jobs/metadata?*', (route) =>
-    route.fulfill({
+  const firstResponse = Promise.withResolvers<void>();
+  let metadataUnavailable = true;
+  const metadataError = 'Inbox metadata unavailable';
+  await page.route('**/api/jobs/metadata?scope=filtered&*', async (route) => {
+    await firstResponse.promise;
+    if (metadataUnavailable) {
+      return route.fulfill({ status: 503, json: { detail: metadataError } });
+    }
+    return route.fulfill({
       json: {
         ...emptyMetadata,
         facets: { ...emptyMetadata.facets, title: [{ value: 'Declined', count: 1 }] },
       },
-    }),
-  );
+    });
+  });
+
   await page.goto('/app');
-  await page.locator('.more-filters > summary').click();
-  await page.getByLabel('Title', { exact: true }).click();
+  const filters = page.locator('.more-filters > summary');
+  const title = page.getByLabel('Title', { exact: true });
+  const facetStatus = page.locator('.job-facet[open]').getByRole('status');
+  const alert = page.getByRole('alert').filter({ hasText: metadataError });
+  await filters.click();
+  await title.click();
+  await expect(facetStatus).toHaveText('Loading options…');
+  firstResponse.resolve();
+  await expect(facetStatus).toHaveText('Could not load options');
+
+  metadataUnavailable = false;
+  await alert.getByRole('button', { name: 'Refresh' }).click();
+  await expect(alert).toBeHidden();
+  await filters.click();
+  await page.getByLabel('Location', { exact: true }).click();
+  await expect(facetStatus).toHaveText('No options');
+  await title.click();
   await page.getByRole('searchbox', { name: 'Search title options' }).fill('Declined');
   const option = page.getByRole('checkbox', { name: 'Declined 1', exact: true });
   await expect(option).toBeVisible();
+
+  metadataUnavailable = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await expect(alert).toBeVisible();
+  metadataUnavailable = false;
   await option.click();
   await expect(page).toHaveURL(/[?&]title=Declined(?:&|$)/);
 });

@@ -465,6 +465,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
       label="Status"
       optionLabel={jobStatusLabel}
       options={metadata?.facets.status}
+      optionsFailed={metadataQuery.isError}
       selected={filters.status}
       onChange={(values) => changeFilter('status', values)}
     />
@@ -620,6 +621,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
                 <JobFacet
                   label="Title"
                   options={metadata?.facets.title}
+                  optionsFailed={metadataQuery.isError}
                   selected={filters.title}
                   searchable
                   onChange={(values) => changeFilter('title', values)}
@@ -627,6 +629,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
                 <JobFacet
                   label="Location"
                   options={metadata?.facets.place}
+                  optionsFailed={metadataQuery.isError}
                   selected={filters.place}
                   searchable
                   onChange={(values) => changeFilter('place', values)}
