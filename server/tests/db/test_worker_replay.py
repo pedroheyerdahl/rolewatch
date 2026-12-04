@@ -6,6 +6,7 @@ from threading import Event
 from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.error import HTTPError
 
 import pytest
 from fastapi.testclient import TestClient
@@ -194,7 +195,7 @@ def test_screening_resumes_after_both_daily_limits(disposable_database, monkeypa
         assert worker.work_once(pool, graph_factory)
         with store.db() as conn:
             day = conn.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
-        provider_limit = PaidUsageLimit("Daily OpenAI limit reached.", day)
+        provider_limit = PaidUsageLimit("Shared OpenAI allowance used", day, reason="shared_openai")
         reset_at = provider_limit.retry_at
         provider_limit.retry_at += timedelta(minutes=5)
         invoke = Mock(side_effect=[provider_limit, {"raw": None}, {"raw": None}])
@@ -213,6 +214,7 @@ def test_screening_resumes_after_both_daily_limits(disposable_database, monkeypa
         assert not worker.work_once(pool, graph_factory)
         run, = client.get("/api/runs").json()
         assert (run["phase"], run["screening_budget_deferred"]) == ("screening", 2)
+        assert set(run["screening_budget_reasons"]) == {"account_screening", "shared_openai"}
         assert datetime.fromisoformat(run["screening_resumes_at"]) == reset_at
         with store.db() as conn:
             assert conn.execute("SELECT retry_at,attempts FROM assessments ORDER BY retry_at").fetchall() == [
@@ -227,6 +229,7 @@ def test_screening_resumes_after_both_daily_limits(disposable_database, monkeypa
             assert worker.work_once(pool, graph_factory)
             run, = client.get("/api/runs").json()
             assert run["screening_budget_deferred"] == remaining
+            assert run["screening_budget_reasons"] == (["shared_openai"] if remaining else [])
             assert run["screening_resumes_at"] == (provider_limit.retry_at.isoformat() if remaining else None)
         assert run["phase"] == "ready" and run["failed_assessments"] == 0
         with store.db() as conn:
@@ -298,11 +301,31 @@ def test_new_screening_saves_assessment_before_eligibility_research(disposable_d
         assert worker.work_once(pool, graph_factory)
         with store.db() as conn:
             assert conn.execute("UPDATE assessments SET retry_at=now() WHERE state='queued'").rowcount == 1
-        monkeypatch.setattr(graph, "research", lambda *_args, **_kwargs: ((), False))
+        monkeypatch.setattr(graph, "research", lambda *_args, **_kwargs: ((), None))
         assert worker.work_once(pool, graph_factory)
         evaluate.assert_called_once()
         with store.db() as conn:
             assert conn.execute("SELECT state FROM assessments").fetchone()["state"] == "complete"
+
+
+def test_exa_billing_failure_in_eligibility_keeps_match_and_marks_run_partial(
+    disposable_database, monkeypatch, exa_transport,
+):
+    posting = next(job for job in screening_postings() if job["key"] == "agent")
+    posting = {**posting, "url": "https://jobs.ashbyhq.com/northstar/fixture"}
+    with screening_replay(monkeypatch, [posting]) as (client, pool, checkpoints):
+        factory = worker.screening_graph_factory(checkpoints)
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert worker.work_once(pool, factory)
+        monkeypatch.setenv("EXA_API_KEY", "fixture")
+        exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
+        assert worker.work_once(pool, factory)
+
+        run, = client.get("/api/runs").json()
+        assert (run["phase"], run["matches"], run["failed_assessments"]) == ("partial", 1, 0)
+        assert run["source_checks"] == 1
+        assert run["source_failures"] == [{"name": "Screening follow-up", "stage": "screening",
+                                           "category": "exa_billing", "error": None}]
 
 
 def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_database, monkeypatch):

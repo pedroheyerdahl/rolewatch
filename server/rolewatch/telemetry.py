@@ -6,8 +6,11 @@ from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from contextvars import ContextVar
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 
 ERROR_DETAIL_LIMIT = 250
+OPENAI_BILLING = 'openai_billing'
+EXA_BILLING = 'exa_billing'
 
 _context = ContextVar('telemetry_context', default={})
 _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'method', 'status',
@@ -59,9 +62,13 @@ def failure_reason(exc):
 
 def classify_failure(exc):
     # Keep the logging path lightweight for callers that only emit events.
-    from openai import APIConnectionError
+    from openai import APIConnectionError, APIStatusError
     from psycopg import Error as DatabaseError
     status = getattr(exc, 'status_code', getattr(exc, 'code', None))
+    if isinstance(exc, APIStatusError) and exc.code in ('insufficient_quota', 'billing_hard_limit_reached'):
+        return OPENAI_BILLING
+    if status == 402 and isinstance(exc, HTTPError) and urlsplit(exc.url).hostname == 'api.exa.ai':
+        return EXA_BILLING
     if status == 429:
         return 'rate_limited'
     if status in (401, 403):
@@ -85,6 +92,8 @@ def classify_failure(exc):
 
 def source_failure_category(reason):
     return {
+        OPENAI_BILLING: OPENAI_BILLING,
+        EXA_BILLING: EXA_BILLING,
         'rate_limited': 'rate_limited',
         'authentication_failed': 'blocked',
         'not_found': 'unavailable',

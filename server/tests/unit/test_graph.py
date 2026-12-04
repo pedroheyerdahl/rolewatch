@@ -2,7 +2,9 @@ import json
 from contextvars import ContextVar
 from datetime import date
 
+import httpx
 import pytest
+from openai import RateLimitError
 
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 from rolewatch import graph, screening_facts
@@ -237,6 +239,9 @@ def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citatio
                  PaidUsageLimit("Daily call limit reached.", date(2026, 1, 1)), id="budget-exhausted"),
     pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
                  ValueError("Invalid pay confirmation"), id="pay-confirmation-unavailable"),
+    pytest.param("Base salary is USD 96,000 p.a.", None, "96,000", "year", "p.a.", "unknown",
+                 RateLimitError("Quota exhausted", response=httpx.Response(429, request=httpx.Request(
+                     "POST", "https://api.openai.com/v1/responses")), body={"code": "insufficient_quota"}), id="billing"),
     ("The salary range is $4,500 – $6,000 per month (Gross in USD).", None, "6,000", "month", "per month", "below_minimum", None),
     ("Base salary is USD 80k to 105k annually.", None, "105k", "year", "annually", "below_minimum", None),
     ("Base salary is 105,000 US dollars per year.", None, "105,000", "year", "per year", "below_minimum", None),
@@ -279,7 +284,8 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
     output = graph.evaluate(state)
     if budget_error:
         assert len(seen) == 1
-        issue = "pay_confirmation_unavailable" if isinstance(budget_error, ValueError) else "pay_confirmation_deferred"
+        issue = {ValueError: "pay_confirmation_unavailable", PaidUsageLimit: "pay_confirmation_deferred",
+                 RateLimitError: "openai_billing"}[type(budget_error)]
         assert output["screening_issues"] == [issue]
     excluded = pay_fit == "below_minimum"
     assert output["assessment"]["outcome"] == ("excluded" if excluded else "strong")

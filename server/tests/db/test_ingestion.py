@@ -479,7 +479,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     if quota:
         monkeypatch.setenv("EXA_API_KEY", "stub")
-        research = Mock(return_value=(({"url": "https://example.test/careers", "text": "We hire in Brazil."},), False))
+        research = Mock(return_value=(({"url": "https://example.test/careers", "text": "We hire in Brazil."},), None))
         monkeypatch.setattr(graph, "research", research)
         if quota == "workspace":
             monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
@@ -627,26 +627,26 @@ def test_screening_budget_is_atomic_and_scoped_to_the_workspace(disposable_datab
     from concurrent.futures import ThreadPoolExecutor
     from rolewatch import store
 
-    store.initialize()
     monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 2)
+    store.allow_workspace_email("alice@example.test")
+    store.allow_workspace_email("bob@example.test")
+    alice = store.provision_workspace("user_alice", "alice@example.test")
+    bob = store.provision_workspace("user_bob", "bob@example.test")
 
-    def try_reserving(_):
-        try:
-            worker.reserve_screening_call()
-        except worker.PaidUsageLimit:
-            return False
-        return True
+    with store.connection_pool() as connections, ThreadPoolExecutor(max_workers=6) as threads:
+        def try_reserving(workspace):
+            with store.bind_connection_pool(connections), store.bind_workspace(workspace):
+                try:
+                    worker.reserve_screening_call()
+                except worker.PaidUsageLimit:
+                    return False
+                return True
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        assert sum(pool.map(try_reserving, range(6))) == 2
-    assert not try_reserving(None)
-
-    with store.db() as connection:
-        connection.execute("CREATE SCHEMA other_workspace")
-        connection.execute("SET LOCAL search_path TO other_workspace")
-        store._migrate_workspace(connection)
-        monkeypatch.setattr(worker, "db", lambda: nullcontext(connection))
-        assert try_reserving(None)
+        assert sum(threads.map(try_reserving, [alice] * 6)) == 2
+        assert not try_reserving(alice)
+        assert try_reserving(bob)
+        assert try_reserving(bob)
+        assert not try_reserving(bob)
 
 
 def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch, conn, profile):
@@ -1185,11 +1185,13 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     assert conn.execute("SELECT used FROM screening_usage").fetchone() == {"used": 1}
 
 
-@pytest.mark.parametrize("quota", ["workspace", "shared"])
+@pytest.mark.parametrize("quota", ["workspace", "shared", "shared-and-partial-read"])
 def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack, monkeypatch, conn, quota):
     from types import SimpleNamespace
+    from unittest.mock import Mock
     from rolewatch import graph, paid_usage, store
 
+    client, _ = search_stack
     board = store.add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
     conn.execute("DELETE FROM sources WHERE id<>%s", (board["id"],))
     known = {**POSTING, "title": "Compliance Lead"}
@@ -1205,24 +1207,28 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
     def refresh():
         run = enqueue_run(conn, "live")
         assert worker.work_once(None)
-        return conn.execute("SELECT state,sources FROM runs WHERE id=%s", (run,)).fetchone()
-
-    def shared_limit(_provider):
-        raise paid_usage.PaidUsageLimit("Daily OpenAI limit reached.", date(2026, 1, 1))
+        return next(row for row in client.get("/api/runs").json() if row["id"] == str(run))
 
     with monkeypatch.context() as budget:
-        if quota == "shared":
-            budget.setattr(paid_usage, "reserve_call", shared_limit)
+        if quota.startswith("shared"):
+            budget.setattr(paid_usage, "reserve_call", Mock(side_effect=paid_usage.PaidUsageLimit(
+                "Shared OpenAI allowance used", date(2026, 1, 1), reason="shared_openai")))
         else:
             budget.setattr(worker, "DAILY_SCREENING_CALLS", 1)
             worker.reserve_screening_call()
+        if quota == "shared-and-partial-read":
+            from rolewatch.collector import PartialBoardRead
+            budget.setattr(worker, "collect", Mock(side_effect=PartialBoardRead(postings, TimeoutError())))
         capped = refresh()
-    assert capped["state"] == "partial" and "Daily screening limit" in capped["sources"][0]["error"]
-    assert capped["sources"][0]["seen"] == len(postings)
+    assert capped["phase"] == "partial" and capped["seen"] == len(postings)
+    expected = {"shared_openai" if quota.startswith("shared") else "account_screening"}
+    if quota == "shared-and-partial-read":
+        expected.add("temporarily_unavailable")
+    assert {failure["category"] for failure in capped["source_failures"]} == expected
     assert conn.execute("SELECT id FROM jobs").fetchall() == [{"id": posting_id(known)}]
 
     conn.execute("UPDATE screening_usage SET day=day-1")
-    assert refresh()["state"] == "complete"
+    assert refresh()["phase"] == "ready"
     assert conn.execute("SELECT title_triage->'titles' AS titles FROM sources").fetchone()["titles"] == {
         "Compliance Lead": True, "Tax Accountant": True,
     }

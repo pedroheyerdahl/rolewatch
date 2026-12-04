@@ -61,6 +61,10 @@ after WorkOS returns the verified invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
+Each account has a screening allowance of 2,500 model calls per UTC day. A
+job can use more than one call. The optional shared provider limits below
+also apply when configured.
+
 The hosted API saves screening pauses while the worker is offline. If you roll
 back to a worker that predates pause support, first restore an API version that
 checks for a compatible worker. Stop the current worker, then resume or cancel

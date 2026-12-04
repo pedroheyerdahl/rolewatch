@@ -18,18 +18,18 @@ from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
-from .telemetry import context, event, stage
+from .telemetry import EXA_BILLING, OPENAI_BILLING, context, event, stage
 from . import application_stats, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, workos_config
 from .boards import watchable_board
-from .config import model_configured, open_signup_cap, pilot_enabled, provider_call_limit, validate_pilot_limits
+from .config import DAILY_SCREENING_CALLS, model_configured, open_signup_cap, pilot_enabled, provider_call_limit, validate_pilot_limits
 from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
 )
 from .discovery import suggest_search_targets
 from .invitation_email import send_invitation_email
-from .paid_usage import PaidUsageLimit
+from .paid_usage import LEGACY_SCREENING_LIMITS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
                      INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED,
                      REVIEW_PENDING, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
@@ -739,12 +739,19 @@ def cancel_run(run_id: UUID):
 RECENT_RUNS = "FROM runs WHERE kind IN ('search','live') ORDER BY created_at DESC, id DESC"
 LATEST_SEARCH = "FROM runs r WHERE kind='search' ORDER BY created_at DESC, id DESC LIMIT 1"
 RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
-RUN_SOURCE_FAILURES = """(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
-    'name', name, 'error', CASE WHEN category IS DISTINCT FROM 'rate_limited' THEN error END,
-    'category', COALESCE(category, 'failed'))), '[]') FROM (
-    SELECT x->>'name' AS name,x->>'error' AS error,x->>'category' AS category
-    FROM jsonb_array_elements(r.sources) x WHERE x->>'state' IN ('error','partial')
-    UNION ALL SELECT COALESCE(board->>'name','Exa page verification'),error,failure_category
+SCREENING_BILLING_BLOCKED = f"state='paused' AND error='{OPENAI_BILLING}'"
+RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
+    'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_BILLING}','{OPENAI_BILLING}') THEN error END,
+    'category', COALESCE(category, 'failed')) ||
+    CASE WHEN stage IS NOT NULL THEN jsonb_build_object('stage', stage) ELSE '{{}}'::jsonb END), '[]') FROM (
+    SELECT x->>'name' AS name,issue.error,issue.category,x->>'stage' AS stage
+    FROM jsonb_array_elements(r.sources) x
+    CROSS JOIN LATERAL (
+        SELECT x->>'error',x->>'category'
+        UNION ALL SELECT NULL,x->>'triage_issue' WHERE x ? 'triage_issue'
+    ) issue(error,category)
+    WHERE x->>'state' IN ('error','partial')
+    UNION ALL SELECT COALESCE(board->>'name','Exa page verification'),error,failure_category,NULL
     FROM discovery_leads WHERE run_id=r.id AND state='board_unavailable'
 ) failures)"""
 
@@ -948,17 +955,21 @@ def latest_run(include_onboarding: bool = False):
                         SELECT FROM assessments a JOIN runs pending_run ON pending_run.id=a.run_id
                         WHERE pending_run.kind IN ('search','live') AND a.state IN ('queued','running')
                         AND (a.state='running' OR a.review IS NOT NULL OR pending_run.state<>'paused')
-                   ) AS pending_assessments
+                   ) AS pending_assessments,
+                   EXISTS (SELECT FROM runs WHERE %s AND kind IN ('search','live')
+                       AND {SCREENING_BILLING_BLOCKED}) AS screening_billing_blocked
             FROM (SELECT id,created_at,finished_at,state,sources {RECENT_RUNS} LIMIT 1) r
-        """).fetchone()
+        """, (include_onboarding,)).fetchone()
         active_run_id = row.pop("active_run_id") if row else None
         pending_assessments = row.pop("pending_assessments") if row else False
+        billing_blocked = row.pop("screening_billing_blocked") if row else False
         summary = {"latest": row, "active_run_id": active_run_id, "watching": bool(active_run_id or pending_assessments)}
         if include_onboarding:
             summary["latest_search"] = conn.execute(f"""
                 SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase
                 {LATEST_SEARCH}
             """).fetchone()
+            summary["screening_billing_blocked"] = billing_blocked
             summary["onboarding"] = inbox_onboarding(conn)
         return summary
 
@@ -976,14 +987,18 @@ def dismiss_onboarding():
 @app.get("/api/runs")
 def runs():
     budget_wait = "r.state='screening' AND a.state='queued' AND a.budget_deferred AND a.retry_at>now()"
+    budget_reasons = LEGACY_SCREENING_LIMITS | {reason: reason for reason in LEGACY_SCREENING_LIMITS.values()}
     with db() as conn:
         return conn.execute(f"""
             SELECT r.id,r.kind,r.created_at,r.finished_at,r.seen,r.new_versions,r.error,
                    {RUN_PHASE} AS phase,
+                   ({SCREENING_BILLING_BLOCKED}) IS TRUE AS screening_billing_blocked,
                    m.pending AS pending_assessments, m.review AS waiting_for_review,
                    m.errors AS failed_assessments, m.matches,
                    m.budget_deferred AS screening_budget_deferred, m.resumes_at AS screening_resumes_at,
-                   jsonb_array_length(r.sources) AS source_checks,
+                   m.budget_reasons AS screening_budget_reasons, %s AS screening_daily_call_limit,
+                   (SELECT count(*) FROM jsonb_array_elements(r.sources) source
+                    WHERE source->>'stage' IS DISTINCT FROM 'screening') AS source_checks,
                    (SELECT jsonb_object_agg(disposition, n) FROM (
                         SELECT disposition, count(*) AS n FROM run_postings
                         WHERE run_id=r.id GROUP BY disposition
@@ -1003,6 +1018,8 @@ def runs():
               SELECT count(*) FILTER (WHERE state IN ('queued','running')) AS pending,
                      count(*) FILTER (WHERE {budget_wait}) AS budget_deferred,
                      min(a.retry_at) FILTER (WHERE {budget_wait}) AS resumes_at,
+                     COALESCE(array_agg(DISTINCT COALESCE(%s::jsonb ->> a.error, 'unknown'))
+                         FILTER (WHERE {budget_wait}), ARRAY[]::text[]) AS budget_reasons,
                      count(*) FILTER (WHERE state='review') AS review,
                      count(*) FILTER (WHERE state='error') AS errors,
                      count(*) FILTER (WHERE {MATCH}) AS matches
@@ -1010,7 +1027,7 @@ def runs():
               WHERE a.run_id=r.id
             ) m
             ORDER BY r.created_at DESC, r.id DESC
-        """).fetchall()
+        """, (DAILY_SCREENING_CALLS, Jsonb(budget_reasons))).fetchall()
 
 
 @app.get("/api/companies")

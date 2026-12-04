@@ -65,6 +65,8 @@ test('screening shows the budget reset in local time and can be paused and resum
     new_versions: 10421,
     source_failures: [],
     screening_budget_deferred: 10000,
+    screening_budget_reasons: ['account_screening'],
+    screening_daily_call_limit: 2500,
     screening_resumes_at: resumesAt as Run['screening_resumes_at'],
   };
   await page.route('**/api/runs', (route) => route.fulfill({ json: [run] }));
@@ -75,20 +77,29 @@ test('screening shows the budget reset in local time and can be paused and resum
   });
   await page.goto('/runs');
   const progress = page.getByRole('region', { name: 'Search progress' });
-  const notice = progress.getByText(/Daily screening limit reached/);
+  const notice = progress.getByText(/Rolewatch will retry automatically/);
   await expect(notice).toContainText('10000 jobs');
+  await expect(
+    progress.getByText('Your account can make 2,500 screening calls a day.', { exact: false }),
+  ).toBeVisible();
   await expect(progress.getByText('Screening', { exact: true })).toBeVisible();
   await expect(notice.locator('time')).toHaveAttribute('datetime', resumesAt);
   await expect(progress.getByRole('progressbar')).toHaveAccessibleName('268 of 10421 processed');
   run.screening_budget_deferred = run.pending_assessments;
   await page.clock.fastForward(4_000);
-  await expect(progress.getByText('Waiting to screen', { exact: true })).toBeVisible();
+  await expect(progress.getByText('Daily screening limit reached', { exact: true })).toBeVisible();
   await progress.getByRole('button', { name: 'Pause screening' }).click();
   await expect(progress.getByText('Screening paused', { exact: true })).toBeVisible();
   await expect(notice).toHaveCount(0);
   await expect(progress.getByRole('button', { name: 'Cancel run' })).toBeEnabled();
   await progress.getByRole('button', { name: 'Resume screening' }).click();
   await expect(notice).toBeVisible();
+  run.screening_budget_reasons = ['shared_openai'];
+  await page.clock.fastForward(30_000);
+  await expect(progress.getByText('Shared OpenAI limit reached', { exact: true })).toBeVisible();
+  await expect(
+    progress.getByText('Your account can make 2,500 screening calls a day.', { exact: false }),
+  ).toBeHidden();
   run.screening_budget_deferred = 0;
   run.screening_resumes_at = null;
   await page.clock.fastForward(30_000);
@@ -128,6 +139,12 @@ test('runs explain partial results and report failed checks without employer det
           new_versions: 2,
           source_failures: [
             {
+              name: 'Screening follow-up',
+              category: 'openai_billing',
+              stage: 'screening',
+              error: null,
+            },
+            {
               name: 'A',
               category: 'rate_limited',
               error: 'HTTPError: HTTP Error 429: Too Many Requests',
@@ -137,6 +154,8 @@ test('runs explain partial results and report failed checks without employer det
             { name: 'D', category: 'unavailable', error: 'Gone' },
             { name: 'E', category: 'temporarily_unavailable', error: 'Service Unavailable' },
             { name: 'F', category: 'temporarily_unavailable', error: 'Timed out' },
+            { name: 'Exa page verification', category: 'exa_billing', error: null },
+            { name: 'Board', category: 'account_screening', error: null },
             {
               name: 'G',
               category: 'failed',
@@ -144,26 +163,14 @@ test('runs explain partial results and report failed checks without employer det
             },
           ],
         },
-        {
-          id: 'earlier-search',
-          kind: 'search',
-          phase: 'ready',
-          created_at: '2026-11-25T12:00:00Z',
-          matches: 0,
-          waiting_for_review: 0,
-          pending_assessments: 1,
-          new_versions: 0,
-          source_failures: [],
-        },
       ],
     }),
   );
   await page.goto('/runs');
-  const featured = page.getByRole('region', { name: 'Search progress' }).first();
+  const featured = page.getByRole('region', { name: 'Search progress' }).filter({
+    has: page.locator('summary time[datetime="2026-11-26T12:00:00Z"]'),
+  });
   await expect(featured.getByText('Collecting openings', { exact: true })).toBeVisible();
-  await expect(
-    featured.getByText('1 job awaiting screening from earlier runs', { exact: true }),
-  ).toBeVisible();
   await expect(featured.getByText('Collection steps', { exact: true })).toBeVisible();
   const issues = featured.getByRole('list', { name: 'Source issues' });
   await expect(issues.getByText('Temporarily unavailable (2)', { exact: true })).toBeVisible();
@@ -187,13 +194,22 @@ test('runs explain partial results and report failed checks without employer det
   for (const label of [
     'Blocked (1)',
     'No longer available (2)',
-    'Temporarily unavailable (3)',
+    'Rate limited (1)',
+    'Temporarily unavailable (2)',
     'Failed (1)',
   ]) {
     await expect(issues.getByText(label, { exact: true })).toBeVisible();
   }
   await expect(featured).not.toContainText('Example Employer');
   await expect(featured).not.toContainText('Forbidden');
+  await expect(featured.getByText(/Some pay or eligibility checks could not finish/)).toBeVisible();
+  await expect(featured.getByText(/next board refresh after the daily limit resets/)).toBeVisible();
+  await runSummaryRow.click();
+  await expect(issues).toBeHidden();
+  await expect(runSummaryRow.getByRole('status')).toHaveText(
+    /OpenAI billing needs attention.*Exa billing needs attention.*Daily screening limit reached/,
+  );
+  await runSummaryRow.click();
 
   matches = 0;
   await page.clock.fastForward(30_000);
@@ -251,7 +267,12 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
     await initialStatus.promise;
     const summary = runSummary(activeRun !== null);
     return route.fulfill({
-      json: { ...summary, active_run_id: activeRun, latest_search: { ...summary.latest, phase } },
+      json: {
+        ...summary,
+        active_run_id: activeRun,
+        latest_search: { ...summary.latest, phase },
+        screening_billing_blocked: phase === 'paused',
+      },
     });
   });
   await page.route('**/api/runs/older-refresh/cancel', async (route) => {
@@ -302,6 +323,10 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   await expect(
     page.getByText(/partial results|latest search was incomplete|completed with issues/i),
   ).toHaveCount(0);
+  phase = 'paused';
+  await page.clock.fastForward(30_000);
+  const notice = page.getByRole('alert').filter({ hasText: 'OpenAI billing' });
+  await expect(notice.getByRole('link', { name: 'Search runs' })).toHaveAttribute('href', '/runs');
 });
 
 test('Search runs picks up a scheduled search without closing the previous run', async ({
@@ -363,10 +388,47 @@ test('Search runs picks up a scheduled search without closing the previous run',
       finished_at: null,
       matches: 0,
     },
+    {
+      ...previousSearch,
+      id: 'billing-paused',
+      kind: 'live',
+      phase: 'paused',
+      screening_billing_blocked: true,
+      created_at: '2026-11-24T13:30:00Z',
+      finished_at: null,
+      pending_assessments: 2,
+    },
+    {
+      ...previousSearch,
+      id: 'active-background-update',
+      kind: 'live',
+      phase: 'screening',
+      created_at: '2026-11-24T13:15:00Z',
+      finished_at: null,
+      pending_assessments: 1,
+    },
     ...runs,
   ];
   await page.clock.fastForward(30_000);
   await expect(page.getByText('Queued', { exact: true })).toBeVisible();
+  const sectionsAndRuns = page
+    .locator('.runs-page')
+    .getByRole('heading')
+    .or(page.getByRole('region', { name: 'Search progress' }).locator('summary strong'));
+  await expect(sectionsAndRuns).toHaveText([
+    'Active',
+    'Queued',
+    'Screening blocked',
+    'Screening',
+    'Recent runs',
+    'Update complete',
+    'Search complete',
+  ]);
+  const blocked = page.getByRole('region', { name: 'Search progress' }).filter({
+    hasText: 'Screening blocked',
+  });
+  await expect(blocked.getByText(/OpenAI billing needs attention/)).toBeVisible();
+  await expect(blocked.getByRole('button', { name: 'Resume screening' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run search' })).toBeDisabled();
   await expect(collectionSteps).toBeVisible();
   await expect(summary).toBeFocused();

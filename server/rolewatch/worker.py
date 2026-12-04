@@ -27,7 +27,7 @@ from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import TITLE_TRIAGE_PROMPT, build_graph, screening_call_guard, screening_result, triage_titles
-from .paid_usage import PaidUsageLimit
+from .paid_usage import ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
@@ -36,7 +36,7 @@ from .store import (POLICY, SCREENING_DAY, CheckpointPool, WorkerOwnershipLost, 
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
                     record_presence, record_requisition_absences, require_workspace_schema, reserve_screening_usage,
                     saved_criteria, screening_profile, search_rule, version_posting, worker_ownership)
-from .telemetry import ERROR_DETAIL_LIMIT, context, event, failure_reason, source_failure_category, stage
+from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_BILLING, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_WORKSPACES = 2
 CHECKPOINT_PRUNE_BATCH_SIZE = 250
@@ -53,7 +53,7 @@ def reserve_screening_call(assessment_version=None):
             raise CancelledError
         if not reserve_screening_usage(conn, DAILY_SCREENING_CALLS):
             day = conn.execute(f"SELECT {SCREENING_DAY} AS day").fetchone()["day"]
-            raise PaidUsageLimit("Daily screening limit reached. Screening resumes at 00:00 UTC.", day)
+            raise PaidUsageLimit(SCREENING_LIMIT_MESSAGE, day, reason=ACCOUNT_SCREENING)
 
 
 def board_title_filter(source, brief):
@@ -70,10 +70,13 @@ def board_title_filter(source, brief):
             attempted = True
             try:
                 excluded = triage_titles(pending, brief)
-            except PaidUsageLimit:
-                source["triage_deferred"] = True
-            except (APIError, ValueError, TimeoutError):
-                event("title_triage_unavailable", level="warn", reason="model_or_validation_failed")
+            except PaidUsageLimit as error:
+                source["triage_deferred"] = error.reason
+            except (APIError, ValueError, TimeoutError) as error:
+                reason = failure_reason(error)
+                if reason == OPENAI_BILLING:
+                    source["triage_billing_blocked"] = True
+                event("title_triage_unavailable", level="warn", reason=reason)
             else:
                 decisions.update({title: title in excluded for title in pending})
                 if os.getenv("ROLEWATCH_JEV_SHADOW") == "1":
@@ -187,8 +190,12 @@ def source_run(run, *, tracked_board_keys=None):
                 postings = enrich_board_pay(run["id"], source, postings, skipped)
             if "title_triage_sample" in source:
                 receipt["title_triage_sample"] = source["title_triage_sample"]
-            if complete and source.get("triage_deferred"):
-                receipt.update(state="partial", error="Daily screening limit reached. New titles will be checked on the next board refresh.")
+            triage_issue = OPENAI_BILLING if source.get("triage_billing_blocked") else source.get("triage_deferred")
+            if triage_issue:
+                if failure is None:
+                    receipt.update(state="partial", category=triage_issue)
+                else:
+                    receipt["triage_issue"] = triage_issue
             with db() as conn:
                 if not lock_board_for_write(conn, run["id"], source["id"]):
                     continue
@@ -297,7 +304,9 @@ def process_assessment(task, graph):
     if paused:
         data["review_question"] = output["review_question"]
     with db() as conn:
-        screening_runs.record_assessment_result(conn, task, data, paused=paused)
+        screening_runs.record_assessment_result(
+            conn, task, data, paused=paused, issues=output.get("screening_issues", ()),
+        )
 
 
 def assess(task, graph):

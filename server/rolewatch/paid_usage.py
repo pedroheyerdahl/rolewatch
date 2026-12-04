@@ -18,6 +18,16 @@ from .config import open_signup_cap, provider_call_limit
 from .store import WorkspaceBlocked, current_workspace_id, db
 from .telemetry import event
 
+SCREENING_LIMIT_MESSAGE = "Daily screening limit reached. Screening resumes at 00:00 UTC."
+ACCOUNT_SCREENING = "account_screening"
+
+# Older workers stored display messages on queued assessments.
+LEGACY_SCREENING_LIMITS = {
+    SCREENING_LIMIT_MESSAGE: ACCOUNT_SCREENING,
+    "This workspace reached its daily openai call limit. Try again after midnight UTC.": "account_openai",
+    "Rolewatch reached its daily openai call limit. Try again after midnight UTC.": "shared_openai",
+}
+
 
 # Standard USD per million tokens (input, cache read, 30-minute cache write, output).
 # https://developers.openai.com/api/docs/pricing
@@ -49,8 +59,9 @@ class PaidUsageLimit(Exception):
     status_code = 429
     work_deferred = True
 
-    def __init__(self, message, day):
+    def __init__(self, message, day, *, reason="unknown"):
         super().__init__(message)
+        self.reason = reason
         self.retry_at = datetime.combine(day + timedelta(days=1), time(), timezone.utc)
 
 
@@ -76,9 +87,10 @@ def reserve_call(provider):
             seats = max(usage["workspaces"], open_signup_cap() or 1)
             shared_limit_reached = usage["total"] >= limit
             if shared_limit_reached or usage["workspace_calls"] >= max(1, limit // seats):
-                scope = "Rolewatch" if shared_limit_reached else "This workspace"
+                scope, label = ("shared", "Rolewatch") if shared_limit_reached else ("account", "This workspace")
                 raise PaidUsageLimit(
-                    f"{scope} reached its daily {provider} call limit. Try again after midnight UTC.", day,
+                    f"{label} reached its daily {provider} call limit. Try again after midnight UTC.",
+                    day, reason=f"{scope}_{provider}",
                 )
         conn.execute("""INSERT INTO rolewatch_control.provider_usage(workspace_id,day,provider,calls)
             VALUES (%s,%s,%s,1) ON CONFLICT (workspace_id,day,provider)

@@ -1,17 +1,33 @@
 import { useState } from 'react';
 import { pluralize } from '../lib/pluralize';
 import { RUN_PHASES, waitsForScreeningBudget, type SearchRunAction } from '../lib/run-state';
-import type { Run } from '../lib/types';
+import type { Run, ScreeningBudgetReason } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
 import Link from 'next/link';
 
 const sourceFailureLabels = {
-  rate_limited: 'Temporarily unavailable',
+  rate_limited: 'Rate limited',
   blocked: 'Blocked',
   unavailable: 'No longer available',
   temporarily_unavailable: 'Temporarily unavailable',
   failed: 'Failed',
 };
+
+const billingLabels = {
+  exa_billing: 'Exa billing needs attention',
+  openai_billing: 'OpenAI billing needs attention',
+} as const;
+
+const budgetLabels = {
+  account_screening: 'Daily screening limit reached',
+  account_openai: 'Your OpenAI allowance is used up',
+  shared_openai: 'Shared OpenAI limit reached',
+  unknown: 'Daily limit reached',
+} satisfies Record<ScreeningBudgetReason, string>;
+
+function isBudgetReason(category: string): category is ScreeningBudgetReason {
+  return Object.hasOwn(budgetLabels, category);
+}
 
 const phaseIcons = {
   queued: 'clock',
@@ -28,7 +44,6 @@ const phaseIcons = {
 export function RunProgress({
   run,
   latest,
-  earlierPending,
   onCancel,
   onScreeningPause,
   busy,
@@ -36,7 +51,6 @@ export function RunProgress({
 }: {
   run: Run;
   latest: boolean;
-  earlierPending: number;
   onCancel?: () => void;
   onScreeningPause?: (paused: boolean) => void;
   busy: boolean;
@@ -48,10 +62,15 @@ export function RunProgress({
   const paused = run.phase === 'paused';
   const screening = run.phase === 'screening' || paused;
   const resumesAt = paused ? null : run.screening_resumes_at;
-  const budgetDeferred = run.screening_budget_deferred;
+  const budgetReasons = run.screening_budget_reasons ?? [];
+  const budgetLabel =
+    budgetReasons.length > 1
+      ? 'Multiple daily limits reached'
+      : budgetLabels[budgetReasons[0] ?? 'unknown'];
   const phase =
     run.phase === 'screening' && waitsForScreeningBudget(run) ? 'budget-wait' : run.phase;
-  let phaseLabel = phase === 'budget-wait' ? 'Waiting to screen' : RUN_PHASES[phase];
+  let phaseLabel = phase === 'budget-wait' ? budgetLabel : RUN_PHASES[phase];
+  if (run.screening_billing_blocked) phaseLabel = 'Screening blocked';
   if (run.phase === 'ready') {
     phaseLabel =
       run.kind === 'live' ? 'Update complete' : hasResults ? RUN_PHASES.ready : 'No matches';
@@ -59,12 +78,30 @@ export function RunProgress({
   const processed = run.new_versions - run.pending_assessments;
   const timestamp = run.finished_at ?? run.created_at;
   const failures = new Map<string, number>();
-  if (expanded) {
-    for (const { category } of run.source_failures) {
-      if (category === 'rate_limited' && run.phase !== 'partial' && run.phase !== 'error') continue;
-      const label = sourceFailureLabels[category] ?? sourceFailureLabels.failed;
-      failures.set(label, (failures.get(label) ?? 0) + 1);
+  const notices = new Set<string>();
+  if (run.screening_billing_blocked) notices.add(billingLabels.openai_billing);
+  let hasSourceBilling = false;
+  let hasAssessmentBilling = false;
+  let hasBoardLimit = false;
+  for (const { category, stage } of run.source_failures) {
+    if (category === 'exa_billing' || category === 'openai_billing') {
+      if (stage === 'screening') hasAssessmentBilling = true;
+      else hasSourceBilling = true;
+      notices.add(billingLabels[category]);
+      continue;
     }
+    if (isBudgetReason(category)) {
+      hasBoardLimit = true;
+      if (budgetLabels[category] !== phaseLabel) notices.add(budgetLabels[category]);
+      continue;
+    }
+    if (
+      !expanded ||
+      (category === 'rate_limited' && run.phase !== 'partial' && run.phase !== 'error')
+    )
+      continue;
+    const label = sourceFailureLabels[category] ?? sourceFailureLabels.failed;
+    failures.set(label, (failures.get(label) ?? 0) + 1);
   }
   const finishedSearch =
     run.kind === 'search' && (run.phase === 'ready' || run.phase === 'partial');
@@ -84,6 +121,11 @@ export function RunProgress({
             <span className="run-kind">
               {run.kind === 'search' ? 'Full search' : 'Background update'}
             </span>
+            {notices.size > 0 && (
+              <span className="run-kind" role="status">
+                {[...notices].join(' · ')}
+              </span>
+            )}
           </span>
           <time dateTime={timestamp}>
             {new Date(timestamp).toLocaleString(undefined, {
@@ -111,10 +153,30 @@ export function RunProgress({
             {run.phase === 'partial' && (
               <p className="search-outcomes">Some sources or jobs could not be checked.</p>
             )}
+            {(run.phase === 'partial' || run.phase === 'error') && hasSourceBilling && (
+              <p className="search-outcomes">Run a new search once provider billing is restored.</p>
+            )}
+            {hasAssessmentBilling && (
+              <p className="search-outcomes">
+                Screened jobs were saved. Some pay or eligibility checks could not finish because of
+                provider billing.
+              </p>
+            )}
+            {hasBoardLimit && (
+              <p className="search-outcomes">
+                New titles will be checked on the next board refresh after the daily limit resets.
+              </p>
+            )}
+            {run.screening_billing_blocked && (
+              <p className="search-outcomes">
+                Pending jobs are saved. Select Resume screening once OpenAI billing is restored.
+              </p>
+            )}
             {resumesAt && (
               <p className="search-outcomes">
-                Daily screening limit reached. {budgetDeferred} {pluralize(budgetDeferred, 'job')}{' '}
-                can retry automatically after{' '}
+                {phase !== 'budget-wait' && `${budgetLabel}. `}
+                {run.screening_budget_deferred} {pluralize(run.screening_budget_deferred, 'job')}{' '}
+                waiting. Rolewatch will retry automatically after{' '}
                 <time dateTime={resumesAt}>
                   {new Date(resumesAt).toLocaleString(undefined, {
                     dateStyle: 'medium',
@@ -124,12 +186,21 @@ export function RunProgress({
                 .
               </p>
             )}
-            {earlierPending > 0 && (
-              <p className="search-outcomes">
-                {earlierPending} {pluralize(earlierPending, 'job')} awaiting screening from earlier
-                runs
-              </p>
+            {resumesAt && budgetReasons.length > 1 && (
+              <ul className="search-outcomes">
+                {budgetReasons.map((reason) => (
+                  <li key={reason}>{budgetLabels[reason]}</li>
+                ))}
+              </ul>
             )}
+            {resumesAt &&
+              budgetReasons.includes('account_screening') &&
+              run.screening_daily_call_limit && (
+                <p className="search-outcomes">
+                  Your account can make {run.screening_daily_call_limit.toLocaleString()} screening
+                  calls a day. Some jobs use more than one call.
+                </p>
+              )}
             {screening && run.new_versions > 0 && (
               <label className="screening-progress">
                 <span>

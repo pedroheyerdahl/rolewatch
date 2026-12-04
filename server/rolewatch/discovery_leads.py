@@ -18,7 +18,7 @@ from .store import (APPLICATION_STAGES, RETRYABLE_ASSESSMENT_STATES, TRACKED_BOA
                     check_run_cancelled, db, digest, ingest_posting, lead_suppression, lock_board_for_write,
                     profile_data, record_presence, record_requisition_absences, unwatched_board_recheck_candidates,
                     web_source_id)
-from .telemetry import ERROR_DETAIL_LIMIT, failure_reason, source_failure_category
+from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_BILLING, failure_reason, source_failure_category
 from .web_postings import verify_pages
 
 _PAGE_INSPECTIONS = "agent:pages"
@@ -508,9 +508,10 @@ def _record_web_findings(run_id, original_urls, pages, findings, receipts, emplo
 
 
 def _record_web_failure(run_id, exc, batch, remaining, receipts, company_receipt, *, stop_failure=None):
-    stop = isinstance(exc, PaidUsageLimit) or (isinstance(exc, ExaError) and exc.stop)
+    reason = failure_reason(exc)
+    stop = isinstance(exc, PaidUsageLimit) or reason == OPENAI_BILLING or (isinstance(exc, ExaError) and exc.stop)
     failed = [*batch, *remaining] if stop else batch
-    category = stop_failure.get("category", "failed") if stop_failure else source_failure_category(failure_reason(exc))
+    category = stop_failure.get("category", "failed") if stop_failure else source_failure_category(reason)
     error = str(exc)[:ERROR_DETAIL_LIMIT]
     failure = {"stop": True, "error": error, "category": category} if stop else None
     with db() as conn:

@@ -69,6 +69,10 @@ export type JobDetail = JobRow & {
     screening_stage: string | null;
   } | null;
 };
+export type ScreeningBudgetReason =
+  'account_screening' | 'account_openai' | 'shared_openai' | 'unknown';
+type BillingIssue = 'exa_billing' | 'openai_billing';
+
 export type Run = {
   id: string;
   kind: 'search' | 'live';
@@ -78,6 +82,9 @@ export type Run = {
   pending_assessments: number;
   screening_budget_deferred: number;
   screening_resumes_at: string | null;
+  screening_budget_reasons?: ScreeningBudgetReason[];
+  screening_daily_call_limit?: number;
+  screening_billing_blocked?: boolean;
   matches: number;
   waiting_for_review: number;
   failed_assessments: number;
@@ -86,7 +93,15 @@ export type Run = {
   source_failures: {
     name: string;
     error: string | null;
-    category: 'rate_limited' | 'blocked' | 'unavailable' | 'temporarily_unavailable' | 'failed';
+    stage?: 'screening';
+    category:
+      | 'rate_limited'
+      | 'blocked'
+      | 'unavailable'
+      | 'temporarily_unavailable'
+      | 'failed'
+      | BillingIssue
+      | ScreeningBudgetReason;
   }[];
   current_assessment: { title: string; company: string } | null;
   phase:
@@ -103,6 +118,7 @@ export type RunSummary = {
   latest_search?: Pick<Run, 'created_at' | 'finished_at' | 'phase'> | null;
   active_run_id: string | null;
   onboarding?: OnboardingStatus;
+  screening_billing_blocked?: boolean;
   watching: boolean;
 };
 export type WorkRole = {

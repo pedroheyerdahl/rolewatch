@@ -1,9 +1,12 @@
 from contextlib import nullcontext
 from concurrent.futures import CancelledError
 from types import SimpleNamespace
+from urllib.error import HTTPError
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from openai import RateLimitError
 
 from rolewatch import api, collector, discovery_leads, screening_runs, store, worker
 from rolewatch.boards import workday
@@ -94,7 +97,28 @@ def test_resuming_a_paused_run_with_no_remaining_assessments_closes_it(api_clien
     assert api_client.post(f"/api/runs/{run_id}/cancel").status_code == 409
 
 
-def test_hosted_pause_persists_without_a_running_worker(pilot_client, token):
+def test_screening_preserves_pending_work_and_flags_openai_billing(api_client, conn, profile):
+    run_id = enqueue_run(conn, "live")
+    assert version_posting(conn, POSTING, profile, run_id)
+    screening_runs.settle_run(conn, run_id, collected=True)
+    task, = screening_runs.claim_assessments(conn)
+    response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
+    error = RateLimitError("Provider error", response=response, body={"code": "insufficient_quota"})
+    screening_runs.record_assessment_failure(conn, task, error)
+
+    run, = api_client.get("/api/runs").json()
+    assert run["screening_billing_blocked"] and run["phase"] == "paused"
+    assert run["pending_assessments"] == 1 and run["failed_assessments"] == 0
+    assert api_client.get("/api/runs/latest?include_onboarding=true").json()["screening_billing_blocked"]
+    screening_runs.recover_work(conn)
+    assert screening_runs.claim_assessments(conn) == []
+    assert api_client.put(f"/api/runs/{run_id}/screening", json={"paused": False}).status_code == 200
+    resumed, = screening_runs.claim_assessments(conn)
+    assert resumed["version"] == task["version"] and resumed["attempt"] == task["attempt"]
+    assert not api_client.get("/api/runs").json()[0]["screening_billing_blocked"]
+
+
+def test_hosted_pause_persists_without_a_worker_and_billing_status_stays_in_its_workspace(pilot_client, token):
     store.allow_workspace_email("alice@example.test")
     workspace = store.provision_workspace("user_alice", "alice@example.test")
     with store.bind_workspace(workspace), store.db() as conn:
@@ -105,11 +129,22 @@ def test_hosted_pause_persists_without_a_running_worker(pilot_client, token):
     response = pilot_client.put(f"/api/runs/{run_id}/screening", headers=headers, json={"paused": True})
     assert response.status_code == 200, response.text
     assert pilot_client.get("/api/runs", headers=headers).json()[0]["phase"] == "paused"
+    with store.bind_workspace(workspace), store.db() as conn:
+        conn.execute("UPDATE runs SET error='openai_billing' WHERE id=%s", (run_id,))
+
+    store.allow_workspace_email("bob@example.test")
+    store.provision_workspace("user_bob", "bob@example.test")
+    bob = token("user_bob", "bob@example.test")
+    inbox_status = "/api/runs/latest?include_onboarding=true"
+    assert pilot_client.get(inbox_status, headers=headers).json()["screening_billing_blocked"]
+    assert not pilot_client.get(inbox_status, headers=bob).json()["screening_billing_blocked"]
+    assert pilot_client.get("/api/runs", headers=bob).json() == []
+    assert pilot_client.put(f"/api/runs/{run_id}/screening", headers=bob, json={"paused": False}).status_code == 404
 
 
-@pytest.mark.parametrize("exhausted_today", [True, False], ids=["current-day", "past-day"])
-def test_workspace_upgrade_preserves_legacy_budget_deferrals(
-    disposable_database, monkeypatch, profile, exhausted_today,
+@pytest.mark.parametrize("used_today", [2500, 2000, 0], ids=["current-cap", "old-cap", "past-day"])
+def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
+    disposable_database, monkeypatch, profile, used_today,
 ):
     with monkeypatch.context() as old_version:
         old_version.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:12])  # Through v15.
@@ -121,7 +156,7 @@ def test_workspace_upgrade_preserves_legacy_budget_deferrals(
                 assert version_posting(conn, {**POSTING, "key": f"fixture:{kind}"}, profile, run_id)
             conn.execute("""
                 INSERT INTO screening_usage(day,used) VALUES ((now() AT TIME ZONE 'UTC')::date-%s,%s)
-            """, (0 if exhausted_today else 1, worker.DAILY_SCREENING_CALLS))
+            """, (0 if used_today else 1, used_today or 2000))
             conn.execute("UPDATE assessments SET error=%s WHERE job_id=%s", (
                 "Daily screening limit reached. Screening resumes at 00:00 UTC.",
                 store.posting_id({**POSTING, "key": "fixture:workspace"}),
@@ -139,13 +174,15 @@ def test_workspace_upgrade_preserves_legacy_budget_deferrals(
 
     store.initialize()
     run, = TestClient(api.app).get("/api/runs").json()
-    assert run["screening_budget_deferred"] == 1 + exhausted_today
+    assert run["screening_budget_deferred"] == 1 + bool(used_today)
+    with store.CheckpointPool(1, hosted=False) as checkpoints:
+        worker.prepare_workspace(checkpoints)
     with store.db() as conn:
         assert conn.execute(
             "SELECT job_id,retry_at FROM assessments WHERE error LIKE 'Rolewatch%%' OR error LIKE 'TimeoutError%%' ORDER BY job_id"
         ).fetchall() == existing_retries
         workspace_id = store.posting_id({**POSTING, "key": "fixture:workspace"})
-        if exhausted_today:
+        if used_today == worker.DAILY_SCREENING_CALLS:
             assert not screening_runs.claim_assessments(conn)
             conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (workspace_id,))
         resumed, = screening_runs.claim_assessments(conn)
@@ -659,3 +696,14 @@ def test_discovery_exposes_rate_limits_without_showing_raw_errors(search_stack, 
     assert {row["url"]: row["state"] for row in rows} == {
         web: "unverified", ats: "not_listed", workday_url: "board_unavailable",
     }
+
+
+def test_discovery_exposes_exa_billing_without_raw_provider_errors(search_stack, monkeypatch, conn, exa_transport):
+    client, _ = search_stack
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    exa_transport.error = HTTPError("https://api.exa.ai/contents", 402, "Provider billing details", {}, None)
+    run_id = verify_discovery_leads(conn, "https://resultfixture.com/jobs/engineer")
+
+    run = next(row for row in client.get("/api/runs").json() if row["id"] == str(run_id))
+    assert run["phase"] == "partial"
+    assert run["source_failures"] == [{"name": "Exa page verification", "category": "exa_billing", "error": None}]

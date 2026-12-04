@@ -16,6 +16,10 @@ import { RunProgress } from './run-progress';
 import { RetryAlert } from './workflow-feedback';
 import Link from 'next/link';
 
+function isActiveRun(run: Run) {
+  return ACTIVE_RUN_PHASES.includes(run.phase) || run.phase === 'paused';
+}
+
 export function SearchRuns() {
   const queryClient = useQueryClient();
   const historyQuery = useQuery({
@@ -33,7 +37,8 @@ export function SearchRuns() {
   });
   const runs = historyQuery.data;
   const latestSearch = runs?.find((run) => run.kind === 'search');
-  const recentRuns = runs?.filter((run) => run !== latestSearch) ?? [];
+  const activeRuns = runs?.filter(isActiveRun) ?? [];
+  const recentRuns = runs?.filter((run) => !isActiveRun(run)) ?? [];
   const activeSearch = runs?.some(
     (run) => run.kind === 'search' && ACTIVE_RUN_PHASES.includes(run.phase),
   );
@@ -50,19 +55,14 @@ export function SearchRuns() {
         : changeSearchRun(queryClient, action.id, action.kind),
   });
   const action = busy ? variables : undefined;
-  const runCard = (run: Run, earlierPending = 0) => (
+  const runCard = (run: Run) => (
     <RunProgress
       key={run.id}
       run={run}
       latest={run === latestSearch}
-      earlierPending={earlierPending}
       busy={busy}
       pendingAction={action && 'id' in action && action.id === run.id ? action.kind : undefined}
-      onCancel={
-        ACTIVE_RUN_PHASES.includes(run.phase) || run.phase === 'paused'
-          ? () => runAction({ kind: 'cancel', id: run.id })
-          : undefined
-      }
+      onCancel={isActiveRun(run) ? () => runAction({ kind: 'cancel', id: run.id }) : undefined}
       onScreeningPause={
         run.phase === 'screening' || run.phase === 'paused'
           ? (paused) => runAction({ kind: paused ? 'pause' : 'resume', id: run.id })
@@ -70,21 +70,14 @@ export function SearchRuns() {
       }
     />
   );
-  // Keep rows in one keyed list so polling can move the latest search without recreating its disclosure.
-  const runRows = recentRuns.map((run) => runCard(run));
-  if (latestSearch && runs) {
-    if (runRows.length) {
-      runRows.unshift(
-        <h2 key="recent-runs-heading" className="run-history-label">
-          Recent runs
-        </h2>,
-      );
-    }
-    const earlierPending = runs
-      .slice(runs.indexOf(latestSearch) + 1)
-      .reduce((count, run) => count + run.pending_assessments, 0);
-    runRows.unshift(runCard(latestSearch, earlierPending));
-  }
+  // Keep a single keyed list so a run retains focus and disclosure state as it moves to Recent runs.
+  const runRows = [
+    ...activeRuns.map(runCard),
+    <h2 key="recent-runs-heading" className="run-history-label">
+      Recent runs
+    </h2>,
+    ...recentRuns.map(runCard),
+  ];
   return (
     <>
       <header className="app-toolbar runs-toolbar">
@@ -118,14 +111,17 @@ export function SearchRuns() {
       )}
       <section className="runs-page">
         <div className="run-history-heading">
-          <h2>{latestSearch ? 'Latest search' : 'Recent runs'}</h2>
+          <h2>Active</h2>
           <Link className="button-link quiet" href="/settings/schedule">
             Manage schedule
           </Link>
         </div>
         {historyQuery.isPending && !historyQuery.error && <p role="status">Loading search runs…</p>}
-        {runs?.length === 0 && <p className="panel">No searches yet.</p>}
-        {runRows}
+        {runs && activeRuns.length === 0 && <p className="search-outcomes">No active runs.</p>}
+        {runs && runRows}
+        {runs && recentRuns.length === 0 && (
+          <p className="search-outcomes">{runs.length ? 'No recent runs.' : 'No searches yet.'}</p>
+        )}
       </section>
     </>
   );

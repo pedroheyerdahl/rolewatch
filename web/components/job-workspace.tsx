@@ -579,6 +579,14 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
           </div>
         )}
       </header>
+      {runView === 'review' && runSummary?.screening_billing_blocked && (
+        <WorkspaceNotice isError>
+          <span>
+            OpenAI billing paused screening. Your queued jobs are saved.{' '}
+            <Link href="/runs">View Search runs</Link> to resume after billing is restored.
+          </span>
+        </WorkspaceNotice>
+      )}
       {error && action?.target === 'workspace' && (
         <div className="error" role="alert">
           {error}

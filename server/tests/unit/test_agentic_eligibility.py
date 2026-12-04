@@ -187,7 +187,7 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
         "assessment": result("strong", "Owns production agent engineering."), "eligibility": initial.model_dump(),
     })
     monkeypatch.setattr(graph, "research", lambda *_args, **_kw:
-                        ((), True) if proof == "source_error" else ((source,), False))
+                        ((), "employer_research_unavailable") if proof == "source_error" else ((source,), None))
 
     def screen(*_):
         if proof == "model_error":
@@ -224,7 +224,7 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
 
     def research(_posting, _residence, **missing):
         calls.append(missing)
-        return ({"url": url, "text": address},), False
+        return ({"url": url, "text": address},), None
 
     monkeypatch.setattr(graph, "evaluate", lambda _: {
         "assessment": result("needs_review", "Can you attend quarterly meetings?") | {
