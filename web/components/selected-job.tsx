@@ -110,6 +110,7 @@ function reasonOptions(options: Record<string, string>) {
 
 export function SelectedJob({
   id,
+  title,
   inInbox,
   pollInterval,
   busy,
@@ -123,6 +124,7 @@ export function SelectedJob({
   onCompanyAction,
 }: {
   id: string;
+  title?: string;
   inInbox: boolean;
   pollInterval: number | false;
   busy: boolean;
@@ -145,33 +147,31 @@ export function SelectedJob({
   const {
     data: job,
     error,
+    isPlaceholderData,
     refetch,
   } = useQuery({
     ...apiQuery<JobDetail>(`jobs/${id}`, ['job', id]),
-    refetchInterval: pollInterval,
+    placeholderData: (previousJob) =>
+      previousJob && !window.matchMedia(MOBILE_WORKSPACE).matches ? previousJob : undefined,
+    refetchInterval: ({ state }) => (state.data ? pollInterval : false),
+    refetchOnWindowFocus: ({ state }) => Boolean(state.data),
+    refetchOnReconnect: ({ state }) => Boolean(state.data),
   });
 
   useEffect(() => {
-    if (window.matchMedia(MOBILE_WORKSPACE).matches) detail.current?.focus();
+    if (!window.matchMedia(MOBILE_WORKSPACE).matches) return;
+    detail.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
   }, []);
-
-  useEffect(() => {
-    if (!actionError) return;
-    detail.current?.scrollTo(0, 0);
-    if (window.matchMedia(MOBILE_WORKSPACE).matches)
-      detail.current?.scrollIntoView({ block: 'start' });
-  }, [actionError]);
 
   const loadedId = job?.id;
   useEffect(() => {
-    if (!loadedId) return;
-    detail.current?.scrollTo(0, 0);
-    if (!window.matchMedia(MOBILE_WORKSPACE).matches) return;
-    const frame = window.requestAnimationFrame(() =>
-      detail.current?.scrollIntoView({ block: 'start' }),
-    );
-    return () => window.cancelAnimationFrame(frame);
-  }, [loadedId]);
+    if (window.matchMedia(MOBILE_WORKSPACE).matches) {
+      if (actionError) window.scrollTo(0, 0);
+    } else {
+      detail.current?.scrollTo(0, 0);
+    }
+  }, [actionError, loadedId]);
 
   return (
     <aside
@@ -193,26 +193,33 @@ export function SelectedJob({
         <button className="icon-button mobile-close" aria-label="Close details" onClick={onClose}>
           <WorkspaceIcon name="back" />
         </button>
-        {job && (
-          <>
-            <span className="job-company">{job.company}</span>
-            <StatusBadge job={job} />
-          </>
+        {isPlaceholderData ? (
+          <span role="status">Loading {title ?? 'job details'}…</span>
+        ) : (
+          job && (
+            <>
+              <span className="job-company">{job.company}</span>
+              <StatusBadge job={job} />
+            </>
+          )
         )}
       </div>
       {job ? (
-        <JobPanel
-          job={job}
-          inInbox={inInbox}
-          busy={busy}
-          pendingAction={pendingAction}
-          actionFeedback={actionFeedback}
-          onKeep={() => onKeep(job)}
-          onApplication={onApplication}
-          onSkip={(...decision) => onDecide('skip', ...decision)}
-          onRestore={(...decision) => onDecide('restore', ...decision)}
-          onCompanyAction={onCompanyAction}
-        />
+        <div className="job-detail-content" inert={isPlaceholderData}>
+          <JobPanel
+            key={job.id}
+            job={job}
+            inInbox={inInbox}
+            busy={busy}
+            pendingAction={pendingAction}
+            actionFeedback={actionFeedback}
+            onKeep={() => onKeep(job)}
+            onApplication={onApplication}
+            onSkip={(...decision) => onDecide('skip', ...decision)}
+            onRestore={(...decision) => onDecide('restore', ...decision)}
+            onCompanyAction={onCompanyAction}
+          />
+        </div>
       ) : (
         !error && <p role="status">Loading job details…</p>
       )}
