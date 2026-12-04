@@ -37,7 +37,7 @@ from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, SCREENING_BUDGET_DEFERRED,
                     SCREENING_CALLS_USED, STATUSES, UNDONE_DECISION_EVENTS, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
-                    db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, profile_data, record_invite_request,
+                    db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, lead_suppression, profile_data, record_invite_request,
                     record_status, remove_watched_board, require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule,
                     version_posting, _normalize_invite_email, _pilot_at_capacity, _workspace_schema)
 
@@ -1017,6 +1017,11 @@ def companies():
     return {"watched": watched, "blocked": [row["name"] for row in blocked]}
 
 
+def require_company_allowed_for_watch(conn, name: str):
+    if lead_suppression(conn, "", name):
+        raise HTTPException(409, "Remove this company from Companies to avoid in Search preferences before watching it.")
+
+
 @app.post("/api/companies/watch", status_code=201)
 def watch_company(company: WatchCompanyRequest):
     try:
@@ -1024,6 +1029,7 @@ def watch_company(company: WatchCompanyRequest):
         if not (name := " ".join(company.name.split())):
             raise ValueError("Enter the company name.")
         with db() as conn:
+            require_company_allowed_for_watch(conn, name)
             return add_source(conn, name, kind, url)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -1039,6 +1045,7 @@ def watch_job_company(job_id: str):
         name = " ".join(job["company"].split())
         if not name:
             raise HTTPException(422, "This posting has no company name.")
+        require_company_allowed_for_watch(conn, name)
         try:
             kind, url = watchable_board(job["url"])
         except ValueError:

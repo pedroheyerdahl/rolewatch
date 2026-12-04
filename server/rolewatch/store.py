@@ -597,6 +597,8 @@ def lead_suppression(conn, url: str, employer: str = "") -> str | None:
                               (alias, alias.casefold())).fetchone():
         return "excluded"
     host = (urlsplit(url).hostname or "").casefold().rstrip(".")
+    if not host:
+        return None
     domains = conn.execute("SELECT name FROM employer_exclusions WHERE name LIKE 'domain:%'").fetchall()
     if any(host == (domain["name"][7:]) or host.endswith("." + domain["name"][7:]) for domain in domains):
         return "excluded"

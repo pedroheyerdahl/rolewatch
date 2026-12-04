@@ -59,7 +59,22 @@ def test_watch_company_from_job(conn, api_client, supported_board):
     url = POSTING["url"] if supported_board else "https://fixture.example/jobs/engineer"
     posting = {**POSTING, "url": url}
     assert store.version_posting(conn, posting, store.profile_data(conn), store.enqueue_run(conn, "live"))
-    path = f"/api/jobs/{store.posting_id(posting)}/watch-company"
+    job_id = store.posting_id(posting)
+    store.record_status(conn, job_id, "Decided not to apply")
+    path = f"/api/jobs/{job_id}/watch-company"
+    company = {"name": posting["company"]}
+    assert api_client.put("/api/companies/block", json={**company, "blocked": True}).status_code == 200
+    blocked = api_client.post(path)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["detail"] == "Remove this company from Companies to avoid in Search preferences before watching it."
+    if supported_board:
+        manual = api_client.post("/api/companies/watch", json={**company, "url": url})
+        assert manual.status_code == 409, manual.text
+        assert manual.json() == blocked.json()
+    assert api_client.get("/api/companies").json() == {"watched": [], "blocked": ["fixture"]}
+    assert api_client.get("/api/criteria").json()["preferred_employers"] == ["Existing"]
+
+    assert api_client.put("/api/companies/block", json={**company, "blocked": False}).status_code == 200
     for _ in range(2):
         response = api_client.post(path)
         assert response.status_code == 200, response.text
