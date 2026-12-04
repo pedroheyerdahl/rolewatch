@@ -138,6 +138,36 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
             assert conn.execute("SELECT to_regclass('jobs') AS table").fetchone()['table'] is None
 
 
+def test_worker_claims_screening_across_workspace_table_layouts(disposable_database, profile):
+    from tests.search_fixtures import POSTING
+
+    alice = new_workspace('user_alice')
+    bob = new_workspace('user_bob')
+    with store.bind_workspace(bob), store.db() as conn:
+        # Older workspaces can have the same columns in a different physical order.
+        conn.execute("ALTER TABLE runs DROP COLUMN error, ADD COLUMN error text")
+        conn.execute("ALTER TABLE assessments DROP COLUMN retry_at, ADD COLUMN retry_at timestamptz")
+        run_id = store.enqueue_run(conn, 'live')
+        assert store.version_posting(conn, POSTING, profile, run_id)
+        store.record_presence(conn, 'fixture', [store.posting_id(POSTING)])
+        screening_runs.settle_run(conn, run_id, collected=True)
+
+    with store.connection_pool() as pool, store.bind_connection_pool(pool):
+        pool.wait()
+        with store.bind_workspace(alice), store.db() as conn:
+            backend = conn.info.backend_pid
+            # Repeat the queries enough times to trigger psycopg's default preparation.
+            for _ in range(6):
+                assert screening_runs.claim_work(conn) == (None, [])
+
+        with store.bind_workspace(bob), store.db() as conn:
+            assert conn.info.backend_pid == backend
+            run, tasks = screening_runs.claim_work(conn)
+            assert run is None
+            (task,) = tasks
+            assert task['run_id'] == run_id and task['actionable']
+
+
 def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
     invite = ('user_same', 'same@example.test')
     store.allow_workspace_email(invite[1])

@@ -120,7 +120,8 @@ def database_url() -> str:
 
 
 def connection_pool():
-    return ConnectionPool(_configured_database_url(), kwargs={"row_factory": dict_row},
+    # Reused connections can switch to workspace schemas with different physical column layouts.
+    return ConnectionPool(_configured_database_url(), kwargs={"row_factory": dict_row, "prepare_threshold": None},
                           min_size=1, max_size=8, timeout=5, open=False)
 
 
