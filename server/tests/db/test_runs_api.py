@@ -330,10 +330,9 @@ def preset_jobs(conn, profile):
 
 def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(api_client, preset_jobs):
     def total(queue, **filters):
-        browse = api_client.get("/api/jobs/browse", params={"queue": queue, **filters})
-        assert browse.status_code == 200, browse.text
-        assert browse.json().keys() == {"jobs", "total"}
-        return browse.json()["total"]
+        metadata = api_client.get("/api/jobs/metadata", params={"queue": queue, "scope": "filtered", **filters})
+        assert metadata.status_code == 200, metadata.text
+        return metadata.json()["total"]
 
     assert total("review") == 2
     assert total("review", status="Needs review", title="AI Engineer", place="Remote · Location unclear") == 1
@@ -351,10 +350,15 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert total("review", eligibility="unknown") == 0
     applications = api_client.get("/api/jobs/metadata", params={"queue": "applications"}).json()
     assert applications["facets"]["status"] == [{"value": "Submitted", "count": 1}]
-    filtered = api_client.get("/api/jobs/metadata", params={
-        "queue": "review", "status": "Needs review",
-    }).json()
-    assert filtered["totals"] == {"review": 2, "applications": 1, "screened_out": 0, "skipped": 1}
+    filters = {"queue": "review", "status": "Needs review"}
+    filtered = api_client.get("/api/jobs/metadata", params={**filters, "scope": "filtered"}).json()
+    assert filtered.keys() == {"total", "facets"}
+    assert filtered["total"] == 1
+    totals = {"review": 2, "applications": 1, "screened_out": 0, "skipped": 1}
+    assert api_client.get("/api/jobs/metadata", params={**filters, "scope": "queues"}).json() == {"totals": totals}
+    assert api_client.get("/api/jobs/metadata", params=filters).json() == {
+        "totals": totals, "facets": filtered["facets"],
+    }
     assert filtered["facets"]["status"] == [
         {"value": "Needs review", "count": 1}, {"value": "Ready to review", "count": 1},
     ]

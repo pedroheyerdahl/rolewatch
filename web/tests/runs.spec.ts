@@ -323,14 +323,10 @@ test('a run that finishes between idle polls refreshes the inbox, counts, and op
     latest_search: firstRun,
   }));
   await mockBrowse(page, () => (complete ? [job, newJob] : [job]));
-  await page.route('**/api/jobs/metadata?*', (route) =>
-    route.fulfill({
-      json: {
-        ...emptyMetadata,
-        totals: { review: complete ? 2 : 1 },
-      },
-    }),
-  );
+  await page.route('**/api/jobs/metadata?*', (route) => {
+    const total = complete ? 2 : 1;
+    return route.fulfill({ json: { ...emptyMetadata, total, totals: { review: total } } });
+  });
   await page.route(`**/api/jobs/${job.id}`, (route) =>
     route.fulfill({
       json: {

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { AccountMenu, type WorkspaceAccount } from './account-menu';
-import type { JobMetadata } from './types';
+import type { JobCounts } from './types';
 import { WorkspaceIcon } from './workspace-icon';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
 
@@ -23,7 +23,7 @@ export function WorkspaceSidebar({
   section: string;
   queue: (typeof JOB_VIEWS)[number]['id'];
   settings: boolean;
-  totals?: JobMetadata['totals'];
+  totals?: JobCounts;
   account?: WorkspaceAccount;
   canAdmin: boolean;
   signOutAction?: () => Promise<void>;

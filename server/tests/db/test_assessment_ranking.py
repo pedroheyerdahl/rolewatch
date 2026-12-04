@@ -28,9 +28,16 @@ def ranked_jobs(conn):
 
 def test_recommended_uses_assessment_verdicts_before_paginating(api_client, ranked_jobs):
     params = {"queue": "review", "q": "Assessment ranking fixture", "limit": 2}
-    first, second, third, final = [api_client.get("/api/jobs/browse", params={**params, "offset": offset}).json()
-                            for offset in (0, 2, 4, 6)]
-    assert first["total"] == 7
+    first, second, third, final = [
+        api_client.get("/api/jobs/browse", params={**params, "offset": offset, "separate_counts": True}).json()
+        for offset in (0, 2, 4, 6)
+    ]
+    assert first.keys() == {"jobs", "has_more"}
+    assert [page["has_more"] for page in (first, second, third, final)] == [True, True, True, False]
+    legacy = api_client.get("/api/jobs/browse", params=params).json()
+    assert legacy == {"total": 7, "jobs": first["jobs"]}
+    metadata = api_client.get("/api/jobs/metadata", params={**params, "scope": "filtered"}).json()
+    assert metadata["total"] == 7
     assert [job["id"] for page in (first, second, third, final) for job in page["jobs"]] == [
         "above-target", "above-minimum", "pay-unknown", "location-unknown", "requirements-gap", "role-unknown", "legacy-plausible",
     ]

@@ -326,9 +326,14 @@ def job_filters(status: list[str] = Query(default=[]),
             "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility}
 
 
-def job_choices(params):
-    entry_date = f", {JOB_DATE} AS job_date" if params["days"] else ""
+def job_choices(params, *, ordered: bool = False):
+    entry_date = f", {JOB_DATE} AS job_date" if ordered or params["days"] else ""
     date_filter = "WHERE job_date >= now() - make_interval(days => %(days)s::int)" if params["days"] else ""
+    order_columns = f""",
+                CASE WHEN %(sort)s='newest' THEN COALESCE({POSTED}, {FOUND}) END AS newest_at,
+                CASE %(queue)s WHEN 'applications' THEN {STATUS_CHANGED} WHEN 'review' THEN {FOUND} END AS queue_date,
+                CASE WHEN %(recommended)s AND {ASSESSED} THEN {FIT_RANK} END AS fit_rank
+    """ if ordered else ""
     return f"""
         entries AS (
             SELECT j.id, j.title,
@@ -337,7 +342,7 @@ def job_choices(params):
                      WHEN {NEEDS_REVIEW} THEN 'Needs review'
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
                 work_location.places
-                {entry_date}
+                {entry_date}{order_columns}
             {JOBS} {WORK_LOCATION_JOIN} WHERE {CANONICAL_JOB} AND ({QUEUE_FILTERS[params["queue"]]})
               AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
                    CASE {LOCATION_SCOPE} WHEN 'eligible' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
@@ -355,38 +360,59 @@ def job_choices(params):
 
 @app.get("/api/jobs/browse")
 def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge=0),
-                sort: Literal["recommended", "newest"] = "recommended", params: dict = Depends(job_filters)):
+                sort: Literal["recommended", "newest"] = "recommended", separate_counts: bool = False,
+                params: dict = Depends(job_filters)):
     recommended = params["queue"] == "review" and sort == "recommended"
-    params.update(limit=limit, offset=offset, sort=sort, recommended=recommended)
-    # Without a date filter, only the matching jobs need dates for their rank.
-    filtered_date = ", job_date" if params["days"] else ""
-    sort_date = "f.job_date" if params["days"] else JOB_DATE
+    params.update(limit=limit + int(separate_counts), offset=offset, sort=sort, recommended=recommended)
+    # Already-open web clients still expect the total in this response.
+    total_column = "" if separate_counts else "(SELECT count(*) FROM matching) AS total,"
     with db() as conn:
-        return conn.execute(f"""
-        WITH {job_choices(params)}, filtered AS (
-            SELECT id{filtered_date} FROM choices WHERE title_ok AND place_ok AND status_ok
-        ), ranked AS (
-            SELECT j.id, {sort_date} AS job_date,
-                CASE WHEN %(sort)s='newest' THEN COALESCE({POSTED}, {FOUND}) END AS newest_at,
-                CASE %(queue)s WHEN 'applications' THEN {STATUS_CHANGED} WHEN 'review' THEN {FOUND} END AS queue_date,
-                CASE WHEN %(recommended)s AND {ASSESSED} THEN {FIT_RANK} END AS fit_rank
-            {JOBS} JOIN filtered f ON f.id=j.id
+        rows = conn.execute(f"""
+        WITH {job_choices(params, ordered=True)}, matching AS (
+            SELECT id, job_date, newest_at, queue_date, fit_rank
+            FROM choices WHERE title_ok AND place_ok AND status_ok
         ), page AS (
-            SELECT * FROM ranked
-            ORDER BY {JOB_ORDER} LIMIT %(limit)s OFFSET %(offset)s
+            SELECT * FROM matching ORDER BY {JOB_ORDER} LIMIT %(limit)s OFFSET %(offset)s
         ), cards AS (
             SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, fit_rank, queue_date, job_date
             {JOBS} JOIN page ON page.id=j.id {WORK_LOCATION_JOIN}
         )
-        SELECT (SELECT count(*) FROM filtered) AS total,
-               (SELECT COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','fit_rank','queue_date','job_date']
-                   ORDER BY {JOB_ORDER}), '[]'::jsonb) FROM cards) AS jobs
+        SELECT {total_column}
+               COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','fit_rank','queue_date','job_date']
+                   ORDER BY {JOB_ORDER}), '[]'::jsonb) AS jobs
+        FROM cards
         """, params).fetchone()
+
+    if separate_counts:
+        jobs = rows["jobs"]
+        return {"jobs": jobs[:limit], "has_more": len(jobs) > limit}
+    return rows
+
+
+JOB_QUEUE_COUNTS = f"""
+    SELECT count(*) FILTER (WHERE {TO_REVIEW}) AS review,
+           count(*) FILTER (WHERE {APPLICATIONS}) AS applications,
+           count(*) FILTER (WHERE {SCREENED_OUT}) AS screened_out,
+           count(*) FILTER (WHERE {SKIPPED}) AS skipped
+    {JOBS} WHERE {CANONICAL_JOB}
+"""
 
 
 @app.get("/api/jobs/metadata")
-def jobs_metadata(params: dict = Depends(job_filters)):
+def jobs_metadata(scope: Literal["combined", "filtered", "queues"] = "combined",
+                  params: dict = Depends(job_filters)):
     with db() as conn:
+        # Compilation cost dominates the measured request on large workspaces.
+        conn.execute("SET LOCAL jit = off")
+        if scope == "queues":
+            return {"totals": conn.execute(JOB_QUEUE_COUNTS).fetchone()}
+
+        # The default is still used by web clients open during a rollout.
+        count_column = (
+            "(SELECT count(*) FROM choices WHERE title_ok AND place_ok AND status_ok) AS total"
+            if scope == "filtered"
+            else f"(SELECT to_jsonb(queue_counts) FROM ({JOB_QUEUE_COUNTS}) queue_counts) AS totals"
+        )
         rows = conn.execute(f"""
         WITH {job_choices(params)}, counts AS (
             -- Each facet counts the jobs that pass the other two filters.
@@ -398,12 +424,7 @@ def jobs_metadata(params: dict = Depends(job_filters)):
             ) options
             GROUP BY facet, value
         )
-        SELECT (SELECT jsonb_build_object(
-                   'review', count(*) FILTER (WHERE {TO_REVIEW}),
-                   'applications', count(*) FILTER (WHERE {APPLICATIONS}),
-                   'screened_out', count(*) FILTER (WHERE {SCREENED_OUT}),
-                   'skipped', count(*) FILTER (WHERE {SKIPPED}))
-                {JOBS} WHERE {CANONICAL_JOB}) AS totals,
+        SELECT {count_column},
                (SELECT COALESCE(jsonb_agg(counts ORDER BY count DESC, lower(value), value), '[]'::jsonb)
                 FROM counts) AS facets
         """, params).fetchone()

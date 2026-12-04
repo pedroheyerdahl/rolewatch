@@ -646,6 +646,11 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
         with workspace_scope(subject), store.db() as conn:
             assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
     assert pilot_client.get('/api/jobs/same-opening', headers=alice).json()['status'] == 'Submitted'
+    assert pilot_client.put('/api/jobs/alice-only/application', headers=alice, json={'status': 'Submitted'}).status_code == 200
+    counts = '/api/jobs/metadata?scope=queues'
+    assert pilot_client.get(counts).status_code == 401
+    assert pilot_client.get(counts, headers=alice).json()['totals']['applications'] == 2
+    assert pilot_client.get(counts, headers=bob).json()['totals']['applications'] == 1
 
 
 def test_schedule_crud(pilot_client, pilot_accounts):

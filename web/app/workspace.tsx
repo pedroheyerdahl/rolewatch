@@ -3,8 +3,7 @@
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { jobMetadataQuery } from './api-client';
-import type { JobMetadata } from './types';
+import { jobCountsQuery } from './api-client';
 import { PilotAdmin } from './pilot-admin';
 import { JobWorkspace } from './job-workspace';
 import { ScreeningFeedback } from './screening-feedback';
@@ -14,6 +13,7 @@ import { WorkspaceLink, workspaceHref, GUIDED_SETUP_PARAM, workspaceView } from 
 import { JOB_VIEWS, WorkspaceSidebar } from './workspace-sidebar';
 import { SearchSchedule } from './search-schedule';
 import type { WorkspaceAccount } from './account-menu';
+import { RetryAlert } from './workflow-feedback';
 
 const SETTINGS_TABS = [
   { id: 'profile', label: 'Profile' },
@@ -39,11 +39,7 @@ export default function Workspace({
     (section === 'profile' || section === 'search-preferences') &&
     searchParams.get(GUIDED_SETUP_PARAM) === '1';
   const setupHeading = useRef<HTMLHeadingElement>(null);
-  const [totals, setTotals] = useState<JobMetadata['totals']>();
-  const { data: metadata } = useQuery({
-    ...jobMetadataQuery(),
-    enabled: section !== 'jobs' && section !== 'admin' && !totals,
-  });
+  const countsQuery = useQuery({ ...jobCountsQuery(), enabled: section !== 'admin' });
   const [visitedProfile, setVisitedProfile] = useState(section === 'profile');
   const [visitedPreferences, setVisitedPreferences] = useState(section === 'search-preferences');
 
@@ -64,18 +60,23 @@ export default function Workspace({
         section={section}
         queue={jobView.id}
         settings={!!settingsTab}
-        totals={totals ?? metadata?.totals}
+        totals={countsQuery.data?.totals}
         account={account}
         canAdmin={canAdmin}
         signOutAction={signOutAction}
       />
       <main id="main-content" className="app-main" tabIndex={-1}>
+        {section === 'jobs' && countsQuery.isError && (
+          <RetryAlert
+            error="Couldn’t load inbox counts."
+            onRetry={() => void countsQuery.refetch()}
+          />
+        )}
         {section === 'jobs' || section === 'runs' ? (
           <JobWorkspace
             key={section === 'jobs' ? jobView.id : section}
             section={section}
             jobView={jobView}
-            onTotalsChange={setTotals}
           />
         ) : section === 'admin' ? (
           canAdmin ? (

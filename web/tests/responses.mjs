@@ -13,8 +13,8 @@ export const pollingJob = {
 };
 
 /** @param {unknown[]} jobs */
-export const browseResponse = (jobs) => ({ jobs, total: jobs.length });
-export const emptyMetadata = { totals: {}, facets: { title: [], place: [], status: [] } };
+export const browseResponse = (jobs, hasMore = false) => ({ jobs, has_more: hasMore });
+export const emptyMetadata = { total: 0, facets: { title: [], place: [], status: [] } };
 
 /** @param {boolean} watching */
 export const runSummary = (watching) => ({

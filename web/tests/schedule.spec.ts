@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { emptyMetadata } from './responses.mjs';
 
 test(
   'opens the schedule from search runs and saves with a keyboard on mobile',
@@ -17,12 +16,9 @@ test(
       });
       return route.fulfill({ json: schedule });
     });
-    await page.route('**/api/jobs/metadata?*', (route) =>
+    await page.route('**/api/jobs/metadata?scope=queues&*', (route) =>
       route.fulfill({
-        json: {
-          ...emptyMetadata,
-          totals: { review: 2, applications: 1, skipped: 0, screened_out: 0 },
-        },
+        json: { totals: { review: 2, applications: 1, skipped: 0, screened_out: 0 } },
       }),
     );
     await page.goto('/app?view=runs');
