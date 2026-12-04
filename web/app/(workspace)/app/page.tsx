@@ -1,9 +1,9 @@
 import { signOut, withAuth } from '@workos-inc/authkit-nextjs';
 import { notFound, redirect } from 'next/navigation';
 import { Suspense } from 'react';
-import { apiOrigin } from '../../../api-upstream';
-import { pilotCallback, pilotEnabled } from '../../../auth-mode';
-import Workspace from '../../workspace';
+import { apiOrigin } from '../../../lib/api-upstream';
+import { pilotCallback, pilotEnabled } from '../../../lib/auth-mode';
+import Workspace from '../../../components/workspace';
 
 export const dynamic = 'force-dynamic';
 

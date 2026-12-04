@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, apiQuery, send } from './api-client';
+import { api, apiQuery, send } from '../lib/api-client';
 import { RetryAlert } from './workflow-feedback';
 
 type CompanySettingsData = {

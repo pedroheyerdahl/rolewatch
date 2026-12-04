@@ -1,8 +1,8 @@
 import { getWorkOS, saveSession } from '@workos-inc/authkit-nextjs';
 import { notFound } from 'next/navigation';
 import { type NextRequest, NextResponse } from 'next/server';
-import { apiOrigin } from '../../../api-upstream';
-import { authState, authVerifierCookie, pilotCallback, pilotEnabled } from '../../../auth-mode';
+import { apiOrigin } from '../../../lib/api-upstream';
+import { authState, authVerifierCookie, pilotCallback, pilotEnabled } from '../../../lib/auth-mode';
 
 const admissionProblems: Record<number, string> = { 403: 'invite', 409: 'full', 423: 'blocked' };
 const noStore = { 'Cache-Control': 'no-store' };

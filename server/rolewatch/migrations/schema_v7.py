@@ -2,7 +2,7 @@
 
 
 def migrate(conn):
-    from .store import POLICY, assessment_version, queue_assessment, screening_profile, settle_run
+    from ..store import POLICY, assessment_version, queue_assessment, screening_profile, settle_run
 
     conn.execute("""
         -- Remove synthetic rows before the inbox starts reading the whole workspace.

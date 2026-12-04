@@ -210,7 +210,7 @@ def test_jobgether_lookup_failure_keeps_its_category_after_resume(search_stack, 
         raise exa_client.ExaError("Exa search timed out") from TimeoutError()
 
     monkeypatch.setattr(jobgether, "employer_leads", unavailable)
-    model = discovery.structured_model(config.SEARCH_MODEL, discovery.DiscoveryStep)
+    model = discovery.structured_model(config.SEARCH_MODEL, discovery.DiscoveryStep, discovery.PROMPT)
     decide = model.invoke
 
     def interrupt_after_first_lookup(messages):
@@ -716,7 +716,7 @@ def test_fresh_careers_evidence_can_verify_a_previously_unverified_lead(search_s
         index: web_postings.LivePage(index, f"[Open job]({url})", "Careers | RetryFixture"),
         url: web_postings.LivePage(url, "RetryFixture. Build pipelines.", "Data Engineer | RetryFixture"),
     }
-    reader = web_postings.structured_model(config.SEARCH_MODEL, web_postings.Openings)
+    reader = web_postings.structured_model(config.SEARCH_MODEL, web_postings.Openings, web_postings._PAGE_PROMPT)
 
     def follow_index(messages):
         found = reader.invoke(messages)
@@ -747,7 +747,7 @@ def test_failed_follow_up_records_partial_crawl_and_keeps_verified_opening(searc
             f"[ATS opening]({POSTING['url']})",
             "Data Engineer | FollowFixture")
     fetch = employer_pages({url: page})
-    reader = web_postings.structured_model(config.SEARCH_MODEL, web_postings.Openings)
+    reader = web_postings.structured_model(config.SEARCH_MODEL, web_postings.Openings, web_postings._PAGE_PROMPT)
 
     def follow_index(messages):
         if any(page["url"] == follow for page in json.loads(messages[-1][1])["pages"]):

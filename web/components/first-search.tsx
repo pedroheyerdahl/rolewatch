@@ -1,4 +1,4 @@
-import type { OnboardingStatus, Run } from './types';
+import type { OnboardingStatus, Run } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
 

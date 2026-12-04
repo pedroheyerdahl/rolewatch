@@ -34,6 +34,8 @@ The search brief describes the work the candidate wants. Screening uses their sa
 
 A Postgres advisory lock gives one worker process ownership of each database. The worker requeues abandoned work at startup and resumes collection from saved source receipts and assessment from graph checkpoints. An unfinished provider call can repeat after a crash. A saved review answer resumes the same assessment. The worker removes checkpoints in batches after the completed result is stored, or when a cancelled or superseded assessment has only startup state that can be replayed from its saved input. The database test suite replays synthetic postings through the search and worker paths in a disposable database.
 
+Assessment threads use separate savers backed by a bounded checkpoint connection pool. In hosted mode each checkout selects the current workspace schema. A fresh assessment saves a checkpoint when it exits for completion or review. An assessment that needs paid eligibility research saves the primary result before starting the follow-up. Resumed runs keep step-by-step checkpointing.
+
 Local Compose exposes web, API, and database ports on loopback. In hosted mode, the Next.js proxy handles WorkOS sessions and same-origin writes. The API independently verifies the access token and selects a Postgres schema from the authenticated account. The worker processes each workspace within its own schema, including schedules, jobs, and checkpoints. A new account needs an approved email by default. In capped signup mode a verified account can join while slots remain. The API and worker reserve paid calls against the same Postgres ledger. A workspace block denies new API requests and paid-call reservations.
 
 ## Hosted deployment

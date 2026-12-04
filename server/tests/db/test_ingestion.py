@@ -277,6 +277,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
 ):
     import json
     from concurrent.futures import ThreadPoolExecutor
+    from hashlib import sha256
     from unittest.mock import Mock
 
     from langchain_openai import ChatOpenAI
@@ -330,15 +331,17 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     }))
     with httpx.Client(transport=httpx.MockTransport(respond)) as http, ThreadPoolExecutor(max_workers=1) as pool:
         model = ChatOpenAI(model="gpt-6.1-terra", api_key="fixture", max_retries=0, http_client=http)
-        monkeypatch.setattr(graph, "structured_model", lambda _name, schema, **options:
-                            model.with_structured_output(schema, include_raw=options["include_raw"]))
-        assert worker.work_once(pool, graph.build_graph(InMemorySaver()))
+        monkeypatch.setattr(paid_usage, "init_chat_model", lambda *_args, **_options: model)
+        monkeypatch.setattr(graph, "structured_model", paid_usage.structured_model.__wrapped__)
+        assert worker.work_once(pool, lambda: graph.build_graph(InMemorySaver()))
 
     respond.assert_called_once()
     if quota:
         research.assert_called_once()
-    messages = json.loads(respond.call_args.args[0].content)["messages"]
-    payload = json.loads(messages[-1]["content"])
+    request = json.loads(respond.call_args.args[0].content)
+    system, user = request["messages"]
+    assert request["prompt_cache_key"] == "rolewatch-" + sha256(system["content"].encode()).hexdigest()[:24]
+    payload = json.loads(user["content"])
     assert payload["residence_country"] == "Brazil"
     assert payload["search_criteria"]["salary_minimum"] == 110_000
     response = api_client.get("/api/jobs/browse", params={"queue": "review"})

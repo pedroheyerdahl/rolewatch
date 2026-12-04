@@ -1,7 +1,7 @@
 import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { NextRequest } from 'next/server';
-import { apiOrigin } from '../../../api-upstream';
-import { pilotEnabled } from '../../../auth-mode';
+import { apiOrigin } from '../../../lib/api-upstream';
+import { pilotEnabled } from '../../../lib/auth-mode';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

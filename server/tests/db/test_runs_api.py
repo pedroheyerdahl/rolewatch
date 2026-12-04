@@ -274,7 +274,7 @@ def test_cancelling_during_screening_discards_the_late_result_or_retry(api_clien
     assert task["actionable"]
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
 
-    def invoke(*_):
+    def invoke(*_args, **_kwargs):
         response = api_client.post(f"/api/runs/{run_id}/cancel")
         assert response.status_code == 200, response.text
         with pytest.raises(CancelledError):

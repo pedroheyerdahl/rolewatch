@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum, auto
 from functools import partial
 from heapq import nsmallest
+from threading import local
 from uuid import UUID
 
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -31,7 +32,7 @@ from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, 
 from .schedule import due_slot, schedule_zone
 from .source_http import retry_after_seconds
 from .store import (POLICY, SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
-                    WorkspaceBlocked, bind_workspace, check_run_cancelled, database_url, db, digest, enqueue_run,
+                    CheckpointPool, WorkspaceBlocked, bind_workspace, check_run_cancelled, db, digest, enqueue_run,
                     ingest_posting, initialize, pilot_control_schema_ready, profile_data, record_presence,
                     record_status, require_workspace_schema,
                     reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run,
@@ -366,16 +367,24 @@ def process_assessment(task, graph):
     config = {"configurable": {"thread_id": task["version"]}}
     snapshot = graph.get_state(config)
     paused = any(item.interrupts for item in snapshot.tasks)
-    if paused:
-        output = graph.invoke(Command(resume=task["review"]), config) if task["review"] else snapshot.values
-    elif snapshot.next:
-        # Resume from the checkpoint before the node that was interrupted or failed.
-        output = graph.invoke(None, config)
-    elif snapshot.values.get("result"):
+    if paused and not task["review"]:
+        output = snapshot.values
+    elif not paused and not snapshot.next and snapshot.values.get("result"):
         output = snapshot.values
     else:
-        output = graph.invoke({"input": task["input"]}, config)
-    paused = any(item.interrupts for item in graph.get_state(config).tasks)
+        starting = not paused and not snapshot.next
+        if starting:
+            # Save the primary assessment before paid follow-up work, or save once on completion or review.
+            output = graph.invoke({"input": task["input"]}, config, durability="exit",
+                                  interrupt_before=["check_eligibility"])
+        else:
+            resume = Command(resume=task["review"]) if paused else None
+            output = graph.invoke(resume, config)
+        snapshot = graph.get_state(config)
+        if starting and snapshot.next == ("check_eligibility",):
+            output = graph.invoke(None, config)
+            snapshot = graph.get_state(config)
+        paused = any(item.interrupts for item in snapshot.tasks)
     data = {**output["result"], "screening_stage": screening_stage(output)}
     for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
         if key in output:
@@ -458,9 +467,24 @@ def assess(task, graph):
         screening_call_guard.reset(token)
 
 
-def assess_batch(pool, tasks, graph):
+def screening_graph_factory(checkpoints: CheckpointPool):
+    graphs = local()
+
+    def graph_for_thread():
+        # Each assessment thread keeps its own saver lock and borrows scoped connections as needed.
+        if not hasattr(graphs, "screening"):
+            graphs.screening = build_graph(PostgresSaver(checkpoints))
+        return graphs.screening
+
+    return graph_for_thread
+
+
+def assess_batch(pool, tasks, graph_factory):
+    def run(task):
+        assess(task, graph_factory())
+
     # Assessment threads need their own copy of the selected workspace context.
-    pending = [pool.submit(copy_context().run, assess, task, graph) for task in tasks]
+    pending = [pool.submit(copy_context().run, run, task) for task in tasks]
     # Recovery must wait for outstanding tasks in this batch to stop writing.
     wait(pending)
     for future in pending:
@@ -589,27 +613,23 @@ def check_schedule(state: WorkerState, now: datetime, tick: float, *, ownership=
     state.next_check = tick + 30
 
 
-def prepare_workspace(saver, *, hosted=False):
-    if not hosted:
+def prepare_workspace(checkpoints: CheckpointPool):
+    if not checkpoints.hosted:
         initialize()
     with db() as conn:
-        if hosted:
+        if checkpoints.hosted:
             require_workspace_schema(conn)
         recover_work(conn)
-    saver.setup()
+    PostgresSaver(checkpoints).setup()
 
 
-def work_once(pool, graph=None, *, mode=TurnMode.LOCAL, ownership=None):
+def work_once(pool, graph_factory=None, *, mode=TurnMode.LOCAL, ownership=None):
     with turn_connection(ownership) as conn:
         run, tasks = claim_work(conn, mode=mode)
     token = screening_call_guard.set(reserve_screening_call)
     try:
         if tasks:
-            if graph is None:
-                with PostgresSaver.from_conn_string(database_url()) as saver:
-                    assess_batch(pool, tasks, build_graph(saver))
-            else:
-                assess_batch(pool, tasks, graph)
+            assess_batch(pool, tasks, graph_factory)
         elif run:
             with context(run_id=str(run["id"])):
                 event("run_claimed", kind=run["kind"],
@@ -628,15 +648,15 @@ def work_once(pool, graph=None, *, mode=TurnMode.LOCAL, ownership=None):
     return bool(run or tasks)
 
 
-def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, tick: float, mode: TurnMode) -> bool:
+def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, tick: float,
+                   checkpoints: CheckpointPool, graph_factory, mode: TurnMode) -> bool:
     try:
         with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
             if not state.ready:
-                with PostgresSaver.from_conn_string(database_url()) as saver:
-                    prepare_workspace(saver, hosted=True)
+                prepare_workspace(checkpoints)
                 state.ready = True
             check_schedule(state, now, tick)
-            return work_once(pool, mode=mode)
+            return work_once(pool, graph_factory, mode=mode)
     except FinalAttemptPending:
         raise
     except Exception:
@@ -647,9 +667,11 @@ def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, 
 
 
 class PilotDispatcher:
-    def __init__(self, assessments: ThreadPoolExecutor, workspaces: ThreadPoolExecutor):
+    def __init__(self, assessments: ThreadPoolExecutor, workspaces: ThreadPoolExecutor, checkpoints: CheckpointPool):
         self.assessments = assessments
         self.workspaces = workspaces
+        self.checkpoints = checkpoints
+        self.graph_factory = screening_graph_factory(checkpoints)
         self.states: dict[UUID, WorkerState] = {}
         self.active: dict[UUID, Future[bool]] = {}
         self.last: UUID | None = None
@@ -689,7 +711,7 @@ class PilotDispatcher:
             state = self.states.setdefault(workspace_id, WorkerState())
             if tick >= state.retry_at:
                 self.active[workspace_id] = self.workspaces.submit(
-                    workspace_turn, workspace_id, state, self.assessments, now, tick,
+                    workspace_turn, workspace_id, state, self.assessments, now, tick, self.checkpoints, self.graph_factory,
                     TurnMode.FINAL if self.exclusive == workspace_id else TurnMode.SHARED,
                 )
                 self.last = workspace_id
@@ -716,21 +738,23 @@ def main():
     logging.basicConfig(level=logging.WARNING)
     with ThreadPoolExecutor(max_workers=CONCURRENT_ASSESSMENTS) as pool:
         if hosted:
-            with worker_ownership(), ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces:
-                dispatcher = PilotDispatcher(pool, workspaces)
+            with (worker_ownership(), CheckpointPool(CONCURRENT_ASSESSMENTS, hosted=True) as checkpoints,
+                  ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces):
+                dispatcher = PilotDispatcher(pool, workspaces, checkpoints)
                 while True:
                     dispatcher.dispatch(datetime.now(timezone.utc), time.monotonic())
                     time.sleep(1)
         else:
             while True:
                 try:
-                    with worker_ownership() as ownership, PostgresSaver.from_conn_string(database_url()) as saver:
-                        prepare_workspace(saver)
-                        graph = build_graph(saver)
+                    with (worker_ownership() as ownership,
+                          CheckpointPool(CONCURRENT_ASSESSMENTS, hosted=False) as checkpoints):
+                        prepare_workspace(checkpoints)
+                        graph_factory = screening_graph_factory(checkpoints)
                         state = WorkerState()
                         while True:
                             check_schedule(state, datetime.now(timezone.utc), time.monotonic(), ownership=ownership)
-                            if not work_once(pool, graph, ownership=ownership):
+                            if not work_once(pool, graph_factory, ownership=ownership):
                                 time.sleep(1)
                 except Exception as exc:
                     event("worker_pass_failed", level="error", reason=failure_reason(exc))

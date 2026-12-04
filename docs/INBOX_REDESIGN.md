@@ -48,12 +48,12 @@ workspace isolation hold and retries avoid duplicate delivery.
 
 ## Existing flows to preserve
 
-The app already has a [workspace sidebar](../web/app/workspace-sidebar.tsx),
-separate [Settings tabs](../web/app/workspace.tsx), a dismissible
-[first-search guide](../web/app/first-search.tsx), and
+The app already has a [workspace sidebar](../web/components/workspace-sidebar.tsx),
+separate [Settings tabs](../web/components/workspace.tsx), a dismissible
+[first-search guide](../web/components/first-search.tsx), and
 [grouped source issues](../web/tests/runs.spec.ts) with technical details
 available on demand. Keep these flows in the regression checks as the design
-changes. Use [screening feedback](../web/app/screening-feedback.tsx) for review of
+changes. Use [screening feedback](../web/components/screening-feedback.tsx) for review of
 individual screening decisions. Application history serves the separate job
 of tracking hiring outcomes.
 

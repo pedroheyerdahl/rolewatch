@@ -2,6 +2,7 @@
 import json
 from datetime import datetime, time, timedelta, timezone
 from functools import lru_cache
+from hashlib import sha256
 
 from langchain.chat_models import init_chat_model
 from langchain_core.callbacks import UsageMetadataCallbackHandler
@@ -72,11 +73,12 @@ def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=Non
 
 
 @lru_cache(maxsize=16)
-def structured_model(name, schema, *, timeout=35, include_raw=False, reasoning_effort=None):
+def structured_model(name, schema, prompt, *, timeout=35, include_raw=False, reasoning_effort=None):
     options = {} if reasoning_effort is None else {"reasoning_effort": reasoning_effort}
+    key = "rolewatch-" + sha256(prompt.encode()).hexdigest()[:24]
     # The worker owns retries so each provider attempt goes through the call ledger.
     return init_chat_model(name, timeout=timeout, max_retries=0, **options).with_structured_output(
-        schema, include_raw=include_raw,
+        schema, include_raw=include_raw, prompt_cache_key=key,
     )
 
 

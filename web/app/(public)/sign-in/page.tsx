@@ -2,13 +2,13 @@ import { isIP } from 'node:net';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
-import { apiOrigin } from '../../../api-upstream';
+import { apiOrigin } from '../../../lib/api-upstream';
 import {
   enabledSocialProviders,
   openSignupEnabled,
   pilotEnabled,
   signupMode,
-} from '../../../auth-mode';
+} from '../../../lib/auth-mode';
 import { GoogleSignIn } from './google-sign-in';
 import { InviteRequestForm, type InviteRequestResult } from './invite-request-form';
 

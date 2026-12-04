@@ -1,7 +1,7 @@
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiQuery, jobMetadataQuery, send } from './api-client';
+import { apiQuery, jobMetadataQuery, send } from '../lib/api-client';
 import { WorkspaceIcon } from './workspace-icon';
 import { Popup } from './popup';
 import type {
@@ -11,7 +11,7 @@ import type {
   JobFacetName,
   Run,
   RunSummary,
-} from './types';
+} from '../lib/types';
 import {
   jobStatusLabel,
   NOT_APPLIED,
@@ -20,13 +20,13 @@ import {
   type ApplicationStage,
   type ApplicationStatus,
   type JobStatus,
-} from './job-status';
+} from '../lib/job-status';
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
 import { RunProgress } from './run-progress';
 import { MOBILE_WORKSPACE, SelectedJob } from './selected-job';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
-import { waitsForScreeningBudget } from './run-state';
+import { waitsForScreeningBudget } from '../lib/run-state';
 import { FeedbackCheck, RetryAlert } from './workflow-feedback';
 import type { JOB_VIEWS } from './workspace-sidebar';
 import { FirstSearch } from './first-search';

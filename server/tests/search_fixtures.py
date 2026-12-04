@@ -97,7 +97,7 @@ def search_stack(api_client, monkeypatch, search_connections):
     monkeypatch.setattr(source_http, "fetch_json", lambda *_args, **_kwargs: {"jobs": []})
     monkeypatch.setattr(exa, "search", search)
     monkeypatch.setattr(discovery_leads, "collect", lambda board: calls["boards"].append(board["url"]) or [POSTING])
-    def review(_model, schema, **_options):
+    def review(_model, schema, _prompt, **_options):
         reply = lambda parsed: {"raw": SimpleNamespace(usage_metadata={}), "parsed": parsed}
         if schema is graph.TitleTriage:
             return SimpleNamespace(invoke=lambda _: reply({"excluded": []}))

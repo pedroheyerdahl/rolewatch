@@ -288,21 +288,30 @@ def test_profile_facts_include_saved_work_history_details():
 
 @pytest.mark.parametrize("legacy_models", [False, True])
 def test_resume_preview_uses_repository_model(monkeypatch, legacy_models):
+    import json
+    from hashlib import sha256
+
+    import httpx
+    from langchain_openai import ChatOpenAI
     from rolewatch import config, paid_usage, resume
 
-    class Model:
-        def with_structured_output(self, schema, *, include_raw):
-            assert schema is resume.ResumeSuggestions and not include_raw
-            return self
-
-        def invoke(self, messages):
-            assert messages[-1] == ("human", "Skills: SQL")
-            return {"skills": ["SQL"]}
+    def respond(request):
+        payload = json.loads(request.content)
+        assert payload["model"] == "gpt-6-luna"
+        assert payload["reasoning_effort"] == "none"
+        system, user = payload["messages"]
+        assert payload["prompt_cache_key"] == "rolewatch-" + sha256(system["content"].encode()).hexdigest()[:24]
+        assert user["content"] == "Skills: SQL"
+        return httpx.Response(200, json={
+            "id": "chatcmpl-resume", "object": "chat.completion", "created": 0, "model": "gpt-6-luna",
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": '{"skills":["SQL"]}'}}],
+        })
 
     def connect(name, **options):
         assert name == config.RESUME_REVIEW_MODEL
         assert options == {"timeout": 40, "max_retries": 0, "reasoning_effort": "none"}
-        return Model()
+        return ChatOpenAI(model=name.removeprefix("openai:"), api_key="fixture", http_client=http, **options)
 
     if legacy_models:
         monkeypatch.setenv("ROLEWATCH_MODEL", "openai:search-model")
@@ -310,6 +319,7 @@ def test_resume_preview_uses_repository_model(monkeypatch, legacy_models):
     else:
         monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
         monkeypatch.delenv("ROLEWATCH_RESUME_MODEL", raising=False)
-    monkeypatch.setattr(resume, "structured_model", paid_usage.structured_model.__wrapped__)
-    monkeypatch.setattr(paid_usage, "init_chat_model", connect)
-    assert preview(PROFILE, "Skills: SQL", "cv.txt")["skills"] == ["SQL"]
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        monkeypatch.setattr(resume, "structured_model", paid_usage.structured_model.__wrapped__)
+        monkeypatch.setattr(paid_usage, "init_chat_model", connect)
+        assert preview(PROFILE, "Skills: SQL", "cv.txt")["skills"] == ["SQL"]
