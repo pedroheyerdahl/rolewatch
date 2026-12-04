@@ -47,6 +47,11 @@ test('saves optional pay and any combination of work arrangements', async ({ pag
     await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toBeDisabled();
     await expect(minimumPay).toBeFocused();
     await expect(minimumPay).not.toBeEditable();
+    await expect(page.getByLabel('Target pay', { exact: true })).not.toBeEditable();
+    await expect(page.getByLabel('Pay currency')).toBeDisabled();
+    await expect(page.getByLabel('Pay period')).toBeDisabled();
+    await expect(page.getByRole('slider', { name: 'Adjust minimum pay' })).toBeDisabled();
+    await expect(page.getByRole('slider', { name: 'Adjust target pay' })).toBeDisabled();
   } finally {
     releaseSave.resolve();
   }
