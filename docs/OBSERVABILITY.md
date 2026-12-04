@@ -8,7 +8,7 @@
 | `@message:request_completed AND @status:422` | API rejections. Inspect `reason`. |
 | `@message:stage_completed AND @outcome:error` | Failed operations. Inspect `stage` and the request or run ID. |
 | `@message:collection_completed AND @outcome:error` | Failed board checks. |
-| `@message:worker_heartbeat` | Worker activity, queue counts, oldest queued run age in milliseconds, `last_successful_search_at`, and `checkpoint_threads_pruned` in the last committed batch per workspace. |
+| `@message:worker_heartbeat` | Worker activity, queue counts, oldest queued run age in milliseconds, `last_successful_search_at`, `checkpoint_threads_pruned`, and `assessment_inputs_retired` in the last committed batch per workspace. |
 | `@message:worker_recovered` | Work requeued after restart. |
 | `@message:openai_input_usage` | Hosted OpenAI input and reported cache reads and writes. Divide the sum of `cache_read_tokens` by the sum of `input_tokens` for the same period to measure the input-token cache hit rate. |
 

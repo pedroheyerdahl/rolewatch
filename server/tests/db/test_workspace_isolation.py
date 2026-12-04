@@ -687,8 +687,11 @@ def test_checkpoint_cleanup_preserves_results_and_resumable_threads(disposable_d
         with store.db() as conn:
             rows = conn.execute("SELECT version,result->>'outcome' AS outcome FROM assessments WHERE result IS NOT NULL")
             assert {row['version']: row['outcome'] for row in rows} == dict.fromkeys(finished, 'strong')
+            retired = conn.execute("SELECT version FROM assessments WHERE input IS NULL").fetchall()
+            assert retired == [{'version': 'startup-superseded'}]
     with store.bind_workspace(bob), store.db() as conn:
         assert_threads(conn, states.keys())
+        assert not conn.execute("SELECT 1 FROM assessments WHERE input IS NULL").fetchone()
 
 
 def test_pilot_rejects_unauthenticated_requests(pilot_client, token):
