@@ -59,11 +59,7 @@ createServer(async (request, response) => {
         JSON.stringify({
           workspaces: [],
           workspace_limit: null,
-          pending_invitations: [...invitations.keys()],
-          emailed_invitations: [...invitations.keys()].filter(
-            (email) => invitations.get(email).email_sent_at,
-          ),
-          pending_invitation_details: Object.fromEntries(invitations),
+          invitations: [...invitations].map(([email, state]) => ({ email, ...state })),
           invite_requests: [...requests.values()].filter(({ email }) => !invitations.has(email)),
           providers: { openai: { calls: 0, limit: null }, exa: { calls: 0, limit: null } },
         }),
