@@ -112,13 +112,21 @@ def test_pay_settings_accept_large_local_currency_amounts(api_client):
     assert {key: saved[key] for key in payload} == payload
 
 
-def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
+def test_api_keeps_criteria_and_experience_separate(conn, api_client, resume_model):
+    from rolewatch import store
+    from tests.search_fixtures import POSTING
+
     initial = api_client.get("/api/profile").json()
     assert "criteria" not in initial
     criteria = api_client.get("/api/criteria").json()
     criteria.update(titles=["AI Architect"], skills=["Knowledge graphs"], avoid=["Presales"],
                     residence="PT", salary_minimum=72000, employer_locations=["EUROPE", "CA"])
     assert api_client.put("/api/criteria", json=criteria).json() == criteria
+    previous_run = store.enqueue_run(conn, "live")
+    assert store.version_posting(conn, POSTING, store.profile_data(conn), previous_run)
+    store.record_presence(conn, "profile-fixture", [store.posting_id(POSTING)])
+    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (previous_run,))
+    conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (previous_run,))
     response = api_client.post("/api/profile/resume/preview", content=TEXT,
                                headers={"Content-Type": "text/plain", "X-Resume-Name": "test-resume.txt"})
     assert response.status_code == 200, response.text
@@ -143,6 +151,7 @@ def test_api_keeps_criteria_and_experience_separate(api_client, resume_model):
     }
     saved = api_client.put("/api/profile", json={"facts": first["facts"], "languages": [" English", "english"]}).json()
     assert saved["languages"] == ["english"] and saved["resume"] == first["resume"]
+    assert conn.execute("SELECT id FROM runs").fetchall() == [{"id": previous_run}]
     assert api_client.get("/api/criteria").json() == criteria
     assert api_client.put("/api/criteria", json={**criteria, "skills": []}).status_code == 422
     duplicate = {"facts": [first["facts"][0]] * 2, "languages": []}
@@ -189,7 +198,7 @@ def test_resume_rejects_stale_draft_with_standalone_experience(api_client):
     assert api_client.get("/api/profile").json() == before
 
 
-def test_profile_edit_queues_rescreening_during_board_refresh(conn, api_client, search_connections, monkeypatch):
+def test_board_refresh_uses_profile_saved_during_fetch(conn, api_client, search_connections, monkeypatch):
     from rolewatch import store, worker
     from tests.search_fixtures import POSTING
 
@@ -204,7 +213,7 @@ def test_profile_edit_queues_rescreening_during_board_refresh(conn, api_client, 
     def fetch(_board):
         assert api_client.put("/api/profile", json={"facts": facts, "languages": []}).status_code == 200
         card, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
-        assert (card["id"], card["outcome"], card["previous_assessment"]) == (job_id, "plausible", True)
+        assert (card["id"], card["outcome"], card["previous_assessment"]) == (job_id, "plausible", False)
         return [POSTING]
 
     monkeypatch.setattr(worker, "collect", fetch)
@@ -215,6 +224,7 @@ def test_profile_edit_queues_rescreening_during_board_refresh(conn, api_client, 
 
     task, = screening_runs.claim_assessments(conn)
     assert task["actionable"] and task["job_id"] == job_id
+    assert task["run_id"] == run_id
     assert task["version"] != original["version"]
     assert task["input"]["profile"]["facts"] == facts
 
@@ -224,21 +234,6 @@ def test_profile_edit_queues_rescreening_during_board_refresh(conn, api_client, 
         card, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
         expected = ("strong", False) if state == "complete" else ("plausible", True)
         assert (card["outcome"], card["previous_assessment"]) == expected
-
-
-def test_profile_edit_leaves_blocked_employers_out_of_rescreening(conn, api_client):
-    from rolewatch import store
-    from tests.search_fixtures import POSTING
-
-    job_id = store.posting_id(POSTING)
-    assert store.version_posting(conn, POSTING, store.profile_data(conn), store.enqueue_run(conn, "live"))
-    store.record_presence(conn, "profile-fixture", [job_id])
-    conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (job_id,))
-    assert api_client.put("/api/companies/block", json={"name": POSTING["company"], "blocked": True}).status_code == 200
-
-    facts = [{"id": "agents", "text": "Built production agent systems."}]
-    assert api_client.put("/api/profile", json={"facts": facts, "languages": []}).status_code == 200
-    assert conn.execute("SELECT state FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == [{"state": "complete"}]
 
 
 def test_criteria_change_reversions_existing_location_for_new_residence(conn, api_client):
@@ -289,7 +284,8 @@ def test_screening_refreshes_when_search_preferences_change(conn, api_client, st
 
     settings = {**criteria, **preference}
     assert api_client.put("/api/criteria", json=settings).json() == settings
-    assert conn.execute("SELECT count(*) AS count FROM runs").fetchone()["count"] == 1 + rescreen
+    receipts = conn.execute("SELECT sources FROM runs WHERE id<>%s", (run_id,)).fetchall()
+    assert receipts == ([{"sources": [{"id": "criteria", "state": "ok"}]}] if rescreen else [])
     current = conn.execute("""SELECT a.state, a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
                               WHERE j.id=%s""", (job_id,)).fetchone()
     assert current["state"] == ("queued" if rescreen else state)
