@@ -3,7 +3,10 @@ import { expect, test, type Page } from '@playwright/test';
 const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
 
-test('pilot protects private pages and APIs before any browser session', async ({ request }) => {
+test('pilot protects private pages and APIs before any browser session', async ({
+  request,
+  baseURL,
+}) => {
   for (const path of ['/inbox', '/stats', '/settings', '/admin']) {
     const workspace = await request.get(path, { maxRedirects: 0 });
     expect(workspace.status()).toBe(307);
@@ -22,8 +25,20 @@ test('pilot protects private pages and APIs before any browser session', async (
     expect(response.status()).toBe(401);
     expect(response.headers()['cache-control']).toContain('no-store');
   }
+  const upload = await request.post('/api/profile/resume/preview', {
+    headers: { Origin: new URL(baseURL!).origin, 'Content-Type': 'text/plain' },
+    data: 'Résumé text',
+  });
+  expect(upload.status()).toBe(401);
   const clip = '/landing/light-desktop.mp4';
-  for (const path of ['/inbox', '/auth/callback', '/privacy', '/contact', clip]) {
+  for (const path of [
+    '/inbox',
+    '/auth/callback',
+    '/privacy',
+    '/contact',
+    '/api/profile/resume/preview',
+    clip,
+  ]) {
     const response = await request.post(path, { headers: { Origin: 'https://other.example' } });
     expect(response.status()).toBe(403);
   }
@@ -169,6 +184,12 @@ test('an existing user can sign in with email and return to sign-in after logout
   await password.fill('Fixture password 74!');
   await submit.click();
   await expect(page).toHaveURL('/inbox');
+  const upload = await page.request.post('/api/profile/resume/preview', {
+    headers: { Origin: new URL(page.url()).origin, 'Content-Type': 'text/plain' },
+    data: 'Résumé text',
+  });
+  expect(upload.status()).toBe(200);
+  expect(await upload.json()).toEqual({ preview: 'Résumé text' });
   await page.getByLabel(/account menu/i).click();
   await page.getByRole('button', { name: 'Log out' }).click();
   await expect(page).toHaveURL('/sign-in');

@@ -282,6 +282,9 @@ createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/api/session/access') {
       return response.end(JSON.stringify({ is_admin: true }));
     }
+    if (request.method === 'POST' && url.pathname === '/api/profile/resume/preview') {
+      return response.end(JSON.stringify({ preview: await text(request) }));
+    }
     if (request.method === 'GET' && request.url === '/api/admin/workspaces') {
       return response.end(
         JSON.stringify({

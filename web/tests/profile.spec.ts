@@ -10,6 +10,31 @@ const resumeText = {
 
 const previewURL = '**/api/profile/resume/preview';
 
+test('the web entry enforces the résumé size limit before forwarding uploads', async ({
+  baseURL,
+  request,
+}) => {
+  const maxBytes = 5 * 1024 * 1024;
+  const path = '/api/profile/resume/preview';
+  const headers = { 'content-type': resumeText.mimeType };
+  const upload = {
+    method: 'POST',
+    headers,
+    body: new Blob([Buffer.alloc(maxBytes + 1, resumeText.buffer)]).stream(),
+    duplex: 'half' as const,
+  };
+  const rejected = await fetch(new URL(path, baseURL), upload);
+  expect(rejected.status).toBe(413);
+  expect(rejected.headers.get('x-request-id')).toBeNull();
+  expect(await rejected.json()).toEqual({
+    detail: 'Choose a résumé file that is 5 MB or smaller.',
+  });
+
+  const accepted = await request.post(path, { headers, data: Buffer.alloc(maxBytes, 'A') });
+  expect(accepted.status()).toBe(422);
+  expect(await accepted.json()).toEqual({ detail: 'Use up to 40,000 characters of résumé text.' });
+});
+
 test('other experience wraps long entries on phones and saves multiline edits', async ({
   page,
 }) => {
