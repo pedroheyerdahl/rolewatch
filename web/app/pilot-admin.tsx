@@ -1,6 +1,6 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, send } from './api-client';
 import { pluralize } from './pluralize';
@@ -42,6 +42,8 @@ type AdminOverview = {
 type AdminData = AdminOverview & { at_capacity: boolean };
 
 const adminQueryKey = ['admin/workspaces'] as const;
+const declineInviteKey = ['admin/decline-invite-request'] as const;
+const sendInviteKey = ['admin/send-invitation-email'] as const;
 const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
 const dateTime = new Intl.DateTimeFormat('en', {
   dateStyle: 'medium',
@@ -254,6 +256,7 @@ export function PilotAdmin() {
   const invitationsHeading = useRef<HTMLHeadingElement>(null);
   const requestsHeading = useRef<HTMLHeadingElement>(null);
   const decline = useMutation({
+    mutationKey: declineInviteKey,
     mutationFn: (email: string) => send('admin/invite-requests/decline', 'POST', { email }),
     onSuccess: async (_, email) => {
       client.setQueryData<AdminData>(
@@ -264,17 +267,26 @@ export function PilotAdmin() {
             invite_requests: current.invite_requests?.filter((request) => request.email !== email),
           },
       );
-      requestsHeading.current?.focus();
+      requestsHeading.current?.focus({ preventScroll: true });
       await client.invalidateQueries({ queryKey: adminQueryKey });
     },
   });
   const emailInvite = useMutation({
+    mutationKey: sendInviteKey,
     mutationFn: (email: string) =>
       send<Invitation>('admin/invitations', 'POST', { email, send_email: true }),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: adminQueryKey });
-      invitationsHeading.current?.focus();
+      invitationsHeading.current?.focus({ preventScroll: true });
     },
+  });
+  const decliningEmails = useMutationState({
+    filters: { mutationKey: declineInviteKey, status: 'pending' },
+    select: (mutation) => mutation.state.variables,
+  });
+  const sendingEmails = useMutationState({
+    filters: { mutationKey: sendInviteKey, status: 'pending' },
+    select: (mutation) => mutation.state.variables,
   });
   const change = useMutation({
     mutationFn: ({ row, reason }: { row: Workspace; reason: string }) =>
@@ -396,37 +408,42 @@ export function PilotAdmin() {
               {data.invite_requests.length === 0 ? (
                 <p>No pending requests.</p>
               ) : (
-                <ul>
-                  {data.invite_requests.map(({ email, requested_at }) => (
-                    <li key={email}>
-                      <div>
-                        <strong>{email}</strong>
-                        <time dateTime={requested_at}>{date.format(new Date(requested_at))}</time>
-                      </div>
-                      <div className="pilot-invite-actions">
-                        <button
-                          className="quiet"
-                          type="button"
-                          aria-label={`Invite ${email}`}
-                          disabled={decline.isPending}
-                          onClick={() => setInviteEmail(email)}
-                        >
-                          Invite
-                        </button>
-                        {emailed && (
+                <ul className="pilot-invite-list">
+                  {data.invite_requests.map(({ email, requested_at }) => {
+                    const isDeclining = decliningEmails.includes(email);
+                    return (
+                      <li key={email}>
+                        <div>
+                          <strong>{email}</strong>
+                          <time dateTime={requested_at}>{date.format(new Date(requested_at))}</time>
+                        </div>
+                        <div className="pilot-invite-actions">
                           <button
                             className="quiet"
                             type="button"
-                            aria-label={`Decline ${email}`}
-                            disabled={decline.isPending}
-                            onClick={() => decline.mutate(email)}
+                            aria-label={`Invite ${email}`}
+                            aria-disabled={isDeclining || undefined}
+                            onClick={() => {
+                              if (!isDeclining) setInviteEmail(email);
+                            }}
                           >
-                            Decline
+                            Invite
                           </button>
-                        )}
-                      </div>
-                    </li>
-                  ))}
+                          {emailed && (
+                            <button
+                              className="quiet"
+                              type="button"
+                              aria-label={`Decline ${email}`}
+                              disabled={isDeclining}
+                              onClick={() => decline.mutate(email)}
+                            >
+                              {isDeclining ? 'Declining…' : 'Decline'}
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>
@@ -450,30 +467,31 @@ export function PilotAdmin() {
                   the invite link.
                 </p>
               )}
-              <ul>
-                {invitations.map((email) => (
-                  <li key={email}>
-                    <div className="pilot-invite-actions">
-                      <span>{email}</span>
-                      {emailed && (
-                        <small>{emailed.has(email) ? 'Email sent' : 'Email not sent'}</small>
-                      )}
+              <ul className="pilot-invite-list">
+                {invitations.map((email) => {
+                  const isSending = sendingEmails.includes(email);
+                  return (
+                    <li key={email}>
+                      <div>
+                        <span>{email}</span>
+                        {emailed && (
+                          <small>{emailed.has(email) ? 'Email sent' : 'Email not sent'}</small>
+                        )}
+                      </div>
                       {emailed && !emailed.has(email) && !data.at_capacity && (
                         <button
                           type="button"
                           className="quiet"
                           aria-label={`Send email to ${email}`}
-                          disabled={emailInvite.isPending}
+                          disabled={isSending}
                           onClick={() => emailInvite.mutate(email)}
                         >
-                          {emailInvite.isPending && emailInvite.variables === email
-                            ? 'Sending…'
-                            : 'Send email'}
+                          {isSending ? 'Sending…' : 'Send email'}
                         </button>
                       )}
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
               {data.at_capacity ? (
                 <p>The pilot is full. Share the link when a slot opens.</p>

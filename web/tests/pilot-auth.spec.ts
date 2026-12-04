@@ -184,8 +184,21 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
   await expect(pending.getByRole('button', { name: 'Copy invite link' })).toBeVisible();
 });
 
-test('Pilot Admin can decline a request', async ({ page, baseURL }) => {
+async function holdAdminAction(page: Page, path: string) {
+  const { promise: pending, resolve: release } = Promise.withResolvers<void>();
+  await page.route(`**/api/admin/${path}`, async (route) => {
+    await pending;
+    await route.continue();
+  });
+  return release;
+}
+
+test('Pilot Admin can decline a request without dimming other actions', async ({
+  page,
+  baseURL,
+}) => {
   const email = `decline-${Date.now()}@example.test`;
+  const otherEmail = 'other-request@example.test';
   await page.goto('/sign-in');
   await page.getByRole('link', { name: 'Request an invite' }).click();
   await page.getByRole('textbox', { name: 'Google account email' }).fill(email);
@@ -193,9 +206,25 @@ test('Pilot Admin can decline a request', async ({ page, baseURL }) => {
   await expect(page.getByRole('status')).toContainText('Request received.');
 
   await signIn(page, baseURL);
+  await page.route('**/api/admin/workspaces', async (route) => {
+    const response = await route.fetch();
+    const overview = await response.json();
+    overview.invite_requests.push({ email: otherEmail, requested_at: new Date().toISOString() });
+    await route.fulfill({ response, json: overview });
+  });
   await page.goto('/admin');
   const requests = page.getByRole('region', { name: 'Invite requests' });
-  await requests.getByRole('button', { name: `Decline ${email}` }).click();
+  const decline = requests.getByRole('button', { name: `Decline ${email}` });
+  const otherDecline = requests.getByRole('button', { name: `Decline ${otherEmail}` });
+  const release = await holdAdminAction(page, 'invite-requests/decline');
+  try {
+    await decline.click();
+    await expect(decline).toBeDisabled();
+    await expect(otherDecline).toBeEnabled();
+    await expect(otherDecline).toHaveText('Decline');
+  } finally {
+    release();
+  }
   await expect(requests.getByRole('status')).toHaveText('Request declined.');
   await expect(requests.getByText(email, { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -205,9 +234,11 @@ test('Pilot Admin can decline a request', async ({ page, baseURL }) => {
 });
 
 test('Pilot Admin can retry a failed invitation email', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await signIn(page, baseURL);
   await page.goto('/admin');
   const email = `retry-${Date.now()}@example.test`;
+  const otherEmail = 'someone-with-a-much-longer-address@example.test';
   await page.getByRole('button', { name: 'Invite user' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
   await dialog.getByRole('textbox', { name: 'Google account email' }).fill(email);
@@ -217,8 +248,30 @@ test('Pilot Admin can retry a failed invitation email', async ({ page, baseURL }
   const earlier = pending.getByRole('listitem').filter({ hasText: email });
   await expect(pending.getByRole('alert')).toContainText(email);
   await expect(earlier).toContainText('Email not sent');
+  await page.route('**/api/admin/workspaces', async (route) => {
+    const response = await route.fetch();
+    const overview = await response.json();
+    overview.pending_invitations.push(otherEmail);
+    await route.fulfill({ response, json: overview });
+  });
   await page.reload();
-  await earlier.getByRole('button', { name: `Send email to ${email}` }).click();
+  const sendEmail = earlier.getByRole('button', { name: `Send email to ${email}` });
+  const otherSend = pending.getByRole('button', { name: `Send email to ${otherEmail}` });
+  await expect(otherSend).toBeVisible();
+  const release = await holdAdminAction(page, 'invitations');
+  try {
+    await sendEmail.click();
+    await expect(sendEmail).toBeDisabled();
+    await expect(sendEmail).toHaveText('Sending…');
+    await expect(otherSend).toBeEnabled();
+    await expect(otherSend).toHaveText('Send email');
+    const sendBox = await sendEmail.boundingBox();
+    const otherBox = await otherSend.boundingBox();
+    if (!sendBox || !otherBox) throw new Error('Both invitation actions must be visible');
+    expect(sendBox.x + sendBox.width).toBeCloseTo(otherBox.x + otherBox.width, 0);
+  } finally {
+    release();
+  }
   await expect(earlier).toContainText('Email sent');
 });
 

@@ -12,38 +12,36 @@
   margin-top: 8px;
   color: var(--muted);
 }
-.pilot-invite-requests ul {
-  margin: 8px 0 0;
+.pilot-invite-list {
+  margin: 8px 0 12px;
   padding: 0;
   list-style: none;
 }
-.pilot-invite-requests li {
-  display: flex;
+.pilot-invite-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   padding-block: 10px;
   border-bottom: 1px solid var(--line);
 }
-.pilot-invite-requests li:last-child {
+.pilot-invite-list li:last-child {
   padding-bottom: 0;
   border-bottom: 0;
 }
-.pilot-invite-requests strong {
+.pilot-invite-list li > div:first-child {
   overflow-wrap: anywhere;
 }
-.pilot-invite-requests time {
+.pilot-invite-list :is(time, small) {
   display: block;
   color: var(--muted);
   font-size: var(--text-meta);
 }
-.pilot-invite-requests button {
+.pilot-invite-list button {
   min-height: 44px;
 }
-.pilot-pending-invitations ul {
-  margin: 8px 0 12px;
-  padding-inline-start: 20px;
-  overflow-wrap: anywhere;
+.pilot-invite-list .pilot-invite-actions {
+  justify-content: flex-end;
 }
 .pilot-invite-actions {
   display: flex;
