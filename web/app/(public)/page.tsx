@@ -1,7 +1,7 @@
 import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { openSignupEnabled, pilotEnabled } from '../../lib/auth-mode';
+import { openSignupEnabled, pilotEnabled, signupPath } from '../../lib/auth-mode';
 import LandingDotOrbit from './landing-dot-orbit';
 import { SearchFlowMotion, Walkthrough } from './landing-playback';
 import { PublicFooter } from './public-footer';
@@ -18,8 +18,10 @@ export default async function Landing() {
   const pilot = pilotEnabled();
   const session = pilot ? await withAuth() : null;
   const openSignup = openSignupEnabled();
-  const signupPath = '/sign-in?mode=register';
+  const registrationPath = signupPath('register');
   const destination = pilot && !session?.user ? '/sign-in' : '/inbox';
+  const matchesDestination =
+    openSignup && destination === '/sign-in' ? registrationPath : destination;
 
   return (
     <div className="landing">
@@ -33,22 +35,11 @@ export default async function Landing() {
         </Link>
         <nav className="auth-links" aria-label="Account">
           {destination === '/inbox' ? (
-            <Link className="button-link" href="/inbox">
-              Open workspace
-            </Link>
+            <Link href="/inbox">Open workspace</Link>
           ) : (
             <>
-              <Link
-                className={openSignup ? 'button-link sign-in-link' : 'button-link'}
-                href="/sign-in"
-              >
-                Sign in
-              </Link>
-              {openSignup && (
-                <Link className="button-link" href={signupPath}>
-                  Sign up
-                </Link>
-              )}
+              <Link href="/sign-in">Sign in</Link>
+              {openSignup && <Link href={registrationPath}>Sign up</Link>}
             </>
           )}
         </nav>
@@ -58,19 +49,12 @@ export default async function Landing() {
           <LandingDotOrbit />
           <div className="page-width">
             <div className="hero-copy">
-              <h1 id="welcome-title">
-                <span>Job hunt far beyond the usual boards.</span>
-                <em>Your best matches, all in one inbox.</em>
-              </h1>
+              <h1 id="welcome-title">Find jobs that fit, beyond the usual boards.</h1>
               <p>
-                Share your résumé and describe what you’re looking for in your next role.
-                Rolewatch’s AI runs a deep, adaptive search to find and screen openings, so you can
-                focus on applying to the roles that fit you best.
+                Rolewatch uses your résumé and preferences to find openings, then screens them for
+                your experience and where you can work.
               </p>
-              <a
-                className="button-link"
-                href={openSignup && destination === '/sign-in' ? signupPath : destination}
-              >
+              <a className="button-link" href={matchesDestination}>
                 Find my matches
               </a>
               {pilot && (
@@ -81,6 +65,16 @@ export default async function Landing() {
             </div>
           </div>
         </section>
+        <figure className="match-example page-width" aria-labelledby="match-example-caption">
+          <figcaption id="match-example-caption">Example from the job inbox</figcaption>
+          <p className="match-example-title">Senior Data Platform Engineer</p>
+          <p className="match-example-meta">Northline Systems · Remote in Latin America</p>
+          <p className="match-example-reason">
+            <strong>Why it matches</strong>
+            The role calls for building data pipelines and dbt models, both in your profile. The
+            posting accepts applicants based in Brazil.
+          </p>
+        </figure>
         <section className="demo page-width" aria-labelledby="demo-title">
           <div className="demo-grid">
             <div>
@@ -321,7 +315,7 @@ export default async function Landing() {
           <h2 className="section-title" id="closing-title">
             Ready to find your next role?
           </h2>
-          <a className="button-link" href={destination}>
+          <a className="button-link" href={matchesDestination}>
             Find my matches
           </a>
         </section>

@@ -27,7 +27,7 @@ workspace destinations in a drawer with the current page and queue counts
 visible. Close the drawer when navigating with Back or Forward.
 
 Use DM Sans for interface text, the wordmark, and job titles. Set queue
-titles at 18px semibold and the selected title at 26–38px bold. Let long
+titles at 18px semibold and the selected title at 24–34px bold. Let long
 titles wrap, give evidence prose generous line spacing, and put location,
 pay, and the primary action close to the title.
 

@@ -381,7 +381,7 @@ export function SearchPreferences({
                 ))}
             </div>
             <fieldset className="preferences-checkboxes">
-              <legend>Target level</legend>
+              <legend>Seniority level</legend>
               <p>Choose levels to prioritize. Jobs at other or unclear levels can still appear.</p>
               {(Object.keys(ROLE_LEVEL_LABELS) as RoleLevel[]).map((level) => (
                 <label className="check-option" key={level}>
