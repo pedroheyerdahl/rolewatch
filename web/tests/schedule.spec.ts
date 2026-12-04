@@ -27,7 +27,7 @@ test(
     const searchRuns = drawer.getByRole('link', { name: 'Search runs', exact: true });
     const inbox = drawer.getByRole('link', { name: /^Job inbox/ });
     await menu.press('Enter');
-    await expect(inbox).toHaveAccessibleName('Job inbox');
+    await expect(inbox).toHaveAccessibleName('Job inbox 2');
     await expect(searchRuns).toHaveAttribute('aria-current', 'page');
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
@@ -36,7 +36,6 @@ test(
     await inbox.press('Enter');
     await expect(drawer).toBeHidden();
     await menu.press('Enter');
-    await expect(inbox).toHaveAccessibleName('Job inbox 2');
     await expect(inbox).toHaveAttribute('aria-current', 'page');
     await page.goBack();
     await expect(drawer).toBeHidden();

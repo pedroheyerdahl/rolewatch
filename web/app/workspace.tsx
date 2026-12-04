@@ -39,7 +39,7 @@ export default function Workspace({
     (section === 'profile' || section === 'search-preferences') &&
     searchParams.get(GUIDED_SETUP_PARAM) === '1';
   const setupHeading = useRef<HTMLHeadingElement>(null);
-  const countsQuery = useQuery({ ...jobCountsQuery(), enabled: section === 'jobs' });
+  const countsQuery = useQuery({ ...jobCountsQuery(), enabled: section !== 'admin' });
   const [visitedProfile, setVisitedProfile] = useState(section === 'profile');
   const [visitedPreferences, setVisitedPreferences] = useState(section === 'search-preferences');
 
