@@ -100,7 +100,7 @@ async def provider_budget_exhausted(request: Request, exc: PaidUsageLimit):
 
 @app.exception_handler(screening_runs.RunControlError)
 async def run_control_error(_request: Request, exc: screening_runs.RunControlError):
-    status = {"not_found": 404, "conflict": 409, "worker_unavailable": 503}[exc.reason]
+    status = {"not_found": 404, "conflict": 409}[exc.reason]
     return JSONResponse(status_code=status, content={"detail": str(exc)})
 
 
@@ -631,6 +631,7 @@ def review(job_id: str, request: ReviewRequest):
     return {"queued": True}
 
 
+# Keep PUT until pilot users have refreshed or closed their pre-#122 tabs.
 @app.put("/api/jobs/{job_id}/application")
 @app.patch("/api/jobs/{job_id}/application")
 def application(job_id: str, request: ApplicationRequest):
@@ -716,8 +717,7 @@ def run(request: RunRequest):
 @app.put("/api/runs/{run_id}/screening")
 def set_screening_paused(run_id: UUID, control: ScreeningControl):
     with db() as conn:
-        screening_runs.set_screening_paused(conn, run_id, control.paused,
-                                            check_worker_ready=control.paused and pilot_enabled())
+        screening_runs.set_screening_paused(conn, run_id, control.paused)
     return {"paused": control.paused}
 
 

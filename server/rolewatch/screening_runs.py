@@ -9,7 +9,7 @@ from .graph import ScreeningBudgetExhausted
 from .paid_usage import PaidUsageLimit
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .source_http import retry_after_seconds
-from .store import (SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK,
+from .store import (SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED,
                     TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, enqueue_run,
                     screening_profile, version_posting)
 from .telemetry import ERROR_DETAIL_LIMIT, event
@@ -35,16 +35,9 @@ def _lock_search_run_state(conn, run_id):
     return row["state"]
 
 
-def set_screening_paused(conn, run_id, paused, *, check_worker_ready=False):
+def set_screening_paused(conn, run_id, paused):
     if _lock_search_run_state(conn, run_id) not in ("screening", "paused"):
         raise RunControlError("conflict", "This run has no screening to pause or resume.")
-    if paused and check_worker_ready:
-        # Only the compatible worker holds the exclusive lock. Shared probes can run concurrently.
-        unavailable = conn.execute("SELECT pg_try_advisory_xact_lock_shared(%s) AS unavailable",
-                                   (SCREENING_PAUSE_READY_LOCK,)).fetchone()["unavailable"]
-        if unavailable:
-            raise RunControlError("worker_unavailable",
-                                  "The screening worker is starting or updating. Try pausing again shortly.")
     conn.execute("UPDATE runs SET state=%s WHERE id=%s", ("paused" if paused else "screening", run_id))
     if not paused:
         settle_run(conn, run_id)
