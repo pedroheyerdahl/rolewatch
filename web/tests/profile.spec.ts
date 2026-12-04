@@ -9,6 +9,42 @@ const resumeText = {
 };
 
 const previewURL = '**/api/profile/resume/preview';
+
+test('other experience wraps long entries on phones and saves multiline edits', async ({
+  page,
+}) => {
+  const text =
+    'Built and maintained a data platform that supported finance, product analytics, and reporting across several teams. Wrote the migration plan and ran the rollout.';
+  const edited = `${text}\nDocumented the new workflows.`;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/api/profile', (route) => {
+    const saved = route.request().method() === 'PUT';
+    return route.fulfill({
+      json: {
+        facts: saved ? route.request().postDataJSON().facts : [{ id: 'manual-example', text }],
+        languages: [],
+      },
+    });
+  });
+  await page.goto('/app?view=profile');
+  const summary = page.getByText('Other experience (1)', { exact: true });
+  await summary.click();
+  const experience = summary.locator('..').getByRole('textbox');
+  await expect(experience).toHaveValue(text);
+  await expect
+    .poll(() =>
+      experience.evaluate(
+        (field) =>
+          field.scrollWidth <= field.clientWidth && field.scrollHeight <= field.clientHeight,
+      ),
+    )
+    .toBe(true);
+  await experience.fill(edited);
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await expect(page.getByText('Profile saved.')).toBeVisible();
+  await expect(experience).toHaveValue(edited);
+});
+
 async function mockResumePreview(page: Page) {
   await page.route(previewURL, (route) =>
     route.fulfill({

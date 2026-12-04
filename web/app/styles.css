@@ -424,6 +424,7 @@ textarea {
   color: var(--accent);
 }
 .page-section,
+.runs-toolbar,
 .runs-page,
 .feedback-summary {
   max-width: 1000px;
@@ -432,8 +433,7 @@ textarea {
 .preferences-group,
 .resume-import,
 .manual-facts,
-.profile-editor-form,
-.run-progress {
+.profile-editor-form {
   padding: clamp(16px, 2vw, 26px);
   background: var(--surface);
   border: 1px solid var(--line);

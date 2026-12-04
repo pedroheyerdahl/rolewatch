@@ -35,7 +35,7 @@ from .queues import (APPLICATIONS, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
                      NEEDS_REVIEW, NOT_BLOCKED, OPEN, REVIEW_RESULT, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, SCREENING_BUDGET_DEFERRED,
-                    SCREENING_CALLS_USED, STATUSES, WorkspaceBlocked,
+                    SCREENING_CALLS_USED, STATUSES, UNDONE_DECISION_EVENTS, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, profile_data, record_invite_request,
                     record_status, remove_watched_board, require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule,
@@ -249,6 +249,15 @@ JOB_DATE = f"COALESCE({STATUS_CHANGED}, {POSTED}, {FOUND})"
 JOB_DATES = f"""
        {STATUS_CHANGED} AS status_changed_at, {POSTED} AS posted_at, {FOUND} AS found_at
 """
+SKIP_REASON = f"""(
+    SELECT (SELECT NULLIF(btrim(f.reason), '') FROM decision_feedback f
+            WHERE f.job_id=e.job_id AND f.event_id=e.id AND f.action='skip'
+            ORDER BY f.id DESC LIMIT 1)
+    FROM application_events e WHERE e.job_id=j.id AND e.id NOT IN (
+        SELECT id FROM ({UNDONE_DECISION_EVENTS}) undone WHERE undone.job_id=j.id
+    )
+    ORDER BY e.id DESC LIMIT 1
+)"""
 SALARY = """CASE WHEN lower(trim(j.posting->>'salary')) NOT IN ('', 'not disclosed', 'undisclosed')
               THEN j.posting->>'salary' END"""
 ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT})"
@@ -369,6 +378,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
     params.update(limit=limit + int(separate_counts), offset=offset, sort=sort, recommended=recommended)
     # Remove the unflagged response after pilot users have refreshed or closed their pre-#131 tabs.
     total_column = "" if separate_counts else "(SELECT count(*) FROM matching) AS total,"
+    skip_reason_column = f", {SKIP_REASON} AS skip_reason" if params["queue"] == "skipped" else ""
     with db() as conn:
         # Compilation dominates the execution time of large inbox queries.
         conn.execute("SET LOCAL jit = off")
@@ -379,7 +389,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
         ), page AS (
             SELECT * FROM matching ORDER BY {JOB_ORDER} LIMIT %(limit)s OFFSET %(offset)s
         ), cards AS (
-            SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, fit_rank, queue_date, job_date
+            SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, fit_rank, queue_date, job_date{skip_reason_column}
             {JOBS} JOIN page ON page.id=j.id {WORK_LOCATION_JOIN}
         )
         SELECT {total_column}

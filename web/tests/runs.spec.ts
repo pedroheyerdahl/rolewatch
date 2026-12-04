@@ -77,14 +77,14 @@ test('screening shows the budget reset in local time and can be paused and resum
   const progress = page.getByRole('region', { name: 'Search progress' });
   const notice = progress.getByText(/Daily screening limit reached/);
   await expect(notice).toContainText('10000 jobs');
-  await expect(progress.getByRole('heading', { name: 'Screening', exact: true })).toBeVisible();
+  await expect(progress.getByText('Screening', { exact: true })).toBeVisible();
   await expect(notice.locator('time')).toHaveAttribute('datetime', resumesAt);
   await expect(progress.getByRole('progressbar')).toHaveAccessibleName('268 of 10421 processed');
   run.screening_budget_deferred = run.pending_assessments;
   await page.clock.fastForward(4_000);
-  await expect(progress.getByRole('heading', { name: 'Waiting to screen' })).toBeVisible();
+  await expect(progress.getByText('Waiting to screen', { exact: true })).toBeVisible();
   await progress.getByRole('button', { name: 'Pause screening' }).click();
-  await expect(progress.getByRole('heading', { name: 'Screening paused' })).toBeVisible();
+  await expect(progress.getByText('Screening paused', { exact: true })).toBeVisible();
   await expect(notice).toHaveCount(0);
   await expect(progress.getByRole('button', { name: 'Cancel run' })).toBeEnabled();
   await progress.getByRole('button', { name: 'Resume screening' }).click();
@@ -160,18 +160,23 @@ test('runs explain partial results and report failed checks without employer det
   );
   await page.goto('/app?view=runs');
   const featured = page.getByRole('region', { name: 'Search progress' }).first();
-  await expect(featured.getByRole('heading', { name: 'Collecting openings' })).toBeVisible();
+  await expect(featured.getByText('Collecting openings', { exact: true })).toBeVisible();
   await expect(
     featured.getByText('1 job awaiting screening from earlier runs', { exact: true }),
   ).toBeVisible();
-  await featured.getByText('Run details', { exact: true }).click();
   await expect(featured.getByText('Collection steps', { exact: true })).toBeVisible();
   const issues = featured.getByRole('list', { name: 'Source issues' });
   await expect(issues.getByText('Temporarily unavailable (2)', { exact: true })).toBeVisible();
 
   phase = 'partial';
   await page.clock.fastForward(4_000);
-  await expect(page.getByText('Completed with issues', { exact: true })).toBeVisible();
+  const partialLabel = featured.getByText('Completed with issues', { exact: true });
+  const runSummaryRow = featured.locator('summary');
+  const textColor = await runSummaryRow.evaluate((row) => getComputedStyle(row).color);
+  await expect(partialLabel).toHaveCSS('color', textColor);
+  const stateIcon = runSummaryRow.locator('.run-status-icon svg');
+  await expect(stateIcon).toBeVisible();
+  await expect(stateIcon).not.toHaveCSS('color', textColor);
   await expect(
     page.getByText('Some sources or jobs could not be checked.', { exact: false }),
   ).toBeVisible();
@@ -190,7 +195,7 @@ test('runs explain partial results and report failed checks without employer det
   matches = 0;
   await page.clock.fastForward(30_000);
   await expect(featured).toContainText('0 newly screened matches · 0 need review');
-  await expect(featured.getByRole('heading', { name: 'Completed with issues' })).toBeVisible();
+  await expect(featured.getByText('Completed with issues', { exact: true })).toBeVisible();
 
   phase = 'ready';
   await page.clock.fastForward(30_000);
@@ -198,9 +203,7 @@ test('runs explain partial results and report failed checks without employer det
   await expect(page).toHaveURL(/\/app\?view=criteria$/);
 });
 
-test('a repeat search shows reused assessments alongside newly screened matches', async ({
-  page,
-}) => {
+test('a completed search expands to show reused assessments and new matches', async ({ page }) => {
   await page.route('**/api/runs', (route) =>
     route.fulfill({
       json: [
@@ -222,11 +225,15 @@ test('a repeat search shows reused assessments alongside newly screened matches'
     }),
   );
   await page.goto('/app?view=runs');
-  const progress = page.getByRole('region', { name: 'Search progress' });
-  await expect(progress.getByRole('heading', { name: 'Search complete' })).toBeVisible();
-  await expect(
-    progress.getByText('0 newly screened matches · 0 need review · 2 assessments reused'),
-  ).toBeVisible();
+  const run = page.getByRole('region', { name: 'Search progress' });
+  const outcomes = run.getByText('0 newly screened matches · 0 need review · 2 assessments reused');
+  const summary = run.locator('summary');
+  await expect(summary).toContainText('Search complete');
+  await expect(outcomes).toBeHidden();
+  await summary.press('Enter');
+  await expect(outcomes).toBeVisible();
+  await summary.click();
+  await expect(outcomes).toBeHidden();
 });
 
 test('the inbox shows live search activity and leaves incomplete results in Search runs', async ({
@@ -294,40 +301,72 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   ).toHaveCount(0);
 });
 
-test('Search runs picks up a scheduled search while the page is open', async ({ page }) => {
+test('Search runs picks up a scheduled search without closing the previous run', async ({
+  page,
+}) => {
   await page.clock.install();
+  const previousSearch: Partial<Run> = {
+    id: 'previous-search',
+    kind: 'search',
+    phase: 'ready',
+    created_at: '2026-11-24T12:00:00Z',
+    finished_at: '2026-11-24T12:00:10Z',
+    matches: 2,
+    waiting_for_review: 0,
+    pending_assessments: 0,
+    source_checks: 1,
+    new_versions: 2,
+    source_failures: [],
+  };
   let runs: Partial<Run>[] = [];
   const { promise: historyReady, resolve: releaseHistory } = Promise.withResolvers<void>();
   await page.route('**/api/runs', async (route) => {
     await historyReady;
     await route.fulfill({ json: runs });
   });
-  await page.route('**/api/schedule', (route) =>
-    route.fulfill({ json: { mode: 'daily', times: [], timezone: null } }),
-  );
   await page.goto('/app?view=runs');
-  await expect(page.getByRole('heading', { name: 'Search runs' })).toBeVisible();
-  await expect(page.getByText('No searches yet.')).toHaveCount(0);
-  releaseHistory();
+  try {
+    await expect(page.getByRole('status')).toHaveText('Loading search runs…');
+  } finally {
+    releaseHistory();
+  }
   await expect(page.getByText('No searches yet.')).toBeVisible();
 
   runs = [
     {
-      id: 'scheduled',
-      kind: 'search',
-      phase: 'queued',
-      created_at: '2026-11-24T12:00:00Z',
-      source_failures: [],
-      matches: 0,
-      waiting_for_review: 0,
-      pending_assessments: 0,
-      source_checks: 0,
-      new_versions: 0,
+      ...previousSearch,
+      id: 'live-update',
+      kind: 'live',
+      created_at: '2026-11-24T13:00:00Z',
+      finished_at: '2026-11-24T13:00:10Z',
     },
+    previousSearch,
+  ];
+  await page.clock.fastForward(30_000);
+  const row = page
+    .getByRole('region', { name: 'Search progress' })
+    .filter({ hasText: 'Search complete' });
+  const summary = row.locator('summary');
+  const collectionSteps = row.getByText('Collection steps', { exact: true });
+  await summary.press('Enter');
+  await expect(collectionSteps).toBeVisible();
+
+  runs = [
+    {
+      ...previousSearch,
+      id: 'scheduled',
+      phase: 'queued',
+      created_at: '2026-11-24T14:00:00Z',
+      finished_at: null,
+      matches: 0,
+    },
+    ...runs,
   ];
   await page.clock.fastForward(30_000);
   await expect(page.getByText('Queued', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run search' })).toBeDisabled();
+  await expect(collectionSteps).toBeVisible();
+  await expect(summary).toBeFocused();
 });
 
 test('a run that finishes between idle polls refreshes the inbox, counts, and open job', async ({
@@ -427,9 +466,9 @@ test('a failed search shows a temporary link to its history even with jobs in th
     .getByRole('navigation', { name: 'Workspace' })
     .getByRole('link', { name: 'Search runs' })
     .click();
-  await expect(page.getByRole('heading', { name: 'Search failed' })).toBeVisible();
+  await expect(page.getByText('Search failed', { exact: true })).toBeVisible();
   const retry = page.getByRole('button', { name: 'Run search again', exact: true });
   await expect(retry).toBeEnabled();
   await retry.click();
-  await expect(page.getByRole('heading', { name: 'Collecting openings' })).toBeVisible();
+  await expect(page.getByText('Collecting openings', { exact: true })).toBeVisible();
 });

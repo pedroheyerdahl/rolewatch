@@ -3,7 +3,7 @@ import '../components/workspace.css';
 import '../components/jobs.css';
 import '../components/settings.css';
 import '../components/pilot-admin.css';
-import { restoreAppearance } from '../lib/browser-theme';
+import { restoreBrowserPreferences } from '../lib/browser-preferences';
 import { QueryProvider } from '../components/query-provider';
 import type { Metadata } from 'next';
 export const metadata: Metadata = {
@@ -15,7 +15,7 @@ export default function Layout({ children }: Readonly<{ children: React.ReactNod
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: restoreAppearance }} />
+        <script dangerouslySetInnerHTML={{ __html: restoreBrowserPreferences }} />
       </head>
       <body>
         <QueryProvider>{children}</QueryProvider>

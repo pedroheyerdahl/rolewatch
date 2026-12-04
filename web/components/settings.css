@@ -359,14 +359,19 @@
 }
 .fact-edit-row {
   display: flex;
+  align-items: flex-start;
   gap: 6px;
   margin: 8px 0;
 }
-.fact-edit-row label,
-.fact-edit-row input,
-.fact-edit-row textarea {
+.fact-edit-row > textarea {
   flex: 1;
   min-width: 0;
+  min-height: 44px;
+  field-sizing: content;
+}
+.fact-edit-row > button {
+  min-width: 44px;
+  min-height: 44px;
 }
 .schedule label {
   max-width: 350px;

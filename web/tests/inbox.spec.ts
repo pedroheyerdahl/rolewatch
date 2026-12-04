@@ -32,6 +32,10 @@ async function mockJobWithVerdicts(page: Page) {
     route.fulfill({
       json: {
         ...job,
+        description: 'Build and maintain warehouse pipelines.',
+        location_source: 'https://example.test/work-locations',
+        hq_evidence: 'Our headquarters are in Amsterdam.',
+        hq_source: 'https://example.test/about',
         role_level: {
           level: 'staff_principal',
           quote: 'Set data platform standards across three teams.',
@@ -69,6 +73,21 @@ test('the inbox card leaves the screening verdicts and explanation to the detail
     detail.getByText('Remote · Brazil · Pay not disclosed', { exact: true }),
   ).toBeVisible();
   await expect(detail.getByRole('combobox', { name: 'Job status' })).toHaveCount(0);
+  await expect(detail.getByText('Set application status', { exact: true })).toHaveCount(0);
+  await expect(detail.getByText('Location and compensation', { exact: true })).toHaveCount(0);
+  const locationEvidence = detail.getByText('Location evidence', { exact: true });
+  const locationSource = detail.getByRole('link', { name: 'Work location source' });
+  await expect(locationSource).toBeHidden();
+  await locationEvidence.click();
+  await expect(locationSource).toHaveAttribute('href', 'https://example.test/work-locations');
+  await expect(detail.getByText('Our headquarters are in Amsterdam.')).toBeVisible();
+  await expect(detail.getByRole('link', { name: 'Employer headquarters source' })).toHaveAttribute(
+    'href',
+    'https://example.test/about',
+  );
+  await expect(detail.getByText('Published compensation', { exact: true })).toHaveCount(0);
+  await expect(detail.getByText('Full job description', { exact: true })).toBeVisible();
+  await expect(detail.getByText('Build and maintain warehouse pipelines.')).toBeHidden();
   for (const text of [
     'Strong fit',
     'Role · Matches brief',
@@ -223,6 +242,10 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   await expect(page).toHaveURL(/view=profile/);
   await page.goForward();
   await expect(page).toHaveURL(/view=criteria/);
+  const collapse = page.getByRole('button', { name: 'Collapse navigation' });
+  const expand = page.getByRole('button', { name: 'Expand navigation' });
+  await collapse.press('Enter');
+  await expect(expand).toBeFocused();
   const history = load('/api/runs');
   const searchRuns = nav.getByRole('link', { name: 'Search runs', exact: true });
   await searchRuns.click();
@@ -230,6 +253,17 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   await expect(searchRuns).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'Search runs' })).toBeVisible();
   expect(requested.some((url) => url.searchParams.has('_rsc'))).toBe(false);
+
+  const scripts = '**/_next/static/**/*.js';
+  await page.route(scripts, (route) => route.abort());
+  await page.reload();
+  await expect(page.locator('.app-sidebar')).toHaveCSS('width', '64px');
+  await page.unroute(scripts);
+  await page.reload();
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
+  await expand.click();
+  await page.reload();
+  await expect(collapse).toHaveAttribute('aria-expanded', 'true');
 });
 
 test('returning to the inbox refreshes auto-opened job details', async ({ page }) => {
@@ -461,7 +495,12 @@ test('focusing the inbox refreshes an application changed elsewhere', async ({ p
   await expect(page.getByText('1 role', { exact: true })).toBeVisible();
   submitted = true;
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
-  await expect(status).toHaveValue('Submitted');
+  await expect(
+    page
+      .getByRole('complementary', { name: 'Job details' })
+      .getByText('Submitted', { exact: true }),
+  ).toBeVisible();
+  await expect(status).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Data Engineer/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Job inbox 0' })).toBeVisible();
   await expect(page.getByText('0 roles', { exact: true })).toBeVisible();

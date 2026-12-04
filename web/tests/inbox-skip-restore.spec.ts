@@ -15,6 +15,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await page.clock.install();
   const job = { ...pollingJob, outcome: 'plausible' };
   let skipped = false;
+  let reason: string;
   const skipReasons = ['possible-duplicate', 'target-level-mismatch'];
   const counts = Promise.withResolvers<void>();
   await page.route('**/api/jobs/metadata?scope=queues&*', async (route) => {
@@ -23,7 +24,11 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
       json: { totals: { review: skipped ? 0 : 1, skipped: skipped ? 1 : 0 } },
     });
   });
-  const currentJob = () => ({ ...job, status: skipped ? 'Decided not to apply' : job.status });
+  const currentJob = () => ({
+    ...job,
+    status: skipped ? 'Decided not to apply' : job.status,
+    ...(skipped && { skip_reason: reason }),
+  });
   const summary = runSummary(false);
   await mockLatestRun(page, () => ({
     ...summary,
@@ -38,10 +43,12 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   });
   await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: currentJob() }));
   await page.route(`**/api/jobs/${job.id}/skip`, (route) => {
-    expect(route.request().postDataJSON()).toMatchObject({
+    const decision = route.request().postDataJSON();
+    expect(decision).toMatchObject({
       version: job.version,
       reason: skipReasons.shift(),
     });
+    reason = decision.reason;
     skipped = true;
     return route.fulfill({ json: { decision_id: skipReasons.length ? 1 : 2 } });
   });
@@ -100,6 +107,9 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await expect(moved).toHaveCount(0);
 
   await page.getByRole('link', { name: /^Skipped(?: \d+)?$/ }).click();
+  const card = page.getByRole('button', { name: /Data Engineer/ });
+  await expect(card.getByText('Seniority mismatch', { exact: true })).toBeVisible();
+  await expect(card.getByText('Skipped', { exact: true })).toHaveCount(0);
   await detail.getByRole('button', { name: 'Restore with reason' }).click();
   const restore = page.getByRole('dialog', { name: 'Restore this role?' });
   await restore.getByRole('combobox', { name: 'Reason' }).selectOption('changed-mind');
@@ -191,6 +201,7 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   const currentJob = () => ({
     ...pollingJob,
     status: skipped ? 'Decided not to apply' : pollingJob.status,
+    ...(skipped && { skip_reason: null }),
   });
   const restoreStarted = Promise.withResolvers<void>();
   const releaseRestore = Promise.withResolvers<void>();
@@ -232,7 +243,7 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   await expect(undo).toHaveCount(0);
   await nav.getByRole('link', { name: 'Skipped' }).click();
   const job = page.getByRole('button', { name: /Data Engineer/ });
-  await expect(job).toContainText('Skipped');
+  await expect(job).toContainText('No reason given');
   await expect(moved).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Restore to inbox', exact: true }).click();

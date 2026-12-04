@@ -9,7 +9,7 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 | --- | --- |
 | [Public entry](web/app/(public)/page.tsx) | The landing page at `/` introduces AI search and matching. Two silent walkthroughs show first search setup and application tracking, and a diagram explains adaptive search. The sign-in action opens the workspace at `/app`. Keep invitation and sign-in errors with the Google sign-in action. |
 | [Job inbox](web/components/job-workspace.tsx) | Keep the queue and selected job side by side on desktop. On a phone, let people open details and return to the queue. Keep role, company, status, and relevant actions easy to scan. Show the screening reason, source links, and missing evidence in the details. |
-| [Search runs](web/components/search-runs.tsx) | Feature the latest full search above recent runs. Lead with its state and next action. Distinguish no matches from a partial result or a failed search. Show the number of collection steps and group source issues by category under Run details. |
+| [Search runs](web/components/search-runs.tsx) | Keep the latest full search above recent runs. Show a state icon, neutral status label, run type, and time in compact rows that expand in place. Active and paused runs start open so controls are visible. Expanded rows show screening outcomes, collection steps, and source issues grouped by category. |
 | [First search](web/components/first-search.tsx) | Show one setup action at a time and keep progress in view. Reuse résumé import and manual profile entry. Ask for target work and residence in guided Search preferences. Let users set pay preferences there if they want. Show progress in the inbox and let users retry an incomplete search. |
 | [Settings](web/components/workspace.tsx) | Keep Profile, Search preferences, and Schedule distinct. Make imported or suggested values editable and show when changes are saved. |
 | [Account](web/components/account-menu.tsx) | Use the avatar for Theme and Log out. Keep the theme choice per browser and follow the system by default. |
@@ -50,6 +50,8 @@ type, and corner roles. Reuse them when applying the inbox's visual language
 to Applications, Search runs, and Settings. In the inbox, the posting link
 leads while reviewing an opening. Run search leads when the inbox is empty.
 Restore leads when reviewing a skipped or screened-out opening.
+Use Mark applied in the inbox and edit application stages in Applications.
+Keep the full job description collapsed by default.
 
 Keep action confirmations and Undo beside the controls that triggered them.
 When a job moves out of the current queue, place the confirmation above the

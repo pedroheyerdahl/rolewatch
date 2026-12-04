@@ -850,6 +850,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
               <SelectedJob
                 key={activeSelection.id}
                 id={activeSelection.id}
+                inInbox={queue === 'review'}
                 pollInterval={watching ? ACTIVE_RUN_POLL_MS : false}
                 busy={busy}
                 pendingAction={

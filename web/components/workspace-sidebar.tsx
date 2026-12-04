@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { AccountMenu, type WorkspaceAccount } from './account-menu';
+import { sidebarPreferenceKey } from '../lib/browser-preferences';
 import type { JobCounts } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
@@ -10,6 +11,15 @@ export const JOB_VIEWS = [
   { id: 'skipped', label: 'Skipped', icon: 'skipped' },
   { id: 'screened_out', label: 'Screened out', icon: 'screenedOut' },
 ] as const;
+
+type NavigationItem = {
+  href: string;
+  label: string;
+  icon: ComponentProps<typeof WorkspaceIcon>['name'];
+  current: boolean;
+  count?: number;
+  divider?: boolean;
+};
 
 export function WorkspaceSidebar({
   section,
@@ -28,73 +38,104 @@ export function WorkspaceSidebar({
   canAdmin: boolean;
   signOutAction?: () => Promise<void>;
 }) {
+  const [collapsed, setCollapsed] = useState(false);
   const drawer = useRef<HTMLDialogElement>(null);
+  const toggleLabel = collapsed ? 'Expand navigation' : 'Collapse navigation';
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Read the browser-restored layout after hydration.
+    setCollapsed(document.documentElement.hasAttribute('data-sidebar-collapsed'));
+  }, []);
+
+  function toggleNavigation() {
+    const next = !collapsed;
+    document.documentElement.toggleAttribute('data-sidebar-collapsed', next);
+    setCollapsed(next);
+    try {
+      localStorage.setItem(sidebarPreferenceKey, next ? 'collapsed' : 'expanded');
+    } catch {
+      // The current workspace still honors the selection.
+    }
+  }
+
   useEffect(() => {
     const closeDrawer = () => drawer.current?.close();
     window.addEventListener('popstate', closeDrawer);
     return () => window.removeEventListener('popstate', closeDrawer);
   }, []);
 
+  const items: NavigationItem[] = [
+    ...JOB_VIEWS.map(({ id, label, icon }) => ({
+      href: id === 'review' ? '/app' : `/app?queue=${id}`,
+      label,
+      icon,
+      current: section === 'jobs' && queue === id,
+      count: totals?.[id],
+    })),
+    {
+      href: workspaceHref('runs'),
+      label: 'Search runs',
+      icon: 'history',
+      current: section === 'runs',
+      divider: true,
+    },
+    { href: workspaceHref('profile'), label: 'Settings', icon: 'settings', current: settings },
+  ];
+  if (canAdmin) {
+    items.push({
+      href: workspaceHref('admin'),
+      label: 'Admin',
+      icon: 'shield',
+      current: section === 'admin',
+    });
+  }
   const navigation = (onNavigate?: () => void) => (
-    <nav className="app-nav" aria-label="Workspace">
+    <nav
+      className="app-nav"
+      id={onNavigate ? undefined : 'workspace-navigation'}
+      aria-label="Workspace"
+    >
       <div className="nav-links">
-        {JOB_VIEWS.map(({ id, label, icon }) => (
-          <WorkspaceLink
-            key={id}
-            href={id === 'review' ? '/app' : `/app?queue=${id}`}
-            aria-current={section === 'jobs' && queue === id ? 'page' : undefined}
-            onNavigate={onNavigate}
-          >
-            <span className="nav-label">
-              <WorkspaceIcon name={icon} />
-              {label}
-            </span>
-            {totals && <span className="nav-count">{totals[id]}</span>}
-          </WorkspaceLink>
+        {items.map(({ href, label, icon, current, count, divider }) => (
+          <Fragment key={href}>
+            {divider && <hr className="nav-divider" />}
+            <WorkspaceLink
+              href={href}
+              aria-current={current ? 'page' : undefined}
+              onNavigate={onNavigate}
+              title={collapsed && !onNavigate ? label : undefined}
+            >
+              <span className="nav-label">
+                <WorkspaceIcon name={icon} />
+                <span className="nav-text">{label}</span>
+              </span>
+              {count !== undefined && <span className="nav-count">{count}</span>}
+            </WorkspaceLink>
+          </Fragment>
         ))}
-        <hr className="nav-divider" />
-        <WorkspaceLink
-          href={workspaceHref('runs')}
-          aria-current={section === 'runs' ? 'page' : undefined}
-          onNavigate={onNavigate}
-        >
-          <span className="nav-label">
-            <WorkspaceIcon name="history" />
-            Search runs
-          </span>
-        </WorkspaceLink>
-        <WorkspaceLink
-          href={workspaceHref('profile')}
-          aria-current={settings ? 'page' : undefined}
-          onNavigate={onNavigate}
-        >
-          <span className="nav-label">
-            <WorkspaceIcon name="settings" />
-            Settings
-          </span>
-        </WorkspaceLink>
-        {canAdmin && (
-          <WorkspaceLink
-            href={workspaceHref('admin')}
-            aria-current={section === 'admin' ? 'page' : undefined}
-            onNavigate={onNavigate}
-          >
-            <span className="nav-label">
-              <WorkspaceIcon name="shield" />
-              Admin
-            </span>
-          </WorkspaceLink>
-        )}
       </div>
     </nav>
   );
 
   return (
     <aside className="app-sidebar">
-      <WorkspaceLink className="brand" href="/app">
-        <span className="brand-mark" aria-hidden="true" />
-        Rolewatch
-      </WorkspaceLink>
+      <div className="sidebar-header">
+        <WorkspaceLink className="brand" href="/app">
+          <span className="brand-mark" aria-hidden="true" />
+          <span className="sidebar-brand-name">Rolewatch</span>
+        </WorkspaceLink>
+        <button
+          type="button"
+          className="icon-button sidebar-toggle"
+          aria-label={toggleLabel}
+          aria-controls="workspace-navigation"
+          aria-expanded={!collapsed}
+          title={toggleLabel}
+          onClick={toggleNavigation}
+        >
+          <WorkspaceIcon name={collapsed ? 'expandSidebar' : 'collapseSidebar'} />
+        </button>
+      </div>
       {navigation()}
       <button
         type="button"

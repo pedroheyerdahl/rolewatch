@@ -18,3 +18,9 @@ export const restoreReasons = {
   'want-to-consider': "I'd like to consider this role",
   'changed-mind': 'I changed my mind',
 };
+
+const reasonLabels: Record<string, string> = { ...skipReasons, ...restoreReasons };
+
+export function screeningReasonLabel(reason: string) {
+  return Object.hasOwn(reasonLabels, reason) ? reasonLabels[reason] : reason;
+}

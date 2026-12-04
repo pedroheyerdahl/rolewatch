@@ -384,9 +384,13 @@
   color: var(--muted);
 }
 .job-card-heading > span:first-child,
+.skip-reason,
 .job-company {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.skip-reason {
+  font-weight: 600;
 }
 .job-facts {
   display: grid;

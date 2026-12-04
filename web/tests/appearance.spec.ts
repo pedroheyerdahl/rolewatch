@@ -34,11 +34,15 @@ test('the account menu saves an appearance override and can follow the system ag
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 16, 18)');
 });
 
-test('the account menu keeps workspace Settings separate', async ({ page }) => {
+test('the collapsed sidebar keeps the account menu and workspace Settings usable', async ({
+  page,
+}) => {
   await page.goto('/app');
+  await page.getByRole('button', { name: 'Collapse navigation' }).click();
   const account = page.locator('.account-menu > summary');
   await account.press('Enter');
   const panel = page.locator('.account-panel');
+  await expect(panel).toBeInViewport();
   await expect(panel.getByRole('button', { name: 'Log out' })).toBeDisabled();
   await expect(panel.getByRole('link', { name: /settings|profile/i })).toHaveCount(0);
 
