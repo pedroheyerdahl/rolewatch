@@ -1,9 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
+import { mockBrowse, browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
-  await page.route('**/api/jobs/browse?*', (route) => route.fulfill({ json: browseResponse([]) }));
+  await mockBrowse(page, () => []);
 });
 
 test(
@@ -11,8 +11,12 @@ test(
   { tag: '@mobile' },
   async ({ page }) => {
     let briefSaved = false;
-    let phase = null;
-    let profile = { facts: [], languages: [] };
+    let phase: 'queued' | 'ready' | 'error' | null = null;
+    let profile: {
+      facts: { id: string; text: string }[];
+      languages: string[];
+      resume?: { filename: string };
+    } = { facts: [], languages: [] };
     await page.route('**/api/jobs/browse?*', (route) =>
       route.fulfill({
         json: browseResponse(phase === 'ready' ? [{ ...pollingJob, outcome: 'plausible' }] : []),

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { AccountMenu, type WorkspaceAccount } from './account-menu';
 import type { JobMetadata } from './types';
 import { WorkspaceIcon } from './workspace-icon';
-import { WorkspaceLink } from './workspace-link';
+import { WorkspaceLink, workspaceHref } from './workspace-link';
 
 export const JOB_VIEWS = [
   { id: 'review', label: 'Job inbox', icon: 'inbox' },
@@ -14,7 +14,7 @@ export const JOB_VIEWS = [
 export function WorkspaceSidebar({
   section,
   queue,
-  setup,
+  settings,
   totals,
   account,
   canAdmin,
@@ -22,7 +22,7 @@ export function WorkspaceSidebar({
 }: {
   section: string;
   queue: (typeof JOB_VIEWS)[number]['id'];
-  setup: boolean;
+  settings: boolean;
   totals?: JobMetadata['totals'];
   account?: WorkspaceAccount;
   canAdmin: boolean;
@@ -54,7 +54,7 @@ export function WorkspaceSidebar({
         ))}
         <hr className="nav-divider" />
         <WorkspaceLink
-          href="/app?view=runs"
+          href={workspaceHref('runs')}
           aria-current={section === 'runs' ? 'page' : undefined}
           onNavigate={onNavigate}
         >
@@ -64,8 +64,8 @@ export function WorkspaceSidebar({
           </span>
         </WorkspaceLink>
         <WorkspaceLink
-          href="/app?view=profile"
-          aria-current={setup ? 'page' : undefined}
+          href={workspaceHref('profile')}
+          aria-current={settings ? 'page' : undefined}
           onNavigate={onNavigate}
         >
           <span className="nav-label">
@@ -75,7 +75,7 @@ export function WorkspaceSidebar({
         </WorkspaceLink>
         {canAdmin && (
           <WorkspaceLink
-            href="/app?view=admin"
+            href={workspaceHref('admin')}
             aria-current={section === 'admin' ? 'page' : undefined}
             onNavigate={onNavigate}
           >
@@ -123,7 +123,7 @@ export function WorkspaceSidebar({
           <header className="workspace-drawer-heading">
             <h2 id="workspace-menu-title">Menu</h2>
             <button
-              className="icon"
+              className="icon-button"
               type="button"
               aria-label="Close menu"
               onClick={() => drawer.current?.close()}

@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { Criteria } from './types';
+import type { SearchPreferencesData } from './types';
 
 const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency' });
 const currencies = Intl.supportedValuesOf('currency');
@@ -9,8 +9,8 @@ export function PayRange({
   onChange,
   compact,
 }: {
-  criteria: Criteria;
-  onChange: (value: Criteria) => void;
+  criteria: SearchPreferencesData;
+  onChange: (value: SearchPreferencesData) => void;
   compact?: boolean;
 }) {
   const monthly = criteria.pay_period === 'monthly';
@@ -50,9 +50,9 @@ export function PayRange({
       : currencies;
 
   return (
-    <section className="criteria-group">
+    <section className="preferences-group">
       <h3>Pay preferences</h3>
-      <div className="criteria-pay">
+      <div className="preferences-pay">
         <label>
           Pay currency
           <select
@@ -75,7 +75,10 @@ export function PayRange({
             className="control-picker"
             value={criteria.pay_period}
             onChange={(event) =>
-              onChange({ ...criteria, pay_period: event.target.value as Criteria['pay_period'] })
+              onChange({
+                ...criteria,
+                pay_period: event.target.value as SearchPreferencesData['pay_period'],
+              })
             }
           >
             <option value="annual">Per year</option>

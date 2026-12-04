@@ -4,20 +4,31 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { apiQuery, jobMetadataQuery, send } from './api-client';
 import { WorkspaceIcon } from './workspace-icon';
 import { Popup } from './popup';
-import {
-  STATUSES,
-  type Criteria,
-  type JobBrowse,
-  type JobDetail,
-  type JobFacetName,
-  type JobMetadata,
-  type Run,
-  type RunSummary,
+import type {
+  SearchPreferencesData,
+  JobBrowse,
+  JobDetail,
+  JobFacetName,
+  JobMetadata,
+  Run,
+  RunSummary,
 } from './types';
-import { JobCard, JobFacet } from './job-list';
+import {
+  jobStatusLabel,
+  NOT_APPLIED,
+  STATUSES,
+  SUBMITTED,
+  type ApplicationStage,
+  type ApplicationStatus,
+  type JobStatus,
+} from './job-status';
+import { JobCard } from './job-card';
+import { JobFacet } from './job-facet';
 import { RunProgress } from './run-progress';
-import { SelectedJob } from './selected-job';
-import { WorkspaceLink } from './workspace-link';
+import { MOBILE_WORKSPACE, SelectedJob } from './selected-job';
+import { WorkspaceLink, workspaceHref } from './workspace-link';
+import { waitsForScreeningBudget } from './run-state';
+import { FeedbackCheck, RetryAlert } from './workflow-feedback';
 import type { JOB_VIEWS } from './workspace-sidebar';
 import { FirstSearch } from './first-search';
 
@@ -88,7 +99,7 @@ export function JobWorkspace({
       .getAll('status')
       .filter(
         (value) =>
-          STATUSES.includes(value) ||
+          STATUSES.some((status) => status === value) ||
           [
             'Needs review',
             'Ready to review',
@@ -142,10 +153,7 @@ export function JobWorkspace({
               (run) =>
                 run.current_assessment ||
                 (run.phase !== 'paused' &&
-                  !(
-                    run.screening_resumes_at &&
-                    run.screening_budget_deferred === run.pending_assessments
-                  ) &&
+                  !waitsForScreeningBudget(run) &&
                   (ACTIVE_PHASES.includes(run.phase) || run.pending_assessments > 0)),
             )
           ? POLL_INTERVAL
@@ -204,7 +212,7 @@ export function JobWorkspace({
       section === 'jobs' &&
       firstId &&
       !selectedId &&
-      window.matchMedia('(min-width: 761px)').matches
+      !window.matchMedia(MOBILE_WORKSPACE).matches
     ) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Select the first result for the desktop split view after loading.
       setSelection({ viewKey, id: firstId });
@@ -251,7 +259,7 @@ export function JobWorkspace({
     isPending: busy,
     variables: action,
   } = useMutation({
-    mutationFn: ({ action }: { target: string; action: () => Promise<void> }) => action(),
+    mutationFn: ({ perform }: { target: string; perform: () => Promise<void> }) => perform(),
     onMutate: () => {
       clearError();
       setNotice((current) => (current?.undo ? current : null));
@@ -262,7 +270,7 @@ export function JobWorkspace({
   const search = () =>
     runAction({
       target: 'workspace',
-      action: async () => {
+      perform: async () => {
         await send('runs', 'POST', { kind: 'search' });
         await invalidate(['runs'], ['run-latest'], ['jobs']);
       },
@@ -271,7 +279,7 @@ export function JobWorkspace({
   const changeRun = (id: string, action: 'cancel' | 'pause' | 'resume') =>
     runAction({
       target: 'workspace',
-      action: async () => {
+      perform: async () => {
         try {
           if (action === 'cancel') {
             await send(`runs/${id}/cancel`, 'POST', {});
@@ -288,7 +296,7 @@ export function JobWorkspace({
   const keep = (job: JobDetail) =>
     runAction({
       target: job.id,
-      action: async () => {
+      perform: async () => {
         try {
           await send(`jobs/${job.id}/review`, 'POST', {
             decision: 'accept',
@@ -302,10 +310,14 @@ export function JobWorkspace({
       },
     });
 
-  const application = (job: JobDetail, status: string, closedAtStage?: string | null) =>
+  const application = (
+    job: JobDetail,
+    status: ApplicationStatus,
+    closedAtStage?: ApplicationStage | null,
+  ) =>
     runAction({
       target: job.id,
-      action: async () => {
+      perform: async () => {
         const recoverFocus = document.activeElement?.matches(':focus-visible');
         try {
           const update = {
@@ -314,22 +326,18 @@ export function JobWorkspace({
             closed_at_stage: closedAtStage,
             expected_event_id: job.application_event_id,
           };
-          // An older API rejects PATCH before it can drop the selected stage.
-          const method = closedAtStage === undefined ? 'PUT' : 'PATCH';
           const { event_id } = await send<{ event_id?: number | null }>(
             `jobs/${job.id}/application`,
-            method,
+            'PATCH',
             update,
           );
           setNotice({
             jobId: job.id,
             text:
-              status === 'Submitted'
-                ? 'Application marked submitted'
-                : 'Application status updated',
+              status === SUBMITTED ? 'Application marked submitted' : 'Application status updated',
             recoverFocus,
             undo:
-              event_id != null && status === 'Submitted' && job.status === 'Not applied yet'
+              event_id != null && status === SUBMITTED && job.status === NOT_APPLIED
                 ? { kind: 'application', id: job.id, eventId: event_id }
                 : undefined,
           });
@@ -342,13 +350,11 @@ export function JobWorkspace({
   const companyAction = (job: JobDetail, action: 'watch' | 'avoid') =>
     runAction({
       target: job.id,
-      action: async () => {
+      perform: async () => {
         if (action === 'watch') {
-          const result = await send<{ mode: 'board' } | { mode: 'discovery'; criteria: Criteria }>(
-            `jobs/${job.id}/watch-company`,
-            'POST',
-            {},
-          );
+          const result = await send<
+            { mode: 'board' } | { mode: 'discovery'; criteria: SearchPreferencesData }
+          >(`jobs/${job.id}/watch-company`, 'POST', {});
           if (result.mode === 'discovery') {
             await queryClient.cancelQueries({ queryKey: ['criteria'] });
             queryClient.setQueryData(['criteria'], result.criteria);
@@ -384,11 +390,11 @@ export function JobWorkspace({
     reason: string,
     id: string,
     version: string,
-    expected_status: string,
+    expected_status: JobStatus,
   ) =>
     runAction({
       target: id,
-      action: async () => {
+      perform: async () => {
         const recoverFocus = document.activeElement?.matches(':focus-visible');
         try {
           const { decision_id } = await send<{ decision_id?: number }>(
@@ -419,7 +425,7 @@ export function JobWorkspace({
     const recoverFocus = document.activeElement?.matches(':focus-visible');
     runAction({
       target: 'workspace',
-      action: async () => {
+      perform: async () => {
         try {
           if (undo.kind === 'decision') {
             await send(`jobs/${undo.id}/undo`, 'POST', {
@@ -427,9 +433,9 @@ export function JobWorkspace({
               decision_id: undo.eventId,
             });
           } else {
-            await send(`jobs/${undo.id}/application`, 'PUT', {
-              status: 'Not applied yet',
-              expected_status: 'Submitted',
+            await send(`jobs/${undo.id}/application`, 'PATCH', {
+              status: NOT_APPLIED,
+              expected_status: SUBMITTED,
               expected_event_id: undo.eventId,
             });
           }
@@ -448,7 +454,7 @@ export function JobWorkspace({
   const dismissFirstSearch = () =>
     runAction({
       target: 'workspace',
-      action: async () => {
+      perform: async () => {
         await send('onboarding/dismiss', 'POST', {});
         await invalidate(['run-latest']);
       },
@@ -506,6 +512,7 @@ export function JobWorkspace({
   const statusFilter = (
     <JobFacet
       label="Status"
+      optionLabel={jobStatusLabel}
       options={metadata?.facets.status}
       selected={filters.status}
       onChange={(values) => changeFilter('status', values)}
@@ -562,16 +569,14 @@ export function JobWorkspace({
       autoDismiss={notice.autoDismiss}
       onExpire={clearNotice}
     >
-      <span className="feedback-check">
-        <WorkspaceIcon name="check" />
-      </span>
+      <FeedbackCheck />
       <span className="job-feedback-text">{notice.text}</span>
       {notice.undo && (
         <button className="quiet" disabled={busy} onClick={undo}>
           Undo
         </button>
       )}
-      <button className="icon" aria-label="Dismiss message" onClick={clearNotice}>
+      <button className="icon-button" aria-label="Dismiss message" onClick={clearNotice}>
         ×
       </button>
     </WorkspaceNotice>
@@ -583,7 +588,7 @@ export function JobWorkspace({
           <h1>{section === 'runs' ? 'Search runs' : jobView.label}</h1>
         </div>
         {((section === 'jobs' && queue === 'review') || section === 'runs') && (
-          <div className="top">
+          <div className="search-toolbar-actions">
             {section === 'jobs' && !firstSearchOwnsInbox && (
               <span className={activity ? 'search-activity' : 'sr-only'} role="status">
                 {activity}
@@ -618,24 +623,20 @@ export function JobWorkspace({
         </div>
       )}
       {queryError && (
-        <div className="error" role="alert">
-          <span>{queryError}</span>
-          <button
-            className="quiet"
-            onClick={() => {
-              for (const query of visibleQueries) {
-                if (query.error) void query.refetch({ cancelRefetch: false });
-              }
-            }}
-          >
-            Refresh
-          </button>
-        </div>
+        <RetryAlert
+          error={queryError}
+          label="Refresh"
+          onRetry={() => {
+            for (const query of visibleQueries) {
+              if (query.error) void query.refetch({ cancelRefetch: false });
+            }
+          }}
+        />
       )}
       {runView === 'review' && !firstSearchOwnsInbox && latest?.phase === 'error' && (
         <WorkspaceNotice key={latest.created_at} autoDismiss isError>
           <span>
-            Search failed. <WorkspaceLink href="/app?view=runs">Search runs</WorkspaceLink>
+            Search failed. <WorkspaceLink href={workspaceHref('runs')}>Search runs</WorkspaceLink>
           </span>
         </WorkspaceNotice>
       )}
@@ -794,7 +795,7 @@ export function JobWorkspace({
               </div>
             )}
             {(queue === 'screened_out' || queue === 'skipped') && (
-              <WorkspaceLink href="/app?view=feedback">Screening feedback</WorkspaceLink>
+              <WorkspaceLink href={workspaceHref('feedback')}>Screening feedback</WorkspaceLink>
             )}
           </div>
           <div className="workspace" data-detail-open={activeSelection ? '' : undefined}>
@@ -817,7 +818,7 @@ export function JobWorkspace({
                   />
                 ))
               ) : (
-                <div className="empty">
+                <div className="jobs-empty">
                   <h2>
                     {filtered
                       ? 'No jobs match these filters'
@@ -845,10 +846,12 @@ export function JobWorkspace({
                               : 'No jobs to review right now.'}
                         </p>
                         {caughtUp && latest?.phase === 'partial' && (
-                          <WorkspaceLink href="/app?view=runs">View Search runs</WorkspaceLink>
+                          <WorkspaceLink href={workspaceHref('runs')}>
+                            View Search runs
+                          </WorkspaceLink>
                         )}
                         {caughtUp && latest?.phase === 'ready' && (
-                          <WorkspaceLink href="/app?view=criteria">
+                          <WorkspaceLink href={workspaceHref('search-preferences')}>
                             Review search preferences
                           </WorkspaceLink>
                         )}
@@ -894,8 +897,8 @@ export function JobWorkspace({
                 onCompanyAction={queue === 'review' ? companyAction : undefined}
               />
             ) : jobs?.length ? (
-              <aside className="jobdetail" aria-label="Job details">
-                <div className="asideempty">
+              <aside className="job-detail" aria-label="Job details">
+                <div className="job-detail-empty">
                   <h3>Select a job</h3>
                 </div>
               </aside>
@@ -908,7 +911,7 @@ export function JobWorkspace({
         <section className="runs-page">
           <div className="run-history-heading">
             <h2>{latestSearch ? 'Latest search' : 'Recent runs'}</h2>
-            <WorkspaceLink className="button-link quiet" href="/app?view=schedule">
+            <WorkspaceLink className="button-link quiet" href={workspaceHref('schedule')}>
               Manage schedule
             </WorkspaceLink>
           </div>

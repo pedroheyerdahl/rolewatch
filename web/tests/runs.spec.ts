@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
+import type { Run } from '../app/types';
+import { emptyMetadata, mockBrowse, mockLatestRun, pollingJob, runSummary } from './responses.mjs';
 
 test('cancelling a collecting run updates Search runs and hides Cancel', async ({ page }) => {
   const run = {
@@ -7,7 +8,7 @@ test('cancelling a collecting run updates Search runs and hides Cancel', async (
     kind: 'search',
     phase: 'collecting',
     created_at: '2026-11-26T12:00:00Z',
-    finished_at: null,
+    finished_at: null as Run['finished_at'],
     matches: 0,
     waiting_for_review: 0,
     failed_assessments: 0,
@@ -35,6 +36,7 @@ test('screening shows the budget reset in local time and can be paused and resum
   page,
 }) => {
   await page.clock.install();
+  const resumesAt = '2026-12-04T00:00:00Z';
   const run = {
     id: 'recheck',
     kind: 'live',
@@ -49,7 +51,7 @@ test('screening shows the budget reset in local time and can be paused and resum
     new_versions: 10421,
     source_failures: [],
     screening_budget_deferred: 10000,
-    screening_resumes_at: '2026-12-04T00:00:00Z',
+    screening_resumes_at: resumesAt as Run['screening_resumes_at'],
   };
   await page.route('**/api/runs', (route) => route.fulfill({ json: [run] }));
   await page.route(`**/api/runs/${run.id}/screening`, (route) => {
@@ -62,7 +64,7 @@ test('screening shows the budget reset in local time and can be paused and resum
   const notice = progress.getByText(/Daily screening limit reached/);
   await expect(notice).toContainText('10000 jobs');
   await expect(progress.getByRole('heading', { name: 'Screening', exact: true })).toBeVisible();
-  await expect(notice.locator('time')).toHaveAttribute('datetime', run.screening_resumes_at);
+  await expect(notice.locator('time')).toHaveAttribute('datetime', resumesAt);
   await expect(progress.getByRole('progressbar')).toHaveAccessibleName('268 of 10421 processed');
   run.screening_budget_deferred = run.pending_assessments;
   await page.clock.fastForward(4_000);
@@ -128,12 +130,26 @@ test('runs explain partial results and group source failures with expandable det
             },
           ],
         },
+        {
+          id: 'earlier-search',
+          kind: 'search',
+          phase: 'ready',
+          created_at: '2026-11-25T12:00:00Z',
+          matches: 0,
+          waiting_for_review: 0,
+          pending_assessments: 1,
+          new_versions: 0,
+          source_failures: [],
+        },
       ],
     }),
   );
   await page.goto('/app?view=runs');
   const featured = page.getByRole('region', { name: 'Search progress' }).first();
   await expect(featured.getByRole('heading', { name: 'Collecting openings' })).toBeVisible();
+  await expect(
+    featured.getByText('1 job awaiting screening from earlier runs', { exact: true }),
+  ).toBeVisible();
   await featured.getByText('Run details', { exact: true }).click();
   await expect(page.getByText('2 sources temporarily unavailable', { exact: true })).toBeVisible();
   await expect(page.getByText('1 source rate-limited', { exact: true })).toHaveCount(0);
@@ -204,8 +220,8 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
 }) => {
   await page.clock.install();
   let phase = 'ready';
-  let activeRun = null;
-  const initialStatus = Promise.withResolvers();
+  let activeRun: string | null = null;
+  const initialStatus = Promise.withResolvers<void>();
   await page.route('**/api/runs/latest*', async (route) => {
     await initialStatus.promise;
     const summary = runSummary(activeRun !== null);
@@ -218,7 +234,7 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
     activeRun = null;
     return route.fulfill({ json: { cancelled: true } });
   });
-  await page.route('**/api/jobs/browse?*', (route) => route.fulfill({ json: browseResponse([]) }));
+  await mockBrowse(page, () => []);
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
   try {
     await page.goto('/app');
@@ -257,11 +273,8 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
 
 test('Search runs picks up a scheduled search while the page is open', async ({ page }) => {
   await page.clock.install();
-  let runs = [];
-  let releaseHistory;
-  const historyReady = new Promise((resolve) => {
-    releaseHistory = resolve;
-  });
+  let runs: Partial<Run>[] = [];
+  const { promise: historyReady, resolve: releaseHistory } = Promise.withResolvers<void>();
   await page.route('**/api/runs', async (route) => {
     await historyReady;
     await route.fulfill({ json: runs });
@@ -302,20 +315,14 @@ test('a run that finishes between idle polls refreshes the inbox, counts, and op
   const newJob = { ...job, id: 'new-posting', title: 'Analytics Engineer' };
   const firstRun = { ...runSummary(false).latest, finished_at: '2026-11-24T12:00:15Z' };
   let complete = false;
-  await page.route('**/api/runs/latest*', (route) =>
-    route.fulfill({
-      json: {
-        watching: false,
-        latest: complete
-          ? { ...firstRun, created_at: '2026-11-24T13:00:00Z', finished_at: '2026-11-24T13:00:10Z' }
-          : firstRun,
-        latest_search: firstRun,
-      },
-    }),
-  );
-  await page.route('**/api/jobs/browse?*', (route) =>
-    route.fulfill({ json: browseResponse(complete ? [job, newJob] : [job]) }),
-  );
+  await mockLatestRun(page, () => ({
+    watching: false,
+    latest: complete
+      ? { ...firstRun, created_at: '2026-11-24T13:00:00Z', finished_at: '2026-11-24T13:00:10Z' }
+      : firstRun,
+    latest_search: firstRun,
+  }));
+  await mockBrowse(page, () => (complete ? [job, newJob] : [job]));
   await page.route('**/api/jobs/metadata?*', (route) =>
     route.fulfill({
       json: {
@@ -366,20 +373,14 @@ test('a failed search shows a temporary link to its history even with jobs in th
     new_versions: 0,
   };
   let phase = 'ready';
-  await page.route('**/api/runs/latest*', (route) =>
-    route.fulfill({
-      json: {
-        watching: phase === 'collecting',
-        latest:
-          phase === 'ready'
-            ? runSummary(false).latest
-            : { ...run, phase, finished_at: phase === 'error' ? run.finished_at : null },
-      },
-    }),
-  );
-  await page.route('**/api/jobs/browse?*', (route) =>
-    route.fulfill({ json: browseResponse([pollingJob]) }),
-  );
+  await mockLatestRun(page, () => ({
+    watching: phase === 'collecting',
+    latest:
+      phase === 'ready'
+        ? runSummary(false).latest
+        : { ...run, phase, finished_at: phase === 'error' ? run.finished_at : null },
+  }));
+  await mockBrowse(page, () => [pollingJob]);
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
   await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: pollingJob }));
   await page.route('**/api/runs', (route) => {

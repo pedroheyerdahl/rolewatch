@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiQuery, send } from './api-client';
+import { RetryAlert } from './workflow-feedback';
 
 type CompanySettingsData = {
   watched: { id: string; name: string; url: string }[];
@@ -19,12 +20,12 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
   const [blockedName, setBlockedName] = useState('');
   const change = useMutation({
     mutationFn: ({
-      action,
+      perform,
     }: {
       section: 'watch' | 'block';
       row?: string;
-      action: () => Promise<unknown>;
-    }) => action(),
+      perform: () => Promise<unknown>;
+    }) => perform(),
     onSuccess: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ['companies'] }),
@@ -32,20 +33,12 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
       ]),
   });
   const busy = change.isPending;
-  const error = loadError;
 
   return (
     <div id="companies" className="company-settings">
-      {error && (
-        <div className="error" role="alert">
-          {error.message}
-          <button type="button" className="quiet" onClick={() => void refetch()}>
-            Retry
-          </button>
-        </div>
-      )}
-      {!settings && !error && <p role="status">Loading companies…</p>}
-      <section className="criteria-group" aria-labelledby="watch-heading">
+      {loadError && <RetryAlert error={loadError.message} onRetry={() => void refetch()} />}
+      {!settings && !loadError && <p role="status">Loading companies…</p>}
+      <section className="preferences-group" aria-labelledby="watch-heading">
         <h2 id="watch-heading">Companies to watch</h2>
         {settings && (
           <>
@@ -54,7 +47,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
               on each search. Supported boards include Greenhouse, Lever, and Ashby.
             </p>
             <form
-              className="brief-add"
+              className="add-input"
               onChange={() => {
                 if (!busy) change.reset();
               }}
@@ -62,7 +55,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                 event.preventDefault();
                 change.mutate({
                   section: 'watch',
-                  action: async () => {
+                  perform: async () => {
                     await send('companies/watch', 'POST', { name, url });
                     setName('');
                     setUrl('');
@@ -74,6 +67,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                 Company name
                 <input
                   value={name}
+                  disabled={busy}
                   maxLength={120}
                   required
                   onChange={(event) => setName(event.target.value)}
@@ -85,6 +79,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                   type="url"
                   maxLength={1000}
                   value={url}
+                  disabled={busy}
                   required
                   onChange={(event) => setUrl(event.target.value)}
                 />
@@ -110,7 +105,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                         change.mutate({
                           section: 'watch',
                           row: company.id,
-                          action: () => api(`sources/${company.id}`, { method: 'DELETE' }),
+                          perform: () => api(`sources/${company.id}`, { method: 'DELETE' }),
                         })
                       }
                     >
@@ -134,14 +129,14 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
         {children}
       </section>
       {settings && (
-        <section className="criteria-group" aria-labelledby="avoid-heading">
+        <section className="preferences-group" aria-labelledby="avoid-heading">
           <h2 id="avoid-heading">Companies to avoid</h2>
           <p>
             Enter the company name as it appears on the posting to hide its jobs from the Job inbox
             and Screened out.
           </p>
           <form
-            className="brief-add"
+            className="add-input"
             onChange={() => {
               if (!busy) change.reset();
             }}
@@ -149,7 +144,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
               event.preventDefault();
               change.mutate({
                 section: 'block',
-                action: async () => {
+                perform: async () => {
                   await send('companies/block', 'PUT', { name: blockedName, blocked: true });
                   setBlockedName('');
                 },
@@ -160,6 +155,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
               Company to avoid
               <input
                 value={blockedName}
+                disabled={busy}
                 maxLength={200}
                 required
                 onChange={(event) => setBlockedName(event.target.value)}
@@ -186,7 +182,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                       change.mutate({
                         section: 'block',
                         row: company,
-                        action: () =>
+                        perform: () =>
                           send('companies/block', 'PUT', { name: company, blocked: false }),
                       })
                     }
