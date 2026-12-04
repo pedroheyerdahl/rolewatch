@@ -712,6 +712,49 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
     assert not jobs[url]["screened_out"]
 
 
+def test_exa_split_verifies_readable_pages_beside_an_oversized_page(search_stack, monkeypatch, conn):
+    client, _ = search_stack
+    jobs = "https://contentsfixture.com/jobs/"
+    job, oversized = jobs + "engineer", jobs + "other"
+    pages = employer_pages({job: ("ContentsFixture. Build pipelines.", "Data Engineer | ContentsFixture")})
+    monkeypatch.setattr(exa, "search", lambda *_a, **_k: [{"url": url, "title": "Engineer", "highlight": ""} for url in (job, oversized)])
+
+    def contents(urls):
+        if oversized in urls:
+            raise exa_client.ContentsResponseTooLarge("Oversized response")
+        return pages(urls)
+
+    monkeypatch.setattr(discovery_leads, "get_live_pages", contents)
+    run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
+    assert worker.work_once(None)
+    states = {row["url"]: row["state"] for row in conn.execute(
+        "SELECT url,state FROM discovery_leads WHERE run_id=%s", (run_id,))}
+    assert states == {job: "verified", oversized: "unverified"}
+
+
+@pytest.mark.parametrize(("limit", "state"), [("cancelled", "cancelled"), ("deadline", "partial")])
+def test_exa_split_rechecks_run_limits(search_stack, monkeypatch, conn, limit, state):
+    client, _ = search_stack
+    web = [{"url": f"https://contentsfixture.com/jobs/{i}", "title": "Engineer", "highlight": ""} for i in range(2)]
+    monkeypatch.setattr(exa, "search", lambda *_a, **_k: web)
+    run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
+    clock = Mock(return_value=0)
+    for module in (discovery, discovery_leads):
+        monkeypatch.setattr(module, "monotonic", clock)
+
+    def oversized(_urls):
+        if limit == "cancelled":
+            assert client.post(f"/api/runs/{run_id}/cancel").json() == {"cancelled": True}
+        clock.return_value = config.DISCOVERY_MAX_SECONDS
+        raise exa_client.ContentsResponseTooLarge("Oversized response")
+
+    contents = Mock(side_effect=oversized)
+    monkeypatch.setattr(discovery_leads, "get_live_pages", contents)
+    assert worker.work_once(None)
+    assert contents.call_count == 1
+    assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == state
+
+
 def test_fresh_careers_evidence_can_verify_a_previously_unverified_lead(search_stack, monkeypatch, conn):
     home = "https://retryfixture.com/"
     index, url = home + "careers/", home + "jobs/123"
@@ -828,8 +871,8 @@ def test_search_queries_an_employer_site_discovered_in_the_broad_pass(search_sta
     assert leads[posting]["job_id"]
 
 
-@pytest.mark.parametrize('stop_at_search', [False, True])
-def test_exa_stop_skips_remaining_web_requests_and_still_checks_boards(search_stack, monkeypatch, stop_at_search, conn):
+@pytest.mark.parametrize("stop_at", ["search", "contents", "split"])
+def test_exa_stop_skips_remaining_web_requests_and_still_checks_boards(search_stack, monkeypatch, stop_at, conn):
     from urllib.error import HTTPError
 
     client, calls = search_stack
@@ -837,27 +880,33 @@ def test_exa_stop_skips_remaining_web_requests_and_still_checks_boards(search_st
     rate_limit = HTTPError('https://api.exa.ai/contents', 429, 'Too Many Requests', None, None)
 
     def search(query, **kwargs):
-        if stop_at_search and query.endswith("two"):
+        if stop_at == "search" and query.endswith("two"):
             raise exa_client.ExaError('Rate limited', stop=True) from rate_limit
         return [*web, *LEADS]
 
     contents_calls = []
     def contents(urls):
         contents_calls.append(urls)
+        if stop_at == "split" and len(contents_calls) == 1:
+            raise exa_client.ContentsResponseTooLarge("Oversized response")
+        if stop_at == "split" and len(contents_calls) == 2:
+            return dict.fromkeys(urls)
         raise exa_client.ContentsError('Rate limited', stop=True) from rate_limit
 
     monkeypatch.setattr(exa, 'search', search)
     monkeypatch.setattr(discovery_leads, 'get_live_pages', contents)
     run = start_search(client, conn)
     worker.process_run(run)
-    assert len(contents_calls) == (0 if stop_at_search else 1)
+    assert len(contents_calls) == {"search": 0, "contents": 1, "split": 3}[stop_at]
     assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/fixture"]
-    states = conn.execute("SELECT state,error,failure_category FROM discovery_leads WHERE run_id=%s AND board IS NULL",
+    states = conn.execute("SELECT url,state,error,failure_category FROM discovery_leads WHERE run_id=%s AND board IS NULL",
                           (run['id'],)).fetchall()
-    inspected = [row for row in states if row["state"] != "candidate"]
-    assert len(states) == 11 and inspected
-    assert all(row == {"state": "board_unavailable", "error": "Rate limited", "failure_category": "rate_limited"}
-               for row in inspected)
+    assert {row["url"] for row in states if row["state"] == "not_listed"} == (
+        set(contents_calls[1]) if stop_at == "split" else set())
+    failed = [row for row in states if row["state"] not in ("candidate", "not_listed")]
+    assert len(states) == 11 and failed
+    assert all((row["state"], row["error"], row["failure_category"]) == ("board_unavailable", "Rate limited", "rate_limited")
+               for row in failed)
 
 
 def test_board_rechecks_limit_the_batch_and_rotate_after_failed_reads(search_stack, monkeypatch, conn):

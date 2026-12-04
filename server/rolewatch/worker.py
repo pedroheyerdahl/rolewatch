@@ -413,17 +413,21 @@ def process_assessment(task, graph):
 
 
 def assessment_retry_delay(exc, attempt):
-    delay = 15 if attempt == 1 else 60
+    delay = 15.0 if attempt == 1 else 60.0
     if isinstance(exc, APIStatusError) and (exc.status_code in (408, 429) or 500 <= exc.status_code < 600):
         headers = exc.response.headers
+        # Retry timestamps are written by PostgreSQL and read back as Python datetimes.
+        max_delay = (datetime.max.replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)).total_seconds()
         try:
-            delay_ms = float(headers.get("Retry-After-Ms", ""))
+            retry_after = float(headers.get("Retry-After-Ms", "")) / 1000
         except ValueError:
             pass
         else:
-            if 0 <= delay_ms < float("inf"):
-                return delay_ms / 1000
-        return retry_after_seconds(headers.get("Retry-After", ""), default=delay)
+            if 0 <= retry_after < max_delay:
+                return retry_after
+        retry_after = float(retry_after_seconds(headers.get("Retry-After", ""), default=delay))
+        if 0 <= retry_after < max_delay:
+            return retry_after
     return delay
 
 

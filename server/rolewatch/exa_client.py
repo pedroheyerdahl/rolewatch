@@ -21,6 +21,10 @@ class ContentsError(ExaError, OSError):
     """The contents provider could not complete the request."""
 
 
+class ContentsResponseTooLarge(ContentsError):
+    """A contents response exceeded the maximum size."""
+
+
 def post(endpoint, payload, error_type=ExaError):
     """Post to a fixed Exa endpoint, with shared limits and failure handling."""
     key = exa_api_key()
@@ -45,7 +49,8 @@ def post(endpoint, payload, error_type=ExaError):
     except (URLError, OSError, ValueError) as error:
         raise error_type(f"Exa did not return a readable {endpoint} response.") from error
     if len(body) > response_limit:
-        raise error_type("Exa response exceeded the size limit.")
+        size_error = ContentsResponseTooLarge if endpoint == "contents" else error_type
+        raise size_error("Exa response exceeded the size limit.")
     try:
         result = json.loads(body)
     except ValueError:
