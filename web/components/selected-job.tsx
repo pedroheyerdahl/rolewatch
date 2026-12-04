@@ -460,6 +460,7 @@ function JobPanel({
           </button>
         )}
       </div>
+      {!inInbox && !inReview && statusPicker}
       {onCompanyAction && job.company.trim() && (
         <div
           className="company-actions"
@@ -484,7 +485,6 @@ function JobPanel({
           </button>
         </div>
       )}
-      {!inInbox && !inReview && statusPicker}
       {actionFeedback}
       {nextAction && (
         <p className="job-activity">
