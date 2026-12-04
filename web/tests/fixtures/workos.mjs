@@ -1,6 +1,7 @@
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { createServer } from 'node:http';
 import { json, text } from 'node:stream/consumers';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const user = {
   id: 'user_fixture',
@@ -283,7 +284,9 @@ createServer(async (request, response) => {
       return response.end(JSON.stringify({ is_admin: true }));
     }
     if (request.method === 'POST' && url.pathname === '/api/profile/resume/preview') {
-      return response.end(JSON.stringify({ preview: await text(request) }));
+      const preview = await text(request);
+      await delay(500);
+      return response.end(JSON.stringify({ preview }));
     }
     if (request.method === 'GET' && request.url === '/api/admin/workspaces') {
       return response.end(

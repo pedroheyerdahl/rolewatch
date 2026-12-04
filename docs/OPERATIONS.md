@@ -18,6 +18,12 @@ Run hosted application commands inside the Railway environment.
 
 On Railway, the API and worker refuse to start without `ROLEWATCH_AUTH_MODE=workos`.
 
+The web container admits up to 16 concurrent résumé previews, with at most four
+per client and a 20-second upload idle timeout. Railway's public HTTP edge
+supplies `X-Real-IP` and imposes a five-minute total upload deadline. Keep
+direct access to the web container on Railway's private network limited to
+trusted services. [Railway public networking limits](https://docs.railway.com/networking/public-networking/specs-and-limits)
+
 Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `ROLEWATCH_AUTH_CALLBACK_URL`. Include `email` and `email_verified` in the WorkOS JWT template. [.env.example](../.env.example) points to the issuer and JWKS discovery URL.
 
 In WorkOS, enable **Authentication → Features → Sign-up** so invitees can

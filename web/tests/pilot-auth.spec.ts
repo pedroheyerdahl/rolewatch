@@ -184,16 +184,37 @@ test('an existing user can sign in with email and return to sign-in after logout
   await password.fill('Fixture password 74!');
   await submit.click();
   await expect(page).toHaveURL('/inbox');
-  const upload = await page.request.post('/api/profile/resume/preview', {
-    headers: { Origin: new URL(page.url()).origin, 'Content-Type': 'text/plain' },
-    data: 'Résumé text',
-  });
-  expect(upload.status()).toBe(200);
-  expect(await upload.json()).toEqual({ preview: 'Résumé text' });
   await page.getByLabel(/account menu/i).click();
   await page.getByRole('button', { name: 'Log out' }).click();
   await expect(page).toHaveURL('/sign-in');
   await expect(page.getByRole('link', { name: 'Continue with email' })).toBeVisible();
+});
+
+test('limits concurrent résumé previews while serving other requests', async ({ page }) => {
+  await signIn(page);
+  const origin = new URL(page.url()).origin;
+  const preview = (client: number) =>
+    page.request.post('/api/profile/resume/preview', {
+      headers: { Origin: origin, 'Content-Type': 'text/plain', 'X-Real-IP': `192.0.2.${client}` },
+      data: 'Résumé text',
+    });
+
+  const sameClient = Promise.all(Array.from({ length: 5 }, () => preview(1)));
+  expect((await page.request.get('/api/session/access')).status()).toBe(200);
+  const uploads = await sameClient;
+  expect(uploads.map((response) => response.status()).sort()).toEqual([200, 200, 200, 200, 429]);
+  expect(await uploads.find((response) => response.ok())?.json()).toEqual({
+    preview: 'Résumé text',
+  });
+  expect(await uploads.find((response) => response.status() === 429)?.json()).toEqual({
+    detail: 'Too many résumé uploads are in progress. Try again shortly.',
+  });
+
+  const allClients = await Promise.all(Array.from({ length: 17 }, (_, i) => preview(i + 1)));
+  expect(allClients.map((response) => response.status()).sort()).toEqual([
+    ...Array(16).fill(200),
+    429,
+  ]);
 });
 
 test('a new hosted password user finishes registration on Rolewatch', async ({ page }) => {

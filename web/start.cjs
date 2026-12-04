@@ -14,7 +14,8 @@ process.on('exit', () => rmSync(scratch, { recursive: true, force: true }));
 const configPath = join(scratch, 'nginx.conf');
 const config = readFileSync(join(__dirname, 'nginx.conf'), 'utf8')
   .replaceAll('PUBLIC_PORT', String(port))
-  .replaceAll('NEXT_PORT', String(nextPort));
+  .replaceAll('NEXT_PORT', String(nextPort))
+  .replace('UPLOAD_CLIENT_HEADER', process.env.RAILWAY_ENVIRONMENT_ID ? '$http_x_real_ip' : '""');
 writeFileSync(configPath, config);
 
 const options = { cwd: __dirname, stdio: 'inherit' };
