@@ -1,5 +1,5 @@
 import { queryOptions } from '@tanstack/react-query';
-import type { JobMetadata } from './types';
+import type { JobCounts, JobMetadata } from './types';
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/${url}`, {
@@ -26,8 +26,27 @@ export function apiQuery<T>(url: string, queryKey: string[] = [url]) {
   return queryOptions({ queryKey, queryFn: ({ signal }) => api<T>(url, { signal }) });
 }
 
-export function jobMetadataQuery(filtersQuery = 'queue=review') {
-  return apiQuery<JobMetadata>(`jobs/metadata?${filtersQuery}`, ['jobs', 'metadata', filtersQuery]);
+const countRefreshOptions = { staleTime: 30_000, refetchOnWindowFocus: 'always' } as const;
+
+export function jobCountsQuery() {
+  return {
+    ...apiQuery<{ totals: JobCounts }>('jobs/metadata?scope=queues&queue=review', [
+      'jobs',
+      'counts',
+    ]),
+    ...countRefreshOptions,
+  };
+}
+
+export function jobMetadataQuery(filtersQuery: string) {
+  return {
+    ...apiQuery<JobMetadata>(`jobs/metadata?scope=filtered&${filtersQuery}`, [
+      'jobs',
+      'counts',
+      filtersQuery,
+    ]),
+    ...countRefreshOptions,
+  };
 }
 
 export function send<T>(url: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown) {

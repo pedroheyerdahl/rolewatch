@@ -9,7 +9,6 @@ import type {
   JobBrowse,
   JobDetail,
   JobFacetName,
-  JobMetadata,
   Run,
   RunSummary,
 } from './types';
@@ -83,11 +82,9 @@ function WorkspaceNotice({
 export function JobWorkspace({
   section,
   jobView,
-  onTotalsChange,
 }: {
   section: 'jobs' | 'runs';
   jobView: (typeof JOB_VIEWS)[number];
-  onTotalsChange: (totals: JobMetadata['totals']) => void;
 }) {
   const searchParams = useSearchParams();
   const requestedDays = searchParams.get('days');
@@ -136,6 +133,20 @@ export function JobWorkspace({
   const searchField = useRef<HTMLInputElement>(null);
 
   const queryClient = useQueryClient();
+  const invalidate = useCallback(
+    (...keys: string[][]) =>
+      Promise.all(
+        keys.map((queryKey) => {
+          if (queryKey[0] !== 'jobs') return queryClient.invalidateQueries({ queryKey });
+
+          const counts = { queryKey: ['jobs', 'counts'] };
+          // Discard any count request that started before the change. Cards can refresh independently.
+          void queryClient.cancelQueries(counts).then(() => queryClient.invalidateQueries(counts));
+          return queryClient.invalidateQueries({ queryKey: ['jobs', 'browse'] });
+        }),
+      ),
+    [queryClient],
+  );
   const runView =
     section === 'runs'
       ? 'history'
@@ -177,7 +188,7 @@ export function JobWorkspace({
   const watching = (runView === 'review' || runView === 'screened_out') && !!runSummary?.watching;
   const browseQuery = useQuery({
     ...apiQuery<JobBrowse>(
-      `jobs/browse?${jobsQuery}&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`,
+      `jobs/browse?${jobsQuery}&separate_counts=true&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`,
       ['jobs', 'browse', jobsQuery, String(page)],
     ),
     enabled: section === 'jobs',
@@ -188,23 +199,23 @@ export function JobWorkspace({
   const metadataQuery = useQuery({
     ...jobMetadataQuery(filtersQuery),
     placeholderData: keepPreviousData,
-    enabled: section === 'jobs' && !!listing,
+    enabled: section === 'jobs',
     subscribed: section === 'jobs',
-    refetchInterval: watching ? POLL_INTERVAL : false,
   });
   const metadata = metadataQuery.data;
   const jobs = listing?.jobs ?? null;
-  const pageCount = listing ? Math.ceil(listing.total / JOBS_PER_PAGE) : 0;
-  useEffect(() => {
-    if (metadata) onTotalsChange(metadata.totals);
-  }, [metadata, onTotalsChange]);
+  const total = listing?.total ?? (metadataQuery.isPlaceholderData ? undefined : metadata?.total);
+  const hasMore =
+    listing?.has_more ??
+    (listing?.total !== undefined && listing.total > (page + 1) * JOBS_PER_PAGE);
+  const pageCount = total === undefined ? undefined : Math.ceil(total / JOBS_PER_PAGE);
   const firstId = jobs?.[0]?.id;
 
   useEffect(() => {
-    if (!listing) return;
-    const lastPage = Math.max(0, pageCount - 1);
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Correct pagination after the server reports a smaller result set.
-    if (page > lastPage) setPagination({ viewKey, index: lastPage });
+    if (!listing || listing.jobs.length || !page) return;
+    const lastPage = pageCount && pageCount <= page ? pageCount - 1 : 0;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Recover an empty page without probing earlier offsets.
+    setPagination({ viewKey, index: lastPage });
   }, [listing, page, pageCount, viewKey]);
 
   useEffect(() => {
@@ -232,11 +243,10 @@ export function JobWorkspace({
       !watching &&
       (previous.watching || finishedBetweenPolls)
     ) {
-      void queryClient.invalidateQueries({ queryKey: ['jobs'] });
-      void queryClient.invalidateQueries({ queryKey: ['job'] });
+      void invalidate(['jobs'], ['job']);
     }
     lastRunStatus.current = { runView, watching, finishedAt, summaryLoaded };
-  }, [queryClient, runView, watching, finishedAt, summaryLoaded]);
+  }, [invalidate, runView, watching, finishedAt, summaryLoaded]);
 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{
@@ -251,8 +261,6 @@ export function JobWorkspace({
   const clearNotice = useCallback(() => setNotice(null), []);
 
   const clearError = () => setError('');
-  const invalidate = (...keys: string[][]) =>
-    Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
   const refreshJob = (id: string) => invalidate(['job', id], ['jobs']);
   const {
     mutate: runAction,
@@ -463,7 +471,7 @@ export function JobWorkspace({
   const visibleQueries =
     section === 'runs'
       ? [historyQuery]
-      : [browseQuery, ...(listing ? [metadataQuery] : []), ...(runView ? [summaryQuery] : [])];
+      : [browseQuery, metadataQuery, ...(runView ? [summaryQuery] : [])];
   const queryError = visibleQueries.find((query) => query.error)?.error?.message;
 
   function clearSelection() {
@@ -764,9 +772,11 @@ export function JobWorkspace({
           </div>
           <div className="list-heading">
             <span>
-              {listing
-                ? `${listing.total} ${listing.total === 1 ? 'role' : 'roles'}`
-                : 'Loading roles…'}
+              {total === undefined
+                ? listing
+                  ? 'Roles'
+                  : 'Loading roles…'
+                : `${total} ${total === 1 ? 'role' : 'roles'}`}
             </span>
             {queue === 'review' && (
               <div className="sort-controls">
@@ -860,7 +870,7 @@ export function JobWorkspace({
                   )}
                 </div>
               )}
-              {pageCount > 1 && (
+              {listing && (page > 0 || hasMore) && (
                 <nav className="pagination" aria-label="Job pages">
                   <button
                     className="quiet"
@@ -870,11 +880,14 @@ export function JobWorkspace({
                     Previous
                   </button>
                   <span aria-live="polite">
-                    Page {page + 1} of {pageCount}
+                    Page {page + 1}
+                    {pageCount !== undefined &&
+                      (hasMore ? page + 1 < pageCount : page + 1 === pageCount) &&
+                      ` of ${pageCount}`}
                   </span>
                   <button
                     className="quiet"
-                    disabled={page + 1 >= pageCount}
+                    disabled={!hasMore}
                     onClick={() => changePage(page + 1)}
                   >
                     Next

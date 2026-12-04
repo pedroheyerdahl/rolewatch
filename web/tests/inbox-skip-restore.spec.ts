@@ -16,6 +16,13 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   const job = { ...pollingJob, outcome: 'plausible' };
   let skipped = false;
   const skipReasons = ['possible-duplicate', 'not-remote'];
+  const counts = Promise.withResolvers<void>();
+  await page.route('**/api/jobs/metadata?scope=queues&*', async (route) => {
+    if (skipped) await counts.promise;
+    await route.fulfill({
+      json: { totals: { review: skipped ? 0 : 1, skipped: skipped ? 1 : 0 } },
+    });
+  });
   const currentJob = () => ({ ...job, status: skipped ? 'Decided not to apply' : job.status });
   await mockLatestRun(page, () => runSummary(false));
   await page.route('**/api/jobs/browse?*', (route) => {
@@ -59,12 +66,16 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await dialog
     .getByRole('combobox', { name: 'Reason' })
     .selectOption({ label: 'Possible duplicate' });
-  await dialog.getByRole('button', { name: 'Skip role' }).click();
   const moved = page
     .getByRole('region', { name: 'Job inbox' })
     .getByRole('status')
     .filter({ hasText: 'Moved to Skipped.' });
-  await expect(moved).toBeVisible();
+  try {
+    await dialog.getByRole('button', { name: 'Skip role' }).click();
+    await expect(moved).toBeVisible();
+  } finally {
+    counts.resolve();
+  }
   const undo = moved.getByRole('button', { name: 'Undo' });
   await expect(undo).toBeEnabled();
   await undo.focus();
@@ -80,7 +91,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await page.clock.fastForward(10_000);
   await expect(moved).toHaveCount(0);
 
-  await page.getByRole('link', { name: 'Skipped', exact: true }).click();
+  await page.getByRole('link', { name: /^Skipped(?: \d+)?$/ }).click();
   await detail.getByRole('button', { name: 'Restore with reason' }).click();
   const restore = page.getByRole('dialog', { name: 'Restore this role?' });
   await restore.getByRole('combobox', { name: 'Reason' }).selectOption('changed-mind');
@@ -131,7 +142,7 @@ test('restores a screened job in one click and shows its original evidence', asy
   await expect(restored).toBeVisible();
   await page.clock.fastForward(10_000);
   await expect(restored.getByRole('button', { name: 'Undo' })).toBeEnabled();
-  await page.getByRole('link', { name: 'Job inbox', exact: true }).click();
+  await page.getByRole('link', { name: /^Job inbox/ }).click();
   await detail.getByText('Original screening before restore').click();
   await expect(detail.getByText(evidence[0].quote, { exact: true })).toBeVisible();
 });

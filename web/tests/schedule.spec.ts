@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { emptyMetadata } from './responses.mjs';
 
 test(
   'opens the schedule from search runs and saves with a keyboard on mobile',
@@ -17,12 +16,9 @@ test(
       });
       return route.fulfill({ json: schedule });
     });
-    await page.route('**/api/jobs/metadata?*', (route) =>
+    await page.route('**/api/jobs/metadata?scope=queues&*', (route) =>
       route.fulfill({
-        json: {
-          ...emptyMetadata,
-          totals: { review: 2, applications: 1, skipped: 0, screened_out: 0 },
-        },
+        json: { totals: { review: 2, applications: 1, skipped: 0, screened_out: 0 } },
       }),
     );
     await page.goto('/app?view=runs');
@@ -31,7 +27,7 @@ test(
     const searchRuns = drawer.getByRole('link', { name: 'Search runs', exact: true });
     const inbox = drawer.getByRole('link', { name: /^Job inbox/ });
     await menu.press('Enter');
-    await expect(inbox).toHaveAccessibleName('Job inbox 2');
+    await expect(inbox).toHaveAccessibleName('Job inbox');
     await expect(searchRuns).toHaveAttribute('aria-current', 'page');
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
@@ -40,6 +36,7 @@ test(
     await inbox.press('Enter');
     await expect(drawer).toBeHidden();
     await menu.press('Enter');
+    await expect(inbox).toHaveAccessibleName('Job inbox 2');
     await expect(inbox).toHaveAttribute('aria-current', 'page');
     await page.goBack();
     await expect(drawer).toBeHidden();

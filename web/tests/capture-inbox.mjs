@@ -51,14 +51,16 @@ const submittedJob = {
 
 async function mockInbox(page) {
   await page.route('**/api/runs/latest*', (route) => route.fulfill({ json: runSummary(false) }));
-  await page.route('**/api/jobs/metadata?*', (route) =>
-    route.fulfill({
+  await page.route('**/api/jobs/metadata?*', (route) => {
+    const queue = new URL(route.request().url()).searchParams.get('queue');
+    return route.fulfill({
       json: {
         ...emptyMetadata,
+        total: queue === 'review' ? 2 : 1,
         totals: { review: 2, applications: 1, skipped: 0, screened_out: 0 },
       },
-    }),
-  );
+    });
+  });
   await page.route('**/api/jobs/browse?*', (route) => {
     const queue = new URL(route.request().url()).searchParams.get('queue');
     const jobs =

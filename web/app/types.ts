@@ -140,9 +140,12 @@ export type ParsedResume = {
 };
 export type JobFacetName = 'title' | 'place' | 'status';
 export type JobFacetOption = { value: string; count: number };
-export type JobBrowse = { jobs: JobRow[]; total: number };
+export type JobBrowse = { jobs: JobRow[] } & (
+  { has_more: boolean; total?: never } | { total: number; has_more?: never }
+);
+export type JobCounts = Record<string, number>;
 export type JobMetadata = {
-  totals: Record<string, number>;
+  total?: number;
   facets: Record<JobFacetName, JobFacetOption[]>;
 };
 export type FeedbackEntry = {
