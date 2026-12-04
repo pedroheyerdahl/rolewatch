@@ -165,7 +165,7 @@ export default async function Landing() {
             </div>
           </div>
 
-          <SearchFlowMotion label="Your résumé and search brief guide adaptive search. Verified matches go to your inbox, where you can decide which roles to pursue and track your applications. A planned feedback loop uses those decisions to improve future searches.">
+          <SearchFlowMotion label="Your résumé and search brief guide adaptive search. Verified matches go to your inbox, where you can decide which roles to pursue and track your applications. Recent applications and skip reasons help guide future searches.">
             <svg
               className="flow-edges"
               viewBox="0 0 1000 430"
@@ -278,7 +278,7 @@ export default async function Landing() {
               </svg>
             </div>
             <figcaption className="flow-return-label">
-              Planned feedback to improve future searches
+              Recent decisions help guide future searches
             </figcaption>
           </SearchFlowMotion>
         </section>

@@ -153,9 +153,10 @@ test('the root shows the landing page and opens the workspace at /app', async ({
     page.getByRole('heading', { name: /Job hunt far beyond the usual boards/ }),
   ).toBeVisible();
   const diagram = page.getByRole('figure', {
-    name: /^Your résumé and search brief guide adaptive search/,
+    name: /Recent applications and skip reasons help guide future searches/,
   });
   await diagram.scrollIntoViewIfNeeded();
+  await expect(diagram.getByText('Recent decisions help guide future searches')).toBeVisible();
   const decisions = diagram.locator('.decisions-node');
   const matchIcon = (await diagram.locator('.inbox-node .flow-icon').boundingBox())!;
   const decisionIcon = (await decisions.locator('.flow-icon').boundingBox())!;

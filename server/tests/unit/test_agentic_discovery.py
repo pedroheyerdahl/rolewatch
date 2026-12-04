@@ -20,6 +20,18 @@ def test_repeat_query_is_skipped_even_when_whitespace_and_case_change():
     assert next_searches([web], receipts, 0) == []
 
 
+def test_feedback_queries_require_observed_ids_and_run_one_at_a_time():
+    ungrounded = DiscoveryQuery(scope="web", query="invented reference", feedback_ids=["skip:999"])
+    guided = DiscoveryQuery(scope="web", query="explicit Brazil eligibility",
+                            feedback_ids=["skip:3", "skip:3"])
+    overflow = DiscoveryQuery(scope="web", query="second guided query", feedback_ids=["skip:3"])
+    broad = DiscoveryQuery(scope="boards", query="broad jobs")
+    searches = next_searches([ungrounded, broad, guided, overflow], [], 2, feedback_ids={"skip:3"})
+    assert [search["query"] for search in searches] == [guided.query]
+    assert searches[0]["feedback_ids"] == ["skip:3"]
+    assert next_searches([guided], [], 2) == []
+
+
 def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeypatch):
     import json
     from contextlib import nullcontext
