@@ -31,7 +31,10 @@ test('traces outcomes and aligns volume bars after changing the date range', asy
                 { date: '2026-11-01', count: active },
                 { date: '2026-12-01', count: 1 },
               ]
-            : [{ date: '2026-11-30', count: active + 1 }],
+            : [
+                { date: '2026-11-23', count: 0 },
+                { date: '2026-11-30', count: active + 1 },
+              ],
         volume_unit: days === 'all' ? 'month' : 'week',
       },
     });
@@ -45,10 +48,21 @@ test('traces outcomes and aligns volume bars after changing the date range', asy
   await range.selectOption('30');
   await page.getByRole('button', { name: 'Rejected, 1 application' }).click();
   await expect(page.getByText('Rejected: 1 of 2 applications')).toBeVisible();
+  const week = page.getByRole('button', { name: 'Nov 30: 2 applications' });
+  const count = week.getByText('Nov 30: 2', { exact: true });
+  await week.hover();
+  await expect(count).toBeVisible();
+  await range.hover();
+  await expect(count).toBeHidden();
+  await week.focus();
+  await expect(count).toBeVisible();
+  const emptyWeek = page.getByRole('button', { name: 'Nov 23: 0 applications' });
+  await emptyWeek.hover();
+  await expect(emptyWeek.getByText('Nov 23: 0', { exact: true })).toBeVisible();
   await range.selectOption('all');
   await expect(page.getByRole('heading', { name: 'Applications by month' })).toBeVisible();
   const [bar, date] = await Promise.all([
-    page.locator('.stats-volume-bars span').last().boundingBox(),
+    page.getByRole('button', { name: 'Dec 2026: 1 application' }).boundingBox(),
     page.locator('.stats-volume-dates span').last().boundingBox(),
   ]);
   expect(Math.abs(bar!.x + bar!.width - date!.x - date!.width)).toBeLessThanOrEqual(1);
@@ -56,23 +70,31 @@ test('traces outcomes and aligns volume bars after changing the date range', asy
 
 test('retains verified skills after a batch error and continues on retry', async ({ page }) => {
   let analyzed = 0;
-  await page.route('**/api/stats/skills?*', (route) => {
+  let allTimeReads = 0;
+  const batchPeriods: (string | null)[] = [];
+  const firstBatch = Promise.withResolvers<void>();
+  const staleReport = Promise.withResolvers<void>();
+  await page.route('**/api/stats/skills?*', async (route) => {
+    const days = new URL(route.request().url()).searchParams.get('days');
     if (route.request().method() === 'POST') {
+      const batch = batchPeriods.push(days);
+      if (batch === 1) await firstBatch.promise;
       analyzed += 1;
       return route.fulfill({
         json: {
           saved: 1,
-          more: analyzed === 2,
-          analysis_error:
-            analyzed === 1 ? 'Some posting evidence could not be verified.' : undefined,
+          more: batch === 1,
+          analysis_error: batch === 2 ? 'Some posting evidence could not be verified.' : undefined,
         },
       });
     }
+    const applications = days === '30' ? 0 : 3;
+    const analyzedInRange = applications ? analyzed : 0;
     const group = {
-      applications: 3,
-      available: 3,
-      analyzed,
-      skills: analyzed
+      applications,
+      available: applications,
+      analyzed: analyzedInRange,
+      skills: analyzedInRange
         ? [
             {
               id: 'airflow',
@@ -93,12 +115,13 @@ test('retains verified skills after a batch error and continues on retry', async
           ]
         : [],
     };
+    if (days === 'all' && ++allTimeReads === 1) await staleReport.promise;
     return route.fulfill({
       json: {
         has_profile: true,
         model_available: true,
         all: group,
-        roles: [{ ...group, id: 'data engineer', title: 'Data Engineer' }],
+        roles: applications ? [{ ...group, id: 'data engineer', title: 'Data Engineer' }] : [],
       },
     });
   });
@@ -106,14 +129,29 @@ test('retains verified skills after a batch error and continues on retry', async
   await page.goto('/app?view=stats');
   await page.getByRole('button', { name: 'Skills', exact: true }).click();
   await page.getByRole('button', { name: 'Analyze skills' }).click();
-  await expect(page.getByText('1 of 3 applied postings analyzed')).toBeVisible();
+  const range = page.getByRole('combobox', { name: 'Application date range' });
+  try {
+    await range.selectOption('30');
+    await expect(page.getByText('No applications in this period.')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Analyzing skills (Last 90 days)…' }),
+    ).toBeDisabled();
+    await range.selectOption('all');
+    await expect.poll(() => allTimeReads).toBe(1);
+    firstBatch.resolve();
+    await expect(page.getByText('2 of 3 applied postings analyzed')).toBeVisible();
+  } finally {
+    firstBatch.resolve();
+    staleReport.resolve();
+  }
+  await range.selectOption('90');
   const skillsPanel = page.getByRole('region', { name: 'Skills for your target roles' });
   await expect(skillsPanel.getByRole('alert')).toContainText(
     'Some posting evidence could not be verified.',
   );
-  expect(analyzed).toBe(1);
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(page.getByText('3 of 3 applied postings analyzed')).toBeVisible();
+  expect(batchPeriods).toEqual(['90', '90', '90']);
   await page.getByRole('button', { name: 'Data Engineer 3' }).click();
   await page.getByRole('button', { name: /Airflow.*Not in profile/ }).click();
   await expect(page.getByText('Build an Airflow DAG with retries.')).toBeVisible();

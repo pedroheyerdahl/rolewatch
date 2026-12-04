@@ -121,14 +121,45 @@ button.stats-flow-outcome:is(:hover, [aria-pressed='true']) {
   background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
   border-block: 1px solid var(--line);
 }
-.stats-volume-bars span {
+.stats-volume-bin {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+}
+.stats-volume-bin:has(.stats-volume-tooltip) {
+  z-index: 1;
+}
+.stats-volume-bin::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--bar-height);
   border-radius: 3px 3px 0 0;
   background: var(--progress-line);
 }
-.stats-volume-bars span:last-child {
+.stats-volume-bin:last-child::before {
   background: var(--accent);
+}
+.stats-volume-tooltip {
+  position: absolute;
+  /* Use the same anchor inside the bar and tooltip to contain both edges. */
+  left: var(--tooltip-position);
+  inset-block-end: min(calc(var(--bar-height) + 4px), calc(100% - 26px));
+  transform: translateX(calc(-1 * var(--tooltip-position)));
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
 }
 .stats-volume-dates {
   display: flex;
@@ -272,6 +303,7 @@ button.stats-skill-row[aria-pressed='true'] {
   }
 }
 @media (pointer: coarse) {
+  .stats-toolbar select,
   .stats-roles button,
   button.stats-skill-row {
     min-height: 44px;
