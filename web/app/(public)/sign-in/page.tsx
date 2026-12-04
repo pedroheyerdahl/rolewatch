@@ -8,7 +8,10 @@ import {
   signupMode,
   signupPath,
 } from '../../../lib/auth-mode';
+import appleMark from './apple.png';
 import googleMark from './google-g.png';
+import linkedinMark from './linkedin.png';
+import microsoftMark from './microsoft.png';
 import {
   signupVerificationEmail,
   startEmailSignup,
@@ -19,6 +22,13 @@ import { EmailSignupForm, EmailVerificationForm } from './email-signup-form';
 import { InviteRequestForm } from './invite-request-form';
 
 export const dynamic = 'force-dynamic';
+
+const providerMarks = {
+  google: googleMark,
+  microsoft: microsoftMark,
+  linkedin: linkedinMark,
+  apple: appleMark,
+};
 
 type EntryPageProps = {
   searchParams: Promise<{ problem?: string; request?: string; mode?: string; verify?: string }>;
@@ -40,6 +50,8 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const requesting = !signup && !open && request === 'invite';
   const authStart = signup ? `/auth/start?mode=${signup}` : '/auth/start';
   const providerQuery = signup ? '&provider=' : '?provider=';
+  const providers = enabledSocialProviders();
+  const divider = providers.length > 0 && <div className="sign-in-divider">or</div>;
   const error =
     problem === 'invite'
       ? open
@@ -104,29 +116,29 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
                 </p>
               )}
               {signup && <EmailSignupForm action={startEmailSignup.bind(null, signup)} />}
-              <div className="sign-in-options">
-                {enabledSocialProviders().map(({ id, label }) => {
-                  const href = `${authStart}${providerQuery}${id}`;
-                  const google = id === 'google';
-                  return (
+              {(!signup || providers.length > 0) && (
+                <div className="sign-in-options">
+                  {signup && divider}
+                  {providers.map(({ id, label }) => (
                     <a
                       key={id}
-                      className={google ? 'button-link google-sign-in' : 'button-link quiet'}
-                      href={href}
+                      className={`button-link quiet provider-sign-in ${id}-sign-in`}
+                      href={`${authStart}${providerQuery}${id}`}
                     >
-                      {google && (
-                        <Image src={googleMark} width={20} height={20} alt="" unoptimized />
-                      )}
+                      <Image src={providerMarks[id]} width={22} height={22} alt="" unoptimized />
                       Continue with {label}
                     </a>
-                  );
-                })}
-                {!signup && (
-                  <a className="button-link quiet" href={authStart}>
-                    Continue with email
-                  </a>
-                )}
-              </div>
+                  ))}
+                  {!signup && (
+                    <>
+                      {divider}
+                      <a className="button-link quiet" href={authStart}>
+                        Continue with email
+                      </a>
+                    </>
+                  )}
+                </div>
+              )}
               {signup && (
                 <p>
                   Already have an account? <a href="/sign-in">Sign in</a>

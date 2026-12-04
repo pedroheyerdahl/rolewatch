@@ -49,6 +49,12 @@ test('the hosted landing, invite sign-in, and bad callback fit mobile Chrome', a
     'href',
     '/auth/start?provider=google',
   );
+  for (const label of ['Google', 'Microsoft', 'LinkedIn', 'Apple']) {
+    await expect(
+      page.getByRole('link', { name: `Continue with ${label}` }).locator('img'),
+    ).toBeVisible();
+  }
+  await expect(page.getByText('or', { exact: true })).toBeVisible();
   await expect(page.getByText('Rolewatch is invite-only during beta.')).toBeVisible();
   await expect(page.getByRole('link', { name: 'About Rolewatch' })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -70,6 +76,7 @@ async function signIn(page: Page) {
   await page.goto('/');
   await page.getByRole('link', { name: 'Sign in', exact: true }).click();
   await page.getByRole('link', { name: 'Continue with Google' }).click();
+  await page.getByRole('button', { name: 'Continue as Pilot Tester' }).click();
   await expect(page).toHaveURL('/app');
 }
 
@@ -80,7 +87,8 @@ test.describe('desktop Google signup', () => {
     await page.context().setExtraHTTPHeaders({ 'x-fixture-auth': 'verify-google' });
     await page.goto('/auth/start?mode=sign-up');
     await page.getByRole('link', { name: 'Continue with Google' }).click({ noWaitAfter: true });
-    await expect(page.getByRole('link', { name: 'Use pilot account' })).toBeVisible();
+    const chooseAccount = page.getByRole('button', { name: 'Continue as Pilot Tester' });
+    await expect(chooseAccount).toBeVisible();
     const hosted = page.waitForRequest((request) => {
       const url = new URL(request.url());
       return (
@@ -88,8 +96,9 @@ test.describe('desktop Google signup', () => {
         url.searchParams.get('provider') === 'authkit'
       );
     });
-    await page.getByRole('link', { name: 'Use pilot account' }).click({ noWaitAfter: true });
+    await chooseAccount.click();
     expect(new URL((await hosted).url()).searchParams.get('screen_hint')).toBe('sign-in');
+    await page.getByRole('button', { name: 'Verify email' }).click();
     await expect(page).toHaveURL('/app');
     expect(page.context().pages()).toEqual([page]);
     expect(
@@ -102,15 +111,16 @@ test('an invitation opens Rolewatch with the configured sign-up methods', async 
   await page.goto('/auth/start?mode=sign-up');
   await expect(page).toHaveURL('/sign-in?mode=invite');
   await expect(page.getByLabel('Confirm password')).toBeVisible();
+  await expect(page.getByText('or', { exact: true })).toBeVisible();
   for (const [label, provider] of [
     ['Google', 'GoogleOAuth'],
     ['Microsoft', 'MicrosoftOAuth'],
     ['LinkedIn', 'LinkedInOAuth'],
     ['Apple', 'AppleOAuth'],
   ]) {
-    const href = await page
-      .getByRole('link', { name: `Continue with ${label}` })
-      .getAttribute('href');
+    const link = page.getByRole('link', { name: `Continue with ${label}` });
+    await link.locator('img').evaluate((image: HTMLImageElement) => image.decode());
+    const href = await link.getAttribute('href');
     const start = await page.request.get(href!, { maxRedirects: 0 });
     const authorization = new URL(start.headers().location).searchParams;
     expect(authorization.get('provider')).toBe(provider);
@@ -118,17 +128,33 @@ test('an invitation opens Rolewatch with the configured sign-up methods', async 
   }
 });
 
-test('hosted password sign-in still works for an existing workspace', async ({ page }) => {
-  await page.context().setExtraHTTPHeaders({ 'x-fixture-auth': 'existing-password' });
-  await page.goto('/sign-in');
+test('an existing user can sign in with email and return to sign-in after logout', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
   await page.getByRole('link', { name: 'Continue with email' }).click();
+  await expect(page.getByLabel('Email address')).toHaveValue('pilot@example.test');
+  const password = page.getByLabel('Password');
+  const submit = page.getByRole('button', { name: 'Sign in', exact: true });
+  await password.fill('Incorrect password');
+  await submit.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await password.fill('Fixture password 74!');
+  await submit.click();
   await expect(page).toHaveURL('/app');
+  await page.getByLabel(/account menu/i).click();
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await expect(page).toHaveURL('/sign-in');
+  await expect(page.getByRole('link', { name: 'Continue with email' })).toBeVisible();
 });
 
 test('a new hosted password user finishes registration on Rolewatch', async ({ page }) => {
-  await page.context().setExtraHTTPHeaders({ 'x-fixture-auth': 'new-password' });
   await page.goto('/sign-in');
   await page.getByRole('link', { name: 'Continue with email' }).click();
+  await page.getByLabel('Email address').fill('hosted@example.test');
+  await page.getByLabel('Password').fill('Fixture password 74!');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL('/sign-in?mode=invite&problem=password-confirmation');
   expect((await page.request.get('/app', { maxRedirects: 0 })).status()).toBe(307);
   expect((await page.context().cookies()).some((cookie) => cookie.name === 'wos-session')).toBe(
