@@ -298,7 +298,7 @@ def posting_sources(posting):
 
 
 def invoke_screening(schema, prompt, data):
-    model = structured_model(SEARCH_MODEL, schema, timeout=40, include_raw=True)
+    model = structured_model(SEARCH_MODEL, schema, prompt, timeout=40, include_raw=True)
     if guard := screening_call_guard.get():
         guard()
     with stage("model_call", provider="model"):

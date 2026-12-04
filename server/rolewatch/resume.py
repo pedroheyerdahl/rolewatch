@@ -97,7 +97,8 @@ def contains_text(text, name):
 
 def model_suggestions(text):
     try:
-        model = structured_model(RESUME_REVIEW_MODEL, ResumeSuggestions, timeout=40, reasoning_effort="none")
+        model = structured_model(RESUME_REVIEW_MODEL, ResumeSuggestions, _RESUME_PROMPT,
+                                 timeout=40, reasoning_effort="none")
         output = invoke_openai(model, _RESUME_PROMPT, text)
         suggestions = ResumeSuggestions.model_validate(output)
     except PaidUsageLimit:

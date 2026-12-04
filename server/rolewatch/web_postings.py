@@ -268,7 +268,7 @@ def verify_pages(pages, *, fetch=None, brief=None, evidence=()):
         data = list(observed.values())
         model_pages = [{**page, "text": page["text"][:12_000]} for page in data]
         try:
-            model = structured_model(SEARCH_MODEL, Openings)
+            model = structured_model(SEARCH_MODEL, Openings, _PAGE_PROMPT)
             findings = invoke_openai(model, _PAGE_PROMPT, {"brief": brief, "pages": model_pages})
         except Exception as exc:
             result.reader_error = exc

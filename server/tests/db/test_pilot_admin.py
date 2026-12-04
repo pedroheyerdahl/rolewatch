@@ -374,8 +374,8 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
         reserve_call("openai")
 
     monkeypatch.setattr(worker, "workspace_turn", lambda workspace_id, *_: workspace_id)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        assert [turn.result() for turn in worker.PilotDispatcher(pool, pool).dispatch(
+    with store.CheckpointPool(2, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool:
+        assert [turn.result() for turn in worker.PilotDispatcher(pool, pool, checkpoints).dispatch(
             datetime.now(timezone.utc), 0)] == [alice_id]
 
     rows = pilot_client.get("/api/admin/workspaces", headers=alice).json()["workspaces"]

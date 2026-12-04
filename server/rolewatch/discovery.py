@@ -98,7 +98,7 @@ def suggest_search_targets(profile, direction):
         "certifications": [row["name"] for row in profile.get("certifications", []) if row["name"]][:12],
         "direction": direction.strip(),
     }
-    structured = structured_model(SEARCH_MODEL, SearchTargetSuggestions, timeout=40, include_raw=True)
+    structured = structured_model(SEARCH_MODEL, SearchTargetSuggestions, _SEARCH_TARGET_PROMPT, timeout=40, include_raw=True)
     reply = invoke_openai(structured, _SEARCH_TARGET_PROMPT, payload)
     result = SearchTargetSuggestions.model_validate(reply["parsed"])
     return SearchTargetSuggestions(
@@ -303,7 +303,7 @@ def run_search_agent(run_id, receipts):
     with db() as conn:
         brief = criteria_from(profile_data(conn))
     residence = brief["residence"]
-    decide = structured_model(SEARCH_MODEL, DiscoveryStep)
+    decide = structured_model(SEARCH_MODEL, DiscoveryStep, PROMPT)
     brief = {k: brief[k] for k in (*WORK_BRIEF_FIELDS, "employer_locations", "employment_types",
                                   "excluded_posting_languages", "exclude_local_payroll", "work_arrangements")}
     brief["employer_locations"] = [EMPLOYER_LOCATION_NAMES[item] for item in brief["employer_locations"]]

@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
-from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg.types.json import Jsonb
 
 from rolewatch import api, graph, store, worker
@@ -12,7 +11,7 @@ from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
 @contextmanager
-def screening_replay(monkeypatch):
+def screening_replay(monkeypatch, postings):
     def evaluate(state):
         if state["input"]["posting"]["key"] == "ambiguous":
             card = graph.result("needs_review", "Brazil eligibility is unconfirmed.")
@@ -26,23 +25,24 @@ def screening_replay(monkeypatch):
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     monkeypatch.setattr(graph, "evaluate", evaluate)
+    monkeypatch.setattr(worker, "collect", lambda _: postings)
     monkeypatch.setattr(worker, "discovery_run", lambda _: None)
     monkeypatch.setattr(worker, "triage_titles", lambda *_: set())
-    with TestClient(api.app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+    with (TestClient(api.app) as client, store.CheckpointPool(2, hosted=False) as checkpoints,
+          ThreadPoolExecutor(max_workers=1) as pool):
         with store.db() as conn:
             store.save_profile(conn, DEMO_PROFILE)
             store.add_source(conn, "Example", "lever", "https://api.lever.co/v0/postings/example")
-        yield client, pool
+        worker.prepare_workspace(checkpoints)
+        yield client, pool, checkpoints
 
 
 def test_resume_preserves_cumulative_usage_from_pending_checkpoint_write(disposable_database, monkeypatch):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
-    monkeypatch.setattr(worker, "collect", lambda _: [posting])
-    with screening_replay(monkeypatch) as (client, pool), PostgresSaver.from_conn_string(store.database_url()) as saver:
-        worker.prepare_workspace(saver)
-        screening = graph.build_graph(saver)
+    with screening_replay(monkeypatch, [posting]) as (client, pool, checkpoints):
+        graph_factory = worker.screening_graph_factory(checkpoints)
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
-        assert worker.work_once(pool, screening)
+        assert worker.work_once(pool, graph_factory)
         with store.db() as conn:
             task = conn.execute("SELECT version,input FROM assessments").fetchone()
 
@@ -52,6 +52,7 @@ def test_resume_preserves_cumulative_usage_from_pending_checkpoint_write(disposa
             "model_calls": 1, "input_tokens": 1200, "output_tokens": 80,
         })
         config = {"configurable": {"thread_id": task["version"]}}
+        screening = graph_factory()
         screening.invoke({"input": task["input"]}, config, interrupt_before=["check_eligibility"])
         checkpoint = screening.get_state(config)
         followup, = checkpoint.tasks
@@ -59,11 +60,11 @@ def test_resume_preserves_cumulative_usage_from_pending_checkpoint_write(disposa
         # Older workers wrote cumulative totals before saving the next checkpoint.
         totals = {"model_calls": 2, "input_tokens": 1600, "output_tokens": 100}
         saved_result = {**checkpoint.values["result"], "location_scope": "eligible"}
-        saver.put_writes(checkpoint.config, list({**totals, "result": saved_result}.items()), followup.id)
+        screening.checkpointer.put_writes(checkpoint.config, list({**totals, "result": saved_result}.items()), followup.id)
 
         research = Mock(side_effect=AssertionError("The saved follow-up should not repeat"))
         monkeypatch.setattr(graph, "research", research)
-        assert worker.work_once(pool, screening)
+        assert worker.work_once(pool, graph_factory)
         research.assert_not_called()
         with store.db() as conn:
             saved = conn.execute("SELECT state,result FROM assessments").fetchone()
@@ -71,52 +72,80 @@ def test_resume_preserves_cumulative_usage_from_pending_checkpoint_write(disposa
         assert {key: saved["result"][key] for key in totals} == totals
 
 
+def test_new_screening_saves_assessment_before_eligibility_research(disposable_database, monkeypatch):
+    posting = next(job for job in screening_postings() if job["key"] == "agent")
+    with screening_replay(monkeypatch, [posting]) as (client, pool, checkpoints):
+        graph_factory = worker.screening_graph_factory(checkpoints)
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert worker.work_once(pool, graph_factory)
+        with store.db() as conn:
+            version = conn.execute("SELECT version FROM assessments").fetchone()["version"]
+        config = {"configurable": {"thread_id": version}}
+        monkeypatch.setenv("EXA_API_KEY", "fixture")
+        evaluate = Mock(wraps=graph.evaluate)
+        monkeypatch.setattr(graph, "evaluate", evaluate)
+
+        def unavailable(*_args, **_kwargs):
+            saved = graph_factory().get_state(config)
+            assert saved.next == ("check_eligibility",)
+            assert saved.values["assessment"]["outcome"] == "strong"
+            raise TimeoutError("Eligibility source unavailable")
+
+        monkeypatch.setattr(graph, "research", unavailable)
+        assert worker.work_once(pool, graph_factory)
+        with store.db() as conn:
+            assert conn.execute("UPDATE assessments SET retry_at=now() WHERE state='queued'").rowcount == 1
+        monkeypatch.setattr(graph, "research", lambda *_args, **_kwargs: [])
+        assert worker.work_once(pool, graph_factory)
+        evaluate.assert_called_once()
+        with store.db() as conn:
+            assert conn.execute("SELECT state FROM assessments").fetchone()["state"] == "complete"
+
+
 def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_database, monkeypatch):
     def defer(_):
         raise graph.ScreeningBudgetExhausted
 
     posting = next(job for job in screening_postings() if job["key"] == "agent")
-    monkeypatch.setattr(worker, "collect", lambda _: [posting])
-    with screening_replay(monkeypatch) as (client, pool), PostgresSaver.from_conn_string(store.database_url()) as saver:
-        worker.prepare_workspace(saver)
-        screening = graph.build_graph(saver)
+    with screening_replay(monkeypatch, [posting]) as (client, pool, checkpoints):
+        graph_factory = worker.screening_graph_factory(checkpoints)
         run = client.post("/api/runs", json={"kind": "search"})
         assert run.status_code == 202
-        assert worker.work_once(pool, screening)
+        assert worker.work_once(pool, graph_factory)
         with monkeypatch.context() as limited:
             limited.setattr(graph, "evaluate", defer)
-            assert worker.work_once(pool, screening)
+            assert worker.work_once(pool, graph_factory)
         with store.db() as conn:
             saved = conn.execute("SELECT version,state,error FROM assessments").fetchone()
         assert (saved["state"], saved["error"]) == ("queued", worker.SCREENING_BUDGET_DEFERRED)
         config = {"configurable": {"thread_id": saved["version"]}}
+        screening = graph_factory()
         assert screening.get_state(config).next == ("assess",)
 
         assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
         worker.check_schedule(worker.WorkerState(), datetime.now(timezone.utc), 0)
-        assert saver.get(config) is None
+        assert screening.checkpointer.get(config) is None
 
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
-        while worker.work_once(pool, screening):
+        while worker.work_once(pool, graph_factory):
             pass
         with store.db() as conn:
             assert conn.execute("SELECT version,state FROM assessments").fetchall() == [
                 {"version": saved["version"], "state": "complete"}
             ]
+            assert conn.execute("SELECT count(*) AS count FROM checkpoints WHERE thread_id=%s",
+                                (saved["version"],)).fetchone()["count"] == 1
 
 
 def test_search_resumes_saved_review_and_preserves_application_history(disposable_database, monkeypatch):
     postings = [job for job in screening_postings() if job["key"] in ("agent", "ambiguous")]
     ids = {job["key"]: store.posting_id(job) for job in postings}
-    monkeypatch.setattr(worker, "collect", lambda _: postings)
 
-    with screening_replay(monkeypatch) as (client, pool):
+    with screening_replay(monkeypatch, postings) as (client, pool, checkpoints):
         def drain():
-            with PostgresSaver.from_conn_string(store.database_url()) as saver:
-                worker.prepare_workspace(saver)
-                screening = graph.build_graph(saver)
-                while worker.work_once(pool, screening):
-                    pass
+            graph_factory = worker.screening_graph_factory(checkpoints)
+            while worker.work_once(pool, graph_factory):
+                pass
 
         def detail(key):
             return client.get(f"/api/jobs/{ids[key]}").json()
@@ -147,6 +176,7 @@ def test_search_resumes_saved_review_and_preserves_application_history(disposabl
             assert task["version"] == paused["version"]
         assert client.post(f"/api/runs/{run_id}/cancel").status_code == 200
         assert client.get("/api/runs/latest").json()["watching"]
+        worker.prepare_workspace(checkpoints)
         drain()
         accepted = detail("ambiguous")
         assert accepted["outcome"] == "plausible" and not accepted["review_question"]
