@@ -364,30 +364,58 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
-def test_profile_edit_reuses_role_exclusion_but_rechecks_qualification_conflict(conn, api_client):
-    from psycopg.types.json import Jsonb
-    from rolewatch import store
+def test_profile_edit_reuses_role_and_arrangement_exclusions_but_rechecks_qualifications(
+    conn, api_client, search_connections, monkeypatch,
+):
+    from concurrent.futures import ThreadPoolExecutor
 
-    def save_fact(text):
-        assert api_client.put("/api/profile", json={"facts": [{"id": "agents", "text": text}],
-                                                    "languages": []}).status_code == 200
-        return store.profile_data(conn)
+    from langgraph.checkpoint.memory import InMemorySaver
 
-    original = save_fact("Built production agent systems.")
+    from rolewatch import graph, store
+
+    criteria = {"residence": "BR", "skills": ["Build agent systems"], "work_arrangements": ["remote"]}
+    profile = {"facts": [{"id": "agents", "text": "Built agent systems."}], "languages": []}
+    assert api_client.put("/api/criteria", json=criteria).status_code == 200
+    assert api_client.put("/api/profile", json=profile).status_code == 200
+
+    duty = POSTING["description"]
+    quote = "This role is on-site only."
+    outside_role = {**POSTING, "key": "fixture:outside-role", "title": "Outside target"}
+    onsite = {**POSTING, "key": "fixture:onsite", "title": "On-site engineer", "location": "São Paulo",
+              "countries": [], "workplace": "onsite", "description": f"{duty} {quote}"}
     run = enqueue_run(conn, "live")
-    outside_role = {**POSTING, "key": "fixture:outside-role"}
-    for posting, role in ((outside_role, "other"), (POSTING, "target")):
+    original = store.profile_data(conn)
+    for posting in (POSTING, outside_role, onsite):
         assert version_posting(conn, posting, original, run)
-        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (
-            Jsonb({"outcome": "excluded", "primary_work": role, "central_duty": posting["description"],
-                   "evidence": [{"quote": posting["description"], "fact_ids": []}]}),
-            posting_id(posting),
-        ))
-    changed = save_fact("Built and operated production agent systems.")
-    refresh = enqueue_run(conn, "live")
-    assert not version_posting(conn, outside_role, changed, refresh)
-    assert version_posting(conn, POSTING, changed, refresh)
-    assert version_posting(conn, {**outside_role, "description": "Own something new."}, changed, refresh)
+    record_presence(conn, "worker-fixture", [posting_id(job) for job in (POSTING, outside_role, onsite)])
+    conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
+
+    def screen(_schema, _prompt, data):
+        title = data["title"]
+        reply = {
+            "outcome": "excluded" if title == POSTING["title"] else "strong",
+            "primary_work": "other" if title == outside_role["title"] else "target",
+            "reason": "The candidate lacks required experience.", "central_duty": duty,
+            "requirements_fit": "conflict" if title == POSTING["title"] else "met",
+            "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "uncertainties": [], "review_question": None,
+            "eligibility": {"remote": {"status": "unknown", "quote": None, "source": None},
+                            "employer": {"country": None, "quote": None, "source": None}},
+        }
+        if title == onsite["title"]:
+            reply["eligibility"]["arrangement_conflict"] = {"quote": quote, "source": 0}
+        return {"parsed": reply}, {"model_calls": 1}
+
+    monkeypatch.setattr(graph, "invoke_screening", screen)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert worker.work_once(pool, lambda: graph.build_graph(InMemorySaver()))
+
+    profile["facts"][0]["text"] = "Built and operated agent systems."
+    assert api_client.put("/api/profile", json=profile).status_code == 200
+    assert [task["job_id"] for task in screening_runs.claim_assessments(conn)] == [posting_id(POSTING)]
+    openings = api_client.get("/api/jobs/browse", params={"queue": "screened_out"}).json()["jobs"]
+    arrangement = next(job for job in openings if job["id"] == posting_id(onsite))
+    assert (arrangement["screening_stage"], arrangement["reason"]) == ("geography", graph.ARRANGEMENT_CONFLICT_REASON)
+    assert version_posting(conn, {**outside_role, "description": "Own something new."}, store.profile_data(conn), run)
 
 
 def test_screening_budget_is_atomic_and_scoped_to_the_workspace(disposable_database, monkeypatch):

@@ -408,6 +408,31 @@ def test_workspace_upgrade_keeps_the_available_result_for_a_pending_assessment(d
         assert detail['review_question'] == result.get('review_question') and not detail['review_pending']
 
 
+def test_workspace_upgrade_corrects_saved_work_arrangement_stages(disposable_database, monkeypatch):
+    url = "https://example.test/job"
+    legacy = {
+        "outcome": "excluded", "location_scope": "excluded", "screening_stage": "assessment",
+        "reason": "The posting rules out your selected work arrangements.",
+        "evidence": [{"quote": "This role is on-site only.", "fact_ids": [], "source_url": url}],
+    }
+    qualification = {**legacy, "evidence": [{"quote": "Build data pipelines.", "fact_ids": ["work-1"]}]}
+    with monkeypatch.context() as previous:
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:7])  # Through v10.
+        workspace = new_workspace("user_work_arrangement")
+        with store.bind_workspace(workspace):
+            insert_job("opening")
+            with store.db() as conn:
+                for version, result in (("v1", legacy), ("older", qualification)):
+                    conn.execute("""INSERT INTO assessments(version,job_id,state,input,result)
+                                    VALUES (%s,'opening','complete',%s,%s)""",
+                                 (version, Jsonb({"posting": {"url": url}}), Jsonb(result)))
+
+    assert store.migrate_hosted() == 1
+    with store.bind_workspace(workspace), store.db() as conn:
+        saved = {row["version"]: row["result"] for row in conn.execute("SELECT version,result FROM assessments")}
+        assert saved == {"v1": {**legacy, "screening_stage": "eligibility"}, "older": qualification}
+
+
 @pytest.mark.parametrize("legacy_undos", [0, 2])
 def test_workspace_upgrade_uses_recorded_stage_for_legacy_rejections(disposable_database, monkeypatch, legacy_undos):
     version = 'a' * 64

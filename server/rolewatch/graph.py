@@ -110,6 +110,12 @@ class State(TypedDict, total=False):
     output_tokens: int
 
 
+def screening_result(output: State) -> dict:
+    data = output["result"].copy()
+    data.setdefault("screening_stage", "assessment" if "assessment" in output else "eligibility")
+    return data
+
+
 def result(outcome, reason, evidence=None, uncertainties=None):
     return dict(outcome=outcome, reason=reason, evidence=evidence or [], uncertainties=uncertainties or [])
 

@@ -25,7 +25,8 @@ from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, pilot
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import queue_tracked_board_rechecks, verify_board_leads
-from .graph import TITLE_TRIAGE_PROMPT, ScreeningBudgetExhausted, build_graph, screening_call_guard, triage_titles
+from .graph import (TITLE_TRIAGE_PROMPT, ScreeningBudgetExhausted, build_graph, screening_call_guard,
+                    screening_result, triage_titles)
 from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
@@ -262,12 +263,6 @@ def process_run(run):
         screening_runs.settle_run(conn, run_id, collected=True)
 
 
-def screening_stage(output):
-    if "assessment" in output:
-        return "assessment"
-    return "eligibility"
-
-
 def process_assessment(task, graph):
     config = {"configurable": {"thread_id": task["version"]}}
     snapshot = graph.get_state(config)
@@ -290,7 +285,7 @@ def process_assessment(task, graph):
             output = graph.invoke(None, config)
             snapshot = graph.get_state(config)
         paused = any(item.interrupts for item in snapshot.tasks)
-    data = {**output["result"], "screening_stage": screening_stage(output)}
+    data = screening_result(output)
     for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
         if key in output:
             data[key] = output[key]
