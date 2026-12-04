@@ -129,7 +129,10 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
         return postings
 
     payload = source_http.fetch_json(f"{source['url']}?{adapter.route[2]}")
-    jobs = adapter.list_rows(payload) if adapter.list_rows else payload.get("jobs") if isinstance(payload, dict) else None
+    if adapter.list_rows:
+        jobs = adapter.list_rows(payload)
+    else:
+        jobs = payload.get("jobs") if isinstance(payload, dict) else None
     if not isinstance(jobs, list) or not all(isinstance(raw, dict) for raw in jobs):
         raise ValueError("Invalid ATS response")
     jobs = [raw for raw in jobs if raw.get("isListed") is not False]
