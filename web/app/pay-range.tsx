@@ -8,10 +8,12 @@ export function PayRange({
   criteria,
   onChange,
   compact,
+  saving,
 }: {
   criteria: SearchPreferencesData;
   onChange: (value: SearchPreferencesData) => void;
   compact?: boolean;
+  saving: boolean;
 }) {
   const monthly = criteria.pay_period === 'monthly';
   const divisor = monthly ? 12 : 1;
@@ -57,6 +59,7 @@ export function PayRange({
           Pay currency
           <select
             value={criteria.pay_currency ?? ''}
+            disabled={saving}
             onChange={(event) =>
               onChange({ ...criteria, pay_currency: event.target.value || null })
             }
@@ -74,6 +77,7 @@ export function PayRange({
           <select
             className="control-picker"
             value={criteria.pay_period}
+            disabled={saving}
             onChange={(event) =>
               onChange({
                 ...criteria,
@@ -89,6 +93,7 @@ export function PayRange({
           Minimum pay
           <input
             type="number"
+            readOnly={saving}
             min={1 / divisor}
             max={inputLimit}
             step="any"
@@ -101,6 +106,7 @@ export function PayRange({
             Target pay
             <input
               type="number"
+              readOnly={saving}
               min={minimum || 1 / divisor}
               max={inputLimit}
               step="any"
@@ -114,6 +120,7 @@ export function PayRange({
         <div className="pay-range" role="group" aria-label="Adjust pay range" style={rangeFill}>
           <input
             type="range"
+            disabled={saving}
             aria-label="Adjust minimum pay"
             aria-valuetext={minimum === '' ? 'Unset' : money(minimum)}
             min={0}
@@ -129,6 +136,7 @@ export function PayRange({
           />
           <input
             type="range"
+            disabled={saving}
             aria-label="Adjust target pay"
             aria-valuetext={target === '' ? 'Unset' : money(target)}
             min={0}

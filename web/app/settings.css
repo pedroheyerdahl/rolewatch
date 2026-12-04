@@ -16,6 +16,12 @@
   color: var(--accent);
   border-bottom: 2px solid var(--accent);
 }
+#search-preferences-form > .form-controls > .preferences-group:first-child {
+  margin-top: 0;
+}
+#search-preferences-form > .form-controls > .preferences-group:last-child {
+  margin-bottom: 0;
+}
 .preferences-group > p,
 .schedule p,
 .resume-import p,
@@ -379,7 +385,7 @@
   border: 0;
   background: transparent;
 }
-.guided-preferences .preferences-group + .preferences-group {
+.guided-preferences :is(.preferences-group, .form-controls) + .preferences-group {
   border-top: 1px solid var(--line);
   border-radius: 0;
 }

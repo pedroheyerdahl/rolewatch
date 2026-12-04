@@ -84,7 +84,7 @@ results when reviewing a material visual change. Start the app as described in t
 [development guide](README.md#develop-and-verify), then run from `web/`:
 
 ```sh
-ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test tests/inbox.spec.mjs --grep 'screening verdicts' --trace on
+ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test tests/inbox.spec.ts --grep 'screening verdicts' --trace on
 ```
 
 The traces show the same example job in the desktop split view and the phone

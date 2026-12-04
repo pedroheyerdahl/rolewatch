@@ -53,6 +53,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
               }}
               onSubmit={(event) => {
                 event.preventDefault();
+                if (busy) return;
                 change.mutate({
                   section: 'watch',
                   perform: async () => {
@@ -67,7 +68,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                 Company name
                 <input
                   value={name}
-                  disabled={busy}
+                  readOnly={busy}
                   maxLength={120}
                   required
                   onChange={(event) => setName(event.target.value)}
@@ -79,7 +80,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
                   type="url"
                   maxLength={1000}
                   value={url}
-                  disabled={busy}
+                  readOnly={busy}
                   required
                   onChange={(event) => setUrl(event.target.value)}
                 />
@@ -142,6 +143,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
             }}
             onSubmit={(event) => {
               event.preventDefault();
+              if (busy) return;
               change.mutate({
                 section: 'block',
                 perform: async () => {
@@ -155,7 +157,7 @@ export function CompanySettings({ children }: { children?: ReactNode }) {
               Company to avoid
               <input
                 value={blockedName}
-                disabled={busy}
+                readOnly={busy}
                 maxLength={200}
                 required
                 onChange={(event) => setBlockedName(event.target.value)}
