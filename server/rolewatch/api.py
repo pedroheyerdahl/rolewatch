@@ -269,22 +269,32 @@ FIT_RANK = f"""ARRAY[
          WHEN 'preferred_currency' THEN 2 WHEN 'below_minimum' THEN 0 ELSE 1 END
 ]"""
 
-WORK_LOCATION_JOIN = f"""
+WORK_LOCATION_JOIN = """
     CROSS JOIN LATERAL (SELECT a.result->'work_location' AS finding) saved
     CROSS JOIN LATERAL (SELECT ARRAY(SELECT jsonb_array_elements_text(saved.finding->'places')) AS names,
-        CASE COALESCE(saved.finding->>'arrangement',
-            CASE WHEN a.input#>'{{profile,criteria,work_arrangements}}' IS NULL
-                      AND {LOCATION_SCOPE}='eligible' AND a.result ? 'remote_evidence' THEN 'remote'
-                 ELSE j.posting->>'workplace' END)
+        CASE (CASE WHEN saved.finding IS NOT NULL THEN saved.finding->>'arrangement'
+                   ELSE j.posting->>'workplace' END)
         WHEN 'remote' THEN 'Remote' WHEN 'hybrid' THEN 'Hybrid' WHEN 'onsite' THEN 'On-site' END AS mode) geo
     CROSS JOIN LATERAL (SELECT
-        CASE WHEN geo.mode='Remote' AND geo.names=ARRAY['Anywhere'] THEN 'Remote anywhere'
+        CASE WHEN cardinality(geo.names)=0 THEN ARRAY(
+            SELECT trim(place) FROM unnest(string_to_array(translate(j.posting->>'location', ';', '|'), '|')) AS place
+            WHERE lower(trim(place)) NOT IN
+                ('', 'not disclosed', 'undisclosed', 'unknown', 'location unclear', 'remote', 'hybrid', 'on-site', 'onsite')
+        ) ELSE ARRAY[]::text[] END AS names) posted
+    CROSS JOIN LATERAL (SELECT
+        CASE WHEN cardinality(posted.names)>0 THEN concat(
+                 CASE WHEN saved.finding IS NOT NULL THEN geo.mode || ' · Posted in ' END,
+                 array_to_string(posted.names, ' / '))
+             WHEN geo.mode='Remote' AND geo.names=ARRAY['Anywhere'] THEN 'Remote anywhere'
              ELSE concat(geo.mode || ' · ', COALESCE(NULLIF(array_to_string(geo.names, ' / '),''),'Location unclear')) END AS location,
-        CASE WHEN geo.mode='Remote' AND geo.names=ARRAY['Anywhere'] THEN ARRAY['Remote anywhere']
+        CASE WHEN cardinality(posted.names)>0 THEN posted.names
+             WHEN geo.mode='Remote' AND geo.names=ARRAY['Anywhere'] THEN ARRAY['Remote anywhere']
              ELSE ARRAY(SELECT concat(geo.mode || ' · ', place)
                    FROM unnest(CASE WHEN cardinality(geo.names)=0 THEN ARRAY['Location unclear'] ELSE geo.names END) AS place) END AS places,
-        saved.finding#>>ARRAY['evidence','source_url'] AS source_url,
-        saved.finding#>>ARRAY['evidence','quote'] AS evidence) work_location
+        CASE WHEN cardinality(posted.names)>0 THEN j.url
+             ELSE saved.finding#>>ARRAY['evidence','source_url'] END AS source_url,
+        CASE WHEN cardinality(posted.names)=0 THEN saved.finding#>>ARRAY['evidence','quote'] END AS evidence
+    ) work_location
 """
 JOB_CARD_COLUMNS = f"""
        j.id,j.title,j.company,j.url,work_location.location,
@@ -326,7 +336,7 @@ def job_choices(params):
                      WHEN %(queue)s='screened_out' THEN 'Screened out'
                      WHEN {NEEDS_REVIEW} THEN 'Needs review'
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
-                work_location.location, work_location.places
+                work_location.places
                 {entry_date}
             {JOBS} {WORK_LOCATION_JOIN} WHERE {CANONICAL_JOB} AND ({QUEUE_FILTERS[params["queue"]]})
               AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
@@ -354,9 +364,9 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
     with db() as conn:
         return conn.execute(f"""
         WITH {job_choices(params)}, filtered AS (
-            SELECT id, location{filtered_date} FROM choices WHERE title_ok AND place_ok AND status_ok
+            SELECT id{filtered_date} FROM choices WHERE title_ok AND place_ok AND status_ok
         ), ranked AS (
-            SELECT j.id, f.location, {sort_date} AS job_date,
+            SELECT j.id, {sort_date} AS job_date,
                 CASE WHEN %(sort)s='newest' THEN COALESCE({POSTED}, {FOUND}) END AS newest_at,
                 CASE %(queue)s WHEN 'applications' THEN {STATUS_CHANGED} WHEN 'review' THEN {FOUND} END AS queue_date,
                 CASE WHEN %(recommended)s AND {ASSESSED} THEN {FIT_RANK} END AS fit_rank
@@ -366,7 +376,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
             ORDER BY {JOB_ORDER} LIMIT %(limit)s OFFSET %(offset)s
         ), cards AS (
             SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, fit_rank, queue_date, job_date
-            {JOBS} JOIN page work_location ON work_location.id=j.id
+            {JOBS} JOIN page ON page.id=j.id {WORK_LOCATION_JOIN}
         )
         SELECT (SELECT count(*) FROM filtered) AS total,
                (SELECT COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','fit_rank','queue_date','job_date']
@@ -559,9 +569,14 @@ def undo(job_id: str, request: UndoRequest):
 def review(job_id: str, request: ReviewRequest):
     with db() as conn:
         queued = conn.execute(
-            f"""UPDATE assessments a SET review=%(review)s, state='queued'
-                FROM jobs j WHERE j.id=%(id)s AND a.version=j.current_version AND a.version=%(version)s
-                AND j.status='Not applied yet' AND a.state='review' AND {CANONICAL_JOB} RETURNING a.version""",
+            f"""WITH current_job AS (
+                    SELECT j.current_version FROM jobs j
+                    WHERE j.id=%(id)s AND j.current_version=%(version)s
+                      AND j.status='Not applied yet' AND {CANONICAL_JOB}
+                    FOR UPDATE
+                )
+                UPDATE assessments a SET review=%(review)s, state='queued'
+                FROM current_job j WHERE a.version=j.current_version AND a.state='review' RETURNING a.version""",
             {"review": Jsonb(request.model_dump(exclude={"version"})), "id": job_id,
              "version": request.version},
         ).fetchone()

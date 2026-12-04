@@ -27,7 +27,7 @@ from .web_postings import public_url, registrable_domain
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
-POLICY = "2026-12-search-preferences"
+POLICY = "2026-12-published-job-location"
 WORKSPACE_BASELINE_VERSION = 4
 WORKSPACE_MIGRATIONS = (
     Path(__file__).with_name("schema.sql"),
@@ -767,14 +767,16 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
             return retry
     if current:
         previous = conn.execute("""SELECT input,state,result FROM assessments
-                                WHERE version=%s AND input->>'policy'=%s
+                                WHERE version=%s AND (input->>'policy'=%s OR review IS NOT NULL)
                                 AND state IN ('queued','running','complete','review')""",
                                 (current["current_version"], POLICY)).fetchone()
         if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
-            same_context = assessment_version(old_posting, old_profile, POLICY) == current["current_version"]
+            previous_policy = previous["input"].get("policy")
+            same_context = assessment_version(old_posting, old_profile, previous_policy) == current["current_version"]
             reusable = old_profile == profile or (
-                old_profile.get("criteria") == profile["criteria"] and previous["state"] == "complete"
+                previous_policy == POLICY and old_profile.get("criteria") == profile["criteria"]
+                and previous["state"] == "complete"
                 and profile_independent_exclusion(previous["result"])
             )
             if same_context and reusable and screening_content(old_posting) == screening_content(material):

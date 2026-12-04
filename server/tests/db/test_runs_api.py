@@ -303,7 +303,7 @@ def preset_jobs(conn, profile):
     for name, status in (("open", "Not applied yet"), ("review", "Not applied yet"),
                          ("submitted", "Submitted"), ("skipped", "Decided not to apply")):
         posting = {**POSTING, "key": f"fixture:preset:{name}", "company": "Preset test",
-                   "location": "US" if name == "open" else "Mexico", "workplace": "remote"}
+                   "location": {"open": "US", "review": "Remote"}.get(name, "Mexico"), "workplace": "remote"}
         result = {"outcome": "plausible", "location_scope": "eligible"}
         if name == "submitted":
             posting["salary"] = "US$120,000 per year"
@@ -314,7 +314,7 @@ def preset_jobs(conn, profile):
             posting["salary"] = "Not disclosed"
             result["work_location"] = {"arrangement": "remote", "places": ["Latin America"]}
         elif name == "review":
-            posting["location_evidence"] = "Brazil"
+            posting["location_evidence"] = "Remote"
             result["remote_evidence"] = {"quote": "Remote", "source_url": "https://example.test/remote-policy"}
         else:
             result["work_location"] = {"arrangement": "remote", "places": ["Anywhere"]}
@@ -452,6 +452,24 @@ def test_browse_and_detail_show_the_saved_work_location(api_client, preset_jobs)
         place = "Remote · Rio de Janeiro" if name == "submitted" else location
         browse = api_client.get("/api/jobs/browse", params={"place": place}).json()
         assert {job["id"]: job["location"] for job in browse["jobs"]} == {job_id: location}
+
+
+def test_published_cities_preserve_the_saved_workplace_mode_and_filter_individually(api_client, conn, preset_jobs):
+    from psycopg.types.json import Jsonb
+
+    cities = ["San Francisco, United States", "New York, United States"]
+    job_id = digest("fixture:preset:review")[:24]
+    posting = conn.execute("""UPDATE jobs SET posting=posting || %s WHERE id=%s RETURNING url""",
+                           (Jsonb({"location": "; ".join(cities)}), job_id)).fetchone()
+    conn.execute("UPDATE assessments SET result=result || %s WHERE job_id=%s",
+                 (Jsonb({"work_location": {"arrangement": "remote", "places": []}}), job_id))
+    location = "Remote · Posted in " + " / ".join(cities)
+
+    detail = api_client.get(f"/api/jobs/{job_id}").json()
+    assert (detail["location"], detail["location_source"]) == (location, posting["url"])
+    for city in cities:
+        jobs = api_client.get("/api/jobs/browse", params={"queue": "review", "place": city}).json()["jobs"]
+        assert [(job["id"], job["location"]) for job in jobs] == [(job_id, location)]
 
 
 def test_remove_watched_board_clears_only_its_presence_and_allows_manual_rewatch(api_client, conn, profile, monkeypatch):
