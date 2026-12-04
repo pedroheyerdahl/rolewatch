@@ -74,46 +74,10 @@ type Invitation = { email: string } & (
 );
 
 const inviteMessages = {
-  already_joined: ' already has access. They can use this link to sign in.',
+  already_joined: ' already has access.',
   already_used: ' has an invitation that was already used.',
   blocked: ' has a blocked workspace. Unblock it to restore access.',
 };
-
-function CopyInviteLink() {
-  const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(new URL('/sign-in', window.location.origin).href);
-      setStatus('copied');
-    } catch {
-      setStatus('manual');
-    }
-  }
-  return (
-    <>
-      <button type="button" className="quiet" onClick={copyLink}>
-        Copy invite link
-      </button>
-      <span role="status">
-        {status === 'copied'
-          ? 'Link copied.'
-          : status === 'manual'
-            ? 'Copy the sign-in link manually.'
-            : ''}
-      </span>
-      {status === 'manual' && (
-        <input
-          className="pilot-invite-fallback"
-          aria-label="Sign-in link"
-          readOnly
-          autoFocus
-          value={new URL('/sign-in', window.location.origin).href}
-          onFocus={(event) => event.currentTarget.select()}
-        />
-      )}
-    </>
-  );
-}
 
 function InviteUser({
   initialEmail,
@@ -168,7 +132,6 @@ function InviteUser({
             <button type="button" className="quiet" onClick={() => dialog.current?.close()}>
               Done
             </button>
-            {feedback.status === 'already_joined' && <CopyInviteLink />}
             {feedback.status === 'blocked' && (
               <button
                 type="button"
@@ -283,7 +246,7 @@ export function PilotAdmin() {
         resend_if_sent_at: lastSentAt,
       });
       if (result.status === 'ready' && result.email_sent === false) {
-        throw new Error(`Rolewatch couldn’t email ${email}. Try again or copy the invite link.`);
+        throw new Error(`Rolewatch couldn’t email ${email}. Try sending the email again.`);
       }
       return result;
     },
@@ -504,8 +467,8 @@ export function PilotAdmin() {
                 )}
               {failedEmail && (
                 <p className="error" role="alert">
-                  Rolewatch couldn’t email <strong>{failedEmail}</strong>. Try again or copy the
-                  invite link.
+                  Rolewatch couldn’t email <strong>{failedEmail}</strong>. Try sending the email
+                  again.
                 </p>
               )}
               <ul className="pilot-invite-list">
@@ -553,12 +516,8 @@ export function PilotAdmin() {
                   );
                 })}
               </ul>
-              {data.at_capacity ? (
-                <p>The pilot is full. Share the link when a slot opens.</p>
-              ) : (
-                <div className="pilot-invite-actions">
-                  <CopyInviteLink />
-                </div>
+              {data.at_capacity && (
+                <p>The pilot is full. You can send invitations when a slot opens.</p>
               )}
             </section>
           )}

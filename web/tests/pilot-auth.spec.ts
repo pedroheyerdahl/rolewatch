@@ -143,7 +143,6 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await expect(dialog).toBeHidden();
   const pending = page.getByRole('region', { name: 'Pending invitations' });
   await expect(pending.getByText(email, { exact: true })).toBeVisible();
-  await expect(pending.getByRole('button', { name: 'Copy invite link' })).toBeVisible();
 
   await page.unroute(workspaces);
   await page.reload();
@@ -181,7 +180,7 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
   await expect(pending.getByRole('listitem').filter({ hasText: email })).toContainText(
     'Email sent',
   );
-  await expect(pending.getByRole('button', { name: 'Copy invite link' })).toBeVisible();
+  await expect(pending.getByRole('button', { name: 'Copy invite link' })).toHaveCount(0);
 });
 
 async function holdAdminAction(page: Page, path: string) {
