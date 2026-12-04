@@ -8,6 +8,13 @@ from fastapi import HTTPException
 from rolewatch import auth
 
 
+def test_railway_requires_workos_mode(monkeypatch):
+    monkeypatch.delenv("ROLEWATCH_AUTH_MODE", raising=False)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_ID", "ci")
+    with pytest.raises(RuntimeError, match="ROLEWATCH_AUTH_MODE=workos"):
+        auth.pilot_enabled()
+
+
 @pytest.fixture
 def workspace_lookup(monkeypatch):
     lookup = Mock(side_effect=AssertionError('Unexpected workspace lookup'))

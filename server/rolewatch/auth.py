@@ -19,6 +19,8 @@ def pilot_enabled() -> bool:
     mode = os.environ.get("ROLEWATCH_AUTH_MODE", "")
     if mode not in ("", "workos"):
         raise RuntimeError("ROLEWATCH_AUTH_MODE must be empty or workos")
+    if not mode and os.getenv("RAILWAY_ENVIRONMENT_ID"):
+        raise RuntimeError("Set ROLEWATCH_AUTH_MODE=workos on Railway")
     return mode == "workos"
 
 

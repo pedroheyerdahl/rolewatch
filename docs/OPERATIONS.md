@@ -15,6 +15,8 @@ Run hosted operator commands inside the Railway environment.
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
 
+On Railway, the API and worker refuse to start without `ROLEWATCH_AUTH_MODE=workos`.
+
 Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `ROLEWATCH_AUTH_CALLBACK_URL`. Include `email` and `email_verified` in the WorkOS JWT template. [.env.example](../.env.example) points to the issuer and JWKS discovery URL.
 
 In WorkOS, enable **Authentication → Features → Sign-up** so invitees can
