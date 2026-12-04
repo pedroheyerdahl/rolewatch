@@ -21,11 +21,12 @@ const workspace = {
   first_search: null,
   latest_search: null,
   applications: 0,
-  openai_calls: 0,
-  input_tokens: 0,
-  output_tokens: 0,
-  exa_calls: 0,
-  exa_estimated_dollars: null,
+  openai_calls: 127,
+  input_tokens: 945038,
+  output_tokens: 99630,
+  openai_estimated_dollars: 0.704,
+  exa_calls: 73,
+  exa_estimated_dollars: 0.767,
 };
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'browser-test', alg: 'RS256' };

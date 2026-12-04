@@ -113,6 +113,12 @@
   font-size: var(--text-control);
   font-variant-numeric: tabular-nums;
 }
+.pilot-admin caption {
+  padding: 8px 12px;
+  text-align: left;
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
 .pilot-admin th,
 .pilot-admin td {
   padding: 12px;
@@ -166,6 +172,7 @@
 }
 @container (max-width:760px) {
   .pilot-admin table,
+  .pilot-admin caption,
   .pilot-admin tbody {
     display: block;
   }

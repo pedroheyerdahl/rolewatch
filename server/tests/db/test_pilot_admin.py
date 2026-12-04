@@ -2,6 +2,7 @@ import base64
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from decimal import Decimal
 from io import BytesIO
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -284,7 +285,10 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     assert next(item for item in after if item["auth_subject"] == "user_bob") == row
 
 
-def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client, token, monkeypatch, exa_transport, capsys):
+@pytest.mark.parametrize(("model_name", "expected_cost"), [("gpt-6.1-terra", 0.0249), ("gpt-6-luna", 0.00253)])
+def test_provider_limits_are_shared_and_admin_shows_reported_usage(
+    pilot_client, token, monkeypatch, exa_transport, capsys, model_name, expected_cost,
+):
     alice, bob = token(), token("user_bob", "bob@example.test")
     for email, headers in (("alice@example.test", alice), ("bob@example.test", bob)):
         store.allow_workspace_email(email)
@@ -294,20 +298,23 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client,
     monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "1")
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     model = FakeMessagesListChatModel(responses=[
-        AIMessage(content="Example", response_metadata={"model_name": "test"},
-                  usage_metadata={"input_tokens": 12, "output_tokens": 4, "total_tokens": 16,
-                                  "input_token_details": {"cache_read": 8, "cache_creation": 2}}),
+        AIMessage(content="Example", response_metadata={"model_name": model_name},
+                  usage_metadata={"input_tokens": 12_000, "output_tokens": 4_000, "total_tokens": 16_000,
+                                  "input_token_details": {"cache_read": 8_000, "cache_creation": 2_000}}),
     ])
     exa_transport.body = b'{"results":[],"costDollars":{"total":0.005}}'
 
     alice_id = store.workspace_id_for_subject("user_alice")
     bob_id = store.workspace_id_for_subject("user_bob")
+    with store.db() as conn:
+        conn.execute("""INSERT INTO rolewatch_control.provider_usage (workspace_id,day,provider,calls,input_tokens)
+            VALUES (%s, '2026-01-01', 'openai', 1, 1000)""", (bob_id,))
     with store.bind_workspace(alice_id):
         invoke_openai(model, "Test prompt", "test")
     usage, = [event for event in map(json.loads, capsys.readouterr().out.splitlines())
               if event["message"] == "openai_input_usage"]
     assert (usage["workspace_id"], usage["input_tokens"], usage["cache_read_tokens"], usage["cache_write_tokens"]) == (
-        str(alice_id), 12, 8, 2,
+        str(alice_id), 12_000, 8_000, 2_000,
     )
 
     def search(workspace_id):
@@ -330,10 +337,16 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client,
     assert admin["providers"] == {"openai": {"calls": 1, "limit": 1}, "exa": {"calls": 1, "limit": 1}}
     rows = {row["auth_subject"]: row for row in admin["workspaces"]}
     assert [(row["openai_calls"], row["input_tokens"], row["output_tokens"])
-            for row in (rows["user_alice"], rows["user_bob"])] == [(1, 12, 4), (0, 0, 0)]
+            for row in (rows["user_alice"], rows["user_bob"])] == [(1, 12_000, 4_000), (1, 1_000, 0)]
+    assert rows["user_alice"]["openai_estimated_dollars"] == expected_cost
+    assert rows["user_bob"]["openai_estimated_dollars"] is None
     for workspace_id, row in zip((alice_id, bob_id), (rows["user_alice"], rows["user_bob"])):
         assert row["exa_calls"] == int(allowed[workspace_id])
         assert row["exa_estimated_dollars"] == (0.005 if allowed[workspace_id] else None)
+    with store.db() as conn:
+        # The previous API sums this column without filtering by provider.
+        legacy = conn.execute("SELECT sum(estimated_dollars) AS exa FROM rolewatch_control.provider_usage").fetchone()
+    assert legacy["exa"] == Decimal("0.005")
 
 
 def test_job_identity_matching_does_not_block_paid_reservations(disposable_database, monkeypatch, profile):

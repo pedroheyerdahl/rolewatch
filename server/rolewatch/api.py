@@ -792,8 +792,9 @@ def admin_workspaces(request: Request):
                 COALESCE(sum(u.calls) FILTER (WHERE u.provider='openai'),0)::bigint AS openai_calls,
                 COALESCE(sum(u.input_tokens),0)::bigint AS input_tokens,
                 COALESCE(sum(u.output_tokens),0)::bigint AS output_tokens,
+                sum(u.openai_estimated_dollars) AS openai_estimated_dollars,
                 COALESCE(sum(u.calls) FILTER (WHERE u.provider='exa'),0)::bigint AS exa_calls,
-                sum(u.estimated_dollars) AS exa_estimated_dollars
+                sum(u.estimated_dollars) FILTER (WHERE u.provider='exa') AS exa_estimated_dollars
             FROM rolewatch_control.workspaces w
             LEFT JOIN rolewatch_control.provider_usage u ON u.workspace_id=w.id
             GROUP BY w.id ORDER BY w.joined_at DESC NULLS LAST, w.auth_subject

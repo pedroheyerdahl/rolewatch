@@ -375,6 +375,7 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
 
     with monkeypatch.context() as previous:
         previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:8])  # Through v11.
+        previous.setattr(store, 'CONTROL_MIGRATIONS', store.CONTROL_MIGRATIONS[:1])
         workspaces = {new_workspace(subject): subject for subject in ('user_alice', 'user_bob')}
     first, other = sorted(workspaces)
     with store.bind_workspace(first):
@@ -385,6 +386,8 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
             ))
             store.record_status(conn, 'existing', 'Submitted')
     with store.db() as conn:
+        conn.execute("""INSERT INTO rolewatch_control.provider_usage (workspace_id, day, provider, calls, estimated_dollars)
+            VALUES (%s, '2026-01-01', 'exa', 1, 0.50)""", (first,))
         conn.execute('DROP TABLE rolewatch_control.schema_migrations')
     with pytest.raises(RuntimeError, match='Pilot database needs an upgrade'):
         store.require_hosted_schema()
@@ -403,6 +406,11 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
     pilot.main()
     store.require_hosted_schema()
     assert store.migrate_hosted() == 0
+    with store.db() as conn:
+        assert conn.execute("""SELECT calls, estimated_dollars, openai_estimated_dollars
+            FROM rolewatch_control.provider_usage WHERE workspace_id=%s""", (first,)).fetchone() == {
+            'calls': 1, 'estimated_dollars': 0.5, 'openai_estimated_dollars': None,
+        }
 
     charlie = new_workspace('user_after_migrations')
     for workspace in (first, other, charlie):
