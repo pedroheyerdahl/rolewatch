@@ -28,6 +28,7 @@ from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
 )
 from .discovery import suggest_search_targets
+from .invitation_email import send_invitation_email
 from .paid_usage import PaidUsageLimit
 from .queues import (CANONICAL_JOB, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED, OPEN, REVIEW_RESULT,
                      SCREENED_OUT, TO_REVIEW, VISIBLE)
@@ -35,7 +36,8 @@ from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, COMPANY_NAME_KEY_SQL, SCREENING_BUDGET_DEFERRED,
                     SCREENING_CALLS_USED, SCREENING_PAUSE_READY_LOCK, STATUSES, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, connection_pool,
-                    db, enqueue_run, inbox_onboarding, initialize, profile_data, record_invite_request, record_presence, record_status,
+                    db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, profile_data, record_invite_request,
+                    record_presence, record_status,
                     require_hosted_schema, save_profile, saved_criteria, screening_profile, search_rule, settle_run,
                     version_posting, _workspace_schema)
 
@@ -680,12 +682,43 @@ def request_pilot_invitation(invitation: WorkspaceInvitationRequest):
     return {"ok": True}
 
 
+class WorkspaceInvitationApproval(WorkspaceInvitationRequest):
+    send_email: bool = False
+
+
 @app.post("/api/admin/invitations", dependencies=[Depends(require_admin)])
-def invite_workspace_user(invitation: WorkspaceInvitationRequest):
+def invite_workspace_user(invitation: WorkspaceInvitationApproval):
     try:
-        return allow_workspace_email(invitation.email, initialize_pilot=False)
+        result = allow_workspace_email(invitation.email, initialize_pilot=False)
     except ValueError:
         raise HTTPException(422, "Enter a valid email address.") from None
+    if not invitation.send_email or result["status"] != "ready":
+        return result
+
+    with db() as conn:
+        pending = conn.execute("""
+            SELECT email, email_sent_at FROM rolewatch_control.invitations
+            WHERE email=%s AND accepted_by IS NULL FOR UPDATE
+        """, (result["email"],)).fetchone()
+        if pending is None:
+            return {**result, "status": "already_used"}
+        if pending["email_sent_at"] is not None:
+            return {**result, "email_sent": True}
+        sent = send_invitation_email(pending["email"])
+        if sent:
+            conn.execute("UPDATE rolewatch_control.invitations SET email_sent_at=now() WHERE email=%s", (pending["email"],))
+    return {**result, "email_sent": sent}
+
+
+@app.post("/api/admin/invite-requests/decline", dependencies=[Depends(require_admin)])
+def decline_workspace_invitation_request(invitation: WorkspaceInvitationRequest):
+    try:
+        declined = decline_invite_request(invitation.email)
+    except ValueError:
+        raise HTTPException(422, "Enter a valid email address.") from None
+    if not declined:
+        raise HTTPException(404, "There is no pending request for this email address.")
+    return {"declined": True}
 
 
 @app.get("/api/admin/workspaces", dependencies=[Depends(require_admin)])
@@ -727,15 +760,16 @@ def admin_workspaces(request: Request):
             """).format(schema)).fetchall()
             workspace["first_search"] = searches[0] if searches else None
             workspace["latest_search"] = searches[-1] if searches else None
-        pending_invitations = [row["email"] for row in conn.execute("""
-            SELECT i.email FROM rolewatch_control.invitations i
+        pending_invitations = conn.execute("""
+            SELECT i.email, i.email_sent_at FROM rolewatch_control.invitations i
             WHERE i.accepted_by IS NULL AND NOT EXISTS (
                 SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=i.email
             ) ORDER BY i.email
-        """)]
+        """).fetchall()
         invite_requests = conn.execute("""
             SELECT r.email, r.requested_at FROM rolewatch_control.invite_requests r
-            WHERE NOT EXISTS (SELECT 1 FROM rolewatch_control.invitations i WHERE i.email=r.email)
+            WHERE r.declined_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM rolewatch_control.invitations i WHERE i.email=r.email)
               AND NOT EXISTS (SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=r.email)
             ORDER BY r.requested_at, r.email
         """).fetchall()
@@ -743,7 +777,8 @@ def admin_workspaces(request: Request):
         "workspaces": workspaces,
         "invite_requests": invite_requests,
         "workspace_limit": open_signup_cap(),
-        "pending_invitations": pending_invitations,
+        "pending_invitations": [row["email"] for row in pending_invitations],
+        "emailed_invitations": [row["email"] for row in pending_invitations if row["email_sent_at"] is not None],
         "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}
                       for provider in ("openai", "exa")},
     }

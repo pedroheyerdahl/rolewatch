@@ -11,11 +11,16 @@ Run hosted operator commands inside the Railway environment.
 | API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | Optional `ROLEWATCH_JEV_SHADOW=1` to capture samples for Jev replay |
-| Web | `API_ORIGIN` pointing to FastAPI, `ROLEWATCH_AUTH_CALLBACK_URL`, and a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters |
-| Web, API | `WORKOS_CLIENT_ID` and `WORKOS_ISSUER` |
-| API | `WORKOS_JWKS_URL` |
+| Web | `API_ORIGIN` pointing to FastAPI and a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters |
+| Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
+| API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
 
 Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `ROLEWATCH_AUTH_CALLBACK_URL`. Include `email` and `email_verified` in the WorkOS JWT template. [.env.example](../.env.example) points to the issuer and JWKS discovery URL.
+For branded invitation emails, verify a [sending domain in Resend](https://resend.com/docs/dashboard/domains/introduction).
+Set `ROLEWATCH_INVITE_FROM_EMAIL` to a bare address on that domain and put a
+Resend sending key on the API. **Accept invite** starts WorkOS sign-up on the
+same host as the configured callback. Rolewatch creates the workspace after
+Google verifies the invited address.
 
 Models and discovery budgets live in [Rolewatch config](../server/rolewatch/config.py). Users set automatic searches in **Settings → Schedule**.
 
@@ -28,15 +33,16 @@ Before upgrading an installation that uses `ROLEWATCH_SEARCH_TIMES`, save those 
 Invite-only is the default. Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
 operator's immutable WorkOS user ID (`user_…`). After signing in to a
 registered workspace, choose **Admin** in the workspace menu. Select **Invite
-user**, enter the recipient's Google account email, and create the invitation.
-The recipient appears under **Pending invitations** until they first sign in.
-Copy the sign-in link from that section and share it with the recipient. When
-the pilot is full, Rolewatch saves the approval until a slot opens. For a
-blocked account, **View workspace** takes you to the existing access controls.
+user**, enter the recipient's Google account email, then select **Approve and
+email**. The recipient appears under **Pending invitations** until they first
+sign in. Use **Send email** for an earlier approval or a failed send. You can
+also copy the sign-in link to share it yourself. When the pilot is full,
+Rolewatch saves the approval. You can send the email when a slot opens. For
+a blocked account, **View workspace** takes you to the existing access controls.
 In invite-only mode, visitors can request an invite from the sign-in page.
 Review their email addresses in **Admin → Invite requests**. Select **Invite**
-to open the same invitation dialog with the address filled in. Approved
-requests leave the list, and you can share the sign-in link after approval.
+to open the same invitation dialog with the address filled in. Select
+**Decline** to remove a request without granting access or sending an email.
 
 The API checks the verified subject on every admin request. Search by email or
 WorkOS ID, open an account, and give a reason to block or unblock it. Each

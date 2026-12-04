@@ -23,6 +23,7 @@ const payload = encode({
 const unsigned = `${encode({ alg: jwk.alg, kid: jwk.kid })}.${payload}`;
 const token = `${unsigned}.${sign('sha256', Buffer.from(unsigned), privateKey).toString('base64url')}`;
 const invitations = new Set();
+const emailed = new Set();
 const requests = new Map();
 
 createServer(async (request, response) => {
@@ -60,16 +61,30 @@ createServer(async (request, response) => {
           workspaces: [],
           workspace_limit: null,
           pending_invitations: [...invitations],
+          emailed_invitations: [...emailed],
           invite_requests: [...requests.values()],
           providers: { openai: { calls: 0, limit: null }, exa: { calls: 0, limit: null } },
         }),
       );
     }
     if (request.method === 'POST' && request.url === '/api/admin/invitations') {
-      const { email } = await json(request);
+      const { email, send_email } = await json(request);
+      const firstApproval = !invitations.has(email);
       invitations.add(email);
       requests.delete(email);
-      return response.end(JSON.stringify({ email, status: 'ready' }));
+      if (send_email && !(firstApproval && email.startsWith('retry-'))) emailed.add(email);
+      return response.end(
+        JSON.stringify({
+          email,
+          status: 'ready',
+          email_sent: send_email ? emailed.has(email) : undefined,
+        }),
+      );
+    }
+    if (request.method === 'POST' && request.url === '/api/admin/invite-requests/decline') {
+      const { email } = await json(request);
+      requests.delete(email);
+      return response.end(JSON.stringify({ declined: true }));
     }
   }
   response.writeHead(404).end('{}');
