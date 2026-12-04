@@ -31,10 +31,10 @@ from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
-from .store import (POLICY, SCREENING_PAUSE_READY_LOCK, CheckpointPool, bind_workspace, check_run_cancelled, db, digest,
-                    enqueue_run, ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready,
-                    profile_data, record_presence, require_workspace_schema, reserve_screening_usage,
-                    saved_criteria, screening_profile, search_rule, version_posting)
+from .store import (POLICY, CheckpointPool, bind_workspace, check_run_cancelled, db, digest, enqueue_run,
+                    ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
+                    record_presence, require_workspace_schema, reserve_screening_usage, saved_criteria,
+                    screening_profile, search_rule, version_posting, worker_ownership)
 from .telemetry import ERROR_DETAIL_LIMIT, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_WORKSPACES = 2
@@ -533,21 +533,11 @@ class PilotDispatcher:
             state = self.states.setdefault(workspace_id, WorkerState())
             if tick >= state.retry_at:
                 self.active[workspace_id] = self.workspaces.submit(
-                    workspace_turn, workspace_id, state, self.assessments, now, tick, self.checkpoints, self.graph_factory,
+                    copy_context().run, workspace_turn, workspace_id, state, self.assessments, now, tick,
+                    self.checkpoints, self.graph_factory,
                 )
                 self.last = workspace_id
         return tuple(self.active.values())
-
-
-@contextmanager
-def worker_ownership():
-    with db() as ownership:
-        ownership.autocommit = True
-        # The session lock outlives commits and dies with this process.
-        if not ownership.execute("SELECT pg_try_advisory_lock(111918) AS acquired").fetchone()["acquired"]:
-            raise SystemExit("Another Rolewatch worker owns this database")
-        ownership.execute("SELECT pg_advisory_lock(%s)", (SCREENING_PAUSE_READY_LOCK,))
-        yield ownership
 
 
 def main():
@@ -559,10 +549,12 @@ def main():
     logging.basicConfig(level=logging.WARNING)
     with ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as pool:
         if hosted:
-            with (worker_ownership(), CheckpointPool(screening_runs.CONCURRENT_ASSESSMENTS, hosted=True) as checkpoints,
+            with (worker_ownership() as ownership,
+                  CheckpointPool(screening_runs.CONCURRENT_ASSESSMENTS, hosted=True) as checkpoints,
                   ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces):
                 dispatcher = PilotDispatcher(pool, workspaces, checkpoints)
                 while True:
+                    ownership.execute("SELECT 1")
                     dispatcher.dispatch(datetime.now(timezone.utc), time.monotonic())
                     time.sleep(1)
         else:
