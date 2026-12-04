@@ -115,12 +115,12 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
     monkeypatch.setattr(employer.exa_client, "post", search)
 
     def find_sources():
-        return [source["url"] for source in employer.research(
-            posting, "Brazil", need_remote=True, need_employer=True)]
+        sources, unavailable = employer.research(posting, "Brazil", need_remote=True, need_employer=True)
+        return [source["url"] for source in sources], unavailable
 
-    assert find_sources() == [remote]
-    assert find_sources() == [headquarters, remote]
-    assert find_sources() == [headquarters, remote]
+    assert find_sources() == ([remote], True)
+    assert find_sources() == ([headquarters, remote], False)
+    assert find_sources() == ([headquarters, remote], False)
     assert calls == [True, False, True]
 
 
@@ -137,7 +137,8 @@ def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch
         return {"results": [{"url": official, "text": "Headquarters evidence"}]}
 
     monkeypatch.setattr(employer.exa_client, "post", search)
-    sources = employer.research(posting, "Brazil", need_remote=False, need_employer=True)
+    sources, unavailable = employer.research(posting, "Brazil", need_remote=False, need_employer=True)
+    assert not unavailable
     assert [source["url"] for source in sources] == [official]
 
 

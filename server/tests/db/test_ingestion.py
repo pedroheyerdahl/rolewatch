@@ -290,7 +290,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     if quota:
         monkeypatch.setenv("EXA_API_KEY", "stub")
-        research = Mock(return_value=[{"url": "https://example.test/careers", "text": "We hire in Brazil."}])
+        research = Mock(return_value=(({"url": "https://example.test/careers", "text": "We hire in Brazil."},), False))
         monkeypatch.setattr(graph, "research", research)
         if quota == "workspace":
             monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
