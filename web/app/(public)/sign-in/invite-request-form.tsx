@@ -29,7 +29,7 @@ export function InviteRequestForm({
   return (
     <form action={submit} className="invite-request-form">
       <label>
-        Google account email{' '}
+        Email address{' '}
         <input
           type="email"
           name="email"

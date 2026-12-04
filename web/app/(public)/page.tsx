@@ -17,6 +17,7 @@ export default async function Landing() {
   const pilot = pilotEnabled();
   const session = pilot ? await withAuth() : null;
   const openSignup = openSignupEnabled();
+  const signupPath = '/sign-in?mode=register';
   const destination = pilot && !session?.user ? '/sign-in' : '/app';
 
   return (
@@ -43,7 +44,7 @@ export default async function Landing() {
                 Sign in
               </Link>
               {openSignup && (
-                <Link className="button-link" href="/sign-in">
+                <Link className="button-link" href={signupPath}>
                   Sign up
                 </Link>
               )}
@@ -65,7 +66,10 @@ export default async function Landing() {
                 Rolewatch’s AI runs a deep, adaptive search to find and screen openings, so you can
                 focus on applying to the roles that fit you best.
               </p>
-              <a className="button-link" href={destination}>
+              <a
+                className="button-link"
+                href={openSignup && destination === '/sign-in' ? signupPath : destination}
+              >
                 Find my matches
               </a>
               {pilot && (
