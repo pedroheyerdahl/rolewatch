@@ -170,6 +170,10 @@ the new version and records whether cancelled searches finished collection.
 Version 10 records preferred-company search attempts in daily usage and
 Greenhouse pay detail reads on each run. Existing screening counts carry forward.
 
+For version 11, stop the previous worker before migrating and start the updated
+worker after the upgrade. The migration corrects saved work-arrangement
+exclusions so profile-only edits can reuse them without another model call.
+
 Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades
 before removing tables, columns, or values.

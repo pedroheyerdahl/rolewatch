@@ -39,6 +39,7 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v8.sql",
     MIGRATIONS_DIR / "schema_v9.sql",
     MIGRATIONS_DIR / "schema_v10.sql",
+    MIGRATIONS_DIR / "schema_v11.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 SCREENING_PAUSE_READY_LOCK = 111920
