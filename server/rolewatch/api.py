@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 from .telemetry import context, event, stage
-from . import resume, screening_runs
+from . import application_stats, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, workos_config
 from .boards import watchable_board
 from .config import (DAILY_SCREENING_CALLS, model_configured, open_signup_cap,
@@ -647,6 +647,49 @@ def application(job_id: str, request: ApplicationRequest):
                 raise HTTPException(409, "Job status changed. Review the current status and try again.")
         event_id = record_status(conn, job_id, request.status, **stage)
     return {"status": request.status, "event_id": event_id}
+
+
+@app.get("/api/stats/applications")
+def application_report(days: application_stats.Days = "90"):
+    with db() as conn:
+        return application_stats.application_report(conn, days)
+
+
+@app.get("/api/stats/skills")
+def skill_report(days: application_stats.Days = "90"):
+    with db() as conn:
+        return application_stats.skill_report(conn, days)
+
+
+@app.post("/api/stats/skills")
+def analyze_application_skills(days: application_stats.Days = "90"):
+    with application_stats.skill_analysis_lock() as acquired:
+        if not acquired:
+            raise HTTPException(409, "Skill analysis is already running. Try again when it finishes.")
+        with db() as conn:
+            facts, missing, fingerprint = application_stats.skill_profile(conn)
+            pending = application_stats.pending_postings(conn, days, fingerprint)
+        jobs = pending[:application_stats.BATCH_SIZE]
+        if not jobs:
+            return {"saved": 0, "more": False}
+        if not facts:
+            raise HTTPException(422, "Add saved experience in Profile before comparing skills.")
+        if not model_configured():
+            raise HTTPException(503, "Skill analysis is currently unavailable.")
+        try:
+            with stage("application_skills", provider="model"):
+                findings = application_stats.analyze_postings(jobs, facts, missing)
+        except (OpenAIError, ModelRefusalError, ValueError) as exc:
+            raise HTTPException(502, "Could not analyze these postings. Try again to continue.") from exc
+        with db() as conn:
+            saved = application_stats.save_skill_results(conn, jobs, fingerprint, findings)
+    if saved < len(findings):
+        error = "Applications or profile evidence changed. Try again to continue."
+    elif len(findings) < len(jobs):
+        error = "Some posting evidence could not be verified. Try again to continue."
+    else:
+        return {"saved": saved, "more": len(pending) > len(jobs)}
+    return {"saved": saved, "more": False, "analysis_error": error}
 
 
 @app.post("/api/runs", status_code=202)

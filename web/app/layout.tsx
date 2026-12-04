@@ -3,6 +3,7 @@ import '../components/workspace.css';
 import '../components/jobs.css';
 import '../components/settings.css';
 import '../components/pilot-admin.css';
+import '../components/stats.css';
 import { restoreBrowserPreferences } from '../lib/browser-preferences';
 import { QueryProvider } from '../components/query-provider';
 import type { Metadata } from 'next';

@@ -7,6 +7,7 @@ import { jobCountsQuery } from '../lib/api-client';
 import { PilotAdmin } from './pilot-admin';
 import { JobWorkspace } from './job-workspace';
 import { SearchRuns } from './search-runs';
+import { StatsTrends } from './stats-trends';
 import { ScreeningFeedback } from './screening-feedback';
 import { SearchPreferences } from './search-preferences';
 import { ProfileEditor } from './profile-workflow';
@@ -77,6 +78,8 @@ export default function Workspace({
           <JobWorkspace key={jobView.id} jobView={jobView} />
         ) : section === 'runs' ? (
           <SearchRuns />
+        ) : section === 'stats' ? (
+          <StatsTrends />
         ) : section === 'admin' ? (
           canAdmin ? (
             <PilotAdmin />
@@ -109,7 +112,7 @@ export default function Workspace({
           </header>
         )}
         {settingsTab && !guidedSetup && (
-          <nav className="settings-tabs" aria-label="Settings">
+          <nav className="workspace-tabs" aria-label="Settings">
             {SETTINGS_TABS.map(({ id, label }) => (
               <WorkspaceLink
                 key={id}

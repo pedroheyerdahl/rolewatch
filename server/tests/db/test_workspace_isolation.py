@@ -734,6 +734,12 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
     assert pilot_client.get(counts).status_code == 401
     assert pilot_client.get(counts, headers=alice).json()['totals']['applications'] == 2
     assert pilot_client.get(counts, headers=bob).json()['totals']['applications'] == 1
+    assert pilot_client.get('/api/stats/applications').status_code == 401
+    assert pilot_client.get('/api/stats/skills').status_code == 401
+    assert pilot_client.post('/api/stats/skills').status_code == 401
+    for headers, total in ((alice, 2), (bob, 1)):
+        assert pilot_client.get('/api/stats/applications', headers=headers).json()['applications'] == total
+        assert pilot_client.get('/api/stats/skills', headers=headers).json()['all']['applications'] == total
 
 
 def test_schedule_crud(pilot_client, pilot_accounts):
