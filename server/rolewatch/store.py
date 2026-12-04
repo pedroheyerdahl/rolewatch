@@ -46,16 +46,14 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v13.sql",
     MIGRATIONS_DIR / "schema_v14.sql",
     MIGRATIONS_DIR / "schema_v15.sql",
+    MIGRATIONS_DIR / "schema_v16.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
 SCREENING_PAUSE_READY_LOCK = 111920
 JOB_IDENTITY_LOCK = 111921
 WORKER_HANDOFF_LOCK = 111922
-# Preserve the marker used by assessments already deferred on PostgreSQL.
-SCREENING_BUDGET_DEFERRED = "Daily screening limit reached. Screening resumes at 00:00 UTC."
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
-SCREENING_CALLS_USED = f"COALESCE((SELECT used FROM screening_usage WHERE day={SCREENING_DAY}), 0)"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
 TRACKED_BOARD_RECHECK = "tracked"
@@ -843,9 +841,12 @@ def queue_assessment(conn, version, job_id, run_id, envelope):
 def profile_independent_exclusion(result):
     if not result or result.get("outcome") != "excluded" or result.get("reviewed_by_user"):
         return False
+    if "exclusion_basis" in result:
+        return result["exclusion_basis"] == "criteria"
+    # Results and checkpoints saved before the graph recorded the basis can still be reused.
     evidence = result.get("evidence") or []
     return bool(evidence) and (
-        result.get("primary_work") == "other"
+        (result.get("primary_work") == "other" and not any(item.get("fact_ids") for item in evidence))
         or result.get("screening_stage") == "eligibility"
         or result.get("pay_fit") == "below_minimum"
         or (result.get("location_scope") == "excluded" and evidence == [result.get("remote_evidence")])

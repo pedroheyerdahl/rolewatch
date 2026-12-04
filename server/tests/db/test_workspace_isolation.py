@@ -7,6 +7,7 @@ from psycopg.conninfo import make_conninfo
 from psycopg.errors import DivisionByZero, LockNotAvailable
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.checkpoint.serde.types import ERROR
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
@@ -658,13 +659,16 @@ def test_checkpoint_cleanup_preserves_results_and_resumable_threads(disposable_d
                     )
                     config = {'configurable': {'thread_id': version, 'checkpoint_ns': ''}}
                     checkpoint = empty_checkpoint()
-                    channel = 'input' if state == 'superseded' else 'evidence'
+                    channel = 'input' if version == 'startup-superseded' else 'assessment'
                     checkpoint['channel_values'][channel] = ['saved']
                     checkpoint['channel_versions'][channel] = 'v1'
-                    step = 2 if version == 'superseded' else -1
-                    saved = saver.put(config, checkpoint, {'source': 'input', 'step': step, 'parents': {}},
+                    if version in ('cancelled', 'superseded'):
+                        checkpoint['versions_seen']['gate'] = {'branch:to:gate': 'v1'}
+                    if version == 'superseded':
+                        checkpoint['versions_seen']['assess'] = {'branch:to:assess': 'v1'}
+                    saved = saver.put(config, checkpoint, {'source': 'loop', 'step': 1, 'parents': {}},
                                       {channel: 'v1'})
-                    saver.put_writes(saved, [(channel, ['pending'])], 'task')
+                    saver.put_writes(saved, [(ERROR if version == 'superseded' else channel, ['pending'])], 'task')
 
     def assert_threads(conn, expected):
         for table in ('checkpoints', 'checkpoint_blobs', 'checkpoint_writes'):
