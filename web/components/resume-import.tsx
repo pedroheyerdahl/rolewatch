@@ -19,6 +19,7 @@ const resumeAccept = Array.from(resumeTypes, ([extension, mime]) => `.${extensio
 const resumeSteps = ['Choose a file', 'Autofill profile', 'Review and save'];
 
 export function ResumeImport({
+  active,
   profile,
   preview,
   onPreviewChange,
@@ -33,6 +34,7 @@ export function ResumeImport({
   runAction,
   onImported,
 }: {
+  active: boolean;
   profile: Profile;
   preview: ResumeReview | null;
   onPreviewChange: (value: ResumeReview | null) => void;
@@ -143,20 +145,22 @@ export function ResumeImport({
         </ol>
       )}
       {preview ? (
-        <ResumeReviewForm
-          preview={preview}
-          onChange={onPreviewChange}
-          busy={busy}
-          saving={busy && action === 'resume-save'}
-          resumeError={resumeError}
-          hasResume={!!profile.resume}
-          onSave={() => runAction({ section: 'resume-save', perform: () => saveImport(preview) })}
-          onCancel={() => {
-            resetAction();
-            onPreviewChange(null);
-            resumeHeading.current?.focus();
-          }}
-        />
+        active && (
+          <ResumeReviewForm
+            preview={preview}
+            onChange={onPreviewChange}
+            busy={busy}
+            saving={busy && action === 'resume-save'}
+            resumeError={resumeError}
+            hasResume={!!profile.resume}
+            onSave={() => runAction({ section: 'resume-save', perform: () => saveImport(preview) })}
+            onCancel={() => {
+              resetAction();
+              onPreviewChange(null);
+              resumeHeading.current?.focus();
+            }}
+          />
+        )
       ) : (
         <>
           <p id="resume-upload-help">

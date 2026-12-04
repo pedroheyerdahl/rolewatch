@@ -213,9 +213,14 @@ def resume_record_id(section, row):
     return section + "-" + digest("\0".join(row.get(field, "").casefold() for field in fields))[:24]
 
 
+def _fact_key(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
 def profile_facts(profile):
     facts = [fact for fact in profile["facts"] if not fact["id"].startswith(("work-", "credential-"))]
-    seen = {fact["text"].casefold() for fact in facts}
+    skills = {fact["text"].casefold() for fact in facts if fact["id"].startswith("skill-")}
+    seen = set(skills)
     work = (("work", role["id"], text.strip()) for role in profile.get("work_history", [])
             for text in role["responsibilities"])
     work_details = (("work", role["id"], "Work: " + " · ".join(
@@ -227,12 +232,19 @@ def profile_facts(profile):
         for field, label in (("education", "Education"), ("certifications", "Certification"))
         for row in profile.get(field, []) if row["name"].strip()
     )
+    structured = []
     for prefix, source, text in chain(work_details, work, credentials):
         key = text.casefold()
         if text and key not in seen:
-            facts.append({"id": prefix + "-" + digest(source + "\0" + key)[:24], "text": text})
+            structured.append({"id": prefix + "-" + digest(source + "\0" + key)[:24], "text": text})
             seen.add(key)
-    return facts
+    if all(fact["id"].startswith("skill-") for fact in facts):
+        return facts + structured
+    covered = {_fact_key(text) for text in seen}
+    covered.update(_fact_key(skill).removeprefix("skill: ") for skill in skills)
+    return [
+        fact for fact in facts if fact["id"].startswith("skill-") or _fact_key(fact["text"]) not in covered
+    ] + structured
 
 
 def preview(profile: dict, text: str, filename: str) -> dict:
@@ -299,7 +311,7 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
                            for source in requested.work_source_quotes.get(role_id, []))
 
     facts = {}
-    for existing in profile["facts"]:
+    for existing in profile_facts(profile):
         key = existing["id"]
         old = old_entries.get(key)
         if old and existing["text"] == old.get("suggested_text", old["source"]):
@@ -307,13 +319,12 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
             if any(previous_source in source for source in grouped_sources):
                 continue
         facts[key] = existing
-    evidence = [row for row in profile.get("resume_evidence", []) if row["id"] in facts]
     if requested.skills is not None or requested.dismissed_skills:
         dismissed = {f"Skill: {' '.join(skill.split())}".casefold() for skill in requested.dismissed_skills}
         for key, fact in list(facts.items()):
             if key.startswith("skill-resume-") and (requested.skills is not None or fact["text"].casefold() in dismissed):
                 del facts[key]
-        seen = {fact["text"].casefold() for fact in facts.values()}
+        seen = {fact["text"].casefold() for fact in facts.values() if fact["id"].startswith("skill-")}
         for skill in requested.skills or ():
             skill = " ".join(skill.split())
             if not skill or len(skill) > 100:
@@ -322,6 +333,10 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
             if text.casefold() not in seen:
                 facts["skill-resume-" + digest(skill.casefold())[:24]] = {"id": "skill-resume-" + digest(skill.casefold())[:24], "text": text}
                 seen.add(text.casefold())
+    saved = {**profile, **structured, "facts": list(facts.values())}
+    saved["facts"] = profile_facts(saved)
+    fact_ids = {fact["id"] for fact in saved["facts"]}
+    evidence = [row for row in profile.get("resume_evidence", []) if row["id"] in fact_ids]
     metadata = {"filename": safe_name(requested.filename), "imported_at": imported_at, "count": len(evidence)}
     if fingerprints:
         roles = structured.get("work_history", profile.get("work_history", []))
@@ -329,7 +344,4 @@ def merge(profile: dict, requested: ResumeImport, imported_at: str) -> dict:
     languages = sorted(set(profile["languages"]) | {value.casefold() for value in (requested.languages or [])})
     if len(languages) > 20:
         raise ValueError("Keep at most 20 languages.")
-    saved = {**profile, **structured, "facts": list(facts.values()), "languages": languages, "resume_evidence": evidence,
-             "resume": metadata}
-    saved["facts"] = profile_facts(saved)
-    return saved
+    return {**saved, "languages": languages, "resume_evidence": evidence, "resume": metadata}

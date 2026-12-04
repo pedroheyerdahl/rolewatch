@@ -1111,7 +1111,8 @@ def public_profile(data):
 @app.get("/api/profile")
 def profile():
     with db() as conn:
-        return public_profile(profile_data(conn))
+        saved = profile_data(conn)
+        return public_profile({**saved, "facts": resume.profile_facts(saved)})
 
 
 @app.put("/api/profile")
@@ -1119,12 +1120,17 @@ def update_profile(profile: Profile):
     languages = sorted({language.strip().casefold() for language in profile.languages if language.strip()})
     with db() as conn:
         old = profile_data(conn, lock=True)
+        active_ids = {fact["id"] for fact in resume.profile_facts(old)}
+        retired = {(fact["id"], fact["text"]) for fact in old["facts"] if fact["id"] not in active_ids}
         saved = {**old, "facts": profile.model_dump()["facts"], "languages": languages}
         for key in ("work_history", "education", "certifications"):
             rows = getattr(profile, key)
             if rows is not None:
                 saved[key] = [row.model_dump() for row in rows]
         saved["facts"] = resume.profile_facts(saved)
+        # An older client can resubmit a duplicate after editing its structured source.
+        if any((fact["id"], fact["text"]) in retired for fact in saved["facts"]):
+            raise HTTPException(409, "Refresh Profile and apply your edits again to update older screening notes.")
         update_skill_gaps(saved, profile.missing_skills)
         save_profile(conn, saved)
     return public_profile(saved)
