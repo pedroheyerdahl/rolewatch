@@ -2,10 +2,10 @@
 
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { api, send } from './api-client';
-import { pluralize } from './pluralize';
-import { RUN_PHASES } from './run-state';
-import type { Run } from './types';
+import { api, send } from '../lib/api-client';
+import { pluralize } from '../lib/pluralize';
+import { RUN_PHASES } from '../lib/run-state';
+import type { Run } from '../lib/types';
 import { RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 

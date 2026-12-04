@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { apiQuery } from './api-client';
+import { apiQuery } from '../lib/api-client';
 import { JobFacts, StatusBadge } from './job-card';
-import { restoreReasons, skipReasons } from './screening-reasons';
+import { restoreReasons, skipReasons } from '../lib/screening-reasons';
 import { WorkspaceIcon } from './workspace-icon';
 import {
   APPLICATION_STAGES,
@@ -18,8 +18,8 @@ import {
   type ApplicationStatus,
   type ClosedApplicationStatus,
   type JobStatus,
-} from './job-status';
-import type { Evidence, JobDetail } from './types';
+} from '../lib/job-status';
+import type { Evidence, JobDetail } from '../lib/types';
 import { EvidenceQuote } from './evidence-quote';
 import { RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';

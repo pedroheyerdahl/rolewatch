@@ -4,8 +4,8 @@ import {
   jobStatusLabel,
   NOT_APPLIED,
   SUBMITTED,
-} from './job-status';
-import type { JobRow } from './types';
+} from '../lib/job-status';
+import type { JobRow } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
 
 const yearOnly = { year: 'numeric' } as const;

@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { api, send } from './api-client';
+import { api, send } from '../lib/api-client';
 import { Chip } from './input-controls';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
-import type { ParsedResume, Profile } from './types';
+import type { ParsedResume, Profile } from '../lib/types';
 import { SavedNotice } from './workflow-feedback';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
 

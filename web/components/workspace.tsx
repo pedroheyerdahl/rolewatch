@@ -3,7 +3,7 @@
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { jobCountsQuery } from './api-client';
+import { jobCountsQuery } from '../lib/api-client';
 import { PilotAdmin } from './pilot-admin';
 import { JobWorkspace } from './job-workspace';
 import { ScreeningFeedback } from './screening-feedback';

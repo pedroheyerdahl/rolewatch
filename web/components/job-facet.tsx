@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { toggleValue } from './input-controls';
 import { Popup } from './popup';
-import type { JobFacetOption } from './types';
+import type { JobFacetOption } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
 
 export function JobFacet({

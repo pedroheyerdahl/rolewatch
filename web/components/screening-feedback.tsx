@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { apiQuery } from './api-client';
+import { apiQuery } from '../lib/api-client';
 import { EvidenceQuote } from './evidence-quote';
-import { pluralize } from './pluralize';
+import { pluralize } from '../lib/pluralize';
 import { RetryAlert } from './workflow-feedback';
-import { restoreReasons, skipReasons } from './screening-reasons';
-import type { FeedbackEntry } from './types';
+import { restoreReasons, skipReasons } from '../lib/screening-reasons';
+import type { FeedbackEntry } from '../lib/types';
 
 const reasonLabels: Record<string, string> = { ...skipReasons, ...restoreReasons };
 

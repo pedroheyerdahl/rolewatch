@@ -1,6 +1,6 @@
-import { pluralize } from './pluralize';
-import { RUN_PHASES, waitsForScreeningBudget } from './run-state';
-import type { Run } from './types';
+import { pluralize } from '../lib/pluralize';
+import { RUN_PHASES, waitsForScreeningBudget } from '../lib/run-state';
+import type { Run } from '../lib/types';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
 
 const sourceFailureLabels = {

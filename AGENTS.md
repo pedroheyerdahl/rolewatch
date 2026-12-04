@@ -11,13 +11,14 @@ deploys, migrations, backfills, or restores, read
 Read [Product context](PRODUCT.md) for who Rolewatch serves and how it helps
 them. For changes to the web interface, read [Frontend design](DESIGN.md).
 
-- Inbox and settings UI live in `web/app/`. API behavior starts in
+- Web routes live in `web/app/`. Shared web UI and helpers live in
+  `web/components/` and `web/lib/`. API behavior starts in
   `server/rolewatch/api.py`.
 - Collection, discovery, and assessment start in `collector.py`, `discovery.py`,
   and `graph.py` under `server/rolewatch/`.
 - Persistence and recovery start in `server/rolewatch/store.py` and
   `server/rolewatch/worker.py`. `WORKSPACE_MIGRATIONS` in `store.py` lists the
-  schema migrations.
+  files in `server/rolewatch/migrations/` in upgrade order.
 
 ## Design and Implementation
 

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { Run } from '../app/types';
+import type { Run } from '../lib/types';
 import { emptyMetadata, mockBrowse, mockLatestRun, pollingJob, runSummary } from './responses.mjs';
 
 test('cancelling a collecting run updates Search runs and hides Cancel', async ({ page }) => {

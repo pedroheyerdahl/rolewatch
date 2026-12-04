@@ -1,6 +1,6 @@
-import { workspaceHref } from '../workspace-link';
+import { workspaceHref } from '../../components/workspace-link';
 import { notFound, redirect } from 'next/navigation';
-import { pilotEnabled } from '../../auth-mode';
+import { pilotEnabled } from '../../lib/auth-mode';
 
 export const dynamic = 'force-dynamic';
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { SearchPreferencesData } from './types';
+import type { SearchPreferencesData } from '../lib/types';
 
 const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency' });
 const currencies = Intl.supportedValuesOf('currency');

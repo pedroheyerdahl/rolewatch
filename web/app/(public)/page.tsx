@@ -1,7 +1,7 @@
 import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { openSignupEnabled, pilotEnabled } from '../../auth-mode';
+import { openSignupEnabled, pilotEnabled } from '../../lib/auth-mode';
 import LandingDotOrbit from './landing-dot-orbit';
 import { SearchFlowMotion, Walkthrough } from './landing-playback';
 import './landing.css';

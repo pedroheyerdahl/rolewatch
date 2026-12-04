@@ -1,10 +1,10 @@
 import './styles.css';
-import './workspace.css';
-import './jobs.css';
-import './settings.css';
-import './pilot-admin.css';
-import { restoreAppearance } from './browser-theme';
-import { QueryProvider } from './query-provider';
+import '../components/workspace.css';
+import '../components/jobs.css';
+import '../components/settings.css';
+import '../components/pilot-admin.css';
+import { restoreAppearance } from '../lib/browser-theme';
+import { QueryProvider } from '../components/query-provider';
 import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'Rolewatch',

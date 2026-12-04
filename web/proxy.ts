@@ -1,6 +1,6 @@
 import { authkit, handleAuthkitProxy } from '@workos-inc/authkit-nextjs';
 import { type NextRequest, NextResponse } from 'next/server';
-import { pilotCallback, pilotEnabled } from './auth-mode';
+import { pilotCallback, pilotEnabled } from './lib/auth-mode';
 
 const WORKSPACE_QUERY_KEYS = [
   'view',
