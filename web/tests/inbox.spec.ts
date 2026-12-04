@@ -223,6 +223,10 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   await expect(page).toHaveURL(/view=profile/);
   await page.goForward();
   await expect(page).toHaveURL(/view=criteria/);
+  const collapse = page.getByRole('button', { name: 'Collapse navigation' });
+  const expand = page.getByRole('button', { name: 'Expand navigation' });
+  await collapse.press('Enter');
+  await expect(expand).toBeFocused();
   const history = load('/api/runs');
   const searchRuns = nav.getByRole('link', { name: 'Search runs', exact: true });
   await searchRuns.click();
@@ -230,6 +234,17 @@ test('workspace navigation only loads data shown in the destination', async ({ p
   await expect(searchRuns).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'Search runs' })).toBeVisible();
   expect(requested.some((url) => url.searchParams.has('_rsc'))).toBe(false);
+
+  const scripts = '**/_next/static/**/*.js';
+  await page.route(scripts, (route) => route.abort());
+  await page.reload();
+  await expect(page.locator('.app-sidebar')).toHaveCSS('width', '64px');
+  await page.unroute(scripts);
+  await page.reload();
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
+  await expand.click();
+  await page.reload();
+  await expect(collapse).toHaveAttribute('aria-expanded', 'true');
 });
 
 test('returning to the inbox refreshes auto-opened job details', async ({ page }) => {

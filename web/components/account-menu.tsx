@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { appearanceKey, appearanceModes, type Appearance } from '../lib/browser-theme';
+import { appearanceKey, appearanceModes, type Appearance } from '../lib/browser-preferences';
 import { Popup } from './popup';
 import { WorkspaceIcon } from './workspace-icon';
 

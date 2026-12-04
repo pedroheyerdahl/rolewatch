@@ -68,9 +68,24 @@ export function SearchRuns() {
       }
     />
   );
+  // Keep rows in one keyed list so polling can move the latest search without recreating its disclosure.
+  const runRows = recentRuns.map((run) => runCard(run));
+  if (latestSearch && runs) {
+    if (runRows.length) {
+      runRows.unshift(
+        <h2 key="recent-runs-heading" className="run-history-label">
+          Recent runs
+        </h2>,
+      );
+    }
+    const earlierPending = runs
+      .slice(runs.indexOf(latestSearch) + 1)
+      .reduce((count, run) => count + run.pending_assessments, 0);
+    runRows.unshift(runCard(latestSearch, earlierPending));
+  }
   return (
     <>
-      <header className="app-toolbar">
+      <header className="app-toolbar runs-toolbar">
         <div>
           <h1>Search runs</h1>
         </div>
@@ -108,17 +123,7 @@ export function SearchRuns() {
         </div>
         {historyQuery.isPending && !historyQuery.error && <p role="status">Loading search runs…</p>}
         {runs?.length === 0 && <p className="panel">No searches yet.</p>}
-        {latestSearch &&
-          runCard(
-            latestSearch,
-            runs
-              ?.slice(runs.indexOf(latestSearch) + 1)
-              .reduce((count, run) => count + run.pending_assessments, 0),
-          )}
-        {latestSearch && recentRuns.length > 0 && (
-          <h2 className="run-history-label">Recent runs</h2>
-        )}
-        {recentRuns.map((run) => runCard(run))}
+        {runRows}
       </section>
     </>
   );

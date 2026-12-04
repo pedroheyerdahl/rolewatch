@@ -7,8 +7,11 @@ export const appearanceModes = [
 export type Appearance = (typeof appearanceModes)[number]['value'];
 
 export const appearanceKey = 'rolewatch-appearance';
+export const sidebarPreferenceKey = 'rolewatch.workspace.navigation';
 
-export const restoreAppearance = `try {
+export const restoreBrowserPreferences = `try {
   const appearance = localStorage.getItem(${JSON.stringify(appearanceKey)});
   if (appearance === 'light' || appearance === 'dark') document.documentElement.dataset.appearance = appearance;
+  const sidebar = localStorage.getItem(${JSON.stringify(sidebarPreferenceKey)});
+  if (sidebar === 'collapsed') document.documentElement.setAttribute('data-sidebar-collapsed', '');
 } catch {}`;
