@@ -476,9 +476,11 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
   const activeInboxRunId = runSummary?.active_run_id;
   const secondarySearch = filtered || !!jobs?.length;
   const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
-  const showFirstSearch =
-    onboarding && !onboarding.hidden && !onboarding.search_completed && jobs !== null;
-  const firstSearchOwnsInbox = showFirstSearch && jobs?.length === 0 && !filtered && !notice;
+  const needsFirstSearch = onboarding && !onboarding.hidden && !onboarding.search_completed;
+  const showFirstSearch = needsFirstSearch && jobs !== null;
+  const firstSearchOwnsInbox = showFirstSearch && jobs?.length === 0 && !filtered;
+  const checkingFirstSearch =
+    runView === 'review' && !filtered && (!summaryLoaded || (needsFirstSearch && jobs === null));
   const activity = activeSearch ? 'Search in progress' : watching ? 'Updates in progress' : '';
   const caughtUp = summaryQuery.isSuccess && !activity;
   const emptyInboxTitle = activity
@@ -523,7 +525,7 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
               <button
                 id="run-search"
                 className={secondarySearch ? 'quiet' : undefined}
-                disabled={busy || !!activeSearch}
+                disabled={busy || !!activeSearch || checkingFirstSearch}
                 onClick={search}
               >
                 Run search
@@ -570,13 +572,12 @@ export function JobWorkspace({ jobView }: { jobView: (typeof JOB_VIEWS)[number] 
           status={onboarding}
           phase={latest?.phase}
           busy={busy}
-          searching={!!activeSearch}
           onRun={search}
           onDismiss={dismissFirstSearch}
         />
       )}
 
-      {!firstSearchOwnsInbox && (
+      {(!firstSearchOwnsInbox || notice) && (
         <>
           <div className="jobs-filters" role="group" aria-label="Filter jobs">
             <form

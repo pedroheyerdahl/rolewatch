@@ -1,3 +1,4 @@
+import { ACTIVE_RUN_PHASES } from '../lib/run-state';
 import type { OnboardingStatus, Run } from '../lib/types';
 import { WorkspaceIcon } from './workspace-icon';
 import { WorkspaceLink, workspaceHref } from './workspace-link';
@@ -8,18 +9,18 @@ export function FirstSearch({
   status,
   phase,
   busy,
-  searching,
   onRun,
   onDismiss,
 }: {
   status: OnboardingStatus;
   phase?: Run['phase'];
   busy: boolean;
-  searching: boolean;
   onRun: () => void;
   onDismiss: () => void;
 }) {
-  const step = searching ? 2 : !status.has_evidence ? 0 : !status.brief_saved ? 1 : 2;
+  const paused = phase === 'paused';
+  const searchInProgress = phase !== undefined && (paused || ACTIVE_RUN_PHASES.includes(phase));
+  const step = searchInProgress ? 2 : !status.has_evidence ? 0 : !status.brief_saved ? 1 : 2;
   const retryMessage =
     phase === 'error'
       ? 'Your first search couldn’t finish.'
@@ -47,12 +48,19 @@ export function FirstSearch({
         })}
       </ol>
       <div className="first-search-next">
-        {searching ? (
+        {searchInProgress ? (
           <>
-            <h3 aria-live="polite">Your first search is running</h3>
-            <p>Openings will appear here as Rolewatch checks their location, pay, and fit.</p>
-            <WorkspaceLink className="button-link quiet" href={workspaceHref('runs')}>
-              View search progress
+            <h3 aria-live="polite">Your first search is {paused ? 'paused' : 'running'}</h3>
+            <p>
+              {paused
+                ? 'You can resume screening or cancel this run.'
+                : 'Openings will appear here as Rolewatch checks their location, pay, and fit.'}
+            </p>
+            <WorkspaceLink
+              className={paused ? 'button-link' : 'button-link quiet'}
+              href={workspaceHref('runs')}
+            >
+              {paused ? 'View Search runs' : 'View search progress'}
             </WorkspaceLink>
           </>
         ) : step === 0 ? (

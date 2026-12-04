@@ -24,7 +24,12 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
     });
   });
   const currentJob = () => ({ ...job, status: skipped ? 'Decided not to apply' : job.status });
-  await mockLatestRun(page, () => runSummary(false));
+  const summary = runSummary(false);
+  await mockLatestRun(page, () => ({
+    ...summary,
+    latest_search: { ...summary.latest, phase: 'paused' },
+    onboarding: { brief_saved: true, has_evidence: true, search_completed: false, hidden: false },
+  }));
   await page.route('**/api/jobs/browse?*', (route) => {
     const viewingSkipped = new URL(route.request().url()).searchParams.get('queue') === 'skipped';
     return route.fulfill({
@@ -89,7 +94,8 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
     .selectOption({ label: 'Outside target levels' });
   await dialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(moved).toBeVisible();
-  await page.getByRole('button', { name: 'Run search', exact: true }).focus();
+  await expect(page.getByRole('button', { name: 'Run search', exact: true })).toHaveCount(0);
+  await page.getByRole('link', { name: 'View Search runs' }).focus();
   await page.clock.fastForward(10_000);
   await expect(moved).toHaveCount(0);
 

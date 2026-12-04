@@ -1,5 +1,12 @@
-import { expect, test } from '@playwright/test';
-import { mockBrowse, browseResponse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
+import { expect, test, type Route } from '@playwright/test';
+import {
+  mockBrowse,
+  mockLatestRun,
+  browseResponse,
+  emptyMetadata,
+  pollingJob,
+  runSummary,
+} from './responses.mjs';
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
@@ -151,6 +158,70 @@ test(
     await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
   },
 );
+
+test('opens controls for a paused first search from the empty inbox', async ({ page }) => {
+  const summary = runSummary(true);
+  const run = {
+    ...summary.latest,
+    id: 'first-search',
+    kind: 'search',
+    phase: 'paused',
+    matches: 0,
+    waiting_for_review: 0,
+    failed_assessments: 0,
+    pending_assessments: 1,
+    source_checks: 1,
+    new_versions: 1,
+    source_failures: [],
+  };
+  await mockLatestRun(page, () => ({
+    ...summary,
+    latest: run,
+    latest_search: run,
+    active_run_id: null,
+    onboarding: { brief_saved: true, has_evidence: true, search_completed: false, hidden: false },
+  }));
+  let newSearches = 0;
+  await page.route('**/api/runs', (route) => {
+    if (route.request().method() === 'POST') newSearches++;
+    return route.fulfill({ json: [run] });
+  });
+
+  const runSearch = page.getByRole('button', { name: 'Run search', exact: true });
+  for (const [endpoint, loadedText] of [
+    ['runs/latest', 'No jobs to review'],
+    ['jobs/browse', 'Updates in progress'],
+  ]) {
+    const path = `**/api/${endpoint}?*`;
+    const response = Promise.withResolvers<void>();
+    const delay = async (route: Route) => {
+      await response.promise;
+      await route.fallback();
+    };
+    await page.route(path, delay);
+    try {
+      await page.goto('/app');
+      await expect(page.getByText(loadedText, { exact: true })).toBeVisible();
+      await expect(runSearch, `Run search while ${endpoint} loads`).toBeDisabled();
+    } finally {
+      response.resolve();
+      await page.unroute(path, delay);
+    }
+  }
+
+  const checklist = page.getByRole('region', { name: 'Find your first roles' });
+  await expect(
+    checklist.getByRole('heading', { name: 'Your first search is paused' }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Run (first )?search$/ })).toHaveCount(0);
+  await checklist.getByRole('link', { name: 'View Search runs' }).click();
+  await expect(page).toHaveURL('/app?view=runs');
+  const progress = page.getByRole('region', { name: 'Search progress' });
+  await expect(progress.getByRole('button', { name: 'Resume screening' })).toBeEnabled();
+  await expect(progress.getByRole('button', { name: 'Cancel run' })).toBeEnabled();
+  await expect(runSearch).toBeEnabled();
+  expect(newSearches).toBe(0);
+});
 
 test('clears filters when the inbox has no matches', async ({ page }) => {
   await page.goto('/app?q=filtered');
