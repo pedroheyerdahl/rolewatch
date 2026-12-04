@@ -562,14 +562,17 @@ def test_automatic_board_verification_resumes_from_pending_leads(search_stack, m
 
 
 def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(search_stack, monkeypatch, conn):
-    import json
     from threading import Barrier
-    from types import SimpleNamespace
 
     client, _ = search_stack
     run = start_search(client, conn)
     barrier = Barrier(2, timeout=5)
     calls = []
+    previous = [
+        {"id": f"agent:step:{index:02}", "state": "ok",
+         "searches": [{"query": f"Previous search {index}", "domains": [], "seen": 0}]}
+        for index in range(8)
+    ]
 
     def search(query, *, open_web, **_):
         calls.append((query, open_web))
@@ -580,7 +583,7 @@ def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(sea
 
     def decide(messages):
         data = json.loads(messages[-1][1])
-        if len(data["previous_searches"]) > 1:
+        if len(data["previous_searches"]) > len(previous):
             raise RuntimeError("Worker interrupted")
         return discovery.DiscoveryStep(queries=[
             discovery.DiscoveryQuery(scope="boards", query="Remote data platform roles"),
@@ -593,28 +596,31 @@ def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(sea
 
     monkeypatch.setattr(exa, "search", search)
     set_agent(decide)
-    previous = {"id": "agent:step:00", "state": "ok",
-                "searches": [{"query": "Previous search", "domains": [], "seen": 0}]}
+    run = conn.execute("UPDATE runs SET sources=%s WHERE id=%s RETURNING *", (Jsonb(previous), run["id"])).fetchone()
     with pytest.raises(RuntimeError, match="Worker interrupted"):
-        discovery.run_search_agent(run["id"], [previous])
+        worker.process_run(run)
 
-    saved = conn.execute("SELECT sources FROM runs WHERE id=%s", (run["id"],)).fetchone()["sources"]
+    saved = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
     assert sorted(calls) == [("Remote data infrastructure roles", True), ("Remote data platform roles", False)]
     assert conn.execute("SELECT count(*) AS n FROM discovery_leads WHERE run_id=%s",
                         (run["id"],)).fetchone()["n"] == 2
 
     def finish(messages):
         data = json.loads(messages[-1][1])
-        assert data["searches_left"] == 5
-        assert [(s["query"], s["seen"], s["error"]) for s in data["previous_searches"]] == [
-            ("Previous search", 0, None),
+        assert data["searches_left"] == 14
+        assert [s["query"] for s in data["previous_searches"][:-2]] == [
+            receipt["searches"][0]["query"] for receipt in previous
+        ]
+        assert [(s["query"], s["seen"], s["error"]) for s in data["previous_searches"][-2:]] == [
             ("Remote data platform roles", 2, None),
             ("Remote data infrastructure roles", 0, "Exa search timed out"),
         ]
         return discovery.DiscoveryStep(queries=[], inspect=[])
 
+    finish = Mock(wraps=finish)
     set_agent(finish)
-    discovery.run_search_agent(run["id"], saved)
+    worker.process_run(saved)
+    finish.assert_called_once()
     assert len(calls) == 2
 
 

@@ -40,8 +40,8 @@ Pending board postings are verified automatically in a batch after
 the search steps. Use their titles and excerpts to refine queries.
 Use inspections for careers indexes, employer sites, reposts with plausible original links,
 Hacker News leads, and Jobgether matches. The page reader can follow links and verify the actual publisher.
-Keep your queries broad across employers. Use the last searches and inspection states to change queries
-when results repeat or miss the intended work.
+Use the last searches and inspection states to find original postings for promising unresolved leads
+and search for wanted work that earlier queries missed. Treat repeated reposts as one lead.
 Work sought is defined by skills and avoid. Titles are search vocabulary only.
 Cover the different kinds of wanted work and use role-specific, focused queries.
 Prefer current exact applications on job boards or an employer careers domain. If
