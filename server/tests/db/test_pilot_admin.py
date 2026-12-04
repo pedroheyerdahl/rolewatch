@@ -251,7 +251,7 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client,
     alice_id = store.workspace_id_for_subject("user_alice")
     bob_id = store.workspace_id_for_subject("user_bob")
     with store.bind_workspace(alice_id):
-        invoke_openai(model, [("human", "test")])
+        invoke_openai(model, "Test prompt", "test")
 
     def search(workspace_id):
         with store.bind_workspace(workspace_id):
@@ -266,7 +266,7 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client,
         allowed = dict(zip((alice_id, bob_id), pool.map(search, (alice_id, bob_id))))
     assert sum(allowed.values()) == len(exa_transport.requests) == 1
     with store.bind_workspace(bob_id), pytest.raises(PaidUsageLimit) as error:
-        invoke_openai(model, [("human", "test")])
+        invoke_openai(model, "Test prompt", "test")
     assert error.value.retry_at > datetime.now(timezone.utc)
 
     admin = pilot_client.get("/api/admin/workspaces", headers=alice).json()
@@ -284,7 +284,7 @@ def test_capped_signup_preserves_provider_capacity_for_other_workspaces(pilot_cl
     monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "3")
     monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "3")
     suggestions = {"parsed": {"titles": ["Data Engineer"], "work": ["Build data pipelines"]}}
-    monkeypatch.setattr(discovery, "reviewer", lambda *_: SimpleNamespace(invoke=lambda *_a, **_k: suggestions))
+    monkeypatch.setattr(discovery, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=lambda *_a, **_k: suggestions))
 
     def join(headers):
         assert pilot_client.get("/api/session", headers=headers).status_code == 200

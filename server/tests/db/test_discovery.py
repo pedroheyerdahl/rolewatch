@@ -66,8 +66,7 @@ def test_hacker_news_rechecks_a_verified_story_after_cancelled_screening(search_
             leads = json.loads(messages[-1][1])["leads"]
             return discovery.DiscoveryStep(queries=[], inspect=[item["id"] for item in leads if item["state"] == "candidate"])
 
-        monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k: SimpleNamespace(
-            with_structured_output=lambda _: SimpleNamespace(invoke=inspect_story)))
+        monkeypatch.setattr(discovery, "structured_model", lambda *_a, **_k: SimpleNamespace(invoke=inspect_story))
         monkeypatch.setattr(discovery_leads, "get_live_pages", live_pages)
     else:
         monkeypatch.delenv("EXA_API_KEY")
@@ -98,9 +97,8 @@ def test_uninspected_hacker_news_lead_returns_on_the_next_search(search_stack, m
         ] if 42 not in previous else []
 
     monkeypatch.setattr(discovery, "hacker_news", hacker_news)
-    monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k: SimpleNamespace(
-        with_structured_output=lambda _: SimpleNamespace(
-            invoke=lambda _: discovery.DiscoveryStep(queries=[], inspect=[]))))
+    monkeypatch.setattr(discovery, "structured_model", lambda *_: SimpleNamespace(
+        invoke=lambda _: discovery.DiscoveryStep(queries=[], inspect=[])))
     for _ in range(2):
         run = start_search(client, conn)
         worker.process_run(run)
@@ -212,7 +210,7 @@ def test_jobgether_lookup_failure_keeps_its_category_after_resume(search_stack, 
         raise exa_client.ExaError("Exa search timed out") from TimeoutError()
 
     monkeypatch.setattr(jobgether, "employer_leads", unavailable)
-    model = discovery.init_chat_model().with_structured_output(discovery.DiscoveryStep)
+    model = discovery.structured_model(config.SEARCH_MODEL, discovery.DiscoveryStep)
     decide = model.invoke
 
     def interrupt_after_first_lookup(messages):
@@ -221,9 +219,9 @@ def test_jobgether_lookup_failure_keeps_its_category_after_resume(search_stack, 
         return decide(messages)
 
     run = start_search(client, conn)
-    model_factory = SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=interrupt_after_first_lookup))
+    interrupted_model = SimpleNamespace(invoke=interrupt_after_first_lookup)
     with monkeypatch.context() as interrupted:
-        interrupted.setattr(discovery, "init_chat_model", lambda *args, **kwargs: model_factory)
+        interrupted.setattr(discovery, "structured_model", lambda *_: interrupted_model)
         with pytest.raises(RuntimeError, match="Worker interrupted"):
             worker.process_run(run)
 
@@ -245,12 +243,12 @@ def test_discovery_provider_failure_keeps_board_results_and_reports_source_issue
     else:
         error = error_type(request=request)
     model = Mock()
-    decide = model.with_structured_output.return_value.invoke
+    decide = model.invoke
     decide.side_effect = [
         discovery.DiscoveryStep(queries=[discovery.DiscoveryQuery(scope="boards", query="Remote AI jobs")], inspect=[]),
         error,
     ]
-    monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k: model)
+    monkeypatch.setattr(discovery, "structured_model", lambda *_a, **_k: model)
     client.post("/api/runs", json={"kind": "search"}).raise_for_status()
 
     assert worker.work_once(None)
@@ -267,9 +265,9 @@ def test_discovery_stops_when_model_repeats_a_query(search_stack, monkeypatch, c
     client, _ = search_stack
     query = discovery.DiscoveryQuery(scope="boards", query="Remote AI jobs")
     model = Mock()
-    decide = model.with_structured_output.return_value.invoke
+    decide = model.invoke
     decide.return_value = discovery.DiscoveryStep(queries=[query], inspect=[])
-    monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k: model)
+    monkeypatch.setattr(discovery, "structured_model", lambda *_a, **_k: model)
     run = start_search(client, conn)
 
     worker.process_run(run)
@@ -307,9 +305,9 @@ def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypa
                   (%s,'https://northshoredata.com/careers/2','Engineer','','agent:step:00','candidate')""",
                  (run["id"], pending, run["id"]))
     model = Mock()
-    decide = model.with_structured_output.return_value.invoke
+    decide = model.invoke
     decide.return_value = discovery.DiscoveryStep(queries=[], inspect=[1, 2], resolve_jobgether=[3, 4])
-    monkeypatch.setattr(discovery, "init_chat_model", lambda *args, **kwargs: model)
+    monkeypatch.setattr(discovery, "structured_model", lambda *args, **kwargs: model)
     monkeypatch.setattr(discovery, "DISCOVERY_MAX_INSPECTIONS", 2)
     monkeypatch.setattr(discovery, "DISCOVERY_MAX_JOBGETHER_LOOKUPS", 1)
     calls = []
@@ -539,7 +537,7 @@ def test_discovery_paths_share_one_read_per_board(search_stack, configure_prefer
     page = web_postings.LivePage(web_leads[0]["url"], f"[Open role]({linked})", "Careers")
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {page.url: page} if page.url in urls else {})
     findings = web_postings.Openings(openings=[], follow=[web_postings.PageLink(page=0, link=0)])
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: Mock(invoke=Mock(return_value=findings)))
+    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: Mock(invoke=Mock(return_value=findings)))
     run = start_search(client, conn)
     worker.process_run(run)
 
@@ -594,7 +592,7 @@ def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(sea
         return LEADS
 
     model = Mock()
-    decide = model.with_structured_output.return_value.invoke
+    decide = model.invoke
     decide.side_effect = [
         discovery.DiscoveryStep(queries=[
             discovery.DiscoveryQuery(scope="boards", query="Remote data platform roles"),
@@ -603,7 +601,7 @@ def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(sea
         RuntimeError("Worker interrupted"),
         discovery.DiscoveryStep(queries=[], inspect=[]),
     ]
-    monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k: model)
+    monkeypatch.setattr(discovery, "structured_model", lambda *_a, **_k: model)
     monkeypatch.setattr(exa, "search", search)
     run = conn.execute("UPDATE runs SET sources=%s WHERE id=%s RETURNING *", (Jsonb(previous), run["id"])).fetchone()
     with pytest.raises(RuntimeError, match="Worker interrupted"):
@@ -682,9 +680,9 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
                 for u in urls if u == alias or u in pages}
 
     monkeypatch.setattr(discovery_leads, "get_live_pages", fetch)
-    monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_k:
-                        SimpleNamespace(with_structured_output=lambda _: SimpleNamespace(invoke=decide)))
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read_pages))
+    monkeypatch.setattr(discovery, "structured_model", lambda *_a, **_k:
+                        SimpleNamespace(invoke=decide))
+    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(invoke=read_pages))
     run = start_search(client, conn)
     worker.process_run(run)
 
@@ -718,7 +716,7 @@ def test_fresh_careers_evidence_can_verify_a_previously_unverified_lead(search_s
         index: web_postings.LivePage(index, f"[Open job]({url})", "Careers | RetryFixture"),
         url: web_postings.LivePage(url, "RetryFixture. Build pipelines.", "Data Engineer | RetryFixture"),
     }
-    reader = web_postings.opening_reader(config.SEARCH_MODEL)
+    reader = web_postings.structured_model(config.SEARCH_MODEL, web_postings.Openings)
 
     def follow_index(messages):
         found = reader.invoke(messages)
@@ -727,7 +725,7 @@ def test_fresh_careers_evidence_can_verify_a_previously_unverified_lead(search_s
                         for i, page in enumerate(observed) if page["url"] == index]
         return found
 
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=follow_index))
+    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(invoke=follow_index))
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {u: pages[u] for u in urls})
     run_id = queue_discovery_leads(conn, url, index)
     discovery_leads.verify_web_leads(run_id, urls=[url])
@@ -749,7 +747,7 @@ def test_failed_follow_up_records_partial_crawl_and_keeps_verified_opening(searc
             f"[ATS opening]({POSTING['url']})",
             "Data Engineer | FollowFixture")
     fetch = employer_pages({url: page})
-    reader = web_postings.opening_reader(config.SEARCH_MODEL)
+    reader = web_postings.structured_model(config.SEARCH_MODEL, web_postings.Openings)
 
     def follow_index(messages):
         if any(page["url"] == follow for page in json.loads(messages[-1][1])["pages"]):
@@ -765,7 +763,7 @@ def test_failed_follow_up_records_partial_crawl_and_keeps_verified_opening(searc
             return {follow: web_postings.LivePage(follow, "Other openings", "Careers")}
         return fetch(urls)
 
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=follow_index))
+    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(invoke=follow_index))
     monkeypatch.setattr(discovery_leads, "get_live_pages", read)
     run_id = verify_discovery_leads(conn, url)
     states = {row["url"]: row["state"] for row in conn.execute(
@@ -808,8 +806,7 @@ def test_search_queries_an_employer_site_discovered_in_the_broad_pass(search_sta
         return discovery.DiscoveryStep(queries=[], inspect=[leads[posting]["id"]] if leads[posting]["state"] == "candidate" else [])
 
     monkeypatch.setattr(discovery, "DISCOVERY_MAX_SEARCHES", 2)
-    monkeypatch.setattr(discovery, "init_chat_model", lambda *_a, **_kw: SimpleNamespace(
-        with_structured_output=lambda _: SimpleNamespace(invoke=decide)))
+    monkeypatch.setattr(discovery, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=decide))
     monkeypatch.setattr(exa, "search", search)
     pages = {
         home: web_postings.LivePage(home, "Northshore Data builds software.", "Northshore Data"),

@@ -34,7 +34,7 @@ from .store import (POLICY, SCREENING_BUDGET_DEFERRED, SCREENING_CALLS_USED, SCR
                     record_status, require_workspace_schema,
                     reserve_screening_usage, saved_criteria, screening_profile, search_rule, settle_run,
                     version_posting)
-from .telemetry import context, event, failure_reason, source_failure_category, stage
+from .telemetry import ERROR_DETAIL_LIMIT, context, event, failure_reason, source_failure_category, stage
 
 MAX_ATTEMPTS = 3
 # Assessments wait on the model, so a few run at once.
@@ -222,7 +222,7 @@ def source_run(run):
             if failure is not None:
                 if not postings and not isinstance(failure, PartialBoardRead):
                     raise failure
-                receipt.update(state="partial", error=str(failure)[:300],
+                receipt.update(state="partial", error=str(failure)[:ERROR_DETAIL_LIMIT],
                                category=source_failure_category(failure_reason(failure)))
             receipt["seen"] = len(postings)
             title_filter = filters.get(source["id"])
@@ -265,7 +265,7 @@ def source_run(run):
             raise
         except Exception as exc:
             reason = failure_reason(exc)
-            receipt.update(state="error", seen=0, error=f"{type(exc).__name__}: {str(exc)[:300]}",
+            receipt.update(state="error", seen=0, error=f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}",
                            category=source_failure_category(reason))
             with db() as conn:
                 check_run_cancelled(conn, run["id"], lock=True)
@@ -418,7 +418,7 @@ def assess(task, graph):
             conn.execute(
                 """UPDATE assessments SET state=%s,error=%s,retry_at=now()+%s*interval '1 second'
                    WHERE version=%s AND state='running'""",
-                ("queued" if retry else "error", f"{type(exc).__name__}: {str(exc)[:300]}", delay, task["version"]),
+                ("queued" if retry else "error", f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}", delay, task["version"]),
             )
             if task["run_id"]:
                 settle_run(conn, task["run_id"])

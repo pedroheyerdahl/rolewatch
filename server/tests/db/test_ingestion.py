@@ -277,7 +277,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         "eligibility": {"remote": {"status": "unknown", "quote": None, "source": None},
                         "employer": {"country": None, "quote": None, "source": None}},
     }}
-    monkeypatch.setattr(graph, "reviewer", lambda *_: model)
+    monkeypatch.setattr(graph, "structured_model", lambda *_a, **_kw: model)
     screening = graph.build_graph(InMemorySaver())
     with ThreadPoolExecutor(max_workers=1) as pool:
         assert worker.work_once(pool, screening)
@@ -844,7 +844,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
     monkeypatch.setattr(worker, "collect", collector.collect)
-    monkeypatch.setattr(graph, "reviewer", lambda *_: SimpleNamespace(invoke=triage))
+    monkeypatch.setattr(graph, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=triage))
     monkeypatch.setenv("ROLEWATCH_JEV_SHADOW", "1")
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
     monkeypatch.setattr(jev, "read_response", lambda *_: pytest.fail("Workday refresh called Jev"))
@@ -879,7 +879,7 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
     postings = [known, new]
     monkeypatch.setattr(worker, "collect", lambda source: postings)
     reply = {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": [0, 1]}}
-    monkeypatch.setattr(graph, "reviewer", lambda *_: SimpleNamespace(invoke=lambda _: reply))
+    monkeypatch.setattr(graph, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=lambda _: reply))
     def refresh():
         run = enqueue_run(conn, "live")
         assert worker.work_once(None)

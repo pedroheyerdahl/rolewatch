@@ -63,7 +63,7 @@ def test_preferred_employer_opening_reaches_screening(configure_preferred, monke
 
     url = 'https://alpha.com/jobs/data-engineer'
     leads = [{'url': url, 'title': 'Data Engineer at Alpha', 'highlight': 'Build data pipelines.'}]
-    def select_from_brief(_model, messages):
+    def select_from_brief(messages):
         payload = json.loads(messages[-1][1])
         assert payload["company"] == "Alpha" and payload["search_brief"] == brief
         return preferred.CompanySelection(ids=[1])
@@ -76,7 +76,7 @@ def test_preferred_employer_opening_reaches_screening(configure_preferred, monke
             return []
         return leads
 
-    monkeypatch.setattr(preferred, 'invoke_openai', select_from_brief)
+    monkeypatch.setattr(preferred, "structured_model", lambda *_: SimpleNamespace(invoke=select_from_brief))
     monkeypatch.setattr(exa, 'search', search)
     if discovery_path == "careers_subpages":
         conn.execute("""INSERT INTO jobs (id,title,company,url,current_version,posting)
@@ -250,7 +250,7 @@ def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
         return web_postings.Openings(openings=[], follow=[
             web_postings.PageLink(page=len(data["pages"]) - 1, link=0)])
 
-    monkeypatch.setattr(web_postings, "opening_reader", lambda _: SimpleNamespace(invoke=read))
+    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(invoke=read))
     monkeypatch.setattr(discovery_leads, "collect", lambda source: [
         _normalize(source, {"id": "engineer", "text": "Data Engineer", "hostedUrl": opening,
                             "descriptionPlain": "Build data pipelines."})])

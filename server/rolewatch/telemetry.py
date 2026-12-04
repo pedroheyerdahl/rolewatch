@@ -9,6 +9,8 @@ from urllib.error import HTTPError, URLError
 
 from openai import APIConnectionError
 
+ERROR_DETAIL_LIMIT = 250
+
 _context = ContextVar('telemetry_context', default={})
 _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'method', 'status',
            'reason', 'stage', 'outcome', 'duration_ms', 'seen', 'attempt', 'cost_usd',
