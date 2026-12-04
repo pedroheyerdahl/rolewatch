@@ -7,8 +7,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from urllib.error import HTTPError, URLError
 
-from openai import APIConnectionError
-
 ERROR_DETAIL_LIMIT = 250
 
 _context = ContextVar('telemetry_context', default={})
@@ -59,6 +57,8 @@ def failure_reason(exc):
 
 
 def classify_failure(exc):
+    # Keep the logging path lightweight for callers that only emit events.
+    from openai import APIConnectionError
     from psycopg import Error as DatabaseError
     status = getattr(exc, 'status_code', getattr(exc, 'code', None))
     if status == 429:

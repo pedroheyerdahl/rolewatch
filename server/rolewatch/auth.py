@@ -8,20 +8,12 @@ from fastapi import HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from psycopg import Error as DatabaseError
 
+from .config import pilot_enabled
 from .store import (
     SignupCapacityReached, WorkspaceBlocked, WorkspaceNotFound, WorkspaceSchemaPending, bind_workspace, provision_workspace,
     record_workspace_activity, workspace_id_for_subject,
 )
 from .telemetry import context, event
-
-
-def pilot_enabled() -> bool:
-    mode = os.environ.get("ROLEWATCH_AUTH_MODE", "")
-    if mode not in ("", "workos"):
-        raise RuntimeError("ROLEWATCH_AUTH_MODE must be empty or workos")
-    if not mode and os.getenv("RAILWAY_ENVIRONMENT_ID"):
-        raise RuntimeError("Set ROLEWATCH_AUTH_MODE=workos on Railway")
-    return mode == "workos"
 
 
 def is_admin(request: Request) -> bool:

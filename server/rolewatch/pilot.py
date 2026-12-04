@@ -1,7 +1,7 @@
 """Operator commands for the hosted Rolewatch pilot."""
 import argparse
 
-from .auth import pilot_enabled
+from .config import pilot_enabled
 from .store import allow_workspace_email, migrate_hosted
 
 

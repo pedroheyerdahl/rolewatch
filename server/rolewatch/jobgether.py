@@ -6,8 +6,8 @@ from itertools import zip_longest
 from urllib.parse import urlencode, urlsplit
 
 from . import exa, source_http
+from .boards import ats_lead, is_jobgether_repost_board
 from .boards.common import plain
-from .collector import ats_lead, is_jobgether_repost_board
 from .countries import COUNTRIES
 from .telemetry import failure_reason, source_failure_category
 from .web_postings import employer_brand

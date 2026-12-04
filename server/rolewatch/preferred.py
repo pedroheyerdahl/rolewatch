@@ -12,7 +12,7 @@ from .exa_client import ExaError
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .store import check_run_cancelled, db, digest, lead_suppression, profile_data, reserve_preferred_discovery
 from .telemetry import ERROR_DETAIL_LIMIT, failure_reason, source_failure_category
-from .web_postings import host_of, public_url, registrable_domain
+from .boards.common import host_of, public_url, registrable_domain
 
 
 MAX_COMPANIES_PER_RUN = 5

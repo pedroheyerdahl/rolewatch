@@ -7,6 +7,7 @@ import pytest
 
 from rolewatch import screening_runs
 from rolewatch import discovery, discovery_leads, exa, graph, preferred, source_http, store, web_postings, worker
+from rolewatch.boards.common import registrable_domain
 from rolewatch.discovery import DiscoveryQuery, DiscoveryStep
 
 
@@ -144,7 +145,7 @@ def verify_discovery_leads(conn, *urls):
 def employer_pages(postings):
     company = next(iter(postings.values()))[1].split(" | ")[1]
     first_url = next(iter(postings))
-    home = f"https://{web_postings.registrable_domain(first_url)}/"
+    home = f"https://{registrable_domain(first_url)}/"
     navigation = "\n".join(f"[Open job]({url})" for url in postings)
     pages = {**postings, home: (f"{company} develops software.\n{navigation}", company)}
     return lambda urls: {url: web_postings.LivePage(url, *pages[url]) for url in urls if url in pages}

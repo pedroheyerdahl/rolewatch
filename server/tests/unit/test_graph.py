@@ -8,7 +8,7 @@ from tests.screening_cases import DEMO_PROFILE, screening_postings
 from rolewatch import graph, screening_facts
 from rolewatch.graph import facts_gate
 from rolewatch.paid_usage import PaidUsageLimit
-from rolewatch.collector import posting_employment
+from rolewatch.boards import posting_employment
 from rolewatch.screening_facts import quoted_annual_maximum
 
 

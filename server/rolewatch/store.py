@@ -18,15 +18,15 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from .collector import (ats_lead, posting_employment, posting_key, posting_location, posting_pay_cap,
-                        structured_source_facts, validate_source)
+from .boards import (ats_lead, posting_employment, posting_key, posting_location, posting_pay_cap,
+                     structured_source_facts, validate_source)
+from .boards.common import public_url, registrable_domain
 from .config import SEARCH_MODEL, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
 from .migrations import schema_v5, schema_v7
-from .web_postings import public_url, registrable_domain
+from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
-COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 # Bump when screening rules change.
 POLICY = "2026-12-role-level-preference"
 WORKSPACE_BASELINE_VERSION = 4

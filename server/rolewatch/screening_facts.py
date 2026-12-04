@@ -6,7 +6,7 @@ from functools import lru_cache
 from langdetect import DetectorFactory, LangDetectException
 from langdetect.detector_factory import PROFILES_DIRECTORY
 
-from .collector import posting_pay_cap
+from .boards import posting_pay_cap
 
 
 _PAY_AMOUNT = re.compile(

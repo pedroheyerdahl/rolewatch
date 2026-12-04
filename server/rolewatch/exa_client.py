@@ -8,7 +8,8 @@ from .config import exa_api_key
 from .paid_usage import PaidUsageLimit, record_usage, reserve_call
 from .source_http import OPENER
 from .telemetry import stage, event
-from .web_postings import LivePage, PageRedirect, host_of, public_url
+from .boards.common import host_of, public_url
+from .web_postings import LivePage, PageRedirect
 
 
 class ExaError(RuntimeError):

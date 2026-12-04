@@ -6,8 +6,10 @@ from urllib.parse import urlsplit
 
 from psycopg.types.json import Jsonb
 
-from .collector import (DETAIL_BOARDS, PartialBoardRead, ats_lead, canonical_ats_url, collect,
-                        collect_boards, is_jobgether_repost_board, posting_key)
+from . import screening_runs
+from .boards import DETAIL_BOARDS, ats_lead, canonical_ats_url, is_jobgether_repost_board, posting_key
+from .boards.common import host_of
+from .collector import PartialBoardRead, collect, collect_boards
 from .config import DISCOVERY_MAX_INSPECTIONS
 from .criteria import WORK_BRIEF_FIELDS, criteria_from
 from .exa_client import ContentsError, ContentsResponseTooLarge, ExaError, get_live_pages
@@ -17,7 +19,7 @@ from .store import (APPLICATION_STAGES, RETRYABLE_ASSESSMENT_STATES, TRACKED_BOA
                     profile_data, record_presence, record_requisition_absences, unwatched_board_recheck_candidates,
                     web_source_id)
 from .telemetry import ERROR_DETAIL_LIMIT, failure_reason, source_failure_category
-from .web_postings import host_of, verify_pages
+from .web_postings import verify_pages
 
 _PAGE_INSPECTIONS = "agent:pages"
 
@@ -55,24 +57,13 @@ def _save_leads(conn, run_id, query, leads, *, from_agent=False):
         )
 
 
-def _update_seen(conn, run_id):
-    conn.execute(
-        """UPDATE runs SET
-           seen=(SELECT COALESCE(sum((x->>'seen')::int),0) FROM jsonb_array_elements(sources) x
-                 WHERE x->>'id' NOT LIKE 'agent:%%' AND x->>'id' NOT LIKE 'exa:%%' AND x->>'id' NOT LIKE 'preferred:%%'
-                   AND x->>'id' NOT IN ('hn:jobs','jobgether:jobs'))+
-                (SELECT count(*) FROM discovery_leads WHERE run_id=%s)
-           WHERE id=%s""", (run_id, run_id),
-    )
-
-
 def save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False):
     check_run_cancelled(conn, run_id, lock=True)
     receipts.append(receipt)
     query = receipt["id"] if from_agent or receipt["id"].startswith("preferred:") else receipt["name"]
     _save_leads(conn, run_id, query, leads, from_agent=from_agent)
-    conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
-    _update_seen(conn, run_id)
+    screening_runs.record_run_progress(conn, run_id, receipts=receipts)
+    screening_runs.refresh_discovery_seen(conn, run_id)
 
 
 def remaining_inspections(receipts, limit):
@@ -86,7 +77,7 @@ def _queue_board_rechecks(conn, run_id, query, leads):
             cursor.executemany("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state)
                 VALUES (%s,%s,%s,'',%s,%s,%s,'pending') ON CONFLICT (run_id,url) DO NOTHING""",
                 [(run_id, url, title, query, Jsonb(board), req) for url, (title, board, req) in leads.items()])
-        _update_seen(conn, run_id)
+        screening_runs.refresh_discovery_seen(conn, run_id)
 
 
 def queue_tracked_board_rechecks(run_id):
@@ -275,7 +266,7 @@ def _record_board_results(run_id, board, leads, postings, *, failure, ats_redire
             error = None if posting else "The opening was not listed on the employer board."
             count += _record_result(conn, run_id, profile, lead["url"], posting, board["id"], "not_listed",
                                     error=error, listed_urls=listed_urls, redirects=ats_redirects.get(lead["url"], ()))
-        conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (count, run_id))
+        screening_runs.record_run_progress(conn, run_id, new_versions=count)
 
 
 def _record_result(conn, run_id, profile, url, posting, source_id, state, *,
@@ -359,7 +350,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
             receipt["inspected"] = receipt.get("inspected", 0) + count
             with db() as conn:
                 check_run_cancelled(conn, run_id, lock=True)
-                conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
+                screening_runs.record_run_progress(conn, run_id, receipts=receipts)
             return count
 
         if company_receipt is not None and not stop_failure:
@@ -443,7 +434,7 @@ def _record_web_findings(run_id, original_urls, pages, findings, receipts, emplo
             if crawl_failure and not receipt.get("stop"):
                 receipt.update(state="partial", error=str(crawl_failure)[:ERROR_DETAIL_LIMIT],
                                category=source_failure_category(failure_reason(crawl_failure)))
-            conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
+            screening_runs.record_run_progress(conn, run_id, receipts=receipts)
         profile = profile_data(conn, lock=True)
         queued = 0
         new_urls = [url for url in findings.postings if url not in original_urls]
@@ -486,9 +477,9 @@ def _record_web_findings(run_id, original_urls, pages, findings, receipts, emplo
             queued += _record_result(conn, run_id, profile, url, posting, presence, state,
                                      error=reason, redirects=redirects)
             handled.add(url)
-        conn.execute("UPDATE runs SET new_versions=new_versions+%s WHERE id=%s", (queued, run_id))
+        screening_runs.record_run_progress(conn, run_id, new_versions=queued)
         if new_urls or board_urls:
-            _update_seen(conn, run_id)
+            screening_runs.refresh_discovery_seen(conn, run_id)
     return handled
 
 
@@ -505,5 +496,5 @@ def _record_web_failure(run_id, exc, batch, remaining, receipts, company_receipt
                      (error, category, run_id, [lead["url"] for lead in failed]))
         if failure and company_receipt is not None and not company_receipt.get("stop"):
             company_receipt.update(state="partial", **failure)
-            conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
+            screening_runs.record_run_progress(conn, run_id, receipts=receipts)
     return failure
