@@ -10,7 +10,7 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
 from rolewatch import config, discovery, discovery_leads, exa, exa_client, graph, jobgether, source_http, web_postings, worker
-from rolewatch.store import add_source, digest, enqueue_run, settle_run, version_posting
+from rolewatch.store import add_source, digest, enqueue_run, posting_id, profile_data, settle_run, version_posting
 
 from tests.search_fixtures import LEADS, POSTING, employer_pages, queue_discovery_leads, verify_discovery_leads, start_search
 
@@ -321,8 +321,10 @@ def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypa
     decide.assert_called_once()
 
 
-def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_history(search_stack, conn):
+@pytest.mark.parametrize("feedback_outcome", ["query", "declined", "timeout"])
+def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stack, conn, monkeypatch, feedback_outcome):
     client, calls = search_stack
+    adapt = feedback_outcome == "query"
     criteria = client.get("/api/criteria").json()
     targets = ["senior", "staff_principal"]
     assert client.put("/api/criteria", json={**criteria, "target_levels": targets}).status_code == 200
@@ -357,21 +359,128 @@ def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_histo
 
     assert client.put("/api/jobs/missing/application", json={"status": "Submitted"}).status_code == 404
     assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Nonsense"}).status_code == 422
-    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).json()["status"] == "Submitted"
+    application = client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).json()
+    assert application["status"] == "Submitted"
+    skipped, version = _feedback_job(conn, run["id"], "skipped", "US-only ML Engineer")
+    skip = client.post(f"{skipped}/skip", json={"version": version, "reason": "country-restriction"}).json()
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run["id"],))
     settle_run(conn, run["id"])
+
+    original_decide = discovery.structured_model(config.SEARCH_MODEL, discovery.DiscoveryStep, discovery.PROMPT).invoke
+    feedback_steps = []
+    alternatives = {**POSTING, "key": POSTING["key"].replace(":exact", ":platform"),
+                    "url": POSTING["url"].replace("/exact", "/platform"),
+                    "title": "ML Platform Engineer", "raw": {"id": "platform"}}
+    guided_query = "ML infrastructure hiring in Brazil"
+
+    def decide(messages):
+        data = json.loads(messages[-1][1])
+        if "feedback_examples" not in data:
+            return original_decide(messages)
+        assert data["brief"]["target_levels"] == targets
+        feedback_steps.append(data["feedback_examples"])
+        if len(feedback_steps) == 1:
+            raise InterruptedError("Stop after the first query checkpoint")
+        if feedback_outcome == "timeout":
+            raise APITimeoutError(request=httpx.Request("POST", "https://model.example.test"))
+        ids = [f"application:{application['event_id']}", f"skip:{skip['decision_id']}"]
+        queries = [discovery.DiscoveryQuery(scope="web", query=guided_query, feedback_ids=ids)] if adapt else []
+        return discovery.DiscoveryStep(queries=queries, inspect=[])
+
+    original_search = exa.search
+
+    def search(query, **kwargs):
+        if query != guided_query:
+            return original_search(query, **kwargs)
+        calls["searches"].append(query)
+        return [{"url": alternatives["url"], "title": alternatives["title"], "highlight": alternatives["description"]}]
+
+    def model_for_prompt(_model, _schema, prompt):
+        def invoke(messages):
+            assert messages[0] == ("system", prompt)
+            return decide(messages)
+
+        return SimpleNamespace(invoke=invoke)
+
+    original_collect = discovery_leads.collect
+    monkeypatch.setattr(discovery, "structured_model", model_for_prompt)
+    monkeypatch.setattr(exa, "search", search)
+    monkeypatch.setattr(discovery_leads, "collect", lambda board, **kwargs: [*original_collect(board, **kwargs), alternatives])
+    monkeypatch.setattr(discovery, "_FEEDBACK_QUERY_LIMIT", 1)
     repeat = start_search(client, conn)
+    with pytest.raises(InterruptedError):
+        worker.process_run(repeat)
+    assert client.post(f"{skipped}/restore", json={"version": version}).status_code == 200
     worker.process_run(repeat)
-    assert len(calls["searches"]) == 4
+    assert len(feedback_steps) == 2 and feedback_steps[0] == feedback_steps[1]
+    assert [(row["title"], row["reason"]) for row in feedback_steps[0]] == [
+        (POSTING["title"], None), ("US-only ML Engineer", "country-restriction"),
+    ]
+    assert (guided_query in calls["searches"]) == adapt
+    assert len(calls["searches"]) == 4 + adapt
+    if adapt:
+        assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s",
+                            (repeat["id"], alternatives["url"])).fetchone() == {"state": "verified"}
     tracked = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s AND query='tracked'",
                            (repeat["id"],)).fetchone()
     assert tracked == {"state": "known", "job_id": job_id}
-    assert len(calls["boards"]) == 2
     result = next(row for row in client.get("/api/runs").json() if row["id"] == str(repeat["id"]))
-    assert result["new_versions"] == 0
+    assert (result["new_versions"], result["source_failures"]) == (int(adapt), [])
     assert client.get("/api/jobs/" + job_id).json()["status"] == "Submitted"
     listed = client.get("/api/jobs/browse", params={"status": "Submitted"}).json()
     assert job_id in {job["id"] for job in listed["jobs"]}
+
+
+def _feedback_job(conn, run_id, requisition, title):
+    posting = {**POSTING, "key": POSTING["key"].replace(":exact", f":{requisition}"),
+               "url": POSTING["url"].replace("/exact", f"/{requisition}"),
+               "title": title, "raw": {"id": requisition}}
+    version_posting(conn, posting, profile_data(conn), run_id)
+    job_id = posting_id(posting)
+    version = conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()["current_version"]
+    return f"/api/jobs/{job_id}", version
+
+
+def test_feedback_filters_private_and_duplicate_reasons_before_the_limit(api_client, conn):
+    run_id = enqueue_run(conn, "live")
+    reasons = ["country-restriction", "Hybrid role", "target-level-mismatch", "Private fixture note",
+               *(["possible-duplicate"] * 4)]
+    for i, reason in enumerate(reasons):
+        path, version = _feedback_job(conn, run_id, f"reason-{i}", f"Role {i}")
+        assert api_client.post(f"{path}/skip", json={"version": version, "reason": reason}).status_code == 200
+    imported, _ = _feedback_job(conn, run_id, "imported", "Imported tracker role")
+    conn.execute("""UPDATE jobs SET posting=posting || '{"tracker_import":true}' WHERE title='Imported tracker role'""")
+    assert api_client.put(f"{imported}/application", json={"status": "Submitted"}).status_code == 200
+
+    assert {item["title"]: item["reason"] for item in discovery.search_feedback(conn)} == {
+        "Role 0": "country-restriction", "Role 1": "not-remote", "Role 2": "target-level-mismatch",
+    }
+    assert conn.execute("SELECT reason FROM decision_feedback WHERE reason=%s",
+                        ("Private fixture note",)).fetchone() == {"reason": "Private fixture note"}
+
+
+def test_feedback_restores_the_effective_decision_after_undo(api_client, conn):
+    run_id = enqueue_run(conn, "live")
+    closed, version = _feedback_job(conn, run_id, "closed-application", "Closed application")
+    submitted = api_client.put(f"{closed}/application", json={"status": "Submitted"}).json()["event_id"]
+    assert api_client.put(f"{closed}/application", json={"status": "Rejected"}).status_code == 200
+    skip = api_client.post(f"{closed}/skip", json={
+        "version": version, "reason": "work-mismatch", "expected_status": "Rejected",
+    }).json()["decision_id"]
+    assert api_client.post(f"{closed}/undo", json={"version": version, "decision_id": skip}).status_code == 200
+
+    skipped, version = _feedback_job(conn, run_id, "old-skip", "Skip without a current reason")
+    old_skip = api_client.post(f"{skipped}/skip", json={
+        "version": version, "reason": "below-minimum",
+    }).json()["decision_id"]
+    assert api_client.post(f"{skipped}/undo", json={"version": version, "decision_id": old_skip}).status_code == 200
+    assert api_client.put(f"{skipped}/application", json={"status": "Decided not to apply"}).status_code == 200
+    restored = api_client.post(f"{skipped}/restore", json={"version": version}).json()["decision_id"]
+    assert api_client.post(f"{skipped}/undo", json={
+        "version": version, "decision_id": restored,
+    }).status_code == 200
+
+    assert [item["id"] for item in discovery.search_feedback(conn)] == [f"application:{submitted}"]
 
 
 @pytest.mark.parametrize(("backlog", "backlog_step", "opening", "opening_step"), [

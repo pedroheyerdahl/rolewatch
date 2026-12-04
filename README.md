@@ -36,7 +36,7 @@ Rolewatch requires `OPENAI_API_KEY` for résumé import, search suggestions, and
 
 Rolewatch searches broadly even when you list preferred employers. The agent can search an employer’s website for individual postings after finding its careers page. Rolewatch checks supported ATS postings against the employer’s board and follows links from public web leads. Custom postings need quoted job evidence and a link path from the employer’s homepage or a careers index on the same host. Verified openings can appear when pay, eligibility, or the apply link is unknown.
 
-When you click **Autofill profile**, Rolewatch sends the résumé’s extracted text, including any contact details, to the configured AI service to draft your profile. You can compare rewritten experience with original excerpts and edit the draft before saving it for job matching. AI screening sends the posting and your saved profile to the service. Search target suggestions send any instructions you enter and relevant profile details. Provider calls can incur charges.
+When you click **Autofill profile**, Rolewatch sends the résumé’s extracted text, including any contact details, to the configured AI service to draft your profile. You can compare rewritten experience with original excerpts and edit the draft before saving it for job matching. AI screening sends the posting and your saved profile to the service. Search target suggestions send any instructions you enter and relevant profile details. During a full search, the AI planner can also see short excerpts from jobs you recently applied to or skipped, along with recognized skip categories. Provider calls can incur charges.
 
 ## Replay saved assessments
 
