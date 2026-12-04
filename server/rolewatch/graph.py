@@ -127,7 +127,8 @@ def result(outcome, reason, evidence=None, uncertainties=None):
 def below_minimum(maximum, minimum, quote, url):
     if quoted_pay_below_minimum(maximum, minimum, quote):
         return {**result("excluded", BELOW_MINIMUM_REASON,
-                         [dict(quote=quote, fact_ids=[], source_url=url)]), "pay_fit": "below_minimum"}
+                         [dict(quote=quote, fact_ids=[], source_url=url)]),
+                "pay_fit": "below_minimum", "exclusion_basis": "criteria"}
     return None
 
 
@@ -139,7 +140,7 @@ def facts_gate(posting: dict, profile: dict) -> dict | None:
         if posting_language(description) in excluded_languages:
             return {**result("excluded", "The posting is primarily in a language you chose to exclude.",
                              [dict(quote=description[:500], fact_ids=[], source_url=posting.get("url"))]),
-                    "requirements_fit": "conflict"}
+                    "requirements_fit": "conflict", "exclusion_basis": "criteria"}
     return below_minimum(published_cap(posting, criteria["pay_currency"]), criteria["salary_minimum"],
                          posting.get("salary"), posting.get("url"))
 
@@ -180,7 +181,9 @@ def grounded_model_result(value, description: str, facts: list[dict]) -> dict:
     has_profile_evidence = any(e["fact_ids"] for e in card["evidence"])
     if card["outcome"] in ("strong", "plausible") and not has_profile_evidence:
         card.update(outcome="needs_review", reason="The assessment could not verify evidence of fit with your experience.")
-    if card["outcome"] != "excluded":
+    if card["outcome"] == "excluded":
+        card["exclusion_basis"] = "criteria" if primary_work == "other" else "profile"
+    else:
         if primary_work == "unclear":
             card["outcome"] = "needs_review"
             card["uncertainties"] = list(dict.fromkeys(
@@ -280,14 +283,14 @@ def eligibility_result(card, eligibility, criteria, sources):
         proof = citation(conflict, sources)
         if proof:
             return {**data, "outcome": "excluded", "location_scope": "excluded", "screening_stage": "eligibility",
-                    "reason": ARRANGEMENT_CONFLICT_REASON, "evidence": [proof]}
+                    "reason": ARRANGEMENT_CONFLICT_REASON, "evidence": [proof], "exclusion_basis": "criteria"}
     if remote == "excluded":
         return {**data, "outcome": "excluded", "reason": "The posting rules out work from your country of residence.",
-                "evidence": [remote_proof]}
+                "evidence": [remote_proof], "exclusion_basis": "criteria"}
     included = criteria.get("employer_locations")
     if employer_proof and included and country not in employer_countries(included):
         return {**data, "outcome": "excluded", "reason": "The employer is based outside your selected headquarters locations.",
-                "evidence": [employer_proof]}
+                "evidence": [employer_proof], "exclusion_basis": "criteria"}
     need_remote, need_employer = eligibility_gaps(data, criteria)
     uncertainties = list(data["uncertainties"])
     if need_remote:
@@ -402,7 +405,7 @@ def evaluate(state: State):
             and len(quote.strip()) >= 5 and quote in posting["description"]):
         payroll_gate = {**result("excluded", "The opening requires local payroll in your country of residence.",
                                  [dict(quote=quote, fact_ids=[], source_url=posting["url"])]),
-                        "requirements_fit": "conflict"}
+                        "requirements_fit": "conflict", "exclusion_basis": "criteria"}
     card = pay_gate or payroll_gate or grounded_model_result(assessment, posting["description"], facts)
     if card["outcome"] != "excluded" and (role_level := assessment.role_level):
         if quote := matching_posting_quote(role_level.quote, posting["description"]):

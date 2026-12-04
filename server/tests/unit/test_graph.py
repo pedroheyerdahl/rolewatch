@@ -21,6 +21,7 @@ def test_known_low_annual_pay_is_excluded(postings):
     lowpay = facts_gate(postings["lowpay"], DEMO_PROFILE)
     assert lowpay["outcome"] == "excluded"
     assert lowpay["pay_fit"] == "below_minimum"
+    assert lowpay["exclusion_basis"] == "criteria"
 
 
 def test_missing_eligibility_and_pay_preserve_candidate(postings):
@@ -68,7 +69,9 @@ def test_posting_language_filter_is_opt_in(postings):
     assert facts_gate(posting, DEMO_PROFILE) is None
 
     language = {**DEMO_PROFILE, "criteria": {"excluded_posting_languages": ["pt"]}}
-    assert "language" in facts_gate(posting, language)["reason"]
+    excluded = facts_gate(posting, language)
+    assert "language" in excluded["reason"]
+    assert excluded["exclusion_basis"] == "criteria"
     assert facts_gate({**posting, "description": "Descrição em português"}, language) is None
 
 
@@ -169,7 +172,9 @@ def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings
         })["assessment"]
 
     assert assess(False)["outcome"] == "strong"
-    assert assess(True)["evidence"][0]["quote"] == terms
+    excluded = assess(True)
+    assert excluded["evidence"][0]["quote"] == terms
+    assert excluded["exclusion_basis"] == "criteria"
     parsed["local_payroll_quote"] = "This line was invented."
     assert assess(True)["outcome"] == "strong"
 

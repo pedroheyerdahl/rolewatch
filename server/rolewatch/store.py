@@ -831,6 +831,9 @@ def queue_assessment(conn, version, job_id, run_id, envelope):
 def profile_independent_exclusion(result):
     if not result or result.get("outcome") != "excluded" or result.get("reviewed_by_user"):
         return False
+    if "exclusion_basis" in result:
+        return result["exclusion_basis"] == "criteria"
+    # Results and checkpoints saved before the graph recorded the basis can still be reused.
     evidence = result.get("evidence") or []
     return bool(evidence) and (
         result.get("primary_work") == "other"

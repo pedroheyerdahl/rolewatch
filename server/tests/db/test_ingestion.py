@@ -373,8 +373,9 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
+@pytest.mark.parametrize("legacy", [False, True], ids=["recorded-basis", "legacy"])
 def test_profile_edit_reuses_role_and_arrangement_exclusions_but_rechecks_qualifications(
-    conn, api_client, search_connections, monkeypatch,
+    conn, api_client, search_connections, monkeypatch, legacy,
 ):
     from concurrent.futures import ThreadPoolExecutor
 
@@ -417,6 +418,12 @@ def test_profile_edit_reuses_role_and_arrangement_exclusions_but_rechecks_qualif
     monkeypatch.setattr(graph, "invoke_screening", screen)
     with ThreadPoolExecutor(max_workers=1) as pool:
         assert worker.work_once(pool, lambda: graph.build_graph(InMemorySaver()))
+
+    assert {row["job_id"]: row["basis"] for row in conn.execute(
+        "SELECT job_id,result->>'exclusion_basis' AS basis FROM assessments"
+    )} == {posting_id(POSTING): "profile", posting_id(outside_role): "criteria", posting_id(onsite): "criteria"}
+    if legacy:
+        conn.execute("UPDATE assessments SET result=result-'exclusion_basis'")
 
     profile["facts"][0]["text"] = "Built and operated agent systems."
     assert api_client.put("/api/profile", json=profile).status_code == 200

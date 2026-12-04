@@ -25,7 +25,8 @@ def test_unknown_employer_is_kept_and_portuguese_alone_does_not_exclude():
     assert eligibility_result(card, proven, criteria, sources)["outcome"] == "strong"
     local = assessment(country="BR", country_quote="Our headquarters are in Brazil.")
     local_sources = [{**sources[0], "text": sources[0]["text"].replace("Canada", "Brazil")}]
-    assert eligibility_result(card, local, criteria, local_sources)["outcome"] == "excluded"
+    excluded = eligibility_result(card, local, criteria, local_sources)
+    assert (excluded["outcome"], excluded["exclusion_basis"]) == ("excluded", "criteria")
     invented = assessment(country="BR", country_quote="This company is based in Brazil.")
     unsupported = eligibility_result(card, invented, criteria, sources)
     assert unsupported["outcome"] == "strong" and "employer_hq_country" not in unsupported
@@ -41,7 +42,8 @@ def test_unknown_remote_scope_is_kept_and_confirmed_conflict_is_excluded():
     kept = eligibility_result(card, unknown, criteria, sources)
     assert kept["outcome"] == "plausible" and kept["location_scope"] == "unknown"
     assert kept["uncertainties"] == ["Eligibility from your country of residence is unconfirmed."]
-    assert eligibility_result(card, denied, criteria, sources)["outcome"] == "excluded"
+    excluded = eligibility_result(card, denied, criteria, sources)
+    assert (excluded["outcome"], excluded["exclusion_basis"]) == ("excluded", "criteria")
     unsupported = denied.model_copy(update={"remote": denied.remote.model_copy(update={"quote": "Invented"})})
     assert eligibility_result(card, unsupported, criteria, sources) == kept
     unconfigured = eligibility_result(card, denied, {}, sources)
