@@ -942,7 +942,10 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
            url=excluded.url,current_version=excluded.current_version,posting=excluded.posting,
            previous_assessment_version=COALESCE((
                SELECT version FROM assessments WHERE version=jobs.current_version
-                 AND result IS NOT NULL AND (state IN ('complete','review') OR result->>'review_question' IS NOT NULL)
+                 AND result IS NOT NULL AND (
+                     state='complete' OR (jobs.previous_assessment_version IS NULL
+                         AND (state='review' OR result->>'review_question' IS NOT NULL))
+                 )
            ), jobs.previous_assessment_version)""",
         (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)),
     )

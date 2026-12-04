@@ -3,13 +3,13 @@
 COMPANY_NAME_KEY_SQL = r"lower(btrim(regexp_replace({}, '\s+', ' ', 'g')))"
 CANONICAL_JOB = "j.duplicate_of IS NULL"
 
-# JOBS exposes j for the job, a for the displayed assessment, and current_assessment for TO_REVIEW.
+# JOBS exposes j for the job, a for the saved result, and current_assessment for the active review.
 # The worker supplies its own a when evaluating the current assessment.
 JOBS = """FROM jobs j
 LEFT JOIN assessments current_assessment ON current_assessment.version = j.current_version
 LEFT JOIN assessments a ON a.version = CASE
     WHEN current_assessment.state = 'cancelled' THEN j.previous_assessment_version
-    WHEN current_assessment.state IN ('queued', 'running', 'error', 'superseded')
+    WHEN current_assessment.state IN ('queued', 'running', 'review', 'error', 'superseded')
         THEN COALESCE(j.previous_assessment_version, j.current_version)
     ELSE j.current_version
 END"""
@@ -31,16 +31,13 @@ NOT_BLOCKED = f"""NOT EXISTS (
 UNACTED = f"""{INBOX_CANDIDATE} AND {NOT_BLOCKED}
              AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"""
 REVIEW_RESULT = """(a.state='review' OR (a.version<>j.current_version AND a.result->>'review_question' IS NOT NULL))"""
+REVIEW_PENDING = "current_assessment.state='review'"
 ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT})"
 INBOX_ASSESSMENT = f"""({REVIEW_RESULT}
     OR (a.state='complete' AND a.result->>'outcome' IN ('strong','plausible','needs_review')))"""
-NEEDS_REVIEW = f"{UNACTED} AND {REVIEW_RESULT}"
-ASSESSMENT_UNAVAILABLE = f"""(CASE WHEN {ASSESSED} THEN false ELSE EXISTS (
-    SELECT FROM assessments failed WHERE failed.job_id=j.id AND (failed.state='error' OR failed.had_terminal_failure)
-) END)"""
+NEEDS_REVIEW = f"{UNACTED} AND ({REVIEW_RESULT} OR {REVIEW_PENDING})"
 TO_REVIEW = f"""{UNACTED} AND ({INBOX_ASSESSMENT} OR j.restore_override IS NOT NULL
-    OR {ASSESSMENT_UNAVAILABLE}
-    OR (current_assessment.state IN ('queued','running') AND current_assessment.review->>'decision'='accept'))"""
+    OR (a.version=j.current_version AND a.state IN ('queued','running') AND a.review->>'decision'='accept'))"""
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""
 VISIBLE = f"({DECIDED} OR ({TO_REVIEW}))"

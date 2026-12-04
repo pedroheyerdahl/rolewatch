@@ -44,10 +44,10 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     worker.assess(first, None)
 
-    saved = conn.execute("""SELECT extract(epoch FROM retry_at-now()) AS delay,had_terminal_failure,budget_deferred
+    saved = conn.execute("""SELECT extract(epoch FROM retry_at-now()) AS delay,budget_deferred
                          FROM assessments WHERE version=%s""",
                          (first["version"],)).fetchone()
-    assert saved == {"delay": delay, "had_terminal_failure": False, "budget_deferred": False}
+    assert saved == {"delay": delay, "budget_deferred": False}
     if delay:
         other = {**POSTING, "key": "fixture:unrelated", "title": "Data Engineer", "url": "https://example.test/another-posting"}
         assert version_posting(conn, other, profile, run_id)
@@ -61,45 +61,38 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     assert retried["retry_at"] is None
 
 
-def test_verified_opening_stays_in_inbox_through_screening_retries(api_client, conn, profile):
+def test_first_assessment_failure_keeps_verified_opening_out_of_the_inbox_until_screened(api_client, conn, profile):
     run_id = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile, run_id)
     job_id = posting_id(POSTING)
     record_presence(conn, "verified-source", [job_id])
     conn.execute("UPDATE assessments SET attempts=%s WHERE job_id=%s", (screening_runs.MAX_ATTEMPTS - 1, job_id))
 
-    def inbox():
-        return api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+    def jobs_in(queue):
+        return api_client.get("/api/jobs/browse", params={"queue": queue}).json()["jobs"]
 
-    assert inbox() == []
+    assert jobs_in("review") == []
     task, = screening_runs.claim_assessments(conn)
     assert screening_runs.start_final_attempt(conn, task)
     screening_runs.record_assessment_failure(conn, task, TimeoutError("Provider diagnostic"))
-    job, = inbox()
-    assert (job["id"], job["outcome"], job["reason"]) == (job_id, "error", "")
+    assert jobs_in("review") == []
 
     retry_id = enqueue_run(conn, "search")
     assert version_posting(conn, POSTING, profile, retry_id)
-    assert inbox() == [job]
+    assert jobs_in("review") == []
     assert api_client.post(f"/api/runs/{retry_id}/cancel").status_code == 200
-    assert inbox() == [job]
+    assert jobs_in("review") == []
 
     revised = {**POSTING, "description": "Own and improve production agent workflows."}
     assert version_posting(conn, revised, profile, enqueue_run(conn, "search"))
     retry, = screening_runs.claim_assessments(conn)
     metadata = api_client.get("/api/jobs/metadata?queue=review").json()
-    assert metadata["totals"]["review"] == 1
-    assert metadata["facets"]["status"] == [{"value": "Assessment unavailable", "count": 1}]
-    filtered = api_client.get("/api/jobs/browse", params={"queue": "review", "status": "Assessment unavailable"})
-    assert [row["id"] for row in filtered.json()["jobs"]] == [job_id]
-    assert not api_client.get("/api/jobs/browse?queue=screened_out").json()["jobs"]
-    detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert (detail["outcome"], detail["posting_url"]) == ("error", POSTING["url"])
+    assert metadata["totals"]["review"] == 0
+    assert jobs_in("screened_out") == []
 
-    screening_runs.record_assessment_result(conn, retry, {"outcome": "excluded", "reason": "Verified conflict"}, paused=False)
-    assert inbox() == []
-    screened_out, = api_client.get("/api/jobs/browse?queue=screened_out").json()["jobs"]
-    assert (screened_out["id"], screened_out["outcome"]) == (job_id, "excluded")
+    screening_runs.record_assessment_result(conn, retry, {"outcome": "plausible"}, paused=False)
+    job, = jobs_in("review")
+    assert (job["id"], job["outcome"]) == (job_id, "plausible")
 
 
 @pytest.mark.parametrize("legacy_queue", [False, True])
@@ -132,9 +125,9 @@ def test_recovery_fails_only_the_exhausted_assessment(conn, profile, legacy_queu
         conn.execute("UPDATE assessments SET state='queued' WHERE version=%s", (task["version"],))
     screening_runs.recover_work(conn)
 
-    saved = conn.execute("SELECT state,error,had_terminal_failure FROM assessments WHERE version=%s",
+    saved = conn.execute("SELECT state,error FROM assessments WHERE version=%s",
                          (task["version"],)).fetchone()
-    assert saved == {"state": "error", "error": "Worker stopped repeatedly on this assessment", "had_terminal_failure": True}
+    assert saved == {"state": "error", "error": "Worker stopped repeatedly on this assessment"}
     assert conn.execute("SELECT state FROM runs WHERE id=%s", (failed_run,)).fetchone()["state"] == "partial"
     others = conn.execute("SELECT state,attempts FROM assessments WHERE run_id=%s", (other_run,)).fetchall()
     assert others == [{"state": "queued", "attempts": screening_runs.MAX_ATTEMPTS - 1}] * (screening_runs.CONCURRENT_ASSESSMENTS - 1)
@@ -387,7 +380,7 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
     assert version_posting(conn, {**visible, "location": "Remote", "location_scope": "unknown"}, profile, run_id)
 
 
-def test_policy_change_reassesses_an_unchanged_screened_out_opening(monkeypatch, conn, profile):
+def test_screened_out_opening_keeps_its_queue_until_reassessment_finishes(api_client, monkeypatch, conn, profile):
     from rolewatch import store
 
     run = enqueue_run(conn, "live")
@@ -396,10 +389,38 @@ def test_policy_change_reassesses_an_unchanged_screened_out_opening(monkeypatch,
         assert version_posting(conn, POSTING, profile, run)
     conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}'
                     WHERE run_id=%s""", (run,))
+    job_id = posting_id(POSTING)
+    record_presence(conn, "recheck-source", [job_id])
 
     refresh = enqueue_run(conn, "live")
     assert version_posting(conn, POSTING, profile, refresh)
     assert not version_posting(conn, POSTING, profile, refresh)
+
+    def assert_screened_out():
+        totals = api_client.get("/api/jobs/metadata?scope=queues").json()["totals"]
+        assert (totals["review"], totals["screened_out"]) == (0, 1)
+
+    question = "Have you led an engineering team?"
+    review = {"outcome": "needs_review", "review_question": question}
+    task, = screening_runs.claim_assessments(conn)
+    screening_runs.record_assessment_result(conn, task, review, paused=True)
+    assert_screened_out()
+    detail = api_client.get(f"/api/jobs/{job_id}").json()
+    assert detail["review_pending"] and detail["review_question"] == question
+
+    revised = {**POSTING, "description": "Lead an engineering team."}
+    assert version_posting(conn, revised, profile, enqueue_run(conn, "live"))
+    assert_screened_out()
+    task, = screening_runs.claim_assessments(conn)
+    screening_runs.record_assessment_result(conn, task, review, paused=True)
+    response = api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": task["version"]})
+    assert response.status_code == 200
+    assert_screened_out()
+    task, = screening_runs.claim_assessments(conn)
+    screening_runs.record_assessment_result(conn, task, {"outcome": "plausible", "reviewed_by_user": True}, paused=False)
+    job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+    assert (job["id"], job["outcome"]) == (job_id, "plausible")
+    assert api_client.get("/api/jobs/browse?queue=screened_out").json()["jobs"] == []
 
 
 def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):

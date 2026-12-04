@@ -207,9 +207,12 @@ def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(a
     detail = api_client.get(f"/api/jobs/{job_id}").json()
     assert detail["review_question"] == question and not detail["review_pending"]
     assert api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": detail["version"]}).status_code == 409
-    conn.execute("UPDATE assessments SET state='review',result=%s WHERE version=%s", (result, detail["version"]))
+    new_question = "Which part of the work did you lead?"
+    conn.execute("UPDATE assessments SET state='review',result=%s WHERE version=%s",
+                 (result.replace(question, new_question), detail["version"]))
     detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert detail["review_pending"] and not detail["previous_assessment"]
+    assert detail["review_pending"] and detail["previous_assessment"]
+    assert detail["review_question"] == new_question
     assert api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": detail["version"]}).status_code == 200
 
 
@@ -311,6 +314,7 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
 
     assert total("review") == 2
     assert total("review", status="Needs review", title="AI Engineer", place="Remote · Location unclear") == 1
+    assert total("review", status="Assessment unavailable") == 0
     assert total("applications") == 1
     assert total("all") == 4
     undisclosed = api_client.get("/api/jobs/browse", params={

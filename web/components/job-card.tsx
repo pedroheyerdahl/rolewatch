@@ -1,5 +1,4 @@
 import {
-  ASSESSMENT_UNAVAILABLE,
   isClosedApplication,
   jobNextAction,
   jobStatusLabel,
@@ -45,7 +44,6 @@ export function StatusBadge({ job }: { job: JobRow }) {
   if (job.screened_out) label = 'Screened out';
   else if (job.status !== NOT_APPLIED)
     label = jobStatusLabel(job.posting_status === 'Closed' ? job.posting_status : job.status);
-  else if (job.outcome === 'error') label = ASSESSMENT_UNAVAILABLE;
   else if (job.restored) label = 'Restored';
   else if (job.review_pending) label = 'Needs review';
   if (!label) return null;

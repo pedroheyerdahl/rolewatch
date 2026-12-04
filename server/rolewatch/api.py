@@ -30,9 +30,9 @@ from .criteria import (
 from .discovery import suggest_search_targets
 from .invitation_email import send_invitation_email
 from .paid_usage import PaidUsageLimit
-from .queues import (APPLICATIONS, ASSESSED, ASSESSMENT_UNAVAILABLE, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
+from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
                      INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED,
-                     SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
+                     REVIEW_PENDING, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, STATUSES, UNDONE_DECISION_EVENTS, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
@@ -231,7 +231,6 @@ def session_access(request: Request):
 
 QUEUE_FILTERS = {"review": TO_REVIEW, "applications": APPLICATIONS, "screened_out": SCREENED_OUT,
                  "skipped": SKIPPED, "all": VISIBLE}
-ASSESSMENT_UNAVAILABLE_LABEL = "Assessment unavailable"
 JOB_ORDER = """
     newest_at DESC NULLS LAST, fit_rank DESC NULLS LAST,
     queue_date DESC NULLS LAST, job_date DESC NULLS LAST, id
@@ -319,14 +318,13 @@ JOB_CARD_COLUMNS = f"""
        {SALARY} AS salary,j.status,j.next_action, {CLOSED_STAGE} AS closed_at_stage,
        {POSTING_STATUS} AS posting_status,
        j.posting->>'application_url' AS application_url,
-       CASE WHEN {ASSESSMENT_UNAVAILABLE} THEN 'error'
-            WHEN a.version=j.current_version AND a.state IN ('queued','running') THEN a.state
+       CASE WHEN a.version=j.current_version AND a.state IN ('queued','running','error') THEN a.state
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
        CASE WHEN {ASSESSED_RESULT} IS NOT NULL OR {LOCATION_SCOPE} IN ('eligible','excluded') THEN jsonb_build_object(
             'role', {ROLE_FIT}, 'requirements', {REQUIREMENTS_FIT}, 'location', {LOCATION_FIT}, 'pay', {PAY_FIT}) END AS fit,
        COALESCE({ASSESSED_RESULT}->>'reason',
                 CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
-       COALESCE(a.state='review' AND a.version=j.current_version, false) AS review_pending,
+       COALESCE({REVIEW_PENDING}, false) AS review_pending,
        COALESCE(({SCREENED_OUT}), false) AS screened_out,
        (j.restore_override IS NOT NULL) AS restored, j.current_version AS version,
        COALESCE(a.version<>j.current_version,false) AS previous_assessment,
@@ -341,8 +339,9 @@ def job_filters(status: list[str] = Query(default=[]),
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
                 days: Literal["7", "30"] | None = None):
+    # Older tabs may still send the retired assessment filter until they reload.
     if any(value not in (*READABLE_STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
-                         "Closed", ASSESSMENT_UNAVAILABLE_LABEL) for value in status):
+                         "Closed", "Assessment unavailable") for value in status):
         raise HTTPException(422, "Unknown job status")
     return {"status": status, "title": title, "place": place,
             "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility}
@@ -359,8 +358,7 @@ def job_choices(params, *, ordered: bool = False):
     return f"""
         entries AS (
             SELECT j.id, j.title,
-                CASE WHEN %(queue)s='review' AND {ASSESSMENT_UNAVAILABLE} THEN '{ASSESSMENT_UNAVAILABLE_LABEL}'
-                     WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
+                CASE WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
                      WHEN %(queue)s='screened_out' THEN 'Screened out'
                      WHEN {NEEDS_REVIEW} THEN 'Needs review'
                      WHEN j.status='Submitted' THEN COALESCE(({POSTING_STATUS}), j.status)
@@ -498,6 +496,8 @@ def job_detail(conn, job_id):
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    COALESCE(work_location.evidence, j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
                    {TARGET_LEVEL_MATCH} AS matches_target_level,
+                   CASE WHEN {REVIEW_PENDING} THEN current_assessment.result->>'review_question'
+                        ELSE a.result->>'review_question' END AS review_question,
                    COALESCE(a.result, '{{}}') AS result {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {CANONICAL_JOB}""",
         {"id": job_id}).fetchone()
     if not job:
@@ -508,8 +508,7 @@ def job_detail(conn, job_id):
     matches_target = job.pop("matches_target_level")
     role_level = {**result["role_level"], "matches_target": matches_target} if matches_target is not None else None
     return {**job, "evidence": evidence, "profile_facts": result.get("profile_facts", []),
-            "uncertainties": result.get("uncertainties", []), "review_question": result.get("review_question"),
-            "role_level": role_level}
+            "uncertainties": result.get("uncertainties", []), "role_level": role_level}
 
 
 def record_decision(conn, job_id, version, action, source, reason, evidence):
