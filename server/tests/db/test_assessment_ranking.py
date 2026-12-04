@@ -1,6 +1,8 @@
 import pytest
 from psycopg.types.json import Jsonb
 
+from rolewatch.store import profile_data, save_profile
+
 
 @pytest.fixture
 def ranked_jobs(conn):
@@ -55,3 +57,29 @@ def test_newest_keeps_posting_order_regardless_of_assessment(api_client, ranked_
         "queue": "review", "q": "Assessment ranking fixture", "limit": 2, "sort": "newest",
     })
     assert [job["id"] for job in response.json()["jobs"]] == ["legacy-plausible", "role-unknown"]
+
+
+def test_recommended_uses_current_target_level_for_saved_assessments(api_client, conn, ranked_jobs):
+    level = {"level": "staff_principal", "quote": "Set engineering direction across teams."}
+    conn.execute("UPDATE assessments SET result=result || %s WHERE job_id='above-target'",
+                 (Jsonb({"role_level": level}),))
+    conn.execute("""UPDATE assessments SET result=result || %s WHERE job_id='above-minimum'""",
+                 (Jsonb({"pay_fit": "at_or_above_target", "role_level": {
+                     "level": "mid", "quote": "Own assigned features.",
+                 }}),))
+    params = {"queue": "review", "q": "Assessment ranking fixture", "limit": 2}
+    settings = {"residence": "BR", "skills": ["Build software"]}
+    save_profile(conn, {**profile_data(conn), "criteria": settings})
+    for targets, first_job, staff_matches in (
+        (["staff_principal"], "above-target", True),
+        (["mid"], "above-minimum", False),
+        ([], "above-minimum", None),
+    ):
+        assert api_client.put("/api/criteria", json={**settings, "target_levels": targets}).status_code == 200
+        jobs = api_client.get("/api/jobs/browse", params=params).json()["jobs"]
+        assert {job["id"] for job in jobs} == {"above-target", "above-minimum"}
+        assert jobs[0]["id"] == first_job
+        assert api_client.get("/api/jobs/above-target").json()["role_level"] == (
+            {**level, "matches_target": staff_matches} if staff_matches is not None else None
+        )
+    assert conn.execute("SELECT count(*) AS count FROM runs").fetchone()["count"] == 0

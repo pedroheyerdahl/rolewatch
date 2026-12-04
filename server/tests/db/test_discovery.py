@@ -323,8 +323,12 @@ def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypa
 
 def test_search_verifies_leads_resumes_from_receipts_and_keeps_application_history(search_stack, conn):
     client, calls = search_stack
+    criteria = client.get("/api/criteria").json()
+    targets = ["senior", "staff_principal"]
+    assert client.put("/api/criteria", json={**criteria, "target_levels": targets}).status_code == 200
     run = start_search(client, conn)
     worker.process_run(run)
+    assert calls["steps"][0]["brief"]["target_levels"] == targets
     first = client.get("/api/runs").json()[0]
     assert first["id"] == str(run["id"]) and first["kind"] == "search"
     assert (first["phase"], first["new_versions"], first["pending_assessments"]) == ("screening", 1, 1)

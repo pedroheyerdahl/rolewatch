@@ -28,7 +28,18 @@ async function mockJobWithVerdicts(page: Page) {
   };
   await mockLatestRun(page, () => runSummary(false));
   await mockBrowse(page, () => [job]);
-  await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
+  await page.route(`**/api/jobs/${job.id}`, (route) =>
+    route.fulfill({
+      json: {
+        ...job,
+        role_level: {
+          level: 'staff_principal',
+          quote: 'Set data platform standards across three teams.',
+          matches_target: true,
+        },
+      },
+    }),
+  );
 }
 
 test('the inbox card leaves the screening verdicts and explanation to the details', async ({
@@ -65,6 +76,8 @@ test('the inbox card leaves the screening verdicts and explanation to the detail
     'Location · Eligible',
     'Pay · Unclear',
     'Own the analytics warehouse.',
+    'Staff / Principal · Matches target level',
+    'Set data platform standards across three teams.',
   ]) {
     await expect(card.getByText(text, { exact: true })).toHaveCount(0);
     await expect(detail.getByText(text, { exact: true })).toBeVisible();

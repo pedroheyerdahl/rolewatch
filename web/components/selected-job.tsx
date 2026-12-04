@@ -19,7 +19,7 @@ import {
   type ClosedApplicationStatus,
   type JobStatus,
 } from '../lib/job-status';
-import type { Evidence, JobDetail } from '../lib/types';
+import { ROLE_LEVEL_LABELS, type Evidence, type JobDetail } from '../lib/types';
 import { EvidenceQuote } from './evidence-quote';
 import { RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
@@ -252,6 +252,7 @@ function JobPanel({
   const needsReview = unacted && job.review_pending;
   const canRestore = job.screened_out || job.status === SKIPPED;
   const original = job.restored_screening;
+  const roleLevel = job.role_level;
   const closingOutcome = isClosedApplication(job.status) ? job.status : null;
   const statuses = STATUSES.filter(
     (status) => status !== SKIPPED || unacted || job.status === status,
@@ -455,14 +456,21 @@ function JobPanel({
           posting details.
         </p>
       )}
-      {unacted &&
-        !needsReview &&
-        !job.screened_out &&
+      {inReview &&
         original?.version !== job.version &&
-        job.reason && (
+        (roleLevel || (!needsReview && job.reason)) && (
           <section className="job-outcome">
             <h3>{job.outcome === 'needs_review' ? 'Screening notes' : 'Why this role matched'}</h3>
-            <p>{job.reason}</p>
+            {!needsReview && job.reason && <p>{job.reason}</p>}
+            {roleLevel && (
+              <>
+                <p>
+                  {ROLE_LEVEL_LABELS[roleLevel.level]} ·{' '}
+                  {roleLevel.matches_target ? 'Matches target level' : 'Outside target levels'}
+                </p>
+                <blockquote>{roleLevel.quote}</blockquote>
+              </>
+            )}
           </section>
         )}
       {unacted && job.review_question && (needsReview || job.previous_assessment) && (

@@ -1,5 +1,14 @@
 import type { ApplicationStage, JobStatus } from './job-status';
 
+export const ROLE_LEVEL_LABELS = {
+  entry: 'Entry-level',
+  mid: 'Mid-level',
+  senior: 'Senior',
+  staff_principal: 'Staff / Principal',
+} as const;
+
+export type RoleLevel = keyof typeof ROLE_LEVEL_LABELS;
+
 export type JobFit = {
   role: 'target' | 'other' | 'unclear';
   requirements: 'met' | 'gaps' | 'unknown' | 'conflict';
@@ -48,6 +57,7 @@ export type JobDetail = JobRow & {
   profile_facts: Fact[];
   uncertainties: string[];
   review_question: string | null;
+  role_level: { level: RoleLevel; quote: string; matches_target: boolean } | null;
   restored_screening: {
     restored_from?: 'skipped';
     version: string;
@@ -115,6 +125,7 @@ export type SearchPreferencesData = {
   titles: string[];
   skills: string[];
   avoid: string[];
+  target_levels: RoleLevel[];
   preferred_employers: string[];
   salary_minimum: number | null;
   salary_target: number | null;

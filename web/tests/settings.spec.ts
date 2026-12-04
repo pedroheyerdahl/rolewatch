@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { emptyMetadata } from './responses.mjs';
 
-test('saves optional pay and any combination of work arrangements', async ({ page }) => {
+test('saves and reloads pay, work arrangements, and target levels', async ({ page }) => {
   let saved: Record<string, unknown> | undefined;
   const saveStarted = Promise.withResolvers<void>();
   const releaseSave = Promise.withResolvers<void>();
@@ -25,6 +25,7 @@ test('saves optional pay and any combination of work arrangements', async ({ pag
         salary_minimum: null,
         salary_target: null,
         work_arrangements: [],
+        target_levels: undefined,
       },
     });
   });
@@ -34,6 +35,11 @@ test('saves optional pay and any combination of work arrangements', async ({ pag
   const tabBounds = await tabs.boundingBox();
   const cardBounds = await searchTargets.locator('..').boundingBox();
   expect(cardBounds!.y - (tabBounds!.y + tabBounds!.height)).toBeCloseTo(22);
+  const levels = page.getByRole('group', { name: 'Target level' });
+  const senior = levels.getByRole('checkbox', { name: 'Senior', exact: true });
+  const staff = levels.getByRole('checkbox', { name: 'Staff / Principal' });
+  await senior.check();
+  await staff.check();
   await page.getByRole('checkbox', { name: 'Remote', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
   await expect(page.getByRole('spinbutton', { name: 'Minimum pay' })).toHaveCount(0);
@@ -58,9 +64,12 @@ test('saves optional pay and any combination of work arrangements', async ({ pag
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
   await expect(targetPay).toBeFocused();
   expect(saved?.work_arrangements).toEqual(['remote', 'hybrid']);
+  expect(saved?.target_levels).toEqual(['senior', 'staff_principal']);
   expect(saved?.pay_currency).toBeNull();
   expect(saved?.salary_minimum).toBeNull();
   await page.reload();
+  await expect(senior).toBeChecked();
+  await expect(staff).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Hybrid', exact: true })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'On-site', exact: true })).not.toBeChecked();
@@ -70,11 +79,14 @@ test('saves optional pay and any combination of work arrangements', async ({ pag
   for (let step = 0; step < 5; step += 1) await minimumSlider.press('PageUp');
   await expect(minimumSlider).toHaveValue('180000000');
   await page.getByRole('checkbox', { name: 'On-site', exact: true }).check();
+  await senior.uncheck();
+  await staff.uncheck();
   await save.click();
   await expect.poll(() => saved?.pay_currency).toBe('VND');
   expect(saved?.salary_minimum).toBe(180000000);
   expect(saved?.salary_target).toBeNull();
   expect(saved?.work_arrangements).toEqual(['remote', 'hybrid', 'onsite']);
+  expect(saved?.target_levels).toEqual([]);
   await page.reload();
   await expect(targetPay).toHaveValue('');
   await expect(minimumSlider).toHaveValue('180000000');

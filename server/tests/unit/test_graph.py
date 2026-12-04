@@ -106,7 +106,13 @@ def model_reply(parsed, *, confirmed=True):
     return sent, create_model
 
 
-def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypatch, postings):
+@pytest.mark.parametrize(("level_quote", "target_levels", "expected_level"), [
+    ("Senior hands-on role.", [], {"level": "senior", "quote": "Senior hands-on role."}),
+    ("Leads engineering across three teams.", ["staff_principal"], None),
+], ids=["grounded-level-without-preferences", "ungrounded-level-with-preferences"])
+def test_screening_uses_the_brief_and_keeps_level_evidence_independent(
+    monkeypatch, postings, level_quote, target_levels, expected_level,
+):
     import json
     from rolewatch.criteria import SearchCriteria
 
@@ -114,22 +120,25 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
     sent, create_model = model_reply(dict(
         outcome="strong", reason="Central production agent ownership.", uncertainties=[],
         evidence=[{"quote": quote, "fact_ids": ["agents"]}],
-        primary_work="target", requirements_fit="met", central_duty=quote, review_question=None, eligibility=UNKNOWN_ELIGIBILITY))
+        primary_work="target", requirements_fit="met", central_duty=quote, review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
+        role_level={"level": "senior", "quote": level_quote}))
     monkeypatch.setattr(graph, "structured_model", create_model)
     wanted = SearchCriteria(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"],
                             employment_types=["part-time"], salary_minimum=75000, salary_target=150000, pay_period="monthly",
-                            preferred_employers=["Discovery-only Preference"])
+                            preferred_employers=["Discovery-only Preference"], target_levels=target_levels)
     profile = {**DEMO_PROFILE, "criteria": wanted.model_dump()}
     employment = posting_employment({"employmentType": "Full-time"})
     posting = {**postings["agent"], "board_employment": employment}
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     output = graph.build_graph(None).invoke({"input": {"mode": "model", "posting": posting, "profile": profile}})
     assert output["result"]["outcome"] == "strong"
+    assert output["result"]["requirements_fit"] == "met"
+    assert output["result"].get("role_level") == expected_level
     assert (output["model_calls"], output["input_tokens"], output["output_tokens"]) == (1, 6, 2)
     (system, prompt), (_, payload) = sent[0]
     assert payload.count(json.dumps(posting["description"])[1:-1]) == 1
     context = json.loads(payload)
-    assert context["search_criteria"] == wanted.model_dump(exclude={"pay_period", "preferred_employers"})
+    assert context["search_criteria"] == wanted.model_dump(exclude={"pay_period", "preferred_employers", "target_levels"})
     assert context["advertised_employment"] == employment
     # The instructions stay generic. Any role named in them would override the criteria.
     for term in wanted.titles + wanted.skills + SearchCriteria().titles + SearchCriteria().avoid:

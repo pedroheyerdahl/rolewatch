@@ -22,7 +22,7 @@ For hosted WorkOS setup and pilot invites, see [the operations guide](docs/OPERA
 
 ## Search and review jobs
 
-Rolewatch searches for jobs you can do from your country of residence. Select remote, hybrid, on-site, or any combination in Search preferences. Leave the choices empty to search across arrangements. Pay preferences are optional. Rolewatch compares published base pay in your selected currency with your minimum and uses your target to rank matches. Verified openings with unclear eligibility or incomparable pay can still appear in the inbox.
+Rolewatch searches for jobs you can do from your country of residence. Select remote, hybrid, on-site, or any combination in Search preferences. Leave the choices empty to search across arrangements. Select any target levels to guide discovery and break ties in Recommended. Openings at other or unclear levels can still appear. Pay preferences are optional. Rolewatch compares published base pay in your selected currency with your minimum and uses your target to rank matches. Verified openings with unclear eligibility or incomparable pay can still appear in the inbox.
 
 1. Start with **Find your first roles** in the Job inbox or open **Settings → Profile**. With `OPENAI_API_KEY` set, import a PDF with selectable text, DOCX, or TXT file to fill work history, skills, education, certifications, and languages. Edit the populated fields and add anything missing, including specific skills you do not have.
 2. Open **Search preferences** and ask AI to suggest role titles and responsibilities from your profile. Add an optional prompt to steer the results, then review and save your search targets. Save your country of residence and target responsibilities before your first search. Add preferred employers if you want some queries focused on them. Use the company controls on the same page to watch boards or block employers.
@@ -46,11 +46,11 @@ Compare a changed matcher with saved assessments on openings with a recorded app
 docker compose exec -T worker python -m rolewatch.matcher_replay
 ```
 
-With `OPENAI_API_KEY` set, run the location regression cases against the configured
+With `OPENAI_API_KEY` set, run the location and role-level regression cases against the configured
 screening model. This makes paid model calls and needs no database.
 
 ```sh
-ROLEWATCH_TEST_LIVE_MODEL=1 uv run --locked --python 3.12 --directory server python -m pytest -q tests/model/test_location_screening.py
+ROLEWATCH_TEST_LIVE_MODEL=1 uv run --locked --python 3.12 --directory server python -m pytest -q tests/model
 ```
 
 ## Develop and verify

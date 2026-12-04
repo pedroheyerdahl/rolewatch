@@ -16,7 +16,7 @@
 
 OpenAI requests use a cache key derived from the system prompt, so an edited prompt gets a fresh key. Compare `cache_read_tokens / input_tokens` over similar workloads on each side of a deploy. OpenAI handles cache routing automatically for the GPT-6 models. [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching#prompt-cache-keys)
 
-For local debugging with LangSmith, set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` only for a process running the synthetic [location-screening tests](../server/tests/model/test_location_screening.py). LangSmith traces can contain the model inputs and outputs. [LangChain tracing setup](https://docs.langchain.com/oss/python/integrations/llms/openai#credentials)
+For local debugging with LangSmith, set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` only for a process running the synthetic [screening tests](../server/tests/model/test_screening.py). LangSmith traces can contain the model inputs and outputs. [LangChain tracing setup](https://docs.langchain.com/oss/python/integrations/llms/openai#credentials)
 
 ## Smoke checks
 
