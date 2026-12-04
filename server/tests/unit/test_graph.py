@@ -5,10 +5,11 @@ from datetime import date
 import pytest
 
 from tests.screening_cases import DEMO_PROFILE, screening_postings
-from rolewatch import graph
+from rolewatch import graph, screening_facts
 from rolewatch.graph import facts_gate
 from rolewatch.paid_usage import PaidUsageLimit
 from rolewatch.collector import posting_employment
+from rolewatch.screening_facts import quoted_annual_maximum
 
 
 @pytest.fixture
@@ -38,21 +39,21 @@ def test_hybrid_label_does_not_preempt_explicit_remote_alternative():
 def test_quoted_cap_uses_the_full_numeric_unit(amount, maximum):
     line = f"Base salary is USD {amount} per year."
     pay = graph.PayFinding(quote=line, maximum=amount, period="year", period_quote="per year")
-    assert graph.quoted_annual_maximum(pay, line, "USD") == maximum
+    assert quoted_annual_maximum(pay, line, "USD") == maximum
     incomplete = pay.model_copy(update={"maximum": amount.split()[0]})
     if incomplete.maximum != amount:
-        assert graph.quoted_annual_maximum(incomplete, line, "USD") is None
+        assert quoted_annual_maximum(incomplete, line, "USD") is None
 
 
 def test_model_selects_the_applicable_ashby_pay_tier(monkeypatch, postings):
     title = "Brazil - Remote: USD 130000 - 160000 per year"
     description = "Build and own production agent orchestration\nLATAM: USD 80000 - 95000 per year\n" + title
     posting = {**postings["agent"], "description": description, "salary_usd_max": None}
-    _, reviewer = model_reply(dict(outcome="strong", reason="Production agent ownership.", uncertainties=[],
+    _, create_model = model_reply(dict(outcome="strong", reason="Production agent ownership.", uncertainties=[],
         evidence=[{"quote": "Build and own production agent orchestration", "fact_ids": ["agents"]}],
         primary_work="target", requirements_fit="met", central_duty="Build and own production agent orchestration", review_question=None,
         eligibility=UNKNOWN_ELIGIBILITY, pay={"quote": title, "maximum": "160000", "period": "year", "period_quote": "per year"}))
-    monkeypatch.setattr(graph, "reviewer", reviewer)
+    monkeypatch.setattr(graph, "structured_model", create_model)
     profile = {**DEMO_PROFILE, "criteria": {"salary_minimum": 144000}}
     assert graph.evaluate({"input": {"posting": posting, "profile": profile}, "profile_facts": profile["facts"]})["assessment"]["outcome"] == "strong"
 
@@ -74,9 +75,9 @@ def test_posting_language_filter_is_opt_in(postings):
 def test_empty_language_probabilities_leave_the_posting_eligible(monkeypatch, postings):
     from types import SimpleNamespace
 
-    detector = graph.language_detector().create()
+    detector = screening_facts.language_detector().create()
     detector.langprob = [1 / len(detector.langlist)] * len(detector.langlist)
-    monkeypatch.setattr(graph, "language_detector", lambda: SimpleNamespace(create=lambda: detector))
+    monkeypatch.setattr(screening_facts, "language_detector", lambda: SimpleNamespace(create=lambda: detector))
     posting = {**postings["data"], "description": "Build reliable data pipelines for internal analytics teams. " * 3}
     profile = {**DEMO_PROFILE, "criteria": {"excluded_posting_languages": ["pt"]}}
     assert detector.get_probabilities() == []
@@ -94,14 +95,15 @@ def model_reply(parsed, *, confirmed=True):
 
     sent = []
 
-    def reviewer(_name, schema=graph.ModelAssessment):
+    def create_model(_name, schema, *, timeout, include_raw):
+        assert timeout == 40 and include_raw
         output = parsed
         if schema is not graph.ModelAssessment:
             output = {key: parsed["pay"][key] if confirmed else None for key in ("maximum", "period")}
         reply = {"raw": SimpleNamespace(usage_metadata={"input_tokens": 6, "output_tokens": 2}), "parsed": output}
         return SimpleNamespace(invoke=lambda messages: sent.append(messages) or reply)
 
-    return sent, reviewer
+    return sent, create_model
 
 
 def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypatch, postings):
@@ -109,11 +111,11 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
     from rolewatch.criteria import SearchCriteria
 
     quote = "Build and own production agent orchestration"
-    sent, reviewer = model_reply(dict(
+    sent, create_model = model_reply(dict(
         outcome="strong", reason="Central production agent ownership.", uncertainties=[],
         evidence=[{"quote": quote, "fact_ids": ["agents"]}],
         primary_work="target", requirements_fit="met", central_duty=quote, review_question=None, eligibility=UNKNOWN_ELIGIBILITY))
-    monkeypatch.setattr(graph, "reviewer", reviewer)
+    monkeypatch.setattr(graph, "structured_model", create_model)
     wanted = SearchCriteria(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"],
                             employment_types=["part-time"], salary_minimum=75000, salary_target=150000, pay_period="monthly",
                             preferred_employers=["Discovery-only Preference"])
@@ -135,7 +137,7 @@ def test_the_model_screens_against_the_saved_criteria_and_nothing_else(monkeypat
 
 
 def test_missing_model_output_raises_so_the_worker_retries(monkeypatch, postings):
-    monkeypatch.setattr(graph, "reviewer", model_reply(None)[1])
+    monkeypatch.setattr(graph, "structured_model", model_reply(None)[1])
     state = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}, "profile_facts": []}
     with pytest.raises(ValueError):
         graph.evaluate(state)
@@ -149,7 +151,7 @@ def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings
                   evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met",
                   central_duty=duty, review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
                   local_payroll_quote=terms)
-    monkeypatch.setattr(graph, "reviewer", model_reply(parsed)[1])
+    monkeypatch.setattr(graph, "structured_model", model_reply(parsed)[1])
 
     def assess(exclude):
         return graph.evaluate({
@@ -243,14 +245,14 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
     location = "Location: São Paulo, Brazil (remote)."
     posting = {**postings["agent"], "location": "São Paulo, Brazil", "workplace": "remote",
                "description": f"{location}\n{duty}.\n{published}", "salary": "Not disclosed", "salary_usd_max": None}
-    seen, reviewer = model_reply(dict(
+    seen, create_model = model_reply(dict(
         outcome="strong", reason="Central production agent ownership.", uncertainties=[],
         evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met", central_duty=duty,
         review_question=None, eligibility={**UNKNOWN_ELIGIBILITY, "remote": {
             "status": "eligible", "quote": location, "source": 0}},
         pay={"quote": quote or published, "maximum": maximum, "period": period, "period_quote": period_quote} if maximum else None),
         confirmed=not published.startswith("Salary starts at"))
-    monkeypatch.setattr(graph, "reviewer", reviewer)
+    monkeypatch.setattr(graph, "structured_model", create_model)
     if budget_error:
         def reserve():
             if seen:
@@ -282,9 +284,8 @@ def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
                "education": [{"id": "degree", "name": "Computer Science", "organization": "Example University"}],
                "certifications": [{"id": "cert", "name": "Cloud Architecture", "organization": "Example Institute"}]}
     posting = {**postings["data"], "description": "Own data engineering. Requires eight years of data engineering."}
-    monkeypatch.setattr(graph, "reviewer", lambda *_: None)
 
-    def invoke(_reviewer, _prompt, data):
+    def invoke(_schema, _prompt, data):
         duty = next(fact for fact in data["profile_facts"] if fact["text"] == "Built Snowflake pipelines.")
         assert data["work_history"] == [
             {**{key: value for key, value in item.items() if key != "responsibilities"},
@@ -301,7 +302,7 @@ def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
                     uncertainties=[], primary_work="target", requirements_fit="met", central_duty="Own data engineering.",
                     review_question=None, eligibility=UNKNOWN_ELIGIBILITY), {}
 
-    monkeypatch.setattr(graph, "invoke", invoke)
+    monkeypatch.setattr(graph, "invoke_screening", invoke)
     output = graph.assess({"input": {"posting": posting, "profile": profile, "mode": "model"}})
     assert output["result"]["outcome"] == "strong"
     assert output["profile_facts"][0]["text"] == "Work: Data Engineer · Example · Remote · 2016 – 2025"
@@ -318,19 +319,19 @@ def test_structured_pay_must_match_the_selected_currency(postings, currency, exp
 def test_selected_currency_uses_localized_published_amounts_only():
     line = "Salaire de 5.000,50 € par mois"
     pay = graph.PayFinding(quote=line, maximum="5.000,50", period="month", period_quote="par mois")
-    assert graph.quoted_annual_maximum(pay, line, "EUR") == 60006
-    assert graph.quoted_annual_maximum(pay, line, "USD") is None
-    assert graph.quoted_annual_maximum(pay, line, None) is None
+    assert quoted_annual_maximum(pay, line, "EUR") == 60006
+    assert quoted_annual_maximum(pay, line, "USD") is None
+    assert quoted_annual_maximum(pay, line, None) is None
 
 
 def test_currency_and_target_influence_pay_fit_without_a_minimum(monkeypatch, postings):
     duty = "Build and own production agent orchestration"
     posting = {**postings["agent"], "salary": "EUR 92,000 per year",
                "salary_cap": {"currency": "EUR", "annual_maximum": 92000}}
-    _, reviewer = model_reply(dict(outcome="strong", reason="Central production agent ownership.", uncertainties=[],
+    _, create_model = model_reply(dict(outcome="strong", reason="Central production agent ownership.", uncertainties=[],
         evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met",
         central_duty=duty, review_question=None, eligibility=UNKNOWN_ELIGIBILITY))
-    monkeypatch.setattr(graph, "reviewer", reviewer)
+    monkeypatch.setattr(graph, "structured_model", create_model)
     profile = {**DEMO_PROFILE, "criteria": {"pay_currency": "EUR"}}
     for target, expected in ((None, "preferred_currency"), (90000, "at_or_above_target"), (95000, "preferred_currency")):
         profile["criteria"]["salary_target"] = target

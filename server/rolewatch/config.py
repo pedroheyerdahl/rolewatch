@@ -18,6 +18,14 @@ def model_configured():
     return bool(os.getenv("OPENAI_API_KEY", "").strip())
 
 
+def exa_configured():
+    return bool(exa_api_key())
+
+
+def exa_api_key():
+    return os.getenv("EXA_API_KEY", "").strip()
+
+
 def positive_limit(name):
     value = os.getenv(name, "")
     if not value:

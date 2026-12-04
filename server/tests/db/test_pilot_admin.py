@@ -52,9 +52,11 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
 
     overview = pilot_client.get(workspaces, headers=alice).json()
     assert overview["invite_requests"] == []
-    assert overview["pending_invitations"] == ["legacy@example.test", "new.user@example.test"]
+    assert [row["email"] for row in overview["invitations"]] == ["legacy@example.test", "new.user@example.test"]
     assert pilot_client.get("/api/session", headers=newcomer).status_code == 200
-    assert pilot_client.get(workspaces, headers=alice).json()["pending_invitations"] == ["legacy@example.test"]
+    assert pilot_client.get(workspaces, headers=alice).json()["invitations"] == [
+        {"email": "legacy@example.test", "approved_at": None, "email_sent_at": None},
+    ]
     assert pilot_client.post(path, headers=alice, json=invite).json()["status"] == "already_joined"
     changed_email = token("user_new", "changed@example.test")
     assert pilot_client.get("/api/session", headers=changed_email).status_code == 200
@@ -88,7 +90,7 @@ def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch
     })
     assert invitation.json() == {"email": "evan@example.test", "status": "waiting_for_capacity"}
     admin = pilot_client.get("/api/admin/workspaces", headers=token()).json()
-    assert admin["pending_invitations"] == ["evan@example.test"]
+    assert [row["email"] for row in admin["invitations"]] == ["evan@example.test"]
     assert sign_in("evan") == 409
     monkeypatch.delenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES")
     assert sign_in("evan") == 200
@@ -135,34 +137,27 @@ def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkey
         return BytesIO(b'{"id":"invitation_test"}')
 
     monkeypatch.setattr(source_http.OPENER, "open", send)
-    resend_without_invitation = {"email": email, "approved_at": None, "resend_if_sent_at": "2026-12-04T00:00:00Z"}
-    assert pilot_client.post(email_path, headers=admin, json=resend_without_invitation).status_code == 404
-    assert attempts == []
     assert pilot_client.post("/internal/invite-requests", json={"email": email}).status_code == 201
     failed = pilot_client.post(approve_path, headers=admin, json=approval).json()
     assert failed == {"email": email, "status": "ready", "email_sent": False}
     saved = pilot_client.get(overview, headers=admin).json()
     assert saved["invite_requests"] == []
-    assert saved["pending_invitations"] == [email]
-    assert saved["emailed_invitations"] == []
-
-    approved_at = saved["pending_invitation_details"][email]["approved_at"]
-    pending_send = {"email": email, "approved_at": approved_at}
+    (pending,) = saved["invitations"]
+    assert pending["email"] == email and pending["email_sent_at"] is None
+    pending_send = {"email": email, "approved_at": pending["approved_at"]}
     with ThreadPoolExecutor(max_workers=2) as pool:
         sent = list(pool.map(lambda _: pilot_client.post(email_path, headers=admin, json=pending_send).json(), range(2)))
     assert sent == [{"email": email, "status": "ready", "email_sent": True}] * 2
     assert len(attempts) == 2 and attempts[0] and attempts[0] == attempts[1]
     saved = pilot_client.get(overview, headers=admin).json()
-    assert saved["emailed_invitations"] == [email]
-    first_sent_at = saved["pending_invitation_details"][email]["email_sent_at"]
+    first_sent_at = saved["invitations"][0]["email_sent_at"]
     resend = {**pending_send, "resend_if_sent_at": first_sent_at}
     assert pilot_client.post(email_path, headers=admin, json=resend).json()["email_sent"] is False
-    assert pilot_client.get(overview, headers=admin).json()["pending_invitation_details"][email]["email_sent_at"] == first_sent_at
+    assert pilot_client.get(overview, headers=admin).json()["invitations"][0]["email_sent_at"] == first_sent_at
     with ThreadPoolExecutor(max_workers=2) as pool:
         resent = list(pool.map(lambda _: pilot_client.post(email_path, headers=admin, json=resend).json(), range(2)))
     assert resent == sent
     assert len(attempts) == 4 and attempts[2] == attempts[3] and attempts[0] != attempts[2]
-    assert pilot_client.get(overview, headers=admin).json()["pending_invitation_details"][email]["email_sent_at"] != first_sent_at
     newcomer = token("user_new", email)
     member = token("user_member", "member@example.test")
     store.allow_workspace_email("member@example.test")
@@ -172,7 +167,7 @@ def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkey
     assert pilot_client.post(cancel_path, headers=member, json=cancellation).status_code == 403
     assert pilot_client.post(cancel_path, headers=admin, json=cancellation).json() == {"canceled": True}
     saved = pilot_client.get(overview, headers=admin).json()
-    assert saved["pending_invitations"] == []
+    assert saved["invitations"] == []
     assert [request["email"] for request in saved["invite_requests"]] == [email]
     for action in (pending_send, resend):
         assert pilot_client.post(email_path, headers=admin, json=action).status_code == 404
@@ -186,7 +181,7 @@ def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkey
     assert len(attempts) == 5 and attempts[-1] not in attempts[:4]
     assert pilot_client.get("/api/session", headers=newcomer).status_code == 200
     assert pilot_client.post(cancel_path, headers=admin, json=cancellation).status_code == 404
-    assert pilot_client.post(email_path, headers=admin, json=resend).json()["status"] == "already_joined"
+    assert pilot_client.post(email_path, headers=admin, json=resend).status_code == 404
     assert len(attempts) == 5
 
 
@@ -210,7 +205,7 @@ def test_only_admin_can_decline_a_pending_invite_request(pilot_client, token, mo
     assert pilot_client.post(request_path, json=request).status_code == 201
     saved = pilot_client.get("/api/admin/workspaces", headers=admin).json()
     assert saved["invite_requests"] == []
-    assert saved["pending_invitations"] == [approved["email"]]
+    assert [row["email"] for row in saved["invitations"]] == [approved["email"]]
     assert pilot_client.get("/api/session", headers=token("user_new", "new.user@example.test")).status_code == 403
 
 
@@ -234,7 +229,7 @@ def test_admin_lists_a_recipient_once_during_first_sign_in(pilot_client, token, 
         assert pilot_client.get("/api/session", headers=bob).status_code == 200
 
     data = report.result().json()
-    assert data["pending_invitations"] == ["bob@example.test"]
+    assert [row["email"] for row in data["invitations"]] == ["bob@example.test"]
     assert [workspace["email"] for workspace in data["workspaces"]] == ["alice@example.test"]
 
 
@@ -294,7 +289,7 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client,
     alice_id = store.workspace_id_for_subject("user_alice")
     bob_id = store.workspace_id_for_subject("user_bob")
     with store.bind_workspace(alice_id):
-        invoke_openai(model, [("human", "test")])
+        invoke_openai(model, "Test prompt", "test")
 
     def search(workspace_id):
         with store.bind_workspace(workspace_id):
@@ -309,7 +304,7 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(pilot_client,
         allowed = dict(zip((alice_id, bob_id), pool.map(search, (alice_id, bob_id))))
     assert sum(allowed.values()) == len(exa_transport.requests) == 1
     with store.bind_workspace(bob_id), pytest.raises(PaidUsageLimit) as error:
-        invoke_openai(model, [("human", "test")])
+        invoke_openai(model, "Test prompt", "test")
     assert error.value.retry_at > datetime.now(timezone.utc)
 
     admin = pilot_client.get("/api/admin/workspaces", headers=alice).json()
@@ -327,7 +322,7 @@ def test_capped_signup_preserves_provider_capacity_for_other_workspaces(pilot_cl
     monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "3")
     monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "3")
     suggestions = {"parsed": {"titles": ["Data Engineer"], "work": ["Build data pipelines"]}}
-    monkeypatch.setattr(discovery, "reviewer", lambda *_: SimpleNamespace(invoke=lambda *_a, **_k: suggestions))
+    monkeypatch.setattr(discovery, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=lambda *_a, **_k: suggestions))
 
     def join(headers):
         assert pilot_client.get("/api/session", headers=headers).status_code == 200

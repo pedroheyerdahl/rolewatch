@@ -40,18 +40,22 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
     monkeypatch.setattr(api, "profile_data", lambda _: profile)
     monkeypatch.setattr(api, "saved_criteria", lambda _: {"titles": []})
 
-    def reviewer(model, _schema):
+    def structured_model(model, schema, *, timeout, include_raw):
         assert model == config.SEARCH_MODEL
+        assert schema is discovery.SearchTargetSuggestions and timeout == 40 and include_raw
         return SimpleNamespace(invoke=lambda messages: calls.append(messages) or {"parsed": wanted})
 
-    monkeypatch.setattr(discovery, "reviewer", reviewer)
+    monkeypatch.setattr(discovery, "structured_model", structured_model)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     client = TestClient(api.app)
-    response = client.post("/api/profile/work-suggestions", json={"prompt": "Focus on AI roles"})
+    direction = "Foco em posições de IA"
+    response = client.post("/api/profile/work-suggestions", json={"prompt": direction})
     assert response.status_code == 200
     assert response.json() == wanted
-    payload = json.loads(calls[0][-1][1])
-    assert payload["direction"] == "Focus on AI roles"
+    content = calls[0][-1][1]
+    assert direction in content
+    payload = json.loads(content)
+    assert payload["direction"] == direction
     assert payload["skills"] == ["Python"]
     assert payload["work_history"] == [
         {"title": "Platform Engineer", "responsibilities": ["Built a production retrieval service."]},

@@ -33,7 +33,7 @@ def resume_model(monkeypatch):
                            {"source": EVIDENCE[1], "text": "Evaluated deployed agent workflows."}],
         }
 
-    monkeypatch.setattr(resume, "resume_reader", lambda _: SimpleNamespace(invoke=suggest))
+    monkeypatch.setattr(resume, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=suggest))
 
 
 def test_retired_employer_exclusion_is_rejected(api_client):

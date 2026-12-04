@@ -48,6 +48,7 @@ SCREENING_CALLS_USED = f"COALESCE((SELECT used FROM screening_usage WHERE day={S
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 CLOSED_APPLICATION_STATUSES = ("Rejected", "Declined")
 TRACKED_BOARD_RECHECK = "tracked"
+UNWATCHED_BOARD_RECHECK = "Unwatched board recheck"
 APPLIED_STATUSES = (*APPLICATION_STAGES, *CLOSED_APPLICATION_STATUSES)
 RETRYABLE_ASSESSMENT_STATES = ("error", "superseded", "cancelled")
 STATUSES = (
@@ -232,7 +233,6 @@ def decline_invite_request(email: str) -> bool:
 def cancel_workspace_invitation(email: str, approved_at: datetime | None) -> bool:
     email = _normalize_invite_email(email)
     with db() as conn:
-        conn.execute(WORKSPACE_SCHEMA_LOCK)
         return bool(conn.execute("""
             DELETE FROM rolewatch_control.invitations
             WHERE email=%s AND accepted_by IS NULL AND approved_at IS NOT DISTINCT FROM %s
@@ -240,7 +240,7 @@ def cancel_workspace_invitation(email: str, approved_at: datetime | None) -> boo
 
 
 def allow_workspace_email(
-    email: str, *, initialize_pilot: bool = True, require_existing: bool = False,
+    email: str, *, initialize_pilot: bool = True,
 ) -> dict[str, str | UUID | datetime | None]:
     email = _normalize_invite_email(email)
     with db() as conn:
@@ -257,8 +257,6 @@ def allow_workspace_email(
         invitation = conn.execute("SELECT accepted_by, approved_at FROM rolewatch_control.invitations WHERE email=%s",
                                   (email,)).fetchone()
         if invitation is None:
-            if require_existing:
-                return {"email": email, "status": "missing"}
             invitation = conn.execute("""
                 INSERT INTO rolewatch_control.invitations(email, approved_at) VALUES (%s, clock_timestamp())
                 RETURNING approved_at
@@ -665,6 +663,40 @@ def check_run_cancelled(conn, run_id, *, lock=False):
                        (run_id,)).fetchone()
     if run and run["state"] == "cancelled":
         raise CancelledError
+
+
+def unwatched_board_recheck_candidates(conn, run_id):
+    # Materialize aging sources so a small sources table cannot lead to repeated history scans.
+    return conn.execute("""WITH aging AS MATERIALIZED (
+            SELECT j.id,j.url,j.title,j.company,js.source_id,js.last_seen_at,
+                   lower(COALESCE(j.posting#>>'{raw,id}',j.posting#>>'{raw,shortcode}')) AS requisition
+            FROM job_sources js JOIN jobs j ON j.id=js.job_id
+            LEFT JOIN sources s ON s.id=js.source_id
+            WHERE js.on_board AND js.source_id NOT LIKE 'web:%%' AND s.id IS NULL
+              AND j.status='Not applied yet' AND j.duplicate_of IS NULL
+              AND js.last_seen_at<=now()-interval '7 days'
+              AND NOT EXISTS (SELECT FROM discovery_leads
+                WHERE run_id=%(run)s AND query=%(query)s)
+        ), origins AS (
+            SELECT DISTINCT ON (j.id,j.source_id,l.board->>'url')
+                   l.url,l.board,l.requisition,j.title,j.company,j.source_id,j.last_seen_at
+            FROM aging j JOIN discovery_leads l ON l.job_id=j.id JOIN runs r ON r.id=l.run_id
+            WHERE l.board IS NOT NULL AND l.state IN ('verified','known')
+            ORDER BY j.id,j.source_id,l.board->>'url', (l.url=j.url) DESC,
+                     (l.requisition=j.requisition) DESC NULLS LAST, r.created_at DESC,l.url
+        ), rechecks AS (
+            SELECT l.board->>'url' AS board_url,l.requisition,
+                   max(COALESCE(r.collection_started_at,r.created_at)) AS attempted_at
+            FROM discovery_leads l JOIN runs r ON r.id=l.run_id
+            WHERE l.query=%(query)s GROUP BY l.board->>'url',l.requisition
+        )
+        SELECT o.url,o.title,o.company,o.board,o.requisition,o.source_id
+        FROM origins o
+        LEFT JOIN rechecks a ON a.board_url=o.board->>'url' AND a.requisition=o.requisition
+        WHERE GREATEST(o.last_seen_at,a.attempted_at)<=now()-interval '7 days'
+          AND NOT EXISTS (SELECT FROM discovery_leads current WHERE current.run_id=%(run)s AND current.url=o.url)
+        ORDER BY GREATEST(o.last_seen_at,a.attempted_at),o.url""",
+        {"run": run_id, "query": UNWATCHED_BOARD_RECHECK})
 
 
 def screening_content(posting: dict) -> dict:
