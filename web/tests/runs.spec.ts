@@ -72,25 +72,6 @@ test('Run search acknowledges the accepted request while history reloads', async
   await expect(search).toBeEnabled();
 });
 
-test('Jev mode opens All jobs and keeps Recommended available', async ({ page }) => {
-  const requests: URLSearchParams[] = [];
-  await page.route('**/api/jobs/browse?*', (route) => {
-    requests.push(new URL(route.request().url()).searchParams);
-    return route.fulfill({ json: { ...browseResponse([pollingJob]), default_sort: 'newest' } });
-  });
-  await mockLatestRun(page, () => runSummary(false));
-  await page.goto('/inbox');
-
-  const view = page.getByRole('combobox', { name: 'Show' });
-  await expect(view).toHaveValue('newest');
-  expect(requests.map((params) => params.get('default_view'))).toEqual(['true']);
-  await view.selectOption('recommended');
-  await expect(view).toHaveValue('recommended');
-  await expect
-    .poll(() => requests.map((params) => params.get('default_view')))
-    .toEqual(['true', null]);
-});
-
 test('Search runs polls only active work and refreshes history when an inbox update stops', async ({
   page,
 }) => {

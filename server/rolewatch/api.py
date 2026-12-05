@@ -23,7 +23,7 @@ from . import application_stats, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, workos_config
 from .boards import watchable_board
 from .config import (invite_only_enabled, model_configured, open_signup_cap, paid_providers,
-                     pilot_enabled, provider_call_limit, screening_engine, validate_pilot_limits)
+                     pilot_enabled, provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
@@ -380,19 +380,14 @@ def job_filters(status: list[str] = Query(default=[]),
                 queue: Literal["review", "applications", "all", "screened_out", "skipped"] = "all",
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
-                days: Literal["7", "30"] | None = None, shortlist: bool = False,
-                sort: Literal["recommended", "newest"] = "recommended", default_view: bool = False):
+                days: Literal["7", "30"] | None = None, shortlist: bool = False):
     # Older tabs may still send the retired assessment filter until they reload.
     if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
                          "Closed", "Assessment unavailable") for value in status):
         raise HTTPException(422, "Unknown job status")
-    default_sort = "newest" if queue == "review" and screening_engine() == "jev" else "recommended"
-    if queue == "review" and default_view:
-        sort = default_sort
-        shortlist = sort == "recommended"
     return {"status": status, "title": title, "place": place,
             "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility,
-            "shortlist": shortlist, "sort": sort, "default_sort": default_sort}
+            "shortlist": shortlist}
 
 
 def job_choices(params, *, ordered: bool = False):
@@ -439,9 +434,10 @@ def job_choices(params, *, ordered: bool = False):
 
 @app.get("/api/jobs/browse")
 def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge=0),
-                separate_counts: bool = False, params: dict = Depends(job_filters)):
-    recommended = params["queue"] == "review" and params["sort"] == "recommended"
-    params.update(limit=limit + int(separate_counts), offset=offset, recommended=recommended)
+                sort: Literal["recommended", "newest"] = "recommended", separate_counts: bool = False,
+                params: dict = Depends(job_filters)):
+    recommended = params["queue"] == "review" and sort == "recommended"
+    params.update(limit=limit + int(separate_counts), offset=offset, sort=sort, recommended=recommended)
     # Remove the unflagged response after pilot users have refreshed or closed their pre-#131 tabs.
     metadata_column = ("(SELECT revision::text FROM inbox_revision) AS inbox_revision," if separate_counts
                        else "(SELECT count(*) FROM matching) AS total,")
@@ -468,8 +464,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
 
     if separate_counts:
         jobs = rows["jobs"]
-        return {"jobs": jobs[:limit], "has_more": len(jobs) > limit, "inbox_revision": rows["inbox_revision"],
-                "default_sort": params["default_sort"]}
+        return {"jobs": jobs[:limit], "has_more": len(jobs) > limit, "inbox_revision": rows["inbox_revision"]}
     return rows
 
 
@@ -790,7 +785,7 @@ def analyze_application_skills(days: application_stats.Days = "90"):
 
 @app.post("/api/runs", status_code=202)
 def run(request: RunRequest):
-    if screening_engine() == "openai" and not model_configured():
+    if not model_configured():
         raise HTTPException(503, "Set OPENAI_API_KEY to run a search.")
     with db() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(111917)")

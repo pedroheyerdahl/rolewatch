@@ -154,16 +154,21 @@ outside this ledger.
 ### Switch screening engines
 
 Set `ROLEWATCH_AI_ENGINE=jev` on the API and worker to use Jev for title triage
-and full posting screening. Set `AI_GATEWAY_API_KEY` on the worker and configure
-the Jev call limit for hosted open signup. Keep `OPENAI_API_KEY` and the OpenAI
-call limit for adaptive discovery, Jobgether, preferred-employer search,
-custom page verification, résumé autofill, work suggestions, and application
-skill analysis.
+and to screen full postings for evidenced exclusions. For openings Jev keeps,
+the existing OpenAI screening flow handles recommendations, profile questions,
+and Exa eligibility research. Kept openings can use calls from both providers.
+If a provider limit prevents completion, the worker saves the available Jev
+result for review.
+
+Set `AI_GATEWAY_API_KEY` on the worker and configure the Jev call limit for
+hosted open signup. Keep `OPENAI_API_KEY` and the OpenAI call limit for screening
+completion, adaptive discovery, Jobgether, preferred-employer search, custom
+page verification, résumé autofill, work suggestions, and application skill
+analysis.
 
 Set `ROLEWATCH_AI_ENGINE=openai` on both services to switch screening back.
 Worker startup releases screening holds from the previous provider and
-preserves manual pauses and workspace-wide budgets. With Jev screening, the
-inbox opens to **All jobs** so openings with unresolved qualifications are visible.
+preserves manual pauses and workspace-wide budgets.
 
 ### Review Jev shadow comparisons
 

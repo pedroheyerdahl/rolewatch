@@ -229,7 +229,7 @@ def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
         search_stack, configure_preferred, monkeypatch, conn):
     import json
 
-    from rolewatch import jev, web_postings
+    from rolewatch import graph, jev, web_postings
     from rolewatch.collector import _normalize
 
     client, _ = search_stack
@@ -263,7 +263,7 @@ def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
     assert task["input"]["posting"]["url"] == opening
     assert client.get("/api/companies").json()["watched"] == []
     monkeypatch.setattr(jev, "assess_posting", lambda *_: {"result": {"outcome": "needs_review"}})
-    worker.process_assessment(task, None)
+    worker.process_assessment(task, SimpleNamespace(invoke=lambda _: {"result": graph.result("strong", "Fixture")}))
     assert client.get("/api/companies").json()["watched"] == []
     assert client.post(f"/api/jobs/{task['job_id']}/watch-company").json() == {"mode": "board"}
     watched, = client.get("/api/companies").json()["watched"]

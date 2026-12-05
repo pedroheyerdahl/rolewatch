@@ -332,18 +332,32 @@ def process_run(run):
 
 
 def process_assessment(task, graph):
+    saved = task["input"]
+    data = None
+    issues = []
     if screening_engine() == "jev":
-        saved = task["input"]
-        output = jev.assess_posting(saved["posting"], saved["profile"], jev_api_key())
-        data = output["result"]
+        prefilter = jev.assess_posting(saved["posting"], saved["profile"], jev_api_key())
+        data = prefilter["result"]
+        issues.extend(prefilter.get("screening_issues", ()))
         data.setdefault("screening_stage", "assessment")
         data["screening_model"] = jev.MODEL
-    else:
-        output = graph.invoke({"input": task["input"]})
-        data = screening_result(output)
-        data.update({key: output[key] for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens") if key in output})
+    # Complete retained openings through the same graph that owns recommendations,
+    # profile questions, and first-party eligibility research.
+    if data is None or data["outcome"] != "excluded":
+        try:
+            output = graph.invoke({"input": saved})
+        except (PaidUsageLimit, APIError, OSError, HTTPException, ValueError) as error:
+            if data is None:
+                raise
+            reason = error.reason if isinstance(error, PaidUsageLimit) else failure_reason(error)
+            issues.append(reason)
+            event("screening_completion_unavailable", level="warn", reason=reason)
+        else:
+            data = screening_result(output)
+            data.update({key: output[key] for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens") if key in output})
+            issues.extend(output.get("screening_issues", ()))
     with db() as conn:
-        screening_runs.record_assessment_result(conn, task, data, issues=output.get("screening_issues", ()))
+        screening_runs.record_assessment_result(conn, task, data, issues=issues)
 
 
 def assess(task, graph):
@@ -626,11 +640,10 @@ class PilotDispatcher:
 
 
 def main():
-    if screening_engine() == "jev":
-        if not jev_api_key():
-            raise SystemExit("Set AI_GATEWAY_API_KEY to start the Rolewatch worker in Jev mode.")
-    elif not model_configured():
+    if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
+    if screening_engine() == "jev" and not jev_api_key():
+        raise SystemExit("Set AI_GATEWAY_API_KEY to start the Rolewatch worker in Jev mode.")
     hosted = pilot_enabled()
     if hosted:
         validate_pilot_limits()

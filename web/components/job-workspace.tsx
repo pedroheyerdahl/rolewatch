@@ -117,18 +117,13 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       ),
   };
   const q = searchParams.get('q') || '';
-  const requestedSort = searchParams.get('sort');
-  const explicitSort =
-    requestedSort === 'newest' || requestedSort === 'recommended' ? requestedSort : undefined;
+  const sort = searchParams.get('sort') === 'newest' ? 'newest' : 'recommended';
   const requestedPay = searchParams.get('pay');
   const pay = requestedPay === 'published' || requestedPay === 'undisclosed' ? requestedPay : '';
   const eligibility = searchParams.get('eligibility') || '';
-  const query = new URLSearchParams({
-    queue,
-    sort: explicitSort ?? 'recommended',
-  });
-  if (inInbox && explicitSort !== 'newest') query.set('shortlist', 'true');
-  if (inInbox && explicitSort === undefined) query.set('default_view', 'true');
+  const shortlist = inInbox && sort === 'recommended';
+  const query = new URLSearchParams({ queue });
+  if (shortlist) query.set('shortlist', 'true');
   if (eligibility) query.set('eligibility', eligibility);
   if (q) query.set('q', q);
   if (pay) query.set('pay', pay);
@@ -136,7 +131,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   for (const [name, values] of Object.entries(filters)) {
     values.forEach((value) => query.append(name, value));
   }
-  const jobsQuery = query.toString();
+  const filtersQuery = query.toString();
+  const jobsQuery = `${filtersQuery}&sort=${sort}`;
   const viewKey = `jobs:${jobsQuery}`;
   const [pagination, setPagination] = useState({ viewKey, index: 0 });
   const page = pagination.viewKey === viewKey ? pagination.index : 0;
@@ -190,11 +186,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     ),
   );
   const listing = browseQuery.data;
-  const defaultSort = listing?.default_sort ?? 'recommended';
-  const sort = explicitSort ?? defaultSort;
-  const shortlist = inInbox && sort === 'recommended';
   const metadataQuery = useQuery({
-    ...jobMetadataQuery(jobsQuery),
+    ...jobMetadataQuery(filtersQuery),
     placeholderData: keepPreviousData,
   });
   const metadata = metadataQuery.data;
@@ -541,7 +534,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     window.history.pushState(null, '', href);
   }
 
-  const clearFiltersUrl = sort === defaultSort ? jobView.href : `${jobView.href}?sort=${sort}`;
+  const clearFiltersUrl = sort === 'newest' ? `${jobView.href}?sort=newest` : jobView.href;
   const clearFilters: LinkProps['onNavigate'] = (event) => {
     event.preventDefault();
     focusSearchAfterClear.current = true;

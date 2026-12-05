@@ -185,12 +185,7 @@ export type ParsedResume = {
 };
 export type JobFacetName = 'title' | 'place' | 'status';
 export type JobFacetOption = { value: string; count: number };
-export type JobBrowse = {
-  jobs: JobRow[];
-  has_more: boolean;
-  inbox_revision: string;
-  default_sort?: 'recommended' | 'newest';
-};
+export type JobBrowse = { jobs: JobRow[]; has_more: boolean; inbox_revision: string };
 export type JobCounts = Record<string, number>;
 export type JobMetadata = {
   total: number;

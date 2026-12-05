@@ -26,7 +26,7 @@ Use **Settings → Schedule** to pick daily times or weekly days in your time zo
 
 ### Model assessment and discovery
 
-Rolewatch uses `OPENAI_API_KEY` for résumé import, search suggestions, discovery, and the default screening engine. Set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. See [Switch screening engines](OPERATIONS.md#switch-screening-engines) to use Jev for title triage and posting screening. The models and discovery budgets are set in [Rolewatch config](../server/rolewatch/config.py). After editing that file, run `docker compose up --build -d --wait` to rebuild the image used by the API and worker.
+Rolewatch uses `OPENAI_API_KEY` for résumé import, search suggestions, discovery, and screening. Set `EXA_API_KEY` to let the discovery agent search boards and the web and look up employer postings for Jobgether leads. See [Switch screening engines](OPERATIONS.md#switch-screening-engines) to use Jev for title triage and grounded posting exclusions. The models and discovery budgets are set in [Rolewatch config](../server/rolewatch/config.py). After editing that file, run `docker compose up --build -d --wait` to rebuild the image used by the API and worker.
 
 Rolewatch searches broadly even when you list preferred employers. The agent can search an employer’s website for individual postings after finding its careers page. Rolewatch checks supported ATS postings against the employer’s board and follows links from public web leads. Custom postings need quoted job evidence and a link path from the employer’s homepage or a careers index on the same host. Verified openings can appear when pay, eligibility, or the apply link is unknown.
 
@@ -87,7 +87,7 @@ uv run --locked --python 3.12 --directory server python -m rolewatch.matcher_rep
 ```
 
 Set `OPENAI_API_KEY` for live screening or set `AI_GATEWAY_API_KEY` and add
-`--engine jev` for Jev. Both paths use the same panel. Each run caps provider
+`--engine jev` for standalone Jev exclusion decisions. Both paths use the same panel. Each run caps provider
 attempts at 120 by default, including failed calls and confirmations. Use
 `--max-calls` to set a different cap. Results record the commit, model, policy,
 and panel digest. When changing fixtures, pass the same revised panel to both

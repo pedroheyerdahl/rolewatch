@@ -79,9 +79,10 @@ Missing evidence stays marked as unclear. Recommended lists openings with
 evidence that the core work and requirements fit, and jobs the user restored.
 All jobs also shows openings with unresolved fit.
 
-OpenAI screening and Jev screening use the same saved screening criteria
-and the same rules for applying grounded findings. Each assesses the opening’s
-primary work once and checks explicit must-haves independently. Location
+OpenAI and Jev use the same saved screening criteria and the same rules for
+applying grounded findings. In Jev mode a grounded Jev exclusion ends screening.
+Openings Jev keeps go through the existing OpenAI assessment, which owns
+recommendations, profile questions, and eligibility research. Location
 exclusions require evidence that the candidate cannot use any allowed work
 arrangement. An empty preference allows remote, hybrid, and on-site work.
 A workplace tag or office location alone leaves hiring
