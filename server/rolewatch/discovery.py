@@ -13,7 +13,7 @@ from . import discovery_leads, exa, jobgether, screening_runs, source_http
 from .boards import PUBLIC_JOB_DOMAINS, ats_lead
 from .boards.common import host_of, public_url
 from .config import (DISCOVERY_MAX_INSPECTIONS, DISCOVERY_MAX_JOBGETHER_LOOKUPS, DISCOVERY_MAX_SEARCHES,
-                     DISCOVERY_MAX_SECONDS, DISCOVERY_MAX_STEPS, DISCOVERY_SEARCHES_PER_STEP, SEARCH_MODEL,
+                     DISCOVERY_MAX_SECONDS, DISCOVERY_MAX_STEPS, DISCOVERY_SEARCHES_PER_STEP, OPENAI_MODEL,
                      exa_configured, model_configured)
 from .countries import COUNTRIES
 from .criteria import EMPLOYER_LOCATION_NAMES, WORK_BRIEF_FIELDS, Term, criteria_from
@@ -136,7 +136,7 @@ def suggest_search_targets(profile, direction):
         "certifications": [row["name"] for row in profile.get("certifications", []) if row["name"]][:12],
         "direction": direction.strip(),
     }
-    structured = structured_model(SEARCH_MODEL, SearchTargetSuggestions, _SEARCH_TARGET_PROMPT, timeout=40, include_raw=True)
+    structured = structured_model(OPENAI_MODEL, SearchTargetSuggestions, _SEARCH_TARGET_PROMPT, timeout=40, include_raw=True)
     reply = invoke_openai(structured, _SEARCH_TARGET_PROMPT, payload)
     result = SearchTargetSuggestions.model_validate(reply["parsed"])
     return SearchTargetSuggestions(
@@ -472,7 +472,7 @@ def run_search_agent(run_id, receipts):
         prompt = PROMPT + _FEEDBACK_PROMPT if use_feedback else PROMPT
         try:
             with stage("discovery_model", provider="model"):
-                decide = structured_model(SEARCH_MODEL, DiscoveryStep, prompt)
+                decide = structured_model(OPENAI_MODEL, DiscoveryStep, prompt)
                 step = invoke_openai(decide, prompt, data)
         except PaidUsageLimit as exc:
             failures.append({"error": str(exc), "category": "rate_limited"})

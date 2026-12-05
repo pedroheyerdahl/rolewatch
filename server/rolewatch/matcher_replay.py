@@ -13,7 +13,7 @@ from time import perf_counter
 
 from psycopg import sql
 
-from .config import SEARCH_MODEL, model_configured
+from .config import OPENAI_MODEL, model_configured
 from .queues import CANONICAL_JOB
 from .store import APPLIED_STATUSES, POLICY, db, digest, profile_data
 from .telemetry import failure_reason
@@ -355,7 +355,7 @@ def fixture_configuration(engine, max_calls):
     if engine == "jev":
         from .jev import MODEL
     else:
-        MODEL = SEARCH_MODEL
+        MODEL = OPENAI_MODEL
     revision = os.getenv("GITHUB_SHA")
     if not revision:
         try:

@@ -41,7 +41,8 @@ export async function startSearch(queryClient: QueryClient) {
       ? {
           ...summary,
           latest_search: run,
-          active_run_id: run.id,
+          search_running: true,
+          active_run_id: null,
           watching: true,
           polling: true,
         }
@@ -71,22 +72,17 @@ export async function changeSearchRun(
     }
     await queryClient.cancelQueries({ queryKey: ['runs'] });
     queryClient.setQueryData<Run[]>(['runs'], (runs) =>
-      runs?.map((run) => (run.id === id ? { ...run, phase } : run)),
+      runs?.map((run) =>
+        run.id === id
+          ? { ...run, phase, blocks_search: phase === 'screening' && run.blocks_search }
+          : run,
+      ),
     );
     if (action === 'cancel') {
       await queryClient.cancelQueries({ queryKey: ['run-latest'] });
       queryClient.setQueriesData<RunSummary>({ queryKey: ['run-latest'] }, (summary) => {
         if (summary?.active_run_id !== id) return summary;
-        // The active search is always preferred in the summary used by the inbox.
-        const latestSearch = summary.latest_search;
-        return {
-          ...summary,
-          active_run_id: null,
-          latest_search:
-            latestSearch && ACTIVE_RUN_PHASES.includes(latestSearch.phase)
-              ? { ...latestSearch, phase: 'cancelled' }
-              : latestSearch,
-        };
+        return { ...summary, active_run_id: null };
       });
     }
     onSuccess?.();

@@ -19,7 +19,7 @@ def insert_legacy_run(conn, kind, *, state="queued"):
 
 @pytest.fixture
 def search_connections(monkeypatch, conn):
-    for module in (discovery, discovery_leads, preferred, worker):
+    for module in (discovery, discovery_leads, preferred, screening_runs, worker):
         monkeypatch.setattr(module, "db", lambda: nullcontext(conn))
 
 

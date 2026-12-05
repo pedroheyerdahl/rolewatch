@@ -10,7 +10,7 @@ from psycopg import connect
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from .config import RESUME_REVIEW_MODEL, model_configured
+from .config import OPENAI_MODEL, model_configured
 from .graph import matching_posting_quote
 from .paid_usage import invoke_openai, structured_model
 from .queues import APPLICATIONS, CANONICAL_JOB
@@ -156,7 +156,7 @@ def skill_profile(conn, *, lock=False):
     profile = profile_data(conn, lock=lock)
     facts = {fact["id"]: fact["text"] for fact in profile_facts(profile)}
     missing = sorted({term_key(skill) for skill in profile.get("missing_skills", ())})
-    fingerprint = digest(json.dumps([PROMPT, RESUME_REVIEW_MODEL, facts, *missing], sort_keys=True))
+    fingerprint = digest(json.dumps([PROMPT, OPENAI_MODEL, facts, *missing], sort_keys=True))
     return facts, missing, fingerprint
 
 
@@ -219,7 +219,7 @@ def pending_postings(conn, days: Days, fingerprint):
 
 def analyze_postings(jobs, facts, missing):
     descriptions = {job["id"]: job["description"] for job in jobs}
-    model = structured_model(RESUME_REVIEW_MODEL, BatchSkills, PROMPT, reasoning_effort="none")
+    model = structured_model(OPENAI_MODEL, BatchSkills, PROMPT, reasoning_effort="none")
     value = invoke_openai(model, PROMPT, {
         "postings": [{key: job[key] for key in ("id", "title", "description")} for job in jobs],
         "profile_facts": facts,

@@ -22,6 +22,7 @@ const budgetLabels = {
   account_screening: 'Daily screening limit reached',
   account_openai: 'Your OpenAI allowance is used up',
   shared_openai: 'Shared OpenAI limit reached',
+  run_rechecks: 'Daily recheck limit reached for this run',
   unknown: 'Daily limit reached',
 } satisfies Record<ScreeningBudgetReason, string>;
 

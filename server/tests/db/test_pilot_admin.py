@@ -422,6 +422,7 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
     assert (usage["workspace_id"], usage["input_tokens"], usage["cache_read_tokens"], usage["cache_write_tokens"]) == (
         str(alice_id), 12_000, 8_000, 2_000,
     )
+    assert usage["output_tokens"] == 4_000 and usage["cost_usd"] == expected_cost
 
     def search(workspace_id):
         with store.bind_workspace(workspace_id):
