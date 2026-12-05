@@ -13,8 +13,8 @@ export function inviteSource(value: string | string[] | undefined) {
 export function withInviteSource(path: string, value: string | string[] | undefined) {
   const source = inviteSource(value);
   if (!source) return path;
-  const url = new URL(path, siteOrigin);
-  if (url.origin !== siteOrigin) return path;
+  const url = URL.parse(path, siteOrigin);
+  if (url?.origin !== siteOrigin) return path;
   url.searchParams.set('utm_source', source);
   return `${url.pathname}${url.search}${url.hash}`;
 }

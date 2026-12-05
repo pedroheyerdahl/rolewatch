@@ -7,7 +7,7 @@ published: 2026-12-05
 
 Uma vaga remota pode combinar com a sua experiência, e só na hora de preencher o formulário você descobre que a empresa contrata em determinados países. Antes de preencher seus dados, confira o campo de localização no anúncio original. Ele dá a primeira pista, e a lista de países aceitos pode aparecer na descrição da vaga ou no próprio formulário.
 
-## Como ler a localização no anúncio
+## Como ler a localização no anúncio {#location-examples}
 
 | Rótulo          | O que conferir no anúncio                                                                                                                                                                                                                                             |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -17,7 +17,7 @@ Uma vaga remota pode combinar com a sua experiência, e só na hora de preencher
 
 _Exemplos consultados na data do guia. As empresas podem atualizar ou encerrar os anúncios._
 
-## O que confirmar antes de se candidatar
+## O que confirmar antes de se candidatar {#before-applying}
 
 Se o anúncio indicar que a vaga aceita candidatos no Brasil, confira em que condições você poderia trabalhar daqui. Algumas respostas podem estar no anúncio. Leve as dúvidas que sobrarem à pessoa responsável pelo recrutamento.
 
@@ -27,7 +27,7 @@ Se o anúncio indicar que a vaga aceita candidatos no Brasil, confira em que con
 
 **Contratação e pagamento.** Pergunte como a empresa contrata no Brasil e em que moeda o pagamento é feito.
 
-## Onde buscar
+## Onde buscar {#search-remote}
 
 Para encontrar mais vagas abertas a quem mora no Brasil, combine o cargo em inglês com “remote Brazil”, “remote LATAM” ou “remote worldwide”. Comece pelos resultados que mencionam o Brasil ou uma região que inclua o país e abra o anúncio no site da empresa para conferir os detalhes.
 

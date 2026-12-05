@@ -21,6 +21,7 @@ const languageLabels: Record<string, string> = {
   es: 'Idioma de la guía',
   'pt-BR': 'Idioma do guia',
 };
+const headingAnchor = /\s+\{#([a-z0-9]+(?:-[a-z0-9]+)*)\}$/;
 
 export const dynamicParams = false;
 
@@ -43,12 +44,19 @@ function renderGuideBody(body: string, source?: string) {
     disableParsingRawHTML: true,
     sanitizer: (url, tag, attribute) => {
       const href = sanitizer(url, tag, attribute);
-      return attribute === 'href' && href && /^\/(?![/\\])/.test(href)
-        ? withInviteSource(href, source ?? (href === '/' ? 'guide' : undefined))
-        : href;
+      if (attribute !== 'href' || !href || (!href.startsWith('/') && !URL.canParse(href))) {
+        return href;
+      }
+      const home = href === '/' || href === siteOrigin || href === `${siteOrigin}/`;
+      return withInviteSource(href, source ?? (home ? 'guide' : undefined));
     },
+    slugify: (text, defaultSlugify) => headingAnchor.exec(text)?.[1] ?? defaultSlugify(text),
     renderRule(next, node, renderChildren, state) {
-      if (node.type === RuleType.heading) sectionId = node.id;
+      if (node.type === RuleType.heading) {
+        sectionId = node.id;
+        const last = node.children.at(-1);
+        if (last?.type === RuleType.text) last.text = last.text.replace(headingAnchor, '');
+      }
       if (node.type !== RuleType.table) return next();
 
       return (

@@ -112,6 +112,9 @@ test('search crawlers can read the public pages and sitemap without a session', 
     expect(body).toContain(`"inLanguage":"${language}"`);
     expect(body).toContain(`"mainEntityOfPage":"${origin}${path}"`);
     expect(body).toContain('"datePublished":"2026-12-05"');
+    for (const section of ['location-examples', 'before-applying', 'search-remote']) {
+      expect(body).toContain(`<h2 id="${section}">`);
+    }
   }
   expect((await request.get('/guides/unknown-guide', options)).status()).toBe(404);
   const entry = await request.get('/sign-in?request=invite', options);
@@ -144,7 +147,9 @@ test('visitors can browse guide editions and keep invite attribution', async ({ 
   await page.getByRole('link', { name: 'All guides' }).click();
   await expect(page).toHaveURL(`/guides${source}`);
   await topic.getByRole('link', { name: 'English' }).click();
-  await page.getByRole('link', { name: 'See how Rolewatch works' }).click();
+  const homeLink = page.getByRole('link', { name: 'See how Rolewatch works' });
+  await expect(homeLink).toHaveAttribute('href', `/${source}`);
+  await homeLink.click();
   await expect(page).toHaveURL(`/${source}`);
   await expect(page.getByRole('link', { name: 'Request an invite' }).first()).toHaveAttribute(
     'href',
@@ -152,10 +157,7 @@ test('visitors can browse guide editions and keep invite attribution', async ({ 
   );
 
   await page.goto(guidePaths.en);
-  await expect(page.getByRole('link', { name: 'See how Rolewatch works' })).toHaveAttribute(
-    'href',
-    '/?utm_source=guide',
-  );
+  await expect(homeLink).toHaveAttribute('href', '/?utm_source=guide');
 });
 
 test('public entry works on mobile and in short desktop windows', async ({ page }) => {
@@ -598,14 +600,8 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
   await page.setViewportSize({ width: 1280, height: 800 });
   const email = `request-${Date.now()}@example.test`;
   await page.goto('/?utm_source=community');
-  await page.getByRole('link', { name: 'Guia em português' }).click();
-  await page.getByRole('link', { name: 'Español', exact: true }).click();
-  await expect(
-    page.getByRole('heading', { name: /empleos remotos internacionales/ }),
-  ).toBeVisible();
-  await page.getByRole('link', { name: 'English', exact: true }).click();
-  await expect(page.getByRole('heading', { name: /international remote jobs/ })).toBeVisible();
-  await page.getByRole('link', { name: 'Português', exact: true }).click();
+  await page.getByRole('link', { name: 'Guides', exact: true }).click();
+  await page.getByRole('link', { name: 'Português (Brasil)', exact: true }).click();
   await page.getByRole('link', { name: 'Conheça o Rolewatch' }).click();
   await expect(page.getByRole('link', { name: 'Request an invite' }).first()).toHaveAttribute(
     'href',

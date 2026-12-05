@@ -30,6 +30,8 @@ Markdown links, lists, and pipe tables. For a related guide, link to
 `/guides/<slug>` using the `slug` of the edition you want readers to open.
 Give each table a section heading. If the first column labels each row, wrap
 those labels in `**bold**` so screen readers can announce them as row headers.
+To keep a section link working when you rename its heading, end the heading
+with its existing ID, as in `## What to confirm {#before-applying}`.
 
 To add a translation, put another locale file in the same topic folder. Give it
 its own translated title and description, publication date, and unique slug.
