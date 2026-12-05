@@ -261,9 +261,10 @@ test('walkthroughs autoplay and offer manual playback if blocked', async ({ page
   await expect(pause).toBeVisible();
 });
 
-test('shows the mobile match and loads responsive walkthrough media', async ({ page }) => {
+test('uses responsive walkthroughs without a static match card', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.goto('/');
+  await expect(page.getByText('Example from the job inbox', { exact: true })).toHaveCount(0);
   const walkthrough = page.getByRole('figure', { name: 'Rolewatch Stats & Trends recording' });
   await expect(walkthrough).toBeVisible();
   const poster = walkthrough.getByRole('img');
@@ -271,12 +272,21 @@ test('shows the mobile match and loads responsive walkthrough media', async ({ p
   await expect.poll(posterSource).toMatch(/stats-dark-desktop\.webp$/);
   await expect(poster).toHaveJSProperty('naturalWidth', 1090);
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  const example = page.getByRole('figure', { name: 'Example from the job inbox' });
-  const setup = page.getByRole('heading', { name: 'From résumé to first matches' });
-  await expect(example.getByText('Why it matches')).toBeInViewport({ ratio: 1 });
-  const { y, height } = (await example.boundingBox())!;
-  expect(y + height, 'the match appears before setup').toBeLessThan((await setup.boundingBox())!.y);
+  const steps = page.locator('.demo-steps > li');
+  await expect(steps).toHaveCount(9);
+  for (const width of [768, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const stacked = await steps.evaluateAll((rows) =>
+      rows.every((row) => {
+        const { left, right, top, width } = row.getBoundingClientRect();
+        const list = row.parentElement!.getBoundingClientRect();
+        const previous = row.previousElementSibling?.getBoundingClientRect();
+        const fullWidth = width > 0 && left === list.left && right === list.right;
+        return fullWidth && (!previous || top >= previous.bottom);
+      }),
+    );
+    expect(stacked, `each walkthrough uses full-width rows at ${width}px`).toBe(true);
+  }
   await expect.poll(posterSource).toMatch(/stats-dark-phone\.webp$/);
   await expect(poster).toHaveJSProperty('naturalWidth', 390);
   const video = walkthrough.locator('video');
