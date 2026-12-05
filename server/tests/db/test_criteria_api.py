@@ -272,63 +272,26 @@ def test_board_refresh_uses_profile_saved_during_fetch(conn, api_client, search_
         assert (card["outcome"], card["previous_assessment"]) == expected
 
 
-def test_criteria_change_reversions_existing_location_for_new_residence(conn, api_client):
-    from rolewatch.store import digest, enqueue_run, record_presence, version_posting
-    profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}
-    posting = {'key': 'fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
-               'url': 'https://example.test/job', 'location': 'Remote Portugal',
-               'location_scope': 'excluded', 'description': 'Build systems', 'salary': 'Not disclosed',
-               'salary_cap': None, 'raw': {'employmentType': 'PART_TIME'}}
-    run = enqueue_run(conn, 'live')
-    assert version_posting(conn, posting, profile, run)
-    job_id = digest(posting['key'])[:24]
-    record_presence(conn, 'criteria-fixture', [job_id])
-    conn.execute('UPDATE profile SET data=%s', (__import__('psycopg').types.json.Jsonb(profile),))
-    before = conn.execute('SELECT current_version FROM jobs WHERE id=%s', (job_id,)).fetchone()['current_version']
-    response = api_client.put('/api/criteria', json={
-        **profile['criteria'], 'residence': 'PT', 'employment_types': ['full-time'], 'skills': ['Build systems'],
-    })
-    assert response.status_code == 200, response.text
-    job = conn.execute("SELECT current_version, posting->>'location_scope' AS scope FROM jobs WHERE id=%s", (job_id,)).fetchone()
-    assert job['scope'] == 'unknown' and job['current_version'] != before
-    queued = conn.execute('SELECT state,input FROM assessments WHERE version=%s',
-                          (job['current_version'],)).fetchone()
-    assert queued['state'] == 'queued'
-    assert queued['input']['profile']['criteria']['employment_types'] == ['full-time']
-    assert queued['input']['posting']['board_employment']['quote'] == 'PART_TIME'
-
-
-@pytest.mark.parametrize("state", ["queued", "complete"])
-@pytest.mark.parametrize(("preference", "rescreen"), [
-    ({"pay_period": "monthly"}, False),
-    ({"salary_target": 180000}, True),
-    ({"work_arrangements": ["remote", "hybrid"]}, True),
-    ({"pay_currency": None, "salary_minimum": None}, True),
-])
-def test_screening_refreshes_when_search_preferences_change(conn, api_client, state, preference, rescreen):
+def test_saving_screening_preferences_preserves_the_existing_assessment(conn, api_client):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
-    criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
+    criteria = SearchCriteria(residence="BR", excluded_posting_languages=["pt"], skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
     run_id = store.enqueue_run(conn, "live")
     assert store.version_posting(conn, POSTING, profile, run_id)
     job_id = store.posting_id(POSTING)
     store.record_presence(conn, "criteria-fixture", [job_id])
-    conn.execute("UPDATE assessments SET state=%s WHERE job_id=%s", (state, job_id))
+    conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (job_id,))
+    before = conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()
 
-    settings = {**criteria, **preference}
+    settings = {**criteria, "excluded_posting_languages": ["pt", "es"]}
     assert api_client.put("/api/criteria", json=settings).json() == settings
-    receipts = conn.execute("SELECT sources FROM runs WHERE id<>%s", (run_id,)).fetchall()
-    assert receipts == ([{"sources": [{"id": "criteria", "state": "ok"}]}] if rescreen else [])
-    current = conn.execute("""SELECT a.state, a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
-                              WHERE j.id=%s""", (job_id,)).fetchone()
-    assert current["state"] == ("queued" if rescreen else state)
-    if rescreen:
-        effective = current["input"]["profile"]["criteria"]
-        expected = store.screening_profile({"criteria": settings})["criteria"]
-        assert all(effective[key] == expected[key] for key in preference)
+    assert api_client.get("/api/criteria").json() == settings
+    assert conn.execute("SELECT id FROM runs").fetchall() == [{"id": run_id}]
+    assert conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone() == before
+    assert conn.execute("SELECT state FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == [{"state": "complete"}]
 
 
 def test_screening_settings_change_preserves_submitted_job(conn, api_client):

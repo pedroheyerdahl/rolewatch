@@ -155,6 +155,9 @@ Append new files to `WORKSPACE_MIGRATIONS` and keep applied migrations
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades
 before removing tables, columns, or values. [Migration order](../server/rolewatch/store.py)
 
+Version 23 records when new scheduled runs must start collection. Existing runs
+retain their history and recovery behavior.
+
 Run backfills over personal Railway SSH on the deployed worker. Confirm the
 environment and workspace, preview the scope, and verify the result. Make runs
 resumable. For releases that depend on a backfill, document when it runs and how

@@ -768,9 +768,10 @@ def run(request: RunRequest):
         conn.execute("SELECT pg_advisory_xact_lock(111917)")
         if error := search_setup_error(saved_criteria(conn)):
             raise HTTPException(422, error)
-        existing = conn.execute(
-            "SELECT id FROM runs WHERE kind=%s AND state IN ('running','queued','screening') LIMIT 1", (request.kind,),
-        ).fetchone()
+        existing = conn.execute(f"""
+            SELECT id FROM runs WHERE kind=%s AND state IN ('running','queued','screening')
+              AND {screening_runs.RUN_CAN_START} LIMIT 1
+        """, (request.kind,)).fetchone()
         run_id = existing["id"] if existing else enqueue_run(conn, request.kind)
         event("run_queued", run_id=str(run_id), kind=request.kind, outcome="existing" if existing else "queued")
         return {"id": run_id}
@@ -1255,10 +1256,7 @@ def update_criteria(criteria: SearchCriteriaRequest):
     if error := search_setup_error(settings):
         raise HTTPException(422, error)
     with db() as conn:
-        old = profile_data(conn, lock=True)
-        updated = {**old, "criteria": settings}
-        save_profile(conn, updated)
-        screening_runs.rescreen_for_criteria_change(conn, old, updated)
+        conn.execute("UPDATE profile SET data=jsonb_set(data, '{criteria}', %s)", (Jsonb(settings),))
     return settings
 
 

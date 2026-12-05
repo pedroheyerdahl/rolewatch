@@ -1,5 +1,5 @@
 """User schedule validation and calculation of due search slots."""
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -58,19 +58,13 @@ def public_schedule(rule):
 
 
 def due_slot(now, rule):
-    zone = schedule_zone(rule)
-    local_now = now.astimezone(zone)
-    instant = now.astimezone(timezone.utc)
-    if rule["mode"] == "daily":
-        times = [datetime.strptime(value, "%H:%M").time() for value in rule["times"]]
-        slots = (datetime.combine(local_now.date() - timedelta(days=days_ago), at, tzinfo=zone).astimezone(timezone.utc)
-                 for days_ago in (0, 1) for at in times)
-        return max((slot for slot in slots if slot <= instant), default=None)
-    at = time.fromisoformat(rule["times"][0])
-    for days_ago in range(8):
-        day = local_now.date() - timedelta(days=days_ago)
-        if day.weekday() in rule["weekdays"]:
-            slot = datetime.combine(day, at, tzinfo=zone)
-            if slot.astimezone(timezone.utc) <= instant:
-                return slot
-    return None
+    """Return the configured slot only during its first local minute."""
+    local_now = now.astimezone(schedule_zone(rule))
+    if local_now.fold or local_now.strftime("%H:%M") not in rule["times"]:
+        return None
+    if rule["mode"] == "weekly" and local_now.weekday() not in rule["weekdays"]:
+        return None
+    slot = local_now.replace(second=0, microsecond=0).astimezone(timezone.utc)
+    if rule.get("anchor") and slot < datetime.fromisoformat(rule["anchor"]):
+        return None
+    return slot

@@ -17,6 +17,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.types import ERROR
 from langgraph.types import Command
 from openai import APIError
+from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
 from . import screening_runs
@@ -39,6 +40,7 @@ from .store import (POLICY, SCREENING_DAY, CheckpointPool, WorkerOwnershipLost, 
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_WORKSPACES = 2
+SCHEDULE_CHECK_SECONDS = 5
 CHECKPOINT_PRUNE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
 GREENHOUSE_PAY_DETAILS_PER_RUN = 5
@@ -356,41 +358,9 @@ def assess_batch(pool, tasks, graph_factory):
         future.result()
 
 
-def scheduled_run(conn, now, rule):
-    """Queue the most recent due search."""
-    slot = due_slot(now, rule)
-    if slot is None:
-        return
-    slot = slot.astimezone(timezone.utc)
-    cutoff = now.astimezone(timezone.utc) - timedelta(days=1)
-    if rule.get("anchor"):
-        cutoff = max(cutoff, datetime.fromisoformat(rule["anchor"]))
-    if slot < cutoff:
-        return
-    midnight = slot.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
-    conn.execute("SELECT pg_advisory_xact_lock(111917)")
-    # Rescreens enter screening directly. The recent-run check also sees historical profile rescreens.
-    due = conn.execute("""
-        SELECT NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
-            AND state IN ('queued','running'))
-        AND NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
-            AND COALESCE(collection_started_at, created_at) >= %s
-            AND NOT (sources @> '[{"id":"profile"}]' OR sources @> '[{"id":"criteria"}]')) AS due,
-            EXISTS (SELECT FROM runs WHERE kind='search'
-                AND (state<>'cancelled' OR cancelled_after_collection)
-                AND COALESCE(collection_started_at, created_at) >= %s) AS searched_today
-    """, (slot, midnight)).fetchone()
-    if due["due"]:
-        # Public discovery runs once a day. Later slots only refresh the watched boards.
-        kind = "live" if due["searched_today"] else "search"
-        run_id = enqueue_run(conn, kind)
-        event("run_queued", run_id=str(run_id), kind=kind, outcome="scheduled",
-              queue_age_ms=max(0, round((now - slot).total_seconds() * 1000)))
-
-
 @dataclass
 class WorkerState:
-    next_check: float = 0
+    next_maintenance: float = 0
     retry_at: float = 0
     ready: bool = False
 
@@ -449,8 +419,8 @@ def maintain_screening_storage(conn):
     return checkpoint_threads, retired_inputs
 
 
-def check_schedule(state: WorkerState, now: datetime, tick: float):
-    if tick < state.next_check:
+def maintain_workspace(state: WorkerState, tick: float):
+    if tick < state.next_maintenance:
         return
     with db() as conn:
         checkpoint_threads_pruned, assessment_inputs_retired = maintain_screening_storage(conn)
@@ -460,15 +430,60 @@ def check_schedule(state: WorkerState, now: datetime, tick: float):
             EXTRACT(EPOCH FROM now()-min(created_at))*1000 AS oldest_run_ms
             FROM runs WHERE state='queued'
         """).fetchone()
-        rule = search_rule(conn, lock=True)
-        if rule and search_setup_error(saved_criteria(conn)) is None:
-            scheduled_run(conn, now, rule)
     last_success = backlog["last_successful_search_at"]
     event("worker_heartbeat", queued_runs=backlog["queued_runs"], queued_assessments=backlog["queued_assessments"],
           last_successful_search_at=last_success.isoformat() if last_success else None,
           queue_age_ms=round(backlog["oldest_run_ms"]) if backlog["oldest_run_ms"] is not None else None,
           checkpoint_threads_pruned=checkpoint_threads_pruned, assessment_inputs_retired=assessment_inputs_retired)
-    state.next_check = tick + 30
+    state.next_maintenance = tick + 30
+
+
+def schedule_check_period() -> int:
+    # Align polling with wall-clock boundaries so a new slot gets the first look.
+    return int(datetime.now(timezone.utc).timestamp()) // SCHEDULE_CHECK_SECONDS
+
+
+def check_schedule(*, hosted=False, now=None) -> bool:
+    with db() as conn:
+        if hosted:
+            # One locked workspace must not delay schedule checks for the others.
+            conn.execute("SET LOCAL lock_timeout = '100ms'")
+            require_workspace_schema(conn)
+        if screening_runs.refresh_scheduled_queue(conn):
+            return True
+
+        rule = search_rule(conn)
+        checked_at = now if now is not None else datetime.now(timezone.utc)
+        slot = due_slot(checked_at, rule) if rule else None
+        if slot is None:
+            return False
+
+        # Re-read under the same lock used by saves. Ordinary polls leave settings unlocked.
+        rule = search_rule(conn, lock=True)
+        if rule is None or search_setup_error(saved_criteria(conn)):
+            return False
+        conn.execute("SELECT pg_advisory_xact_lock(111917)")
+        queued_at = now if now is not None else datetime.now(timezone.utc)
+        if due_slot(queued_at, rule) != slot:
+            return False
+        midnight = slot.astimezone(schedule_zone(rule)).replace(hour=0, minute=0, second=0, microsecond=0)
+        due = conn.execute("""
+            SELECT NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
+                AND state IN ('queued','running'))
+            AND NOT EXISTS (SELECT FROM runs WHERE kind IN ('live','search')
+                AND COALESCE(collection_started_at, created_at) >= %s) AS due,
+                EXISTS (SELECT FROM runs WHERE kind='search'
+                    AND (state<>'cancelled' OR cancelled_after_collection)
+                    AND COALESCE(collection_started_at, created_at) >= %s) AS searched_today
+        """, (slot, midnight)).fetchone()
+        if not due["due"]:
+            return False
+        # Public discovery runs once a day. Later slots only refresh the watched boards.
+        kind = "live" if due["searched_today"] else "search"
+        run_id = enqueue_run(conn, kind, created_at=queued_at, start_deadline=slot + timedelta(minutes=1))
+        event("run_queued", run_id=str(run_id), kind=kind, outcome="scheduled",
+              queue_age_ms=round((queued_at - slot).total_seconds() * 1000))
+        return True
 
 
 def prepare_workspace(checkpoints: CheckpointPool):
@@ -505,14 +520,14 @@ def work_once(pool, graph_factory=None):
     return bool(run or tasks)
 
 
-def workspace_turn(workspace_id: UUID, state: WorkerState, pool, now: datetime, tick: float,
+def workspace_turn(workspace_id: UUID, state: WorkerState, pool, tick: float,
                    checkpoints: CheckpointPool, graph_factory) -> bool:
     try:
         with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
             if not state.ready:
                 prepare_workspace(checkpoints)
                 state.ready = True
-            check_schedule(state, now, tick)
+            maintain_workspace(state, tick)
             return work_once(pool, graph_factory)
     except Exception:
         event("worker_pass_failed", level="error", workspace_id=str(workspace_id), reason="workspace_pass_failed")
@@ -531,14 +546,18 @@ class PilotDispatcher:
         self.active: dict[UUID, Future[bool]] = {}
         self.last: UUID | None = None
         self.control_ready = False
+        self.last_schedule_check: int | None = None
+        self.scheduled: set[UUID] = set()
 
-    def dispatch(self, now: datetime, tick: float) -> tuple[Future[bool], ...]:
+    def dispatch(self, tick: float) -> tuple[Future[bool], ...]:
         for workspace_id, future in list(self.active.items()):
             if not future.done():
                 continue
             future.result()
             self.active.pop(workspace_id)
-        if len(self.active) >= CONCURRENT_WORKSPACES:
+        period = schedule_check_period()
+        check_schedules = period != self.last_schedule_check
+        if not check_schedules and len(self.active) >= CONCURRENT_WORKSPACES:
             return tuple(self.active.values())
 
         with db() as conn:
@@ -552,8 +571,28 @@ class PilotDispatcher:
                 WHERE blocked_at IS NULL
             """)}
 
-        # Resume after the last workspace served so a busy queue can't monopolize a slot.
-        ordered = sorted(workspace_ids, key=lambda item: (self.last is not None and item <= self.last, item))
+        if check_schedules:
+            self.scheduled.intersection_update(workspace_ids)
+            for workspace_id in workspace_ids:
+                try:
+                    with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
+                        if check_schedule(hosted=True):
+                            self.scheduled.add(workspace_id)
+                        else:
+                            self.scheduled.discard(workspace_id)
+                except LockNotAvailable:
+                    continue
+                except WorkerOwnershipLost:
+                    raise
+                except Exception:
+                    event("worker_pass_failed", level="error", workspace_id=str(workspace_id),
+                          reason="schedule_check_failed")
+            self.last_schedule_check = period
+
+        # Give a due search first use of free capacity, then rotate through workspaces.
+        ordered = sorted(workspace_ids, key=lambda item: (
+            item not in self.scheduled, self.last is not None and item <= self.last, item,
+        ))
         for workspace_id in ordered:
             if len(self.active) >= CONCURRENT_WORKSPACES:
                 break
@@ -562,9 +601,10 @@ class PilotDispatcher:
             state = self.states.setdefault(workspace_id, WorkerState())
             if tick >= state.retry_at:
                 self.active[workspace_id] = self.workspaces.submit(
-                    copy_context().run, workspace_turn, workspace_id, state, self.assessments, now, tick,
+                    copy_context().run, workspace_turn, workspace_id, state, self.assessments, tick,
                     self.checkpoints, self.graph_factory,
                 )
+                self.scheduled.discard(workspace_id)
                 self.last = workspace_id
         return tuple(self.active.values())
 
@@ -587,14 +627,20 @@ def main():
                             dispatcher = PilotDispatcher(pool, workspaces, checkpoints)
                             while True:
                                 ownership.execute("SELECT 1")
-                                dispatcher.dispatch(datetime.now(timezone.utc), time.monotonic())
+                                dispatcher.dispatch(time.monotonic())
                                 time.sleep(1)
                     else:
                         prepare_workspace(checkpoints)
                         graph_factory = screening_graph_factory(checkpoints)
                         state = WorkerState()
+                        last_schedule_check = None
                         while True:
-                            check_schedule(state, datetime.now(timezone.utc), time.monotonic())
+                            tick = time.monotonic()
+                            period = schedule_check_period()
+                            if period != last_schedule_check:
+                                check_schedule()
+                                last_schedule_check = period
+                            maintain_workspace(state, tick)
                             if not work_once(pool, graph_factory):
                                 time.sleep(1)
             except Exception as exc:

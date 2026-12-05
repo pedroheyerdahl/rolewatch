@@ -9,6 +9,12 @@ experience and search preferences.
 Full searches combine watched-board refreshes with agent-led discovery. Both
 paths feed the same verification and screening workflow.
 
+An explicit search request or a due schedule slot creates a run. In hosted
+workspaces, the scheduler checks slots independently of collection and gives due
+work priority when capacity opens. A scheduled run must start collection during
+its configured local minute. The Search runs page shows when a queued run misses
+that deadline. Collection that already started can resume after interruption.
+
 ### Adaptive discovery
 
 The [discovery agent](../server/rolewatch/discovery.py) starts from the Search
@@ -68,7 +74,8 @@ to order openings before paginating them.
 
 Watched boards batch unseen titles against the Search Brief and cache decisions for titles on the latest complete listing. Only clearly off-target titles are filtered for new openings. Workday applies this filter before fetching details. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
 
-Collection uses the latest saved profile when it checks an opening. For an
+Saving search preferences updates the brief for subsequent collection. The
+worker uses the latest saved profile when it checks an opening. For an
 opening awaiting a decision, changes to the posting, profile, search
 preferences, policy, or model configuration can queue a new assessment. A full
 search can also recheck open inbox jobs assessed automatically under an older

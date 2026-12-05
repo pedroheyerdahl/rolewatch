@@ -203,9 +203,7 @@ export function SearchPreferences({
       setDraft(null);
       setEmployerDraft(null);
       await Promise.all(
-        ['jobs', 'runs', 'run-latest'].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
+        ['jobs', 'run-latest'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
       );
       const { pathname, search } = window.location;
       if (returnAfterSave && pathname + search === submittedFrom) {
