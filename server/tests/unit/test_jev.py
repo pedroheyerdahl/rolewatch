@@ -53,6 +53,7 @@ def test_jev_settles_the_lifetime_budget_reservation(monkeypatch, usage):
 @pytest.mark.parametrize(("quote", "status", "confirmed"), [
     ("Everyone must travel to the team meeting once a quarter.", "excluded", False),
     ("Everyone must work from the office three days a week.", "unavailable", True),
+    ("Remote applicants must reside in the United States.", "excluded", None),
 ])
 def test_jev_checks_the_evidence_before_excluding_for_location(monkeypatch, quote, status, confirmed):
     posting = {"title": "Data Engineer", "company": "Fixture", "url": "https://example.test/job",
@@ -63,6 +64,8 @@ def test_jev_checks_the_evidence_before_excluding_for_location(monkeypatch, quot
     def evaluate(state, questions, key):
         if "restrictions" in state:
             reviewed.append(state["restrictions"])
+            if confirmed is None:
+                raise paid_usage.PaidUsageLimit("Workspace lifetime provider budget reached", None, reason="account_lifetime")
             return {name: {"probability": float(not confirmed)} for name in questions}
         passage = next(name for name, value in state["passages"].items() if value == quote)
         answers = {}
@@ -78,6 +81,7 @@ def test_jev_checks_the_evidence_before_excluding_for_location(monkeypatch, quot
 
     assert reviewed == [{"option_0": {"arrangement": "remote", "quote": quote}}]
     assert decision["outcome"] == ("excluded" if confirmed else "needs_review")
+    assert decision["location_scope"] == ("excluded" if confirmed else "unknown")
 
 
 def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):
