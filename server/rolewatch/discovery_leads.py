@@ -16,8 +16,8 @@ from .exa_client import ContentsError, ContentsResponseTooLarge, ExaError, get_l
 from .paid_usage import PaidUsageLimit
 from .store import (APPLICATION_STAGES, RETRYABLE_ASSESSMENT_STATES, TRACKED_BOARD_RECHECK, UNWATCHED_BOARD_RECHECK,
                     check_run_cancelled, db, digest, ingest_posting, lead_suppression, lock_board_for_write,
-                    profile_data, record_presence, record_requisition_absences, unwatched_board_recheck_candidates,
-                    web_source_id)
+                    profile_data, record_presence, record_requisition_absences, remember_identities,
+                    unwatched_board_recheck_candidates, web_source_id)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, failure_reason, source_failure_category
 from .web_postings import verify_pages
 
@@ -84,7 +84,7 @@ def prepare_tracked_board_rechecks(run_id):
     """Queue exact reads and return tracked requisition keys for the watched board refresh."""
     with db() as conn:
         check_run_cancelled(conn, run_id, lock=True)
-        jobs = conn.execute("""SELECT id,url,title,company FROM jobs
+        jobs = conn.execute("""SELECT id,url,title,company,identity_keys FROM jobs
             WHERE duplicate_of IS NULL AND status=ANY(%s)""", (list(APPLICATION_STAGES),)).fetchall()
         if not jobs:
             return {}
@@ -95,31 +95,39 @@ def prepare_tracked_board_rechecks(run_id):
                 continue
             board, req = lead
             board["name"] = job["company"]
-            openings[job["id"], board["url"]] = (job["url"], job["title"], board, req)
+            openings[job["id"], board["url"], req] = (job["url"], job["title"], board)
 
-        # The saved listing takes precedence on its board. Keep the most recent verified listing on each other board.
-        for row in conn.execute("""SELECT DISTINCT ON (l.job_id,l.board->>'url')
+        # A verified replacement can stay open after the saved requisition closes.
+        for row in conn.execute("""SELECT DISTINCT ON (l.job_id,l.board->>'url',l.requisition)
                 l.job_id,l.url,l.board,l.requisition,j.title
             FROM discovery_leads l JOIN jobs j ON j.id=l.job_id JOIN runs r ON r.id=l.run_id
-            WHERE l.job_id=ANY(%s) AND l.board IS NOT NULL AND l.state IN ('verified','known')
-            ORDER BY l.job_id,l.board->>'url',r.created_at DESC,l.url""",
+            WHERE l.job_id=ANY(%s) AND l.board IS NOT NULL AND l.requisition IS NOT NULL
+              AND l.state IN ('verified','known')
+            ORDER BY l.job_id,l.board->>'url',l.requisition,r.created_at DESC,l.url""",
             ([job["id"] for job in jobs],)):
-            openings.setdefault((row["job_id"], row["board"]["url"]),
-                                (row["url"], row["title"], row["board"], row["requisition"]))
+            openings.setdefault((row["job_id"], row["board"]["url"], row["requisition"]),
+                                (row["url"], row["title"], row["board"]))
 
         leads, job_ids, source_ids = {}, [], []
         watched_keys = defaultdict(set)
-        for (job_id, board_url), (url, title, board, req) in openings.items():
+        identities = defaultdict(set)
+        for (job_id, board_url, req), (url, title, board) in openings.items():
             watched = boards.get(board_url)
             if watched is False:
                 continue
             source_id = digest(board_url)[:20]
             job_ids.append(job_id)
             source_ids.append(source_id)
+            key = posting_key(board["kind"], board_url, req)
+            identities[job_id].add(ats_identity_key(key))
             if watched:
-                watched_keys[source_id].add(posting_key(board["kind"], board_url, req))
+                watched_keys[source_id].add(key)
             else:
                 leads[url] = (title, board, req)
+        # Earlier releases could save replacement requisitions only in discovery history.
+        for job in jobs:
+            if missing := identities[job["id"]].difference(job["identity_keys"] or ()):
+                remember_identities(conn, job["id"], sorted(missing))
         if job_ids:
             # Attach the exact saved listing before either collection path can confirm its absence.
             conn.execute("""INSERT INTO job_sources(job_id,source_id,on_board)

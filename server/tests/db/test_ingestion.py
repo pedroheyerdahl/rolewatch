@@ -282,27 +282,42 @@ def test_board_refresh_updates_application_posting_status(search_stack, monkeypa
         assert [(job["id"], job["posting_status"]) for job in jobs] == [(job_ids[0], "Closed")]
 
 
-def test_tracked_application_closes_when_both_known_boards_remove_it(search_stack, monkeypatch, conn, profile):
+@pytest.mark.parametrize("same_board", [False, True], ids=["alternate-board", "same-board-repost"])
+def test_tracked_application_waits_for_all_known_listings_to_close(search_stack, monkeypatch, conn, profile, same_board):
+    from rolewatch.collector import PartialBoardRead
+
     client, _ = search_stack
-    primary = {**POSTING, "application_url": "https://employer.example/apply/exact"}
-    alternate = {**primary, "key": "ashby:api.ashbyhq.com:alternate:copy",
-                 "url": "https://jobs.ashbyhq.com/alternate/copy", "raw": {"id": "copy"}}
+    if same_board:
+        primary, alternate = [
+            {**repost_fixture(), "key": f"workday:repostfixture.wd1.myworkdayjobs.com:Careers:jr{n}",
+             "url": f"https://repostfixture.wd1.myworkdayjobs.com/en-US/Careers/job/Engineer_JR{n}"}
+            for n in (1, 2)
+        ]
+    else:
+        primary = {**POSTING, "application_url": "https://employer.example/apply/exact"}
+        alternate = {**primary, "key": "ashby:api.ashbyhq.com:alternate:copy",
+                     "url": "https://jobs.ashbyhq.com/alternate/copy", "raw": {"id": "copy"}}
     primary_board, _ = ats_lead(primary["url"])
     alternate_board, _ = ats_lead(alternate["url"])
     prior = enqueue_run(conn, "live")
     job_id, _, _ = ingest_posting(conn, primary, profile, prior)
+    keys = conn.execute("SELECT identity_keys FROM jobs WHERE id=%s", (job_id,)).fetchone()["identity_keys"]
     record_presence(conn, digest(primary_board["url"])[:20], [job_id])
-    assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).status_code == 200
+    path = f"/api/jobs/{job_id}"
+    event_id = client.patch(f"{path}/application", json={"status": "Submitted"}).json()["event_id"]
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (prior,))
     screening_runs.recover_work(conn)
 
     alternate_state = "known"
 
-    def collect(board):
-        if board["url"] != alternate_board["url"]:
+    def collect(board, *, exact_urls=()):
+        if board["url"] != alternate_board["url"] or (exact_urls and alternate["url"] not in exact_urls):
             return []
         if alternate_state == "board_unavailable":
-            raise OSError("Temporary failure")
+            error = TimeoutError("Posting timed out")
+            if same_board:
+                raise PartialBoardRead([], error, closed_requisitions={"jr1"})
+            raise error
         return [alternate] if alternate_state == "known" else []
 
     monkeypatch.setattr(discovery_leads, "collect", collect)
@@ -310,6 +325,10 @@ def test_tracked_application_closes_when_both_known_boards_remove_it(search_stac
     assert conn.execute("SELECT job_id,state FROM discovery_leads WHERE run_id=%s", (discovery_run,)).fetchone() == {
         "job_id": job_id, "state": "known",
     }
+    if same_board:
+        # Earlier releases saved the replacement in discovery history only.
+        conn.execute("UPDATE jobs SET identity_keys=%s WHERE id=%s", (keys, job_id))
+        alternate["description"] += " Document weekly releases."
     for alternate_state in ("known", "board_unavailable", "not_listed"):
         run_id = enqueue_run(conn, "live")
         worker.process_run(screening_runs.claim_run(conn))
@@ -317,8 +336,12 @@ def test_tracked_application_closes_when_both_known_boards_remove_it(search_stac
         assert {row["url"]: row["state"] for row in states} == {
             primary["url"]: "not_listed", alternate["url"]: alternate_state,
         }
-        detail = client.get(f"/api/jobs/{job_id}").json()
+        detail = client.get(path).json()
         assert detail["posting_status"] == ("Closed" if alternate_state == "not_listed" else None)
+        assert (detail["status"], detail["application_event_id"], detail["url"]) == (
+            "Submitted", event_id, primary["url"],
+        )
+
 
 def test_surviving_alternate_source_refreshes_the_canonical_unapplied_record(conn, profile):
     from rolewatch.store import ingest_posting, posting_id
@@ -766,6 +789,20 @@ def test_expired_repost_link_does_not_hide_live_replacement(search_stack, monkey
     verify_discovery_leads(conn, replacement["url"])
     assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
                             (job_id, board["id"])).fetchone()["on_board"]
+
+
+def test_shared_application_link_preserves_copies_with_saved_decisions(conn, profile):
+    copy = {**POSTING, "key": "ashby:api.ashbyhq.com:alternate:copy", "url": "https://jobs.ashbyhq.com/alternate/copy"}
+    run = enqueue_run(conn, "live")
+    applied_id, _, _ = ingest_posting(conn, POSTING, profile, run)
+    copy_id, _, _ = ingest_posting(conn, copy, profile, run)
+    record_status(conn, applied_id, "Submitted")
+    record_status(conn, copy_id, "Submitted")
+    event_id = record_status(conn, copy_id, "Not applied yet")
+
+    ingest_posting(conn, {**copy, "application_url": POSTING["url"]}, profile, run)
+    assert conn.execute("SELECT duplicate_of FROM jobs WHERE id=%s", (copy_id,)).fetchone()["duplicate_of"] is None
+    assert conn.execute("SELECT job_id FROM application_events WHERE id=%s", (event_id,)).fetchone()["job_id"] == copy_id
 
 
 def test_web_duplicate_keeps_active_native_and_tracked_status(conn):
