@@ -238,7 +238,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
         assert worker.work_once(pool)
         run, = client.get("/api/runs").json()
         assert (run["screening_budget_deferred"], run["screening_budget_reasons"], run["screening_resumes_at"]) == (0, [], None)
-        assert run["phase"] == "ready" and run["failed_assessments"] == 0
+        assert run["phase"] == "ready"
         with store.db() as conn:
             assert not conn.execute("SELECT 1 FROM assessments WHERE budget_deferred OR retry_at IS NOT NULL").fetchone()
         assert invoke.call_count == 3
@@ -351,7 +351,7 @@ def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
             assert not exa_transport.requests
 
         run, = client.get("/api/runs").json()
-        assert (run["phase"], run["matches"], run["failed_assessments"]) == ("partial", 1, 0)
+        assert (run["phase"], run["matches"]) == ("partial", 1)
         assert run["source_checks"] == 1
         assert run["source_failures"] == [{"name": "Screening follow-up", "stage": "screening",
                                            "category": category, "error": None}]
@@ -412,8 +412,10 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(dispos
         if settles:
             assert worker.work_once(pool)
         run, = client.get("/api/runs").json()
-        expected = ("ready", 1, 0) if settles else ("partial", 0, 1)
-        assert (run["phase"], run["matches"], run["failed_assessments"]) == expected
+        assert (run["phase"], run["matches"]) == (("ready", 1) if settles else ("partial", 0))
+        with store.db() as conn:
+            saved = conn.execute("SELECT state FROM assessments").fetchone()
+        assert saved["state"] == ("complete" if settles else "error")
 
 
 def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(disposable_database, monkeypatch):

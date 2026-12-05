@@ -69,7 +69,10 @@ def classify_failure(exc):
     status = getattr(exc, 'status_code', getattr(exc, 'code', None))
     if getattr(exc, 'reason', None) == LIFETIME_BUDGET_ERROR:
         return LIFETIME_BUDGET_ERROR
-    if isinstance(exc, APIStatusError) and exc.code in ('insufficient_quota', 'billing_hard_limit_reached'):
+    if isinstance(exc, APIStatusError) and (
+        exc.code in ('insufficient_quota', 'billing_hard_limit_reached')
+        or (status == 429 and 'You have no credits remaining.' in exc.message)
+    ):
         return OPENAI_QUOTA_ERROR
     if status == 402 and isinstance(exc, HTTPError) and urlsplit(exc.url).hostname == 'api.exa.ai':
         return EXA_QUOTA_ERROR

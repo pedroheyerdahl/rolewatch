@@ -184,7 +184,6 @@ test('opens controls for a paused first search from the empty inbox', async ({ p
     phase: 'paused',
     matches: 0,
     waiting_for_review: 0,
-    failed_assessments: 0,
     pending_assessments: 1,
     source_checks: 1,
     new_versions: 1,

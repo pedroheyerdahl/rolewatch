@@ -168,12 +168,13 @@ def test_screening_preserves_pending_work_and_flags_openai_billing(api_client, c
     screening_runs.settle_run(conn, run_id, collected=True)
     task, = screening_runs.claim_assessments(conn)
     response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
-    error = RateLimitError("Provider error", response=response, body={"code": "insufficient_quota"})
+    message = "You have no credits remaining. Add credits to continue using the API."
+    error = RateLimitError(f"Error code: 429 - {message}", response=response, body={"message": message})
     screening_runs.record_assessment_failure(conn, task, error)
 
     run, = api_client.get("/api/runs").json()
     assert run["screening_billing_blocked"] and run["phase"] == "paused"
-    assert run["pending_assessments"] == 1 and run["failed_assessments"] == 0
+    assert run["pending_assessments"] == 1
     assert api_client.get("/api/runs/latest?include_onboarding=true").json()["screening_billing_blocked"]
     screening_runs.recover_work(conn)
     assert screening_runs.claim_assessments(conn) == []
