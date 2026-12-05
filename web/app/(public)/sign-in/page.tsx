@@ -212,11 +212,6 @@ function SignInRadar() {
         </h2>
         <p>Discover openings beyond your usual job boards.</p>
       </div>
-      <label className="sign-in-radar-pause">
-        <input type="checkbox" />
-        Pause animation
-      </label>
-
       <div className="sign-in-radar">
         <div className="sign-in-radar-face" aria-hidden="true">
           <span className="sign-in-radar-sweep" />
