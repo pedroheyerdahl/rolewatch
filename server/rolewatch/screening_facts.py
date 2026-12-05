@@ -16,6 +16,20 @@ _PAY_AMOUNT = re.compile(
 _PAY_SCALE = {"k": 1000, "thousand": 1000, "m": 1000000, "million": 1000000}
 
 
+def quoted_pay_terms(quote):
+    """Read the upper amount and unambiguous cadence from a complete posting line."""
+    amounts = list(_PAY_AMOUNT.finditer(quote))
+    if not 1 <= len(amounts) <= 2 or len(amounts[-1][0]) > 32:
+        return None
+    periods = {"year": r"\b(?:year(?:ly)?|annual(?:ly|ized|ised)?|per annum)\b|\bp\.a\.|/\s*yr\b",
+               "month": r"\bmonth(?:ly)?\b|/\s*mo\b"}
+    cadences = [(period, match[0]) for period, pattern in periods.items() if (match := re.search(pattern, quote, re.I))]
+    if len(cadences) == 1:
+        period, cadence = cadences[0]
+        return amounts[-1][0], period, cadence
+    return None
+
+
 def quoted_annual_maximum(pay, description, currency):
     """Verify quoted pay in the selected currency and annualize the stated period."""
     if not currency or not pay or f"\n{pay.quote}\n" not in f"\n{description}\n" or pay.period_quote not in pay.quote:
