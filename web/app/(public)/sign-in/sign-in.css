@@ -214,7 +214,7 @@
 
   .sign-in-preview h2 {
     font:
-      700 clamp(36px, 3.85vw, 64px) / 1.02 'Exo 2',
+      700 clamp(34px, 3.65vw, 60px) / 1.02 'Exo 2',
       var(--font-ui);
     letter-spacing: -0.035em;
   }
@@ -227,7 +227,7 @@
   .sign-in-preview-content > p {
     margin-top: 12px;
     color: var(--preview-muted);
-    font-size: clamp(15px, 1.23vw, 18px);
+    font-size: clamp(14px, 1.16vw, 17px);
   }
 
   .sign-in-radar {
