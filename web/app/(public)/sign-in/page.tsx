@@ -10,6 +10,7 @@ import {
   signupMode,
   signupPath,
 } from '../../../lib/auth-mode';
+import { inviteRequestPath, inviteSource, withInviteSource } from '../../../lib/public-site';
 import appleMark from './apple.png';
 import googleMark from './google-g.png';
 import linkedinMark from './linkedin.png';
@@ -35,18 +36,30 @@ const providerMarks = {
 };
 
 type EntryPageProps = {
-  searchParams: Promise<{ problem?: string; request?: string; mode?: string; verify?: string }>;
+  searchParams: Promise<{
+    problem?: string;
+    request?: string;
+    mode?: string;
+    verify?: string;
+    utm_source?: string | string[];
+  }>;
 };
 
 export async function generateMetadata({ searchParams }: EntryPageProps): Promise<Metadata> {
-  const { mode, verify } = await searchParams;
-  if (signupMode(mode) && verify === '1') return { title: 'Verify your email | Rolewatch' };
-  return { title: signupMode(mode) ? 'Sign up | Rolewatch' : 'Sign in | Rolewatch' };
+  const { mode, verify, request } = await searchParams;
+  const title = signupMode(mode)
+    ? verify === '1'
+      ? 'Verify your email'
+      : 'Sign up'
+    : request === 'invite' && !openSignupEnabled()
+      ? 'Request a beta invite'
+      : 'Sign in';
+  return { title: `${title} | Rolewatch`, robots: { index: false } };
 }
 
 export default async function SignIn({ searchParams }: EntryPageProps) {
   if (!pilotEnabled()) notFound();
-  const { problem, request, mode, verify } = await searchParams;
+  const { problem, request, mode, verify, utm_source: source } = await searchParams;
   const open = openSignupEnabled();
   const signup = signupMode(mode);
   const verifying = signup && verify === '1';
@@ -66,7 +79,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const inviteNotice = !open && (
     <div className="sign-in-beta">
       <p>Rolewatch is invite-only during beta.</p>
-      <a href="/sign-in?request=invite">Request an invite</a>
+      <a href={withInviteSource(inviteRequestPath, source)}>Request an invite</a>
     </div>
   );
   const error =
@@ -104,7 +117,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
             </p>
           )}
           {requesting ? (
-            <InviteRequestForm action={submitInviteRequest} />
+            <InviteRequestForm action={submitInviteRequest.bind(null, inviteSource(source))} />
           ) : verifying ? (
             <>
               {email ? (

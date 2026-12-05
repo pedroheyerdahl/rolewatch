@@ -2,26 +2,59 @@ import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { openSignupEnabled, pilotEnabled, signupPath } from '../../lib/auth-mode';
+import { brazilRemoteJobsGuide, inviteRequestPath, withInviteSource } from '../../lib/public-site';
 import LandingDotOrbit from './landing-dot-orbit';
 import { SearchFlowMotion, Walkthrough } from './landing-playback';
 import { PublicFooter } from './public-footer';
 import './landing.css';
 
 export const dynamic = 'force-dynamic';
+const title = 'Rolewatch | AI job search and matching';
+const description =
+  'Rolewatch’s AI searches beyond job boards and screens openings for fit. Review your best matches and track applications in one inbox.';
+
 export const metadata: Metadata = {
-  title: 'Rolewatch | AI job search and matching',
-  description:
-    'Rolewatch’s AI searches beyond job boards and screens openings for fit. Review your best matches and track applications in one inbox.',
+  title,
+  description,
+  alternates: { canonical: '/' },
+  openGraph: {
+    title,
+    description,
+    url: '/',
+    type: 'website',
+    images: [
+      {
+        url: '/landing/management-light-desktop.webp',
+        width: 1090,
+        height: 640,
+        alt: 'The Rolewatch job inbox and a selected role’s fit assessment',
+      },
+    ],
+  },
+  verification: {
+    google: 'CfCrA4V8Y9bUyAJeDwiABEGPKWSuAndIbJcHty-OC1s',
+    other: { 'msvalidate.01': 'A5A383B9EDB480BFF11C5D875E7BBAB5' },
+  },
 };
 
-export default async function Landing() {
+export default async function Landing({
+  searchParams,
+}: {
+  searchParams: Promise<{ utm_source?: string | string[] }>;
+}) {
   const pilot = pilotEnabled();
   const session = pilot ? await withAuth() : null;
   const openSignup = openSignupEnabled();
   const registrationPath = signupPath('register');
   const destination = pilot && !session?.user ? '/sign-in' : '/inbox';
-  const matchesDestination =
-    openSignup && destination === '/sign-in' ? registrationPath : destination;
+  const { utm_source: source } = await searchParams;
+  const requestingInvite = destination === '/sign-in' && !openSignup;
+  const matchesDestination = requestingInvite
+    ? withInviteSource(inviteRequestPath, source)
+    : destination === '/sign-in'
+      ? registrationPath
+      : destination;
+  const matchesLabel = requestingInvite ? 'Request an invite' : 'Find my matches';
 
   return (
     <div className="landing">
@@ -38,7 +71,7 @@ export default async function Landing() {
             <Link href="/inbox">Open workspace</Link>
           ) : (
             <>
-              <Link href="/sign-in">Sign in</Link>
+              <Link href={withInviteSource('/sign-in', source)}>Sign in</Link>
               {openSignup && <Link href={registrationPath}>Sign up</Link>}
             </>
           )}
@@ -55,7 +88,7 @@ export default async function Landing() {
                 your experience and where you can work.
               </p>
               <a className="button-link" href={matchesDestination}>
-                Find my matches
+                {matchesLabel}
               </a>
               {pilot && (
                 <p className="entry-note">
@@ -308,11 +341,11 @@ export default async function Landing() {
             Ready to find your next role?
           </h2>
           <a className="button-link" href={matchesDestination}>
-            Find my matches
+            {matchesLabel}
           </a>
         </section>
       </main>
-      <PublicFooter />
+      <PublicFooter guideHref={withInviteSource(brazilRemoteJobsGuide, source)} />
     </div>
   );
 }

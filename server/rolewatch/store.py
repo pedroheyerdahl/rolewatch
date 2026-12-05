@@ -33,7 +33,11 @@ DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 POLICY = "2026-12-primary-work-ownership"
 WORKSPACE_BASELINE_VERSION = 4
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
-CONTROL_MIGRATIONS = (MIGRATIONS_DIR / "control_v1.sql", MIGRATIONS_DIR / "control_v2.sql")
+CONTROL_MIGRATIONS = (
+    MIGRATIONS_DIR / "control_v1.sql",
+    MIGRATIONS_DIR / "control_v2.sql",
+    MIGRATIONS_DIR / "control_v3.sql",
+)
 WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema.sql",
     schema_v5.migrate,
@@ -291,12 +295,25 @@ def _normalize_invite_email(email: str) -> str:
     return email
 
 
-def record_invite_request(email: str):
+def record_invite_request(email: str, source: str | None = None):
     email = _normalize_invite_email(email)
+    if source not in {
+        "bing", "chatgpt.com", "community", "google", "google_ads", "guide", "linkedin", "newsletter", "reddit",
+    }:
+        source = None
     with db() as conn:
         conn.execute("""
-            INSERT INTO rolewatch_control.invite_requests (email) VALUES (%s) ON CONFLICT DO NOTHING
-        """, (email,))
+            INSERT INTO rolewatch_control.invite_requests AS saved (email, source)
+            SELECT %(email)s, %(source)s
+            WHERE NOT EXISTS (
+                SELECT 1 FROM rolewatch_control.invitations
+                WHERE email=%(email)s AND accepted_by IS NOT NULL
+            ) AND NOT EXISTS (
+                SELECT 1 FROM rolewatch_control.workspaces WHERE email=%(email)s
+            )
+            ON CONFLICT (email) DO UPDATE SET source=EXCLUDED.source
+            WHERE saved.source IS NULL AND EXCLUDED.source IS NOT NULL
+        """, {"email": email, "source": source})
 
 
 def decline_invite_request(email: str) -> bool:
@@ -364,8 +381,12 @@ def provision_workspace(auth_subject: str, email: str) -> UUID:
         if _pilot_at_capacity(conn, cap):
             raise SignupCapacityReached
         workspace_id = uuid4()
-        conn.execute("INSERT INTO rolewatch_control.workspaces(id,auth_subject,email) VALUES (%s,%s,%s)",
-                     (workspace_id, auth_subject, email))
+        conn.execute("""
+            INSERT INTO rolewatch_control.workspaces (id, auth_subject, email, invite_source)
+            VALUES (%(id)s, %(subject)s, %(email)s, (
+                SELECT source FROM rolewatch_control.invite_requests WHERE email=%(email)s
+            ))
+        """, {"id": workspace_id, "subject": auth_subject, "email": email})
         invite = conn.execute("""UPDATE rolewatch_control.invitations SET accepted_by=%s
             WHERE email=%s AND accepted_by IS NULL RETURNING email""", (auth_subject, email)).fetchone()
         if cap is None and not invite:

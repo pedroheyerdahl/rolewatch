@@ -260,8 +260,9 @@ createServer(async (request, response) => {
     return;
   }
   if (request.method === 'POST' && request.url === '/internal/invite-requests') {
-    const { email } = await json(request);
-    requests.set(email, { email, requested_at: new Date().toISOString() });
+    const { email, source } = await json(request);
+    if (!requests.has(email))
+      requests.set(email, { email, source, requested_at: new Date().toISOString() });
     return response.writeHead(201).end(JSON.stringify({ ok: true }));
   }
   const authenticated = sessions.get(request.headers.authorization);
@@ -294,7 +295,11 @@ createServer(async (request, response) => {
         JSON.stringify({
           workspaces: [workspace],
           workspace_limit: null,
-          invitations: [...invitations].map(([email, state]) => ({ email, ...state })),
+          invitations: [...invitations].map(([email, state]) => ({
+            email,
+            ...state,
+            source: requests.get(email)?.source,
+          })),
           invite_requests: [...requests.values()].filter(({ email }) => !invitations.has(email)),
           providers: { openai: { calls: 0, limit: null }, exa: { calls: 0, limit: null } },
         }),

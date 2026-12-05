@@ -49,6 +49,7 @@ async function publicFormAttempt(form: 'invite' | 'signup') {
 }
 
 export async function submitInviteRequest(
+  source: string | undefined,
   _previous: InviteRequestResult,
   formData: FormData,
 ): Promise<InviteRequestResult> {
@@ -64,7 +65,7 @@ export async function submitInviteRequest(
   const response = await fetch(`${apiOrigin()}/internal/invite-requests`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email }),
+    body: JSON.stringify({ email, source }),
     cache: 'no-store',
     signal: AbortSignal.timeout(5_000),
   }).catch(() => null);

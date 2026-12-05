@@ -18,10 +18,11 @@ export default function Privacy() {
       <section aria-labelledby="privacy-account">
         <h2 id="privacy-account">Your account and workspace</h2>
         <p>
-          Rolewatch records your email address when you request access or join. If you’re invited,
-          Rolewatch shares your address with Resend to send the invitation. WorkOS handles sign-in.
-          Rolewatch uses session cookies to keep you signed in and your browser remembers your
-          appearance setting.
+          Rolewatch records your email address when you request access or join. If you use a tagged
+          link to request an invite, Rolewatch may also record where the link was shared. If you’re
+          invited, Rolewatch shares your address with Resend to send the invitation. WorkOS handles
+          sign-in. Rolewatch uses session cookies to keep you signed in and your browser remembers
+          your appearance setting.
         </p>
         <p>
           Your workspace stores your profile, search preferences, saved jobs, application history,

@@ -87,10 +87,17 @@ sign in. Use **Send email** for an earlier approval or a failed first send, and
 request to the review queue. When the pilot is full, Rolewatch saves the
 approval. You can send the email when a slot opens. For
 a blocked account, **View workspace** takes you to the existing access controls.
-In invite-only mode, visitors can request an invite from the sign-in page.
+In invite-only mode, visitors can request an invite from the homepage or the sign-in page.
 Review their email addresses in **Admin → Invite requests**. Select **Invite**
 to open the same invitation dialog with the address filled in. Select
 **Decline** to remove a request without granting access or sending an email.
+
+For launch links, tag the homepage or guide with `utm_source`. Rolewatch
+recognizes `linkedin`, `reddit`, `newsletter`, `community`, `google`, `bing`,
+`chatgpt.com`, and `google_ads`. The guide uses `guide` for untagged visits.
+Admin shows the first known source on the request and pending invitation.
+Rolewatch saves that source when the person joins. Use the workspace’s
+**Searches** count to see whether that person ran a search.
 
 The API checks the verified subject on every admin request. Search by email or
 WorkOS ID, open an account, and give a reason to block or unblock it. Each

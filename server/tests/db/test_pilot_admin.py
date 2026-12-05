@@ -39,11 +39,18 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
     assert pilot_client.post(path, json=invite).status_code == 401
     assert pilot_client.post(path, headers=bob, json=invite).status_code == 403
     assert pilot_client.post(requests, json={"email": "invalid address"}).status_code == 422
-    for address in (invite["email"], "new.user@example.test", "bob@example.test", "legacy@example.test"):
-        assert pilot_client.post(requests, json={"email": address}).json() == {"ok": True}
+    for address in (invite["email"], "bob@example.test", "legacy@example.test"):
+        assert pilot_client.post(requests, json={
+            "email": address, "source": "private@example.test",
+        }).json() == {"ok": True}
     assert pilot_client.get("/api/session", headers=newcomer).status_code == 403
-    assert [row["email"] for row in pilot_client.get(workspaces, headers=alice).json()["invite_requests"]] == [
-        "new.user@example.test",
+    [first_request] = pilot_client.get(workspaces, headers=alice).json()["invite_requests"]
+    assert first_request["email"] == "new.user@example.test"
+    assert first_request["source"] is None
+    for source in ("linkedin", "reddit"):
+        assert pilot_client.post(requests, json={"email": first_request["email"], "source": source}).status_code == 201
+    assert pilot_client.get(workspaces, headers=alice).json()["invite_requests"] == [
+        {**first_request, "source": "linkedin"},
     ]
 
     invalid = pilot_client.post(path, headers=alice, json={"email": "new user@example.test"})
@@ -55,17 +62,46 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
 
     overview = pilot_client.get(workspaces, headers=alice).json()
     assert overview["invite_requests"] == []
-    assert [row["email"] for row in overview["invitations"]] == ["legacy@example.test", "new.user@example.test"]
+    assert [(row["email"], row["source"]) for row in overview["invitations"]] == [
+        ("legacy@example.test", None), ("new.user@example.test", "linkedin"),
+    ]
     assert pilot_client.get("/api/session", headers=newcomer).status_code == 200
     assert pilot_client.get(workspaces, headers=alice).json()["invitations"] == [
-        {"email": "legacy@example.test", "approved_at": None, "email_sent_at": None},
+        {"email": "legacy@example.test", "approved_at": None, "email_sent_at": None, "source": None},
     ]
     assert pilot_client.post(path, headers=alice, json=invite).json()["status"] == "already_joined"
     changed_email = token("user_new", "changed@example.test")
     assert pilot_client.get("/api/session", headers=changed_email).status_code == 200
+    joined = pilot_client.get(workspaces, headers=alice).json()["workspaces"]
+    assert next(row["invite_source"] for row in joined if row["email"] == "changed@example.test") == "linkedin"
     assert pilot_client.post(path, headers=alice, json=invite).json()["status"] == "already_used"
     legacy = {"email": "legacy@example.test", "approved_at": None}
     assert pilot_client.post("/api/admin/invitations/cancel", headers=alice, json=legacy).json() == {"canceled": True}
+
+
+@pytest.mark.parametrize("had_untagged_request", [False, True])
+def test_tagged_request_cannot_attribute_an_existing_workspace(pilot_client, token, monkeypatch, had_untagged_request):
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    requests = "/internal/invite-requests"
+    email = "alice@example.test"
+    if had_untagged_request:
+        assert pilot_client.post(requests, json={"email": email}).status_code == 201
+    store.allow_workspace_email(email)
+    admin = token()
+    assert pilot_client.get("/api/session", headers=admin).status_code == 200
+
+    current_email = "alice-renamed@example.test"
+    assert pilot_client.get("/api/session", headers=token(email=current_email)).status_code == 200
+    for address in (email, current_email):
+        response = pilot_client.post(requests, json={"email": address, "source": "google_ads"})
+        assert response.status_code == 201
+        assert response.json() == {"ok": True}
+    overview = pilot_client.get("/api/admin/workspaces", headers=admin).json()
+    assert overview["workspaces"][0]["email"] == current_email
+    assert overview["workspaces"][0]["invite_source"] is None
+    with store.db() as conn:
+        rows = conn.execute("SELECT email, source FROM rolewatch_control.invite_requests").fetchall()
+    assert rows == ([{"email": email, "source": None}] if had_untagged_request else [])
 
 
 def test_existing_only_sign_in_leaves_an_invitation_pending(pilot_client, token):
