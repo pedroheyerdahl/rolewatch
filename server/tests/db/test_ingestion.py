@@ -1256,18 +1256,23 @@ def test_jev_location_replay_uses_saved_arrangements_and_posting_evidence(monkey
                "criteria": {"residence": "BR", "work_arrangements": ["remote"]}}
     cases = {
         "external-evidence": ("excluded", None),
-        "mixed-arrangements": ("excluded", ("unclear", 0.4)),
-        "at-cutoff": ("unknown", ("residence_out_of_scope", 0.70)),
-        "legacy-below-cutoff": ("unknown", ("residence_out_of_scope", 0.69)),
-        "invalid-probability": ("unknown", ("residence_out_of_scope", True)),
+        "mixed-arrangements": ("excluded", 0.95),
+        "conflicting-answers": ("excluded", 0.95),
+        "title-market-only": ("excluded", 0.95),
+        "at-cutoff": ("unknown", 0.70),
+        "legacy-below-cutoff": ("unknown", 0.69),
+        "invalid-probability": ("unknown", True),
         "arrangement-exclusion": ("excluded", None),
     }
     for name, (scope, _) in cases.items():
         url = f"https://jobs.example.com/{name}"
         posting = {**POSTING, "key": f"fixture:jev:{name}", "url": url,
                    "source_facts": source_facts}
-        if name == "mixed-arrangements":
-            posting.update(location="São Paulo, Brazil", description=mixed_modes)
+        posting["description"] = mixed_modes if name == "mixed-arrangements" else mixed_modes.split(". ")[0] + "."
+        if name in ("at-cutoff", "conflicting-answers"):
+            posting.update(title="Data Engineer (Remote, US)", description="Build data pipelines.")
+        if name == "title-market-only":
+            posting.update(title="Customer Success, UK and EMEA", description="Serve clients globally.")
         assert version_posting(conn, posting, profile, run_id)
         evidence_url = "https://employer.com/eligibility" if name == "external-evidence" else url
         result = {"location_scope": scope, "remote_evidence": {"source_url": evidence_url}}
@@ -1287,28 +1292,36 @@ def test_jev_location_replay_uses_saved_arrangements_and_posting_evidence(monkey
         assert state["residence_country"] == "Brazil"
         assert state["posting"]["source_facts"] == source_facts
         assert "private candidate evidence" not in payload["state"] and "raw" not in state["posting"]
-        question = payload["questions"]["location_scope"]
-        assert question["type"] == "choice"
-        assert set(question["criteria"]) == {"residence_in_scope", "residence_out_of_scope", "unclear"}
         name = state["posting"]["url"].rsplit("/", 1)[1]
         assert state["work_arrangements"] == ([] if name == "legacy-below-cutoff" else ["remote"])
-        if name == "mixed-arrangements":
-            assert mixed_modes in state["posting"]["text"]
-        _, answer = cases[name]
-        assert answer is not None, f"Replay sent the {name} assessment to Jev"
-        choice, conflict = answer
-        probabilities = {"residence_in_scope": 0, "residence_out_of_scope": conflict, "unclear": 1 - conflict}
-        return json.dumps({"answers": {"location_scope": {"choice": choice, "probabilities": probabilities}}})
+        questions = payload["questions"]
+        assert questions["location_conflict"]["type"] == questions["location_allowed"]["type"] == "boolean"
+        evidence = questions["location_evidence"]["criteria"]
+        assert "worksites_0" not in evidence and "job_title" in evidence
+        selected = "no_evidence" if name == "mixed-arrangements" else "job_title"
+        _, conflict = cases[name]
+        assert conflict is not None, f"Replay sent the {name} assessment to Jev"
+        return json.dumps({"answers": {
+            "location_conflict": {"probability": conflict},
+            "location_allowed": {"probability": 0.9 if name == "conflicting-answers" else 0.1},
+            "title_geography": {"probability": 0.1 if name == "title-market-only" else 0.9},
+            "location_evidence": {"choice": selected, "probabilities": {key: int(key == selected) for key in evidence}},
+        }})
 
     monkeypatch.setattr(jev, "read_response", respond)
     monkeypatch.setattr(sys, "argv", ["jev", str(run_id), "--postings"])
     jev.main()
 
     report = json.loads(capsys.readouterr().out)["postings"]
-    assert (report["sampled"], report["scored"]) == (4, 3)
+    assert (report["sampled"], report["scored"]) == (6, 5)
     assert [item["reason"] for item in report["failures"]] == ["validation_error"]
-    assert report["jev_scopes"] == {"unclear": 1, "residence_out_of_scope": 2}
+    assert report["jev_scopes"] == {"unclear": 4, "residence_out_of_scope": 1}
+    assert report["jev_excluded"] == 1
+    assert len(report["disagreements"]) == 4
     assert {(item["current_location_scope"], item["jev_location_scope"], item["jev_excluded"])
             for item in report["disagreements"]} == {
         ("excluded", "unclear", False), ("unknown", "residence_out_of_scope", True),
     }
+    flagged = next(item for item in report["disagreements"] if item["jev_excluded"])
+    assert flagged["jev_evidence"]["quote"] == "Data Engineer (Remote, US)"
+    assert flagged["jev_evidence"]["source_url"] == "https://jobs.example.com/at-cutoff"

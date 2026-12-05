@@ -142,18 +142,30 @@ docker compose run --rm --no-deps -e AI_GATEWAY_API_KEY worker python -m rolewat
 python -m rolewatch.jev RUN_ID --workspace WORKSPACE_ID
 ```
 
-The JSON report compares the saved live decisions with Jev's answer to whether
-the posting is worth reading. The title replay marks titles at or below its
-`keep_cutoff` as exclusions. Review `jev_only` first for titles Jev would have
-dropped. Use recent samples to compare against the current live prompt. A provider
-error appears under `reason`. Retry with the same run ID to use the same sample.
+The JSON report compares the saved live decisions with Jev's classification of
+each title's likely primary work against the Search Brief. The replay flags a
+title only when Jev selects `different_work` with a probability of at least
+`conflict_cutoff`. Ambiguous titles remain eligible for reading. Review `jev_only`
+first for titles Jev would have dropped. A provider error appears under `reason`.
+Retry with the same run ID to use the same sample. Add `--title-details` to
+review descriptions for disagreements and for titles both filters kept without
+a confident match from Jev. The replay uses descriptions saved with the run
+first, then checks public boards for missing ones. Jev also checks the
+description for substantial target responsibilities before proposing a drop.
+The report counts candidates, reviewed descriptions, and descriptions reused
+from the run. When both filters kept a title, a conflict in its description is
+listed under `description_review_flags` for full work assessment. Disputed
+titles without a matching description stay eligible for reading.
 
 Use the same replay command with `--postings` to compare location screening using
-up to eight assessed postings with saved structured evidence. Jev classifies the
-opening as allowing work from the candidate's country, requiring work elsewhere,
-or unclear. The replay flags a conflict only when Jev selects the second option
-with a probability of at least 0.70. The report includes counts by choice and
-lists disagreements with the saved assessment.
+up to eight assessed postings with saved structured evidence. In the same
+request Jev checks whether the opening rules out or permits work from the
+candidate's country and selects an exact passage for a conflict. The replay
+requires at least 0.70 confidence in a conflict, supporting evidence, and no
+conflicting indication that the opening allows that country. A title can supply
+evidence when it explicitly connects the named place to where someone can work.
+The report includes counts by choice and lists disagreements with the saved
+assessment, along with the selected evidence for proposed conflicts.
 The replay sends published posting evidence, the candidate's residence country,
 and the work arrangements saved with the assessment. It omits decisions that
 cite an external research page or record a work-arrangement exclusion.
