@@ -41,17 +41,19 @@ def test_posting_wide_mode_yields_to_a_grounded_remote_alternative(remote_option
     options = [graph.WorkOption(arrangement="remote", status="eligible", source=0, quote=posting["description"])] if remote_option else []
     eligibility = graph.Eligibility(**UNKNOWN_ELIGIBILITY, work_options=options)
     criteria = {**DEMO_PROFILE["criteria"], "residence": "BR", "work_arrangements": ["remote"]}
-    card = graph.eligibility_result(graph.result("plausible", "The work fits."), eligibility, criteria, graph.posting_sources(posting))
-    assert card["location_scope"] == ("eligible" if remote_option else "excluded")
-    assert card["outcome"] == ("plausible" if remote_option else "excluded")
+    card = graph.eligibility_result(graph.result("plausible", "The work fits."), eligibility, criteria, graph.posting_sources(posting), posting["description"])
+    assert card["location_scope"] == ("eligible" if remote_option else "unknown")
+    assert card["outcome"] == "plausible"
 
 
 def test_archived_smartrecruiters_nonremote_flag_does_not_prove_onsite_only():
     posting = {"url": "https://jobs.smartrecruiters.com/Example/123", "description": "Build data pipelines.",
                "source_facts": {"workplace": [{"value": "onsite", "source": "location.remote"}]}}
-    eligibility = graph.Eligibility(**UNKNOWN_ELIGIBILITY, arrangement_conflict={"source": 0, "quote": "onsite"})
+    eligibility = graph.Eligibility(**UNKNOWN_ELIGIBILITY, work_options=[
+        {"arrangement": "hybrid", "status": "unavailable", "source": 0, "quote": "onsite"},
+    ])
     criteria = {"residence": "BR", "work_arrangements": ["hybrid"]}
-    card = graph.eligibility_result(graph.result("plausible", "The work fits."), eligibility, criteria, graph.posting_sources(posting))
+    card = graph.eligibility_result(graph.result("plausible", "The work fits."), eligibility, criteria, graph.posting_sources(posting), posting["description"])
     assert card["outcome"] == "plausible"
     assert card["location_scope"] == "unknown"
 
@@ -108,7 +110,6 @@ def test_empty_language_probabilities_leave_the_posting_eligible(monkeypatch, po
 
 
 UNKNOWN_ELIGIBILITY = {
-    "remote": {"status": "unknown", "quote": None, "source": None},
     "employer": {"country": None, "quote": None, "source": None},
 }
 
@@ -308,8 +309,8 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
     seen, create_model = model_reply(dict(
         outcome="strong", reason="Central production agent ownership.", uncertainties=[],
         evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met", central_duty=duty,
-        review_question=None, eligibility={**UNKNOWN_ELIGIBILITY, "remote": {
-            "status": "eligible", "quote": location, "source": 0}},
+        review_question=None, eligibility={**UNKNOWN_ELIGIBILITY, "work_options": [{
+            "arrangement": "remote", "status": "eligible", "quote": location, "source": 0}]},
         pay={"quote": quote or published, "maximum": maximum, "period": period, "period_quote": period_quote} if maximum else None),
         confirmed=not published.startswith("Salary starts at"))
     monkeypatch.setattr(graph, "structured_model", create_model)
@@ -409,7 +410,6 @@ def test_currency_and_target_influence_pay_fit_without_a_minimum(monkeypatch, po
     ("missing_skill", "cloud platform", "Cloud Platform experience is a plus.", "target", "needs_review"),
     ("missing_skill", "cloud platform", "Cloud Platform experience is a plus.", "other", "excluded"),
     ("missing_skill", "other platform", "Proficiency with Cloud Platform pipelines is required.", "target", "plausible"),
-    ("avoid_work", "incident operations", "Own the team's incident response rotation.", "target", "excluded"),
     ("required_duty", "on-call", "Join the on-call rotation.", "target", "excluded"),
 ])
 def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, postings, kind, preference, quote, primary_work, expected):

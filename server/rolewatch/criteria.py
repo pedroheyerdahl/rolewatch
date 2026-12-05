@@ -28,8 +28,12 @@ Judge work from the opening's duties. Identify what the person owns, delivers, d
 A related tool or supporting task alone does not establish ownership of the target work.
 Distinguish ownership of a specialist workflow from ownership of the systems that support it.
 Building or operating a system sought in the brief counts as target work even when the system
-serves an unfamiliar industry or function. Use unclear when sought and avoided duties share
-primary ownership or their relative importance is unresolved."""
+serves an unfamiliar industry or function. Work the candidate chose to avoid is off-brief when
+it is a central deliverable, even if some supporting duties match. Use the role's outcomes,
+responsibilities, and requirements to distinguish central work from supporting work. For example,
+building data pipelines as part of a specialist role whose main output is trained and evaluated
+models does not make model training incidental. Use unclear when target work and avoided work
+are each central, or the posting leaves their importance unresolved."""
 EMPLOYER_REGIONS = {
     "AFRICA": "Africa", "AMERICAS": "Americas", "ANTARCTICA": "Antarctica",
     "ASIA": "Asia", "EUROPE": "Europe", "OCEANIA": "Oceania",

@@ -73,9 +73,13 @@ Missing evidence stays marked as unclear. Recommended uses the saved assessment
 to order openings before paginating them.
 
 Live screening and the Jev shadow replay use the same saved screening criteria
-and the same rules for applying grounded findings. Target seniority ranks the
-inbox, preferred employers guide discovery, and the pay period controls how
-the candidate's thresholds are displayed.
+and the same rules for applying grounded findings. Each assesses the opening’s
+primary work once and checks explicit must-haves independently. Location
+exclusions require evidence that the candidate cannot use any of their selected
+work arrangements. A workplace tag or office location alone leaves hiring
+eligibility unclear. Target seniority ranks the inbox, preferred employers
+guide discovery, and the pay period controls how the candidate's thresholds are
+displayed.
 
 Watched boards batch unseen titles against the Search Brief and cache decisions for titles on the latest complete listing. Only clearly off-target titles are filtered for new openings. Workday applies this filter before fetching details. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
 

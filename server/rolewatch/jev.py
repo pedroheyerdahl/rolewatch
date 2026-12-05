@@ -14,8 +14,8 @@ from .collector import PartialBoardRead, collect
 from .config import pilot_enabled
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, TITLE_REVIEW_RULES
-from .graph import (ELIGIBILITY_PROMPT, Citation, Eligibility, EmployerFinding, PayFinding, PreferenceConflict,
-                    RemoteFinding, RequirementConflict, RoleLevelFinding, ScreeningFindings, WorkOption,
+from .graph import (WORK_OPTIONS_RULES, Eligibility, EmployerFinding, PayFinding, PreferenceConflict,
+                    RequirementConflict, RoleLevelFinding, ScreeningFindings, WorkOption,
                     apply_primary_work, apply_screening_findings, eligibility_result, facts_gate, mentions_skill,
                     posting_sources, result, screening_context)
 from .screening_facts import quoted_annual_maximum, quoted_pay_terms
@@ -244,38 +244,25 @@ def assess_posting(posting, profile, key):
         evidence(f"{name}_quote", rule)
 
     choice("work", PRIMARY_WORK_RULES, POSTING_WORK_CHOICES)
-    boolean("owns_target_work", "Does this opening own a substantial deliverable in search_criteria.skills? "
-            "Focus on actual responsibilities and what the role builds or operates. Match what the role itself delivers. "
-            "Shared tools, titles, and collaboration do not establish ownership.")
     evidence("work_quote", "Find the duty in the description that establishes what the person owns, builds, or operates.")
     choice("role_level", "Classify authority, scope, and autonomy. Titles and years alone are insufficient.", {
         "entry": "Closely guided work", "mid": "Independent delivery in a team", "senior": "Broad ownership in a domain",
         "staff_principal": "Technical direction across teams", NO_EVIDENCE: "Unclear",
     })
     evidence("level_quote", "Find the description of ownership and authority that establishes role level.")
-    if criteria["residence"]:
-        choice("residence", ELIGIBILITY_PROMPT, {
-            "eligible": "An allowed work option explicitly covers the residence country.",
-            "excluded": "Every offered option in the allowed arrangements rules out the residence country.",
-            "unknown": "Geography is unestablished or the opening offers no allowed arrangement.",
-        })
-        evidence("residence_quote", "Find the actual hiring boundary for an allowed work option. "
-                 "An office label, pay market, citizenship requirement, or time overlap alone is insufficient.")
-        if "job_title" in passages:
-            boolean("title_geography", "Does passages.job_title explicitly tie the named place to where "
-                    "someone can work, such as Remote, US? A market, team or bare country is insufficient.")
-        for mode in criteria["work_arrangements"]:
-            rule = (f"Evaluate only the {mode} option for residence_country. Leave unclear if the posting "
-                    "does not offer this arrangement or supplies no hiring boundary. Do not borrow the geography of another mode.")
-            choice(f"option_{mode}", rule, {"eligible": "An offered option covers the residence country",
-                                          "excluded": "All offered options under this mode explicitly rule it out",
-                                          "unknown": "Offered but geography unclear",
-                                          NO_EVIDENCE: "The posting does not establish an option for this mode"})
-            evidence(f"option_{mode}_quote", f"Find the evidence for the {mode} work option and its hiring boundary.")
-    if 0 < len(criteria["work_arrangements"]) < 3:
-        check("arrangement", "Does the opening explicitly exclude every selected arrangement? Interpret each offered "
-              "worksite and mode together. A posting-wide hybrid or on-site requirement rules out remote-only "
-              "if no remote option is offered. A mode scoped to one site cannot rule out an option at another site.")
+    option_modes = [*criteria["work_arrangements"], None] if criteria["residence"] else criteria["work_arrangements"]
+    for mode in option_modes:
+        name = f"option_{mode or 'all'}"
+        scope = (f"Evaluate the {mode} option only." if mode else
+                 "Evaluate a role-wide hiring boundary. With no selected mode, an eligible offered option also qualifies.")
+        options = {"eligible": "The hiring area covers the residence country",
+                   "excluded": "The hiring area explicitly rules out the residence country",
+                   "unknown": "Offered, with unclear hiring geography",
+                   NO_EVIDENCE: "No supported finding for this scope"}
+        if mode:
+            options["unavailable"] = "The posting expressly rules out this arrangement"
+        choice(name, f"{scope} {WORK_OPTIONS_RULES}", options)
+        evidence(f"{name}_quote", f"{scope} Find the actual hiring terms for this scope.")
     if criteria["employer_locations"]:
         choice("employer", "Use explicit evidence of the hiring company's headquarters. A recruiter, office, "
                "or job location is insufficient.", COUNTRIES["names"] | {NO_EVIDENCE: "Headquarters unclear"})
@@ -303,16 +290,10 @@ def assess_posting(posting, profile, key):
             choice(f"{name}_quote", f"{rule} Select the strongest exact passage establishing the requirement.",
                    relevant | {NO_EVIDENCE: "No mandatory requirement"})
 
-    for kind, terms, rule in (
-        ("avoid_work", criteria["avoid"],
-         "Select a saved preference that matches the role's central responsibility. Incidental work is insufficient."),
-        ("required_duty", criteria["avoid_required_duties"],
-         "Select a listed duty the opening requires, even as a secondary obligation. "
-         "An instruction to participate in that duty under Responsibilities establishes a requirement."),
-    ):
-        if terms:
-            choice(kind, rule, {str(index): term for index, term in enumerate(terms)} | {NO_EVIDENCE: "No explicit conflict"})
-    if criteria["avoid_required_duties"]:
+    if duties := criteria["avoid_required_duties"]:
+        choice("required_duty", "Select a listed duty the opening requires, even as a secondary obligation. "
+               "An instruction to participate in that duty under Responsibilities establishes a requirement.",
+               {str(index): duty for index, duty in enumerate(duties)} | {NO_EVIDENCE: "No explicit conflict"})
         evidence("required_duty_quote", "Find the exact passage requiring a duty in search_criteria.avoid_required_duties.")
     evidence("advertised_pay", "Find the advertised fixed base pay range for the opening. Exclude equity and benefits.")
     pay_options = {}
@@ -350,34 +331,21 @@ def assess_posting(posting, profile, key):
     def proof(name):
         return passage(f"{name}_quote") if supported(name) else None
 
-    def geographic_quote(name):
-        selected_id = selected(name)
-        if selected_id == "job_title" and not supported("title_geography"):
-            return None
-        return passages.get(selected_id)
-
     work = selected("work", confident=True)
     primary = {TITLE_CONFLICT: "other", "target_work": "target"}.get(work, "unclear")
-    if primary == "other" and supported("owns_target_work"):
-        primary = "unclear"
     card = apply_primary_work(result("needs_review", "The opening's work or qualifications need review."),
                               primary, passage("work_quote"), posting["description"])
 
-    residence_quote = geographic_quote("residence_quote")
-    residence = selected("residence", confident=True) if residence_quote else NO_EVIDENCE
-    arrangement = proof("arrangement")
     employer, employer_quote = selected("employer", confident=True), passage("employer_quote")
     options = [
         WorkOption(arrangement=mode, status=status, source=0, quote=quote)
-        for mode in criteria["work_arrangements"]
-        if (status := selected(f"option_{mode}", confident=True)) != NO_EVIDENCE
-        and (quote := geographic_quote(f"option_{mode}_quote"))
+        for mode in option_modes
+        if (status := selected(f"option_{mode or 'all'}", confident=True)) != NO_EVIDENCE
+        and (quote := passage(f"option_{mode or 'all'}_quote"))
     ]
     eligibility = Eligibility(
-        remote=RemoteFinding(status="unknown" if residence == NO_EVIDENCE else residence, source=0, quote=residence_quote),
         employer=EmployerFinding(country=employer if employer_quote and employer != NO_EVIDENCE else None,
                                  source=0, quote=employer_quote),
-        arrangement_conflict=Citation(source=0, quote=arrangement) if arrangement else None,
         work_options=options,
     )
     findings = ScreeningFindings(eligibility=eligibility, local_payroll_quote=proof("payroll"),
@@ -396,13 +364,11 @@ def assess_posting(posting, profile, key):
         PreferenceConflict(kind="missing_skill", preference=skill, quote=quote)
         for name, skill in missing_skill_checks.items() if (quote := proof(name))
     ]
-    for kind, quote in (("avoid_work", card["central_duty"]), ("required_duty", passage("required_duty_quote"))):
-        if quote and (term := selected(kind, confident=True)) != NO_EVIDENCE:
-            findings.preference_conflicts.append(
-                PreferenceConflict(kind=kind, preference=questions[kind]["criteria"][term], quote=quote)
-            )
+    if (term := selected("required_duty", confident=True)) != NO_EVIDENCE and (quote := passage("required_duty_quote")):
+        findings.preference_conflicts.append(PreferenceConflict(kind="required_duty",
+                                              preference=questions["required_duty"]["criteria"][term], quote=quote))
     card = apply_screening_findings(card, findings, posting, profile, criteria)
-    return eligibility_result(card, eligibility, criteria, sources)
+    return eligibility_result(card, eligibility, criteria, sources, posting["description"])
 
 
 def replay_decision(card, posting, source):

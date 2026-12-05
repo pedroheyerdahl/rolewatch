@@ -581,7 +581,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         "outcome": "strong", "reason": "The work matches.", "uncertainties": [],
         "evidence": [{"quote": posting["description"], "fact_ids": ["agents"]}], "central_duty": central_duty,
         "primary_work": "target", "requirements_fit": "met", "review_question": None,
-        "eligibility": {"remote": {"status": "unknown", "quote": None, "source": None},
+        "eligibility": {
                         "employer": {"country": None, "quote": None, "source": None}},
     }
     message = {"role": "assistant", "content": None if refusal else json.dumps(parsed)}
@@ -654,7 +654,7 @@ def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(mo
         if schema is graph.ModelAssessment:
             parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[], evidence=[],
                           primary_work="target", requirements_fit="unknown", central_duty=duty, review_question=None,
-                          eligibility={"remote": {"status": "unknown", "source": None, "quote": None},
+                          eligibility={
                                        "employer": {"country": None, "source": None, "quote": None}},
                           requirement_conflicts=[{"kind": "work_authorization", "country": "US", "quote": restriction}])
         return {"parsed": parsed}, {"model_calls": 1}
@@ -712,11 +712,13 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
             "reason": "The candidate lacks required experience.", "central_duty": duty,
             "requirements_fit": "conflict" if title == POSTING["title"] else "met",
             "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "uncertainties": [], "review_question": None,
-            "eligibility": {"remote": {"status": "unknown", "quote": None, "source": None},
+            "eligibility": {
                             "employer": {"country": None, "quote": None, "source": None}},
         }
         if title == onsite["title"]:
-            reply["eligibility"]["arrangement_conflict"] = {"quote": quote, "source": 0}
+            reply["eligibility"]["work_options"] = [
+                {"arrangement": "remote", "status": "unavailable", "quote": quote, "source": 0},
+            ]
         return {"parsed": reply}, {"model_calls": 1}
 
     monkeypatch.setattr(graph, "invoke_screening", screen)
@@ -1464,11 +1466,11 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
         questions = payload["questions"]
         assert {"employment_type", "work_authorization"} <= questions.keys()
         passages = {text: key for key, text in state["passages"].items()}
-        choices = {"work": "target_work", "work_quote": passages[duty], "residence": "unknown"}
+        choices = {"work": "target_work", "work_quote": passages[duty]}
         if name == "remote-scope":
             choices.update(option_remote="excluded", option_remote_quote=passages[remote])
         elif name == "mandatory-duty":
-            choices.update(work="different_work", avoid_work="0", required_duty="0", required_duty_quote=passages[on_call])
+            choices.update(work="ambiguous", required_duty="0", required_duty_quote=passages[on_call])
         elif name == "missing-skill":
             assert set(questions["missing_skill_0_quote"]["criteria"]) == {passages[azure], "no_evidence"}
             choices.update(missing_skill_0_quote=passages[azure])
@@ -1482,7 +1484,6 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
             if question["type"] == "boolean":
                 answers[key] = {"probability": int((key, name) in {
                         ("missing_skill_0", "missing-skill"),
-                    ("owns_target_work", "mandatory-duty"),
                 })}
             else:
                 selected = choices.get(key, "no_evidence")
