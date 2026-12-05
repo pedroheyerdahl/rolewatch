@@ -15,6 +15,7 @@ type Workspace = {
   id: string;
   auth_subject: string;
   email: string | null;
+  invite_source?: string | null;
   joined_at: string | null;
   last_activity_at: string | null;
   blocked_at: string | null;
@@ -36,7 +37,7 @@ type AdminOverview = {
   workspaces: Workspace[];
   workspace_limit: number | null;
   invitations?: (PendingInvitation & { email_sent_at: string | null })[];
-  invite_requests?: { email: string; requested_at: string }[];
+  invite_requests?: { email: string; requested_at: string; source?: string | null }[];
   providers: { openai: Usage; exa: Usage };
 };
 type AdminData = AdminOverview & { at_capacity: boolean };
@@ -382,13 +383,14 @@ export function PilotAdmin() {
                 </div>
               )}
               <ul className="pilot-invite-list">
-                {requests.map(({ email, requested_at }) => {
+                {requests.map(({ email, requested_at, source }) => {
                   const isDeclining = decliningEmails.includes(email);
                   return (
                     <li key={email}>
                       <div>
                         <strong>{email}</strong>
                         <time dateTime={requested_at}>{date.format(new Date(requested_at))}</time>
+                        {source && <small>Source: {source}</small>}
                       </div>
                       <div className="pilot-invite-actions">
                         <button
@@ -502,6 +504,7 @@ export function PilotAdmin() {
                           ) : (
                             <small>Active</small>
                           )}
+                          {row.invite_source && <small>Source: {row.invite_source}</small>}
                         </th>
                         <td role="cell" data-label="Joined">
                           {row.joined_at ? (

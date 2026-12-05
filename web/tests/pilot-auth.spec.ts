@@ -51,6 +51,57 @@ test('pilot protects private pages and APIs before any browser session', async (
   expect(icon.headers()['content-type']).toContain('image/svg+xml');
 });
 
+test('search crawlers can read the public pages and sitemap without a session', async ({
+  request,
+}) => {
+  const options = { maxRedirects: 0, headers: { 'User-Agent': 'Googlebot' } };
+  const robots = await request.get('/robots.txt', options);
+  expect(robots.status()).toBe(200);
+  expect(robots.headers()['content-type']).toContain('text/plain');
+  expect(await robots.text()).toContain('Sitemap: https://rolewatch.app/sitemap.xml');
+
+  const sitemap = await request.get('/sitemap.xml', options);
+  expect(sitemap.status()).toBe(200);
+  expect(sitemap.headers()['content-type']).toContain('xml');
+  const urls = await sitemap.text();
+  expect(urls).toContain('<loc>https://rolewatch.app/</loc>');
+  expect(urls).toContain('<loc>https://rolewatch.app/guides/remote-jobs-from-brazil</loc>');
+  expect(urls).not.toMatch(/\/sign-in|\/inbox/);
+
+  const landing = await request.get('/?utm_source=linkedin', options);
+  const html = await landing.text();
+  expect(html.match(/<link rel="canonical" href="([^"]+)"/)?.[1]).toMatch(
+    /^https:\/\/rolewatch\.app\/?$/,
+  );
+  expect(html).toContain('name="google-site-verification"');
+  expect(html).toContain('name="msvalidate.01"');
+
+  const guide = await request.get('/guides/remote-jobs-from-brazil', options);
+  expect(guide.status()).toBe(200);
+  expect(await guide.text()).toContain(
+    'rel="canonical" href="https://rolewatch.app/guides/remote-jobs-from-brazil"',
+  );
+  const entry = await request.get('/sign-in?request=invite', options);
+  expect(await entry.text()).toContain('name="robots" content="noindex');
+});
+
+test('a visitor can request an invite from a tagged landing page', async ({ page }) => {
+  await page.goto('/?utm_source=linkedin');
+  await page.getByRole('link', { name: 'Vagas remotas no exterior' }).click();
+  await expect(page.getByRole('heading', { name: /vagas remotas internacionais/ })).toBeVisible();
+  await page.getByRole('link', { name: 'Conheça o Rolewatch' }).click();
+  await page.getByRole('link', { name: 'Request an invite' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Request a beta invite' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Email address' }).fill('discovery-source@example.test');
+  await page.getByRole('button', { name: 'Submit request' }).click();
+  await expect(page.getByRole('status')).toContainText('Request received.');
+  await signIn(page);
+  await page.goto('/admin');
+  const invites = page.getByRole('region', { name: 'Invite requests' });
+  await expect(invites.getByText('discovery-source@example.test')).toBeVisible();
+  await expect(invites.getByText('Source: linkedin', { exact: true })).toBeVisible();
+});
+
 test('public entry works on mobile and in short desktop windows', async ({ page }) => {
   await page.goto('/');
   const footer = page.getByRole('navigation', { name: 'Footer' });
@@ -75,7 +126,7 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
     '/sign-in',
   );
   await expect(page.getByRole('link', { name: 'Sign up', exact: true })).toHaveCount(0);
-  await page.getByRole('link', { name: 'Find my matches' }).first().click();
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
   await expect(
     page.getByRole('complementary', { name: 'Don’t let your next job fly under the radar.' }),

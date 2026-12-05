@@ -765,12 +765,16 @@ class WorkspaceInvitationRequest(BaseModel):
     email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)]
 
 
+class PilotInviteRequest(WorkspaceInvitationRequest):
+    source: str | None = None
+
+
 @app.post("/internal/invite-requests", status_code=201)
-def request_pilot_invitation(invitation: WorkspaceInvitationRequest):
+def request_pilot_invitation(invitation: PilotInviteRequest):
     if not pilot_enabled() or open_signup_cap() is not None:
         raise HTTPException(404)
     try:
-        record_invite_request(invitation.email)
+        record_invite_request(invitation.email, invitation.source)
     except ValueError:
         raise HTTPException(422, "Enter a valid email address.") from None
     return {"ok": True}
@@ -862,6 +866,10 @@ def admin_workspaces(request: Request):
     with db(read_snapshot=True) as conn:
         workspaces = conn.execute("""
             SELECT w.id, w.auth_subject, w.email, w.joined_at, w.last_activity_at, w.blocked_at,
+                (SELECT r.source FROM rolewatch_control.invitations i
+                 JOIN rolewatch_control.invite_requests r USING (email)
+                 WHERE i.accepted_by=w.auth_subject AND r.source IS NOT NULL
+                 ORDER BY r.requested_at, r.email LIMIT 1) AS invite_source,
                 COALESCE(sum(u.calls) FILTER (WHERE u.provider='openai'),0)::bigint AS openai_calls,
                 COALESCE(sum(u.input_tokens),0)::bigint AS input_tokens,
                 COALESCE(sum(u.output_tokens),0)::bigint AS output_tokens,
@@ -903,7 +911,7 @@ def admin_workspaces(request: Request):
             ) ORDER BY i.email
         """).fetchall()
         invite_requests = conn.execute("""
-            SELECT r.email, r.requested_at FROM rolewatch_control.invite_requests r
+            SELECT r.email, r.requested_at, r.source FROM rolewatch_control.invite_requests r
             WHERE r.declined_at IS NULL
               AND NOT EXISTS (SELECT 1 FROM rolewatch_control.invitations i WHERE i.email=r.email)
               AND NOT EXISTS (SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=r.email)

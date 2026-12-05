@@ -68,6 +68,33 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
     assert pilot_client.post("/api/admin/invitations/cancel", headers=alice, json=legacy).json() == {"canceled": True}
 
 
+def test_admin_sees_first_invite_source_before_and_after_joining(pilot_client, token, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    admin = token()
+    newcomer = token("user_new", "new@example.test")
+    store.allow_workspace_email("alice@example.test")
+    assert pilot_client.get("/api/session", headers=admin).status_code == 200
+
+    requests = "/internal/invite-requests"
+    overview = "/api/admin/workspaces"
+    for source in ("linkedin", "reddit"):
+        assert pilot_client.post(requests, json={"email": "new@example.test", "source": source}).status_code == 201
+    assert pilot_client.post(
+        requests, json={"email": "other@example.test", "source": "private@example.test"},
+    ).status_code == 201
+    rows = pilot_client.get(overview, headers=admin).json()["invite_requests"]
+    assert {row["email"]: row["source"] for row in rows} == {
+        "new@example.test": "linkedin", "other@example.test": None,
+    }
+
+    store.allow_workspace_email("new@example.test")
+    assert pilot_client.get("/api/session", headers=newcomer).status_code == 200
+    rows = pilot_client.get(overview, headers=admin).json()["workspaces"]
+    assert {row["auth_subject"]: row["invite_source"] for row in rows} == {
+        "user_new": "linkedin", "user_alice": None,
+    }
+
+
 def test_existing_only_sign_in_leaves_an_invitation_pending(pilot_client, token):
     headers = token()
     store.allow_workspace_email("alice@example.test")

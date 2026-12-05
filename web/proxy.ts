@@ -1,6 +1,7 @@
 import { authkit, handleAuthkitProxy } from '@workos-inc/authkit-nextjs';
 import { type NextRequest, NextResponse } from 'next/server';
 import { pilotCallback, pilotEnabled } from './lib/auth-mode';
+import { brazilRemoteJobsGuide } from './lib/public-site';
 
 export async function proxy(request: NextRequest) {
   const pilot = pilotEnabled();
@@ -13,10 +14,17 @@ export async function proxy(request: NextRequest) {
 
   const path = request.nextUrl.pathname;
   if (request.method === 'GET' || request.method === 'HEAD') {
-    if (path === '/privacy' || path === '/contact') {
+    if (path === '/privacy' || path === '/contact' || path === brazilRemoteJobsGuide) {
       return NextResponse.next({ headers: { 'Cache-Control': 'no-cache' } });
     }
-    if (path === '/icon.svg' || path.startsWith('/landing/')) return NextResponse.next();
+    if (
+      path === '/icon.svg' ||
+      path === '/robots.txt' ||
+      path === '/sitemap.xml' ||
+      path.startsWith('/landing/')
+    ) {
+      return NextResponse.next();
+    }
   }
   if (!pilot || path.startsWith('/_next/static/')) return NextResponse.next();
   const callback = pilotCallback();

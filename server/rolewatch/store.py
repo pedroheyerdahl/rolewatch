@@ -33,7 +33,11 @@ DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 POLICY = "2026-12-primary-work-ownership"
 WORKSPACE_BASELINE_VERSION = 4
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
-CONTROL_MIGRATIONS = (MIGRATIONS_DIR / "control_v1.sql", MIGRATIONS_DIR / "control_v2.sql")
+CONTROL_MIGRATIONS = (
+    MIGRATIONS_DIR / "control_v1.sql",
+    MIGRATIONS_DIR / "control_v2.sql",
+    MIGRATIONS_DIR / "control_v3.sql",
+)
 WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema.sql",
     schema_v5.migrate,
@@ -291,12 +295,17 @@ def _normalize_invite_email(email: str) -> str:
     return email
 
 
-def record_invite_request(email: str):
+def record_invite_request(email: str, source: str | None = None):
     email = _normalize_invite_email(email)
+    if source not in {
+        "bing", "chatgpt.com", "community", "google", "google_ads", "guide", "linkedin", "newsletter", "reddit",
+    }:
+        source = None
     with db() as conn:
         conn.execute("""
-            INSERT INTO rolewatch_control.invite_requests (email) VALUES (%s) ON CONFLICT DO NOTHING
-        """, (email,))
+            INSERT INTO rolewatch_control.invite_requests (email, source) VALUES (%s, %s)
+            ON CONFLICT DO NOTHING
+        """, (email, source))
 
 
 def decline_invite_request(email: str) -> bool:
