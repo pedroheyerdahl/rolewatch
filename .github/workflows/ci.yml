@@ -128,32 +128,41 @@ jobs:
 
       - name: Start WorkOS browser fixtures
         run: |
-          docker compose run -d --no-deps -p 127.0.0.1:3140:3000 -p 127.0.0.1:3143:3143 \
-            -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE=workos \
-            -e ROLEWATCH_SOCIAL_PROVIDERS=google,microsoft,linkedin,apple \
-            -e ROLEWATCH_AUTH_CALLBACK_URL=http://localhost:3140/auth/callback \
-            -e WORKOS_CLIENT_ID=client_test -e WORKOS_ISSUER=https://api.workos.com/ \
-            -e WORKOS_API_KEY=sk_test_fixture \
-            -e WORKOS_COOKIE_PASSWORD=rolewatch-ci-fixture-cookie-password \
-            -e WORKOS_API_HOSTNAME=127.0.0.1 -e WORKOS_API_PORT=3143 -e WORKOS_API_HTTPS=false \
-            -e ROLEWATCH_TEST_WORKOS_HOST=0.0.0.0 \
-            -e API_ORIGIN=http://127.0.0.1:3143 \
-            web sh -c 'node tests/fixtures/workos.mjs & exec node start.cjs'
+          start_workos_fixture() {
+            local web_port="$1" workos_port="$2"
+            shift 2
+            docker compose run -d --no-deps -p "127.0.0.1:$web_port:3000" -p "127.0.0.1:$workos_port:$workos_port" \
+              -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE=workos \
+              -e ROLEWATCH_SOCIAL_PROVIDERS=google,microsoft,linkedin,apple \
+              -e ROLEWATCH_AUTH_CALLBACK_URL="http://localhost:$web_port/auth/callback" \
+              -e WORKOS_CLIENT_ID=client_test -e WORKOS_ISSUER=https://api.workos.com/ \
+              -e WORKOS_API_KEY=sk_test_fixture \
+              -e WORKOS_COOKIE_PASSWORD=rolewatch-ci-fixture-cookie-password \
+              -e WORKOS_API_HOSTNAME=127.0.0.1 -e WORKOS_API_PORT="$workos_port" -e WORKOS_API_HTTPS=false \
+              -e ROLEWATCH_TEST_WORKOS_HOST=0.0.0.0 \
+              -e API_ORIGIN="http://127.0.0.1:$workos_port" "$@" \
+              web sh -c 'node tests/fixtures/workos.mjs & exec node start.cjs'
+          }
+          start_workos_fixture 3140 3143 -e ROLEWATCH_INVITE_ONLY=true
+          start_workos_fixture 3142 3144 -e UMAMI_WEBSITE_ID=fixture
           docker compose run -d --no-deps -p 127.0.0.1:3141:3000 \
             -e RAILWAY_ENVIRONMENT_ID=ci -e ROLEWATCH_AUTH_MODE= web
-          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
-            http://localhost:3140/sign-in --output /dev/null
+          for web_port in 3140 3142; do
+            curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 \
+              "http://localhost:$web_port/sign-in" --output /dev/null
+          done
 
       - name: Browser tests
         env:
           ROLEWATCH_BROWSER_URL: http://localhost:3039
           ROLEWATCH_TEST_PILOT_URL: http://localhost:3140
+          ROLEWATCH_TEST_OPEN_SIGNUP_URL: http://localhost:3142
           ROLEWATCH_TEST_UNCONFIGURED_URL: http://localhost:3141
         run: |
           docker run --pull=never --rm --init --network host --ipc=host \
             --user "$(id -u):$(id -g)" --volume "$PWD/web:/work" --workdir /work \
             --env CI=true --env ROLEWATCH_BROWSER_URL \
-            --env ROLEWATCH_TEST_PILOT_URL --env ROLEWATCH_TEST_UNCONFIGURED_URL \
+            --env ROLEWATCH_TEST_PILOT_URL --env ROLEWATCH_TEST_OPEN_SIGNUP_URL --env ROLEWATCH_TEST_UNCONFIGURED_URL \
             "$PLAYWRIGHT_IMAGE" npx playwright test --workers=4
 
       - name: Upload browser failure traces

@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState } from 'react';
 
-import { trackLandingEvent } from '../landing-analytics';
+import { trackLandingEvent } from '../../../components/landing-analytics';
 import type { InviteRequestResult } from './entry-actions';
 
 export function InviteRequestForm({

@@ -761,8 +761,8 @@ def test_screening_allowances_are_atomic_and_scoped_to_the_workspace(disposable_
     monkeypatch.setenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", "3")
     store.allow_workspace_email("alice@example.test")
     store.allow_workspace_email("bob@example.test")
-    alice = store.provision_workspace("user_alice", "alice@example.test")
-    bob = store.provision_workspace("user_bob", "bob@example.test")
+    alice, _ = store.provision_workspace("user_alice", "alice@example.test")
+    bob, _ = store.provision_workspace("user_bob", "bob@example.test")
 
     with store.connection_pool() as connections, ThreadPoolExecutor(max_workers=6) as threads:
         def try_reserving(workspace):

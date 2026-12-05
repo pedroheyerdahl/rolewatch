@@ -16,7 +16,6 @@ from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
 from rolewatch import api, discovery, exa_client, source_http, store, worker
-from rolewatch.config import validate_pilot_limits
 from rolewatch.paid_usage import PaidUsageLimit, invoke_openai, reserve_call
 from tests.search_fixtures import POSTING
 
@@ -120,18 +119,29 @@ def test_existing_only_sign_in_leaves_an_invitation_pending(pilot_client, token)
     assert pilot_client.get(existing_only, headers=headers).status_code == 200
 
 
+def test_signup_is_open_by_default_and_can_return_to_invite_only(pilot_client, token, monkeypatch):
+    monkeypatch.delenv("ROLEWATCH_INVITE_ONLY")
+    monkeypatch.delenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", raising=False)
+    session = "/api/session"
+    requests = "/internal/invite-requests"
+    invite_request = {"email": "bob@example.test"}
+
+    assert pilot_client.post(requests, json=invite_request).status_code == 404
+    assert pilot_client.get(session, headers=token(email_verified=False)).status_code == 403
+    assert pilot_client.get(session, headers=token()).json()["open_signup_completed"] is True
+
+    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "true")
+    assert pilot_client.get(session, headers=token()).json()["open_signup_completed"] is False
+    assert pilot_client.get(session, headers=token("user_bob", invite_request["email"])).status_code == 403
+    assert pilot_client.post(requests, json=invite_request).status_code == 201
+
+
 def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=token()).status_code == 200
+    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "false")
     monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "2")
-    with pytest.raises(RuntimeError, match="both OpenAI and Exa"):
-        validate_pilot_limits()
-    assert pilot_client.post("/internal/invite-requests", json={"email": "visitor@example.test"}).status_code == 404
-    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "100")
-    monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "50")
-    validate_pilot_limits()
-    assert pilot_client.get("/api/session", headers=token("user_unverified", email_verified=False)).status_code == 403
 
     def sign_in(name):
         return pilot_client.get("/api/session", headers=token(f"user_{name}", f"{name}@example.test")).status_code
@@ -146,6 +156,10 @@ def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch
     assert invitation.json() == {"email": "evan@example.test", "status": "waiting_for_capacity"}
     admin = pilot_client.get("/api/admin/workspaces", headers=token()).json()
     assert [row["email"] for row in admin["invitations"]] == ["evan@example.test"]
+    assert admin["invite_only"] is False
+    assert sign_in("evan") == 409
+    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "true")
+    assert pilot_client.get("/api/admin/workspaces", headers=token()).json()["invite_only"] is True
     assert sign_in("evan") == 409
     monkeypatch.delenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES")
     assert sign_in("evan") == 200
@@ -444,7 +458,7 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
 def test_job_identity_matching_does_not_block_paid_reservations(disposable_database, monkeypatch, profile):
     store.migrate_hosted()
     store.allow_workspace_email("alice@example.test")
-    workspace = store.provision_workspace("user_alice", "alice@example.test")
+    workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
     monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "1")
     monkeypatch.setenv("DATABASE_URL", make_conninfo(store.database_url(), options="-clock_timeout=500ms"))
 
@@ -455,6 +469,7 @@ def test_job_identity_matching_does_not_block_paid_reservations(disposable_datab
 
 
 def test_capped_signup_preserves_provider_capacity_for_other_workspaces(pilot_client, token, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "false")
     monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "3")
     monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "3")
     monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "3")
@@ -484,7 +499,7 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=alice).status_code == 200
     with monkeypatch.context() as signup:
-        signup.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "2")
+        signup.setenv("ROLEWATCH_INVITE_ONLY", "false")
         assert pilot_client.get("/api/session", headers=bob).status_code == 200
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     alice_id = store.workspace_id_for_subject("user_alice")

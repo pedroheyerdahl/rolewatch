@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 import Image from 'next/image';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import type { Metadata } from 'next';
 import {
   enabledSocialProviders,
@@ -11,7 +11,7 @@ import {
   signupPath,
 } from '../../../lib/auth-mode';
 import { inviteRequestPath, inviteSource, withInviteSource } from '../../../lib/public-site';
-import { LandingAnalytics } from '../landing-analytics';
+import { LandingAnalytics } from '../../../components/landing-analytics';
 import appleMark from './apple.png';
 import googleMark from './google-g.png';
 import linkedinMark from './linkedin.png';
@@ -63,6 +63,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const { problem, request, mode, verify, utm_source: source } = await searchParams;
   const open = openSignupEnabled();
   const signup = signupMode(mode);
+  if (!signup && open && request === 'invite') redirect(signupPath('register'));
   const verifying = signup && verify === '1';
   const email = verifying ? await signupVerificationEmail(signup) : undefined;
   const requesting = !signup && !open && request === 'invite';
@@ -145,7 +146,9 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
               {signup && problem === 'password-confirmation' ? (
                 <p>Finish signing up here by confirming your password.</p>
               ) : (
-                signup === 'invite' && !error && <p>Use the email address on your invitation.</p>
+                signup === 'invite' &&
+                !open &&
+                !error && <p>Use the email address on your invitation.</p>
               )}
               {error && (
                 <p className="error" role="alert">
@@ -182,7 +185,14 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
                   Already have an account? <a href="/sign-in">Sign in</a>
                 </p>
               )}
-              {!signup && inviteNotice}
+              {!signup &&
+                (open ? (
+                  <p>
+                    New to Rolewatch? <a href={signupPath('register')}>Sign up</a>
+                  </p>
+                ) : (
+                  inviteNotice
+                ))}
             </>
           )}
         </div>

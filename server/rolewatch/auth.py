@@ -65,13 +65,14 @@ def _resolve_token(header: str, *, existing_only: bool = False):
     email = claims.get("email")
     email = email.strip().casefold() if claims.get("email_verified") is True and isinstance(email, str) else ""
     workspace_id = workspace_id_for_subject(subject)
+    workspace_created = False
     if workspace_id is None:
         if existing_only:
             raise HTTPException(412, "Finish signing up on Rolewatch")
         if not email:
             raise WorkspaceNotFound("A verified email address is required")
-        workspace_id = provision_workspace(subject, email)
-    return workspace_id, subject, email
+        workspace_id, workspace_created = provision_workspace(subject, email)
+    return workspace_id, subject, email, workspace_created
 
 
 async def authenticated_workspace(request: Request):
@@ -81,7 +82,7 @@ async def authenticated_workspace(request: Request):
         yield
         return
     try:
-        workspace_id, subject, email = await run_in_threadpool(
+        workspace_id, subject, email, workspace_created = await run_in_threadpool(
             _resolve_token, request.headers.get("authorization", ""),
             existing_only=request.url.path == EXISTING_SESSION_PATH,
         )
@@ -94,6 +95,7 @@ async def authenticated_workspace(request: Request):
     except WorkspaceSchemaPending:
         raise HTTPException(503, "Rolewatch is updating. Try signing in again shortly.") from None
     request.state.auth_subject = subject
+    request.state.workspace_created = workspace_created
     with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
         yield
         sign_in = request.url.path in ("/api/session", EXISTING_SESSION_PATH)

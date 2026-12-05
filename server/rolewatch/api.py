@@ -22,7 +22,7 @@ from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stag
 from . import application_stats, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, workos_config
 from .boards import watchable_board
-from .config import model_configured, open_signup_cap, pilot_enabled, provider_call_limit, validate_pilot_limits
+from .config import invite_only_enabled, model_configured, open_signup_cap, pilot_enabled, provider_call_limit, validate_pilot_limits
 from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
@@ -214,10 +214,10 @@ def health():
 
 @app.get(EXISTING_SESSION_PATH)
 @app.get("/api/session")
-def session():
+def session(request: Request):
     if not pilot_enabled():
         raise HTTPException(404)
-    return {"ok": True}
+    return {"ok": True, "open_signup_completed": request.state.workspace_created and not invite_only_enabled()}
 
 
 @app.get("/api/session/access")
@@ -850,7 +850,7 @@ class PilotInviteRequest(WorkspaceInvitationRequest):
 
 @app.post("/internal/invite-requests", status_code=201)
 def request_pilot_invitation(invitation: PilotInviteRequest):
-    if not pilot_enabled() or open_signup_cap() is not None:
+    if not pilot_enabled() or not invite_only_enabled():
         raise HTTPException(404)
     try:
         record_invite_request(invitation.email, invitation.source)
@@ -995,6 +995,7 @@ def admin_workspaces(request: Request):
     return {
         "workspaces": workspaces,
         "invite_requests": invite_requests,
+        "invite_only": invite_only_enabled(),
         "workspace_limit": open_signup_cap(),
         "invitations": pending_invitations,
         "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}

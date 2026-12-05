@@ -23,7 +23,7 @@ from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key
                      structured_source_facts, validate_source, with_greenhouse_pay)
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
-from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, admin_screening_call_limit, admin_subject, open_signup_cap
+from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, admin_screening_call_limit, admin_subject, invite_only_enabled, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
 from .migrations import schema_v5, schema_v7, schema_v17, schema_v21, schema_v25
 from .queues import COMPANY_NAME_KEY_SQL
@@ -343,7 +343,7 @@ def allow_workspace_email(
     return {"email": email, "status": status, "approved_at": invitation["approved_at"]}
 
 
-def provision_workspace(auth_subject: str, email: str) -> UUID:
+def provision_workspace(auth_subject: str, email: str) -> tuple[UUID, bool]:
     """Create a pilot workspace for a verified account if admission is available."""
     if not auth_subject.strip():
         raise ValueError("An authenticated subject is required")
@@ -354,7 +354,7 @@ def provision_workspace(auth_subject: str, email: str) -> UUID:
         if existing:
             if existing["blocked_at"] is not None:
                 raise WorkspaceBlocked
-            return existing["id"]
+            return existing["id"], False
         cap = open_signup_cap()
         if _pilot_at_capacity(conn, cap):
             raise SignupCapacityReached
@@ -367,7 +367,7 @@ def provision_workspace(auth_subject: str, email: str) -> UUID:
         """, {"id": workspace_id, "subject": auth_subject, "email": email})
         invite = conn.execute("""UPDATE rolewatch_control.invitations SET accepted_by=%s
             WHERE email=%s AND accepted_by IS NULL RETURNING email""", (auth_subject, email)).fetchone()
-        if cap is None and not invite:
+        if invite_only_enabled() and not invite:
             raise WorkspaceNotFound("No invitation is available for this account")
         target = conn.execute(
             "SELECT COALESCE(max(version), 0) AS version FROM rolewatch_control.migration_targets"
@@ -378,7 +378,7 @@ def provision_workspace(auth_subject: str, email: str) -> UUID:
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         conn.execute("SELECT set_config('search_path', %s, true)", (schema,))
         _initialize_workspace(conn)
-        return workspace_id
+        return workspace_id, True
 
 
 def current_workspace_id() -> UUID | None:

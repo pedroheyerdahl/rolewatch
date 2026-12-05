@@ -13,7 +13,10 @@ export function pilotEnabled() {
 }
 
 export function openSignupEnabled() {
-  return Boolean(process.env.ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES);
+  const value = process.env.ROLEWATCH_INVITE_ONLY ?? '';
+  if (value !== '' && value !== 'false' && value !== 'true')
+    throw new Error('ROLEWATCH_INVITE_ONLY must be true or false');
+  return value !== 'true';
 }
 
 export function signupMode(mode: string | null | undefined) {

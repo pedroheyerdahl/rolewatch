@@ -275,11 +275,16 @@ createServer(async (request, response) => {
     if (existingOnly && !workspaceOwners.has(authenticated.id)) {
       return response.writeHead(412).end('{}');
     }
-    if (!authenticated.email_verified || authenticated.email === 'uninvited@example.test') {
+    const inviteOnly = process.env.ROLEWATCH_INVITE_ONLY === 'true';
+    if (
+      !authenticated.email_verified ||
+      (inviteOnly && authenticated.email === 'uninvited@example.test')
+    ) {
       return response.writeHead(403).end('{}');
     }
+    const open_signup_completed = !inviteOnly && !workspaceOwners.has(authenticated.id);
     workspaceOwners.add(authenticated.id);
-    return response.end(JSON.stringify({ ok: true }));
+    return response.end(JSON.stringify({ ok: true, open_signup_completed }));
   }
   if (authenticated?.id === user.id) {
     if (request.method === 'GET' && request.url === '/api/session/access') {
@@ -294,6 +299,7 @@ createServer(async (request, response) => {
       return response.end(
         JSON.stringify({
           workspaces: [workspace],
+          invite_only: process.env.ROLEWATCH_INVITE_ONLY === 'true',
           workspace_limit: null,
           invitations: [...invitations].map(([email, state]) => ({
             email,
