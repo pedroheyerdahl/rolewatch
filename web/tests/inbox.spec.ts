@@ -242,7 +242,11 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
   };
   let avoided = false;
   await mockLatestRun(page, () => runSummary(false));
-  await mockBrowse(page, () => (avoided ? [otherRole] : [pollingJob, otherRole]));
+  const refresh = Promise.withResolvers<void>();
+  await page.route('**/api/jobs/browse?*', async (route) => {
+    if (avoided) await refresh.promise;
+    await route.fulfill({ json: browseResponse(avoided ? [otherRole] : [pollingJob, otherRole]) });
+  });
   for (const job of [pollingJob, otherRole]) {
     await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
   }
@@ -289,10 +293,17 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
   }
   await expect(page.getByRole('status').filter({ hasText: 'Watching Example' })).toBeVisible();
   await avoidButton.click();
-  await expect(card).toHaveCount(0);
-  await expect(
-    page.getByRole('button', { name: /Analytics Engineer.*Other employer/ }),
-  ).toBeVisible();
+  try {
+    await expect(card).toHaveCount(0);
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Jobs from Example are now hidden' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: /Analytics Engineer.*Other employer/ }),
+    ).toBeVisible();
+  } finally {
+    refresh.resolve();
+  }
 
   for (const [queue, status] of [
     ['applications', 'Submitted'],
@@ -448,17 +459,20 @@ test('a previous screening question stays visible without a Keep job action', as
 test('reassessment completion refreshes the inbox during an earlier poll', async ({ page }) => {
   await page.clock.install();
   let state = 'review';
+  let revision = '0';
   let holdNextBrowse = false;
   const browseStarted = Promise.withResolvers<void>();
   const releaseBrowse = Promise.withResolvers<void>();
   const review = { ...pollingJob, review_pending: true, review_question: 'Confirm the fit?' };
   const match = { ...pollingJob, outcome: 'plausible', reason: 'Reassessment complete' };
   await page.route('**/api/runs/latest*', (route) =>
-    route.fulfill({ json: runSummary(state === 'queued') }),
+    route.fulfill({ json: runSummary(state === 'queued', revision) }),
   );
   await page.route('**/api/jobs/browse?*', async (route) => {
     const json = browseResponse(
       state === 'review' ? [review] : state === 'complete' ? [match] : [],
+      false,
+      revision,
     );
     if (holdNextBrowse) {
       holdNextBrowse = false;
@@ -489,12 +503,14 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
 
   try {
     holdNextBrowse = true;
+    revision = '1';
     const activeSummary = page.waitForResponse('**/api/runs/latest?*');
     await page.clock.fastForward(4000);
     await browseStarted.promise;
     await (await activeSummary).finished();
 
     state = 'complete';
+    revision = '2';
     await page.clock.fastForward(4000);
     await expect(page.getByText('Updates in progress', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Data Engineer/ })).toBeVisible();
@@ -574,7 +590,7 @@ test('inbox pages load independently of counts and details during polling', asyn
         .getByRole('heading', { name: 'Data Engineer' }),
     ).toBeVisible();
     await page.clock.fastForward(4000);
-    await expect.poll(() => browseRequests).toBeGreaterThan(initialBrowseRequests);
+    expect(browseRequests).toBe(initialBrowseRequests);
     expect(metadataRequests).toBe(initialMetadataRequests);
 
     await page.getByRole('button', { name: 'Next', exact: true }).click();
@@ -591,9 +607,13 @@ test('Screened out receives new results during an active search', async ({ page 
   await page.clock.install();
   let watching = false;
   let screened = false;
-  await page.route('**/api/runs/latest*', (route) => route.fulfill({ json: runSummary(watching) }));
-  await mockBrowse(page, () =>
-    screened ? [{ ...pollingJob, screened_out: true, outcome: 'excluded' }] : [],
+  await page.route('**/api/runs/latest*', (route) =>
+    route.fulfill({ json: runSummary(watching, screened ? '1' : '0') }),
+  );
+  await mockBrowse(
+    page,
+    () => (screened ? [{ ...pollingJob, screened_out: true, outcome: 'excluded' }] : []),
+    () => (screened ? '1' : '0'),
   );
 
   await page.goto('/inbox');

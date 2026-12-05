@@ -5,10 +5,10 @@ from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
 from .paid_usage import ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
-from .queues import CANONICAL_JOB
+from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled,
-                    screening_call_limit)
+                    enqueue_run, screening_call_limit, screening_profile, version_posting)
 from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
@@ -26,7 +26,7 @@ class RunControlError(Exception):
 
 
 def _lock_search_run_state(conn, run_id):
-    row = conn.execute("SELECT state FROM runs WHERE id=%s AND kind IN ('search','live') FOR UPDATE",
+    row = conn.execute("SELECT state FROM runs WHERE id=%s AND kind IN ('search','live','rescreen') FOR UPDATE",
                        (run_id,)).fetchone()
     if not row:
         raise RunControlError("not_found", "Run not found")
@@ -37,8 +37,9 @@ def set_screening_paused(conn, run_id, paused):
     if _lock_search_run_state(conn, run_id) not in ("screening", "paused"):
         raise RunControlError("conflict", "This run has no screening to pause or resume.")
     conn.execute("UPDATE runs SET state=%s WHERE id=%s", ("paused" if paused else "screening", run_id))
-    if not paused:
-        settle_run(conn, run_id)
+    if paused:
+        return "paused"
+    return settle_run(conn, run_id)
 
 
 def cancel_run(conn, run_id):
@@ -49,8 +50,10 @@ def cancel_run(conn, run_id):
         raise RunControlError("conflict", "This run has already finished.")
     conn.execute("""UPDATE runs SET cancelled_after_collection=(state IN ('screening','paused')),
                     state='cancelled',finished_at=now(),error=NULL WHERE id=%s""", (run_id,))
-    conn.execute("""UPDATE assessments SET state='cancelled',retry_at=NULL,budget_deferred=false,error=NULL
-                    WHERE run_id=%s AND state IN ('queued','running') AND review IS NULL""", (run_id,))
+    cancelled = conn.execute("""UPDATE assessments SET state='cancelled',retry_at=NULL,budget_deferred=false,error=NULL
+                                WHERE run_id=%s AND state IN ('queued','running') AND review IS NULL""", (run_id,))
+    if cancelled.rowcount:
+        mark_inbox_changed(conn)
 
 
 def queue_review(conn, job_id, version, review):
@@ -159,9 +162,9 @@ def recover_work(conn):
     affected_runs = conn.execute(f"""SELECT id FROM runs WHERE state IN ('screening','paused') AND id IN (
         SELECT run_id FROM assessments a WHERE {exhausted}
     ) ORDER BY id FOR UPDATE""", (MAX_ATTEMPTS,)).fetchall()
-    conn.execute(f"""UPDATE assessments a SET state='error',retry_at=NULL,budget_deferred=false,
-                     error='Worker stopped repeatedly on this assessment'
-                     WHERE {exhausted}""", (MAX_ATTEMPTS,))
+    failed = conn.execute(f"""UPDATE assessments a SET state='error',retry_at=NULL,budget_deferred=false,
+                              error='Worker stopped repeatedly on this assessment'
+                              WHERE {exhausted}""", (MAX_ATTEMPTS,)).rowcount
     assessments = conn.execute("UPDATE assessments SET state='queued' WHERE state='running'").rowcount
     # A new worker can have a higher allowance than the one that deferred this work.
     conn.execute(f"""UPDATE assessments SET retry_at=NULL,budget_deferred=false,error=NULL
@@ -170,13 +173,21 @@ def recover_work(conn):
                  (ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, screening_call_limit(conn)))
     for run in affected_runs:
         settle_run(conn, run["id"])
+    if failed:
+        mark_inbox_changed(conn)
     event("worker_recovered", recovered_runs=runs, recovered_assessments=assessments)
 
 
-def record_run_progress(conn, run_id, *, receipts=None, seen=0, new_versions=0):
+def mark_inbox_changed(conn):
+    conn.execute("UPDATE inbox_revision SET revision=revision+1")
+
+
+def record_run_progress(conn, run_id, *, receipts=None, seen=0, new_versions=0, inbox_changed=False):
     """Save the latest source receipts and increment the run counters."""
     conn.execute("""UPDATE runs SET sources=COALESCE(%s,sources), seen=seen+%s, new_versions=new_versions+%s
                     WHERE id=%s""", (Jsonb(receipts) if receipts is not None else None, seen, new_versions, run_id))
+    if new_versions or inbox_changed:
+        mark_inbox_changed(conn)
 
 
 def reserve_greenhouse_pay_read(conn, run_id, limit):
@@ -202,9 +213,55 @@ def mark_run_failed(conn, run_id):
                  "WHERE id=%s AND state<>'cancelled'", (run_id,))
 
 
+RESCREEN_JOBS = f"FROM jobs j WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}"
+
+
+def queue_criteria_rescreen(conn, old, updated):
+    if screening_profile(old) == screening_profile(updated):
+        return
+    # Saves hold the profile row lock, so concurrent edits share a pending run.
+    needed = conn.execute(f"""
+        SELECT NOT EXISTS (SELECT FROM runs WHERE kind='rescreen' AND state='queued')
+           AND EXISTS (SELECT {RESCREEN_JOBS}) AS needed
+    """).fetchone()["needed"]
+    if needed:
+        run_id = enqueue_run(conn, "rescreen")
+        event("run_queued", run_id=str(run_id), kind="rescreen", outcome="criteria_changed")
+
+
+def prepare_rescreen_batch(conn, run_id, profile, after, limit):
+    check_run_cancelled(conn, run_id, lock=True)
+    jobs = conn.execute(f"""SELECT j.id,j.posting {RESCREEN_JOBS} AND j.id>%s
+                            ORDER BY j.id LIMIT %s""", (after, limit)).fetchall()
+    for job in jobs:
+        version_posting(conn, job["posting"], profile, run_id)
+    if jobs:
+        mark_inbox_changed(conn)
+    return (jobs[-1]["id"] if jobs else after), len(jobs)
+
+
+def finish_rescreen(conn, run_id, seen):
+    # A restart scans from the beginning and reuses versions already written by this run.
+    conn.execute("""UPDATE runs SET seen=%s,
+                    new_versions=(SELECT count(*) FROM assessments WHERE run_id=runs.id)
+                    WHERE id=%s""", (seen, run_id))
+    settle_run(conn, run_id, collected=True)
+
+
+def requeue_rescreen(conn, run_id):
+    conn.execute("UPDATE runs SET state='queued' WHERE id=%s AND kind='rescreen' AND state='running'", (run_id,))
+
+
+def retry_rescreen(conn, run_id):
+    retried = conn.execute("""UPDATE runs SET state='queued',error=NULL,finished_at=NULL WHERE id=%s
+                              AND kind='rescreen' AND state='error' RETURNING id""", (run_id,)).fetchone()
+    if not retried:
+        raise RunControlError("conflict", "Only failed inbox updates can be retried.")
+
+
 def settle_run(conn, run_id, *, collected=False):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
-    row = conn.execute("SELECT sources,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
+    row = conn.execute("SELECT kind,sources,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     # A run interrupted during collection is queued again. Its assessments must not close it.
     if not row or row["state"] == "cancelled" or not (collected or row["state"] in ("screening", "paused")):
         return
@@ -214,17 +271,18 @@ def settle_run(conn, run_id, *, collected=False):
     if pending and row["state"] == "paused":
         return
     failures = any(x.get("state") in ("error", "partial") for x in row["sources"])
-    if not row["sources"]:
+    if row["kind"] != "rescreen" and not row["sources"]:
         failures = not conn.execute(
             """SELECT 1 FROM discovery_leads WHERE run_id=%s AND query=%s
                AND state IN ('verified','known','not_listed') LIMIT 1""",
             (run_id, TRACKED_BOARD_RECHECK),
         ).fetchone()
-    failures |= bool(conn.execute(
-        """SELECT 1 FROM discovery_leads WHERE run_id=%s
-           AND state='board_unavailable' LIMIT 1""",
-        (run_id,),
-    ).fetchone())
+    if row["kind"] != "rescreen":
+        failures |= bool(conn.execute(
+            """SELECT 1 FROM discovery_leads WHERE run_id=%s
+               AND state='board_unavailable' LIMIT 1""",
+            (run_id,),
+        ).fetchone())
     failures |= bool(conn.execute(
         "SELECT 1 FROM assessments WHERE run_id=%s AND state='error' LIMIT 1", (run_id,),
     ).fetchone())
@@ -233,6 +291,7 @@ def settle_run(conn, run_id, *, collected=False):
         "UPDATE runs SET state=%s,finished_at=CASE WHEN %s THEN NULL ELSE now() END,error=%s WHERE id=%s",
         (state, bool(pending), "Some sources or assessments failed." if failures else None, run_id),
     )
+    return state
 
 
 def _lock_assessment_run(conn, task):
@@ -256,6 +315,8 @@ def record_assessment_result(conn, task, data, *, paused, issues=()):
                             WHERE id=%s AND state IN ('screening','paused') AND NOT sources @> %s""",
                          (Jsonb([receipt]), task["run_id"], Jsonb([{"id": receipt["id"]}])))
         settle_run(conn, task["run_id"])
+    if changed:
+        mark_inbox_changed(conn)
 
 
 def supersede_assessment(conn, task):
@@ -286,13 +347,15 @@ def record_assessment_failure(conn, task, exc):
         return
     retry = task["attempt"] < MAX_ATTEMPTS
     delay = _assessment_retry_delay(exc, task["attempt"]) if retry else None
-    conn.execute(
+    changed = conn.execute(
         """UPDATE assessments SET state=%s,error=%s,retry_at=now()+%s*interval '1 second'
            WHERE version=%s AND state='running'""",
         ("queued" if retry else "error", f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}", delay, task["version"]),
     )
     if task["run_id"]:
         settle_run(conn, task["run_id"])
+    if not retry and changed.rowcount:
+        mark_inbox_changed(conn)
 
 
 def _assessment_retry_delay(exc, attempt):

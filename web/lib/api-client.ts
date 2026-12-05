@@ -49,11 +49,16 @@ export function jobMetadataQuery(filtersQuery: string) {
   };
 }
 
+export async function refreshQueries(queryClient: QueryClient, queryKey: string[]) {
+  const filter = { queryKey };
+  // Replace even a first request that captured the old results.
+  await queryClient.cancelQueries(filter);
+  return queryClient.invalidateQueries(filter);
+}
+
 export function invalidateJobs(queryClient: QueryClient) {
-  const counts = { queryKey: ['jobs', 'counts'] };
-  // Discard counts started before the change while cards refresh independently.
-  void queryClient.cancelQueries(counts).then(() => queryClient.invalidateQueries(counts));
-  return queryClient.invalidateQueries({ queryKey: ['jobs', 'browse'] });
+  void refreshQueries(queryClient, ['jobs', 'counts']);
+  return refreshQueries(queryClient, ['jobs', 'browse']);
 }
 
 export function send<T>(url: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown) {

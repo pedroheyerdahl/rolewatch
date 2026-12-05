@@ -40,7 +40,7 @@ JOIN LATERAL (
           CASE WHEN COALESCE(a.result->>'location_scope', a.input->'posting'->>'location_scope')='excluded'
                  OR a.result->>'outcome'='excluded' THEN 'excluded' ELSE 'inbox' END AS stratum
    FROM assessments a JOIN runs r ON r.id=a.run_id
-   WHERE a.job_id=d.id AND r.kind IN ('live','search')
+   WHERE a.job_id=d.id AND r.kind IN ('live','search','rescreen')
      AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded')
      AND a.state IN ('complete','review','superseded') AND a.review IS NULL
      AND a.input IS NOT NULL

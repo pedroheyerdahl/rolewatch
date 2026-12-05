@@ -424,7 +424,8 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
     recommended = params["queue"] == "review" and sort == "recommended"
     params.update(limit=limit + int(separate_counts), offset=offset, sort=sort, recommended=recommended)
     # Remove the unflagged response after pilot users have refreshed or closed their pre-#131 tabs.
-    total_column = "" if separate_counts else "(SELECT count(*) FROM matching) AS total,"
+    metadata_column = ("(SELECT revision::text FROM inbox_revision) AS inbox_revision," if separate_counts
+                       else "(SELECT count(*) FROM matching) AS total,")
     skip_reason_column = f", {SKIP_REASON} AS skip_reason" if params["queue"] == "skipped" else ""
     group_selection = "DISTINCT ON (group_key)" if params["queue"] == "review" else ""
     group_order = f"ORDER BY group_key, can_apply DESC, {JOB_ORDER}" if group_selection else ""
@@ -440,7 +441,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
             SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, newest_at, fit_rank, queue_date, job_date{skip_reason_column}
             {JOBS} JOIN page ON page.id=j.id {WORK_LOCATION_JOIN}
         )
-        SELECT {total_column}
+        SELECT {metadata_column}
                COALESCE(jsonb_agg(to_jsonb(cards) - ARRAY['newest_at','fit_rank','queue_date','job_date']
                    ORDER BY {JOB_ORDER}), '[]'::jsonb) AS jobs
         FROM cards
@@ -448,7 +449,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
 
     if separate_counts:
         jobs = rows["jobs"]
-        return {"jobs": jobs[:limit], "has_more": len(jobs) > limit}
+        return {"jobs": jobs[:limit], "has_more": len(jobs) > limit, "inbox_revision": rows["inbox_revision"]}
     return rows
 
 
@@ -775,14 +776,15 @@ def run(request: RunRequest):
         """, (request.kind,)).fetchone()
         run_id = existing["id"] if existing else enqueue_run(conn, request.kind)
         event("run_queued", run_id=str(run_id), kind=request.kind, outcome="existing" if existing else "queued")
-        return {"id": run_id}
+        return conn.execute(f"""SELECT id,created_at,finished_at,{RUN_PHASE} AS phase
+                                FROM runs r WHERE id=%s""", (run_id,)).fetchone()
 
 
 @app.put("/api/runs/{run_id}/screening")
 def set_screening_paused(run_id: UUID, control: ScreeningControl):
     with db() as conn:
-        screening_runs.set_screening_paused(conn, run_id, control.paused)
-    return {"paused": control.paused}
+        state = screening_runs.set_screening_paused(conn, run_id, control.paused)
+    return {"paused": control.paused, "phase": "ready" if state == "complete" else state}
 
 
 @app.post("/api/runs/{run_id}/cancel")
@@ -792,7 +794,14 @@ def cancel_run(run_id: UUID):
     return {"cancelled": True}
 
 
-RECENT_RUNS = "FROM runs WHERE kind IN ('search','live') ORDER BY created_at DESC, id DESC"
+@app.post("/api/runs/{run_id}/retry", status_code=202)
+def retry_inbox_update(run_id: UUID):
+    with db() as conn:
+        screening_runs.retry_rescreen(conn, run_id)
+    return {"id": run_id}
+
+
+RECENT_RUNS = "FROM runs WHERE kind IN ('search','live','rescreen') ORDER BY created_at DESC, id DESC"
 LATEST_SEARCH = "FROM runs r WHERE kind='search' ORDER BY created_at DESC, id DESC LIMIT 1"
 RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
 SCREENING_BILLING_BLOCKED = f"state='paused' AND error='{OPENAI_QUOTA_ERROR}'"
@@ -1004,25 +1013,31 @@ def update_workspace_access(workspace_id: UUID, change: WorkspaceBlockRequest, r
 
 @app.get("/api/runs/latest")
 def latest_run(include_onboarding: bool = False):
+    eligible_assessments = """FROM assessments a JOIN runs pending_run ON pending_run.id=a.run_id
+        WHERE pending_run.kind IN ('search','live','rescreen') AND a.state IN ('queued','running')
+          AND (a.state='running' OR a.review IS NOT NULL OR pending_run.state<>'paused')"""
     with db() as conn:
         row = conn.execute(f"""
             SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase,
                    jsonb_array_length({RUN_SOURCE_FAILURES}) AS source_failure_count,
-                   (SELECT id FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running','screening')
+                   i.revision::text AS inbox_revision,
+                   (SELECT id FROM runs WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running','screening')
                     ORDER BY (kind='search') DESC, created_at DESC, id DESC LIMIT 1) AS active_run_id,
-                   EXISTS (
-                        SELECT FROM assessments a JOIN runs pending_run ON pending_run.id=a.run_id
-                        WHERE pending_run.kind IN ('search','live') AND a.state IN ('queued','running')
-                        AND (a.state='running' OR a.review IS NOT NULL OR pending_run.state<>'paused')
-                   ) AS pending_assessments,
-                   EXISTS (SELECT FROM runs WHERE %s AND kind IN ('search','live')
+                   EXISTS (SELECT {eligible_assessments}) AS pending_assessments,
+                   (EXISTS (SELECT FROM runs WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running'))
+                    OR EXISTS (SELECT {eligible_assessments} AND (a.retry_at IS NULL OR a.retry_at<=now())))
+                        AS polling,
+                   EXISTS (SELECT FROM runs WHERE %s AND kind IN ('search','live','rescreen')
                        AND {SCREENING_BILLING_BLOCKED}) AS screening_billing_blocked
-            FROM (SELECT id,created_at,finished_at,state,sources {RECENT_RUNS} LIMIT 1) r
+            FROM inbox_revision i
+            LEFT JOIN (SELECT id,created_at,finished_at,state,sources {RECENT_RUNS} LIMIT 1) r ON true
         """, (include_onboarding,)).fetchone()
-        active_run_id = row.pop("active_run_id") if row else None
-        pending_assessments = row.pop("pending_assessments") if row else False
-        billing_blocked = row.pop("screening_billing_blocked") if row else False
-        summary = {"latest": row, "active_run_id": active_run_id, "watching": bool(active_run_id or pending_assessments)}
+        active_run_id = row.pop("active_run_id")
+        pending_assessments = row.pop("pending_assessments")
+        billing_blocked = row.pop("screening_billing_blocked")
+        summary = {"active_run_id": active_run_id, "watching": bool(active_run_id or pending_assessments),
+                   "polling": row.pop("polling"), "inbox_revision": row.pop("inbox_revision"),
+                   "latest": row if row["created_at"] else None}
         if include_onboarding:
             summary["latest_search"] = conn.execute(f"""
                 SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase
@@ -1044,7 +1059,17 @@ def dismiss_onboarding():
 
 
 @app.get("/api/runs")
-def runs():
+def runs(active_only: bool = False):
+    active_runs = """SELECT id FROM runs candidate WHERE kind IN ('search','live','rescreen') AND (
+        state IN ('queued','running','screening','paused') OR EXISTS (
+            SELECT FROM assessments WHERE run_id=candidate.id AND state IN ('queued','running')
+        )
+    )"""
+    history = active_runs if active_only else f"""
+        (SELECT id {RECENT_RUNS} LIMIT 50)
+        UNION (SELECT id {LATEST_SEARCH})
+        UNION {active_runs}
+    """
     budget_wait = "r.state='screening' AND a.state='queued' AND a.budget_deferred AND a.retry_at>now()"
     budget_reasons = LEGACY_SCREENING_LIMITS | {reason: reason for reason in LEGACY_SCREENING_LIMITS.values()}
     with db() as conn:
@@ -1066,13 +1091,7 @@ def runs():
                     FROM assessments a JOIN jobs j ON j.id=a.job_id
                     WHERE a.run_id=r.id AND a.state='running' LIMIT 1) AS current_assessment,
                    {RUN_SOURCE_FAILURES} AS source_failures
-            FROM runs r JOIN (
-                (SELECT id {RECENT_RUNS} LIMIT 50)
-                UNION
-                (SELECT id {LATEST_SEARCH})
-                UNION
-                SELECT id FROM runs WHERE kind IN ('search','live') AND state IN ('queued','running','screening','paused')
-            ) history USING (id)
+            FROM runs r JOIN ({history}) history USING (id)
             CROSS JOIN LATERAL (
               SELECT count(*) FILTER (WHERE state IN ('queued','running')) AS pending,
                      count(*) FILTER (WHERE {budget_wait}) AS budget_deferred,
@@ -1255,7 +1274,9 @@ def update_criteria(criteria: SearchCriteriaRequest):
     if error := search_setup_error(settings):
         raise HTTPException(422, error)
     with db() as conn:
+        old = profile_data(conn, lock=True)
         conn.execute("UPDATE profile SET data=jsonb_set(data, '{criteria}', %s)", (Jsonb(settings),))
+        screening_runs.queue_criteria_rescreen(conn, old, {**old, "criteria": settings})
     return settings
 
 

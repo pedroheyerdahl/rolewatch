@@ -51,6 +51,17 @@ def test_scheduled_slot_expires_while_waiting_to_queue(conn, monkeypatch, schedu
     assert not conn.execute("SELECT 1 FROM runs").fetchone()
 
 
+def test_a_due_search_takes_priority_between_preference_update_batches(conn, monkeypatch, scheduled, slot):
+    rescreen = store.enqueue_run(conn, "rescreen")
+    monkeypatch.setattr(worker, "schedule_check_period", Mock(side_effect=[0, 1]))
+    monkeypatch.setattr(worker, "check_schedule", lambda: scheduled(now=slot))
+    monkeypatch.setattr(screening_runs, "prepare_rescreen_batch", lambda *_: ("job", worker.RESCREEN_BATCH_SIZE))
+
+    assert worker.work_once(None)
+    assert conn.execute("SELECT state FROM runs WHERE id=%s", (rescreen,)).fetchone()["state"] == "queued"
+    assert screening_runs.claim_run(conn)["kind"] == "search"
+
+
 def test_expired_schedule_does_not_intercept_a_manual_search_after_restart(conn, api_client, scheduled, slot):
     assert scheduled(now=slot)
     expired = conn.execute("""UPDATE runs SET start_deadline=now()-interval '1 minute'

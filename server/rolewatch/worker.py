@@ -37,7 +37,7 @@ from .schedule import due_slot, schedule_zone
 from .store import (PENDING_INVITE_REQUEST, POLICY, SCREENING_DAY, CheckpointPool, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
                     check_run_cancelled, connection_pool, db, digest, enqueue_run,
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
-                    record_presence, record_requisition_absences, require_workspace_schema, reserve_screening_usage,
+                    record_absences, record_presence, record_requisition_absences, require_workspace_schema, reserve_screening_usage,
                     saved_criteria, screening_profile, search_rule, version_posting, worker_ownership)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
@@ -46,6 +46,7 @@ SCHEDULE_CHECK_SECONDS = 5
 CHECKPOINT_PRUNE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
 GREENHOUSE_PAY_DETAILS_PER_RUN = 5
+BOARD_WRITE_BATCH_SIZE = 25
 
 
 def reserve_screening_call(assessment_version=None):
@@ -159,7 +160,7 @@ def source_run(run, *, tracked_board_keys=None):
                                                if key.startswith("ats:workday:"))
 
     receipts = list(run["sources"])
-    # Resume finished boards after interruption. Each board commits its receipt and queue together.
+    # Resume finished boards after interruption. Incomplete boards are read again.
     finished = {receipt["id"] for receipt in receipts}
     brief = {key: criteria[key] for key in WORK_BRIEF_FIELDS}
     filters = {}
@@ -200,29 +201,44 @@ def source_run(run, *, tracked_board_keys=None):
                     receipt.update(state="partial", category=triage_issue)
                 else:
                     receipt["triage_issue"] = triage_issue
+            seen_ids = []
+            listed_urls = {posting["url"] for posting in postings} if complete else None
+            board_active = True
+            for offset in range(0, len(postings), BOARD_WRITE_BATCH_SIZE):
+                with db() as conn:
+                    if not lock_board_for_write(conn, run["id"], source["id"]):
+                        board_active = False
+                        break
+                    profile = profile_data(conn, lock=True)
+                    batch_ids = []
+                    new = 0
+                    for posting in postings[offset:offset + BOARD_WRITE_BATCH_SIZE]:
+                        job_id, queued, _ = ingest_posting(
+                            conn, posting, profile, run["id"], listed_urls=listed_urls,
+                            allow_new=posting["title"] not in skipped,
+                        )
+                        new += queued
+                        if job_id:
+                            batch_ids.append(job_id)
+                    # Make each committed posting visible to a preference change before the next batch.
+                    record_presence(conn, source["id"], batch_ids)
+                    screening_runs.record_run_progress(conn, run["id"], new_versions=new, inbox_changed=bool(batch_ids))
+                    seen_ids.extend(batch_ids)
+            if not board_active:
+                continue
             with db() as conn:
                 if not lock_board_for_write(conn, run["id"], source["id"]):
                     continue
                 if source["title_triage"] != saved_triage[source["id"]]:
                     conn.execute("UPDATE sources SET title_triage=%s WHERE id=%s",
                                  (Jsonb(source["title_triage"]), source["id"]))
-                # Read the latest profile after the board fetch and hold it through assessment queueing.
-                profile = profile_data(conn, lock=True)
-                new = 0
-                seen_ids = []
-                listed_urls = {posting["url"] for posting in postings} if complete else None
-                for posting in postings:
-                    job_id, queued, _ = ingest_posting(conn, posting, profile, run["id"], listed_urls=listed_urls,
-                                                       allow_new=posting["title"] not in skipped)
-                    new += queued
-                    if job_id:
-                        seen_ids.append(job_id)
-                if isinstance(failure, PartialBoardRead) and failure.closed_requisitions:
-                    record_requisition_absences(conn, source, failure.closed_requisitions)
-                record_presence(conn, source["id"], seen_ids, complete=complete)
-                screening_runs.record_run_progress(
-                    conn, run["id"], receipts=receipts + [receipt], seen=len(postings), new_versions=new,
-                )
+                closed = 0
+                if complete:
+                    closed = record_absences(conn, source["id"], seen_ids)
+                elif isinstance(failure, PartialBoardRead) and failure.closed_requisitions:
+                    closed = record_requisition_absences(conn, source, failure.closed_requisitions)
+                screening_runs.record_run_progress(conn, run["id"], receipts=receipts + [receipt],
+                                                   seen=len(postings), inbox_changed=bool(closed))
         except CancelledError:
             raise
         except Exception as exc:
@@ -240,7 +256,38 @@ def source_run(run, *, tracked_board_keys=None):
         receipts.append(receipt)
 
 
+RESCREEN_BATCH_SIZE = 25
+
+
+def process_rescreen(run_id):
+    # A save may have seen this run as queued just before it was claimed.
+    # Take its committed settings, then release the profile lock before touching jobs.
+    with db() as conn:
+        profile = profile_data(conn, lock=True)
+    after = ""
+    seen = 0
+    last_schedule_check = schedule_check_period()
+    while True:
+        with db() as conn:
+            after, count = screening_runs.prepare_rescreen_batch(conn, run_id, profile, after, RESCREEN_BATCH_SIZE)
+            seen += count
+            if count < RESCREEN_BATCH_SIZE:
+                screening_runs.finish_rescreen(conn, run_id, seen)
+                return
+        period = schedule_check_period()
+        if period != last_schedule_check:
+            if check_schedule():
+                # Release the worker for a due slot. On resume, existing versions are reused.
+                with db() as conn:
+                    screening_runs.requeue_rescreen(conn, run_id)
+                return
+            last_schedule_check = period
+
+
 def process_run(run):
+    if run["kind"] == "rescreen":
+        process_rescreen(run["id"])
+        return
     with stage("collection"):
         source_run(run, tracked_board_keys=prepare_tracked_board_rechecks(run["id"]))
     with stage("preferred_discovery"):
@@ -254,27 +301,39 @@ def process_run(run):
             discovery_run(run)
     else:
         verify_board_leads(run["id"])
-    with stage("settle_run"), db() as conn:
+    with stage("settle_run"):
         run_id = run["id"]
-        check_run_cancelled(conn, run_id, lock=True)
-        profile = profile_data(conn, lock=True)
         open_assessments = f"""
-            SELECT j.posting FROM jobs j
-            JOIN assessments a ON a.job_id=j.id AND a.version=j.current_version
+            FROM jobs j JOIN assessments a ON a.job_id=j.id AND a.version=j.current_version
             WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}
         """
-        jobs = conn.execute(f"{open_assessments} AND a.state='cancelled'").fetchall()
-        if run["kind"] == "search":
-            jobs.extend(conn.execute(f"""
-                {open_assessments} AND {INBOX_ASSESSMENT} AND {AUTOMATED} AND a.review IS NULL
-                  AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'
-                  AND a.input->>'policy' IS DISTINCT FROM %s
-                ORDER BY j.id LIMIT 100
-            """, (POLICY,)).fetchall())
-        queued = sum(version_posting(conn, job["posting"], profile, run_id) for job in jobs)
-        if queued:
-            screening_runs.record_run_progress(conn, run_id, new_versions=queued)
-        screening_runs.settle_run(conn, run_id, collected=True)
+        old_policy_match = f"""
+            {INBOX_ASSESSMENT} AND {AUTOMATED} AND a.review IS NULL
+            AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded' AND a.input->>'policy' IS DISTINCT FROM %s
+        """
+        with db() as conn:
+            check_run_cancelled(conn, run_id, lock=True)
+            jobs = conn.execute(f"SELECT j.id {open_assessments} AND a.state='cancelled'").fetchall()
+            if run["kind"] == "search":
+                jobs.extend(conn.execute(f"""
+                    SELECT j.id {open_assessments} AND {old_policy_match}
+                    ORDER BY j.id LIMIT 100
+                """, (POLICY,)).fetchall())
+        job_ids = [job["id"] for job in jobs]
+        for offset in range(0, len(job_ids), BOARD_WRITE_BATCH_SIZE):
+            with db() as conn:
+                check_run_cancelled(conn, run_id, lock=True)
+                profile = profile_data(conn, lock=True)
+                batch = conn.execute(f"""
+                    SELECT j.posting {open_assessments} AND j.id=ANY(%s)
+                      AND (a.state='cancelled' OR (%s AND {old_policy_match}))
+                """, (job_ids[offset:offset + BOARD_WRITE_BATCH_SIZE], run["kind"] == "search", POLICY)).fetchall()
+                queued = sum(version_posting(conn, job["posting"], profile, run_id) for job in batch)
+                if queued:
+                    screening_runs.record_run_progress(conn, run_id, new_versions=queued)
+        with db() as conn:
+            check_run_cancelled(conn, run_id, lock=True)
+            screening_runs.settle_run(conn, run_id, collected=True)
 
 
 def process_assessment(task, graph):

@@ -42,6 +42,42 @@ def test_run_history_keeps_latest_full_search_after_newer_live_updates(api_clien
     assert history[-1]["id"] == str(search_id)
 
 
+def test_active_run_reads_skip_finished_history_but_keep_pending_manual_reviews(api_client, conn, profile):
+    finished = enqueue_run(conn, "live")
+    manual_review = enqueue_run(conn, "search")
+    collecting = enqueue_run(conn, "rescreen")
+    conn.execute("UPDATE runs SET state='complete' WHERE id IN (%s,%s)", (finished, manual_review))
+    assert version_posting(conn, POSTING, profile, manual_review)
+    conn.execute("""UPDATE assessments SET review='{"decision":"accept"}' WHERE run_id=%s""", (manual_review,))
+
+    active = api_client.get("/api/runs?active_only=true").json()
+    assert {run["id"] for run in active} == {str(manual_review), str(collecting)}
+    assert {run["id"] for run in api_client.get("/api/runs").json()} == {
+        str(finished), str(manual_review), str(collecting),
+    }
+
+
+def test_run_summary_backs_off_during_screening_wait_and_signals_new_results(api_client, conn, profile):
+    run_id = enqueue_run(conn, "rescreen")
+    assert version_posting(conn, POSTING, profile, run_id)
+    screening_runs.settle_run(conn, run_id, collected=True)
+    conn.execute("""UPDATE assessments SET retry_at=now()+interval '1 hour',budget_deferred=true
+                    WHERE run_id=%s""", (run_id,))
+
+    waiting = api_client.get("/api/runs/latest").json()
+    assert waiting["watching"] and not waiting["polling"]
+    screening_runs.record_run_progress(conn, run_id, receipts=[])
+    assert api_client.get("/api/runs/latest").json()["inbox_revision"] == waiting["inbox_revision"]
+
+    conn.execute("UPDATE assessments SET retry_at=now() WHERE run_id=%s", (run_id,))
+    assert api_client.get("/api/runs/latest").json()["polling"]
+    task, = screening_runs.claim_assessments(conn)
+    screening_runs.record_assessment_result(conn, task, {"outcome": "strong"}, paused=False)
+    complete = api_client.get("/api/runs/latest").json()
+    assert complete["inbox_revision"] != waiting["inbox_revision"]
+    assert not complete["watching"] and not complete["polling"]
+
+
 def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(api_client, conn):
     run_id = enqueue_run(conn, "search")
     for _ in range(2):
@@ -89,7 +125,9 @@ def test_resuming_a_paused_run_with_no_remaining_assessments_closes_it(api_clien
     conn.execute("""UPDATE runs SET state='paused', sources='[{"id":"board","state":"ok"}]'
                     WHERE id=%s""", (run_id,))
 
-    assert api_client.put(f"/api/runs/{run_id}/screening", json={"paused": False}).status_code == 200
+    response = api_client.put(f"/api/runs/{run_id}/screening", json={"paused": False})
+    assert response.status_code == 200
+    assert response.json() == {"paused": False, "phase": "ready"}
     run, = api_client.get("/api/runs").json()
     assert run["phase"] == "ready"
     assert run["finished_at"]
@@ -196,23 +234,34 @@ def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
         assert resumed["job_id"] == workspace_id
 
 
-@pytest.fixture
-def run_fixture_search(api_client, conn, monkeypatch, search_connections):
-    add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
-    monkeypatch.setattr(worker, "collect", lambda _source: [POSTING])
-    monkeypatch.setattr(worker, "board_title_filter", lambda *_: None)
-    monkeypatch.setattr(worker, "discovery_run", lambda _run: None)
+def test_failed_inbox_update_can_be_retried_without_saving_preferences(api_client, conn, monkeypatch):
+    run_id = enqueue_run(conn, "rescreen")
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
 
-    def run():
-        response = api_client.post("/api/runs", json={"kind": "search"})
-        assert response.status_code == 202, response.text
+    def fail_preparation(*_args, **_kwargs):
+        raise ValueError("simulated preparation failure")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(screening_runs, "version_posting", fail_preparation)
+        original = enqueue_run(conn, "search")
+        profile = profile_data(conn)
+        assert version_posting(conn, POSTING, profile, original)
+        store.save_profile(conn, {**profile, "criteria": {"residence": "BR", "skills": ["Build systems"]}})
+        record_presence(conn, "criteria-fixture", [store.posting_id(POSTING)])
+        conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (original,))
         assert worker.work_once(None)
-        return response.json()["id"]
+    failed, = [run for run in api_client.get("/api/runs").json() if run["id"] == str(run_id)]
+    assert failed["phase"] == "error"
 
-    return run
+    response = api_client.post(f"/api/runs/{run_id}/retry")
+    assert response.status_code == 202, response.text
+    assert worker.work_once(None)
+    run, = [run for run in api_client.get("/api/runs").json() if run["id"] == str(run_id)]
+    assert (run["phase"], run["pending_assessments"], run["error"]) == ("screening", 1, None)
 
 
-def test_cancelling_an_older_search_keeps_the_previously_active_match(api_client, conn, run_fixture_search):
+def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_client, conn, monkeypatch):
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     criteria = {"residence": "BR", "salary_minimum": 90000, "skills": ["Build data platforms"]}
     assert api_client.put("/api/criteria", json=criteria).status_code == 200
     initial_run = enqueue_run(conn, "search")
@@ -225,14 +274,17 @@ def test_cancelling_an_older_search_keeps_the_previously_active_match(api_client
 
     # A search with the restored preferences reuses the older match.
     assert api_client.put("/api/criteria", json={**criteria, "salary_minimum": 150000}).status_code == 200
-    exclusion_run = run_fixture_search()
+    assert worker.work_once(None)
+    exclusion_run = conn.execute("SELECT id FROM runs WHERE kind='rescreen'").fetchone()["id"]
     conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}' WHERE run_id=%s""", (exclusion_run,))
     screening_runs.settle_run(conn, exclusion_run)
     assert api_client.put("/api/criteria", json=criteria).status_code == 200
-    run_fixture_search()
+    assert worker.work_once(None)
     assert api_client.get(f"/api/jobs/{job_id}").json()["outcome"] == "strong"
     assert api_client.put("/api/criteria", json={**criteria, "skills": ["Design data platforms"]}).status_code == 200
-    rescreen_id = run_fixture_search()
+    assert worker.work_once(None)
+    rescreen, = [run for run in api_client.get("/api/runs").json() if run["phase"] == "screening"]
+    rescreen_id = rescreen["id"]
     newer_search = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='complete', created_at=now()+interval '1 second' WHERE id=%s", (newer_search,))
     latest = api_client.get("/api/runs/latest?include_onboarding=true").json()
@@ -249,10 +301,10 @@ def test_cancelling_an_older_search_keeps_the_previously_active_match(api_client
 
 
 @pytest.mark.parametrize("answered", [False, True])
-def test_reassessment_keeps_a_previous_review_visible_without_accepting_its_answer(
-    api_client, conn, profile, answered, run_fixture_search,
-):
+def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(api_client, conn, profile, answered, monkeypatch):
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     initial = enqueue_run(conn, "search")
+    conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (initial,))
     assert version_posting(conn, POSTING, profile, initial)
     job_id = digest(POSTING["key"])[:24]
     record_presence(conn, "review-source", [job_id])
@@ -266,7 +318,7 @@ def test_reassessment_keeps_a_previous_review_visible_without_accepting_its_answ
     assert api_client.put("/api/criteria", json={
         "residence": "BR", "salary_minimum": 95000, "skills": ["Build data platforms"],
     }).status_code == 200
-    run_fixture_search()
+    assert worker.work_once(None)
     job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
     assert (job["id"], job["outcome"], job["previous_assessment"]) == (job_id, "needs_review", True)
     detail = api_client.get(f"/api/jobs/{job_id}").json()

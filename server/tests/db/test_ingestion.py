@@ -12,7 +12,7 @@ from rolewatch import discovery_leads, worker
 from rolewatch.boards import ats_lead, posting_key, workday
 from rolewatch.migrations import schema_v17
 from rolewatch.store import (
-    digest, enqueue_run, ingest_posting, posting_id, record_presence, record_status, review_fingerprint, version_posting,
+    digest, enqueue_run, ingest_posting, posting_id, record_absences, record_presence, record_status, review_fingerprint, version_posting,
 )
 
 from tests.search_fixtures import POSTING, verify_discovery_leads
@@ -1208,6 +1208,40 @@ def test_partial_board_does_not_replace_an_unseen_matching_posting(search_stack,
     assert conn.execute("SELECT url FROM jobs WHERE id=%s", (old_id,)).fetchone()["url"] == old["url"]
 
 
+def test_failed_board_lead_batch_preserves_old_listing_until_replacement_is_saved(search_stack, monkeypatch, conn):
+    from rolewatch.store import add_source, profile_data
+
+    board = add_source(conn, "Repostfixture", "teamtailor", "https://repostfixture.teamtailor.com/jobs")
+    old = {**repost_fixture(), "key": "teamtailor:repostfixture:81231",
+           "url": "https://repostfixture.teamtailor.com/jobs/81231-data-engineer", "raw": {"id": "81231"}}
+    replacement = {**old, "key": "teamtailor:repostfixture:81232",
+                   "url": "https://repostfixture.teamtailor.com/jobs/81232-data-engineer", "raw": {"id": "81232"}}
+    other = {**replacement, "key": "teamtailor:repostfixture:81233", "title": "Other",
+             "url": "https://repostfixture.teamtailor.com/jobs/81233-other", "raw": {"id": "81233"}}
+    run_id = enqueue_run(conn, "live")
+    assert version_posting(conn, old, profile_data(conn), run_id)
+    old_id = posting_id(old)
+    record_presence(conn, board["id"], [old_id])
+    leads = [{"url": posting["url"], "requisition": posting["raw"]["id"]}
+             for posting in (other, replacement, old)]
+    original = discovery_leads._record_result
+    calls = 0
+
+    def fail_second(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("Interrupted")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(discovery_leads, "BOARD_LEAD_BATCH_SIZE", 1)
+    monkeypatch.setattr(discovery_leads, "_record_result", fail_second)
+    with pytest.raises(RuntimeError, match="Interrupted"):
+        discovery_leads._record_board_results(run_id, board, leads, [other, replacement], failure=None, ats_redirects={})
+    assert conn.execute("SELECT on_board FROM job_sources WHERE source_id=%s AND job_id=%s",
+                        (board["id"], old_id)).fetchone()["on_board"]
+
+
 @pytest.mark.parametrize("previously_closed", [False, True])
 def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatch, conn, previously_closed):
     import json
@@ -1234,7 +1268,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     record_presence(conn, board["id"], [posting_id(old)])
     record_status(conn, posting_id(old), "Submitted")
     if previously_closed:
-        record_presence(conn, board["id"], [], complete=True)
+        record_absences(conn, board["id"])
     detail_reads = []
     triage_calls = []
 
@@ -1418,3 +1452,27 @@ def test_jev_location_replay_uses_saved_arrangements_and_posting_evidence(monkey
     flagged = next(item for item in report["disagreements"] if item["jev_excluded"])
     assert flagged["jev_evidence"]["quote"] == "Data Engineer (Remote, US)"
     assert flagged["jev_evidence"]["source_url"] == "https://jobs.example.com/at-cutoff"
+
+
+def test_separate_listed_reposts_stay_separate_across_board_batches(search_stack, monkeypatch, conn):
+    from rolewatch.collector import _normalize
+    from rolewatch.store import add_source
+
+    board = add_source(conn, "Batch repost fixture", "greenhouse",
+                       "https://boards-api.greenhouse.io/v1/boards/batch-reposts/jobs")
+    postings = [
+        _normalize(board, {"id": req, "title": "Data Engineer", "content": repost_fixture()["description"],
+                           "absolute_url": f"https://job-boards.greenhouse.io/batch-reposts/jobs/{req}",
+                           "location": {"name": "Remote Brazil"}})
+        for req in (82411, 82412)
+    ]
+    monkeypatch.setattr(worker, "BOARD_WRITE_BATCH_SIZE", 1)
+    monkeypatch.setattr(worker, "collect", lambda source: postings if source["id"] == board["id"] else [])
+    monkeypatch.setattr(worker, "board_title_filter", lambda *_: lambda *_args, **_kwargs: set())
+    monkeypatch.setattr(worker, "enrich_board_pay", lambda _run, _board, values, _skipped: values)
+    run = enqueue_run(conn, "live")
+    worker.source_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run,)).fetchone())
+    listed = conn.execute("""SELECT j.id,j.url FROM jobs j JOIN job_sources s ON s.job_id=j.id
+                             WHERE s.source_id=%s AND s.on_board ORDER BY j.url""", (board["id"],)).fetchall()
+    assert [row["url"] for row in listed] == [posting["url"] for posting in postings]
+    assert len({row["id"] for row in listed}) == 2

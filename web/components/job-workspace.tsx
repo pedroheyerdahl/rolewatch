@@ -3,7 +3,13 @@
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiQuery, invalidateJobs, jobMetadataQuery, send } from '../lib/api-client';
+import {
+  apiQuery,
+  invalidateJobs,
+  jobMetadataQuery,
+  refreshQueries,
+  send,
+} from '../lib/api-client';
 import { WorkspaceIcon } from './workspace-icon';
 import { Popup } from './popup';
 import type {
@@ -11,6 +17,7 @@ import type {
   JobBrowse,
   JobDetail,
   JobFacetName,
+  JobRow,
   RunSummary,
 } from '../lib/types';
 import {
@@ -140,11 +147,10 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
 
   const queryClient = useQueryClient();
   const refreshJobs = useCallback(
-    (...keys: string[][]) =>
-      Promise.all([
-        invalidateJobs(queryClient),
-        ...keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-      ]),
+    (...keys: string[][]) => {
+      void invalidateJobs(queryClient);
+      for (const queryKey of keys) void refreshQueries(queryClient, queryKey);
+    },
     [queryClient],
   );
   const runView = queue === 'review' || queue === 'screened_out' ? queue : null;
@@ -152,25 +158,25 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     ...(runView === 'review'
       ? apiQuery<RunSummary>('runs/latest?include_onboarding=true', ['run-latest', 'onboarding'])
       : apiQuery<RunSummary>('runs/latest', ['run-latest'])),
-    enabled: runView === 'review' || runView === 'screened_out',
-    subscribed: runView === 'review' || runView === 'screened_out',
-    refetchInterval: (query) =>
-      query.state.data?.watching
+    enabled: !!runView,
+    subscribed: !!runView,
+    refetchInterval: ({ state }) =>
+      state.data?.polling
         ? ACTIVE_RUN_POLL_MS
-        : runView === 'review'
+        : runView === 'review' || state.data?.watching
           ? IDLE_RUN_POLL_MS
           : false,
   });
   const runSummary = summaryQuery.data;
-  const watching = (runView === 'review' || runView === 'screened_out') && !!runSummary?.watching;
-  const browseQuery = useQuery({
-    ...apiQuery<JobBrowse>(
-      // Drop separate_counts after the API always returns has_more in production.
+  const watching = !!runView && !!runSummary?.watching;
+  const inboxRevision = runSummary?.inbox_revision;
+  const browseQueryKey = ['jobs', 'browse', jobsQuery, String(page)];
+  const browseQuery = useQuery(
+    apiQuery<JobBrowse>(
       `jobs/browse?${jobsQuery}&separate_counts=true&limit=${JOBS_PER_PAGE}&offset=${page * JOBS_PER_PAGE}`,
-      ['jobs', 'browse', jobsQuery, String(page)],
+      browseQueryKey,
     ),
-    refetchInterval: watching ? ACTIVE_RUN_POLL_MS : false,
-  });
+  );
   const listing = browseQuery.data;
   const metadataQuery = useQuery({
     ...jobMetadataQuery(filtersQuery),
@@ -184,11 +190,11 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const firstId = jobs?.[0]?.id;
 
   useEffect(() => {
-    if (!listing || listing.jobs.length || !page) return;
+    if (browseQuery.isFetching || !listing || listing.jobs.length || !page) return;
     const lastPage = pageCount && pageCount <= page ? pageCount - 1 : 0;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Recover an empty page without probing earlier offsets.
     setPagination({ viewKey, index: lastPage });
-  }, [listing, page, pageCount, viewKey]);
+  }, [browseQuery.isFetching, listing, page, pageCount, viewKey]);
 
   useEffect(() => {
     if (firstId && !selectedId && !window.matchMedia(MOBILE_WORKSPACE).matches) {
@@ -198,22 +204,17 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   }, [firstId, selectedId, viewKey]);
 
   const summaryLoaded = !!runSummary;
-  const finishedAt = runSummary?.latest?.finished_at;
-  const lastRunStatus = useRef({ runView, watching, finishedAt, summaryLoaded });
+  const listingRevision = listing?.inbox_revision;
+  const lastRevision = useRef<bigint | undefined>(undefined);
   useEffect(() => {
-    const previous = lastRunStatus.current;
-    const finishedBetweenPolls = finishedAt && finishedAt !== previous.finishedAt;
-    // Refresh final results even when no poll saw the run in progress.
-    if (
-      previous.runView === runView &&
-      previous.summaryLoaded &&
-      !watching &&
-      (previous.watching || finishedBetweenPolls)
-    ) {
-      void refreshJobs(['job']);
-    }
-    lastRunStatus.current = { runView, watching, finishedAt, summaryLoaded };
-  }, [refreshJobs, runView, watching, finishedAt, summaryLoaded]);
+    if (inboxRevision === undefined) return;
+    const revision = BigInt(inboxRevision);
+    const advanced = lastRevision.current !== undefined && revision > lastRevision.current;
+    // The first list and status can come from opposite sides of a worker commit.
+    const staleListing = listingRevision !== undefined && BigInt(listingRevision) < revision;
+    if (advanced || staleListing) refreshJobs(['job']);
+    lastRevision.current = revision;
+  }, [inboxRevision, listingRevision, refreshJobs]);
 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<{
@@ -254,7 +255,9 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     runAction({
       target: 'workspace',
       workspaceAction: source,
-      perform: () => startSearch(queryClient),
+      perform: async () => {
+        await startSearch(queryClient);
+      },
     });
 
   const cancelRun = (id: string) =>
@@ -267,6 +270,41 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
         }),
     });
 
+  async function updateBrowseJobs(update: (jobs: JobRow[]) => JobRow[]) {
+    await queryClient.cancelQueries({ queryKey: browseQueryKey, exact: true });
+    queryClient.setQueryData<JobBrowse>(
+      browseQueryKey,
+      (current) => current && { ...current, jobs: update(current.jobs) },
+    );
+  }
+
+  async function updateApplication(
+    id: string,
+    status: ApplicationStatus,
+    eventId?: number | null,
+    closedAtStage?: ApplicationStage | null,
+  ) {
+    const jobKey = ['job', id];
+    await queryClient.cancelQueries({ queryKey: jobKey });
+    const update = {
+      status,
+      ...(closedAtStage !== undefined && { closed_at_stage: closedAtStage }),
+    };
+    queryClient.setQueryData<JobDetail>(
+      jobKey,
+      (job) =>
+        job && {
+          ...job,
+          ...update,
+          ...(eventId !== undefined && { application_event_id: eventId }),
+        },
+    );
+    const changesQueue = queue === 'applications' ? status === NOT_APPLIED : status !== NOT_APPLIED;
+    await updateBrowseJobs((jobs) =>
+      jobs.flatMap((job) => (job.id !== id ? [job] : changesQueue ? [] : [{ ...job, ...update }])),
+    );
+  }
+
   const keep = (job: JobDetail) =>
     runAction({
       target: job.id,
@@ -278,9 +316,14 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             version: job.version,
             note: '',
           });
+          await queryClient.cancelQueries({ queryKey: ['job', job.id] });
+          queryClient.setQueryData<JobDetail>(
+            ['job', job.id],
+            (current) => current && { ...current, review_pending: false, outcome: 'queued' },
+          );
           setNotice({ text: 'Job kept', jobId: job.id });
         } finally {
-          await refreshJobs(['job', job.id], ['run-latest']);
+          refreshJobs(['job', job.id], ['run-latest']);
         }
       },
     });
@@ -307,6 +350,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             'PATCH',
             update,
           );
+          await updateApplication(job.id, status, event_id, closedAtStage);
           setNotice({
             jobId: job.id,
             text:
@@ -318,7 +362,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 : undefined,
           });
         } finally {
-          await refreshJob(job.id);
+          refreshJob(job.id);
         }
       },
     });
@@ -336,7 +380,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             await queryClient.cancelQueries({ queryKey: ['criteria'] });
             queryClient.setQueryData(['criteria'], result.criteria);
           }
-          await queryClient.invalidateQueries({ queryKey: ['companies'] });
+          void queryClient.invalidateQueries({ queryKey: ['companies'] });
           setNotice({
             jobId: job.id,
             text:
@@ -348,19 +392,21 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
         }
         const recoverFocus = document.activeElement?.matches(':focus-visible');
         await send('companies/block', 'PUT', { name: job.company, blocked: true });
-        await refreshJobs(['companies']);
-        if (inInbox) {
+        const hidesJobs = inInbox || queue === 'screened_out';
+        if (hidesJobs) {
+          const employer = job.company.trim().toLowerCase();
+          const matches = (row: JobRow) => row.company.trim().toLowerCase() === employer;
+          await updateBrowseJobs((jobs) => jobs.filter((row) => !matches(row)));
           setSelection((current) =>
             current?.viewKey === viewKey &&
-            jobs?.some(
-              (row) => row.id === (current.cardId ?? current.id) && row.company === job.company,
-            )
+            jobs?.some((row) => row.id === (current.cardId ?? current.id) && matches(row))
               ? null
               : current,
           );
         }
+        refreshJobs(['companies']);
         setNotice({
-          jobId: inInbox ? undefined : job.id,
+          jobId: hidesJobs ? undefined : job.id,
           recoverFocus,
           text: `Jobs from ${job.company} are now hidden from the Job inbox and Screened out.`,
         });
@@ -385,7 +431,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             'POST',
             { version, reason, expected_status },
           );
-          await refreshJobs(['job', id], ['screening-feedback']);
+          await updateBrowseJobs((jobs) => jobs.filter((job) => job.id !== id));
+          refreshJobs(['job', id], ['screening-feedback']);
           setSelection((current) =>
             current?.viewKey === viewKey && current.id === id ? null : current,
           );
@@ -396,7 +443,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             undo: decision_id ? { kind: 'decision', id, version, eventId: decision_id } : undefined,
           });
         } catch (error) {
-          await refreshJob(id);
+          refreshJob(id);
           throw error;
         }
       },
@@ -417,11 +464,16 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
               decision_id: undo.eventId,
             });
           } else {
-            await send(`jobs/${undo.id}/application`, 'PATCH', {
-              status: NOT_APPLIED,
-              expected_status: SUBMITTED,
-              expected_event_id: undo.eventId,
-            });
+            const { event_id } = await send<{ event_id?: number | null }>(
+              `jobs/${undo.id}/application`,
+              'PATCH',
+              {
+                status: NOT_APPLIED,
+                expected_status: SUBMITTED,
+                expected_event_id: undo.eventId,
+              },
+            );
+            await updateApplication(undo.id, NOT_APPLIED, event_id);
           }
           setNotice({
             text: undo.kind === 'decision' ? 'Decision undone.' : 'Application status restored.',
@@ -429,7 +481,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             recoverFocus,
           });
         } finally {
-          await refreshJobs(['job', undo.id], ['screening-feedback']);
+          refreshJobs(['job', undo.id], ['screening-feedback']);
         }
       },
     });
@@ -892,7 +944,6 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 title={jobs?.find((job) => job.id === activeSelection.id)?.title}
                 applicationView={applicationView}
                 inInbox={inInbox}
-                pollInterval={watching ? ACTIVE_RUN_POLL_MS : false}
                 busy={busy}
                 pendingAction={
                   busy && action?.target === activeSelection.id ? action.jobAction : undefined
