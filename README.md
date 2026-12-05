@@ -20,11 +20,11 @@ The inbox puts the shortlist beside the job details, so you can see why a role m
 
 ## Architecture at a glance
 
-![Profile and preferences guide the AI search agent. Discovery leads and watched job boards feed employer verification, LangGraph screening, and the job inbox. Applications and skip reasons feed back into later searches.](docs/rolewatch-flow.svg)
+![The Next.js web app uses FastAPI and PostgreSQL to share workspace data with a Python worker. The worker refreshes boards and uses an AI search agent to find leads, verifies openings, and screens them with LangGraph. Applications and skip reasons saved in PostgreSQL feed back into later searches.](docs/rolewatch-flow.svg)
 
-The search agent chooses follow-up queries from earlier results. When it uses feedback, it cites the applications or skip reasons that informed the query. LangGraph screening checks structured posting facts, uses an LLM to interpret ambiguous requirements, and validates quotes against the original posting. It can pause for your input and resume the same assessment.
+The search agent chooses follow-up queries from earlier results. It can draw on saved applications and skip reasons, citing the decisions that informed each query. A country-restriction skip, for example, can lead to a search for remote roles that explicitly hire in Brazil.
 
-Next.js and FastAPI serve the app. A Python worker runs discovery and screening, with run progress and assessment checkpoints saved in PostgreSQL. [Architecture details](docs/ARCHITECTURE.md)
+LangGraph screening checks structured posting facts, uses an LLM to interpret ambiguous requirements, and validates quotes against the original posting. It can pause for your input and resume the same assessment from a PostgreSQL checkpoint. [Architecture details](docs/ARCHITECTURE.md)
 
 ## Develop and verify
 
