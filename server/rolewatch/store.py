@@ -23,7 +23,7 @@ from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key
                      structured_source_facts, validate_source, with_greenhouse_pay)
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
-from .config import SEARCH_MODEL, open_signup_cap
+from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, admin_screening_call_limit, admin_subject, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
 from .migrations import schema_v5, schema_v7, schema_v17
 from .queues import COMPANY_NAME_KEY_SQL
@@ -734,12 +734,25 @@ def _initialize_workspace(conn):
                  (Jsonb({"facts": [], "languages": []}),))
 
 
-def reserve_screening_usage(conn, limit):
+def screening_call_limit(conn) -> int:
+    workspace = current_workspace_id()
+    if workspace is None:
+        return DAILY_SCREENING_CALLS
+    subject = admin_subject()
+    override = admin_screening_call_limit()
+    if not subject or override is None or override <= DAILY_SCREENING_CALLS:
+        return DAILY_SCREENING_CALLS
+    admin = conn.execute("SELECT 1 FROM rolewatch_control.workspaces WHERE id=%s AND auth_subject=%s",
+                         (workspace, subject)).fetchone()
+    return override if admin else DAILY_SCREENING_CALLS
+
+
+def reserve_screening_usage(conn):
     return conn.execute(f"""
         INSERT INTO screening_usage(day,used) VALUES ({SCREENING_DAY},1)
         ON CONFLICT (day) DO UPDATE SET used=screening_usage.used+1
         WHERE screening_usage.used < %s RETURNING used
-    """, (limit,)).fetchone() is not None
+    """, (screening_call_limit(conn),)).fetchone() is not None
 
 
 def reserve_preferred_discovery(conn, limit):

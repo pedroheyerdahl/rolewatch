@@ -482,7 +482,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         research = Mock(return_value=(({"url": "https://example.test/careers", "text": "We hire in Brazil."},), None))
         monkeypatch.setattr(graph, "research", research)
         if quota == "workspace":
-            monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
+            monkeypatch.setattr(store, "DAILY_SCREENING_CALLS", 1)
         else:
             limit = paid_usage.PaidUsageLimit("Daily OpenAI limit reached.", date(2026, 1, 1))
             monkeypatch.setattr(paid_usage, "reserve_call", Mock(side_effect=[None, limit]))
@@ -623,11 +623,13 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     assert version_posting(conn, {**outside_role, "description": "Own something new."}, updated, refresh)
 
 
-def test_screening_budget_is_atomic_and_scoped_to_the_workspace(disposable_database, monkeypatch):
+def test_screening_allowances_are_atomic_and_scoped_to_the_workspace(disposable_database, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from rolewatch import store
 
-    monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 2)
+    monkeypatch.setattr(store, "DAILY_SCREENING_CALLS", 2)
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", "3")
     store.allow_workspace_email("alice@example.test")
     store.allow_workspace_email("bob@example.test")
     alice = store.provision_workspace("user_alice", "alice@example.test")
@@ -642,11 +644,8 @@ def test_screening_budget_is_atomic_and_scoped_to_the_workspace(disposable_datab
                     return False
                 return True
 
-        assert sum(threads.map(try_reserving, [alice] * 6)) == 2
-        assert not try_reserving(alice)
-        assert try_reserving(bob)
-        assert try_reserving(bob)
-        assert not try_reserving(bob)
+        assert sum(threads.map(try_reserving, [alice] * 6)) == 3
+        assert sum(threads.map(try_reserving, [bob] * 6)) == 2
 
 
 def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch, conn, profile):
@@ -1214,7 +1213,7 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
             budget.setattr(paid_usage, "reserve_call", Mock(side_effect=paid_usage.PaidUsageLimit(
                 "Shared OpenAI allowance used", date(2026, 1, 1), reason="shared_openai")))
         else:
-            budget.setattr(worker, "DAILY_SCREENING_CALLS", 1)
+            budget.setattr(store, "DAILY_SCREENING_CALLS", 1)
             worker.reserve_screening_call()
         if quota == "shared-and-partial-read":
             from rolewatch.collector import PartialBoardRead

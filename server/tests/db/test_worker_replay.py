@@ -161,7 +161,7 @@ def test_worker_handoff_waits_for_open_database_work(disposable_database, checkp
 
 
 @contextmanager
-def screening_replay(monkeypatch, postings):
+def screening_replay(monkeypatch, postings, *, headers=None):
     def evaluate(state):
         if state["input"]["posting"]["key"] == "ambiguous":
             card = graph.result("needs_review", "Brazil eligibility is unconfirmed.")
@@ -178,7 +178,7 @@ def screening_replay(monkeypatch, postings):
     monkeypatch.setattr(worker, "collect", lambda _: postings)
     monkeypatch.setattr(worker, "discovery_run", lambda _: None)
     monkeypatch.setattr(worker, "triage_titles", lambda *_: set())
-    with (TestClient(api.app) as client, store.CheckpointPool(2, hosted=False) as checkpoints,
+    with (TestClient(api.app, headers=headers) as client, store.CheckpointPool(2, hosted=headers is not None) as checkpoints,
           ThreadPoolExecutor(max_workers=1) as pool):
         with store.db() as conn:
             store.save_profile(conn, DEMO_PROFILE)
@@ -187,14 +187,20 @@ def screening_replay(monkeypatch, postings):
         yield client, pool, checkpoints
 
 
-def test_screening_resumes_after_both_daily_limits(disposable_database, monkeypatch):
+def test_admin_allowance_releases_saved_screening_without_releasing_provider_hold(disposable_database, monkeypatch, token):
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    monkeypatch.delenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", raising=False)
+    store.allow_workspace_email("alice@example.test")
+    workspace = store.provision_workspace("user_alice", "alice@example.test")
     postings = [job for job in screening_postings() if job["key"] in ("agent", "data")]
-    with screening_replay(monkeypatch, postings) as (client, pool, checkpoints):
+    with (store.bind_workspace(workspace),
+          screening_replay(monkeypatch, postings, headers=token()) as (client, pool, checkpoints)):
         graph_factory = worker.screening_graph_factory(checkpoints)
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         assert worker.work_once(pool, graph_factory)
         with store.db() as conn:
-            day = conn.execute("SELECT (now() AT TIME ZONE 'UTC')::date AS day").fetchone()["day"]
+            day = conn.execute(f"SELECT {store.SCREENING_DAY} AS day").fetchone()["day"]
+            conn.execute("INSERT INTO screening_usage(day,used) VALUES (%s,2499)", (day,))
         provider_limit = PaidUsageLimit("Shared OpenAI allowance used", day, reason="shared_openai")
         reset_at = provider_limit.retry_at
         provider_limit.retry_at += timedelta(minutes=5)
@@ -208,12 +214,12 @@ def test_screening_resumes_after_both_daily_limits(disposable_database, monkeypa
         monkeypatch.setattr(graph, "structured_model", lambda *_, **__: None)
         monkeypatch.setattr(graph, "invoke_openai", invoke)
         monkeypatch.setattr(graph, "evaluate", screen)
-        monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
 
         assert worker.work_once(pool, graph_factory)
         assert not worker.work_once(pool, graph_factory)
         run, = client.get("/api/runs").json()
         assert (run["phase"], run["screening_budget_deferred"]) == ("screening", 2)
+        assert run["screening_daily_call_limit"] == 2500
         assert set(run["screening_budget_reasons"]) == {"account_screening", "shared_openai"}
         assert datetime.fromisoformat(run["screening_resumes_at"]) == reset_at
         with store.db() as conn:
@@ -222,15 +228,22 @@ def test_screening_resumes_after_both_daily_limits(disposable_database, monkeypa
                 {"retry_at": provider_limit.retry_at, "attempts": 0},
             ]
 
-        for due_at, remaining in ((reset_at, 1), (provider_limit.retry_at, 0)):
-            with store.db() as conn:
-                conn.execute("DELETE FROM screening_usage")
-                conn.execute("UPDATE assessments SET retry_at=now() WHERE retry_at=%s", (due_at,))
-            assert worker.work_once(pool, graph_factory)
-            run, = client.get("/api/runs").json()
-            assert run["screening_budget_deferred"] == remaining
-            assert run["screening_budget_reasons"] == (["shared_openai"] if remaining else [])
-            assert run["screening_resumes_at"] == (provider_limit.retry_at.isoformat() if remaining else None)
+        monkeypatch.setenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", "10000")
+        worker.prepare_workspace(checkpoints)
+        assert worker.work_once(pool, graph_factory)
+        run, = client.get("/api/runs").json()
+        assert run["screening_daily_call_limit"] == 10_000
+        assert run["screening_budget_deferred"] == 1
+        assert run["screening_budget_reasons"] == ["shared_openai"]
+        assert run["screening_resumes_at"] == provider_limit.retry_at.isoformat()
+
+        with store.db() as conn:
+            assert conn.execute("SELECT used FROM screening_usage WHERE day=%s", (day,)).fetchone()["used"] == 2501
+            conn.execute("UPDATE screening_usage SET day=day-1")
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE retry_at=%s", (provider_limit.retry_at,))
+        assert worker.work_once(pool, graph_factory)
+        run, = client.get("/api/runs").json()
+        assert (run["screening_budget_deferred"], run["screening_budget_reasons"], run["screening_resumes_at"]) == (0, [], None)
         assert run["phase"] == "ready" and run["failed_assessments"] == 0
         with store.db() as conn:
             assert not conn.execute("SELECT 1 FROM assessments WHERE budget_deferred OR retry_at IS NOT NULL").fetchone()
@@ -339,7 +352,7 @@ def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_databa
         assert run.status_code == 202
         assert worker.work_once(pool, graph_factory)
         with monkeypatch.context() as limited:
-            limited.setattr(worker, "DAILY_SCREENING_CALLS", 1)
+            limited.setattr(store, "DAILY_SCREENING_CALLS", 1)
             worker.reserve_screening_call()
             limited.setattr(graph, "evaluate", defer)
             assert worker.work_once(pool, graph_factory)

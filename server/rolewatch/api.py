@@ -22,7 +22,7 @@ from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stag
 from . import application_stats, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, workos_config
 from .boards import watchable_board
-from .config import DAILY_SCREENING_CALLS, model_configured, open_signup_cap, pilot_enabled, provider_call_limit, validate_pilot_limits
+from .config import model_configured, open_signup_cap, pilot_enabled, provider_call_limit, validate_pilot_limits
 from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
@@ -38,7 +38,7 @@ from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, STATUSES, U
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, lead_suppression, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_hosted_schema, save_profile,
-                    saved_criteria, search_rule, _normalize_invite_email, _pilot_at_capacity, _workspace_schema)
+                    saved_criteria, screening_call_limit, search_rule, _normalize_invite_email, _pilot_at_capacity, _workspace_schema)
 
 
 @asynccontextmanager
@@ -1027,7 +1027,7 @@ def runs():
               WHERE a.run_id=r.id
             ) m
             ORDER BY r.created_at DESC, r.id DESC
-        """, (DAILY_SCREENING_CALLS, Jsonb(budget_reasons))).fetchall()
+        """, (screening_call_limit(conn), Jsonb(budget_reasons))).fetchall()
 
 
 @app.get("/api/companies")

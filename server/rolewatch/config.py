@@ -52,11 +52,20 @@ def open_signup_cap():
     return positive_limit("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES")
 
 
+def admin_subject() -> str | None:
+    return os.getenv("ROLEWATCH_ADMIN_SUBJECT") or None
+
+
+def admin_screening_call_limit() -> int | None:
+    return positive_limit("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT")
+
+
 def provider_call_limit(provider):
     return positive_limit(f"ROLEWATCH_{provider.upper()}_DAILY_CALL_LIMIT")
 
 
 def validate_pilot_limits():
+    admin_screening_call_limit()
     limits = [provider_call_limit(provider) for provider in ("openai", "exa")]
     if open_signup_cap() is not None and None in limits:
         raise RuntimeError("Open signup requires both OpenAI and Exa daily call limits")

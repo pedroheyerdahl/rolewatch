@@ -8,7 +8,7 @@ from fastapi import HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from psycopg import Error as DatabaseError
 
-from .config import pilot_enabled
+from .config import admin_subject, pilot_enabled
 from .store import (
     SignupCapacityReached, WorkspaceBlocked, WorkspaceNotFound, WorkspaceSchemaPending, bind_workspace, provision_workspace,
     record_workspace_activity, workspace_id_for_subject,
@@ -19,7 +19,7 @@ EXISTING_SESSION_PATH = "/api/session/existing"
 
 
 def is_admin(request: Request) -> bool:
-    subject = os.getenv("ROLEWATCH_ADMIN_SUBJECT")
+    subject = admin_subject()
     return bool(subject and getattr(request.state, "auth_subject", None) == subject)
 
 

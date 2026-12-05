@@ -182,7 +182,7 @@ def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
             "SELECT job_id,retry_at FROM assessments WHERE error LIKE 'Rolewatch%%' OR error LIKE 'TimeoutError%%' ORDER BY job_id"
         ).fetchall() == existing_retries
         workspace_id = store.posting_id({**POSTING, "key": "fixture:workspace"})
-        if used_today == worker.DAILY_SCREENING_CALLS:
+        if used_today == store.DAILY_SCREENING_CALLS:
             assert not screening_runs.claim_assessments(conn)
             conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (workspace_id,))
         resumed, = screening_runs.claim_assessments(conn)
