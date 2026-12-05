@@ -2,18 +2,13 @@ import Link from 'next/link';
 
 export const rolewatchRepository = 'https://github.com/pedroheyerdahl/rolewatch';
 
-export function PublicFooter({ guideHref }: { guideHref?: string }) {
+export function PublicFooter() {
   return (
     <footer className="public-footer">
       <Link className="footer-wordmark" href="/">
         Rolewatch
       </Link>
       <nav aria-label="Footer">
-        {guideHref && (
-          <Link href={guideHref} lang="pt-BR">
-            Vagas remotas no exterior
-          </Link>
-        )}
         <Link href="/privacy">Privacy</Link>
         <Link href="/contact">Contact</Link>
         <a className="footer-github" href={rolewatchRepository} aria-label="Rolewatch on GitHub">

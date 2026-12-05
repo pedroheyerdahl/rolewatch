@@ -1,6 +1,16 @@
 export const siteOrigin = 'https://rolewatch.app';
-export const brazilRemoteJobsGuide = '/guides/remote-jobs-from-brazil';
+export const remoteJobGuidePaths = {
+  en: '/guides/remote-jobs-from-your-country',
+  'pt-BR': '/guides/remote-jobs-from-brazil',
+  es: '/guides/empleos-remotos-internacionales',
+} as const;
+export type GuideLanguage = keyof typeof remoteJobGuidePaths;
+export const guideLanguages = Object.keys(remoteJobGuidePaths) as GuideLanguage[];
 export const inviteRequestPath = '/sign-in?request=invite';
+
+export function encodeJsonLd(value: unknown) {
+  return JSON.stringify(value).replace(/</g, '\\u003c');
+}
 
 export function inviteSource(value: string | string[] | undefined) {
   return typeof value === 'string' && value.length <= 32 && value ? value : undefined;
