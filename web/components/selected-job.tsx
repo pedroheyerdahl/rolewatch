@@ -2,7 +2,7 @@ import { Popup } from './popup';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { apiQuery } from '../lib/api-client';
-import { JobDate, JobFacts, StatusBadge } from './job-card';
+import { JobDate, JobFacts, jobLocationLabel, StatusBadge } from './job-card';
 import { restoreReasons, skipReasons } from '../lib/screening-reasons';
 import { WorkspaceIcon } from './workspace-icon';
 import {
@@ -288,6 +288,8 @@ function JobPanel({
   const roleLevel = job.role_level;
   const locationSource =
     inInbox && job.location_source === job.posting_url ? null : job.location_source;
+  const locationSummarized = !!job.location && jobLocationLabel(job) !== job.location;
+  const showFullLocation = !inInbox || locationSummarized;
   const closingOutcome = isClosedApplication(job.status) ? job.status : null;
   const statuses = STATUSES.filter(
     (status) => status !== SKIPPED || unacted || job.status === status,
@@ -422,7 +424,7 @@ function JobPanel({
         </WorkspaceDialog>
       )}
       <h2>{job.title}</h2>
-      {applicationView ? (
+      {applicationView && !locationSummarized ? (
         <div className="job-detail-meta">
           <JobDate job={job} />
         </div>
@@ -591,16 +593,16 @@ function JobPanel({
           ))}
         </details>
       )}
-      {(!inInbox || locationSource || job.hq_evidence) && (
-        <details className="posting" open={!inInbox}>
+      {(showFullLocation || locationSource || job.hq_evidence) && (
+        <details className="posting" open={!inInbox && !locationSummarized}>
           <summary>{inInbox ? 'Location evidence' : 'Location and compensation'}</summary>
           <dl className="posting-facts">
-            {(!inInbox || locationSource) && (
+            {(showFullLocation || locationSource) && (
               <>
                 <dt>{applicationView ? 'Location' : 'Work location'}</dt>
                 <dd>
-                  {!inInbox && (job.location || 'Location unclear')}
-                  {!inInbox && locationSource && ' '}
+                  {showFullLocation && (job.location || 'Location unclear')}
+                  {showFullLocation && locationSource && ' '}
                   {locationSource && (
                     <a
                       href={locationSource}
