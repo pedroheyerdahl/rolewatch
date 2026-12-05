@@ -8,7 +8,7 @@ Rolewatch is an AI job search app. Upload your CV to autofill your profile, then
 
 Workspace access is invite-only during the pilot.
 
-![The Rolewatch inbox showing two example roles and the evidence behind a recommended match](web/public/landing/management-light-desktop.webp)
+![The Rolewatch inbox showing two example roles and the evidence behind a recommended match](docs/rolewatch-inbox.webp)
 
 The inbox puts the shortlist beside the job details, so you can see why a role matched, open the original posting, and decide whether to apply. [Design notes](DESIGN.md)
 
