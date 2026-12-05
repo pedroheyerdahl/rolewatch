@@ -167,6 +167,23 @@ def test_open_signup_stops_at_the_workspace_cap(pilot_client, token, monkeypatch
         assert sign_in(name) == (200 if status == 200 else 403)
 
 
+def test_blocking_a_workspace_frees_a_signup_seat(pilot_client, token, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "false")
+    monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "2")
+    store.allow_workspace_email("alice@example.test")
+    assert pilot_client.get("/api/session", headers=token()).status_code == 200
+    assert pilot_client.get("/api/session", headers=token("user_bob", "bob@example.test")).status_code == 200
+
+    chris = token("user_chris", "chris@example.test")
+    assert pilot_client.get("/api/session", headers=chris).status_code == 409
+    bob_id = store.workspace_id_for_subject("user_bob")
+    assert pilot_client.patch(f"/api/admin/workspaces/{bob_id}", headers=token(),
+                              json={"blocked": True, "reason": "Pilot abuse"}).status_code == 200
+    # The blocked seat is reclaimed, so a new account can take its place.
+    assert pilot_client.get("/api/session", headers=chris).status_code == 200
+
+
 def test_worker_retries_one_email_for_a_new_invite_request(pilot_client, token, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     monkeypatch.setenv("RESEND_API_KEY", "test-key")

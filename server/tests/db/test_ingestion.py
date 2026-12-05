@@ -13,6 +13,7 @@ from rolewatch import discovery_leads, worker
 from rolewatch.boards import ats_lead, posting_key, workday
 from rolewatch.migrations import schema_v17
 from rolewatch.store import (
+    MAX_POSTING_DESCRIPTION_CHARS,
     digest, enqueue_run, ingest_posting, posting_id, record_absences, record_presence, record_status, review_fingerprint, version_posting,
 )
 
@@ -1547,3 +1548,15 @@ def test_separate_listed_reposts_stay_separate_across_board_batches(search_stack
                              WHERE s.source_id=%s AND s.on_board ORDER BY j.url""", (board["id"],)).fetchall()
     assert [row["url"] for row in listed] == [posting["url"] for posting in postings]
     assert len({row["id"] for row in listed}) == 2
+
+
+def test_oversized_posting_description_is_truncated_before_screening(conn, profile):
+    run_id = enqueue_run(conn, "live")
+    posting = {**POSTING, "description": "Own production agent workflows. " + "x" * 200_000}
+    assert version_posting(conn, posting, profile, run_id)
+    stored = conn.execute("SELECT current_version, posting->>'description' AS description FROM jobs WHERE id=%s",
+                          (posting_id(posting),)).fetchone()
+    assert len(stored["description"]) == MAX_POSTING_DESCRIPTION_CHARS
+    envelope = conn.execute("SELECT input FROM assessments WHERE version=%s",
+                            (stored["current_version"],)).fetchone()["input"]
+    assert len(envelope["posting"]["description"]) == MAX_POSTING_DESCRIPTION_CHARS
