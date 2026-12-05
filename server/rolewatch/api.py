@@ -22,7 +22,8 @@ from .telemetry import EXA_QUOTA_ERROR, JEV_QUOTA_ERROR, OPENAI_QUOTA_ERROR, con
 from . import application_stats, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, workos_config
 from .boards import watchable_board
-from .config import ai_engine, invite_only_enabled, model_configured, open_signup_cap, pilot_enabled, provider_call_limit, validate_pilot_limits
+from .config import (invite_only_enabled, model_configured, open_signup_cap, paid_providers,
+                     pilot_enabled, provider_call_limit, screening_engine, validate_pilot_limits)
 from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
@@ -385,7 +386,7 @@ def job_filters(status: list[str] = Query(default=[]),
     if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
                          "Closed", "Assessment unavailable") for value in status):
         raise HTTPException(422, "Unknown job status")
-    default_sort = "newest" if queue == "review" and ai_engine() == "jev" else "recommended"
+    default_sort = "newest" if queue == "review" and screening_engine() == "jev" else "recommended"
     if queue == "review" and default_view:
         sort = default_sort
         shortlist = sort == "recommended"
@@ -789,7 +790,7 @@ def analyze_application_skills(days: application_stats.Days = "90"):
 
 @app.post("/api/runs", status_code=202)
 def run(request: RunRequest):
-    if ai_engine() == "openai" and not model_configured():
+    if screening_engine() == "openai" and not model_configured():
         raise HTTPException(503, "Set OPENAI_API_KEY to run a search.")
     with db() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(111917)")
@@ -1008,16 +1009,14 @@ def admin_workspaces(request: Request):
             WHERE {PENDING_INVITE_REQUEST}
             ORDER BY r.requested_at, r.email
         """).fetchall()
-    engine = ai_engine()
     return {
         "workspaces": workspaces,
         "invite_requests": invite_requests,
         "invite_only": invite_only_enabled(),
-        "ai_engine": engine,
         "workspace_limit": open_signup_cap(),
         "invitations": pending_invitations,
         "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}
-                      for provider in (("openai", "exa", "jev") if engine == "jev" else ("openai", "exa"))},
+                      for provider in paid_providers()},
     }
 
 
@@ -1362,9 +1361,6 @@ def preview_resume(text: str, filename: str):
 
 @app.post("/api/profile/resume/preview")
 async def create_resume_preview(request: Request):
-    if ai_engine() == "jev":
-        request.state.reason = "model_unconfigured"
-        raise HTTPException(503, "Résumé autofill is unavailable. Add your experience manually in Profile.")
     content_type = request.headers.get("content-type", "").split(";")[0]
     docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     if content_type not in ("application/pdf", docx, "text/plain"):

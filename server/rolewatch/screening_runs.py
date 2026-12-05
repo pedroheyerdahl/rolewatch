@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from .config import DAILY_RUN_RECHECK_CALLS, ai_engine
+from .config import DAILY_RUN_RECHECK_CALLS, screening_engine
 from .paid_usage import (ACCOUNT_SCREENING, LEGACY_SCREENING_LIMITS, LIFETIME_RESERVATION_PENDING,
                          RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit)
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, NOT_BLOCKED, OPEN, QUESTION_FACT_ID
@@ -213,7 +213,7 @@ def start_final_attempt(conn, task):
 
 def recover_work(conn):
     runs = conn.execute("UPDATE runs SET state='queued' WHERE state='running'").rowcount
-    inactive_provider = "openai" if ai_engine() == "jev" else "jev"
+    inactive_provider = "openai" if screening_engine() == "jev" else "jev"
     inactive_billing = OPENAI_QUOTA_ERROR if inactive_provider == "openai" else JEV_QUOTA_ERROR
     resumed_runs = conn.execute("""UPDATE runs SET state='screening',error=NULL
                                    WHERE state='paused' AND error=%s RETURNING id""", (inactive_billing,))

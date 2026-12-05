@@ -23,17 +23,19 @@ def test_railway_requires_workos_mode(monkeypatch):
     ("openai", "false", "", "EXA"),
     ("openai", "true", "2", "EXA"),
     ("jev", "false", "", "JEV"),
+    ("jev", "false", "", "OPENAI"),
 ])
 def test_open_signup_and_capped_pilots_require_shared_provider_limits(monkeypatch, engine, invite_only, cap, missing_limit):
     monkeypatch.setenv("ROLEWATCH_AI_ENGINE", engine)
     monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", invite_only)
     monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", cap)
-    monkeypatch.setenv(f"ROLEWATCH_{engine.upper()}_DAILY_CALL_LIMIT", "100")
+    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "100")
+    monkeypatch.setenv("ROLEWATCH_JEV_DAILY_CALL_LIMIT", "100")
     monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "100")
     variable = f"ROLEWATCH_{missing_limit}_DAILY_CALL_LIMIT"
     monkeypatch.delenv(variable)
 
-    with pytest.raises(RuntimeError, match="and Exa daily call limits"):
+    with pytest.raises(RuntimeError, match=variable):
         validate_pilot_limits()
 
     monkeypatch.setenv(variable, "100")

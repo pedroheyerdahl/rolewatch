@@ -23,7 +23,7 @@ from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key
                      structured_source_facts, validate_source, with_greenhouse_pay)
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
-from .config import (DAILY_SCREENING_CALLS, JEV_MODEL, SEARCH_MODEL, admin_screening_call_limit, admin_subject, ai_engine,
+from .config import (DAILY_SCREENING_CALLS, JEV_MODEL, SEARCH_MODEL, admin_screening_call_limit, admin_subject, screening_engine,
                      invite_only_enabled, open_signup_cap)
 from .criteria import criteria_from, screening_criteria, search_setup_error
 from .migrations import schema_v5, schema_v7, schema_v17, schema_v21, schema_v25
@@ -936,7 +936,7 @@ def assessment_version(posting, profile, policy):
 
 
 def screening_policy():
-    return f"{POLICY}:{JEV_MODEL}" if ai_engine() == "jev" else POLICY
+    return f"{POLICY}:{JEV_MODEL}" if screening_engine() == "jev" else POLICY
 
 
 def queue_assessment(conn, version, job_id, run_id, envelope):

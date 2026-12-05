@@ -33,7 +33,7 @@ def invite_only_enabled() -> bool:
     return value == "true"
 
 
-def ai_engine():
+def screening_engine():
     engine = os.getenv("ROLEWATCH_AI_ENGINE", "openai")
     if engine not in ("openai", "jev"):
         raise RuntimeError("ROLEWATCH_AI_ENGINE must be openai or jev")
@@ -41,7 +41,7 @@ def ai_engine():
 
 
 def model_configured():
-    return ai_engine() == "openai" and bool(os.getenv("OPENAI_API_KEY", "").strip())
+    return bool(os.getenv("OPENAI_API_KEY", "").strip())
 
 
 def jev_api_key():
@@ -85,11 +85,14 @@ def provider_call_limit(provider):
     return positive_limit(f"ROLEWATCH_{provider.upper()}_DAILY_CALL_LIMIT")
 
 
+def paid_providers():
+    return ("openai", "exa", "jev") if screening_engine() == "jev" else ("openai", "exa")
+
+
 def validate_pilot_limits():
     admin_screening_call_limit()
-    engine = ai_engine()
-    limits = [provider_call_limit(provider) for provider in (engine, "exa")]
+    missing = [f"ROLEWATCH_{provider.upper()}_DAILY_CALL_LIMIT"
+               for provider in paid_providers() if provider_call_limit(provider) is None]
     cap = open_signup_cap()
-    if (not invite_only_enabled() or cap is not None) and None in limits:
-        name = "OpenAI" if engine == "openai" else "Jev"
-        raise RuntimeError(f"Open signup and workspace caps require both {name} and Exa daily call limits")
+    if (not invite_only_enabled() or cap is not None) and missing:
+        raise RuntimeError(f"Open signup and workspace caps require {', '.join(missing)}")

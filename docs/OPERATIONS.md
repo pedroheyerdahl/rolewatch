@@ -8,8 +8,8 @@ Run hosted application commands inside the Railway environment.
 | --- | --- |
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
 | API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
-| API, worker | `ROLEWATCH_AI_ENGINE` selects `openai` (default) or `jev` |
-| API, worker | `OPENAI_API_KEY` for OpenAI mode |
+| API, worker | `ROLEWATCH_AI_ENGINE` selects `openai` (default) or `jev` for screening |
+| API, worker | `OPENAI_API_KEY` for OpenAI-backed features in either screening mode |
 | Worker | `AI_GATEWAY_API_KEY` for Jev mode and operator replays |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
@@ -103,13 +103,13 @@ A block denies workspace access and stops new paid requests. Requests already
 reserved may finish. Unblocking restores access and allows queued work to resume.
 
 Before opening signup, set matching positive values on the API and worker for
-`ROLEWATCH_EXA_DAILY_CALL_LIMIT` and the active engine's limit,
-`ROLEWATCH_OPENAI_DAILY_CALL_LIMIT` or `ROLEWATCH_JEV_DAILY_CALL_LIMIT`. Both
-services check these limits at startup. To cap total
+`ROLEWATCH_EXA_DAILY_CALL_LIMIT` and `ROLEWATCH_OPENAI_DAILY_CALL_LIMIT`. When
+using Jev screening, also set `ROLEWATCH_JEV_DAILY_CALL_LIMIT` on both services.
+Both services check these limits at startup. To cap total
 workspaces in either mode, set
 `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive value on the API and
-worker. The cap includes existing workspaces and also requires both provider
-limits.
+worker. The cap includes existing workspaces and also requires the provider
+limits above.
 
 The standard screening allowance is 2,500 model calls per workspace per UTC
 day. A job can use more than one call. To give the admin workspace a higher
@@ -155,19 +155,15 @@ outside this ledger.
 
 Set `ROLEWATCH_AI_ENGINE=jev` on the API and worker to use Jev for title triage
 and full posting screening. Set `AI_GATEWAY_API_KEY` on the worker and configure
-the Jev call limit for hosted open signup before switching. Once both services
-are running in Jev mode, direct OpenAI requests are disabled even if the key is
-still present. Keep the key and its call limit configured to switch back with
-`ROLEWATCH_AI_ENGINE=openai` on both services. When the worker starts, it
-releases saved billing and daily-limit holds from the
-previous provider. Manual pauses and the workspace-wide screening budget still apply.
+the Jev call limit for hosted open signup. Keep `OPENAI_API_KEY` and the OpenAI
+call limit for adaptive discovery, Jobgether, preferred-employer search,
+custom page verification, résumé autofill, work suggestions, and application
+skill analysis.
 
-Jev mode continues watched-board collection and Hacker News ATS leads. It pauses
-the OpenAI-backed search planner, including Jobgether discovery, as well as preferred
-employer search and custom page extraction. Résumé autofill, work suggestions, and
-application skill analysis pause. Manual profile and preference editing stay
-available. The inbox opens to **All jobs** by default in Jev mode so listings
-with unresolved qualifications remain easy to find.
+Set `ROLEWATCH_AI_ENGINE=openai` on both services to switch screening back.
+Worker startup releases screening holds from the previous provider and
+preserves manual pauses and workspace-wide budgets. With Jev screening, the
+inbox opens to **All jobs** so openings with unresolved qualifications are visible.
 
 ### Review Jev shadow comparisons
 

@@ -8,23 +8,6 @@ import pytest
 from rolewatch import jev, paid_usage, worker
 
 
-def test_jev_mode_blocks_direct_openai_and_can_be_reversed(monkeypatch):
-    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
-    monkeypatch.setenv("OPENAI_API_KEY", "retained-key")
-    monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: pytest.fail("Unexpected OpenAI reservation"))
-    with pytest.raises(RuntimeError, match="Direct OpenAI requests are disabled"):
-        paid_usage.invoke_openai(None, "Prompt", "Payload")
-
-    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "openai")
-    monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: None)
-
-    class Model:
-        def invoke(self, messages):
-            return messages[-1]
-
-    assert paid_usage.invoke_openai(Model(), "Prompt", "Payload") == ("human", "Payload")
-
-
 @pytest.mark.parametrize("hit_limit", [False, True])
 def test_jev_mode_uses_jev_for_watched_titles(monkeypatch, hit_limit):
     monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")

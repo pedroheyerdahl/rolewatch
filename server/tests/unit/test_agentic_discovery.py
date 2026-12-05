@@ -33,6 +33,7 @@ def test_feedback_queries_require_observed_ids_and_run_one_at_a_time():
 
 
 def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
     import json
     from contextlib import nullcontext
     from types import SimpleNamespace

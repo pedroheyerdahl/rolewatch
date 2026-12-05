@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 from . import jev, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import SEARCH_MODEL, admin_subject, ai_engine, jev_api_key, model_configured, pilot_enabled, validate_pilot_limits
+from .config import SEARCH_MODEL, admin_subject, screening_engine, jev_api_key, model_configured, pilot_enabled, validate_pilot_limits
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
@@ -49,7 +49,7 @@ SCREENING_GRAPH = build_graph()
 
 
 def board_title_filter(source, brief):
-    use_jev = ai_engine() == "jev"
+    use_jev = screening_engine() == "jev"
     context_key = digest([jev.MODEL, jev.TITLE_INSTRUCTIONS, brief] if use_jev else [SEARCH_MODEL, TITLE_TRIAGE_PROMPT, brief])
     saved = source["title_triage"] or {}
     decisions = dict(saved["titles"]) if saved.get("context") == context_key else {}
@@ -332,7 +332,7 @@ def process_run(run):
 
 
 def process_assessment(task, graph):
-    if ai_engine() == "jev":
+    if screening_engine() == "jev":
         saved = task["input"]
         data = jev.assess_posting(saved["posting"], saved["profile"], jev_api_key())
         data.setdefault("screening_stage", "assessment")
@@ -627,7 +627,7 @@ class PilotDispatcher:
 
 
 def main():
-    if ai_engine() == "jev":
+    if screening_engine() == "jev":
         if not jev_api_key():
             raise SystemExit("Set AI_GATEWAY_API_KEY to start the Rolewatch worker in Jev mode.")
     elif not model_configured():

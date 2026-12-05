@@ -64,6 +64,7 @@ def test_flow_uses_current_application_history_and_keeps_undated_imports(conn, a
 
 
 def test_skill_report_keeps_verified_results_and_retries_only_pending_postings(conn, api_client, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
     facts = [{"id": "python", "text": "Built Python ingestion tools."},
              {"id": "k8s", "text": "Deployed internal tools with Kubernetes."}]
     store.save_profile(conn, {"facts": facts, "languages": []})

@@ -15,7 +15,7 @@ from langchain_core.runnables import ConfigurableField
 from openai import ContentFilterFinishReasonError
 from psycopg import sql
 
-from .config import admin_subject, ai_engine, open_signup_cap, provider_call_limit
+from .config import admin_subject, open_signup_cap, provider_call_limit
 from .store import WorkspaceBlocked, current_workspace_id, db
 from .telemetry import LIFETIME_BUDGET_ERROR, event
 
@@ -170,8 +170,6 @@ def structured_model(name, schema, prompt, *, timeout=35, include_raw=False, rea
 
 
 def invoke_openai(model, prompt: str, payload: str | dict):
-    if ai_engine() != "openai":
-        raise RuntimeError("Direct OpenAI requests are disabled in Jev mode.")
     content = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     messages = [("system", prompt), ("human", content)]
     # Text tokenizers cannot emit more body tokens than UTF-8 bytes. Allow for the schema and message framing.
