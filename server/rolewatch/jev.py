@@ -17,7 +17,7 @@ from .criteria import PRIMARY_WORK_RULES, TITLE_REVIEW_RULES
 from .graph import (WORK_OPTIONS_RULES, Eligibility, EmployerFinding, PayFinding, PreferenceConflict,
                     RequirementConflict, RoleLevelFinding, ScreeningFindings, WorkOption,
                     apply_primary_work, apply_screening_findings, eligibility_result, facts_gate, mentions_skill,
-                    posting_sources, result, screening_context)
+                    posting_sources, result, screening_call_guard, screening_context)
 from .screening_facts import quoted_pay_terms
 from .source_http import build_request, read_response
 from .store import bind_workspace, db
@@ -71,6 +71,8 @@ def evaluate(state, questions, key):
         "questions": questions,
     })
     request.add_unredirected_header("Authorization", f"Bearer {key}")
+    if guard := screening_call_guard.get():
+        guard()
     response = json.loads(read_response(request, TIMEOUT))
     answers = response.get("answers") if isinstance(response, dict) else None
     if not isinstance(answers, dict) or any(not isinstance(answers.get(name), dict) for name in questions):

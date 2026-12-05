@@ -66,18 +66,54 @@ Zero means no provider usage or cost. JSON `null` means a value is unavailable,
 including total cost for cases that used a provider. Usage can be partial when
 a call fails or a provider omits usage.
 
-With `OPENAI_API_KEY` set, run the location and role-level regression cases against the configured
-screening model. This makes paid model calls and needs no database.
+## Screening evaluation panel
+
+For a reviewed change to screening rules, prompts, model inputs, or model choice,
+run the [fixture panel](../server/tests/fixtures/screening_eval.json) against the base
+and candidate commits. It uses synthetic postings and profiles and makes no
+workspace or Exa requests. Use an evaluation key and run from the repository root.
+
+```sh
+# Run on the base commit, or download its report.json from the Model regression run.
+uv run --locked --python 3.12 --directory server python -m rolewatch.matcher_replay \
+  --fixtures tests/fixtures/screening_eval.json > baseline.json
+
+# Run on the reviewed candidate branch.
+uv run --locked --python 3.12 --directory server python -m rolewatch.matcher_replay \
+  --fixtures tests/fixtures/screening_eval.json --baseline "$PWD/baseline.json" \
+  --markdown "$PWD/screening-eval.md" > candidate.json
+```
+
+Set `OPENAI_API_KEY` for live screening or set `AI_GATEWAY_API_KEY` and add
+`--engine jev` for Jev. Both paths use the same panel. Each run caps provider
+attempts at 120 by default, including failed calls and confirmations. Use
+`--max-calls` to set a different cap. Results record the commit, model, policy,
+and panel digest. When changing fixtures, pass the same revised panel to both
+runs using an absolute `--fixtures` path. The base revision needs to support
+the fixture replay command before it can produce a baseline.
+
+Review new false drops, missed confirmed conflicts, and changed evidence checks.
+Each exclusion fixture lists the evidence it must cite. Every evidence group
+needs a match, and each group can list alternative excerpts. A comparison can
+report improvement only when at least one case goes from failing to passing.
+The report marks incomplete comparisons as **inconclusive** and exits with
+status 2. This includes provider failures and exhausted call budgets. A completed
+paid run is advisory. Use the case IDs to inspect disagreements and add verified
+failures to the panel. Keep private production postings and profiles out of the
+repository and keep cases used for tuning out of a separate holdout comparison.
+
+The **Model regression** workflow runs the panel on demand on trusted `main`.
+It publishes the scorecard in the Actions summary and retains the JSON report.
+Restrict the `model-regression` environment to `main` and use environment secrets
+`ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY` for live screening and
+`ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY` for Jev.
+
+Choose `prompt-tests` to run the targeted live prompt tests in the same workflow,
+or run them locally with `OPENAI_API_KEY`. They make paid model calls and need no database.
 
 ```sh
 ROLEWATCH_TEST_LIVE_MODEL=1 uv run --locked --python 3.12 --directory server python -m pytest -q tests/model
 ```
-
-The GitHub Actions workflow runs on demand. Restrict the `model-regression`
-environment to `main` and store `ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY`
-exclusively as an environment secret. Select `main` under **Actions → Model
-regression → Run workflow**. Each run makes paid model calls. Use the local
-command above to verify a reviewed PR branch before merging.
 
 ## Regenerate the README diagram
 

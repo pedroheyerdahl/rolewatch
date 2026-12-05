@@ -763,12 +763,13 @@ def check_eligibility(state: State):
     return {**updates, **{key: state.get(key, 0) + count for key, count in usage.items()}}
 
 
-def build_graph():
+def build_graph(*, allow_research=True):
     graph = StateGraph(State)
     for fn in (gate, assess, check_eligibility):
         graph.add_node(fn.__name__, fn)
     graph.add_edge(START, "gate")
-    graph.add_conditional_edges("assess", needs_research, {True: "check_eligibility", False: END})
+    graph.add_conditional_edges("assess", lambda state: allow_research and needs_research(state),
+                                {True: "check_eligibility", False: END})
     graph.add_edge("check_eligibility", END)
     return graph.compile()
 

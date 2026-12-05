@@ -1,5 +1,6 @@
 import json
 from io import StringIO
+from pathlib import Path
 
 import pytest
 from langchain_core.exceptions import ModelRefusalError
@@ -126,3 +127,114 @@ def test_replay_pairs_pay_exclusions_without_provider_calls(monkeypatch, legacy)
     assert item["input_digest"] == matcher_replay.digest(row["input"]) == original_digest
     assert item["usage"] == {"model_calls": 0, "input_tokens": 0, "output_tokens": 0}
     assert item["cost_usd"] == 0
+
+
+def test_fixture_cli_reports_partial_comparisons_as_inconclusive(monkeypatch, tmp_path, capsys):
+    fixture = tmp_path / "panel.json"
+    markdown = tmp_path / "summary.md"
+    duty = "Own production data pipelines."
+    fixture.write_text(json.dumps({"version": "test-v1", "profiles": {"data": DEMO_PROFILE}, "cases": [
+        {"id": case, "profile": "data", "posting": {"title": "Data Engineer", "description": duty},
+         "expected": {"outcome": "visible"}} for case in ("first", "second")
+    ]}))
+    reply = {"outcome": "needs_review", "reason": "The role owns production data pipelines.", "primary_work": "target",
+             "requirements_fit": "unknown", "central_duty": duty, "evidence": [], "uncertainties": [],
+             "eligibility": {"employer": {"country": None, "quote": None, "source": None}}}
+    monkeypatch.setattr(matcher_replay, "model_configured", lambda: True)
+    monkeypatch.setattr(matcher_replay, "db", lambda: pytest.fail("Fixture replay opened the database"))
+    monkeypatch.setattr(graph, "exa_configured", lambda: True)
+    monkeypatch.setattr(graph, "research", lambda *args, **kw: pytest.fail("Fixture replay searched the web"))
+    monkeypatch.setattr(graph, "structured_model", lambda *args, **kw: object())
+    monkeypatch.setattr(graph, "invoke_openai", lambda *args: {"parsed": reply, "raw": None})
+    args = ["matcher_replay", "--fixtures", str(fixture), "--markdown", str(markdown)]
+    monkeypatch.setattr("sys.argv", args)
+    assert matcher_replay.main() == 0
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(capsys.readouterr().out)
+    assert json.loads(baseline.read_text())["evaluation"]["verdict"] == "complete"
+
+    monkeypatch.setattr("sys.argv", [*args, "--baseline", str(baseline), "--max-calls", "1"])
+    assert matcher_replay.main() == 2
+    candidate = json.loads(capsys.readouterr().out)
+    assert candidate["evaluation"]["verdict"] == "inconclusive"
+    assert candidate["evaluation"]["model_attempts"] == 1
+    assert candidate["items"][1]["error"] == "call_budget_exhausted"
+    assert set(candidate["comparison"]["summary"]) == {"case_count", "comparable", "unavailable", "by_status"}
+    assert "1/2" in markdown.read_text()
+
+    fixture.write_text(fixture.read_text().replace("test-v1", "test-v2"))
+    monkeypatch.setattr(matcher_replay, "replay", lambda *args, **kw: pytest.fail("Changed panel made provider calls"))
+    with pytest.raises(SystemExit, match="2"):
+        matcher_replay.main()
+    assert "Baseline fixture panel differs" in capsys.readouterr().err
+
+
+def test_fixture_comparison_flags_a_new_false_drop_even_when_a_conflict_is_fixed():
+    row = {"original_queue": None, "input_digest": "same", "model_attempts": 1, "elapsed_ms": 1}
+    before = [
+        {**row, "version": "keep", "label": "consider", "current": "strong", "expected": {"outcome": "visible"}},
+        {**row, "version": "conflict", "label": "skip", "current": "strong", "expected": {"outcome": "excluded"}},
+    ]
+    after = [{**item, "current": "excluded"} for item in before]
+    baseline = matcher_replay.index_cases(before)
+    comparison = matcher_replay.compare_replays(baseline, matcher_replay.index_cases(after))
+    score = matcher_replay.fixture_evaluation(after, baseline, comparison)
+    assert score["verdict"] == "regressed"
+    assert score["new_false_drops"] == ["keep"]
+    assert score["fixed_checks"] == [("conflict", "outcome")]
+
+
+@pytest.mark.parametrize("supported", [False, True], ids=["unrelated-duty", "hiring-restriction"])
+def test_fixture_exclusions_require_the_right_evidence(monkeypatch, supported):
+    _, panel = matcher_replay.fixture_panel(Path(__file__).parents[1] / "fixtures/screening_eval.json")
+    row = next(case for case in panel if case["version"] == "remote-us-only")
+    duty = row["input"]["posting"]["description"].split(". ", 1)[0] + "."
+    restriction = "Remote applicants must live in the United States."
+    options = []
+
+    def reply(*_):
+        return {"raw": None, "parsed": {"outcome": "needs_review", "reason": "The role matches the search brief.",
+                "primary_work": "target", "requirements_fit": "unknown", "central_duty": duty,
+                "uncertainties": [], "evidence": [], "eligibility": {"work_options": options,
+                "employer": {"country": None, "quote": None, "source": None}}}}
+
+    monkeypatch.setattr(matcher_replay, "model_configured", lambda: True)
+    monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kw: object())
+    monkeypatch.setattr(graph, "invoke_openai", reply)
+    before, = matcher_replay.replay([row], max_calls=1)
+    options.append({"arrangement": "remote", "status": "excluded", "quote": restriction if supported else duty, "source": 0})
+    after, = matcher_replay.replay([row], max_calls=1)
+    assert after["current"] == "excluded"
+    baseline = matcher_replay.index_cases([before])
+    comparison = matcher_replay.compare_replays(baseline, matcher_replay.index_cases([after]))
+    score = matcher_replay.fixture_evaluation([after], baseline, comparison)
+    if supported:
+        assert score["verdict"] == "improved" and not score["failures"]
+    else:
+        assert score["verdict"] != "improved" and "evidence" in score["failures"][row["version"]]
+
+
+def test_fixture_cli_reuses_the_gateway_key_until_the_call_cap(monkeypatch, capsys):
+    from rolewatch import jev
+
+    panel = Path(__file__).parents[1] / "fixtures/screening_eval.json"
+    monkeypatch.setattr("sys.argv", ["matcher_replay", "--fixtures", str(panel), "--engine", "jev", "--max-calls", "2"])
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture-key")
+    monkeypatch.setattr(matcher_replay, "db", lambda: pytest.fail("Fixture replay opened the database"))
+
+    def respond(request, _timeout):
+        assert request.get_header("Authorization") == "Bearer fixture-key"
+        questions = json.loads(request.data)["questions"]
+        return json.dumps({"answers": {
+            name: {"probability": 0.0} if question["type"] == "boolean" else {
+                "choice": choice, "probabilities": {candidate: float(candidate == choice) for candidate in question["criteria"]}}
+            for name, question in questions.items()
+            for choice in ["no_evidence" if "no_evidence" in question.get("criteria", {}) else "ambiguous"]
+        }})
+
+    monkeypatch.setattr(jev, "read_response", respond)
+    assert matcher_replay.main() == 2
+    report = json.loads(capsys.readouterr().out)
+    assert [item["status"] for item in report["items"][:2]] == ["ok", "ok"]
+    assert report["items"][2]["error"] == "call_budget_exhausted"
+    assert report["evaluation"]["model_attempts"] == 2
