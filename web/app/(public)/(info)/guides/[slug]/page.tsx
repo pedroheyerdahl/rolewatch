@@ -122,6 +122,7 @@ export default async function RemoteJobGuide({ params, searchParams }: GuidePage
 
       <section aria-labelledby="before-applying">
         <h2 id="before-applying">{guide.checklistTitle}</h2>
+        <p>{guide.checklistIntro}</p>
         {guide.checks.map(({ title, detail }) => (
           <p key={title}>
             <strong>{title}.</strong> {detail}

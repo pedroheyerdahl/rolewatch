@@ -36,6 +36,7 @@ type GuideCopy = {
   examples: [string, string, string];
   examplesNote: string;
   checklistTitle: string;
+  checklistIntro: string;
   checks: { title: string; detail: string }[];
   searchTitle: string;
   search: string;
@@ -51,7 +52,7 @@ export const guideCopy = {
     description:
       'Learn how to check which countries a remote job accepts, read common location labels, and confirm working hours and how the employer can hire you.',
     intro:
-      'Start with the job on the employer’s careers site. Look for a list of eligible countries in the posting or application form. If the employer only says “remote,” confirm whether you can work permanently from the country where you live.',
+      'You can find a remote job that fits your experience and get as far as the application form before learning that the employer hires only in certain countries. To check earlier, start with the location on the employer’s own listing, then look for a list of eligible countries in the description or form. The wording in the location field is your first clue about whether you can do the job from where you live.',
     dateLabel: 'December 5, 2026',
     examplesTitle: 'What remote job location labels mean',
     labelHeading: 'Label',
@@ -63,6 +64,8 @@ export const guideCopy = {
     ],
     examplesNote: 'Examples checked on the guide date. Employers can update or close the postings.',
     checklistTitle: 'What to confirm before applying',
+    checklistIntro:
+      'If the listing appears to cover your country, check whether you could take the job from where you live. The posting may answer some of these questions, and you can ask the recruiter about anything it leaves open.',
     checks: [
       {
         title: 'Location',
@@ -80,9 +83,9 @@ export const guideCopy = {
     ],
     searchTitle: 'Where to search',
     search:
-      'Search with the job title and your country, region, or “remote worldwide.” Use the results to find employers, then verify each opening on the employer’s careers site.',
+      'To find more openings you could take from where you live, search for the job title together with your country, your region, or “remote worldwide.” Start with results that name a place where you can work, then open the employer’s listing to check the details.',
     product:
-      'Rolewatch searches for openings using your experience, location, and preferences. It shows what the employer says about where you can work and what still needs confirmation.',
+      'If you run the same search regularly, Rolewatch can find openings based on your experience, location, and preferences. For each match, it shows what the employer says about where you can work and what still needs confirmation.',
     productLink: 'See how Rolewatch works',
   },
   'pt-BR': {
@@ -92,7 +95,7 @@ export const guideCopy = {
     description:
       'Veja como identificar vagas remotas abertas ao Brasil, interpretar restrições de localização e confirmar se a empresa pode contratar você.',
     intro:
-      'Comece pelo anúncio no site da empresa. Procure a lista de países aceitos na descrição da vaga ou no formulário. Se o anúncio só disser “remoto”, confirme se você pode trabalhar permanentemente do Brasil.',
+      'Uma vaga remota pode combinar com a sua experiência, e só na hora de preencher o formulário você descobre que a empresa contrata em determinados países. Antes de preencher seus dados, confira o campo de localização no anúncio original. Ele dá a primeira pista, e a lista de países aceitos pode aparecer na descrição da vaga ou no próprio formulário.',
     dateLabel: '5 de dezembro de 2026',
     examplesTitle: 'Como ler a localização no anúncio',
     labelHeading: 'Rótulo',
@@ -105,6 +108,8 @@ export const guideCopy = {
     examplesNote:
       'Exemplos consultados na data do guia. As empresas podem atualizar ou encerrar os anúncios.',
     checklistTitle: 'O que confirmar antes de se candidatar',
+    checklistIntro:
+      'Se o anúncio indicar que a vaga aceita candidatos no Brasil, confira em que condições você poderia trabalhar daqui. Algumas respostas podem estar no anúncio. Leve as dúvidas que sobrarem à pessoa responsável pelo recrutamento.',
     checks: [
       {
         title: 'Residência',
@@ -122,9 +127,9 @@ export const guideCopy = {
     ],
     searchTitle: 'Onde buscar',
     search:
-      'Combine o cargo em inglês com termos como “remote Brazil”, “remote LATAM” e “remote worldwide”. Use os resultados para encontrar empresas e confira cada vaga no site oficial de carreiras.',
+      'Para encontrar mais vagas abertas a quem mora no Brasil, combine o cargo em inglês com “remote Brazil”, “remote LATAM” ou “remote worldwide”. Comece pelos resultados que mencionam o Brasil ou uma região que inclua o país e abra o anúncio no site da empresa para conferir os detalhes.',
     product:
-      'O Rolewatch usa sua localização, experiência e preferências para buscar vagas. Ele mostra o que a empresa informa sobre onde você pode trabalhar e o que ainda precisa ser confirmado.',
+      'Se você faz essa busca com frequência, o Rolewatch pode encontrar vagas com base na sua experiência, localização e preferências. Em cada vaga, ele mostra o que a empresa informa sobre onde você pode trabalhar e o que ainda precisa ser confirmado.',
     productLink: 'Conheça o Rolewatch',
   },
   es: {
@@ -134,7 +139,7 @@ export const guideCopy = {
     description:
       'Aprende a identificar ofertas remotas abiertas a Latinoamérica y a comprobar si una empresa puede contratarte en el país donde vives.',
     intro:
-      'Empieza por la oferta publicada en el sitio de la empresa. Busca la lista de países admitidos en el anuncio o en el formulario de postulación. Si la oferta solo dice “remoto”, confirma si puedes trabajar de forma permanente desde tu país.',
+      'Puede que encuentres una oferta remota que encaje con tu experiencia y solo al postularte descubras que la empresa limita la contratación a ciertos países. Antes de llenar el formulario, revisa el campo de ubicación en la oferta original. La descripción y las preguntas del formulario pueden precisar en qué países contrata la empresa.',
     dateLabel: '5 de diciembre de 2026',
     examplesTitle: 'Qué significan las etiquetas de ubicación',
     labelHeading: 'Etiqueta',
@@ -147,6 +152,8 @@ export const guideCopy = {
     examplesNote:
       'Ejemplos consultados en la fecha de la guía. Las empresas pueden actualizar o cerrar las ofertas.',
     checklistTitle: 'Qué confirmar antes de postularte',
+    checklistIntro:
+      'Si la oferta parece incluir tu país, comprueba en qué condiciones podrías trabajar desde allí. La propia oferta puede aclarar algunos puntos. Anota las dudas que queden para consultarlas con la persona encargada de la contratación.',
     checks: [
       {
         title: 'Residencia',
@@ -163,9 +170,9 @@ export const guideCopy = {
     ],
     searchTitle: 'Dónde buscar',
     search:
-      'Busca el nombre del puesto en inglés junto con el nombre de tu país, “remote LATAM” o “remote worldwide”. Usa los resultados para encontrar empresas y verifica cada oferta en su sitio oficial de empleo.',
+      'Para encontrar más puestos abiertos a candidatos de tu país, busca el nombre del puesto en inglés junto al del país o con términos como “remote LATAM” y “remote worldwide”. Empieza por los resultados que mencionen tu país o una región que lo incluya y abre la oferta en el sitio de la empresa para comprobar los detalles.',
     product:
-      'Rolewatch busca ofertas según tu experiencia, ubicación y preferencias. Te muestra lo que indica la empresa sobre dónde puedes trabajar y qué falta por confirmar.',
+      'Si haces esta búsqueda con frecuencia, Rolewatch puede encontrar ofertas que se ajusten a tu experiencia, ubicación y preferencias. En cada oferta, te muestra lo que indica la empresa sobre dónde puedes trabajar y qué falta por confirmar.',
     productLink: 'Conoce Rolewatch',
   },
 } satisfies Record<GuideLanguage, GuideCopy>;
