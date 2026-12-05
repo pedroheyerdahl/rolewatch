@@ -11,8 +11,9 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from .config import SEARCH_MODEL, exa_configured
 from .countries import COUNTRIES
-from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, RoleLevel, Term, WorkArrangement,
-                       criteria_from, employer_countries, quoted_pay_below_minimum, screening_criteria)
+from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, WORK_ARRANGEMENTS, RoleLevel, Term,
+                       WorkArrangement, allowed_work_arrangements, criteria_from, employer_countries,
+                       quoted_pay_below_minimum, screening_criteria)
 from .employer import research
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .resume import experience_fact_id, profile_facts
@@ -313,11 +314,13 @@ def work_option_evidence(option, sources, description):
 
 def eligibility_result(card, eligibility, criteria, sources, description, *, confirmed_location=None):
     residence = criteria.get("residence")
-    arrangements = criteria.get("work_arrangements", [])
+    arrangements = allowed_work_arrangements(criteria)
+    restricts_arrangements = len(arrangements) < len(WORK_ARRANGEMENTS)
     options = [(option, proof) for option in eligibility.work_options
-               if (option.arrangement is None or not arrangements or option.arrangement in arrangements)
+               if (option.arrangement is None or option.arrangement in arrangements)
                and (proof := work_option_evidence(option, sources, description))]
-    matching = [(option, proof) for option, proof in options if not arrangements or option.arrangement is not None]
+    matching = [(option, proof) for option, proof in options if option.arrangement is not None]
+    eligible_options = matching if restricts_arrangements else options
     remote, remote_proof = "unknown", None
     arrangement_closed = False
     conflict_proofs = []
@@ -325,7 +328,7 @@ def eligibility_result(card, eligibility, criteria, sources, description, *, con
                                 if option.arrangement is None and option.status == "excluded"), None)
     if confirmed_location is not None:
         remote, remote_proof = "eligible", confirmed_location.get("remote_evidence")
-    elif residence and (eligible := next((proof for option, proof in matching if option.status == "eligible"), None)):
+    elif residence and (eligible := next((proof for option, proof in eligible_options if option.status == "eligible"), None)):
         remote, remote_proof = "eligible", eligible
     elif residence and universal_exclusion:
         remote, remote_proof = "excluded", universal_exclusion
@@ -333,7 +336,7 @@ def eligibility_result(card, eligibility, criteria, sources, description, *, con
     elif not any(option.status == "unknown" for option, _ in matching):
         blocked = [(option, proof) for option, proof in matching
                    if option.status == "unavailable" or (residence and option.status == "excluded")]
-        if arrangements and set(arrangements) <= {option.arrangement for option, _ in blocked}:
+        if set(arrangements) <= {option.arrangement for option, _ in blocked}:
             arrangement_closed = all(option.status == "unavailable" for option, _ in blocked)
             conflict_proofs = [proof for _, proof in blocked]
             remote = "excluded"
@@ -357,7 +360,7 @@ def eligibility_result(card, eligibility, criteria, sources, description, *, con
 
     if remote == "excluded":
         reason = (ARRANGEMENT_CONFLICT_REASON if arrangement_closed else
-                  "The posting rules out work from your country of residence in your selected arrangements." if arrangements else
+                  "The posting rules out work from your country of residence in your selected arrangements." if restricts_arrangements else
                   "The posting rules out work from your country of residence.")
         return {**data, "outcome": "excluded", "screening_stage": "eligibility",
                 "reason": reason, "evidence": list({(proof["source_url"], proof["quote"]): proof
@@ -371,7 +374,7 @@ def eligibility_result(card, eligibility, criteria, sources, description, *, con
     if need_remote:
         uncertainties.append("Eligibility from your country of residence is unconfirmed." if residence
                              else "Set your country of residence to confirm location eligibility.")
-    if (need_remote and 0 < len(arrangements) < 3 and not matching
+    if (need_remote and restricts_arrangements and not matching
             and (not work_location or work_location["arrangement"] not in arrangements)):
         uncertainties.append("The posting does not confirm an option in your selected work arrangements.")
     if need_employer:
@@ -511,7 +514,7 @@ def screening_context(posting, profile):
         "workplace": posting.get("workplace"),
         "advertised_location": posting.get("location_evidence") or posting.get("location"),
         "published_pay": posting.get("salary"), "advertised_employment": posting.get("board_employment"),
-        "search_criteria": criteria, "work_arrangements": criteria["work_arrangements"],
+        "search_criteria": criteria, "work_arrangements": allowed_work_arrangements(criteria),
         "residence_country": COUNTRIES["names"].get(criteria["residence"]),
         "candidate_languages": profile.get("languages", []),
         "candidate_missing_skills": profile.get("missing_skills", []),
@@ -734,7 +737,7 @@ def check_eligibility(state: State):
         reply, usage = invoke_screening(
             Eligibility, ELIGIBILITY_PROMPT,
             {"title": posting["title"], "company": posting["company"], "residence_country": country,
-             "work_arrangements": criteria["work_arrangements"], "sources": sources},
+             "work_arrangements": allowed_work_arrangements(criteria), "sources": sources},
         )
         followup = Eligibility.model_validate(reply["parsed"])
         work_options = initial.work_options
@@ -793,7 +796,7 @@ def build_graph(checkpointer):
 
 # Screening model instructions
 
-WORK_OPTIONS_RULES = """Treat the selected work arrangements as alternatives. An empty selection allows any mode.
+WORK_OPTIONS_RULES = """Treat the allowed work arrangements as alternatives. An empty preference allows any mode.
 For each arrangement, tie the quoted hiring area to that exact mode and opening. A published
 applicant location establishes hiring geography. A worksite, office, pay market, or time-zone
 window alone leaves the hiring boundary unknown. A company-wide remote perk is context.
@@ -802,7 +805,7 @@ that mode explicitly rule it out. Use unavailable only when the description expr
 the mode, such as mandatory days in the office for remote. A hybrid label alone establishes
 neither an exclusive arrangement nor a hiring boundary. Use unknown when scope is unclear.
 Use a null arrangement only for a hiring boundary that applies to all options, or to report a
-supported option when there is no arrangement preference. Consider every option before
+supported option when all arrangements are allowed. Consider every option before
 reporting a role-wide exclusion. Use exact posting or first-party hiring evidence for this role."""
 
 ELIGIBILITY_PROMPT = f"""Assess where this exact opening can be worked.

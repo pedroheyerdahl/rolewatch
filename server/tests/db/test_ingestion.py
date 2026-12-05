@@ -1436,6 +1436,8 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     duty = "Build production data pipelines."
     remote = "Remote hiring is limited to the United States."
     hybrid = "Hybrid work is available in São Paulo, Brazil."
+    hybrid_canada = "Hybrid work is limited to Canada."
+    onsite_unavailable = "This opening does not offer on-site work."
     on_call = "Participate in the on-call rotation."
     azure = "Proficiency in using Azure Synapse Analytics is required."
     pay = "Analytics Engineer Level 2: USD 7,500 to USD 8,500 per month. Equity is available."
@@ -1449,6 +1451,7 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
                             "employer_locations": ["BR"], "salary_minimum": 108000, "pay_currency": "USD",
                             "avoid": ["Platform operations"], "avoid_required_duties": ["on-call"]}}
     for name, evidence in {"remote-scope": f"{remote} {hybrid}", "mandatory-duty": on_call,
+                           "all-arrangements": f"{remote}\n{hybrid_canada}\n{onsite_unavailable}",
                            "missing-skill": azure, "below-pay": f"{pay}\n{mixed_pay}\n{reversed_pay}", "unclear-hq": unclear_hq}.items():
         posting = {**POSTING, "key": f"fixture:jev:{name}", "url": f"https://jobs.example.com/{name}",
                    "company": name, "description": f"{duty}\n{evidence}"}
@@ -1460,7 +1463,7 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
                              "evidence": [{"quote": duty, "fact_ids": ["private"]}]}), posting_id(posting)))
     # Older assessments can predate the arrangement setting.
     conn.execute("""UPDATE assessments SET input=input #- '{profile,criteria,work_arrangements}'
-                    WHERE input#>>'{posting,url}' LIKE '%mandatory-duty'""")
+                    WHERE input#>>'{posting,company}' IN ('mandatory-duty', 'all-arrangements')""")
     conn.execute("INSERT INTO employer_exclusions(name) VALUES ('unclear-hq')")
 
     def respond(request, _timeout):
@@ -1473,13 +1476,18 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
         assert state["candidate_missing_skills"] == ["Azure"]
         assert "private candidate evidence" not in payload["state"]
         name = state["sources"][0]["url"].rsplit("/", 1)[1]
-        assert saved["work_arrangements"] == ([] if name == "mandatory-duty" else ["remote"])
+        assert saved["work_arrangements"] == ([] if name in ("mandatory-duty", "all-arrangements") else ["remote"])
         questions = payload["questions"]
         assert {"employment_type", "work_authorization"} <= questions.keys()
         passages = {text: key for key, text in state["passages"].items()}
         choices = {"work": "target_work", "work_quote": passages[duty]}
         if name == "remote-scope":
             choices.update(option_remote="excluded", option_remote_quote=passages[remote])
+        elif name == "all-arrangements":
+            assert {"option_remote", "option_hybrid", "option_onsite"} <= questions.keys()
+            choices.update(option_remote="excluded", option_remote_quote=passages[remote],
+                           option_hybrid="excluded", option_hybrid_quote=passages[hybrid_canada],
+                           option_onsite="unavailable", option_onsite_quote=passages[onsite_unavailable])
         elif name == "mandatory-duty":
             choices.update(work="ambiguous", required_duty="0", required_duty_quote=passages[on_call])
         elif name == "missing-skill":
@@ -1513,9 +1521,11 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     output = capsys.readouterr().out
     assert "private candidate evidence" not in output
     report = json.loads(output)["postings"]
-    assert (report["sampled"], report["scored"], report["failures"]) == (5, 5, [])
-    assert report["disagreements"]["screened_out"] == 4
-    assert {item["quote"] for row in report["decisions"] for item in row["jev"]["evidence"]} == {remote, on_call, azure, pay}
+    assert (report["sampled"], report["scored"], report["failures"]) == (6, 6, [])
+    assert report["disagreements"]["screened_out"] == 5
+    assert {item["quote"] for row in report["decisions"] for item in row["jev"]["evidence"]} == {
+        remote, hybrid_canada, onsite_unavailable, on_call, azure, pay,
+    }
     assert all([evidence["quote"] for evidence in row["current"]["evidence"]] == [duty] for row in report["decisions"])
 
 
