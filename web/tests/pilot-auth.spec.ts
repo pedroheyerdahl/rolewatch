@@ -104,6 +104,9 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
     'href',
     '/privacy',
   );
+  const email = await page.getByRole('textbox', { name: 'Email address' }).boundingBox();
+  const submit = await page.getByRole('button', { name: 'Submit request' }).boundingBox();
+  expect(submit!.y - (email!.y + email!.height)).toBeGreaterThanOrEqual(12);
   await page.goto('/auth/callback?code=untrusted&state=untrusted');
   await expect(page.getByRole('alert').filter({ hasText: 'couldn’t sign you in' })).toBeVisible();
   await page.goto('/sign-in?problem=invite');

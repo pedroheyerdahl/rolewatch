@@ -30,11 +30,6 @@ test('saves and reloads pay, work arrangements, and seniority levels', async ({ 
     });
   });
   await page.goto('/settings/search-preferences');
-  const tabs = page.getByRole('navigation', { name: 'Settings' });
-  const searchTargets = page.getByRole('heading', { name: 'Search targets' });
-  const tabBounds = await tabs.boundingBox();
-  const cardBounds = await searchTargets.locator('..').boundingBox();
-  expect(cardBounds!.y - (tabBounds!.y + tabBounds!.height)).toBeCloseTo(22);
   const levels = page.getByRole('group', { name: 'Seniority level' });
   const senior = levels.getByRole('checkbox', { name: 'Senior', exact: true });
   const staff = levels.getByRole('checkbox', { name: 'Staff / Principal' });
@@ -42,31 +37,27 @@ test('saves and reloads pay, work arrangements, and seniority levels', async ({ 
   await staff.check();
   await page.getByRole('checkbox', { name: 'Remote', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
-  await expect(page.getByRole('spinbutton', { name: 'Minimum pay' })).toHaveCount(0);
-  const targetPay = page.getByRole('spinbutton', { name: 'Target pay' });
   const minimumSlider = page.getByRole('slider', { name: 'Adjust minimum pay' });
-  const expandRange = page.getByRole('button', { name: 'Increase slider range' });
+  const maximumSlider = page.getByRole('slider', { name: 'Adjust maximum pay' });
   const save = page.getByRole('button', { name: 'Save search preferences' });
-  await expect(page.getByRole('slider')).toHaveCount(1);
-  await targetPay.press('Enter');
+  await expect(minimumSlider).toHaveValue('0');
+  await save.press('Enter');
   await saveStarted.promise;
   try {
     await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toBeDisabled();
-    await expect(targetPay).toBeFocused();
-    await expect(targetPay).not.toBeEditable();
     await expect(page.getByLabel('Pay currency')).toBeDisabled();
     await expect(page.getByLabel('Pay period')).toBeDisabled();
     await expect(minimumSlider).toBeDisabled();
-    await expect(expandRange).toBeDisabled();
+    await expect(maximumSlider).toBeDisabled();
   } finally {
     releaseSave.resolve();
   }
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
-  await expect(targetPay).toBeFocused();
   expect(saved?.work_arrangements).toEqual(['remote', 'hybrid']);
   expect(saved?.target_levels).toEqual(['senior', 'staff_principal']);
   expect(saved?.pay_currency).toBeNull();
   expect(saved?.salary_minimum).toBeNull();
+  expect(saved?.salary_target).toBeNull();
   await page.reload();
   await expect(senior).toBeChecked();
   await expect(staff).toBeChecked();
@@ -75,31 +66,44 @@ test('saves and reloads pay, work arrangements, and seniority levels', async ({ 
   await expect(page.getByRole('checkbox', { name: 'On-site', exact: true })).not.toBeChecked();
   await page.getByLabel('Pay currency').selectOption('VND');
   await page.getByLabel('Pay period').selectOption('monthly');
-  for (let expansion = 0; expansion < 3; expansion += 1) await expandRange.click();
-  for (let step = 0; step < 5; step += 1) await minimumSlider.press('PageUp');
-  await expect(minimumSlider).toHaveValue('180000000');
+  await minimumSlider.press('PageUp');
+  await expect(minimumSlider).toHaveValue('40000');
   await page.getByRole('checkbox', { name: 'On-site', exact: true }).check();
   await senior.uncheck();
   await staff.uncheck();
   await save.click();
   await expect.poll(() => saved?.pay_currency).toBe('VND');
-  expect(saved?.salary_minimum).toBe(180000000);
+  expect(saved?.salary_minimum).toBe(40000);
   expect(saved?.salary_target).toBeNull();
+  expect(saved?.pay_period).toBe('monthly');
   expect(saved?.work_arrangements).toEqual(['remote', 'hybrid', 'onsite']);
   expect(saved?.target_levels).toEqual([]);
   await page.reload();
-  await expect(targetPay).toHaveValue('');
-  await expect(minimumSlider).toHaveValue('180000000');
-  await minimumSlider.press('ArrowLeft');
-  await targetPay.fill('15000500');
-  await expect(minimumSlider).toHaveAttribute('max', '180006000');
+  await expect(maximumSlider).toHaveValue('100000');
+  await expect(minimumSlider).toHaveValue('40000');
+  await maximumSlider.press('End');
+  await expect(maximumSlider).toHaveValue('400000');
+  await maximumSlider.press('Home');
   await save.click();
-  await expect.poll(() => saved?.salary_minimum).toBe(179999999);
-  expect(saved?.salary_target).toBe(180006000);
-  await expect(minimumSlider).toBeEnabled();
-  await minimumSlider.press('Home');
+  await expect.poll(() => saved?.salary_target).toBe(40000);
+  expect(saved?.salary_minimum).toBe(40000);
+
+  saved = { ...saved, pay_period: 'annual', salary_minimum: 180000000, salary_target: 200000000 };
+  await page.reload();
+  await expect(page.getByText('180,000,000', { exact: false })).toBeVisible();
+  await expect(page.getByText('200,000,000', { exact: false })).toBeVisible();
+  await expect(page.getByRole('slider')).toHaveCount(0);
+  await page.getByRole('checkbox', { name: 'Remote', exact: true }).uncheck();
+  await save.click();
+  await expect(page.getByText('Search preferences saved.')).toBeVisible();
+  expect(saved?.salary_minimum).toBe(180000000);
+  expect(saved?.salary_target).toBe(200000000);
+  await page.getByRole('button', { name: 'Reset pay range' }).click();
+  await expect(minimumSlider).toHaveValue('0');
+  await expect(maximumSlider).toHaveValue('100000');
   await save.click();
   await expect.poll(() => saved?.salary_minimum).toBeNull();
+  expect(saved?.salary_target).toBeNull();
 });
 
 test('preferred employer drafts preserve additions and removals from other saves', async ({
@@ -178,10 +182,8 @@ test('suggested targets remain editable drafts until preferences are saved', asy
   const rows = await addButtons.evaluateAll((buttons) =>
     buttons.map((button) => button.getBoundingClientRect().y),
   );
-  expect(
-    Math.max(...rows) - Math.min(...rows),
-    'the search target Add buttons share a row',
-  ).toBeLessThanOrEqual(1);
+  expect(rows[0]).toBeLessThan(rows[1]);
+  expect(rows[1]).toBeLessThan(rows[2]);
   const save = page.getByRole('button', { name: 'Save search preferences' });
   await expect(page.getByRole('region', { name: 'Companies to avoid' })).toBeVisible();
   expect(

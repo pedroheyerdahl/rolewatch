@@ -112,7 +112,7 @@ export function SearchRuns() {
       <section className="runs-page">
         <div className="run-history-heading">
           <h2>Active</h2>
-          <Link className="button-link quiet" href="/settings/schedule">
+          <Link className="run-schedule-link" href="/settings/schedule">
             Manage schedule
           </Link>
         </div>

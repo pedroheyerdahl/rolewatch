@@ -267,15 +267,18 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
         first = store.enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='partial', created_at='2026-01-01' WHERE id=%s", (first,))
         store.enqueue_run(conn, "search")
+        conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
+              VALUES ('v1','private-job',%s,'complete','{}',%s)""",
+                     (first, Jsonb({'outcome': 'plausible'})))
     assert pilot_client.put("/api/jobs/private-job/application", headers=bob, json={"status": "Submitted"}).status_code == 200
     rows = {row["auth_subject"]: row for row in pilot_client.get(path, headers=alice).json()["workspaces"]}
     assert rows["user_alice"]["applications"] == 0
-    assert rows["user_alice"]["first_search"] is None
+    assert (rows["user_alice"]["searches"], rows["user_alice"]["matches"]) == (0, 0)
     row = rows["user_bob"]
     assert row["email"] == "bob@example.test"
     assert row["joined_at"] < row["last_activity_at"]
     assert row["applications"] == 2
-    assert (row["first_search"]["phase"], row["first_search"]["matches"]) == ("partial", 0)
+    assert (row["searches"], row["matches"]) == (2, 1)
     assert row["latest_search"]["phase"] == "queued"
     assert "Private title" not in str(rows)
     assert pilot_client.get("/api/runs/latest", headers=bob).status_code == 200

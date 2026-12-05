@@ -124,7 +124,11 @@ export function ResumeImport({
     resumeHeading.current?.focus();
   }
   return (
-    <section className="resume-import" aria-labelledby="resume-heading">
+    <section
+      className="resume-import"
+      aria-labelledby="resume-heading"
+      data-compact={(!guidedSetup && !!profile.resume && !selectedResume && !preview) || undefined}
+    >
       <h2 id="resume-heading" ref={resumeHeading} tabIndex={-1}>
         Résumé
       </h2>

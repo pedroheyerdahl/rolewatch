@@ -12,7 +12,7 @@ test('explores application flows and volume after changing the date range', asyn
     return route.fulfill({
       json: {
         applications: active + 1,
-        undated: 0,
+        undated: 2,
         interview_or_later: 1,
         offers: 0,
         outcomes: [
@@ -45,6 +45,7 @@ test('explores application flows and volume after changing the date range', asyn
   await report.click();
   await expect(report).toHaveAttribute('aria-current', 'page');
   const range = page.getByRole('combobox', { name: 'Application date range' });
+  await expect(range.locator('..')).toContainText('2 applications have no recorded date.');
   await range.selectOption('30');
   const flow = page.getByRole('region', { name: 'Application flow' });
   const rejected = flow.getByRole('button', { name: 'Rejected, 1 application' });
@@ -66,6 +67,9 @@ test('explores application flows and volume after changing the date range', asyn
   await chart.press('ArrowRight');
   await expect(count).toHaveText('1');
   await range.selectOption('all');
+  await expect(range.locator('..')).toContainText(
+    'Undated applications are excluded from the volume chart.',
+  );
   await expect(volume.getByText('Dec 2', { exact: true })).toBeVisible();
   await volume.locator('.stats-volume-bar').last().hover();
   await expect(count).toHaveText('1');

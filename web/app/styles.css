@@ -22,7 +22,6 @@
   --nav-current-surface: light-dark(#e8f3ec, #22382e);
   --nav-current-ink: light-dark(#174b38, #c4ead4);
   --nav-count-surface: light-dark(#d5ebdf, #30483c);
-  --job-selected-surface: light-dark(#edf6f0, #1e3128);
   --job-selected-line: light-dark(#58846b, #6caa8a);
   --chip-action-hover: light-dark(#d9ece1, #344d40);
   --evidence-line: light-dark(#87a996, #6e9a80);
@@ -282,26 +281,29 @@ textarea {
 }
 .public-info main {
   flex: 1;
-  width: min(100%, 68ch);
+  width: min(100%, 70ch);
   margin-inline: auto;
-  padding-block: clamp(28px, 7vw, 74px);
+  padding-block: clamp(36px, 7vw, 76px);
 }
 .public-info h1 {
-  margin: 0 0 16px;
-  font: 700 clamp(34px, 5vw, 52px)/1.08 var(--font-display);
+  margin: 0 0 18px;
+  font: 700 clamp(32px, 4vw, 46px)/1.08 var(--font-display);
   letter-spacing: -0.035em;
 }
 .public-info h2 {
   margin: 0 0 8px;
-  font: 700 22px/1.2 var(--font-display);
+  font: 600 20px/1.2 var(--font-display);
   letter-spacing: -0.02em;
 }
 .public-info p {
   margin: 0 0 10px;
   line-height: 1.65;
 }
+.public-info p + p {
+  margin-top: 12px;
+}
 .public-info main section {
-  margin-top: 28px;
+  margin-top: 32px;
 }
 .public-info main a {
   color: var(--accent);

@@ -49,7 +49,22 @@ test(
       'page',
     );
     await page.getByLabel('Frequency').selectOption('daily');
-    await page.getByLabel('Time zone').selectOption('Europe/Lisbon');
+    const zone = page.getByLabel(/^Time zone:/);
+    const zoneSearch = page.getByRole('searchbox', { name: 'Search time zones' });
+    const zoneResults = page.getByRole('group', { name: 'Time zones' });
+    await zone.press('Enter');
+    await expect(zoneSearch).toBeFocused();
+    expect(await zoneResults.evaluate((list) => list.clientHeight)).toBeLessThanOrEqual(220);
+    expect(await zoneResults.evaluate((list) => list.scrollHeight > list.clientHeight)).toBe(true);
+    await zoneSearch.press('Tab');
+    await expect(page.getByLabel('Time 1', { exact: true })).toBeFocused();
+    await expect(zoneSearch).toBeHidden();
+    await zone.press('Enter');
+    await zoneSearch.fill('Lisbon');
+    await zoneSearch.press('ArrowDown');
+    await expect(zoneResults.getByRole('button', { name: 'Europe/Lisbon' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(zone).toHaveText('Europe/Lisbon');
     await page.getByLabel('Time 1', { exact: true }).fill('09:00');
     await page.getByRole('button', { name: 'Add time' }).click();
     await page.getByLabel('Time 2', { exact: true }).fill('17:30');

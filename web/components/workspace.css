@@ -90,7 +90,7 @@
 .app-nav a[aria-current] {
   background: var(--nav-current-surface);
   color: var(--nav-current-ink);
-  font-weight: 700;
+  font-weight: 625;
 }
 .workspace-menu-trigger {
   display: none;
@@ -185,7 +185,11 @@ body:has(.workspace-drawer[open]) {
   flex-wrap: wrap;
 }
 .app-toolbar {
-  margin: 0 0 30px;
+  margin: 0 0 24px;
+}
+.app-toolbar h1 {
+  font-size: clamp(27px, 2.2vw, 34px);
+  font-weight: 650;
 }
 .workspace-tabs {
   display: flex;
@@ -366,14 +370,20 @@ body:has(.workspace-drawer[open]) {
 .runs-toolbar h1 {
   font-size: 32px;
 }
-.run-progress {
-  border-block: 1px solid var(--line);
+.runs-page {
+  padding: clamp(16px, 2vw, 24px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-frame);
+  background: var(--surface);
 }
 .run-progress + .run-progress {
-  border-block-start: 0;
+  border-top: 1px solid var(--line);
+}
+.run-entry {
+  border-radius: var(--radius-input);
 }
 .run-entry[open] {
-  background: var(--surface);
+  background: var(--sidebar);
 }
 .run-progress-head {
   display: grid;
@@ -382,6 +392,7 @@ body:has(.workspace-drawer[open]) {
   gap: 12px;
   min-height: 56px;
   padding: 8px 12px;
+  border-radius: var(--radius-input);
   cursor: pointer;
   list-style: none;
 }
@@ -411,12 +422,15 @@ body:has(.workspace-drawer[open]) {
 .run-heading {
   display: grid;
 }
+.run-heading strong {
+  font-weight: 600;
+}
 .run-kind {
   color: var(--muted);
   font-size: var(--text-meta);
 }
 .run-body {
-  padding: 0 12px 14px;
+  padding: 0 16px 18px;
 }
 .run-status-icon[data-phase='ready'] {
   color: var(--accent);
@@ -448,20 +462,24 @@ body:has(.workspace-drawer[open]) {
   gap: 8px;
   margin-top: 12px;
 }
+.run-controls button {
+  font-weight: 500;
+}
 .run-body > .button-link {
   margin-top: 12px;
 }
 .run-details {
   display: grid;
-  gap: 8px;
-  margin-top: 12px;
-  padding-top: 10px;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
   border-top: 1px solid var(--line);
 }
 .run-details dl {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr));
   gap: 8px 16px;
+  overflow-wrap: anywhere;
 }
 .run-details :is(dl, ul) {
   margin: 0;
@@ -487,11 +505,35 @@ body:has(.workspace-drawer[open]) {
   align-items: center;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 6px 12px;
-  margin-bottom: 8px;
+  gap: 10px 18px;
+  margin: 0 0 12px;
 }
 .run-history-label {
-  margin: 20px 0 6px;
+  margin: 28px 0 8px;
+}
+.run-history-heading h2,
+.run-history-label {
+  font-size: 17px;
+  font-weight: 600;
+}
+.run-schedule-link {
+  padding: 7px 0;
+  color: var(--accent);
+  font-size: var(--text-control);
+  text-decoration: none;
+}
+.run-schedule-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 600px) {
+  .runs-page {
+    padding: 14px;
+  }
+  .run-schedule-link {
+    min-height: 44px;
+    align-content: center;
+  }
 }
 .first-search {
   max-width: 830px;
@@ -777,8 +819,7 @@ body:has(.workspace-drawer[open]) {
     flex-direction: column;
     align-items: start;
   }
-  .run-body > .button-link,
-  .run-history-heading > .button-link {
+  .run-body > .button-link {
     min-height: 44px;
   }
   .run-progress-head {

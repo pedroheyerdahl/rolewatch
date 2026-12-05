@@ -122,6 +122,7 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   await expect(card).toContainText('Status updated');
   await expect(card).toContainText('Submitted');
   await expect(card).not.toContainText('Role · Unclear');
+  await detail.getByText(/^(Previous screening|Screening assessment)$/).click();
   await expect(detail.getByText('Role · Unclear', { exact: true })).toBeVisible();
 
   application = { ...submitted, posting_status: 'Closed' };
@@ -222,6 +223,7 @@ test('records an interview in Applications and keeps the stage when declined', a
   await page.goto('/inbox');
   const card = page.getByRole('button', { name: /Data Engineer/ });
   const status = page.getByRole('combobox', { name: /^(Job status|Application stage)$/ });
+  const detail = page.getByRole('complementary', { name: 'Job details' });
   await page.getByRole('button', { name: 'Mark applied' }).click();
   await expect(page.getByText('Application marked submitted', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Applications' }).click();
@@ -230,6 +232,7 @@ test('records an interview in Applications and keeps the stage when declined', a
   await status.selectOption('Technical interview');
   await expect(page.getByText('Application status updated', { exact: true })).toBeVisible();
   await expect(card).toContainText('Technical interview · Posting closed');
+  await expect(detail.getByText('Technical interview · Posting closed')).toBeVisible();
   await status.selectOption('Declined');
   const dialog = page.getByRole('dialog', { name: 'Declined by you' });
   const stage = dialog.getByRole('combobox', { name: 'Stage at close' });
@@ -241,6 +244,7 @@ test('records an interview in Applications and keeps the stage when declined', a
   await stage.selectOption('Final interview');
   await dialog.getByRole('button', { name: 'Save outcome' }).click();
   await expect(card).toContainText('Declined by you · Final interview');
+  await expect(detail.getByText('Declined by you · Final interview')).toBeVisible();
 
   await page.getByRole('button', { name: 'Edit closing stage' }).click();
   await expect(stage).toHaveValue('Final interview');

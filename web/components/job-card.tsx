@@ -11,7 +11,15 @@ import { WorkspaceIcon } from './workspace-icon';
 
 const yearOnly = { year: 'numeric' } as const;
 
-function JobDate({ job, compact }: { job: JobRow; compact: boolean }) {
+export function JobDate({
+  job,
+  compact = false,
+  hideLabel = false,
+}: {
+  job: JobRow;
+  compact?: boolean;
+  hideLabel?: boolean;
+}) {
   const date = job.status_changed_at || job.posted_at || job.found_at;
   if (!date) return null;
   const label = job.status_changed_at
@@ -28,7 +36,7 @@ function JobDate({ job, compact }: { job: JobRow; compact: boolean }) {
       new Date().toLocaleDateString(undefined, yearOnly);
   return (
     <time dateTime={date}>
-      {label}{' '}
+      {hideLabel ? <span className="sr-only">{label} </span> : `${label} `}
       {timestamp.toLocaleDateString(undefined, {
         month: 'short',
         day: 'numeric',
@@ -58,13 +66,13 @@ export function StatusBadge({ job }: { job: JobRow }) {
   );
 }
 
-export function JobFacts({ job, compact = false }: { job: JobRow; compact?: boolean }) {
+export function JobFacts({ job, showDate = true }: { job: JobRow; showDate?: boolean }) {
   return (
     <div className="job-facts">
       <span>
         {job.location || 'Location unknown'}&nbsp;· {job.salary ?? 'Pay not disclosed'}
       </span>
-      <JobDate job={job} compact={compact} />
+      {showDate && <JobDate job={job} />}
     </div>
   );
 }
@@ -73,31 +81,53 @@ export function JobCard({
   job,
   selected,
   onOpen,
+  applicationView,
 }: {
   job: JobRow;
   selected: boolean;
   onOpen: () => void;
+  applicationView: boolean;
 }) {
   const nextAction = jobNextAction(job);
+  const reason = job.screened_out
+    ? job.reason
+    : job.skip_reason !== undefined
+      ? job.skip_reason
+        ? screeningReasonLabel(job.skip_reason)
+        : 'No reason given'
+      : null;
+
   return (
     <button
       className={`job-card ${selected ? 'chosen' : ''}`}
       aria-pressed={selected}
       onClick={onOpen}
     >
-      <h3>{job.title}</h3>
-      <div className="job-card-heading">
-        <span>{job.company}</span>
-        {job.skip_reason !== undefined ? (
-          <span className="skip-reason">
-            {job.skip_reason ? screeningReasonLabel(job.skip_reason) : 'No reason given'}
-          </span>
-        ) : (
-          <StatusBadge job={job} />
-        )}
+      <div className="job-row-identity">
+        <h3>{job.title}</h3>
+        <div className="job-card-heading">
+          <span>{job.company}</span>
+          {!applicationView && !reason && <StatusBadge job={job} />}
+        </div>
+        {applicationView ? <JobFacts job={job} showDate={false} /> : <JobDate job={job} compact />}
+        {reason && <small className="job-row-reason">{reason}</small>}
+        {nextAction && <small className="job-activity">Next action · {nextAction}</small>}
       </div>
-      <JobFacts job={job} compact />
-      {nextAction && <small className="job-activity">Next action · {nextAction}</small>}
+      {applicationView ? (
+        <>
+          <div className="job-row-stage">
+            <StatusBadge job={job} />
+          </div>
+          <div className="job-row-date">
+            <JobDate job={job} compact hideLabel={!!job.status_changed_at} />
+          </div>
+        </>
+      ) : (
+        <>
+          <span className="job-row-location">{job.location || 'Location unknown'}</span>
+          <span className="job-row-pay">{job.salary ?? 'Pay not disclosed'}</span>
+        </>
+      )}
     </button>
   );
 }

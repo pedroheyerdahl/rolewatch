@@ -91,6 +91,9 @@ async function mockResumePreview(page: Page) {
 test('keeps the selected résumé available when autofill fails', async ({ page }) => {
   const message =
     'Could not prepare a résumé draft. Try again or add your experience manually in Profile.';
+  await page.route('**/api/profile', (route) =>
+    route.fulfill({ json: { facts: [], languages: [], resume: { filename: 'previous.pdf' } } }),
+  );
   await page.route(previewURL, (route) =>
     route.fulfill({ status: 503, json: { detail: message } }),
   );
@@ -102,7 +105,11 @@ test('keeps the selected résumé available when autofill fails', async ({ page 
   const privacy = page.getByRole('link', { name: 'Privacy notice (opens in a new tab)' });
   await expect(privacy).toHaveAttribute('href', '/privacy');
   await expect(privacy).toHaveAttribute('target', '_blank');
+  await expect(page.getByText('Last imported · previous.pdf')).toBeVisible();
+  const steps = page.getByRole('list', { name: 'Résumé autofill steps' });
+  await expect(steps).toBeHidden();
   await picker.setInputFiles(resumeText);
+  await expect(steps).toBeVisible();
   const autofill = page.getByRole('button', { name: 'Autofill profile' });
   await expect(autofill).toHaveAccessibleDescription(disclosure);
   await autofill.click();
