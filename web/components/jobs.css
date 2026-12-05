@@ -27,6 +27,7 @@
 }
 .jobs-filters,
 .application-actions,
+.profile-answer-actions,
 .company-actions {
   display: flex;
   align-items: center;

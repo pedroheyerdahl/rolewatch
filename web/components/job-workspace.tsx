@@ -37,7 +37,13 @@ import {
 } from '../lib/run-state';
 import { JobCard } from './job-card';
 import { JobFacet } from './job-facet';
-import { MOBILE_WORKSPACE, SelectedJob, type CompanyAction, type JobAction } from './selected-job';
+import {
+  MOBILE_WORKSPACE,
+  SelectedJob,
+  type CompanyAction,
+  type JobAction,
+  type ReviewDecision,
+} from './selected-job';
 import Link, { type LinkProps } from 'next/link';
 import { FeedbackCheck, RetryAlert } from './workflow-feedback';
 import { JOB_VIEWS } from './workspace-sidebar';
@@ -115,7 +121,9 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const requestedPay = searchParams.get('pay');
   const pay = requestedPay === 'published' || requestedPay === 'undisclosed' ? requestedPay : '';
   const eligibility = searchParams.get('eligibility') || '';
+  const shortlist = inInbox && sort === 'recommended';
   const query = new URLSearchParams({ queue });
+  if (shortlist) query.set('shortlist', 'true');
   if (eligibility) query.set('eligibility', eligibility);
   if (q) query.set('q', q);
   if (pay) query.set('pay', pay);
@@ -305,23 +313,33 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     );
   }
 
-  const keep = (job: JobDetail) =>
+  const review = (job: JobDetail, decision: ReviewDecision) =>
     runAction({
       target: job.id,
-      jobAction: 'keep',
+      jobAction: decision,
       perform: async () => {
         try {
           await send(`jobs/${job.id}/review`, 'POST', {
-            decision: 'accept',
+            decision,
             version: job.version,
-            note: '',
           });
-          await queryClient.cancelQueries({ queryKey: ['job', job.id] });
+          const answered = decision !== 'accept';
+          const jobKey = ['job', job.id];
+          await queryClient.cancelQueries({ queryKey: jobKey });
           queryClient.setQueryData<JobDetail>(
-            ['job', job.id],
-            (current) => current && { ...current, review_pending: false, outcome: 'queued' },
+            jobKey,
+            (current) =>
+              current &&
+              (answered
+                ? { ...current, profile_question: null }
+                : { ...current, review_pending: false, outcome: 'queued' }),
           );
-          setNotice({ text: 'Job kept', jobId: job.id });
+          setNotice({
+            text: answered ? 'Profile updated' : 'Job kept',
+            jobId: job.id,
+            recoverFocus: answered,
+          });
+          if (answered) await queryClient.invalidateQueries({ queryKey: ['profile'] });
         } finally {
           refreshJobs(['job', job.id], ['run-latest']);
         }
@@ -575,9 +593,11 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const caughtUp = summaryQuery.isSuccess && !activity;
   const emptyInboxTitle = activity
     ? 'No jobs to review yet'
-    : caughtUp
-      ? 'You’re all caught up'
-      : 'No jobs to review';
+    : shortlist
+      ? 'No recommended jobs yet'
+      : caughtUp
+        ? 'You’re all caught up'
+        : 'No jobs to review';
   const showFeedbackInDetails = !!notice?.jobId && notice.jobId === selectedId;
   const actionFeedback = notice && (
     <WorkspaceNotice
@@ -815,24 +835,24 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
             {queue === 'review' && (
               <div className="sort-controls">
                 <label>
-                  Sort by{' '}
+                  Show{' '}
                   <select
                     value={sort}
                     aria-describedby={sort === 'recommended' ? 'recommended-sort-help' : undefined}
                     onChange={(e) => changeFilter('sort', [e.target.value])}
                   >
                     <option value="recommended">Recommended</option>
-                    <option value="newest">Newest posting</option>
+                    <option value="newest">All jobs</option>
                   </select>
                 </label>
                 {sort === 'recommended' && (
                   <Popup className="sort-help">
-                    <summary aria-label="How Recommended sorting works">
+                    <summary aria-label="How Recommended works">
                       <WorkspaceIcon name="info" />
                     </summary>
                     <p id="recommended-sort-help" className="popup-panel">
-                      Recommended sorts by overall fit, then by role match, requirements, location
-                      eligibility, pay, and target level.
+                      Recommended shows jobs whose main work matches your brief and whose core
+                      requirements are supported by your profile, along with jobs you restored.
                     </p>
                   </Popup>
                 )}
@@ -886,6 +906,11 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                             ? 'No screened-out jobs'
                             : 'No jobs yet'}
                   </h2>
+                  {shortlist && !filtered && !activity && (
+                    <button className="quiet" onClick={() => changeFilter('sort', ['newest'])}>
+                      View all jobs
+                    </button>
+                  )}
                   {filtered ? (
                     <Link href={clearFiltersUrl} onNavigate={clearFilters} prefetch={false}>
                       Clear filters
@@ -894,17 +919,19 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                     queue === 'review' &&
                     (activity || caughtUp) && (
                       <>
-                        <p role="status">
-                          {activity
-                            ? 'New results will appear here as screening finishes.'
-                            : latest?.phase === 'partial'
-                              ? 'Some sources or openings couldn’t be checked.'
-                              : 'No jobs to review right now.'}
-                        </p>
+                        {(!shortlist || activity) && (
+                          <p role="status">
+                            {activity
+                              ? 'New results will appear here as screening finishes.'
+                              : latest?.phase === 'partial'
+                                ? 'Some sources or openings couldn’t be checked.'
+                                : 'No jobs to review right now.'}
+                          </p>
+                        )}
                         {caughtUp && latest?.phase === 'partial' && (
                           <Link href="/runs">View Search runs</Link>
                         )}
-                        {caughtUp && latest?.phase === 'ready' && (
+                        {!shortlist && caughtUp && latest?.phase === 'ready' && (
                           <Link href="/settings/search-preferences">Review search preferences</Link>
                         )}
                       </>
@@ -959,7 +986,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                   });
                 }}
                 actionFeedback={showFeedbackInDetails ? actionFeedback : null}
-                onKeep={keep}
+                onReview={review}
                 onApplication={application}
                 onDecide={decide}
                 onCompanyAction={queue === 'screened_out' ? undefined : companyAction}

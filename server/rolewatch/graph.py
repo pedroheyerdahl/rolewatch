@@ -11,11 +11,11 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from .config import SEARCH_MODEL, exa_configured
 from .countries import COUNTRIES
-from .criteria import (BELOW_MINIMUM_REASON, TITLE_REVIEW_RULES, RoleLevel, WorkArrangement, criteria_from, employer_countries,
+from .criteria import (BELOW_MINIMUM_REASON, TITLE_REVIEW_RULES, RoleLevel, Term, WorkArrangement, criteria_from, employer_countries,
                        quoted_pay_below_minimum, screening_criteria)
 from .employer import research
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
-from .resume import profile_facts
+from .resume import experience_fact_id, profile_facts
 from .screening_facts import posting_language, published_cap, quoted_annual_maximum
 from .store import digest
 from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
@@ -90,6 +90,11 @@ class BoilerplateBlock(BaseModel):
     last: str = Field(min_length=5, max_length=160)
 
 
+class ProfileQuestion(BaseModel):
+    experience: Term
+    quote: str = Field(min_length=5, max_length=800)
+
+
 class ModelAssessment(BaseModel):
     outcome: Literal["strong", "plausible", "excluded", "needs_review"]
     reason: str = Field(min_length=10, max_length=650)
@@ -98,7 +103,7 @@ class ModelAssessment(BaseModel):
     primary_work: Literal["target", "other", "unclear"]
     requirements_fit: Literal["met", "gaps", "unknown", "conflict"]
     central_duty: str | None = Field(max_length=800)
-    review_question: str | None = Field(max_length=300)
+    profile_question: ProfileQuestion | None = None
     eligibility: Eligibility
     employer_name: str | None = Field(default=None, max_length=100)
     preference_conflict: PreferenceConflict | None = None
@@ -196,14 +201,12 @@ def grounded_model_result(value, description: str, facts: list[dict]) -> dict:
             card["outcome"] = "needs_review"
             card["uncertainties"] = list(dict.fromkeys(
                 [*card["uncertainties"], "The opening’s primary responsibility is unclear."]))
-        elif assessment.outcome == "needs_review":
-            question = (assessment.review_question or "").strip()
-            if has_profile_evidence and question:
-                card["review_question"] = question
-            elif has_profile_evidence:
-                card["outcome"] = "plausible"
-            elif question:
-                card["uncertainties"] = list(dict.fromkeys([*card["uncertainties"], question]))
+        elif prompt := assessment.profile_question:
+            quote = matching_posting_quote(prompt.quote, description)
+            fact_id = experience_fact_id(prompt.experience)
+            if (assessment.outcome == "needs_review" and has_profile_evidence and quote
+                    and assessment.requirements_fit == "unknown" and fact_id not in known_fact_ids):
+                card["profile_question"] = {"experience": prompt.experience, "quote": quote, "fact_id": fact_id}
     requirements = assessment.requirements_fit
     if requirements in ("met", "gaps") and not has_profile_evidence:
         requirements = "unknown"
@@ -771,15 +774,22 @@ location, benefits, and a payroll option alongside an available contractor optio
 do not qualify.
 Copy the exact text that establishes this requirement. Otherwise use null.
 
-Use needs_review with a short review_question only when a plausible fit hinges on
-a quoted mandatory requirement only the applicant can settle. If related experience
-or an alternative the posting accepts already makes the candidate credible, use
-plausible and report open details as uncertainties. This includes credible experience
-with comparable tools or responsibilities when exact tenure or implementation details
-are unstated. Ask only about a must-have for a distinct duty the profile leaves
-unsupported. For example, experience developing data pipelines alone does not
-establish hands-on maintenance of a separate, existing backend in a required language.
-Do not ask the applicant to verify employer location, remote eligibility or pay.
+Use needs_review with one profile_question only when
+the target work is supported by profile evidence and a single unanswered mandatory
+technical skill or professional responsibility would change whether the role is a
+credible fit. Copy the exact mandatory passage into quote. In experience, write a
+short reusable noun or activity phrase to follow “Do you have experience with…?”.
+Remove employer names, internal systems, and one-off details. Keep a technology,
+domain, or production qualifier only if it materially defines the experience.
+For example, for a requirement to maintain Acme's production API gateway, ask about
+“maintaining production API gateways”. If the requirement also specifies Python,
+and Python matters to the duty, retain Python. Never infer years or scope from a
+broader answer. If only a job-specific detail remains, leave profile_question null
+and report the uncertainty. Travel, events, employer policies, pay, eligibility,
+and logistics are not experience questions. Check existing profile evidence,
+including prior answers phrased as experience or no experience, before asking.
+If comparable experience already covers the mandatory work, use plausible and
+report remaining uncertainty. Leave profile_question null for ordinary growth gaps.
 Give the main reason in plain language.
 
 """ + ELIGIBILITY_PROMPT

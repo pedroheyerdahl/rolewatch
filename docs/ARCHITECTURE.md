@@ -66,11 +66,15 @@ posting text needs a second model check before it can screen out an opening.
 
 If relevant location eligibility remains unclear, the workflow can look up
 more evidence about where the person can work or where the employer is based.
-When an assessment calls for the candidate’s judgment, LangGraph pauses with a
-question and resumes the same assessment from its checkpoint when they confirm the match.
+When an otherwise credible match hinges on missing experience with a core
+requirement, the completed assessment can include one reusable profile question.
+Answering it saves editable profile evidence and rechecks open jobs waiting
+on that experience, including assessments that finish with the same question
+after the answer is saved. The requirement quote is checked against the posting.
 The inbox shows separate verdicts for role, requirements, location, and pay.
-Missing evidence stays marked as unclear. Recommended uses the saved assessment
-to order openings before paginating them.
+Missing evidence stays marked as unclear. Recommended lists openings with
+evidence that the core work and requirements fit, and jobs the user restored.
+All jobs also shows openings with unresolved fit.
 
 Watched boards batch unseen titles against the Search Brief and cache decisions for titles on the latest complete listing. Only clearly off-target titles are filtered for new openings. Workday applies this filter before fetching details. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
 
@@ -81,7 +85,7 @@ preferences, policy, or model configuration can queue a new assessment. A full
 search can also recheck open inbox jobs assessed automatically under an older
 policy, even if discovery does not find those jobs again. The inbox labels and
 keeps the previous result visible while a recheck is pending, failed, or
-cancelled. A screening answer applies to the current assessment. Application
+cancelled. Experience answers also inform future assessments. Application
 decisions have their own history.
 
 Each workspace has a daily screening allowance for title triage, follow-ups, and retries. See [pilot usage](OPERATIONS.md#pilot-access-and-usage) for the cap. At the screening limit, known openings still refresh, untriaged new titles wait for the next board refresh, and Search runs shows when deferred assessments can resume. Users can pause screening for a run while in-flight checks finish, then resume or cancel it from Search runs. If the main assessment used the last call, it can finish with pay unconfirmed.
@@ -116,8 +120,8 @@ flowchart LR
 A Postgres advisory lock gives one worker process ownership of each database.
 The worker requeues abandoned work at startup and resumes collection from saved
 source receipts and assessment from graph checkpoints. An unfinished provider
-call can repeat after a crash. The database test suite replays synthetic
-postings through the search and worker paths in a disposable database.
+call can repeat after a crash. Saved answers to older paused reviews can resume
+their checkpoints. The database test suite replays synthetic postings through the search and worker paths in a disposable database.
 
 Local Compose exposes web, API, and database ports on loopback. The web container rejects résumé uploads larger than 5 MB before forwarding requests to Next.js. In hosted mode, the Next.js proxy handles WorkOS sessions and same-origin writes. The API independently verifies the access token and selects a Postgres schema from the authenticated account. The worker processes each workspace within its own schema, including schedules, jobs, and checkpoints. A new account needs an approved email by default. In capped signup mode a verified account can join while slots remain. The API and worker reserve paid calls against the same Postgres ledger. A workspace block denies new API requests and paid-call reservations.
 

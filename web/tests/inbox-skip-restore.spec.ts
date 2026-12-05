@@ -258,7 +258,7 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   await expect(moved).toHaveCount(0);
   await expect(undo).toHaveCount(0);
   await page.goBack();
-  await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No recommended jobs yet' })).toBeVisible();
   await expect(undo).toHaveCount(0);
   await nav.getByRole('link', { name: 'Skipped' }).click();
   const job = page.getByRole('button', { name: /Data Engineer/ });
@@ -269,7 +269,7 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   await restoreStarted.promise;
   try {
     await nav.getByRole('link', { name: 'Job inbox' }).click();
-    await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No recommended jobs yet' })).toBeVisible();
   } finally {
     releaseRestore.resolve();
   }

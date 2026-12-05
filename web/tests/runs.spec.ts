@@ -464,13 +464,11 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
   try {
     await page.goto('/inbox');
-    await expect(
-      page.getByRole('heading', { name: 'No jobs to review', exact: true }),
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No recommended jobs yet' })).toBeVisible();
   } finally {
     initialStatus.resolve();
   }
-  await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No recommended jobs yet' })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Job details' })).toHaveCount(0);
   const activity = page.getByRole('status').filter({ hasText: 'Search in progress' });
   const runSearch = page.getByRole('button', { name: 'Run search', exact: true });
