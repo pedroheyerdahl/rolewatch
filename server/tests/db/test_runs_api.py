@@ -210,11 +210,11 @@ def test_hosted_pause_persists_without_a_worker_and_billing_status_stays_in_its_
 
 @pytest.mark.parametrize("used_today", [2500, 2000, 0], ids=["current-cap", "old-cap", "past-day"])
 def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
-    disposable_database, monkeypatch, profile, used_today,
+    unmigrated_database, local_workspace, monkeypatch, profile, used_today,
 ):
     with monkeypatch.context() as old_version:
         old_version.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:12])  # Through v15.
-        store.initialize()
+        store.migrate(provision_local=True)
         with store.db() as conn:
             run_id = insert_legacy_run(conn, "live", state="screening")
             for kind in ("workspace", "provider", "timeout"):
@@ -244,7 +244,7 @@ def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
                 "SELECT job_id,retry_at FROM assessments WHERE retry_at IS NOT NULL ORDER BY job_id"
             ).fetchall()
 
-    store.initialize()
+    store.migrate(provision_local=True)
     run, = TestClient(api.app).get("/api/runs").json()
     assert run["screening_budget_deferred"] == 1 + bool(used_today)
     worker.prepare_workspace()
@@ -253,7 +253,7 @@ def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
             "SELECT job_id,retry_at FROM assessments WHERE error LIKE 'Rolewatch%%' OR error LIKE 'TimeoutError%%' ORDER BY job_id"
         ).fetchall() == existing_retries
         workspace_id = store.posting_id({**POSTING, "key": "fixture:workspace"})
-        if used_today == store.DAILY_SCREENING_CALLS:
+        if used_today == screening_runs.DAILY_SCREENING_CALLS:
             assert not screening_runs.claim_assessments(conn)
             conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (workspace_id,))
         resumed, = screening_runs.claim_assessments(conn)

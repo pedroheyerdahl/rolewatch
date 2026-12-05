@@ -63,7 +63,7 @@ def test_hacker_news_rechecks_a_verified_story_after_cancelled_screening(search_
             redirects = {lead["url"]: web_postings.PageRedirect(target)} if lead["url"] in urls else {}
             return redirects | (employer_page(urls) if redirect == "employer_page" else {})
 
-        def inspect_story(messages):
+        def inspect_story(messages, **_config):
             leads = json.loads(messages[-1][1])["leads"]
             return discovery.DiscoveryStep(queries=[], inspect=[item["id"] for item in leads if item["state"] == "candidate"])
 
@@ -99,7 +99,7 @@ def test_uninspected_hacker_news_lead_returns_on_the_next_search(search_stack, m
 
     monkeypatch.setattr(discovery, "hacker_news", hacker_news)
     monkeypatch.setattr(discovery, "structured_model", lambda *_: SimpleNamespace(
-        invoke=lambda _: discovery.DiscoveryStep(queries=[], inspect=[])))
+        invoke=lambda _, **_config: discovery.DiscoveryStep(queries=[], inspect=[])))
     for _ in range(2):
         run = start_search(client, conn)
         worker.process_run(run)
@@ -221,7 +221,7 @@ def test_jobgether_lookup_failure_keeps_its_category_after_resume(search_stack, 
     model = discovery.structured_model(config.OPENAI_MODEL, discovery.DiscoveryStep, discovery.PROMPT)
     decide = model.invoke
 
-    def interrupt_after_first_lookup(messages):
+    def interrupt_after_first_lookup(messages, **_config):
         if attempts:
             raise RuntimeError("Worker interrupted")
         return decide(messages)
@@ -408,7 +408,7 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
                     "title": "ML Platform Engineer", "raw": {"id": "platform"}}
     guided_query = "ML infrastructure jobs at Canadian employers hiring remotely in Brazil"
 
-    def decide(messages):
+    def decide(messages, **_config):
         data = json.loads(messages[-1][1])
         if "feedback_examples" not in data:
             return original_decide(messages)
@@ -432,7 +432,7 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
         return [{"url": alternatives["url"], "title": alternatives["title"], "highlight": alternatives["description"]}]
 
     def model_for_prompt(_model, _schema, prompt):
-        def invoke(messages):
+        def invoke(messages, **_config):
             assert messages[0] == ("system", prompt)
             return decide(messages)
 
@@ -814,7 +814,7 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
             return [{"url": u, "title": pages[u][1], "highlight": ""} for u in (index, copy)]
         return LEADS[:1]
 
-    def decide(messages):
+    def decide(messages, **_config):
         data = json.loads(messages[-1][1])
         assert "preferred_employers" not in data["brief"]
         queries = [] if data["previous_searches"] else [
@@ -825,7 +825,7 @@ def test_search_saves_an_opening_with_careers_links_and_no_company_profile(searc
             row["id"] for row in data["leads"] if row["state"] == "candidate"
         ][:4])
 
-    def read_pages(messages):
+    def read_pages(messages, **_config):
         seen = json.loads(messages[-1][1])["pages"]
         ids = {page["url"]: i for i, page in enumerate(seen)}
         candidates = [p for p in (copy, url) if p in ids]
@@ -929,7 +929,7 @@ def test_fresh_careers_evidence_can_verify_a_previously_unverified_lead(search_s
     }
     reader = web_postings.structured_model(config.OPENAI_MODEL, web_postings.Openings, web_postings._PAGE_PROMPT)
 
-    def follow_index(messages):
+    def follow_index(messages, **_config):
         found = reader.invoke(messages)
         observed = json.loads(messages[-1][1])["pages"]
         found.follow = [web_postings.PageLink(page=i, link=0)
@@ -960,7 +960,7 @@ def test_failed_follow_up_records_partial_crawl_and_keeps_verified_opening(searc
     fetch = employer_pages({url: page})
     reader = web_postings.structured_model(config.OPENAI_MODEL, web_postings.Openings, web_postings._PAGE_PROMPT)
 
-    def follow_index(messages):
+    def follow_index(messages, **_config):
         if any(page["url"] == follow for page in json.loads(messages[-1][1])["pages"]):
             raise APITimeoutError(request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"))
         found = reader.invoke(messages)
@@ -1000,7 +1000,7 @@ def test_search_queries_an_employer_site_discovered_in_the_broad_pass(search_sta
         assert open_web
         return [*LEADS[:1], {"url": index, "title": "Northshore Data Careers", "highlight": ""}]
 
-    def decide(messages):
+    def decide(messages, **_config):
         data = json.loads(messages[-1][1])
         assert "preferred_employers" not in data["brief"]
         leads = {row["url"]: row for row in data["leads"]}

@@ -125,11 +125,10 @@ def test_saved_schedule_waits_for_preferences_and_can_pause(api_client, poll, sl
     assert len(api_client.get("/api/runs").json()) == 1
 
 
-def test_off_slot_poll_does_not_wait_for_profile_edits(disposable_database, slot):
-    store.initialize()
+def test_off_slot_poll_does_not_wait_for_profile_edits(workspace_database, slot):
     with TestClient(api.app) as client:
         assert client.put("/api/schedule", json={"mode": "daily", "times": ["19:00"],
                                                  "timezone": "UTC"}).status_code == 200
     with store.db() as editor:
         store.search_rule(editor, lock=True)
-        assert not worker.check_schedule(hosted=True, now=slot)
+        assert not worker.check_schedule(now=slot)

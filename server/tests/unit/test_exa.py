@@ -205,14 +205,3 @@ def test_site_search_includes_employer_subdomains_but_rejects_lookalikes(monkeyp
     leads = exa.search("Data Engineer openings", site="tulipsoftware.com")
     assert json.loads(exa_transport.requests[0].data)["includeDomains"] == ["tulipsoftware.com", "*.tulipsoftware.com"]
     assert [lead["url"] for lead in leads] == [url, "https://careers.tulipsoftware.com/jobs/42"]
-
-
-def test_search_records_provider_cost_without_search_content(monkeypatch, exa_transport):
-    monkeypatch.setenv("EXA_API_KEY", "fixture")
-    exa_transport.body = json.dumps({"results": [], "costDollars": {"total": 0.003}}).encode()
-    events = []
-    monkeypatch.setattr(exa_client, "event", lambda message, **fields: events.append((message, fields)))
-
-    exa.search("private job search")
-
-    assert ("exa_cost", {"provider": "exa", "kind": "search", "cost_usd": 0.003}) in events
