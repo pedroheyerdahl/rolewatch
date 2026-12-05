@@ -150,6 +150,14 @@ The hosted worker waits for the pilot control schema before dispatching work.
 Run the same command before starting a local WorkOS API. Plain Compose
 initializes its own database.
 
+For version 23, stop the previous worker before migrating and start the
+updated worker after the upgrade. The new worker processes preference-driven
+inbox updates as their own run type. The migration converts existing
+preference-driven runs and preserves their assessments and history. It also
+adds the workspace revision used to refresh the inbox when results change.
+Deploy the updated API and worker before the web service so the inbox can read
+the new status and result fields.
+
 The hosted API starts only when every workspace is at the current schema version.
 Append new files to `WORKSPACE_MIGRATIONS` and keep applied migrations
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades

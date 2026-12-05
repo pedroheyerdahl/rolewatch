@@ -32,17 +32,21 @@ def test_evening_collection_runs_after_a_morning_search_spans_the_slot(morning_f
     ]
 
 
-@pytest.mark.parametrize("rescreen_source", [None, "profile", "criteria"])
-def test_a_missed_daily_search_runs_once_after_worker_restart(conn, rescreen_source):
+@pytest.mark.parametrize(("update_kind", "update_state", "legacy_source"), [
+    (None, None, None), ("live", "screening", "profile"), ("live", "screening", "criteria"),
+    ("rescreen", "queued", None), ("rescreen", "running", None),
+])
+def test_a_missed_daily_search_runs_once_after_worker_restart(conn, update_kind, update_state, legacy_source):
     zone = ZoneInfo("America/Sao_Paulo")
     configured = datetime(2026, 11, 19, 8, tzinfo=zone)
     now = configured.replace(hour=12)
     rule = SearchSchedule(mode="daily", timezone=zone.key, times=["09:00"]).stored(configured)
     conn.execute("ALTER TABLE runs ALTER COLUMN created_at SET DEFAULT '2026-11-19 15:00:00+00'")
-    if rescreen_source:
+    if update_kind:
+        receipts = [{"id": legacy_source, "state": "ok"}] if legacy_source else []
         conn.execute("INSERT INTO runs(id,kind,state,collection_started_at,sources) "
-                     "VALUES (gen_random_uuid(),'live','screening',%s,%s)",
-                     (now, Jsonb([{"id": rescreen_source, "state": "ok"}])))
+                     "VALUES (gen_random_uuid(),%s,%s,%s,%s)",
+                     (update_kind, update_state, now, Jsonb(receipts)))
     worker.scheduled_run(conn, now, rule)
     conn.execute("UPDATE runs SET state='complete' WHERE kind='search'")
     worker.scheduled_run(conn, now + timedelta(minutes=1), rule)

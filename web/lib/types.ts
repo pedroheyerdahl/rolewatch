@@ -76,7 +76,7 @@ type BillingIssue = 'exa_billing' | 'openai_billing';
 
 export type Run = {
   id: string;
-  kind: 'search' | 'live';
+  kind: 'search' | 'live' | 'rescreen';
   created_at: string;
   finished_at: string | null;
   new_versions: number;
@@ -121,6 +121,8 @@ export type RunSummary = {
   onboarding?: OnboardingStatus;
   screening_billing_blocked?: boolean;
   watching: boolean;
+  polling: boolean;
+  inbox_revision: string;
 };
 export type WorkRole = {
   id: string;
@@ -169,7 +171,7 @@ export type ParsedResume = {
 };
 export type JobFacetName = 'title' | 'place' | 'status';
 export type JobFacetOption = { value: string; count: number };
-export type JobBrowse = { jobs: JobRow[]; has_more: boolean };
+export type JobBrowse = { jobs: JobRow[]; has_more: boolean; inbox_revision: string };
 export type JobCounts = Record<string, number>;
 export type JobMetadata = {
   total: number;

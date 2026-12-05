@@ -58,6 +58,7 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v20.sql",
     schema_v21.migrate,
     MIGRATIONS_DIR / "schema_v22.sql",
+    MIGRATIONS_DIR / "schema_v23.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
@@ -1160,20 +1161,23 @@ def lock_board_for_write(conn, run_id, board_id, *, allow_unregistered=False):
     return allow_unregistered if board is None else board["watched"]
 
 
-def record_presence(conn, source_id: str, job_ids: list[str], *, complete=False):
-    if complete:
-        conn.execute(
-            """UPDATE job_sources SET on_board=false,last_check_present=false
-               WHERE source_id=%s AND (on_board OR last_check_present IS DISTINCT FROM false)
-                 AND NOT (job_id = ANY(%s))""",
-            (source_id, job_ids),
-        )
+def record_presence(conn, source_id: str, job_ids: list[str]):
     with conn.cursor() as cursor:
         cursor.executemany(
             """INSERT INTO job_sources(job_id,source_id,last_check_present) VALUES (%s,%s,true)
                ON CONFLICT (job_id,source_id) DO UPDATE SET on_board=true,last_seen_at=now(),last_check_present=true""",
             [(job_id, source_id) for job_id in job_ids],
         )
+
+
+def record_absences(conn, source_id: str, seen_ids: list[str] | None = None) -> int:
+    """Close source links absent from a verified listing, without rewriting sightings."""
+    return conn.execute(
+        """UPDATE job_sources SET on_board=false,last_check_present=false
+           WHERE source_id=%s AND (on_board OR last_check_present IS DISTINCT FROM false)
+             AND NOT (job_id = ANY(%s))""",
+        (source_id, seen_ids or []),
+    ).rowcount
 
 
 def record_requisition_absences(conn, board, missing):
@@ -1201,5 +1205,6 @@ def record_requisition_absences(conn, board, missing):
         elif job["linked"]:
             absent.append(job["id"])
     if absent:
-        conn.execute("UPDATE job_sources SET on_board=false,last_check_present=false WHERE source_id=%s AND job_id=ANY(%s)",
-                     (board["id"], absent))
+        return conn.execute("UPDATE job_sources SET on_board=false,last_check_present=false WHERE source_id=%s AND job_id=ANY(%s)",
+                            (board["id"], absent)).rowcount
+    return 0

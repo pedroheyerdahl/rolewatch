@@ -202,11 +202,9 @@ export function SearchPreferences({
       queryClient.setQueryData(['criteria'], saved);
       setDraft(null);
       setEmployerDraft(null);
-      await Promise.all(
-        ['jobs', 'runs', 'run-latest'].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
+      for (const key of ['jobs', 'runs', 'run-latest']) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
       const { pathname, search } = window.location;
       if (returnAfterSave && pathname + search === submittedFrom) {
         router.push('/inbox');

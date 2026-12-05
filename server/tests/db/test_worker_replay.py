@@ -14,7 +14,7 @@ from psycopg import OperationalError
 from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs
-from rolewatch import api, discovery, graph, store, worker
+from rolewatch import api, discovery, discovery_leads, graph, store, worker
 from rolewatch.paid_usage import PaidUsageLimit
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
@@ -490,3 +490,148 @@ def test_search_resumes_saved_review_and_preserves_application_history(disposabl
         assert detail("ambiguous")["version"] == accepted["version"]
         tracked = detail("agent")
         assert (tracked["status"], tracked["status_changed_at"]) == ("Submitted", submitted_at)
+
+
+@pytest.mark.parametrize("verify_leads", [False, True], ids=["watched-board", "verified-leads"])
+def test_preferences_save_between_board_batches_queues_earlier_jobs(disposable_database, monkeypatch, verify_leads):
+    from rolewatch.criteria import SearchCriteria
+    from tests.search_fixtures import POSTING
+
+    store.initialize()
+    criteria = SearchCriteria(residence="BR", skills=["Build systems"]).model_dump()
+    postings = [
+        {**POSTING, "key": f"fixture:batch-{index}", "url": f"https://jobs.lever.co/batch-fixture/{index}",
+         "raw": {"id": str(index)}}
+        for index in range(2)
+    ]
+    with store.db() as conn:
+        store.save_profile(conn, {"facts": [], "languages": [], "criteria": criteria})
+        board = store.add_source(conn, "Batch board", "lever", "https://api.lever.co/v0/postings/batch-fixture")
+        run_id = store.enqueue_run(conn, "live")
+        conn.execute("UPDATE runs SET state='running' WHERE id=%s", (run_id,))
+        run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
+        leads = []
+        if verify_leads:
+            for index, posting in enumerate(postings):
+                conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state)
+                                VALUES (%s,%s,%s,'','test',%s,%s,'pending')""",
+                             (run_id, posting["url"], posting["title"], Jsonb(board), str(index)))
+                leads.append({"url": posting["url"], "requisition": str(index)})
+
+    if verify_leads:
+        module = discovery_leads
+        monkeypatch.setattr(module, "BOARD_LEAD_BATCH_SIZE", 1)
+        process = lambda: module._record_board_results(run_id, board, leads, postings, failure=None, ats_redirects={})
+    else:
+        module = worker
+        monkeypatch.setattr(module, "BOARD_WRITE_BATCH_SIZE", 1)
+        monkeypatch.setattr(module, "board_title_filter", lambda *_: lambda *_args, **_kwargs: set())
+        monkeypatch.setattr(module, "collect_boards", lambda checks, *_args, **_kwargs: [
+            (checks[0][0], 1, postings, None),
+        ])
+        process = lambda: module.source_run(run)
+
+    first_batch, resume = Event(), Event()
+    worker_db = module.db
+    record_progress = screening_runs.record_run_progress
+    committed_batch = False
+
+    def note_progress(conn, current_run, **kwargs):
+        nonlocal committed_batch
+        record_progress(conn, current_run, **kwargs)
+        if kwargs.get("new_versions") and not first_batch.is_set():
+            committed_batch = True
+
+    @contextmanager
+    def pause_after_commit(*args, **kwargs):
+        nonlocal committed_batch
+        with worker_db(*args, **kwargs) as conn:
+            yield conn
+        if committed_batch:
+            committed_batch = False
+            first_batch.set()
+            assert resume.wait(10)
+
+    monkeypatch.setattr(screening_runs, "record_run_progress", note_progress)
+    monkeypatch.setattr(module, "db", pause_after_commit)
+    with TestClient(api.app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        processing = pool.submit(process)
+        try:
+            assert first_batch.wait(3), "The first batch did not commit independently"
+            assert client.put("/api/criteria", json={**criteria, "salary_minimum": 90000}).status_code == 200
+            with store.db() as conn:
+                assert conn.execute("SELECT 1 FROM runs WHERE kind='rescreen' AND state='queued'").fetchone()
+                jobs = conn.execute("SELECT id FROM jobs").fetchall()
+                assert jobs == [{"id": store.posting_id(postings[0])}]
+        finally:
+            resume.set()
+        processing.result(timeout=10)
+
+    with store.db() as conn:
+        second = conn.execute("""SELECT a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
+                                 WHERE j.id=%s""", (store.posting_id(postings[1]),)).fetchone()
+        assert second["input"]["profile"]["criteria"]["salary_minimum"] == 90000
+        assert conn.execute("SELECT new_versions FROM runs WHERE id=%s", (run_id,)).fetchone() == {"new_versions": 2}
+        assert conn.execute("SELECT count(*) AS count FROM job_sources WHERE on_board").fetchone()["count"] == 2
+
+
+def test_board_batch_replay_keeps_committed_progress_and_closes_only_after_full_read(disposable_database, monkeypatch):
+    from rolewatch.criteria import SearchCriteria
+    from tests.search_fixtures import POSTING
+
+    store.initialize()
+    criteria = SearchCriteria(residence="BR", skills=["Build systems"]).model_dump()
+    postings = [
+        {**POSTING, "key": f"fixture:replay-{index}", "url": f"https://example.test/replay/{index}"}
+        for index in range(2)
+    ]
+    old = {**POSTING, "key": "fixture:old", "url": "https://example.test/old"}
+    with store.db() as conn:
+        profile = {"facts": [], "languages": [], "criteria": criteria}
+        store.save_profile(conn, profile)
+        board = store.add_source(conn, "Batch board", "lever", "https://api.lever.co/v0/postings/batch-fixture")
+        previous_run = store.enqueue_run(conn, "live")
+        store.version_posting(conn, old, profile, previous_run)
+        store.record_presence(conn, board["id"], [store.posting_id(old)])
+        conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (previous_run,))
+        run_id = store.enqueue_run(conn, "live")
+        conn.execute("UPDATE runs SET state='running' WHERE id=%s", (run_id,))
+        run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
+
+    monkeypatch.setattr(worker, "BOARD_WRITE_BATCH_SIZE", 1)
+    monkeypatch.setattr(worker, "board_title_filter", lambda *_: lambda *_args, **_kwargs: set())
+    monkeypatch.setattr(worker, "collect_boards", lambda checks, *_args, **_kwargs: [
+        (checks[0][0], 1, postings, None),
+    ])
+    ingest_posting = worker.ingest_posting
+    calls = 0
+
+    def interrupt_second_posting(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise KeyboardInterrupt
+        return ingest_posting(*args, **kwargs)
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(worker, "ingest_posting", interrupt_second_posting)
+        with pytest.raises(KeyboardInterrupt):
+            worker.source_run(run)
+
+    with store.db() as conn:
+        assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (store.posting_id(old),)).fetchone() == {
+            "on_board": True,
+        }
+        assert conn.execute("SELECT sources,seen,new_versions FROM runs WHERE id=%s", (run_id,)).fetchone() == {
+            "sources": [], "seen": 0, "new_versions": 1,
+        }
+        screening_runs.recover_work(conn)
+        run = screening_runs.claim_run(conn)
+    worker.source_run(run)
+    with store.db() as conn:
+        assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (store.posting_id(old),)).fetchone() == {
+            "on_board": False,
+        }
+        progress = conn.execute("SELECT sources,seen,new_versions FROM runs WHERE id=%s", (run_id,)).fetchone()
+        assert (progress["seen"], progress["new_versions"]) == (2, 2)
+        assert progress["sources"][0]["state"] == "ok"

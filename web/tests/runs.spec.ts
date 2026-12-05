@@ -1,6 +1,181 @@
 import { expect, test } from '@playwright/test';
 import type { Run } from '../lib/types';
-import { emptyMetadata, mockBrowse, mockLatestRun, pollingJob, runSummary } from './responses.mjs';
+import {
+  browseResponse,
+  emptyMetadata,
+  mockBrowse,
+  mockLatestRun,
+  pollingJob,
+  runSummary,
+} from './responses.mjs';
+
+const searchRun = {
+  id: 'search',
+  kind: 'search',
+  phase: 'ready' as Run['phase'],
+  created_at: '2026-12-05T12:00:00Z',
+  finished_at: null as Run['finished_at'],
+  matches: 1,
+  new_versions: 1,
+  pending_assessments: 0,
+  waiting_for_review: 0,
+  failed_assessments: 0,
+  source_checks: 1,
+  source_failures: [],
+};
+
+test('Run search acknowledges the accepted request while history reloads', async ({ page }) => {
+  await page.clock.install();
+  const release = Promise.withResolvers<void>();
+  const refreshing = Promise.withResolvers<void>();
+  let accepted = false;
+  const run = { ...searchRun, finished_at: '2026-12-05T12:00:10Z' };
+  let history: (typeof run)[] = [];
+  await page.route('**/api/runs', async (route) => {
+    if (route.request().method() === 'POST') {
+      accepted = true;
+      history = [run];
+      return route.fulfill({ status: 202, json: { ...run, phase: 'queued', finished_at: null } });
+    }
+    if (accepted) {
+      refreshing.resolve();
+      await release.promise;
+    }
+    await route.fulfill({ json: history });
+  });
+  await page.goto('/runs');
+  await expect(page.getByText('No searches yet.')).toBeVisible();
+  const search = page.getByRole('button', { name: 'Run search' });
+  await search.click();
+  await refreshing.promise;
+  try {
+    await expect(page.getByRole('status').getByText('Search queued')).toBeVisible();
+    await expect(search).not.toHaveAttribute('aria-busy');
+    await expect(search).toBeDisabled();
+  } finally {
+    release.resolve();
+  }
+  await expect(page.getByText('Search complete', { exact: true })).toBeVisible();
+  await expect(search).toBeEnabled();
+
+  const later = '2026-12-06T12:00:00Z';
+  history = Array.from({ length: 50 }, (_, index) => ({
+    ...run,
+    id: `later-${index}`,
+    kind: index ? 'rescreen' : 'search',
+    phase: index ? 'ready' : 'partial',
+    created_at: later,
+    finished_at: later,
+  }));
+  await page.clock.fastForward(31_000);
+  await expect(page.getByText('Completed with issues', { exact: true })).toBeVisible();
+  await expect(page.getByText('Search queued', { exact: true })).toHaveCount(0);
+  await expect(search).toBeEnabled();
+});
+
+test('Search runs polls only active work and refreshes history when an inbox update stops', async ({
+  page,
+}) => {
+  await page.clock.install();
+  let historyReads = 0;
+  let activeReads = 0;
+  const run = { ...searchRun, kind: 'rescreen', phase: 'collecting' as Run['phase'] };
+  await page.route('**/api/runs', (route) => {
+    historyReads++;
+    return route.fulfill({ json: [run] });
+  });
+  await page.route('**/api/runs?active_only=true', (route) => {
+    activeReads++;
+    return route.fulfill({ json: ['error', 'ready'].includes(run.phase) ? [] : [run] });
+  });
+  await page.route(`**/api/runs/${run.id}/retry`, (route) => {
+    run.phase = 'queued';
+    return route.fulfill({ status: 202, json: { id: run.id } });
+  });
+  await page.goto('/runs');
+  const progress = page.getByRole('region', { name: 'Search progress' });
+  await expect(progress.getByText('Preparing inbox update')).toBeVisible();
+  await expect(progress.getByText('Inbox update', { exact: true })).toBeVisible();
+  await expect(progress.getByText('Collection steps')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Run search' })).toBeEnabled();
+  await page.clock.fastForward(4_000);
+  await expect.poll(() => activeReads).toBe(1);
+  expect(historyReads).toBe(1);
+
+  run.phase = 'error';
+  await page.clock.fastForward(4_000);
+  await expect(progress.getByText('Inbox update failed')).toBeVisible();
+  expect(historyReads).toBe(2);
+  await progress.getByRole('button', { name: 'Retry inbox update' }).click();
+  await expect(progress.getByText('Queued', { exact: true })).toBeVisible();
+
+  run.phase = 'ready';
+  await page.clock.fastForward(4_000);
+  await expect(progress.getByText('Update complete')).toBeVisible();
+});
+
+test('inbox refreshes an older first page, then waits until deferred work can resume', async ({
+  page,
+}) => {
+  await page.clock.install();
+  let statusReads = 0;
+  let browseReads = 0;
+  let revision = '1';
+  let polling = false;
+  const job = { ...pollingJob, outcome: 'plausible' };
+  await mockLatestRun(page, () => {
+    statusReads++;
+    const summary = runSummary(true, revision);
+    return { ...summary, polling, latest: { ...summary.latest, phase: 'screening' } };
+  });
+  await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
+  await page.route('**/api/jobs/browse?*', (route) =>
+    route.fulfill({
+      json: ++browseReads === 1 ? browseResponse([]) : browseResponse([job], false, revision),
+    }),
+  );
+  await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
+  await page.goto('/inbox');
+  await expect(page.getByRole('button', { name: /Data Engineer Example/ })).toBeVisible();
+  expect(browseReads).toBe(2);
+  const deferredStatusReads = statusReads;
+  await page.clock.fastForward(16_000);
+  expect(statusReads).toBe(deferredStatusReads);
+  expect(browseReads).toBe(2);
+
+  polling = true;
+  revision = '2';
+  await page.clock.fastForward(16_000);
+  await expect.poll(() => browseReads).toBe(3);
+  const resumedStatusReads = statusReads;
+  await page.clock.fastForward(4_000);
+  await expect.poll(() => statusReads).toBeGreaterThan(resumedStatusReads);
+  expect(browseReads).toBe(3);
+});
+
+test('resuming an empty run shows completion before history reloads', async ({ page }) => {
+  const release = Promise.withResolvers<void>();
+  const run = { ...searchRun, phase: 'paused' as Run['phase'] };
+  await page.route('**/api/runs', async (route) => {
+    if (run.phase === 'ready') await release.promise;
+    await route.fulfill({ json: [run] });
+  });
+  await page.route(`**/api/runs/${run.id}/screening`, (route) => {
+    run.phase = 'ready';
+    run.finished_at = '2026-12-05T12:00:10Z';
+    return route.fulfill({ json: { paused: false, phase: 'ready' } });
+  });
+
+  await page.goto('/runs');
+  const progress = page.getByRole('region', { name: 'Search progress' });
+  try {
+    await progress.getByRole('button', { name: 'Resume screening' }).click();
+    await expect(progress.getByText('Search complete', { exact: true })).toBeVisible();
+    await expect(progress.getByRole('button', { name: 'Cancel run' })).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+});
 
 test('cancelling a screening run updates Search runs and keeps Pause visually steady', async ({
   page,
@@ -20,7 +195,9 @@ test('cancelling a screening run updates Search runs and keeps Pause visually st
     new_versions: 0,
     source_failures: [],
   };
-  await page.route('**/api/runs', (route) => route.fulfill({ json: [run] }));
+  await page.route(/\/api\/runs(?:\?active_only=true)?$/, (route) =>
+    route.fulfill({ json: [run] }),
+  );
   await page.route(`**/api/runs/${run.id}/cancel`, async (route) => {
     expect(route.request().method()).toBe('POST');
     await cancellation.promise;
@@ -69,11 +246,13 @@ test('screening shows the budget reset in local time and can be paused and resum
     screening_daily_call_limit: 2500,
     screening_resumes_at: resumesAt as Run['screening_resumes_at'],
   };
-  await page.route('**/api/runs', (route) => route.fulfill({ json: [run] }));
+  await page.route(/\/api\/runs(?:\?active_only=true)?$/, (route) =>
+    route.fulfill({ json: [run] }),
+  );
   await page.route(`**/api/runs/${run.id}/screening`, (route) => {
     expect(route.request().method()).toBe('PUT');
     run.phase = route.request().postDataJSON().paused ? 'paused' : 'screening';
-    return route.fulfill({ json: { paused: run.phase === 'paused' } });
+    return route.fulfill({ json: { paused: run.phase === 'paused', phase: run.phase } });
   });
   await page.goto('/runs');
   const progress = page.getByRole('region', { name: 'Search progress' });
@@ -112,7 +291,7 @@ test('runs explain partial results and report failed checks without employer det
   await page.clock.install();
   let phase = 'collecting';
   let matches = 1;
-  await page.route('**/api/runs', (route) =>
+  await page.route(/\/api\/runs(?:\?active_only=true)?$/, (route) =>
     route.fulfill({
       json: [
         {
@@ -223,7 +402,7 @@ test('runs explain partial results and report failed checks without employer det
 });
 
 test('a completed search expands to show reused assessments and new matches', async ({ page }) => {
-  await page.route('**/api/runs', (route) =>
+  await page.route(/\/api\/runs(?:\?active_only=true)?$/, (route) =>
     route.fulfill({
       json: [
         {
@@ -348,7 +527,7 @@ test('Search runs picks up a scheduled search without closing the previous run',
   };
   let runs: Partial<Run>[] = [];
   const { promise: historyReady, resolve: releaseHistory } = Promise.withResolvers<void>();
-  await page.route('**/api/runs', async (route) => {
+  await page.route(/\/api\/runs(?:\?active_only=true)?$/, async (route) => {
     await historyReady;
     await route.fulfill({ json: runs });
   });
@@ -443,13 +622,17 @@ test('a run that finishes between idle polls refreshes the inbox, counts, and op
   const firstRun = { ...runSummary(false).latest, finished_at: '2026-11-24T12:00:15Z' };
   let complete = false;
   await mockLatestRun(page, () => ({
-    watching: false,
+    ...runSummary(false, complete ? '1' : '0'),
     latest: complete
       ? { ...firstRun, created_at: '2026-11-24T13:00:00Z', finished_at: '2026-11-24T13:00:10Z' }
       : firstRun,
     latest_search: firstRun,
   }));
-  await mockBrowse(page, () => (complete ? [job, newJob] : [job]));
+  await mockBrowse(
+    page,
+    () => (complete ? [job, newJob] : [job]),
+    () => (complete ? '1' : '0'),
+  );
   await page.route('**/api/jobs/metadata?*', (route) => {
     const total = complete ? 2 : 1;
     return route.fulfill({ json: { ...emptyMetadata, total, totals: { review: total } } });
@@ -497,7 +680,7 @@ test('a failed search shows a temporary link to its history even with jobs in th
   };
   let phase = 'ready';
   await mockLatestRun(page, () => ({
-    watching: phase === 'collecting',
+    ...runSummary(phase === 'collecting'),
     latest:
       phase === 'ready'
         ? runSummary(false).latest
@@ -506,7 +689,7 @@ test('a failed search shows a temporary link to its history even with jobs in th
   await mockBrowse(page, () => [pollingJob]);
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
   await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: pollingJob }));
-  await page.route('**/api/runs', (route) => {
+  await page.route(/\/api\/runs(?:\?active_only=true)?$/, (route) => {
     if (route.request().method() === 'GET') return route.fulfill({ json: [{ ...run, phase }] });
     expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
     phase = 'collecting';

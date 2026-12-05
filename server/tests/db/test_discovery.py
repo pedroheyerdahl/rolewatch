@@ -1,4 +1,5 @@
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -11,7 +12,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from rolewatch import screening_runs
 from rolewatch import config, discovery, discovery_leads, exa, exa_client, graph, jobgether, source_http, web_postings, worker
-from rolewatch.store import add_source, digest, enqueue_run, posting_id, profile_data, version_posting
+from rolewatch.store import add_source, digest, enqueue_run, posting_id, profile_data, record_presence, version_posting
 
 from tests.search_fixtures import LEADS, POSTING, employer_pages, queue_discovery_leads, verify_discovery_leads, start_search
 
@@ -329,6 +330,26 @@ def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypa
     decide.assert_called_once()
 
 
+def test_missing_employer_page_updates_inbox_revision_once(api_client, conn, profile, monkeypatch):
+    monkeypatch.setattr(discovery_leads, "db", lambda: nullcontext(conn))
+    url = "https://example.test/careers/data-engineer"
+    posting = {**POSTING, "url": url, "key": "web:missing-page-fixture"}
+    run_id = enqueue_run(conn, "search")
+    assert version_posting(conn, posting, profile, run_id)
+    record_presence(conn, discovery_leads.web_source_id(url), [posting_id(posting)])
+    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
+                    WHERE run_id=%s""", (run_id,))
+    assert len(api_client.get("/api/jobs/browse?queue=review").json()["jobs"]) == 1
+    before = int(api_client.get("/api/runs/latest").json()["inbox_revision"])
+
+    discovery_leads._record_missing_pages(run_id, [url])
+    assert not api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+    assert int(api_client.get("/api/runs/latest").json()["inbox_revision"]) == before + 1
+
+    discovery_leads._record_missing_pages(run_id, [url])
+    assert int(api_client.get("/api/runs/latest").json()["inbox_revision"]) == before + 1
+
+
 @pytest.mark.parametrize("feedback_outcome", ["query", "declined", "timeout"])
 def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stack, conn, monkeypatch, feedback_outcome):
     client, calls = search_stack
@@ -349,7 +370,10 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
         "latest": {"created_at": first["created_at"], "finished_at": None, "phase": "screening", "source_failure_count": 0},
         "active_run_id": first["id"],
         "watching": True,
+        "polling": True,
+        "inbox_revision": summary["inbox_revision"],
     }
+    assert int(summary["inbox_revision"]) > 0
     assert first["current_assessment"] is None and first["source_failures"] == []
     assert len(calls["searches"]) == 2 and len(calls["boards"]) == 1
     assert {(lead["title"], lead["state"]) for lead in calls["steps"][1]["leads"]} == {

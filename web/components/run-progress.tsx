@@ -45,6 +45,7 @@ export function RunProgress({
   run,
   latest,
   onCancel,
+  onRetry,
   onScreeningPause,
   busy,
   pendingAction,
@@ -52,6 +53,7 @@ export function RunProgress({
   run: Run;
   latest: boolean;
   onCancel?: () => void;
+  onRetry?: () => void;
   onScreeningPause?: (paused: boolean) => void;
   busy: boolean;
   pendingAction?: SearchRunAction;
@@ -59,6 +61,7 @@ export function RunProgress({
   const [expanded, setExpanded] = useState(() => Boolean(onCancel));
   const reused = run.postings?.reused ?? 0;
   const hasResults = run.matches > 0 || run.waiting_for_review > 0 || reused > 0;
+  const rescreen = run.kind === 'rescreen';
   const paused = run.phase === 'paused';
   const screening = run.phase === 'screening' || paused;
   const resumesAt = paused ? null : run.screening_resumes_at;
@@ -71,9 +74,11 @@ export function RunProgress({
     run.phase === 'screening' && waitsForScreeningBudget(run) ? 'budget-wait' : run.phase;
   let phaseLabel = phase === 'budget-wait' ? budgetLabel : RUN_PHASES[phase];
   if (run.screening_billing_blocked) phaseLabel = 'Screening blocked';
+  if (rescreen && run.phase === 'collecting') phaseLabel = 'Preparing inbox update';
+  if (rescreen && run.phase === 'error') phaseLabel = 'Inbox update failed';
   if (run.phase === 'ready') {
     phaseLabel =
-      run.kind === 'live' ? 'Update complete' : hasResults ? RUN_PHASES.ready : 'No matches';
+      run.kind !== 'search' ? 'Update complete' : hasResults ? RUN_PHASES.ready : 'No matches';
   }
   const processed = run.new_versions - run.pending_assessments;
   const timestamp = run.finished_at ?? run.created_at;
@@ -119,7 +124,11 @@ export function RunProgress({
           <span className="run-heading">
             <strong aria-live="polite">{phaseLabel}</strong>
             <span className="run-kind">
-              {run.kind === 'search' ? 'Full search' : 'Background update'}
+              {run.kind === 'search'
+                ? 'Full search'
+                : rescreen
+                  ? 'Inbox update'
+                  : 'Background update'}
             </span>
             {notices.size > 0 && (
               <span className="run-kind" role="status">
@@ -151,7 +160,11 @@ export function RunProgress({
               </p>
             )}
             {run.phase === 'partial' && (
-              <p className="search-outcomes">Some sources or jobs could not be checked.</p>
+              <p className="search-outcomes">
+                {rescreen
+                  ? 'Some jobs could not be screened.'
+                  : 'Some sources or jobs could not be checked.'}
+              </p>
             )}
             {(run.phase === 'partial' || run.phase === 'error') && hasSourceBilling && (
               <p className="search-outcomes">Run a new search once provider billing is restored.</p>
@@ -209,8 +222,19 @@ export function RunProgress({
                 <progress max={run.new_versions} value={processed} />
               </label>
             )}
-            {(onScreeningPause || onCancel) && (
+            {(onScreeningPause || onCancel || onRetry) && (
               <div className="run-controls" data-pending-action={busy || undefined}>
+                {onRetry && (
+                  <button
+                    type="button"
+                    className="quiet"
+                    disabled={busy}
+                    aria-busy={pendingAction === 'retry' || undefined}
+                    onClick={onRetry}
+                  >
+                    Retry inbox update
+                  </button>
+                )}
                 {onScreeningPause && (
                   <button
                     type="button"
@@ -240,7 +264,7 @@ export function RunProgress({
                 Open job inbox
               </Link>
             )}
-            {latest && run.phase === 'ready' && !hasResults && (
+            {latest && run.phase === 'ready' && !hasResults && !rescreen && (
               <Link className="button-link quiet" href="/settings/search-preferences">
                 Review search preferences
               </Link>
@@ -256,11 +280,13 @@ export function RunProgress({
                   <dt>Started</dt>
                   <dd>{new Date(run.created_at).toLocaleString()}</dd>
                 </div>
-                <div>
-                  <dt>Collection steps</dt>
-                  <dd>{run.source_checks}</dd>
-                </div>
-                {run.postings && (
+                {!rescreen && (
+                  <div>
+                    <dt>Collection steps</dt>
+                    <dd>{run.source_checks}</dd>
+                  </div>
+                )}
+                {run.postings && !rescreen && (
                   <>
                     <div>
                       <dt>New postings</dt>

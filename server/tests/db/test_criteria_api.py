@@ -1,6 +1,11 @@
-import pytest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from threading import Event
 
-from rolewatch import screening_runs
+import pytest
+from fastapi.testclient import TestClient
+
+from rolewatch import api, screening_runs, worker
 from rolewatch.criteria import SearchCriteria
 
 TEXT = """Skills
@@ -272,7 +277,7 @@ def test_board_refresh_uses_profile_saved_during_fetch(conn, api_client, search_
         assert (card["outcome"], card["previous_assessment"]) == expected
 
 
-def test_criteria_change_reversions_existing_location_for_new_residence(conn, api_client):
+def test_criteria_change_reversions_existing_location_for_new_residence(conn, api_client, monkeypatch):
     from rolewatch.store import digest, enqueue_run, record_presence, version_posting
     profile = {'facts': [], 'languages': [], 'criteria': SearchCriteria(residence="BR", salary_minimum=75000).model_dump()}
     posting = {'key': 'fixture:criteria-rescreen', 'company': 'Example', 'title': 'Engineer',
@@ -280,6 +285,7 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
                'location_scope': 'excluded', 'description': 'Build systems', 'salary': 'Not disclosed',
                'salary_cap': None, 'raw': {'employmentType': 'PART_TIME'}}
     run = enqueue_run(conn, 'live')
+    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run,))
     assert version_posting(conn, posting, profile, run)
     job_id = digest(posting['key'])[:24]
     record_presence(conn, 'criteria-fixture', [job_id])
@@ -289,6 +295,13 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
         **profile['criteria'], 'residence': 'PT', 'employment_types': ['full-time'], 'skills': ['Build systems'],
     })
     assert response.status_code == 200, response.text
+    assert conn.execute('SELECT current_version FROM jobs WHERE id=%s', (job_id,)).fetchone()['current_version'] == before
+    rescreen, = [run for run in api_client.get('/api/runs').json() if run['kind'] == 'rescreen']
+    assert rescreen['phase'] == 'queued'
+    assert api_client.get('/api/runs/latest').json()['active_run_id'] == rescreen['id']
+
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    assert worker.work_once(None)
     job = conn.execute("SELECT current_version, posting->>'location_scope' AS scope FROM jobs WHERE id=%s", (job_id,)).fetchone()
     assert job['scope'] == 'unknown' and job['current_version'] != before
     queued = conn.execute('SELECT state,input FROM assessments WHERE version=%s',
@@ -298,6 +311,70 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
     assert queued['input']['posting']['board_employment']['quote'] == 'PART_TIME'
 
 
+def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(disposable_database, monkeypatch):
+    from rolewatch import store
+    from tests.search_fixtures import POSTING
+
+    store.initialize()
+    criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
+    profile = {"facts": [], "languages": [], "criteria": criteria}
+    with store.db() as conn:
+        store.save_profile(conn, profile)
+        run_id = store.enqueue_run(conn, "search")
+        postings = (POSTING, {**POSTING, "key": "fixture:second", "url": "https://example.test/second"})
+        for posting in postings:
+            assert store.version_posting(conn, posting, profile, run_id)
+        store.record_presence(conn, "criteria-fixture", [store.posting_id(posting) for posting in postings])
+        conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
+        conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
+                        WHERE run_id=%s""", (run_id,))
+
+    preparing, resume = Event(), Event()
+    version_posting = store.version_posting
+    preparing_jobs = []
+
+    def hold_preparation(conn, posting, profile, run_id):
+        preparing_jobs.append(store.posting_id(posting))
+        if len(preparing_jobs) == 2:
+            preparing.set()
+            assert resume.wait(10)
+        return version_posting(conn, posting, profile, run_id)
+
+    monkeypatch.setattr(screening_runs, "version_posting", hold_preparation)
+    monkeypatch.setattr(worker, "RESCREEN_BATCH_SIZE", 1)
+    with TestClient(api.app) as client, ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(client.put, "/api/criteria", json={**criteria, "salary_minimum": 80000})
+        try:
+            assert first.result(timeout=3).status_code == 200
+            with store.db() as conn:
+                assert screening_runs.claim_run(conn)["kind"] == "rescreen"
+            with store.db() as conn:
+                screening_runs.recover_work(conn)
+            processing = pool.submit(worker.work_once, None)
+            assert preparing.wait(3)
+            for minimum in (85000, 90000):
+                save = pool.submit(client.put, "/api/criteria", json={**criteria, "salary_minimum": minimum})
+                assert save.result(timeout=3).status_code == 200
+            runs = [run for run in client.get("/api/runs").json() if run["kind"] == "rescreen"]
+            assert sorted(run["phase"] for run in runs) == ["collecting", "queued"]
+            first_job, second_job = preparing_jobs
+            cards = client.get("/api/jobs/browse?queue=review").json()["jobs"]
+            assert {card["id"]: card["outcome"] for card in cards} == {first_job: "strong", second_job: "strong"}
+            decision = pool.submit(client.patch, f"/api/jobs/{first_job}/application", json={"status": "Submitted"})
+            assert decision.result(timeout=3).status_code == 200
+        finally:
+            resume.set()
+        assert processing.result(timeout=5)
+        assert worker.work_once(None)
+        assert client.get("/api/criteria").json()["salary_minimum"] == 90000
+
+    with store.db() as conn:
+        current = conn.execute("""SELECT input FROM jobs j JOIN assessments a ON a.version=j.current_version
+                                  WHERE j.id=%s""", (second_job,)).fetchone()
+        assert conn.execute("SELECT status FROM jobs WHERE id=%s", (first_job,)).fetchone()["status"] == "Submitted"
+        assert current["input"]["profile"]["criteria"]["salary_minimum"] == 90000
+
+
 @pytest.mark.parametrize("state", ["queued", "complete"])
 @pytest.mark.parametrize(("preference", "rescreen"), [
     ({"pay_period": "monthly"}, False),
@@ -305,7 +382,7 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
     ({"work_arrangements": ["remote", "hybrid"]}, True),
     ({"pay_currency": None, "salary_minimum": None}, True),
 ])
-def test_screening_refreshes_when_search_preferences_change(conn, api_client, state, preference, rescreen):
+def test_screening_refreshes_when_search_preferences_change(conn, api_client, monkeypatch, state, preference, rescreen):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
@@ -320,8 +397,12 @@ def test_screening_refreshes_when_search_preferences_change(conn, api_client, st
 
     settings = {**criteria, **preference}
     assert api_client.put("/api/criteria", json=settings).json() == settings
-    receipts = conn.execute("SELECT sources FROM runs WHERE id<>%s", (run_id,)).fetchall()
-    assert receipts == ([{"sources": [{"id": "criteria", "state": "ok"}]}] if rescreen else [])
+    runs = conn.execute("SELECT kind,state FROM runs WHERE id<>%s", (run_id,)).fetchall()
+    assert runs == ([{"kind": "rescreen", "state": "queued"}] if rescreen else [])
+    if rescreen:
+        conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
+        monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+        assert worker.work_once(None)
     current = conn.execute("""SELECT a.state, a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
                               WHERE j.id=%s""", (job_id,)).fetchone()
     assert current["state"] == ("queued" if rescreen else state)
@@ -385,7 +466,7 @@ def test_workspace_startup_preserves_saved_search_preferences(disposable_databas
         assert store.profile_data(conn)["criteria"] == criteria
 
 
-def test_first_search_requires_residence_and_work_but_accepts_optional_pay(api_client):
+def test_first_search_requires_residence_and_work_but_accepts_optional_pay(api_client, conn):
     criteria = api_client.get("/api/criteria").json()
     assert criteria["residence"] is None
     assert criteria["salary_minimum"] is None
@@ -396,4 +477,10 @@ def test_first_search_requires_residence_and_work_but_accepts_optional_pay(api_c
     for field, missing in (("residence", None), ("skills", [])):
         assert api_client.put("/api/criteria", json={**ready, field: missing}).status_code == 422
     assert api_client.put("/api/criteria", json=ready).json() == ready
-    assert api_client.post("/api/runs", json={"kind": "search"}).status_code == 202
+    response = api_client.post("/api/runs", json={"kind": "search"})
+    assert response.status_code == 202
+    started = response.json()
+    assert started["phase"] == "queued" and started["created_at"] and started["finished_at"] is None
+    conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (started["id"],))
+    existing = api_client.post("/api/runs", json={"kind": "search"}).json()
+    assert existing == {**started, "phase": "screening"}

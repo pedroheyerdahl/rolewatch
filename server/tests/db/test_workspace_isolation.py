@@ -241,6 +241,23 @@ def test_current_workspace_upgrade_cleans_obsolete_settings(disposable_database,
         assert conn.execute("SELECT search_times FROM profile").fetchone()['search_times'] == ['08:00']
 
 
+def test_workspace_upgrade_preserves_preference_update_history(disposable_database, monkeypatch):
+    with monkeypatch.context() as previous:
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:-1])
+        workspace = new_workspace("user_rescreen_migration")
+        with store.bind_workspace(workspace), store.db() as conn:
+            update_id = store.enqueue_run(conn, "live")
+            refresh_id = store.enqueue_run(conn, "live")
+            receipt = {"id": "screening:openai_quota", "stage": "screening", "state": "partial"}
+            conn.execute("UPDATE runs SET state='partial',sources=%s WHERE id=%s",
+                         (Jsonb([{"id": "criteria", "state": "ok"}, receipt]), update_id))
+    assert store.migrate_hosted() == 1
+    with store.bind_workspace(workspace), store.db() as conn:
+        runs = {row["id"]: row for row in conn.execute("SELECT id,kind,state,sources FROM runs")}
+        assert runs[update_id] == {"id": update_id, "kind": "rescreen", "state": "partial", "sources": [receipt]}
+        assert runs[refresh_id]["kind"] == "live"
+
+
 def test_current_workspace_upgrade_preserves_screening_history_and_search_checkpoints(disposable_database, monkeypatch):
     version = 'a' * 64
     override = {'outcome': 'deferred', 'version': version}
@@ -797,7 +814,7 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
             assert conn.execute('SELECT status FROM application_events').fetchall() == [{'status': status}]
             store.record_presence(conn, 'shared-source', ['same-opening'])
             if subject == 'user_alice':
-                store.record_presence(conn, 'shared-source', [], complete=True)
+                store.record_absences(conn, 'shared-source')
     detail = pilot_client.get('/api/jobs/same-opening', headers=alice).json()
     assert (detail['status'], detail['posting_status']) == ('Submitted', 'Closed')
     assert pilot_client.get('/api/jobs/same-opening', headers=bob).json()['posting_status'] is None

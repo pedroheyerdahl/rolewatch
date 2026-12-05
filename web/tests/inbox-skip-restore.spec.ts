@@ -18,6 +18,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   let reason: string;
   const skipReasons = ['possible-duplicate', 'employer-location-mismatch'];
   const counts = Promise.withResolvers<void>();
+  const browse = Promise.withResolvers<void>();
   await page.route('**/api/jobs/metadata?scope=queues&*', async (route) => {
     if (skipped) await counts.promise;
     await route.fulfill({
@@ -35,8 +36,9 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
     latest_search: { ...summary.latest, phase: 'paused' },
     onboarding: { brief_saved: true, has_evidence: true, search_completed: false, hidden: false },
   }));
-  await page.route('**/api/jobs/browse?*', (route) => {
+  await page.route('**/api/jobs/browse?*', async (route) => {
     const viewingSkipped = new URL(route.request().url()).searchParams.get('queue') === 'skipped';
+    if (skipped && !viewingSkipped) await browse.promise;
     return route.fulfill({
       json: browseResponse(viewingSkipped === skipped ? [currentJob()] : []),
     });
@@ -85,7 +87,9 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   try {
     await dialog.getByRole('button', { name: 'Skip role' }).click();
     await expect(moved).toBeVisible();
+    await expect(moved.getByRole('button', { name: 'Undo' })).toBeEnabled();
   } finally {
+    browse.resolve();
     counts.resolve();
   }
   const undo = moved.getByRole('button', { name: 'Undo' });
