@@ -42,6 +42,29 @@ def test_run_history_keeps_latest_full_search_after_newer_live_updates(api_clien
     assert history[-1]["id"] == str(search_id)
 
 
+@pytest.mark.parametrize("in_flight", ["collection", "screening", None])
+def test_inbox_cancel_targets_active_work_or_leaves_the_choice_to_the_user(api_client, conn, profile, in_flight):
+    older = enqueue_run(conn, "search")
+    newer = enqueue_run(conn, "search")
+    conn.execute("UPDATE runs SET created_at=now()+interval '1 second' WHERE id=%s", (newer,))
+    if in_flight == "collection":
+        assert screening_runs.claim_run(conn)["id"] == older
+    elif in_flight == "screening":
+        conn.execute("UPDATE runs SET state='screening'")
+        assert version_posting(conn, POSTING, profile, older)
+        record_presence(conn, "cancel-target-fixture", [store.posting_id(POSTING)])
+        task, = screening_runs.claim_assessments(conn)
+        assert task["run_id"] == older and task["actionable"]
+
+    summary = api_client.get("/api/runs/latest?include_onboarding=true").json()
+    assert summary["watching"]
+    assert summary["active_run_id"] == (str(older) if in_flight else None)
+    assert summary.get("multiple_cancel_targets", False) is (in_flight is None)
+    if in_flight:
+        assert api_client.post(f"/api/runs/{summary['active_run_id']}/cancel").status_code == 200
+        assert conn.execute("SELECT state FROM runs WHERE id=%s", (newer,)).fetchone()["state"] != "cancelled"
+
+
 def test_active_run_reads_include_pending_assessments_after_failed_collection(api_client, conn, profile):
     finished = enqueue_run(conn, "live")
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (finished,))

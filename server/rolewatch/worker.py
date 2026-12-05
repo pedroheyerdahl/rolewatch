@@ -27,16 +27,17 @@ from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import TITLE_TRIAGE_PROMPT, build_graph, screening_call_guard, screening_result, triage_titles
 from .invitation_email import send_invite_request_email
-from .paid_usage import ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
+from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
-from .store import (PENDING_INVITE_REQUEST, SCREENING_DAY, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
+from .store import (PENDING_INVITE_REQUEST, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
                     check_run_cancelled, connection_pool, db, digest, enqueue_run,
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
-                    record_absences, record_presence, record_requisition_absences, require_workspace_schema, reserve_screening_usage,
+                    record_absences, record_presence, record_requisition_absences, require_workspace_schema,
                     saved_criteria, screening_policy, screening_profile, search_rule, version_posting, worker_ownership)
-from .telemetry import ERROR_DETAIL_LIMIT, JEV_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
+from .telemetry import (ERROR_DETAIL_LIMIT, JEV_QUOTA_ERROR, OPENAI_QUOTA_ERROR,
+                        context, event, failure_reason, source_failure_category, stage)
 
 CONCURRENT_WORKSPACES = 2
 SCHEDULE_CHECK_SECONDS = 5
@@ -45,18 +46,6 @@ JEV_SAMPLE_SIZE = 32
 GREENHOUSE_PAY_DETAILS_PER_RUN = 5
 BOARD_WRITE_BATCH_SIZE = 25
 SCREENING_GRAPH = build_graph()
-
-
-def reserve_screening_call(assessment_version=None):
-    # Commit before calling the provider so retries and worker restarts share the limit.
-    with db() as conn:
-        if assessment_version is not None and not conn.execute(
-            "SELECT 1 FROM assessments WHERE version=%s AND state='running'", (assessment_version,),
-        ).fetchone():
-            raise CancelledError
-        if not reserve_screening_usage(conn):
-            day = conn.execute(f"SELECT {SCREENING_DAY} AS day").fetchone()["day"]
-            raise PaidUsageLimit(SCREENING_LIMIT_MESSAGE, day, reason=ACCOUNT_SCREENING)
 
 
 def board_title_filter(source, brief):
@@ -367,7 +356,10 @@ def assess(task, graph):
         with db() as conn:
             if not screening_runs.start_final_attempt(conn, task):
                 return
-    token = screening_call_guard.set(partial(reserve_screening_call, task["version"]))
+    recheck_run_id = task["run_id"] if task["recheck"] else None
+    token = screening_call_guard.set(
+        partial(screening_runs.reserve_screening_call, task["version"], recheck_run_id=recheck_run_id),
+    )
     try:
         with context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]):
             with stage("assessment", attempt=task["attempt"]):
@@ -494,7 +486,7 @@ def prepare_workspace(*, hosted=False):
 def work_once(pool):
     with db() as conn:
         run, tasks = screening_runs.claim_work(conn)
-    token = screening_call_guard.set(reserve_screening_call)
+    token = screening_call_guard.set(screening_runs.reserve_screening_call)
     try:
         if tasks:
             assess_batch(pool, tasks)

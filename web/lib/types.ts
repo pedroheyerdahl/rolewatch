@@ -77,6 +77,7 @@ export type ScreeningBudgetReason =
   | 'shared_openai'
   | 'account_jev'
   | 'shared_jev'
+  | 'run_rechecks'
   | 'unknown';
 type BillingIssue = 'exa_billing' | 'openai_billing' | 'jev_billing';
 
@@ -91,6 +92,7 @@ export type Run = {
   screening_budget_deferred: number;
   screening_resumes_at: string | null;
   screening_budget_reasons?: ScreeningBudgetReason[];
+  blocks_search: boolean;
   screening_daily_call_limit?: number;
   screening_billing_blocked?: boolean;
   matches: number;
@@ -125,7 +127,9 @@ export type OnboardingStatus = {
 export type RunSummary = {
   latest: Pick<Run, 'created_at' | 'finished_at' | 'phase'> | null;
   latest_search?: Pick<Run, 'created_at' | 'finished_at' | 'phase'> | null;
+  search_running?: boolean;
   active_run_id: string | null;
+  multiple_cancel_targets?: boolean;
   onboarding?: OnboardingStatus;
   screening_billing_blocked?: boolean;
   screening_billing_issue?: BillingIssue | null;

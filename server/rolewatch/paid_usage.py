@@ -11,6 +11,7 @@ from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.exceptions import ModelRefusalError
 from langchain_core.messages import AIMessage
 from langchain_core.messages.ai import UsageMetadata
+from langchain_core.runnables import ConfigurableField
 from openai import ContentFilterFinishReasonError
 from psycopg import sql
 
@@ -20,6 +21,7 @@ from .telemetry import LIFETIME_BUDGET_ERROR, event
 
 SCREENING_LIMIT_MESSAGE = "Daily screening limit reached. Screening resumes at 00:00 UTC."
 ACCOUNT_SCREENING = "account_screening"
+RUN_RECHECKS = "run_rechecks"
 LIFETIME_PROVIDER_BUDGET = Decimal("2.50")
 LIFETIME_RESERVATION_PENDING = "account_lifetime_pending"
 OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
@@ -105,7 +107,7 @@ def reserve_call(provider, maximum_cost: Decimal):
         if limit is not None:
             usage = conn.execute("""SELECT COALESCE(sum(calls),0) AS total,
                     COALESCE(sum(calls) FILTER (WHERE workspace_id=%s),0) AS workspace_calls,
-                    (SELECT count(*) FROM rolewatch_control.workspaces) AS workspaces
+                    (SELECT count(*) FROM rolewatch_control.workspaces WHERE blocked_at IS NULL) AS workspaces
                 FROM rolewatch_control.provider_usage WHERE provider=%s AND day=%s""",
                 (workspace, provider, day)).fetchone()
             seats = max(usage["workspaces"], open_signup_cap() or 1)
@@ -156,8 +158,14 @@ def structured_model(name, schema, prompt, *, timeout=35, include_raw=False, rea
     options = {} if reasoning_effort is None else {"reasoning_effort": reasoning_effort}
     key = "rolewatch-" + sha256(prompt.encode()).hexdigest()[:24]
     # The worker owns retries so each provider attempt goes through the call ledger.
-    return init_chat_model(name, timeout=timeout, max_retries=0, **options).with_structured_output(
-        schema, include_raw=include_raw, prompt_cache_key=key,
+    model = init_chat_model(name, timeout=timeout, max_retries=0, **options)
+    response_options = {"include_raw": include_raw, "prompt_cache_key": key}
+    # Bind request options at the chat model, before the raw response wrapper.
+    budgeted = model.with_structured_output(
+        schema, max_completion_tokens=OPENAI_OUTPUT_TOKEN_LIMIT, service_tier="default", **response_options,
+    )
+    return model.with_structured_output(schema, **response_options).configurable_alternatives(
+        ConfigurableField(id="rolewatch_openai_request"), budgeted=budgeted,
     ).with_config(metadata={"rolewatch_openai_model": model_name})
 
 
@@ -179,8 +187,10 @@ def invoke_openai(model, prompt: str, payload: str | dict):
     try:
         if usage is None:
             return model.invoke(messages)
-        options = {"max_completion_tokens": OPENAI_OUTPUT_TOKEN_LIMIT, "service_tier": "default"} if call[3] else {}
-        return model.invoke(messages, config={"callbacks": [usage]}, **options)
+        config = {"callbacks": [usage]}
+        if call[3]:
+            config["configurable"] = {"rolewatch_openai_request": "budgeted"}
+        return model.invoke(messages, config=config)
     except ContentFilterFinishReasonError as error:
         # The SDK can raise before LangChain has a response or runs its usage callback.
         filtered_usage: UsageMetadata | None = None
@@ -197,13 +207,15 @@ def invoke_openai(model, prompt: str, payload: str | dict):
         if usage is not None:
             reported = usage.usage_metadata.values()
             input_tokens = sum(item["input_tokens"] for item in reported)
+            output_tokens = sum(item["output_tokens"] for item in reported)
             details = [(kind, count) for item in reported for kind, count in item.get("input_token_details", {}).items()]
             estimates = [cost for name, tokens in usage.usage_metadata.items()
                          if (cost := _openai_cost(name, tokens)) is not None]
-            record_usage(call, input_tokens=input_tokens,
-                         output_tokens=sum(item["output_tokens"] for item in reported),
-                         estimated_dollars=sum(estimates) if estimates and len(estimates) == len(reported) else None)
+            estimated_dollars = sum(estimates) if estimates and len(estimates) == len(reported) else None
+            record_usage(call, input_tokens=input_tokens, output_tokens=output_tokens, estimated_dollars=estimated_dollars)
             if reported:
                 event("openai_input_usage", provider="openai", workspace_id=str(call[0]), input_tokens=input_tokens,
+                      output_tokens=output_tokens,
+                      cost_usd=float(estimated_dollars) if estimated_dollars is not None else None,
                       cache_read_tokens=sum(count for kind, count in details if kind.endswith("cache_read")),
                       cache_write_tokens=sum(count for kind, count in details if kind.endswith("cache_creation")))

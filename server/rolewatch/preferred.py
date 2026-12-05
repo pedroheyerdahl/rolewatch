@@ -5,7 +5,7 @@ from openai import APIError
 from pydantic import BaseModel, Field
 
 from . import discovery_leads, exa
-from .config import SEARCH_MODEL, exa_configured, model_configured
+from .config import OPENAI_MODEL, exa_configured, model_configured
 from .countries import COUNTRIES
 from .criteria import WORK_BRIEF_FIELDS, criteria_from
 from .exa_client import ExaError
@@ -56,7 +56,7 @@ def search_companies(run):
     remaining = [name for name in companies if company_ids[name] not in completed]
     remaining.sort(key=lambda name: (company_ids[name] in previous, previous.get(company_ids[name])))
     companies = resumed + remaining[:max(0, MAX_COMPANIES_PER_RUN - len(resumed))]
-    model = structured_model(SEARCH_MODEL, CompanySelection, _PROMPT)
+    model = structured_model(OPENAI_MODEL, CompanySelection, _PROMPT)
     stopped = next((receipt for receipt in receipts if receipt.get("stop") and receipt["id"] in company_ids.values()), None)
     work_brief = {key: brief[key] for key in WORK_BRIEF_FIELDS}
     titles, responsibilities = work_brief["titles"], work_brief["skills"]

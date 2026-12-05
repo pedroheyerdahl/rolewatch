@@ -25,6 +25,7 @@ const budgetLabels = {
   shared_openai: 'Shared OpenAI limit reached',
   account_jev: 'Your Jev allowance is used up',
   shared_jev: 'Shared Jev limit reached',
+  run_rechecks: 'Daily recheck limit reached for this run',
   unknown: 'Daily limit reached',
 } satisfies Record<ScreeningBudgetReason, string>;
 

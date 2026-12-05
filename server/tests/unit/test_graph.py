@@ -12,6 +12,7 @@ from rolewatch.graph import facts_gate
 from rolewatch.paid_usage import PaidUsageLimit
 from rolewatch.boards import posting_employment
 from rolewatch.screening_facts import quoted_annual_maximum
+from rolewatch.telemetry import LIFETIME_BUDGET_ERROR
 
 
 @pytest.fixture
@@ -123,7 +124,7 @@ def model_reply(parsed, *, confirmed=True, conflict_confirmed=True):
         assert timeout == 40 and include_raw
         output = parsed
         if schema is graph.PayConfirmation:
-            output = {key: parsed["pay"][key] if confirmed else None for key in ("maximum", "period")}
+            output = {"confirmed": confirmed}
         elif schema is graph.PreferenceConflictConfirmation:
             output = {"confirmed": conflict_confirmed}
         reply = {"raw": SimpleNamespace(usage_metadata={"input_tokens": 6, "output_tokens": 2}), "parsed": output}
@@ -297,6 +298,8 @@ def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citatio
     ({"quote": "Clinical data experience is required.", "fact_ids": ["context"]}, False, False, "needs_review"),
     ({"quote": "Clinical data experience is required.", "fact_ids": ["context"]}, False, True, "needs_review"),
     ({"quote": "Clinical data experience is required.", "fact_ids": ["context"]}, True, False, "excluded"),
+    pytest.param({"quote": "Clinical data experience is required.", "fact_ids": ["context"]}, None, False,
+                 "needs_review", id="lifetime-cap-during-confirmation"),
 ])
 def test_profile_exclusion_requires_verified_mandatory_conflict(monkeypatch, postings, finding, confirm, known_missing, expected):
     import json
@@ -314,12 +317,21 @@ def test_profile_exclusion_requires_verified_mandatory_conflict(monkeypatch, pos
     ), conflict_confirmed=confirm)
     monkeypatch.setattr(graph, "structured_model", create_model)
     monkeypatch.setattr(graph, "exa_configured", lambda: False)
-    result = graph.build_graph().invoke({"input": {"posting": posting, "profile": profile}})["result"]
+    if confirm is None:
+        def guard():
+            if seen:
+                raise PaidUsageLimit("Lifetime budget reached", None, reason=LIFETIME_BUDGET_ERROR)
+
+        monkeypatch.setattr(graph, "screening_call_guard", ContextVar("screening_call_guard", default=guard))
+    output = graph.build_graph().invoke({"input": {"posting": posting, "profile": profile}})
+    result = output["result"]
 
     assert result["outcome"] == expected
     valid = finding == {"quote": requirement, "fact_ids": ["context"]}
-    assert len(seen) == (2 if valid else 1)
-    if valid and not known_missing:
+    assert len(seen) == (2 if valid and confirm is not None else 1)
+    if confirm is None:
+        assert output["screening_issues"] == [LIFETIME_BUDGET_ERROR]
+    elif valid and not known_missing:
         verification = json.loads(seen[1][1][1])
         assert verification["quote"] == requirement
         assert verification["profile_facts"] == [fact]
@@ -341,7 +353,8 @@ def test_profile_exclusion_requires_verified_mandatory_conflict(monkeypatch, pos
                      "POST", "https://api.openai.com/v1/responses")), body={"code": "insufficient_quota"}), id="billing"),
     ("The salary range is $4,500 – $6,000 per month (Gross in USD).", None, "6,000", "month", "per month", "below_minimum", None),
     ("Base salary is USD 80k to 105k annually.", None, "105k", "year", "annually", "below_minimum", None),
-    ("Analytics Engineer Level 2: USD 60000 - 80000 per year", None, "80000", "year", "per year", "below_minimum", None),
+    pytest.param("Analytics Engineer Level 2: USD 60000 - 80000 per year", "80000", "80000", "year", "per year",
+                 "below_minimum", None, id="uses-the-complete-published-line-for-a-short-quote"),
     ("Alternate EUR 150000: USD 60000 - 80000 per year", None, "80000", "year", "per year", "unknown", None),
     ("Analytics Engineer Level 2: USD 60000 - EUR 80000 per year", None, "80000", "year", "per year", "unknown", None),
     ("Analytics Engineer Level 2: USD 60000 - 100000 GBP per year", None, "100000", "year", "per year", "unknown", None),
@@ -374,7 +387,8 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
         evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met", central_duty=duty,
         eligibility={**UNKNOWN_ELIGIBILITY, "work_options": [{
             "arrangement": "remote", "status": "eligible", "quote": location, "source": 0}]},
-        pay={"quote": quote or published, "maximum": maximum, "period": period, "period_quote": period_quote} if maximum else None),
+        pay={"quote": quote or published, "maximum": maximum, "period": period, "period_quote": period_quote} if maximum else None,
+        published_pay_quote=published),
         confirmed=not published.startswith("Salary starts at"))
     monkeypatch.setattr(graph, "structured_model", create_model)
     if budget_error:
@@ -395,6 +409,10 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
     assert output["assessment"]["outcome"] == ("excluded" if excluded else "strong")
     if excluded:
         assert output["assessment"]["evidence"][0]["quote"] == published
+        verification = json.loads(seen[1][1][1])
+        assert verification["quote"] == published
+        assert verification["description"] == posting["description"]
+        assert (verification["upper_amount"], verification["period"]) == (maximum, period)
     assert output["assessment"]["pay_fit"] == pay_fit
     context = json.loads(seen[0][1][1])
     assert context["workplace"] == "remote" and context["advertised_location"] == "São Paulo, Brazil"

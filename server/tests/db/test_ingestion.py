@@ -13,6 +13,7 @@ from rolewatch import discovery_leads, worker
 from rolewatch.boards import ats_lead, posting_key, workday
 from rolewatch.migrations import schema_v17
 from rolewatch.store import (
+    MAX_POSTING_DESCRIPTION_CHARS,
     digest, enqueue_run, ingest_posting, posting_id, record_absences, record_presence, record_status, review_fingerprint, version_posting,
 )
 
@@ -511,7 +512,8 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert version_posting(conn, old, profile, first)
     assert not version_posting(conn, old, profile, repeat)
     assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (repeat,)).fetchall() == []
-    conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (old_id,))
+    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
+                    WHERE job_id=%s""", (old_id,))
     cosmetic = {**old, "url": old["url"] + "?utm_source=board",
                 "application_url": "https://example.test/work/apply-temporary"}
     reordered = {**profile, "criteria": {"skills": ["Evaluation", "RAG"]}}
@@ -530,7 +532,10 @@ def test_new_jobs_are_claimed_before_updates_and_run_counts_deduplicate(conn):
     assert not version_posting(conn, new, changed, repeat)
     assert conn.execute("""SELECT disposition FROM run_postings WHERE run_id=%s
         ORDER BY disposition""", (repeat,)).fetchall() == [{"disposition": "new"}, {"disposition": "updated"}]
-    assert [task["job_id"] for task in screening_runs.claim_assessments(conn)] == [new_id, old_id]
+    new_task, = screening_runs.claim_assessments(conn)
+    assert new_task["job_id"] == new_id
+    recheck, = screening_runs.claim_assessments(conn)
+    assert recheck["job_id"] == old_id
 
 
 @pytest.mark.parametrize(("central_duty", "outcome", "role_fit", "quota", "refusal"), [
@@ -607,6 +612,8 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     if quota:
         research.assert_called_once()
     request = json.loads(respond.call_args.args[0].content)
+    assert request.get("max_completion_tokens") == (paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT if refusal else None)
+    assert request.get("service_tier") == ("default" if refusal else None)
     system, user = request["messages"]
     assert request["prompt_cache_key"] == "rolewatch-" + sha256(system["content"].encode()).hexdigest()[:24]
     payload = json.loads(user["content"])
@@ -827,7 +834,7 @@ def test_screening_allowances_are_atomic_and_scoped_to_the_workspace(disposable_
         def try_reserving(workspace):
             with store.bind_connection_pool(connections), store.bind_workspace(workspace):
                 try:
-                    worker.reserve_screening_call()
+                    screening_runs.reserve_screening_call()
                 except worker.PaidUsageLimit:
                     return False
                 return True
@@ -848,10 +855,11 @@ def test_worker_collects_between_batches_and_skips_obsolete_versions(monkeypatch
     run, tasks = screening_runs.claim_work(conn)
     assert run["id"] == evening and run["collection_started_at"] and tasks == []
     assert version_posting(conn, changed, profile, evening)
-    first, second = screening_runs.claim_assessments(conn)
-    obsolete = first if first["run_id"] == morning else second
-    current = second if obsolete is first else first
-    assert obsolete["actionable"] is False and current["actionable"] is True
+    tasks = {task["run_id"]: task for task in screening_runs.claim_assessments(conn)}
+    assert set(tasks) == {morning, evening}
+    obsolete, current = tasks[morning], tasks[evening]
+    assert not obsolete["actionable"] and current["actionable"]
+    assert not obsolete["recheck"] and not current["recheck"]
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     worker.assess(obsolete, None)
     assert conn.execute("SELECT state FROM assessments WHERE version=%s",
@@ -1452,7 +1460,7 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
                 "Shared OpenAI allowance used", date(2026, 1, 1), reason="shared_openai")))
         else:
             budget.setattr(store, "DAILY_SCREENING_CALLS", 1)
-            worker.reserve_screening_call()
+            screening_runs.reserve_screening_call()
         if quota == "shared-and-partial-read":
             from rolewatch.collector import PartialBoardRead
             budget.setattr(worker, "collect", Mock(side_effect=PartialBoardRead(postings, TimeoutError())))
@@ -1610,3 +1618,15 @@ def test_separate_listed_reposts_stay_separate_across_board_batches(search_stack
                              WHERE s.source_id=%s AND s.on_board ORDER BY j.url""", (board["id"],)).fetchall()
     assert [row["url"] for row in listed] == [posting["url"] for posting in postings]
     assert len({row["id"] for row in listed}) == 2
+
+
+def test_oversized_posting_description_is_truncated_before_screening(conn, profile):
+    run_id = enqueue_run(conn, "live")
+    posting = {**POSTING, "description": "Own production agent workflows. " + "x" * 200_000}
+    assert version_posting(conn, posting, profile, run_id)
+    stored = conn.execute("SELECT current_version, posting->>'description' AS description FROM jobs WHERE id=%s",
+                          (posting_id(posting),)).fetchone()
+    assert len(stored["description"]) == MAX_POSTING_DESCRIPTION_CHARS
+    envelope = conn.execute("SELECT input FROM assessments WHERE version=%s",
+                            (stored["current_version"],)).fetchone()["input"]
+    assert len(envelope["posting"]["description"]) == MAX_POSTING_DESCRIPTION_CHARS

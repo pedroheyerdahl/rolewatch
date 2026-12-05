@@ -94,21 +94,29 @@ Watched boards batch unseen titles against the Search Brief and cache decisions 
 Saving search preferences updates the brief for subsequent collection. The
 worker uses the latest saved profile when it checks an opening. For an
 opening awaiting a decision, changes to the posting, profile, search
-preferences, policy, or model configuration can queue a new assessment. A full
-search can also recheck open inbox jobs assessed automatically under an older
-policy, even if discovery does not find those jobs again. The inbox labels and
+preferences, or policy can queue a new assessment. Switching models alone
+preserves assessments and title decisions whose inputs still match. A full search can
+also recheck open inbox jobs assessed automatically under an older policy,
+even if discovery does not find those jobs again. The inbox labels and
 keeps the previous result visible while a recheck is pending, failed, or
 cancelled. Experience answers also inform future assessments. Application
 decisions have their own history.
 
 Each workspace has a daily screening allowance for title triage, follow-ups,
-and retries. At the limit, known openings still refresh and untriaged titles
+and retries. First assessments take priority over rechecks, including after
+an edit to search preferences. Each run has its own daily allowance for
+rechecking jobs with an earlier screening result. At that limit, pending
+rechecks wait until the next UTC day and new searches can still start.
+At the workspace limit, known openings still refresh and untriaged titles
 wait for the next board refresh. An assessment that still needs to confirm a
 mandatory requirement waits for the allowance to reset. Search runs shows
 when deferred assessments can resume. If the main assessment uses the last
 call, optional pay or eligibility evidence can remain unconfirmed. Users can
 pause screening for a run while in-flight checks finish, then resume or cancel
-it from Search runs. [Pilot usage](OPERATIONS.md#pilot-access-and-usage)
+it from Search runs. The inbox offers a cancel action when it can identify a
+single run, prioritizing active collection or screening. When several runs
+share that priority, users choose one in Search runs.
+[Pilot usage](OPERATIONS.md#pilot-access-and-usage)
 
 ## Service boundaries
 

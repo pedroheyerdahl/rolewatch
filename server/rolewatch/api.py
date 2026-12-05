@@ -29,13 +29,13 @@ from .criteria import (
 )
 from .discovery import suggest_search_targets
 from .invitation_email import send_invitation_email
-from .paid_usage import LEGACY_SCREENING_LIMITS, PaidUsageLimit
+from .paid_usage import LEGACY_SCREENING_LIMITS, RUN_RECHECKS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, QUESTION_FACT_ID, REVIEW_PENDING, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
-                    WorkspaceBlocked,
+                    ProfileTooLarge, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, digest, enqueue_run, inbox_onboarding, initialize, lead_suppression, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_hosted_schema, save_profile,
@@ -108,6 +108,12 @@ async def workspace_blocked(_request: Request, exc: WorkspaceBlocked):
     return JSONResponse({"detail": str(exc)}, status_code=423)
 
 
+@app.exception_handler(ProfileTooLarge)
+async def profile_too_large(request: Request, exc: ProfileTooLarge):
+    request.state.reason = "profile_too_large"
+    return JSONResponse({"detail": str(exc)}, status_code=413)
+
+
 @app.exception_handler(RequestValidationError)
 async def observe_validation(request: Request, exc: RequestValidationError):
     request.state.reason = "validation_error"
@@ -152,7 +158,7 @@ class Fact(BaseModel):
 
 
 class Profile(BaseModel):
-    facts: list[Fact]
+    facts: list[Fact] = Field(max_length=400)
     revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     languages: list[str] = Field(max_length=20)
     missing_skills: list[Term] | None = Field(default=None, max_length=80)
@@ -790,8 +796,7 @@ def run(request: RunRequest):
         if error := search_setup_error(saved_criteria(conn)):
             raise HTTPException(422, error)
         existing = conn.execute(f"""
-            SELECT id FROM runs WHERE kind=%s AND state IN ('running','queued','screening')
-              AND {screening_runs.RUN_CAN_START} LIMIT 1
+            SELECT id FROM runs r WHERE kind=%s AND {RUN_BLOCKS_START} LIMIT 1
         """, (request.kind,)).fetchone()
         run_id = existing["id"] if existing else enqueue_run(conn, request.kind)
         event("run_queued", run_id=str(run_id), kind=request.kind, outcome="existing" if existing else "queued")
@@ -823,6 +828,12 @@ def retry_inbox_update(run_id: UUID):
 RECENT_RUNS = "FROM runs WHERE kind IN ('search','live','rescreen') ORDER BY created_at DESC, id DESC"
 LATEST_SEARCH = "FROM runs r WHERE kind='search' ORDER BY created_at DESC, id DESC LIMIT 1"
 RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
+RUN_WAITING_FOR_RECHECKS = f"""(r.state='screening' AND COALESCE((
+    SELECT bool_and((a.state='queued' AND a.budget_deferred AND a.error='{RUN_RECHECKS}' AND a.retry_at>now()) IS TRUE)
+    FROM assessments a WHERE a.run_id=r.id AND a.state IN ('queued','running')
+),false))"""
+RUN_BLOCKS_START = f"""r.state IN ('running','queued','screening')
+    AND {screening_runs.RUN_CAN_START} AND NOT {RUN_WAITING_FOR_RECHECKS}"""
 SCREENING_BILLING_BLOCKED = f"state='paused' AND error IN ('{OPENAI_QUOTA_ERROR}','{JEV_QUOTA_ERROR}')"
 RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
     'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}','{JEV_QUOTA_ERROR}') THEN error END,
@@ -1040,11 +1051,21 @@ def latest_run(include_onboarding: bool = False):
           AND (a.state='running' OR pending_run.state<>'paused')"""
     with db() as conn:
         row = conn.execute(f"""
+            WITH cancellable AS (
+                SELECT active.id, (active.state='running' OR EXISTS (
+                    SELECT FROM assessments a WHERE a.run_id=active.id AND a.state='running'
+                )) AS in_flight
+                FROM runs active
+                WHERE active.kind IN ('search','live','rescreen') AND active.state IN ('queued','running','screening')
+            ), cancel_target AS (
+                SELECT id, count(*) OVER (PARTITION BY in_flight) AS choices
+                FROM cancellable ORDER BY in_flight DESC LIMIT 1
+            )
             SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase,
                    jsonb_array_length({RUN_SOURCE_FAILURES}) AS source_failure_count,
                    i.revision::text AS inbox_revision,
-                   (SELECT id FROM runs WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running','screening')
-                    ORDER BY (kind='search') DESC, created_at DESC, id DESC LIMIT 1) AS active_run_id,
+                   CASE WHEN cancel_target.choices=1 THEN cancel_target.id END AS active_run_id,
+                   COALESCE(cancel_target.choices>1,false) AS multiple_cancel_targets,
                    EXISTS (SELECT {eligible_assessments}) AS pending_assessments,
                    (EXISTS (SELECT FROM runs WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running'))
                     OR EXISTS (SELECT {eligible_assessments} AND (a.retry_at IS NULL OR a.retry_at<=now())))
@@ -1053,18 +1074,26 @@ def latest_run(include_onboarding: bool = False):
                        AND {SCREENING_BILLING_BLOCKED} ORDER BY created_at DESC LIMIT 1) AS screening_billing_issue
             FROM inbox_revision i
             LEFT JOIN (SELECT id,created_at,finished_at,state,sources {RECENT_RUNS} LIMIT 1) r ON true
+            LEFT JOIN cancel_target ON true
         """, (include_onboarding,)).fetchone()
         active_run_id = row.pop("active_run_id")
+        multiple_cancel_targets = row.pop("multiple_cancel_targets")
         pending_assessments = row.pop("pending_assessments")
         billing_issue = row.pop("screening_billing_issue")
-        summary = {"active_run_id": active_run_id, "watching": bool(active_run_id or pending_assessments),
+        summary = {"active_run_id": active_run_id,
+                   "watching": bool(active_run_id or multiple_cancel_targets or pending_assessments),
                    "polling": row.pop("polling"), "inbox_revision": row.pop("inbox_revision"),
                    "latest": row if row["created_at"] else None}
+        if multiple_cancel_targets:
+            summary["multiple_cancel_targets"] = True
         if include_onboarding:
-            summary["latest_search"] = conn.execute(f"""
-                SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase
+            latest_search = conn.execute(f"""
+                SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase,
+                       EXISTS (SELECT FROM runs r WHERE kind='search' AND {RUN_BLOCKS_START}) AS search_running
                 {LATEST_SEARCH}
             """).fetchone()
+            summary["latest_search"] = latest_search
+            summary["search_running"] = latest_search.pop("search_running") if latest_search else False
             summary["screening_billing_blocked"] = bool(billing_issue)
             summary["screening_billing_issue"] = billing_issue
             summary["onboarding"] = inbox_onboarding(conn)
@@ -1094,12 +1123,13 @@ def runs(active_only: bool = False):
         UNION {active_runs}
     """
     budget_wait = "r.state='screening' AND a.state='queued' AND a.budget_deferred AND a.retry_at>now()"
-    budget_reasons = LEGACY_SCREENING_LIMITS | {reason: reason for reason in LEGACY_SCREENING_LIMITS.values()}
-    budget_reasons.update(account_jev="account_jev", shared_jev="shared_jev")
+    budget_reasons = LEGACY_SCREENING_LIMITS | {
+        reason: reason for reason in (*LEGACY_SCREENING_LIMITS.values(), RUN_RECHECKS, "account_jev", "shared_jev")
+    }
     with db() as conn:
         return conn.execute(f"""
             SELECT r.id,r.kind,r.created_at,r.finished_at,r.seen,r.new_versions,r.error,
-                   {RUN_PHASE} AS phase,
+                   {RUN_PHASE} AS phase, (r.kind='search' AND {RUN_BLOCKS_START}) AS blocks_search,
                    ({SCREENING_BILLING_BLOCKED}) IS TRUE AS screening_billing_blocked,
                    m.pending AS pending_assessments, m.review AS waiting_for_review,
                    m.errors AS failed_assessments, m.matches,

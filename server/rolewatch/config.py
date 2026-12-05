@@ -2,10 +2,12 @@
 
 import os
 
-RESUME_REVIEW_MODEL = "openai:gpt-6-luna"
+OPENAI_MODEL = "openai:gpt-6-luna"
+# Historical namespace for saved assessment and title decisions, including migration v5.
 SEARCH_MODEL = "openai:gpt-6.1-terra"
 JEV_MODEL = "typesafe-ai/jev-1.14.0"
 DAILY_SCREENING_CALLS = 2_500  # Per workspace, per UTC day.
+DAILY_RUN_RECHECK_CALLS = 250  # Per run and UTC day, for jobs already assessed.
 
 DISCOVERY_MAX_SEARCHES = 24
 DISCOVERY_SEARCHES_PER_STEP = 2

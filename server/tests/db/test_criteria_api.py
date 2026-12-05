@@ -120,6 +120,16 @@ def test_pay_settings_accept_large_local_currency_amounts(api_client):
     assert {key: saved[key] for key in payload} == payload
 
 
+def test_oversized_profile_is_rejected(api_client):
+    # One account must not inflate the profile that travels with every screening call.
+    huge = [{"id": f"manual-{i}", "text": f"{i:05d} " + "x" * 1990} for i in range(200)]
+    response = api_client.put("/api/profile", json={"facts": huge, "languages": []})
+    assert response.status_code == 413
+    assert "too large" in response.json()["detail"]
+    too_many = [{"id": f"manual-{i}", "text": "valid fact"} for i in range(401)]
+    assert api_client.put("/api/profile", json={"facts": too_many, "languages": []}).status_code == 422
+
+
 def test_api_keeps_criteria_and_experience_separate(conn, api_client, resume_model):
     from rolewatch import store
     from tests.search_fixtures import POSTING
@@ -393,7 +403,8 @@ def test_screening_refreshes_when_search_preferences_change(conn, api_client, mo
     assert store.version_posting(conn, POSTING, profile, run_id)
     job_id = store.posting_id(POSTING)
     store.record_presence(conn, "criteria-fixture", [job_id])
-    conn.execute("UPDATE assessments SET state=%s WHERE job_id=%s", (state, job_id))
+    conn.execute("UPDATE assessments SET state=%s,result=%s::jsonb WHERE job_id=%s",
+                 (state, '{"outcome":"strong"}' if state == "complete" else None, job_id))
 
     settings = {**criteria, **preference}
     assert api_client.put("/api/criteria", json=settings).json() == settings
@@ -403,13 +414,15 @@ def test_screening_refreshes_when_search_preferences_change(conn, api_client, mo
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
         monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
         assert worker.work_once(None)
-    current = conn.execute("""SELECT a.state, a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
+    current = conn.execute("""SELECT a.version, a.state, a.input FROM jobs j JOIN assessments a ON a.version=j.current_version
                               WHERE j.id=%s""", (job_id,)).fetchone()
     assert current["state"] == ("queued" if rescreen else state)
     if rescreen:
         effective = current["input"]["profile"]["criteria"]
         expected = store.screening_profile({"criteria": settings})["criteria"]
         assert all(effective[key] == expected[key] for key in preference)
+        task = next(task for task in screening_runs.claim_assessments(conn) if task["version"] == current["version"])
+        assert task["recheck"] is (state == "complete")
 
 
 def test_screening_settings_change_preserves_submitted_job(conn, api_client):
@@ -431,16 +444,23 @@ def test_screening_settings_change_preserves_submitted_job(conn, api_client):
     assert conn.execute("SELECT version,state,input FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == assessments
 
 
-def test_returning_posting_reuses_its_assessment_after_pay_display_change(conn, api_client):
+def test_returning_posting_reuses_its_saved_assessment_after_model_and_pay_display_change(conn, api_client, monkeypatch):
+    from rolewatch.config import SEARCH_MODEL
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
-    assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
+    with monkeypatch.context() as previous_release:
+        previous_release.setattr(store, "assessment_version", lambda posting, profile, policy:
+                                 store.digest([posting, profile, policy, "model", SEARCH_MODEL]))
+        assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
     first_version = conn.execute("SELECT version FROM assessments").fetchone()["version"]
-    conn.execute("UPDATE assessments SET state='complete'")
+    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'""")
+    refresh = store.enqueue_run(conn, "search")
+    assert not store.version_posting(conn, POSTING, profile, refresh)
+    assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (refresh,)).fetchone()["disposition"] == "reused"
     changed = {**POSTING, "description": "Build a new data platform."}
     assert store.version_posting(conn, changed, profile, store.enqueue_run(conn, "live"))
     conn.execute("UPDATE assessments SET state='complete'")

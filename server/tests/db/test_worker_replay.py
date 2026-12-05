@@ -244,6 +244,54 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
         assert invoke.call_count == 3
 
 
+def test_search_limits_rechecks_without_delaying_new_postings(disposable_database, monkeypatch):
+    sample = next(job for job in screening_postings() if job["key"] == "agent")
+    postings = [{**sample, "key": str(i), "url": f"{sample['url']}/{i}"} for i in range(6)]
+    with screening_replay(monkeypatch, postings) as (client, pool):
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        while worker.work_once(pool):
+            pass
+        postings[:] = [{**job, "description": job["description"] + " Duties have changed."} for job in postings]
+        postings.append(sample)
+        evaluate = graph.evaluate
+        screened = []
+
+        def screen(state):
+            graph.screening_call_guard.get()()
+            screened.append(state["input"]["posting"]["key"])
+            return evaluate(state)
+
+        monkeypatch.setattr(graph, "evaluate", screen)
+        monkeypatch.setattr(screening_runs, "DAILY_RUN_RECHECK_CALLS", 1)
+        run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
+        assert worker.work_once(pool)
+        assert worker.work_once(pool)
+        assert screened == [sample["key"]]
+
+        with store.db() as conn:
+            last = conn.execute("""SELECT job_id FROM assessments WHERE run_id=%s AND state='queued'
+                                   ORDER BY version DESC LIMIT 1""", (run_id,)).fetchone()["job_id"]
+        assert client.patch(f"/api/jobs/{last}/application", json={"status": "Submitted"}).status_code == 200
+
+        assert worker.work_once(pool)
+        assert worker.work_once(pool)  # Discard the now-submitted job's obsolete recheck.
+        assert not worker.work_once(pool)  # Even the rechecks outside the claimed batch were deferred.
+        assert len(screened) == 2
+        run = next(row for row in client.get("/api/runs").json() if row["id"] == run_id)
+        assert run["screening_budget_deferred"] == 4 and run["screening_budget_reasons"] == ["run_rechecks"]
+        assert not client.get("/api/runs/latest?include_onboarding=true").json()["search_running"]
+
+        next_run = client.post("/api/runs", json={"kind": "search"}).json()
+        assert next_run["id"] != run_id
+        assert worker.work_once(pool)
+        with store.db() as conn:
+            conn.execute("UPDATE runs SET recheck_usage_day=recheck_usage_day-1 WHERE id=%s", (run_id,))
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE run_id=%s AND state='queued'", (run_id,))
+        assert client.post("/api/runs", json={"kind": "search"}).json()["id"] == run_id
+        assert worker.work_once(pool)
+        assert len(screened) == 3
+
+
 def test_interrupted_followup_restarts_the_assessment(disposable_database, monkeypatch):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
@@ -311,7 +359,7 @@ def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
 
 def test_cancelled_budget_deferred_screening_can_be_requeued(disposable_database, monkeypatch):
     def defer(_):
-        worker.reserve_screening_call()
+        screening_runs.reserve_screening_call()
 
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
@@ -320,7 +368,7 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(disposable_database
         assert worker.work_once(pool)
         with monkeypatch.context() as limited:
             limited.setattr(store, "DAILY_SCREENING_CALLS", 1)
-            worker.reserve_screening_call()
+            screening_runs.reserve_screening_call()
             limited.setattr(graph, "evaluate", defer)
             assert worker.work_once(pool)
         with store.db() as conn:

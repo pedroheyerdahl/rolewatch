@@ -585,7 +585,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   );
   const latest =
     runSummary?.latest_search === undefined ? runSummary?.latest : runSummary.latest_search;
-  const activeSearch = latest && ACTIVE_RUN_PHASES.includes(latest.phase);
+  const activeSearch =
+    runSummary?.search_running ?? (latest && ACTIVE_RUN_PHASES.includes(latest.phase));
   const activeInboxRunId = runSummary?.active_run_id;
   const secondarySearch = filtered || !!jobs?.length;
   const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
@@ -666,6 +667,11 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
               >
                 Cancel run
               </button>
+            )}
+            {runSummary?.multiple_cancel_targets && (
+              <Link className="quiet" href="/runs">
+                Choose a run to cancel
+              </Link>
             )}
           </div>
         )}

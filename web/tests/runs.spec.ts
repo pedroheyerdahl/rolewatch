@@ -204,6 +204,7 @@ test('cancelling a screening run updates Search runs and keeps Pause visually st
     id: 'active-search',
     kind: 'search',
     phase: 'screening',
+    blocks_search: true,
     created_at: '2026-11-26T12:00:00Z',
     finished_at: null as Run['finished_at'],
     matches: 0,
@@ -221,6 +222,7 @@ test('cancelling a screening run updates Search runs and keeps Pause visually st
     expect(route.request().method()).toBe('POST');
     await cancellation.promise;
     run.phase = 'cancelled';
+    run.blocks_search = false;
     run.finished_at = '2026-11-26T12:00:15Z';
     return route.fulfill({ json: { cancelled: true } });
   });
@@ -249,7 +251,7 @@ test('screening shows the budget reset in local time and can be paused and resum
   const resumesAt = '2026-12-04T00:00:00Z';
   const run = {
     id: 'recheck',
-    kind: 'live',
+    kind: 'search',
     phase: 'screening',
     created_at: '2026-12-02T23:38:00Z',
     finished_at: null,
@@ -264,6 +266,7 @@ test('screening shows the budget reset in local time and can be paused and resum
     screening_budget_reasons: ['account_screening'],
     screening_daily_call_limit: 2500,
     screening_resumes_at: resumesAt as Run['screening_resumes_at'],
+    blocks_search: true,
   };
   await page.route(/\/api\/runs(?:\?active_only=true)?$/, (route) =>
     route.fulfill({ json: [run] }),
@@ -271,6 +274,7 @@ test('screening shows the budget reset in local time and can be paused and resum
   await page.route(`**/api/runs/${run.id}/screening`, (route) => {
     expect(route.request().method()).toBe('PUT');
     run.phase = route.request().postDataJSON().paused ? 'paused' : 'screening';
+    run.blocks_search = run.phase === 'screening';
     return route.fulfill({ json: { paused: run.phase === 'paused', phase: run.phase } });
   });
   await page.goto('/runs');
@@ -298,6 +302,13 @@ test('screening shows the budget reset in local time and can be paused and resum
   await expect(
     progress.getByText('Your account can make 2,500 screening calls a day.', { exact: false }),
   ).toBeHidden();
+  const search = page.getByRole('button', { name: 'Run search', exact: true });
+  await expect(search).toBeDisabled();
+  run.screening_budget_reasons = ['run_rechecks'];
+  run.blocks_search = false;
+  await page.clock.fastForward(30_000);
+  await expect(progress.getByText('Daily recheck limit reached for this run')).toBeVisible();
+  await expect(search).toBeEnabled();
   run.screening_budget_deferred = 0;
   run.screening_resumes_at = null;
   await page.clock.fastForward(30_000);
@@ -460,17 +471,21 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
 }) => {
   await page.clock.install();
   let phase = 'ready';
+  let searchRunning: boolean | undefined;
   let activeRun: string | null = null;
+  let multipleCancelTargets = false;
   const initialStatus = Promise.withResolvers<void>();
   const cancellation = Promise.withResolvers<void>();
   await page.route('**/api/runs/latest*', async (route) => {
     await initialStatus.promise;
-    const summary = runSummary(activeRun !== null);
+    const summary = runSummary(activeRun !== null || multipleCancelTargets);
     return route.fulfill({
       json: {
         ...summary,
         active_run_id: activeRun,
+        multiple_cancel_targets: multipleCancelTargets,
         latest_search: { ...summary.latest, phase },
+        search_running: searchRunning,
         screening_billing_blocked: phase === 'paused',
       },
     });
@@ -495,8 +510,31 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
   const runSearch = page.getByRole('button', { name: 'Run search', exact: true });
   await expect(activity).toHaveCount(0);
 
+  phase = 'screening';
+  activeRun = 'older-search';
+  searchRunning = false;
+  await page.clock.fastForward(30_000);
+  await expect(page.getByRole('status').filter({ hasText: 'Updates in progress' })).toBeVisible();
+  await expect(runSearch).toBeEnabled();
+
+  phase = 'ready';
+  searchRunning = true;
+  await page.clock.fastForward(4_000);
+  await expect(activity).toBeVisible();
+  await expect(runSearch).toBeDisabled();
+
+  activeRun = null;
+  multipleCancelTargets = true;
+  await page.clock.fastForward(4_000);
+  await expect(page.getByRole('button', { name: 'Cancel run' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Choose a run to cancel' })).toHaveAttribute(
+    'href',
+    '/runs',
+  );
+
   phase = 'collecting';
   activeRun = 'active-search';
+  multipleCancelTargets = false;
   await page.clock.fastForward(30_000);
   await expect(activity).toBeVisible();
   await expect(runSearch).toBeDisabled();
@@ -504,6 +542,7 @@ test('the inbox shows live search activity and leaves incomplete results in Sear
 
   phase = 'partial';
   activeRun = 'older-refresh';
+  searchRunning = false;
   await page.clock.fastForward(4_000);
   await expect(activity).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: 'Updates in progress' })).toBeVisible();
@@ -593,6 +632,7 @@ test('Search runs picks up a scheduled search without closing the previous run',
       ...previousSearch,
       id: 'scheduled',
       phase: 'queued',
+      blocks_search: true,
       created_at: '2026-11-24T14:00:00Z',
       finished_at: null,
       matches: 0,

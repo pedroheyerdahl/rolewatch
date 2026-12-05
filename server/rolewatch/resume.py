@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
-from .config import RESUME_REVIEW_MODEL
+from .config import OPENAI_MODEL
 from .criteria import Term, WorkStatement
 from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .store import digest
@@ -121,7 +121,7 @@ def _resume_language_name(label: str) -> str:
 
 def model_suggestions(text):
     try:
-        model = structured_model(RESUME_REVIEW_MODEL, ResumeSuggestions, _RESUME_PROMPT,
+        model = structured_model(OPENAI_MODEL, ResumeSuggestions, _RESUME_PROMPT,
                                  timeout=40, reasoning_effort="none")
         output = invoke_openai(model, _RESUME_PROMPT, text)
         suggestions = ResumeSuggestions.model_validate(output)
