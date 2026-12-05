@@ -341,19 +341,24 @@ def test_workspace_upgrade_applies_v4_declines_without_overwriting_application_h
         old.setattr(store, "CONTROL_MIGRATIONS", store.CONTROL_MIGRATIONS[:4])
         workspace = new_workspace("user_legacy_declines")
         with store.bind_workspace(workspace), store.db() as conn:
+            run_id = insert_legacy_run(conn, "links", state="running")
             for job_id, (current_version, status, state, note) in variants.items():
                 conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
                                 VALUES (%s,'Engineer','Example','https://example.test',%s,'{}')""",
                              (job_id, f"{job_id}-{current_version}"))
                 if status == "Submitted":
                     record_legacy_status(conn, job_id, status)
-                conn.execute("""INSERT INTO assessments(version,job_id,state,input,result,review)
-                    VALUES (%s,%s,%s,'{"mode":"model","profile":{"criteria":{}}}',%s,%s)""",
-                             (f"{job_id}-v1", job_id, state, Jsonb({"outcome": "needs_review", "review_question": "Interested?"}),
+                conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result,review)
+                    VALUES (%s,%s,%s,%s,'{"mode":"model","profile":{"criteria":{}}}',%s,%s)""",
+                             (f"{job_id}-v1", job_id, run_id, state,
+                              Jsonb({"outcome": "needs_review", "review_question": "Interested?"}),
                               Jsonb({"decision": "decline", "note": note})))
 
     assert store.migrate_hosted() == 1
     with store.bind_workspace(workspace), store.db() as conn:
+        assert conn.execute("SELECT state,error FROM runs WHERE id=%s", (run_id,)).fetchone() == {
+            "state": "partial", "error": "Posting-link import was retired.",
+        }
         for job_id, (_, _, _, note) in variants.items():
             saved = conn.execute("SELECT state,result,review FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
             assert saved == {
@@ -798,15 +803,14 @@ def test_assessment_input_retirement_is_batched_and_scoped_to_the_workspace(disp
 
     monkeypatch.setattr(worker, "ASSESSMENT_INPUT_RETIRE_BATCH_SIZE", 1)
     state = worker.WorkerState()
-    with store.bind_workspace(alice):
+    with store.bind_workspace(alice), store.db() as conn:
         for batch, retired in enumerate((["cancelled"], ["cancelled", "superseded"], ["cancelled", "superseded"])):
             worker.maintain_workspace(state, batch * 30)
-            with store.db() as conn:
-                rows = conn.execute("SELECT version FROM assessments WHERE input IS NULL ORDER BY version")
-                assert [row["version"] for row in rows] == retired
-                assert conn.execute("SELECT result FROM assessments WHERE version='complete'").fetchone() == {
-                    "result": {"outcome": "strong"},
-                }
+            rows = conn.execute("SELECT version FROM assessments WHERE input IS NULL ORDER BY version")
+            assert [row["version"] for row in rows] == retired
+        assert conn.execute("SELECT result FROM assessments WHERE version='complete'").fetchone() == {
+            "result": {"outcome": "strong"},
+        }
     with store.bind_workspace(bob), store.db() as conn:
         assert not conn.execute("SELECT 1 FROM assessments WHERE input IS NULL").fetchone()
 

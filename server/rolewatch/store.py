@@ -66,7 +66,6 @@ WORKSPACE_MIGRATIONS = (
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
-SCREENING_PAUSE_READY_LOCK = 111920
 JOB_IDENTITY_LOCK = 111921
 WORKER_HANDOFF_LOCK = 111922
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
@@ -160,8 +159,6 @@ def worker_ownership():
         # Drain authorized database operations before recovering work from the previous owner.
         with ownership.transaction():
             ownership.execute("SELECT pg_advisory_xact_lock(%s)", (WORKER_HANDOFF_LOCK,))
-        # The outgoing API can still probe this during a worker-first rollout.
-        ownership.execute("SELECT pg_advisory_lock(%s)", (SCREENING_PAUSE_READY_LOCK,))
         token = _worker_lock.set(worker_lock)
         try:
             yield ownership

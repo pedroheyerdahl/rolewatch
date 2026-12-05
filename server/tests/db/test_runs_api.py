@@ -304,8 +304,7 @@ def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_clie
 
 @pytest.mark.parametrize(("note", "restored"), [
     pytest.param("", False, id="default-reason"),
-    pytest.param("I led that work.", False, id="user-note"),
-    pytest.param("", True, id="restored-after-closing"),
+    pytest.param("I led that work.", True, id="restored-with-note"),
 ])
 def test_accepting_a_waiting_review_records_the_user_result(api_client, conn, profile, note, restored):
     run_id = enqueue_run(conn, "rescreen")

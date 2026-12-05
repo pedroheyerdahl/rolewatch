@@ -24,8 +24,10 @@ def migrate(conn):
             record_status(conn, row["declined_job_id"], "Decided not to apply")
     if answered:
         run_ids = [row["run_id"] for row in answered if row["run_id"]]
-        for run in conn.execute("SELECT id,state FROM runs WHERE id=ANY(%s)", (run_ids,)):
-            settle_run(conn, run["id"], collected=run["state"] == "partial")
+        for run in conn.execute("SELECT id,state,error FROM runs WHERE id=ANY(%s)", (run_ids,)):
+            # Revisit runs closed by assessment settlement and preserve other historical failures.
+            partial_screening = run["state"] == "partial" and run["error"] == "Some sources or assessments failed."
+            settle_run(conn, run["id"], collected=partial_screening)
         mark_inbox_changed(conn)
     conn.execute("""
         ALTER TABLE assessments ADD CONSTRAINT assessments_review_recorded
