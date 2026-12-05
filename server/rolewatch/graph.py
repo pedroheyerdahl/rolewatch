@@ -667,7 +667,13 @@ def evaluate(state: State):
             prompt = REQUIREMENT_CONFLICT_PROMPT
             evidence = {**context, "description": posting["description"], "rule": REQUIREMENT_RULES[finding.kind],
                         "country": finding.country, "quote": candidate["evidence"][0]["quote"]}
-        proof, verification_usage = invoke_screening(PreferenceConflictConfirmation, prompt, evidence)
+        try:
+            proof, verification_usage = invoke_screening(PreferenceConflictConfirmation, prompt, evidence)
+        except PaidUsageLimit as error:
+            if error.reason != LIFETIME_BUDGET_ERROR:
+                raise
+            screening_issues.append(LIFETIME_BUDGET_ERROR)
+            return False
         usage = {key: value + verification_usage.get(key, 0) for key, value in usage.items()}
         return proof["parsed"] is not None and PreferenceConflictConfirmation.model_validate(proof["parsed"]).confirmed
 

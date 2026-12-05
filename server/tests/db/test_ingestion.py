@@ -607,6 +607,8 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     if quota:
         research.assert_called_once()
     request = json.loads(respond.call_args.args[0].content)
+    assert request.get("max_completion_tokens") == (paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT if refusal else None)
+    assert request.get("service_tier") == ("default" if refusal else None)
     system, user = request["messages"]
     assert request["prompt_cache_key"] == "rolewatch-" + sha256(system["content"].encode()).hexdigest()[:24]
     payload = json.loads(user["content"])
