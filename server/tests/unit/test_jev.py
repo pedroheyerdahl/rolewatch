@@ -26,8 +26,8 @@ def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):
 @pytest.mark.parametrize("failure", [None, "http", "invalid_probability"])
 def test_jev_compares_the_saved_sample_in_one_request(monkeypatch, failure):
     brief = {"titles": ["AI Engineer"], "skills": ["LLM agents"], "avoid": ["Sales"]}
-    titles = ["Account Executive", "Applied AI Engineer"]
-    sample = {"brief": brief, "decisions": {titles[1]: False, titles[0]: True}, "total": 128}
+    titles = ["Account Executive", "Applied AI Engineer", "Senior Specialist"]
+    sample = {"brief": brief, "decisions": dict(zip(titles, [True, False, False])), "total": 128}
     requests = []
 
     def respond(request, timeout):
@@ -37,25 +37,72 @@ def test_jev_compares_the_saved_sample_in_one_request(monkeypatch, failure):
         payload = json.loads(request.data)
         requests.append(json.loads(payload["state"]))
         assert payload["model"] == "typesafe-ai/jev-1.14.0"
-        assert set(payload["questions"]) == {"title_0", "title_1"}
-        assert payload["questions"]["title_0"]["instructions"].startswith("Based on title 0, should we read")
+        assert set(payload["questions"]) == {"title_0", "title_1", "title_2"}
+        assert payload["questions"]["title_0"]["type"] == "choice"
         if failure == "http":
             raise HTTPError(request.full_url, 429, "rate limited", {}, None)
         return json.dumps({"answers": {
-            "title_1": {"probability": True if failure else 0.20},
-            "title_0": {"probability": 0.21},
+            "title_0": {"choice": "different_work", "probabilities": {
+                "target_work": 0.1, "different_work": True if failure else 0.8, "ambiguous": 0.1}},
+            "title_1": {"choice": "target_work", "probabilities": {
+                "target_work": 0.95, "different_work": 0.03, "ambiguous": 0.02}},
+            "title_2": {"choice": "ambiguous", "probabilities": {
+                "target_work": 0.05, "different_work": 0.10, "ambiguous": 0.85}},
         }})
 
     monkeypatch.setattr(jev, "read_response", respond)
     report = jev.compare_title_triage(sample, "fixture")
 
-    assert requests == [{"search_brief": brief, "titles": {"0": titles[0], "1": titles[1]}}]
-    assert (report["titles"], report["sampled"]) == (128, 2)
+    assert requests == [{"search_brief": brief, "titles": {str(i): title for i, title in enumerate(titles)}}]
+    assert (report["titles"], report["sampled"]) == (128, 3)
     if failure:
         assert report["scored"] == 0
         assert report["reason"] == ("rate_limited" if failure == "http" else "validation_error")
     else:
-        assert report["scored"] == 2
-        assert report["keep_cutoff"] == 0.20
-        assert report["current_only"] == [{"title": "Account Executive", "jev_keep_probability": 0.21}]
-        assert report["jev_only"] == [{"title": "Applied AI Engineer", "jev_keep_probability": 0.20}]
+        assert report["scored"] == 3
+        assert report["jev_excluded"] == report["current_excluded"] == 1
+        assert report["current_only"] == report["jev_only"] == []
+
+
+def test_description_replay_reviews_disagreements_and_uncertain_keeps(monkeypatch):
+    board = {"name": "Fixture", "kind": "workday"}
+    title = "Senior Specialist"
+    description = "Own account renewals and forecast sales."
+    missing = "Unresolved Engineer"
+    ambiguous_keep = "Platform Specialist"
+    target_keep = "AI Solutions Specialist"
+    saved_postings = [{"title": ambiguous_keep, "description": "Maintain internal CRM user accounts."},
+                      {"title": target_keep, "description": "Own the production agent evaluation pipeline."}]
+    sample = {"brief": {"titles": ["Data Engineer"]},
+              "decisions": dict.fromkeys(("Data Engineer", missing, ambiguous_keep, target_keep), False) | {title: True},
+              "total": 5}
+
+    def collect(saved_board, *, skip_titles):
+        assert saved_board is board
+        assert skip_titles(sample["decisions"]) == {"Data Engineer", ambiguous_keep, target_keep}
+        return [{"title": title, "description": description}, {"title": ambiguous_keep, "description": "A newer description."}]
+
+    def evaluate(state, questions, key):
+        assert state["search_brief"] == sample["brief"]
+        conflict = {"choice": "different_work", "probabilities": {"target_work": 0, "different_work": 1, "ambiguous": 0}}
+        ambiguous = {"choice": "ambiguous", "probabilities": {"target_work": 0, "different_work": 0, "ambiguous": 1}}
+        target = {"choice": "target_work", "probabilities": {"target_work": 1, "different_work": 0, "ambiguous": 0}}
+        if "titles" in state:
+            by_title = {missing: conflict, "Data Engineer": target}
+            return {f"title_{index}": by_title.get(name, ambiguous) for index, name in state["titles"].items()}
+        if "target_0" not in questions:
+            assert state["postings"] == {0: {"title": title, "description": description}}
+            return {"title_0": conflict}
+        assert state["postings"] == {0: saved_postings[1], 1: saved_postings[0]}
+        return (dict.fromkeys(("title_0", "title_1"), conflict)
+                | {"target_0": {"probability": 0.90}, "target_1": {"probability": 0.05}})
+
+    monkeypatch.setattr(jev, "collect", collect)
+    monkeypatch.setattr(jev, "evaluate", evaluate)
+    report = jev.compare_title_triage(sample, "fixture", board=board, saved_postings=saved_postings)
+    assert report["description_candidates"] == 4
+    assert report["descriptions_reviewed"] == 3
+    assert report["saved_descriptions_reviewed"] == 2
+    assert report["jev_excluded"] == 1
+    assert [entry["title"] for entry in report["description_review_flags"]] == [ambiguous_keep]
+    assert report["jev_only"] == report["current_only"] == []

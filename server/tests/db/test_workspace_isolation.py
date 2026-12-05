@@ -68,15 +68,19 @@ def test_jev_replays_only_the_selected_workspace(disposable_database, monkeypatc
     for name in ("selected", "other"):
         workspace_id = new_workspace(f"user_{name}")
         sample = {"brief": {}, "total": 1, "decisions": {name: False}}
-        receipt = {"id": name, "name": name, "title_triage_sample": sample}
+        receipt = {"id": "board", "name": name, "title_triage_sample": sample}
         with store.bind_workspace(workspace_id), store.db() as conn:
+            conn.execute("INSERT INTO sources(id,name,kind,url) VALUES ('board',%s,'ashby',%s)",
+                         (name, f"https://api.ashbyhq.com/posting-api/job-board/{name}"))
             conn.execute("INSERT INTO runs(id,kind,state,sources) VALUES (%s,'live','complete',%s)",
                          (run_id, Jsonb([receipt])))
 
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
-    monkeypatch.setattr(jev, "compare_title_triage", lambda sample, _key: {"decisions": sample["decisions"]})
-    args = ["jev", str(run_id)]
+    monkeypatch.setattr(jev, "compare_title_triage", lambda sample, _key, *, board, saved_postings: {
+        "decisions": sample["decisions"], "url": board["url"],
+    })
+    args = ["jev", str(run_id), "--title-details"]
     monkeypatch.setattr("sys.argv", args)
     with pytest.raises(SystemExit) as error:
         jev.main()
@@ -87,7 +91,8 @@ def test_jev_replays_only_the_selected_workspace(disposable_database, monkeypatc
     monkeypatch.setattr("sys.argv", [*args, "--workspace", str(selected)])
     jev.main()
     assert json.loads(capsys.readouterr().out)["boards"] == [
-        {"id": "selected", "name": "selected", "decisions": {"selected": False}},
+        {"id": "board", "name": "selected", "decisions": {"selected": False},
+         "url": "https://api.ashbyhq.com/posting-api/job-board/selected"},
     ]
 
 
