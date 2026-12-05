@@ -1,3 +1,4 @@
+import { useMemo, type CSSProperties } from 'react';
 import type { SearchPreferencesData } from '../lib/types';
 
 const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency' });
@@ -18,15 +19,41 @@ export function PayRange({
   const minimum = criteria.salary_minimum ?? 0;
   const maximum = Math.max(criteria.salary_target ?? DEFAULT_MAXIMUM, minimum);
   const exceedsLimit = maximum > PAY_LIMIT;
-  const moneyFormat = new Intl.NumberFormat(
-    'en-US',
-    criteria.pay_currency ? { style: 'currency', currency: criteria.pay_currency } : undefined,
-  );
-  const money = (amount: number) => moneyFormat.format(amount / divisor);
-  const availableCurrencies =
-    criteria.pay_currency && !currencies.includes(criteria.pay_currency)
-      ? [...currencies, criteria.pay_currency].sort()
-      : currencies;
+  const rangeLimit = Math.floor(PAY_LIMIT / divisor);
+  const minimumValue = Math.round(minimum / divisor);
+  const maximumValue = Math.round(maximum / divisor);
+  const start = minimumValue / rangeLimit;
+  const end = maximumValue / rangeLimit;
+  // Keep saved amounts between monthly steps in range until the user moves a handle.
+  const minimumCeiling = Math.max(minimumValue, Math.floor(maximum / divisor));
+  const maximumFloor = Math.min(maximumValue, Math.max(1, Math.ceil(minimum / divisor)));
+  const currency = criteria.pay_currency;
+  const currencyOptions = useMemo(() => {
+    const available =
+      currency && !currencies.includes(currency) ? [...currencies, currency].sort() : currencies;
+    return available.map((code) => (
+      <option key={code} value={code}>
+        {code} — {currencyNames.of(code)}
+      </option>
+    ));
+  }, [currency]);
+  const moneyFormat = new Intl.NumberFormat('en-US', {
+    ...(currency && { style: 'currency', currency }),
+    maximumFractionDigits: 0,
+  });
+  const money = (amount: number) => {
+    const formatted = moneyFormat.format(amount / divisor);
+    return amount % divisor === 0 ? formatted : `About ${formatted}`;
+  };
+  const minimumLabel = money(minimum);
+  const maximumLabel = money(maximum);
+  const limitLabel = money(rangeLimit * divisor);
+
+  function changePay(field: 'salary_minimum' | 'salary_target', current: number, next: number) {
+    if (next !== current) {
+      onChange({ ...criteria, [field]: next * divisor || null });
+    }
+  }
 
   return (
     <section className="preferences-group">
@@ -35,18 +62,14 @@ export function PayRange({
         <label>
           Pay currency
           <select
-            value={criteria.pay_currency ?? ''}
+            value={currency ?? ''}
             disabled={saving}
             onChange={(event) =>
               onChange({ ...criteria, pay_currency: event.target.value || null })
             }
           >
             <option value="">No currency preference</option>
-            {availableCurrencies.map((currency) => (
-              <option key={currency} value={currency}>
-                {currency} — {currencyNames.of(currency)}
-              </option>
-            ))}
+            {currencyOptions}
           </select>
         </label>
         <label>
@@ -75,54 +98,67 @@ export function PayRange({
             pay is {criteria.salary_target ? money(criteria.salary_target) : 'not set'}.
           </p>
           <p className="field-help">
-            This range exceeds the {money(PAY_LIMIT)} slider limit. Reset the pay range to edit it.
+            This range exceeds the {limitLabel} slider limit. Reset the pay range to edit it.
           </p>
         </>
       ) : (
         <>
-          <label className="pay-slider">
+          <div className="pay-range-labels">
             <span>
-              Minimum pay <span className="pay-range-limit">{money(minimum)}</span>
+              Minimum pay <span className="pay-range-limit">{minimumLabel}</span>
             </span>
+            <span>
+              Maximum pay <span className="pay-range-limit">{maximumLabel}</span>
+            </span>
+          </div>
+          <div
+            className="pay-slider"
+            style={
+              {
+                '--pay-start': `${start * 100}%`,
+                '--pay-end': `${end * 100}%`,
+                '--pay-midpoint': (start + end) / 2,
+              } as CSSProperties
+            }
+          >
             <input
               type="range"
               disabled={saving}
               aria-label="Adjust minimum pay"
-              aria-valuetext={money(minimum)}
+              aria-valuetext={minimumLabel}
+              aria-valuemax={minimumCeiling}
               min={0}
-              max={PAY_LIMIT}
-              value={minimum}
+              max={rangeLimit}
+              value={minimumValue}
               onChange={(event) =>
-                onChange({
-                  ...criteria,
-                  salary_minimum: Math.min(event.target.valueAsNumber, maximum) || null,
-                })
+                changePay(
+                  'salary_minimum',
+                  minimumValue,
+                  Math.min(event.target.valueAsNumber, minimumCeiling),
+                )
               }
             />
-          </label>
-          <label className="pay-slider">
-            <span>
-              Maximum pay <span className="pay-range-limit">{money(maximum)}</span>
-            </span>
             <input
               type="range"
               disabled={saving}
               aria-label="Adjust maximum pay"
-              aria-valuetext={money(maximum)}
-              min={1}
-              max={PAY_LIMIT}
-              value={maximum}
+              aria-valuetext={maximumLabel}
+              aria-valuemin={maximumFloor}
+              min={0}
+              max={rangeLimit}
+              value={maximumValue}
               onChange={(event) =>
-                onChange({
-                  ...criteria,
-                  salary_target: Math.max(minimum, event.target.valueAsNumber),
-                })
+                changePay(
+                  'salary_target',
+                  maximumValue,
+                  Math.max(event.target.valueAsNumber, maximumFloor),
+                )
               }
             />
-          </label>
+          </div>
           <div className="pay-range-footer">
             <span className="pay-range-limit">{money(0)}</span>
-            <span className="pay-range-limit">{money(PAY_LIMIT)}</span>
+            <span className="pay-range-limit">{limitLabel}</span>
           </div>
         </>
       )}
