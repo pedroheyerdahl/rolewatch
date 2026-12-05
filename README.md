@@ -20,11 +20,11 @@ The inbox puts the shortlist beside the job details, so you can see why a role m
 
 ## Architecture at a glance
 
-![Rolewatch service architecture. Next.js forwards workspace requests to FastAPI, which reads and writes PostgreSQL. The Python worker claims work and saves results in PostgreSQL. Next.js uses WorkOS for sign-in, FastAPI and the worker call OpenAI models, and the worker uses Exa and employer sites to find and verify openings.](docs/rolewatch-flow.svg)
+![Rolewatch service architecture. Next.js uses WorkOS for sign-in and forwards requests to FastAPI. FastAPI and the Python worker share PostgreSQL workspace data, decision feedback, and workflow state. The worker runs adaptive AI search with Exa, verifies employer postings, and uses LangGraph screening with human review. FastAPI and the worker call OpenAI models.](docs/rolewatch-flow.svg)
 
-FastAPI saves application decisions and queues search runs in PostgreSQL. When the worker claims a run, its search agent can use recent applications and actionable skip reasons to shape later queries. A country-restriction skip, for example, can lead to a search for remote roles that explicitly hire in Brazil.
+The search agent chooses Exa queries and leads to inspect based on earlier results. FastAPI saves applications and skip reasons in PostgreSQL, and the agent records which saved decisions shape its later queries. A country-restriction skip, for example, can lead to a search for remote roles that explicitly hire in Brazil.
 
-LangGraph screening checks structured posting facts, uses an LLM to interpret ambiguous requirements, and validates quotes against the original posting. It can pause for your input and resume the same assessment from a PostgreSQL checkpoint. [Architecture details](docs/ARCHITECTURE.md)
+LangGraph screening combines deterministic checks on structured posting facts with LLM interpretation. It validates quotes against the employer posting and checks cited facts against your profile. When it needs your judgment, it pauses for review and resumes the same assessment from a PostgreSQL checkpoint. [Architecture details](docs/ARCHITECTURE.md)
 
 ## Develop and verify
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="610" viewBox="0 0 600 610" role="img" aria-labelledby="title desc">
   <title id="title">Rolewatch services and integrations</title>
-  <desc id="desc">Rolewatch service architecture. Next.js forwards workspace requests to FastAPI, which reads and writes PostgreSQL. The Python worker claims work and saves results in PostgreSQL. Next.js uses WorkOS for sign-in, FastAPI and the worker call OpenAI models, and the worker uses Exa and employer sites to find and verify openings.</desc>
+  <desc id="desc">Rolewatch service architecture. Next.js uses WorkOS for sign-in and forwards requests to FastAPI. FastAPI and the Python worker share PostgreSQL workspace data, decision feedback, and workflow state. The worker runs adaptive AI search with Exa, verifies employer postings, and uses LangGraph screening with human review. FastAPI and the worker call OpenAI models.</desc>
   <defs>
     <marker id="arrow" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto" viewBox="0 0 6 6">
       <path d="M0 0 6 3 0 6Z" fill="#52657a"/>
@@ -13,7 +13,7 @@
   <g fill="none" stroke="#52657a" stroke-width="2" marker-end="url(#arrow)">
     <path d="M52 146v54"/>
     <path d="M52 256v54"/>
-    <path d="M52 450v-84"/>
+    <path d="M52 450v-64"/>
     <path d="M292 127h153"/>
     <path d="M292 232h153"/>
     <path d="M292 471h129q4 0 4-4V257q0-4 4-4h16"/>
@@ -24,7 +24,7 @@
   <g fill="#fff" stroke="#64748b" stroke-width="1.25">
     <rect x="28" y="90" width="264" height="56" rx="8"/>
     <rect x="28" y="200" width="264" height="56" rx="8"/>
-    <rect x="28" y="310" width="264" height="56" rx="8"/>
+    <rect x="28" y="310" width="264" height="76" rx="8"/>
     <rect x="28" y="450" width="264" height="128" rx="8"/>
     <rect x="445" y="104" width="145" height="46" rx="8"/>
     <rect x="445" y="219" width="145" height="48" rx="8"/>
@@ -42,7 +42,7 @@
       <text x="160" y="114">Next.js</text>
       <text x="160" y="224">FastAPI</text>
       <text x="160" y="334">PostgreSQL</text>
-      <text x="160" y="493">Python worker</text>
+      <text x="160" y="474">Python worker</text>
       <text x="517.5" y="135">WorkOS</text>
       <text x="517.5" y="251">OpenAI</text>
       <text x="517.5" y="518">Exa</text>
@@ -52,18 +52,23 @@
       <text x="160" y="136">Job search workspace</text>
       <text x="160" y="246">Workspace API</text>
       <text x="160" y="356">Workspace data and runs</text>
-      <text x="160" y="517">Discovery, verification,<tspan x="160" dy="22">and LangGraph screening</tspan></text>
+      <text x="160" y="377" fill="#174b84">Workflow checkpoints</text>
+      <text x="160" y="499" fill="#174b84" font-weight="600">Adaptive AI search agent</text>
+      <text x="160" y="520">Employer verification</text>
+      <text x="160" y="541" fill="#174b84" font-weight="600">LangGraph screening</text>
+      <text x="160" y="562">Human-in-the-loop review</text>
     </g>
     <g font-size="19">
       <text x="67" y="180">Forwards API requests</text>
-      <text x="67" y="279">Reads and writes<tspan x="67" dy="21">workspace data</tspan></text>
-      <text x="67" y="404">Claims work and<tspan x="67" dy="21">saves results</tspan></text>
+      <text x="67" y="279" font-size="18">Reads jobs, saves decisions<tspan x="67" dy="21">and queues searches</tspan></text>
+      <text x="67" y="404">Claims work and<tspan x="67" dy="19">saves results</tspan></text>
+      <text x="67" y="443" font-size="18" fill="#174b84">Reads apply/skip feedback</text>
     </g>
     <g text-anchor="middle" font-size="18">
       <text x="374" y="117">Signs users in</text>
       <text x="374" y="202">Calls models<tspan x="374" dy="20">for onboarding</tspan></text>
       <text x="366" y="461">Calls models</text>
-      <text x="374" y="500">Searches web</text>
+      <text x="374" y="500">Retrieves leads</text>
       <text x="374" y="551">Fetches jobs</text>
     </g>
   </g>
