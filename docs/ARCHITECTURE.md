@@ -20,10 +20,11 @@ employer postings for Jobgether offers. The worker runs independent Exa searches
 in parallel and caps each full search at 24 queries and 72 inspections.
 Full searches also check Hacker News Jobs. [Discovery limits](../server/rolewatch/config.py)
 
-Later queries can use up to four recent applications and four skips with
-recognized reasons from the workspace. Undo restores the previous decision for
-feedback purposes. The first discovery checkpoint saves examples from the past
-90 days so a resumed run uses the same examples.
+Later queries can use up to four recent applications and four skips from the
+workspace. Each skip represents the newest decision for a distinct reason that
+can guide discovery under the current Search Brief. Undo restores the previous
+decision for feedback purposes. The first discovery checkpoint saves examples
+from the past 90 days for a resumed run to reuse.
 
 Each step that sees feedback can run one query, and that query must cite a saved
 decision. A full search can run up to six of these queries, with at least one
