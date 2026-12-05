@@ -310,6 +310,48 @@ textarea {
   text-underline-offset: 0.2em;
   overflow-wrap: anywhere;
 }
+.guide-languages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 18px;
+  font-size: var(--text-control);
+}
+.guide-languages :is(a, span) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.guide-languages a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.guide-languages [aria-current='page'] {
+  font-weight: 600;
+}
+.remote-job-guide .guide-languages {
+  margin-bottom: 12px;
+}
+.remote-job-guide .guide-meta {
+  color: var(--muted);
+  font-size: var(--text-control);
+}
+.remote-job-guide table {
+  width: 100%;
+  margin-block: 12px 8px;
+  border-collapse: collapse;
+  line-height: 1.55;
+}
+.remote-job-guide :is(th, td) {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+.remote-job-guide th:first-child {
+  padding-inline-end: 16px;
+}
 .search-activity::before,
 .resume-progress::before {
   content: '';

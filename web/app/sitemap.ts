@@ -1,6 +1,8 @@
 import type { MetadataRoute } from 'next';
-import { brazilRemoteJobsGuide, siteOrigin } from '../lib/public-site';
+import { remoteJobGuidePaths, siteOrigin } from '../lib/public-site';
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return ['/', brazilRemoteJobsGuide].map((path) => ({ url: `${siteOrigin}${path}` }));
+  return ['/', ...Object.values(remoteJobGuidePaths)].map((path) => ({
+    url: `${siteOrigin}${path}`,
+  }));
 }

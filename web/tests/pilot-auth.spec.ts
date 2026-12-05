@@ -55,6 +55,11 @@ test('search crawlers can read the public pages and sitemap without a session', 
   request,
 }) => {
   const options = { maxRedirects: 0, headers: { 'User-Agent': 'Googlebot' } };
+  const guides = {
+    en: 'https://rolewatch.app/guides/remote-jobs-from-your-country',
+    'pt-BR': 'https://rolewatch.app/guides/remote-jobs-from-brazil',
+    es: 'https://rolewatch.app/guides/empleos-remotos-internacionales',
+  };
   const robots = await request.get('/robots.txt', options);
   expect(robots.status()).toBe(200);
   expect(robots.headers()['content-type']).toContain('text/plain');
@@ -65,7 +70,7 @@ test('search crawlers can read the public pages and sitemap without a session', 
   expect(sitemap.headers()['content-type']).toContain('xml');
   const urls = await sitemap.text();
   expect(urls).toContain('<loc>https://rolewatch.app/</loc>');
-  expect(urls).toContain('<loc>https://rolewatch.app/guides/remote-jobs-from-brazil</loc>');
+  for (const url of Object.values(guides)) expect(urls).toContain(`<loc>${url}</loc>`);
   expect(urls).not.toMatch(/\/sign-in|\/inbox/);
 
   const landing = await request.get('/?utm_source=linkedin', options);
@@ -75,12 +80,23 @@ test('search crawlers can read the public pages and sitemap without a session', 
   );
   expect(html).toContain('name="google-site-verification"');
   expect(html).toContain('name="msvalidate.01"');
+  expect(html).toContain('"@type":"WebSite"');
 
-  const guide = await request.get('/guides/remote-jobs-from-brazil', options);
-  expect(guide.status()).toBe(200);
-  expect(await guide.text()).toContain(
-    'rel="canonical" href="https://rolewatch.app/guides/remote-jobs-from-brazil"',
-  );
+  for (const [language, url] of Object.entries(guides)) {
+    const guide = await request.get(new URL(url).pathname, options);
+    expect(guide.status()).toBe(200);
+    const body = await guide.text();
+    expect(body).toContain(`rel="canonical" href="${url}"`);
+    for (const [locale, alternate] of Object.entries({ ...guides, 'x-default': guides.en })) {
+      expect(body.toLowerCase()).toContain(
+        `rel="alternate" hreflang="${locale.toLowerCase()}" href="${alternate}"`,
+      );
+    }
+    expect(body).toMatch(new RegExp(`<article[^>]+lang="${language}"`));
+    expect(body).toContain('"@type":"Article"');
+    expect(body).toContain(`"inLanguage":"${language}"`);
+  }
+  expect((await request.get('/guides/unknown-guide', options)).status()).toBe(404);
   const entry = await request.get('/sign-in?request=invite', options);
   expect(await entry.text()).toContain('name="robots" content="noindex');
 });
@@ -525,7 +541,14 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
   await page.setViewportSize({ width: 1280, height: 800 });
   const email = `request-${Date.now()}@example.test`;
   await page.goto('/?utm_source=community');
-  await page.getByRole('link', { name: 'Vagas remotas no exterior' }).click();
+  await page.getByRole('link', { name: 'Guia em português' }).click();
+  await page.getByRole('link', { name: 'Español', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: /empleos remotos internacionales/ }),
+  ).toBeVisible();
+  await page.getByRole('link', { name: 'English', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /international remote jobs/ })).toBeVisible();
+  await page.getByRole('link', { name: 'Português', exact: true }).click();
   await page.getByRole('link', { name: 'Conheça o Rolewatch' }).click();
   await expect(page.getByRole('link', { name: 'Request an invite' }).first()).toHaveAttribute(
     'href',

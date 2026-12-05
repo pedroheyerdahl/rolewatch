@@ -2,7 +2,13 @@ import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { openSignupEnabled, pilotEnabled, signupPath } from '../../lib/auth-mode';
-import { brazilRemoteJobsGuide, inviteRequestPath, withInviteSource } from '../../lib/public-site';
+import {
+  encodeJsonLd,
+  inviteRequestPath,
+  remoteJobGuidePaths,
+  siteOrigin,
+  withInviteSource,
+} from '../../lib/public-site';
 import LandingDotOrbit from './landing-dot-orbit';
 import { SearchFlowMotion, Walkthrough } from './landing-playback';
 import { PublicFooter } from './public-footer';
@@ -58,6 +64,17 @@ export default async function Landing({
 
   return (
     <div className="landing">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: encodeJsonLd({
+            '@context': 'https://schema.org',
+            '@type': 'WebSite',
+            name: 'Rolewatch',
+            url: siteOrigin,
+          }),
+        }}
+      />
       <a className="skip-link" href="#public-content">
         Skip to content
       </a>
@@ -95,6 +112,17 @@ export default async function Landing({
                   {openSignup ? 'Limited pilot places available.' : 'Invite-only during the pilot.'}
                 </p>
               )}
+              <nav className="guide-languages" aria-label="Remote job search guides">
+                <Link href={withInviteSource(remoteJobGuidePaths.en, source)}>
+                  Remote job search guide
+                </Link>
+                <Link href={withInviteSource(remoteJobGuidePaths['pt-BR'], source)} lang="pt-BR">
+                  Guia em português
+                </Link>
+                <Link href={withInviteSource(remoteJobGuidePaths.es, source)} lang="es">
+                  Guía en español
+                </Link>
+              </nav>
             </div>
           </div>
         </section>
@@ -345,7 +373,7 @@ export default async function Landing({
           </a>
         </section>
       </main>
-      <PublicFooter guideHref={withInviteSource(brazilRemoteJobsGuide, source)} />
+      <PublicFooter />
     </div>
   );
 }
