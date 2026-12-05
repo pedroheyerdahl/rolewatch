@@ -492,22 +492,17 @@ test('a previous screening question stays visible without a Keep job action', as
 
 test('reassessment completion refreshes the inbox during an earlier poll', async ({ page }) => {
   await page.clock.install();
-  let state = 'review';
+  let complete = false;
   let revision = '0';
   let holdNextBrowse = false;
   const browseStarted = Promise.withResolvers<void>();
   const releaseBrowse = Promise.withResolvers<void>();
-  const review = { ...pollingJob, review_pending: true, review_question: 'Confirm the fit?' };
   const match = { ...pollingJob, outcome: 'plausible', reason: 'Reassessment complete' };
   await page.route('**/api/runs/latest*', (route) =>
-    route.fulfill({ json: runSummary(state === 'queued', revision) }),
+    route.fulfill({ json: runSummary(!complete, revision) }),
   );
   await page.route('**/api/jobs/browse?*', async (route) => {
-    const json = browseResponse(
-      state === 'review' ? [review] : state === 'complete' ? [match] : [],
-      false,
-      revision,
-    );
+    const json = browseResponse(complete ? [match] : [], false, revision);
     if (holdNextBrowse) {
       holdNextBrowse = false;
       browseStarted.resolve();
@@ -517,21 +512,11 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
   });
   await page.route(`**/api/jobs/${pollingJob.id}`, (route) =>
     route.fulfill({
-      json:
-        state === 'review'
-          ? review
-          : state === 'complete'
-            ? match
-            : { ...pollingJob, outcome: state },
+      json: complete ? match : { ...pollingJob, outcome: 'queued' },
     }),
   );
-  await page.route(`**/api/jobs/${pollingJob.id}/review`, (route) => {
-    state = 'queued';
-    return route.fulfill({ json: { queued: true } });
-  });
 
   await page.goto('/inbox');
-  await page.getByRole('button', { name: 'Keep job' }).click();
   await expect(page.getByRole('heading', { name: 'No jobs to review yet' })).toBeVisible();
   await expect(page.getByText('Updates in progress', { exact: true })).toBeVisible();
 
@@ -543,7 +528,7 @@ test('reassessment completion refreshes the inbox during an earlier poll', async
     await browseStarted.promise;
     await (await activeSummary).finished();
 
-    state = 'complete';
+    complete = true;
     revision = '2';
     await page.clock.fastForward(4000);
     await expect(page.getByText('Updates in progress', { exact: true })).toHaveCount(0);
@@ -692,29 +677,56 @@ test('focusing the inbox refreshes an application changed elsewhere', async ({ p
   await expect(page.getByText('0 roles', { exact: true })).toBeVisible();
 });
 
-test('a stale keep decision reloads the job', async ({ page }) => {
-  let changed = false;
-  const review = { ...pollingJob, review_pending: true, review_question: 'Confirm the fit?' };
-  await mockLatestRun(page, () => runSummary(false));
-  await mockBrowse(page, () => [changed ? { ...review, review_pending: false } : review]);
-  await page.route(`**/api/jobs/${pollingJob.id}`, (route) =>
-    route.fulfill({ json: changed ? { ...review, review_pending: false } : review }),
+for (const stale of [false, true]) {
+  test(
+    stale ? 'a stale keep decision reloads the job' : 'keeping a job shows the saved result',
+    async ({ page }) => {
+      const question = 'Confirm the fit?';
+      const waiting = { ...pollingJob, review_pending: true, review_question: question };
+      const updated = {
+        ...pollingJob,
+        outcome: stale ? 'unassessed' : 'plausible',
+        reason: stale ? '' : 'User chose to accept this assessment.',
+        review_pending: false,
+        review_question: null,
+      };
+      let current: typeof waiting | typeof updated = waiting;
+      await mockLatestRun(page, () => runSummary(false));
+      await mockBrowse(page, () => [current]);
+      await page.route(`**/api/jobs/${pollingJob.id}`, (route) => route.fulfill({ json: current }));
+      await page.route(`**/api/jobs/${pollingJob.id}/review`, (route) => {
+        expect(route.request().postDataJSON()).toMatchObject({
+          decision: 'accept',
+          version: waiting.version,
+        });
+        current = updated;
+        if (stale) {
+          return route.fulfill({
+            status: 409,
+            json: { detail: 'This version no longer needs a review. Refresh the job.' },
+          });
+        }
+        return route.fulfill({ json: { accepted: true } });
+      });
+
+      await page.goto('/inbox');
+      const card = page.getByRole('button', { name: /Data Engineer/ });
+      const detail = page.getByRole('complementary', { name: 'Job details' });
+      await expect(card).toContainText('Needs review');
+      await expect(detail.getByText(question)).toBeVisible();
+      await detail.getByRole('button', { name: 'Keep job' }).click();
+      await expect(detail.getByText(question)).toHaveCount(0);
+      await expect(detail.getByRole('button', { name: 'Keep job' })).toHaveCount(0);
+      if (stale) {
+        await expect(card).toBeVisible();
+        await expect(card).not.toContainText(/Needs review|Ready to review/);
+      } else {
+        await expect(detail.getByText('Job kept')).toBeVisible();
+        await expect(detail.getByText(updated.reason)).toBeVisible();
+      }
+    },
   );
-  await page.route(`**/api/jobs/${pollingJob.id}/review`, (route) => {
-    changed = true;
-    return route.fulfill({
-      status: 409,
-      json: { detail: 'This version no longer needs a review. Refresh the job.' },
-    });
-  });
-  await page.goto('/inbox');
-  const card = page.getByRole('button', { name: /Data Engineer/ });
-  await expect(card).toContainText('Needs review');
-  await page.getByRole('button', { name: 'Keep job' }).click();
-  await expect(page.getByRole('button', { name: 'Keep job' })).toHaveCount(0);
-  await expect(card).toBeVisible();
-  await expect(card).not.toContainText(/Needs review|Ready to review/);
-});
+}
 
 test('Escape closes the innermost filter menu and restores focus', async ({ page }) => {
   await mockJobWithVerdicts(page);

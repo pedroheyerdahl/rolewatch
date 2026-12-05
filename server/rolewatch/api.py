@@ -699,12 +699,12 @@ def undo(job_id: str, request: UndoRequest):
 def review(job_id: str, request: ReviewRequest):
     with db() as conn:
         if request.decision == "accept":
-            queued = screening_runs.queue_review(conn, job_id, request.version, request.model_dump(exclude={"version"}))
+            if screening_runs.accept_review(conn, job_id, request.version, request.note):
+                return {"accepted": True}
         else:
-            queued = screening_runs.answer_profile_question(conn, job_id, request.version, request.decision)
-    if not queued:
-        raise HTTPException(409, "This version no longer needs a review. Refresh the job.")
-    return {"queued": True}
+            if screening_runs.answer_profile_question(conn, job_id, request.version, request.decision):
+                return {"queued": True}
+    raise HTTPException(409, "This version no longer needs a review. Refresh the job.")
 
 
 # Keep PUT until pilot users have refreshed or closed their pre-#122 tabs.
@@ -1027,7 +1027,7 @@ def update_workspace_access(workspace_id: UUID, change: WorkspaceBlockRequest, r
 def latest_run(include_onboarding: bool = False):
     eligible_assessments = """FROM assessments a JOIN runs pending_run ON pending_run.id=a.run_id
         WHERE pending_run.kind IN ('search','live','rescreen') AND a.state IN ('queued','running')
-          AND (a.state='running' OR a.review IS NOT NULL OR pending_run.state<>'paused')"""
+          AND (a.state='running' OR pending_run.state<>'paused')"""
     with db() as conn:
         row = conn.execute(f"""
             SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase,

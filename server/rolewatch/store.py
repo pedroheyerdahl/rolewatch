@@ -25,7 +25,7 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, admin_screening_call_limit, admin_subject, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
-from .migrations import schema_v5, schema_v7, schema_v17, schema_v21
+from .migrations import schema_v5, schema_v7, schema_v17, schema_v21, schema_v25
 from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
@@ -38,6 +38,7 @@ CONTROL_MIGRATIONS = (
     MIGRATIONS_DIR / "control_v2.sql",
     MIGRATIONS_DIR / "control_v3.sql",
     MIGRATIONS_DIR / "control_v4.sql",
+    MIGRATIONS_DIR / "control_v5.sql",
 )
 WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema.sql",
@@ -61,6 +62,7 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v22.sql",
     MIGRATIONS_DIR / "schema_v23.sql",
     MIGRATIONS_DIR / "schema_v24.sql",
+    schema_v25.migrate,
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
@@ -173,53 +175,15 @@ def _guard_worker_connection(conn):
     if worker_lock is None:
         yield
         return
-    # Checkpoint connections use a session lock because each statement can commit independently.
-    autocommit = conn.autocommit
-    acquire = "pg_try_advisory_lock_shared" if autocommit else "pg_try_advisory_xact_lock_shared"
-    # Only the owner holds the key exclusively, so concurrent probes cannot look like a live owner.
-    try:
-        guard = conn.execute(f"""
-            WITH handoff AS MATERIALIZED (SELECT {acquire}(%s) AS acquired)
-            SELECT acquired,
-                   CASE WHEN acquired THEN NOT pg_try_advisory_xact_lock_shared(%s) ELSE false END AS owned
-            FROM handoff
-        """, (WORKER_HANDOFF_LOCK, worker_lock)).fetchone()
-    except psycopg.Error:
-        if autocommit:
-            conn.close()  # The interrupted query may have acquired the session lock.
-        raise
-    try:
-        if not guard["owned"]:
-            raise WorkerOwnershipLost("Worker ownership changed")
-        yield
-    finally:
-        if autocommit and guard["acquired"] and not conn.closed:
-            try:
-                conn.execute("SELECT pg_advisory_unlock_shared(%s)", (WORKER_HANDOFF_LOCK,))
-            except psycopg.Error:
-                conn.close()  # Release the lock before the pool can reuse the connection.
-                raise
-
-
-class CheckpointPool(ConnectionPool):
-    """Autocommit connections for LangGraph with the workspace selected on checkout."""
-
-    def __init__(self, max_size: int, *, hosted: bool):
-        self.hosted = hosted
-        super().__init__(_configured_database_url(),
-                         kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
-                         min_size=0, max_size=max_size, open=False)
-
-    @contextmanager
-    def connection(self, timeout=None):
-        workspace_id = _workspace.get()
-        if self.hosted != (workspace_id is not None):
-            raise RuntimeError("Checkpoint pool requires the matching workspace scope")
-        with super().connection(timeout=timeout) as conn, _guard_worker_connection(conn):
-            if workspace_id is not None:
-                # Each checkout selects exactly one schema, including after a different workspace used it.
-                conn.execute("SELECT set_config('search_path', %s, false)", (_workspace_schema(workspace_id),))
-            yield conn
+    # Only the owner holds its key exclusively, so simultaneous probes cannot appear to own it.
+    guard = conn.execute("""
+        WITH handoff AS MATERIALIZED (SELECT pg_try_advisory_xact_lock_shared(%s) AS acquired)
+        SELECT CASE WHEN acquired THEN NOT pg_try_advisory_xact_lock_shared(%s) ELSE false END AS owned
+        FROM handoff
+    """, (WORKER_HANDOFF_LOCK, worker_lock)).fetchone()
+    if not guard["owned"]:
+        raise WorkerOwnershipLost("Worker ownership changed")
+    yield
 
 
 @contextmanager
@@ -353,10 +317,16 @@ def allow_workspace_email(
 ) -> dict[str, str | UUID | datetime | None]:
     email = _normalize_invite_email(email)
     with db() as conn:
+        conn.execute(WORKSPACE_SCHEMA_LOCK)
         if initialize_pilot:
-            _initialize_pilot(conn)
-        else:
-            conn.execute(WORKSPACE_SCHEMA_LOCK)
+            version = _pilot_control_schema_version(conn)
+            if version > len(CONTROL_MIGRATIONS):
+                raise RuntimeError("Pilot database schema requires a newer Rolewatch release.")
+            if version < len(CONTROL_MIGRATIONS):
+                registry = conn.execute("SELECT to_regclass('rolewatch_control.workspaces') AS registry").fetchone()
+                if version or registry["registry"]:
+                    raise RuntimeError("Pilot database needs an upgrade. Run python -m rolewatch.pilot migrate.")
+                _initialize_pilot(conn)
         workspace = conn.execute("""SELECT id, blocked_at FROM rolewatch_control.workspaces
             WHERE email=%s ORDER BY joined_at DESC NULLS LAST, id LIMIT 1""", (email,)).fetchone()
         if workspace:
@@ -773,18 +743,24 @@ def require_hosted_schema():
 
 
 def migrate_hosted() -> int:
-    """Commit the target with the first workspace, then commit each remaining workspace separately."""
+    """Commit control changes with the first workspace, then upgrade each remaining workspace separately."""
     with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
         conn.execute("SET lock_timeout = '5s'")
         conn.execute("SET statement_timeout = '60s'")
-        _initialize_pilot(conn)
-        # Release the control table locks before waiting on any workspace tables.
-        conn.commit()
         conn.execute(WORKSPACE_SCHEMA_LOCK)
+        registry = conn.execute("SELECT to_regclass('rolewatch_control.workspaces') AS registry").fetchone()
+        workspaces = _hosted_workspaces(conn) if registry["registry"] else []
+        upgraded = 0
+        # Avoid holding control-table DDL locks while upgrading the first workspace.
+        if workspaces:
+            _select_workspace(conn, workspaces[0])
+            upgraded += _migrate_workspace(conn)
+            conn.execute("SET LOCAL search_path TO DEFAULT")
+        _initialize_pilot(conn)
         conn.execute("INSERT INTO rolewatch_control.migration_targets (version) VALUES (%s) ON CONFLICT DO NOTHING",
                      (workspace_schema_version(),))
-        upgraded = 0
-        for workspace_id in _hosted_workspaces(conn):
+        conn.commit()
+        for workspace_id in workspaces[1:]:
             conn.execute(WORKSPACE_SCHEMA_LOCK)
             _select_workspace(conn, workspace_id)
             upgraded += _migrate_workspace(conn)
@@ -955,7 +931,7 @@ def profile_independent_exclusion(result):
         return False
     if "exclusion_basis" in result:
         return result["exclusion_basis"] == "criteria"
-    # Results and checkpoints saved before the graph recorded the basis can still be reused.
+    # Older results can still establish the basis from their evidence.
     evidence = result.get("evidence") or []
     return bool(evidence) and (
         (result.get("primary_work") == "other" and not any(item.get("fact_ids") for item in evidence))

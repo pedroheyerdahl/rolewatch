@@ -1,13 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from random import Random
 
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
-from psycopg.errors import DivisionByZero, LockNotAvailable, RaiseException
-from langgraph.checkpoint.base import empty_checkpoint
-from langgraph.checkpoint.postgres import PostgresSaver
-from langgraph.checkpoint.serde.types import ERROR
+from psycopg.errors import CheckViolation, DivisionByZero, LockNotAvailable, RaiseException
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
@@ -243,7 +241,7 @@ def test_current_workspace_upgrade_cleans_obsolete_settings(disposable_database,
 
 def test_workspace_upgrade_preserves_preference_update_history(disposable_database, monkeypatch):
     with monkeypatch.context() as previous:
-        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:-1])
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:20])  # Through v23.
         workspace = new_workspace("user_rescreen_migration")
         with store.bind_workspace(workspace), store.db() as conn:
             update_id = store.enqueue_run(conn, "live")
@@ -256,6 +254,118 @@ def test_workspace_upgrade_preserves_preference_update_history(disposable_databa
         runs = {row["id"]: row for row in conn.execute("SELECT id,kind,state,sources FROM runs")}
         assert runs[update_id] == {"id": update_id, "kind": "rescreen", "state": "partial", "sources": [receipt]}
         assert runs[refresh_id]["kind"] == "live"
+
+
+@pytest.mark.parametrize("hosted", [False, True], ids=["local", "hosted"])
+def test_workspace_upgrade_applies_saved_review_answers(disposable_database, monkeypatch, hosted):
+    v24 = store.WORKSPACE_MIGRATIONS[:21]
+    old_control = store.CONTROL_MIGRATIONS[:4]
+    tables = ("checkpoint_writes", "checkpoint_blobs", "checkpoints", "checkpoint_migrations")
+    result = {"outcome": "needs_review", "reason": "Previous assessment", "review_question": "Did you lead it?",
+              "evidence": [{"quote": "Lead the project"}], "screening_stage": "assessment",
+              "work_location": {"arrangement": "remote"}}
+    with monkeypatch.context() as old:
+        old.setattr(store, "WORKSPACE_MIGRATIONS", v24)
+        if hosted:
+            old.setattr(store, "CONTROL_MIGRATIONS", old_control)
+            workspace = new_workspace("user_review_upgrade")
+            scope = store.bind_workspace(workspace)
+        else:
+            store.initialize()
+            scope = nullcontext()
+        with scope:
+            insert_job("opening")
+            with store.db() as conn:
+                for table in tables:
+                    conn.execute(sql.SQL("CREATE TABLE {} (thread_id text)").format(sql.Identifier(table)))
+                runs = {}
+                for state, note in (("queued", "I led it."), ("running", ""), ("review", None)):
+                    run_id = store.enqueue_run(conn, "rescreen")
+                    runs[state] = run_id
+                    conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (run_id,))
+                    review = Jsonb({"decision": "accept", "note": note}) if note is not None else None
+                    conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,review,result,attempts)
+                        VALUES (%s,'opening',%s,%s,'{}',%s,%s,3)""", (state, run_id, state, review, Jsonb(result)))
+                conn.execute("UPDATE jobs SET current_version='review',previous_assessment_version='running'")
+
+    scope = store.bind_workspace(workspace) if hosted else nullcontext()
+    if hosted:
+        assert store.migrate_hosted() == 1
+        assert store.migrate_hosted() == 0
+    else:
+        store.initialize()
+        store.initialize()
+
+    with scope, store.db() as conn:
+        assert all(conn.execute("SELECT to_regclass(%s) AS name", (table,)).fetchone()["name"] is None
+                   for table in tables)
+        rows = {row["version"]: row for row in conn.execute("SELECT version,state,result,review FROM assessments")}
+        assert rows["review"] == {"version": "review", "state": "review", "result": result, "review": None}
+        assert conn.execute("SELECT current_version,previous_assessment_version FROM jobs").fetchone() == {
+            "current_version": "review", "previous_assessment_version": "running",
+        }
+        for state, note in (("queued", "I led it."), ("running", "")):
+            expected = {key: value for key, value in result.items() if key != "review_question"}
+            expected.update(outcome="plausible", reason=note or "User chose to accept this assessment.",
+                            reviewed_by_user=True)
+            assert rows[state] == {"version": state, "state": "complete", "result": expected,
+                                   "review": {"decision": "accept", "note": note}}
+            row = conn.execute("SELECT state,finished_at FROM runs WHERE id=%s", (runs[state],)).fetchone()
+            assert row["state"] == "complete" and row["finished_at"]
+        assert conn.execute("SELECT revision FROM inbox_revision").fetchone()["revision"] > 0
+        with pytest.raises(CheckViolation), conn.transaction():
+            conn.execute("""UPDATE assessments SET review='{"decision":"accept","note":""}',state='queued',attempts=0
+                            WHERE version='review'""")
+        with monkeypatch.context() as old:
+            old.setattr(store, "WORKSPACE_MIGRATIONS", v24)
+            with pytest.raises(RuntimeError, match="newer Rolewatch release"):
+                store.require_workspace_schema(conn)
+            if hosted:
+                old.setattr(store, "CONTROL_MIGRATIONS", old_control)
+                assert not store.pilot_control_schema_ready(conn)
+
+
+def test_workspace_upgrade_applies_v4_declines_without_overwriting_application_history(disposable_database, monkeypatch):
+    variants = {
+        "current": ("v1", "Not applied yet", "queued", ""),
+        "previous": ("v2", "Not applied yet", "queued", "Different work."),
+        "submitted": ("v1", "Submitted", "error", "I applied anyway."),
+    }
+    with monkeypatch.context() as old:
+        old.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:1])
+        old.setattr(store, "CONTROL_MIGRATIONS", store.CONTROL_MIGRATIONS[:4])
+        workspace = new_workspace("user_legacy_declines")
+        with store.bind_workspace(workspace), store.db() as conn:
+            for job_id, (current_version, status, state, note) in variants.items():
+                conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                                VALUES (%s,'Engineer','Example','https://example.test',%s,'{}')""",
+                             (job_id, f"{job_id}-{current_version}"))
+                if status == "Submitted":
+                    record_legacy_status(conn, job_id, status)
+                conn.execute("""INSERT INTO assessments(version,job_id,state,input,result,review)
+                    VALUES (%s,%s,%s,'{"mode":"model","profile":{"criteria":{}}}',%s,%s)""",
+                             (f"{job_id}-v1", job_id, state, Jsonb({"outcome": "needs_review", "review_question": "Interested?"}),
+                              Jsonb({"decision": "decline", "note": note})))
+
+    assert store.migrate_hosted() == 1
+    with store.bind_workspace(workspace), store.db() as conn:
+        for job_id, (_, _, _, note) in variants.items():
+            saved = conn.execute("SELECT state,result,review FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
+            assert saved == {
+                "state": "complete",
+                "result": {"outcome": "excluded", "reason": note or "User chose to decline this assessment.",
+                           "reviewed_by_user": True},
+                "review": {"decision": "decline", "note": note},
+            }
+        assert conn.execute("SELECT id,status FROM jobs ORDER BY id").fetchall() == [
+            {"id": "current", "status": "Decided not to apply"},
+            {"id": "previous", "status": "Not applied yet"},
+            {"id": "submitted", "status": "Submitted"},
+        ]
+        assert conn.execute("SELECT job_id,status FROM application_events ORDER BY job_id").fetchall() == [
+            {"job_id": "current", "status": "Decided not to apply"},
+            {"job_id": "submitted", "status": "Submitted"},
+        ]
 
 
 def test_current_workspace_upgrade_preserves_screening_history_and_search_checkpoints(disposable_database, monkeypatch):
@@ -643,11 +753,20 @@ def test_failed_first_workspace_migration_keeps_previous_release_usable(disposab
     change = tmp_path / 'failed.sql'
     change.write_text('ALTER TABLE jobs ADD COLUMN migration_column int; SELECT 1 / 0')
 
+    control_change = tmp_path / 'control_change.sql'
+    control_change.write_text('ALTER TABLE rolewatch_control.workspaces ADD COLUMN migration_column int')
+
     with monkeypatch.context() as candidate:
+        candidate.setattr(store, 'CONTROL_MIGRATIONS', (*store.CONTROL_MIGRATIONS, control_change))
         candidate.setattr(store, 'WORKSPACE_MIGRATIONS', (*store.WORKSPACE_MIGRATIONS, change))
+        with pytest.raises(RuntimeError, match="Pilot database needs an upgrade"):
+            store.allow_workspace_email('during_upgrade@example.test')
         with pytest.raises(DivisionByZero):
             store.migrate_hosted()
     with store.bind_workspace(workspace), store.db() as conn:
+        assert store.pilot_control_schema_ready(conn)
+        assert conn.execute("""SELECT 1 FROM pg_attribute WHERE
+            attrelid='rolewatch_control.workspaces'::regclass AND attname='migration_column'""").fetchone() is None
         assert store._workspace_schema_version(conn) == store.workspace_schema_version()
         assert conn.execute(
             "SELECT 1 FROM pg_attribute WHERE attrelid='jobs'::regclass AND attname='migration_column'"
@@ -659,79 +778,31 @@ def test_failed_first_workspace_migration_keeps_previous_release_usable(disposab
         assert previous_api.get('/api/session', headers=invitation).status_code == 200
 
 
-def test_assessment_threads_isolate_equal_checkpoint_ids(disposable_database, monkeypatch):
-    config = {'configurable': {'thread_id': 'same-assessment', 'checkpoint_ns': ''}}
-
-    def assess(subject, screening):
-        saver = screening.checkpointer
-        saver.setup()
-        assert saver.get(config) is None
-        checkpoint = empty_checkpoint()
-        checkpoint['channel_values']['private'] = subject
-        saver.put(config, checkpoint, {'source': 'input', 'step': -1, 'parents': {}}, {})
-
-    monkeypatch.setattr(worker, 'assess', assess)
-    with store.CheckpointPool(1, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=1) as pool:
-        with pytest.raises(RuntimeError, match='workspace scope'), checkpoints.connection():
-            pytest.fail('Hosted checkout requires a workspace')
-        graph_factory = worker.screening_graph_factory(checkpoints)
-        for subject in ('user_alice', 'user_bob'):
-            with store.bind_workspace(new_workspace(subject)):
-                worker.assess_batch(pool, [subject], graph_factory)
-        with workspace_scope('user_alice'):
-            assert PostgresSaver(checkpoints).get(config)['channel_values']['private'] == 'user_alice'
-
-
-def test_checkpoint_cleanup_preserves_results_and_resumable_threads(disposable_database, monkeypatch):
-    finished = {'finished-a', 'finished-b'}
-    states = dict.fromkeys(finished | {'missing-result'}, 'complete')
-    states.update({state: state for state in ('queued', 'running', 'review', 'error', 'cancelled', 'superseded')})
-    states['startup-superseded'] = 'superseded'
-    alice, bob = [new_workspace(subject) for subject in ('user_alice', 'user_bob')]
+def test_assessment_input_retirement_is_batched_and_scoped_to_the_workspace(disposable_database, monkeypatch):
+    alice, bob = [new_workspace(subject) for subject in ("user_alice", "user_bob")]
+    states = {"cancelled": "cancelled", "superseded": "superseded",
+              "v1": "cancelled", "complete": "complete", "waiting": "review"}
     for workspace in (alice, bob):
         with store.bind_workspace(workspace):
-            insert_job('opening')
-            with store.db() as conn, PostgresSaver.from_conn_string(store.database_url()) as saver:
-                saver.setup()
-                for version, state in states.items():
-                    conn.execute(
-                        """INSERT INTO assessments(version,job_id,state,input,result)
-                           VALUES (%s,'opening',%s,'{}',%s)""",
-                        (version, state, Jsonb({'outcome': 'strong'}) if version in finished else None),
-                    )
-                    config = {'configurable': {'thread_id': version, 'checkpoint_ns': ''}}
-                    checkpoint = empty_checkpoint()
-                    channel = 'input' if version == 'startup-superseded' else 'assessment'
-                    checkpoint['channel_values'][channel] = ['saved']
-                    checkpoint['channel_versions'][channel] = 'v1'
-                    if version in ('cancelled', 'superseded'):
-                        checkpoint['versions_seen']['gate'] = {'branch:to:gate': 'v1'}
-                    if version == 'superseded':
-                        checkpoint['versions_seen']['assess'] = {'branch:to:assess': 'v1'}
-                    saved = saver.put(config, checkpoint, {'source': 'loop', 'step': 1, 'parents': {}},
-                                      {channel: 'v1'})
-                    saver.put_writes(saved, [(ERROR if version == 'superseded' else channel, ['pending'])], 'task')
-
-    def assert_threads(conn, expected):
-        for table in ('checkpoints', 'checkpoint_blobs', 'checkpoint_writes'):
-            rows = conn.execute(sql.SQL('SELECT thread_id FROM {}').format(sql.Identifier(table)))
-            assert {row['thread_id'] for row in rows} == expected, table
-
-    monkeypatch.setattr(worker, 'CHECKPOINT_PRUNE_BATCH_SIZE', 1)
-    worker_state = worker.WorkerState()
-    with store.bind_workspace(alice):
-        prunable = sorted(finished | {'startup-superseded'})
-        for batch in range(len(prunable) + 1):
-            worker.maintain_workspace(worker_state, batch * 30)
+            insert_job("opening")
             with store.db() as conn:
-                assert_threads(conn, states.keys() - set(prunable[:batch + 1]))
-        with store.db() as conn:
-            rows = conn.execute("SELECT version,result->>'outcome' AS outcome FROM assessments WHERE result IS NOT NULL")
-            assert {row['version']: row['outcome'] for row in rows} == dict.fromkeys(finished, 'strong')
-            retired = conn.execute("SELECT version FROM assessments WHERE input IS NULL").fetchall()
-            assert retired == [{'version': 'startup-superseded'}]
+                for version, state in states.items():
+                    conn.execute("""INSERT INTO assessments(version,job_id,state,input)
+                                    VALUES (%s,'opening',%s,'{}')""", (version, state))
+                conn.execute("""UPDATE assessments SET result='{"outcome":"strong"}' WHERE version='complete'""")
+
+    monkeypatch.setattr(worker, "ASSESSMENT_INPUT_RETIRE_BATCH_SIZE", 1)
+    state = worker.WorkerState()
+    with store.bind_workspace(alice):
+        for batch, retired in enumerate((["cancelled"], ["cancelled", "superseded"], ["cancelled", "superseded"])):
+            worker.maintain_workspace(state, batch * 30)
+            with store.db() as conn:
+                rows = conn.execute("SELECT version FROM assessments WHERE input IS NULL ORDER BY version")
+                assert [row["version"] for row in rows] == retired
+                assert conn.execute("SELECT result FROM assessments WHERE version='complete'").fetchone() == {
+                    "result": {"outcome": "strong"},
+                }
     with store.bind_workspace(bob), store.db() as conn:
-        assert_threads(conn, states.keys())
         assert not conn.execute("SELECT 1 FROM assessments WHERE input IS NULL").fetchone()
 
 
@@ -926,8 +997,8 @@ def test_pilot_worker_waits_for_control_schema_upgrade(disposable_database, monk
         conn.execute("""CREATE SCHEMA rolewatch_control;
             CREATE TABLE rolewatch_control.workspaces (id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)""")
     monkeypatch.setattr(worker, 'workspace_turn', lambda workspace_id, *_: workspace_id)
-    with store.CheckpointPool(1, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=1) as pool:
-        dispatcher = worker.PilotDispatcher(pool, pool, checkpoints)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        dispatcher = worker.PilotDispatcher(pool, pool)
         assert dispatcher.dispatch(tick=0) == ()
         store.migrate_hosted()
         workspace = new_workspace('user_after_control_upgrade')
@@ -952,9 +1023,9 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
     monkeypatch.setattr(worker, 'check_schedule', partial(worker.check_schedule, now=slot))
     period = 0
     monkeypatch.setattr(worker, "schedule_check_period", lambda: period)
-    with (store.CheckpointPool(2, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool,
+    with (ThreadPoolExecutor(max_workers=2) as pool,
           ThreadPoolExecutor(max_workers=2) as workspaces):
-        dispatcher = worker.PilotDispatcher(pool, workspaces, checkpoints)
+        dispatcher = worker.PilotDispatcher(pool, workspaces)
         for turn in dispatcher.dispatch(tick=0):
             turn.result(timeout=8)
         with workspace_scope('user_bob'), store.db() as conn:
@@ -986,8 +1057,8 @@ def test_due_workspace_enters_the_queue_while_both_worker_slots_are_busy(disposa
     monkeypatch.setattr(worker, "check_schedule", lambda **kwargs: poll(now=now, **kwargs))
     monkeypatch.setattr(worker, "schedule_check_period", lambda: int(now.timestamp()) // 5)
     monkeypatch.setattr(worker, "workspace_turn", lambda workspace_id, *_: workspace_id)
-    with store.CheckpointPool(2, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool:
-        dispatcher = worker.PilotDispatcher(pool, pool, checkpoints)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        dispatcher = worker.PilotDispatcher(pool, pool)
         first, second = Future(), Future()
         dispatcher.active.update({busy_a: first, busy_b: second})
         dispatcher.last = busy_b
@@ -1013,17 +1084,17 @@ def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_dat
         run_id = store.enqueue_run(conn, 'live')
         conn.execute("UPDATE runs SET start_deadline=now()+interval '1 minute' WHERE id=%s", (run_id,))
 
-    def fail_after_claim(_pool, _graph_factory, **_):
+    def fail_after_claim(_pool):
         with store.db() as conn:
             claimed, _ = screening_runs.claim_work(conn)
             assert claimed['id'] == run_id
             conn.execute("UPDATE runs SET start_deadline=now()-interval '1 minute' WHERE id=%s", (run_id,))
-        raise RuntimeError('Temporary checkpoint failure')
+        raise RuntimeError('Temporary workspace failure')
 
     real_work = worker.work_once
-    with (store.CheckpointPool(2, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool,
+    with (ThreadPoolExecutor(max_workers=2) as pool,
           ThreadPoolExecutor(max_workers=2) as workspaces):
-        dispatcher = worker.PilotDispatcher(pool, workspaces, checkpoints)
+        dispatcher = worker.PilotDispatcher(pool, workspaces)
         monkeypatch.setattr(worker, 'work_once', fail_after_claim)
         (turn,) = dispatcher.dispatch(tick=0)
         assert not turn.result(timeout=8)
@@ -1064,9 +1135,9 @@ def test_final_attempt_does_not_block_other_workspaces(disposable_database, monk
 
     monkeypatch.setattr(worker, "process_run", process_run)
     monkeypatch.setattr(worker, "process_assessment", lambda *_: None)
-    with (store.CheckpointPool(4, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=4) as assessments,
+    with (ThreadPoolExecutor(max_workers=4) as assessments,
           ThreadPoolExecutor(max_workers=2) as workspaces):
-        dispatcher = worker.PilotDispatcher(assessments, workspaces, checkpoints)
+        dispatcher = worker.PilotDispatcher(assessments, workspaces)
         slow_turn, final_turn = dispatcher.dispatch(tick=0)
         try:
             assert started.wait(4)
@@ -1091,10 +1162,9 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
     with monkeypatch.context() as previous:
         previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:3])  # Through v6.
         store.initialize()
-    with PostgresSaver.from_conn_string(store.database_url()) as saver:
-        saver.setup()
-
     with store.db() as conn:
+        for table in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"):
+            conn.execute(sql.SQL("CREATE TABLE {} (thread_id text)").format(sql.Identifier(table)))
         conn.execute("INSERT INTO screening_usage VALUES (CURRENT_DATE, 3)")
         links_run = insert_legacy_run(conn, "links")
         demo_run = insert_legacy_run(conn, "demo")
@@ -1112,7 +1182,7 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
         conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input) VALUES (%s,%s,%s,'review',%s)""",
                      (manual_version, pending_id, search_run, Jsonb({"posting": material, "profile": screened_profile,
                                                                     "policy": store.POLICY, "mode": "manual"})))
-        conn.execute("INSERT INTO checkpoint_blobs VALUES (%s,'','result','old','empty',NULL)", (manual_version,))
+        conn.execute("INSERT INTO checkpoint_blobs VALUES (%s)", (manual_version,))
         history_version, demo_version = "a" * 64, "b" * 64
         for job_id, version, run, posting, mode in (
             ("imported", history_version, links_run, {"tracker_import": True}, "model"),
@@ -1124,7 +1194,7 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
             conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
                 VALUES (%s,%s,%s,'review',%s,'{"outcome":"needs_review"}')""",
                          (version, job_id, run, Jsonb({"mode": mode})))
-            conn.execute("INSERT INTO checkpoint_blobs VALUES (%s,'','result','old','empty',NULL)", (version,))
+            conn.execute("INSERT INTO checkpoint_blobs VALUES (%s)", (version,))
         record_legacy_status(conn, "imported", "Incomplete")
         record_legacy_status(conn, "imported", "Unknown")
         record_legacy_status(conn, "imported", "Decided not to apply")
@@ -1137,6 +1207,12 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
                         VALUES ('fixture',%s,'skip','review')""", (demo_version,))
         conn.execute("INSERT INTO known_jobs VALUES ('imported')")
 
+    with monkeypatch.context() as previous:
+        previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:4])  # Through v7.
+        store.initialize()
+        with store.db() as conn:
+            assert conn.execute("SELECT thread_id FROM checkpoint_blobs").fetchall() == [{"thread_id": history_version}]
+
     store.initialize()
     with store.db() as conn:
         assert conn.execute("SELECT used,preferred_attempts FROM screening_usage").fetchone() == {
@@ -1147,7 +1223,6 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
         assert [row["status"] for row in conn.execute("SELECT status FROM application_events ORDER BY id")] == [
             "Stage unknown", "Stage unknown", "Decided not to apply",
         ]
-        assert conn.execute("SELECT thread_id FROM checkpoint_blobs").fetchall() == [{"thread_id": history_version}]
         current = conn.execute("""SELECT a.version,a.state FROM assessments a
             JOIN jobs j ON j.current_version=a.version WHERE j.id=%s""", (pending_id,)).fetchone()
         assert current == {"version": model_version, "state": "queued"}

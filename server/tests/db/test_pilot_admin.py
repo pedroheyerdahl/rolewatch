@@ -184,8 +184,8 @@ def test_worker_retries_one_email_for_a_new_invite_request(pilot_client, token, 
         assert list(pool.map(submit, (email, " Visitor@Example.test "), (None, "reddit"))) == [201, 201]
     assert attempts == []
 
-    with store.CheckpointPool(1, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool:
-        dispatcher = worker.PilotDispatcher(pool, pool, checkpoints)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        dispatcher = worker.PilotDispatcher(pool, pool)
         dispatcher.dispatch(tick=0)
     worker.deliver_invite_request_email("user_alice")
     [(key, message)] = attempts
@@ -505,8 +505,8 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
         reserve_call("openai")
 
     monkeypatch.setattr(worker, "workspace_turn", lambda workspace_id, *_: workspace_id)
-    with store.CheckpointPool(2, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool:
-        assert [turn.result() for turn in worker.PilotDispatcher(pool, pool, checkpoints).dispatch(0)] == [alice_id]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert [turn.result() for turn in worker.PilotDispatcher(pool, pool).dispatch(0)] == [alice_id]
 
     rows = pilot_client.get("/api/admin/workspaces", headers=alice).json()["workspaces"]
     blocked = next(row for row in rows if row["auth_subject"] == "user_bob")

@@ -6,6 +6,7 @@ from urllib.error import HTTPError
 import httpx
 import pytest
 from openai import RateLimitError
+from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs
 from rolewatch import discovery_leads, worker
@@ -93,7 +94,7 @@ def test_first_assessment_failure_keeps_verified_opening_out_of_the_inbox_until_
     assert metadata["totals"]["review"] == 0
     assert jobs_in("screened_out") == []
 
-    screening_runs.record_assessment_result(conn, retry, {"outcome": "plausible"}, paused=False)
+    screening_runs.record_assessment_result(conn, retry, {"outcome": "plausible"})
     job, = jobs_in("review")
     assert (job["id"], job["outcome"]) == (job_id, "plausible")
 
@@ -480,7 +481,8 @@ def test_screened_out_opening_keeps_its_queue_until_reassessment_finishes(api_cl
     question = "Have you led an engineering team?"
     review = {"outcome": "needs_review", "review_question": question}
     task, = screening_runs.claim_assessments(conn)
-    screening_runs.record_assessment_result(conn, task, review, paused=True)
+    conn.execute("UPDATE assessments SET state='review',result=%s WHERE version=%s",
+                 (Jsonb(review), task["version"]))
     assert_screened_out()
     detail = api_client.get(f"/api/jobs/{job_id}").json()
     assert detail["review_pending"] and detail["review_question"] == question
@@ -489,12 +491,10 @@ def test_screened_out_opening_keeps_its_queue_until_reassessment_finishes(api_cl
     assert version_posting(conn, revised, profile, enqueue_run(conn, "live"))
     assert_screened_out()
     task, = screening_runs.claim_assessments(conn)
-    screening_runs.record_assessment_result(conn, task, review, paused=True)
+    conn.execute("UPDATE assessments SET state='review',result=%s WHERE version=%s",
+                 (Jsonb(review), task["version"]))
     response = api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": task["version"]})
     assert response.status_code == 200
-    assert_screened_out()
-    task, = screening_runs.claim_assessments(conn)
-    screening_runs.record_assessment_result(conn, task, {"outcome": "plausible", "reviewed_by_user": True}, paused=False)
     job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
     assert (job["id"], job["outcome"]) == (job_id, "plausible")
     assert api_client.get("/api/jobs/browse?queue=screened_out").json()["jobs"] == []
@@ -550,7 +550,6 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     from unittest.mock import Mock
 
     from langchain_openai import ChatOpenAI
-    from langgraph.checkpoint.memory import InMemorySaver
     from rolewatch import graph, paid_usage, store
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
@@ -580,7 +579,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     parsed = {
         "outcome": "strong", "reason": "The work matches.", "uncertainties": [],
         "evidence": [{"quote": posting["description"], "fact_ids": ["agents"]}], "central_duty": central_duty,
-        "primary_work": "target", "requirements_fit": "met", "review_question": None,
+        "primary_work": "target", "requirements_fit": "met",
         "eligibility": {"remote": {"status": "unknown", "quote": None, "source": None},
                         "employer": {"country": None, "quote": None, "source": None}},
     }
@@ -602,7 +601,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         model = ChatOpenAI(model="gpt-6.1-terra", api_key="fixture", max_retries=0, http_client=http)
         monkeypatch.setattr(paid_usage, "init_chat_model", lambda *_args, **_options: model)
         monkeypatch.setattr(graph, "structured_model", paid_usage.structured_model.__wrapped__)
-        assert worker.work_once(pool, lambda: graph.build_graph(InMemorySaver()))
+        assert worker.work_once(pool)
 
     respond.assert_called_once()
     if quota:
@@ -638,8 +637,6 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
 ):
     from concurrent.futures import ThreadPoolExecutor
 
-    from langgraph.checkpoint.memory import InMemorySaver
-
     from rolewatch import graph, store
 
     criteria = {"residence": "BR", "skills": ["Build agent systems"], "work_arrangements": ["remote"]}
@@ -666,7 +663,7 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
             "primary_work": "other" if title == outside_role["title"] else "target",
             "reason": "The candidate lacks required experience.", "central_duty": duty,
             "requirements_fit": "conflict" if title == POSTING["title"] else "met",
-            "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "uncertainties": [], "review_question": None,
+            "evidence": [{"quote": duty, "fact_ids": ["agents"]}], "uncertainties": [],
             "eligibility": {"remote": {"status": "unknown", "quote": None, "source": None},
                             "employer": {"country": None, "quote": None, "source": None}},
         }
@@ -676,7 +673,7 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
 
     monkeypatch.setattr(graph, "invoke_screening", screen)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        assert worker.work_once(pool, lambda: graph.build_graph(InMemorySaver()))
+        assert worker.work_once(pool)
 
     assert {row["job_id"]: row["basis"] for row in conn.execute(
         "SELECT job_id,result->>'exclusion_basis' AS basis FROM assessments"

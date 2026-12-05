@@ -171,6 +171,50 @@ adds the workspace revision used to refresh the inbox when results change.
 Deploy the updated API and worker before the web service so the inbox can read
 the new status and result fields.
 
+### Deploying workspace schema v25
+
+Before merging, disable GitHub autodeploys for the Railway API, worker, web,
+and backup services. Deploy the merged commit to each service in the order
+below. Apply database variable changes one service at a time so the worker
+starts after the API migration. [Railway autodeploy settings](https://docs.railway.com/deployments/github-autodeploys)
+
+1. Stop the worker and take the old API out of service. Stop its replicas and
+   let active database transactions finish. Suspend the old backup job and
+   take a verified backup. For plain Compose, use `docker compose stop api worker`.
+2. From a separate operator connection, rotate the PostgreSQL login password
+   used by the old services and terminate any remaining sessions for that login
+   in the Rolewatch database. Verify that the old connection string fails to
+   authenticate. Give the replacement `DATABASE_URL` only to the updated
+   migration, API, worker, and backup services. With plain Compose, use a
+   local override to set `DATABASE_URL` for both `api` and `worker` and use that
+   override for subsequent starts. Changing `POSTGRES_PASSWORD` in Compose
+   only sets the password when the database volume is first initialized.
+3. On Railway, run `python -m rolewatch.pilot migrate` with the new release.
+   With plain Compose, start the updated API with
+   `docker compose up --build -d --wait api` and the database URL override.
+   The API applies the local upgrade at startup. Version 25 applies saved
+   review answers that the worker had yet to finish, including earlier
+   Decline answers and answers left in error. It then drops the four assessment
+   checkpoint tables where present. Unanswered reviews keep their question
+   and previous result.
+4. Start the updated API if it is stopped, then start the updated worker and
+   deploy the web service. Resume backups with the updated image. Check API
+   health, open a workspace, and verify the worker recovery event and the next
+   heartbeat. Runs interrupted during collection continue from saved receipts.
+   Interrupted assessments start from the beginning if attempts remain.
+   An assessment interrupted on its final attempt is marked failed.
+
+Credential rotation blocks any old API or worker that was already running.
+The schema version checks reject a v24 API at startup. The local v24 worker
+fails before recovery, and the hosted v24 worker waits at the control schema
+check before dispatching any work. On Railway, failure in the first workspace
+upgrade rolls back the control version too, so the previous release can be
+restarted with the replacement credential if no workspace was upgraded.
+Once a workspace has upgraded, finish the remaining upgrades by rerunning
+the migration with the new release.
+
+## Backfills
+
 Run backfills over personal Railway SSH on the deployed worker. Confirm the
 environment and workspace, preview the scope, and verify the result. Make runs
 resumable. For releases that depend on a backfill, document when it runs and how
@@ -215,21 +259,14 @@ Compare volume usage, WAL bytes, and the largest table sizes with last week.
 The report groups workspace tables by name and includes indexes, TOAST,
 estimated dead rows, the oldest and newest recorded autovacuum, and the number
 of tables with no recorded autovacuum. Use [worker heartbeats](OBSERVABILITY.md)
-to track checkpoint pruning and retirement of obsolete assessment input.
+to track retirement of obsolete assessment input.
 Autovacuum makes retired input space reusable for new assessments.
-
-Set `DATABASE_VOLUME_BYTES` on the Railway backup service to the allocated
-database volume size in bytes. Update this value when resizing the volume.
-After verifying each daily backup, the service checks for bloated checkpoint
-tables and compacts eligible tables one at a time. It skips busy tables and
-defers maintenance when there is insufficient estimated headroom or an old
-snapshot. Search for `checkpoint_compaction` in backup logs for reclaimed
-bytes or the reason a run deferred compaction.
 
 ## Workspaces
 
 To approve the first admin before anyone can reach the Admin page, point
-`DATABASE_URL` to the pilot database and run this command.
+`DATABASE_URL` to the pilot database and run this command. Upgrade an
+existing pilot database before running it with a new release.
 
 ```sh
 python -m rolewatch.pilot allow person@example.com

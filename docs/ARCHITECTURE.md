@@ -27,7 +27,7 @@ in parallel within a per-run budget. Full searches also check Hacker News Jobs.
 [Discovery limits](../server/rolewatch/config.py)
 
 Later queries can cite recent application and skip decisions to refine discovery.
-A resumed run reuses the feedback saved in its discovery checkpoint. If a
+A resumed run reuses the feedback saved with its discovery progress. If a
 feedback step yields no usable query, the worker continues from the Search Brief.
 The Search Brief and posting evidence govern screening.
 
@@ -66,6 +66,7 @@ posting text needs a second model check before it can screen out an opening.
 
 If relevant location eligibility remains unclear, the workflow can look up
 more evidence about where the person can work or where the employer is based.
+The worker runs the workflow in one invocation and records the result.
 When an otherwise credible match hinges on missing experience with a core
 requirement, the completed assessment can include one reusable profile question.
 Answering it saves editable profile evidence and rechecks open jobs waiting
@@ -88,7 +89,7 @@ keeps the previous result visible while a recheck is pending, failed, or
 cancelled. Experience answers also inform future assessments. Application
 decisions have their own history.
 
-Each workspace has a daily screening allowance for title triage, follow-ups, and retries. See [pilot usage](OPERATIONS.md#pilot-access-and-usage) for the cap. At the screening limit, known openings still refresh, untriaged new titles wait for the next board refresh, and Search runs shows when deferred assessments can resume. Users can pause screening for a run while in-flight checks finish, then resume or cancel it from Search runs. If the main assessment used the last call, it can finish with pay unconfirmed.
+Each workspace has a daily screening allowance for title triage, follow-ups, and retries. See [pilot usage](OPERATIONS.md#pilot-access-and-usage) for the cap. At the screening limit, known openings still refresh, untriaged new titles wait for the next board refresh, and Search runs shows when deferred assessments can resume. Users can pause screening for a run while in-flight checks finish, then resume or cancel it from Search runs. If the main assessment uses the last call, it can finish with eligibility still unconfirmed.
 
 ## Service boundaries
 
@@ -96,7 +97,7 @@ Next.js serves the web app and forwards API requests to FastAPI. FastAPI reads
 and writes workspace data in Postgres, calls OpenAI for résumé import, search
 suggestions, and skill analysis, and sends invitation emails through Resend.
 A separate worker collects postings, runs assessments, and saves source
-receipts and LangGraph checkpoints in the same database. It also sends invite
+receipts and assessment results in the same database. It also sends invite
 request alerts from the database through Resend.
 
 ```mermaid
@@ -118,12 +119,13 @@ flowchart LR
 ## Recovery and isolation
 
 A Postgres advisory lock gives one worker process ownership of each database.
-The worker requeues abandoned work at startup and resumes collection from saved
-source receipts and assessment from graph checkpoints. An unfinished provider
-call can repeat after a crash. Saved answers to older paused reviews can resume
-their checkpoints. The database test suite replays synthetic postings through the search and worker paths in a disposable database.
+At startup the worker requeues interrupted collection and continues from
+saved source receipts. An interrupted assessment starts again from its saved
+input. Provider calls from that attempt can repeat. After the final attempt,
+an interruption marks the assessment failed and settles its run. The database
+test suite replays these paths with synthetic postings in a disposable database.
 
-Local Compose exposes web, API, and database ports on loopback. The web container rejects résumé uploads larger than 5 MB before forwarding requests to Next.js. In hosted mode, the Next.js proxy handles WorkOS sessions and same-origin writes. The API independently verifies the access token and selects a Postgres schema from the authenticated account. The worker processes each workspace within its own schema, including schedules, jobs, and checkpoints. A new account needs an approved email by default. In capped signup mode a verified account can join while slots remain. The API and worker reserve paid calls against the same Postgres ledger. A workspace block denies new API requests and paid-call reservations.
+Local Compose exposes web, API, and database ports on loopback. The web container rejects résumé uploads larger than 5 MB before forwarding requests to Next.js. In hosted mode, the Next.js proxy handles WorkOS sessions and same-origin writes. The API independently verifies the access token and selects a Postgres schema from the authenticated account. The worker processes each workspace within its own schema, including schedules, jobs, and assessments. A new account needs an approved email by default. In capped signup mode a verified account can join while slots remain. The API and worker reserve paid calls against the same Postgres ledger. A workspace block denies new API requests and paid-call reservations.
 
 ## Hosted deployment
 

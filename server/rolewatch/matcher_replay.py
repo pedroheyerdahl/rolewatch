@@ -76,7 +76,7 @@ def replay(rows, *, profile=None, baseline=None):
 
     if not model_configured():
         raise ValueError("Set OPENAI_API_KEY for a full graph replay.")
-    graph = build_graph(None)
+    graph = build_graph()
     results = []
     for row in rows:
         version = row["version"]

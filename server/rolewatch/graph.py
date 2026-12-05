@@ -1,11 +1,11 @@
-"""Grounded job assessment, conditional evidence research and durable human review."""
+"""Grounded job assessment and conditional evidence research."""
 import re
 from contextvars import ContextVar
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.exceptions import ModelRefusalError
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command, interrupt
+from langgraph.types import Command
 from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -120,7 +120,6 @@ class State(TypedDict, total=False):
     eligibility: dict
     employer_name: str | None
     result: dict
-    review_question: str | None
     screening_issues: list[str]
     model_calls: int
     input_tokens: int
@@ -588,37 +587,17 @@ def check_eligibility(state: State):
         reason = failure_reason(error)
         event("eligibility_followup_unavailable", level="warn", reason=reason)
         screening_issues.append(OPENAI_QUOTA_ERROR if reason == OPENAI_QUOTA_ERROR else "eligibility_followup_unavailable")
-    # In-flight checkpoint writes store running usage totals.
     return {**updates, **{key: state.get(key, 0) + count for key, count in usage.items()}}
 
 
-def human_review(state: State):
-    answer = interrupt({"question": state["review_question"], "assessment": state["result"]})
-    if answer["decision"] != "accept":
-        raise ValueError("Unsupported review decision")
-    return {"result": {**state["result"], "outcome": "plausible",
-                       "reason": answer["note"] or "User chose to accept this assessment.",
-                       "reviewed_by_user": True}}
-
-
-def finalize_eligibility(state: State) -> Command[Literal["human_review", "__end__"]]:
-    # Keep this node name for assessments checkpointed before the final routing step.
-    decision = state["result"]
-    question = (decision.get("review_question") or state.get("review_question")
-                if decision["outcome"] == "needs_review" else None)
-    return Command(update={"review_question": question}, goto="human_review" if question else END)
-
-
-def build_graph(checkpointer):
+def build_graph():
     graph = StateGraph(State)
-    for fn in (gate, assess, check_eligibility, finalize_eligibility, human_review):
+    for fn in (gate, assess, check_eligibility):
         graph.add_node(fn.__name__, fn)
     graph.add_edge(START, "gate")
-    graph.add_conditional_edges("assess", lambda state: "research" if needs_research(state) else "finalize",
-                                {"research": "check_eligibility", "finalize": "finalize_eligibility"})
-    graph.add_edge("check_eligibility", "finalize_eligibility")
-    graph.add_edge("human_review", END)
-    return graph.compile(checkpointer=checkpointer)
+    graph.add_conditional_edges("assess", needs_research, {True: "check_eligibility", False: END})
+    graph.add_edge("check_eligibility", END)
+    return graph.compile()
 
 
 # Screening model instructions

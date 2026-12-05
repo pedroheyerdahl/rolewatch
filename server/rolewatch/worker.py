@@ -9,13 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from heapq import nsmallest
-from threading import local
 from uuid import UUID
 
-from langgraph.checkpoint.base import WRITES_IDX_MAP
-from langgraph.checkpoint.postgres import PostgresSaver
-from langgraph.checkpoint.serde.types import ERROR
-from langgraph.types import Command
 from openai import APIError
 from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
@@ -34,7 +29,7 @@ from .paid_usage import ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, PaidUsageLim
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
-from .store import (PENDING_INVITE_REQUEST, POLICY, SCREENING_DAY, CheckpointPool, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
+from .store import (PENDING_INVITE_REQUEST, POLICY, SCREENING_DAY, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
                     check_run_cancelled, connection_pool, db, digest, enqueue_run,
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_workspace_schema, reserve_screening_usage,
@@ -43,10 +38,11 @@ from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, f
 
 CONCURRENT_WORKSPACES = 2
 SCHEDULE_CHECK_SECONDS = 5
-CHECKPOINT_PRUNE_BATCH_SIZE = 250
+ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
 GREENHOUSE_PAY_DETAILS_PER_RUN = 5
 BOARD_WRITE_BATCH_SIZE = 25
+SCREENING_GRAPH = build_graph()
 
 
 def reserve_screening_call(assessment_version=None):
@@ -308,7 +304,7 @@ def process_run(run):
             WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}
         """
         old_policy_match = f"""
-            {INBOX_ASSESSMENT} AND {AUTOMATED} AND a.review IS NULL
+            {INBOX_ASSESSMENT} AND {AUTOMATED}
             AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded' AND a.input->>'policy' IS DISTINCT FROM %s
         """
         with db() as conn:
@@ -337,38 +333,14 @@ def process_run(run):
 
 
 def process_assessment(task, graph):
-    config = {"configurable": {"thread_id": task["version"]}}
-    snapshot = graph.get_state(config)
-    paused = any(item.interrupts for item in snapshot.tasks)
-    if paused and not task["review"]:
-        output = snapshot.values
-    elif not paused and not snapshot.next and snapshot.values.get("result"):
-        output = snapshot.values
-    else:
-        starting = not paused and not snapshot.next
-        if starting:
-            # Save the primary assessment before paid follow-up work, or save once on completion or review.
-            output = graph.invoke({"input": task["input"]}, config, durability="exit",
-                                  interrupt_before=["check_eligibility"])
-        else:
-            resume = Command(resume=task["review"]) if paused else None
-            output = graph.invoke(resume, config)
-        snapshot = graph.get_state(config)
-        if starting and snapshot.next == ("check_eligibility",):
-            output = graph.invoke(None, config)
-            snapshot = graph.get_state(config)
-        paused = any(item.interrupts for item in snapshot.tasks)
+    output = graph.invoke({"input": task["input"]})
     data = screening_result(output)
     for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
         if key in output:
             data[key] = output[key]
-    # The question belongs to an open review only.
-    data.pop("review_question", None)
-    if paused:
-        data["review_question"] = output["review_question"]
     with db() as conn:
         screening_runs.record_assessment_result(
-            conn, task, data, paused=paused, issues=output.get("screening_issues", ()),
+            conn, task, data, issues=output.get("screening_issues", ()),
         )
 
 
@@ -395,24 +367,9 @@ def assess(task, graph):
         screening_call_guard.reset(token)
 
 
-def screening_graph_factory(checkpoints: CheckpointPool):
-    graphs = local()
-
-    def graph_for_thread():
-        # Each assessment thread keeps its own saver lock and borrows scoped connections as needed.
-        if not hasattr(graphs, "screening"):
-            graphs.screening = build_graph(PostgresSaver(checkpoints))
-        return graphs.screening
-
-    return graph_for_thread
-
-
-def assess_batch(pool, tasks, graph_factory):
-    def run(task):
-        assess(task, graph_factory())
-
+def assess_batch(pool, tasks):
     # Assessment threads need their own copy of the selected workspace context.
-    pending = [pool.submit(copy_context().run, run, task) for task in tasks]
+    pending = [pool.submit(copy_context().run, assess, task, SCREENING_GRAPH) for task in tasks]
     # Recovery must wait for outstanding tasks in this batch to stop writing.
     wait(pending)
     for future in pending:
@@ -426,65 +383,25 @@ class WorkerState:
     ready: bool = False
 
 
-def maintain_screening_storage(conn):
-    # Completed results are saved separately. Cancelled or superseded work can replay through the gate.
-    # Keep model progress recorded in a checkpoint or written after the gate while its next step was pending.
-    checkpoint_threads = conn.execute("""
-        WITH prunable AS (
-            SELECT a.version FROM assessments a
-            WHERE EXISTS (SELECT FROM checkpoints c WHERE c.thread_id=a.version)
-              AND (
-                  (a.state='complete' AND a.result IS NOT NULL)
-                  OR (a.state IN ('cancelled','superseded') AND a.review IS NULL
-                      AND NOT EXISTS (
-                          SELECT FROM checkpoints c WHERE c.thread_id=a.version AND (
-                              c.checkpoint_ns<>'' OR
-                              jsonb_typeof(c.checkpoint->'versions_seen') IS DISTINCT FROM 'object' OR
-                              c.checkpoint->'versions_seen' ? 'assess'
-                          )
-                      )
-                      AND NOT EXISTS (
-                          SELECT FROM checkpoint_writes w
-                          LEFT JOIN checkpoints c USING (thread_id,checkpoint_ns,checkpoint_id)
-                          WHERE w.thread_id=a.version AND w.idx<>%s
-                            AND (w.checkpoint_ns<>'' OR c.thread_id IS NULL OR c.checkpoint->'versions_seen' ? 'gate')
-                      )
-                  )
-              )
-            ORDER BY a.version
-            LIMIT %s
-            FOR UPDATE OF a SKIP LOCKED
-        ), deleted_writes AS (
-            DELETE FROM checkpoint_writes w USING prunable p WHERE w.thread_id=p.version
-        ), deleted_blobs AS (
-            DELETE FROM checkpoint_blobs b USING prunable p WHERE b.thread_id=p.version
-        ), deleted_checkpoints AS (
-            DELETE FROM checkpoints c USING prunable p WHERE c.thread_id=p.version RETURNING c.thread_id
-        )
-        SELECT count(DISTINCT thread_id) AS threads FROM deleted_checkpoints
-    """, (WRITES_IDX_MAP[ERROR], CHECKPOINT_PRUNE_BATCH_SIZE)).fetchone()["threads"]
+def retire_assessment_inputs(conn):
     # A later request for this exact version reconstructs its input in queue_assessment.
-    retired_inputs = conn.execute("""
+    return conn.execute("""
         WITH obsolete AS (
             SELECT a.version FROM assessments a JOIN jobs j ON j.id=a.job_id
             WHERE a.input IS NOT NULL AND a.state IN ('cancelled','superseded') AND a.review IS NULL
               AND a.version<>j.current_version AND a.version IS DISTINCT FROM j.previous_assessment_version
               AND NOT COALESCE(a.result ? 'review_question',false)
-              AND NOT EXISTS (SELECT FROM checkpoints WHERE thread_id=a.version)
-              AND NOT EXISTS (SELECT FROM checkpoint_blobs WHERE thread_id=a.version)
-              AND NOT EXISTS (SELECT FROM checkpoint_writes WHERE thread_id=a.version)
             ORDER BY a.version LIMIT %s FOR UPDATE OF a SKIP LOCKED
         )
         UPDATE assessments a SET input=NULL FROM obsolete o WHERE a.version=o.version
-    """, (CHECKPOINT_PRUNE_BATCH_SIZE,)).rowcount
-    return checkpoint_threads, retired_inputs
+    """, (ASSESSMENT_INPUT_RETIRE_BATCH_SIZE,)).rowcount
 
 
 def maintain_workspace(state: WorkerState, tick: float):
     if tick < state.next_maintenance:
         return
     with db() as conn:
-        checkpoint_threads_pruned, assessment_inputs_retired = maintain_screening_storage(conn)
+        assessment_inputs_retired = retire_assessment_inputs(conn)
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
             (SELECT count(*) FROM assessments WHERE state='queued') AS queued_assessments,
             (SELECT max(finished_at) FROM runs WHERE kind='search' AND state='complete') AS last_successful_search_at,
@@ -495,7 +412,7 @@ def maintain_workspace(state: WorkerState, tick: float):
     event("worker_heartbeat", queued_runs=backlog["queued_runs"], queued_assessments=backlog["queued_assessments"],
           last_successful_search_at=last_success.isoformat() if last_success else None,
           queue_age_ms=round(backlog["oldest_run_ms"]) if backlog["oldest_run_ms"] is not None else None,
-          checkpoint_threads_pruned=checkpoint_threads_pruned, assessment_inputs_retired=assessment_inputs_retired)
+          assessment_inputs_retired=assessment_inputs_retired)
     state.next_maintenance = tick + 30
 
 
@@ -547,23 +464,22 @@ def check_schedule(*, hosted=False, now=None) -> bool:
         return True
 
 
-def prepare_workspace(checkpoints: CheckpointPool):
-    if not checkpoints.hosted:
+def prepare_workspace(*, hosted=False):
+    if not hosted:
         initialize()
     with db() as conn:
-        if checkpoints.hosted:
+        if hosted:
             require_workspace_schema(conn)
         screening_runs.recover_work(conn)
-    PostgresSaver(checkpoints).setup()
 
 
-def work_once(pool, graph_factory=None):
+def work_once(pool):
     with db() as conn:
         run, tasks = screening_runs.claim_work(conn)
     token = screening_call_guard.set(reserve_screening_call)
     try:
         if tasks:
-            assess_batch(pool, tasks, graph_factory)
+            assess_batch(pool, tasks)
         elif run:
             with context(run_id=str(run["id"])):
                 event("run_claimed", kind=run["kind"],
@@ -581,15 +497,14 @@ def work_once(pool, graph_factory=None):
     return bool(run or tasks)
 
 
-def workspace_turn(workspace_id: UUID, state: WorkerState, pool, tick: float,
-                   checkpoints: CheckpointPool, graph_factory) -> bool:
+def workspace_turn(workspace_id: UUID, state: WorkerState, pool, tick: float) -> bool:
     try:
         with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
             if not state.ready:
-                prepare_workspace(checkpoints)
+                prepare_workspace(hosted=True)
                 state.ready = True
             maintain_workspace(state, tick)
-            return work_once(pool, graph_factory)
+            return work_once(pool)
     except Exception:
         event("worker_pass_failed", level="error", workspace_id=str(workspace_id), reason="workspace_pass_failed")
         state.ready = False
@@ -623,11 +538,9 @@ def deliver_invite_request_email(admin: str):
 
 
 class PilotDispatcher:
-    def __init__(self, assessments: ThreadPoolExecutor, workspaces: ThreadPoolExecutor, checkpoints: CheckpointPool):
+    def __init__(self, assessments: ThreadPoolExecutor, workspaces: ThreadPoolExecutor):
         self.assessments = assessments
         self.workspaces = workspaces
-        self.checkpoints = checkpoints
-        self.graph_factory = screening_graph_factory(checkpoints)
         self.states: dict[UUID, WorkerState] = {}
         self.active: dict[UUID, Future[bool]] = {}
         self.last: UUID | None = None
@@ -697,7 +610,6 @@ class PilotDispatcher:
             if tick >= state.retry_at:
                 self.active[workspace_id] = self.workspaces.submit(
                     copy_context().run, workspace_turn, workspace_id, state, self.assessments, tick,
-                    self.checkpoints, self.graph_factory,
                 )
                 self.scheduled.discard(workspace_id)
                 self.last = workspace_id
@@ -715,18 +627,16 @@ def main():
         while True:
             try:
                 with (worker_ownership() as ownership,
-                      connection_pool() as connections, bind_connection_pool(connections),
-                      CheckpointPool(screening_runs.CONCURRENT_ASSESSMENTS, hosted=hosted) as checkpoints):
+                      connection_pool() as connections, bind_connection_pool(connections)):
                     if hosted:
                         with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES + 1) as workspaces:
-                            dispatcher = PilotDispatcher(pool, workspaces, checkpoints)
+                            dispatcher = PilotDispatcher(pool, workspaces)
                             while True:
                                 ownership.execute("SELECT 1")
                                 dispatcher.dispatch(time.monotonic())
                                 time.sleep(1)
                     else:
-                        prepare_workspace(checkpoints)
-                        graph_factory = screening_graph_factory(checkpoints)
+                        prepare_workspace()
                         state = WorkerState()
                         last_schedule_check = None
                         while True:
@@ -736,7 +646,7 @@ def main():
                                 check_schedule()
                                 last_schedule_check = period
                             maintain_workspace(state, tick)
-                            if not work_once(pool, graph_factory):
+                            if not work_once(pool):
                                 time.sleep(1)
             except Exception as exc:
                 if hosted:

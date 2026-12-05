@@ -54,7 +54,7 @@ def test_model_selects_the_applicable_ashby_pay_tier(monkeypatch, postings):
     posting = {**postings["agent"], "description": description, "salary_cap": None}
     _, create_model = model_reply(dict(outcome="strong", reason="Production agent ownership.", uncertainties=[],
         evidence=[{"quote": "Build and own production agent orchestration", "fact_ids": ["agents"]}],
-        primary_work="target", requirements_fit="met", central_duty="Build and own production agent orchestration", review_question=None,
+        primary_work="target", requirements_fit="met", central_duty="Build and own production agent orchestration",
         eligibility=UNKNOWN_ELIGIBILITY, pay={"quote": title, "maximum": "160000", "period": "year", "period_quote": "per year"}))
     monkeypatch.setattr(graph, "structured_model", create_model)
     profile = {**DEMO_PROFILE, "criteria": {"pay_currency": "USD", "salary_minimum": 144000}}
@@ -127,7 +127,7 @@ def test_screening_uses_the_brief_and_keeps_level_evidence_independent(
     sent, create_model = model_reply(dict(
         outcome="strong", reason="Central production agent ownership.", uncertainties=[],
         evidence=[{"quote": quote, "fact_ids": ["agents"]}],
-        primary_work="target", requirements_fit="met", central_duty=quote, review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
+        primary_work="target", requirements_fit="met", central_duty=quote, eligibility=UNKNOWN_ELIGIBILITY,
         role_level={"level": "senior", "quote": level_quote}))
     monkeypatch.setattr(graph, "structured_model", create_model)
     wanted = SearchCriteria(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"],
@@ -137,7 +137,7 @@ def test_screening_uses_the_brief_and_keeps_level_evidence_independent(
     employment = posting_employment({"employmentType": "Full-time"})
     posting = {**postings["agent"], "board_employment": employment}
     monkeypatch.delenv("EXA_API_KEY", raising=False)
-    output = graph.build_graph(None).invoke({"input": {"mode": "model", "posting": posting, "profile": profile}})
+    output = graph.build_graph().invoke({"input": {"mode": "model", "posting": posting, "profile": profile}})
     assert output["result"]["outcome"] == "strong"
     assert output["result"]["requirements_fit"] == "met"
     assert output["result"].get("role_level") == expected_level
@@ -165,7 +165,7 @@ def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings
     posting = {**postings["agent"], "description": duty + "\n" + terms}
     parsed = dict(outcome="strong", reason="Owns agent orchestration.", uncertainties=[],
                   evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met",
-                  central_duty=duty, review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
+                  central_duty=duty, eligibility=UNKNOWN_ELIGIBILITY,
                   local_payroll_quote=terms)
     monkeypatch.setattr(graph, "structured_model", model_reply(parsed)[1])
 
@@ -215,7 +215,7 @@ def test_primary_work_decides_before_overlap_and_match_needs_evidence():
     model = dict(outcome="plausible", reason="There is overlap with agent tooling.",
                  evidence=[{"quote": adjacent, "fact_ids": ["context"]}], uncertainties=[],
                  primary_work="target", requirements_fit="gaps", central_duty=primary,
-                 review_question=None, eligibility=UNKNOWN_ELIGIBILITY)
+                 eligibility=UNKNOWN_ELIGIBILITY)
     assess = lambda **updates: graph.grounded_model_result(model | updates, primary + "\n" + adjacent, DEMO_PROFILE["facts"])
 
     assert assess()["outcome"] == "plausible"
@@ -248,7 +248,7 @@ def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citatio
                  evidence=[{"quote": quote, "fact_ids": ["context"]},
                            {"quote": "Own the production search service.", "fact_ids": ["context"]},
                            {"quote": quote, "fact_ids": ["unknown"]}],
-                 primary_work="target", requirements_fit="met", central_duty=quote, review_question=None,
+                 primary_work="target", requirements_fit="met", central_duty=quote,
                  eligibility=UNKNOWN_ELIGIBILITY)
     card = graph.grounded_model_result(model, duty, DEMO_PROFILE["facts"])
 
@@ -292,7 +292,7 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
     seen, create_model = model_reply(dict(
         outcome="strong", reason="Central production agent ownership.", uncertainties=[],
         evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met", central_duty=duty,
-        review_question=None, eligibility={**UNKNOWN_ELIGIBILITY, "remote": {
+        eligibility={**UNKNOWN_ELIGIBILITY, "remote": {
             "status": "eligible", "quote": location, "source": 0}},
         pay={"quote": quote or published, "maximum": maximum, "period": period, "period_quote": period_quote} if maximum else None),
         confirmed=not published.startswith("Salary starts at"))
@@ -348,7 +348,7 @@ def test_assessment_gets_the_entire_structured_profile(monkeypatch, postings):
         return {"parsed": dict(outcome="strong", reason="The candidate meets the experience requirement.",
                     evidence=[{"quote": "Requires eight years of data engineering.", "fact_ids": [work_fact["id"]]}],
                     uncertainties=[], primary_work="target", requirements_fit="met", central_duty="Own data engineering.",
-                    review_question=None, eligibility=UNKNOWN_ELIGIBILITY)}, {}
+                    eligibility=UNKNOWN_ELIGIBILITY)}, {}
 
     monkeypatch.setattr(graph, "invoke_screening", invoke)
     output = graph.assess({"input": {"posting": posting, "profile": profile, "mode": "model"}})
@@ -378,7 +378,7 @@ def test_currency_and_target_influence_pay_fit_without_a_minimum(monkeypatch, po
                "salary_cap": {"currency": "EUR", "annual_maximum": 92000}}
     _, create_model = model_reply(dict(outcome="strong", reason="Central production agent ownership.", uncertainties=[],
         evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met",
-        central_duty=duty, review_question=None, eligibility=UNKNOWN_ELIGIBILITY))
+        central_duty=duty, eligibility=UNKNOWN_ELIGIBILITY))
     monkeypatch.setattr(graph, "structured_model", create_model)
     profile = {**DEMO_PROFILE, "criteria": {"pay_currency": "EUR"}}
     for target, expected in ((None, "preferred_currency"), (90000, "at_or_above_target"), (95000, "preferred_currency")):
@@ -403,7 +403,7 @@ def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, posti
     parsed = dict(outcome="excluded" if quote == optional else "plausible", reason="The model assessed the candidate's skills.",
                   evidence=[{"quote": duty, "fact_ids": ["agents"]}], uncertainties=[],
                   primary_work=primary_work, requirements_fit="gaps", central_duty=duty,
-                  review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
+                  eligibility=UNKNOWN_ELIGIBILITY,
                   preference_conflict=finding)
     sent, create_model = model_reply(parsed, conflict_confirmed=quote != optional)
     monkeypatch.setattr(graph, "structured_model", create_model)

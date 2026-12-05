@@ -13,8 +13,6 @@ from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, 
 
 MAX_ATTEMPTS = 3
 RUN_CAN_START = "(collection_started_at IS NOT NULL OR start_deadline IS NULL OR start_deadline>clock_timestamp())"
-# The previous API could queue a saved answer without resetting its screening attempts.
-UNSTARTED_REVIEW = "a.review IS NOT NULL AND a.error IS NULL AND a.retry_at IS NULL"
 # Assessments wait on the model, so a few run at once.
 CONCURRENT_ASSESSMENTS = 4
 
@@ -51,23 +49,36 @@ def cancel_run(conn, run_id):
     conn.execute("""UPDATE runs SET cancelled_after_collection=(state IN ('screening','paused')),
                     state='cancelled',finished_at=now(),error=NULL WHERE id=%s""", (run_id,))
     cancelled = conn.execute("""UPDATE assessments SET state='cancelled',retry_at=NULL,budget_deferred=false,error=NULL
-                                WHERE run_id=%s AND state IN ('queued','running') AND review IS NULL""", (run_id,))
+                                WHERE run_id=%s AND state IN ('queued','running')""", (run_id,))
     if cancelled.rowcount:
         mark_inbox_changed(conn)
 
 
-def queue_review(conn, job_id, version, review):
-    return conn.execute(
+def accept_review(conn, job_id, version, note):
+    task = conn.execute("SELECT run_id FROM assessments WHERE version=%s AND job_id=%s AND state='review'",
+                        (version, job_id)).fetchone()
+    if not task:
+        return False
+    _lock_assessment_run(conn, task)
+    result = {"outcome": "plausible", "reason": note or "User chose to accept this assessment.",
+              "reviewed_by_user": True}
+    changed = conn.execute(
         f"""WITH current_job AS (
                 SELECT j.current_version FROM jobs j
                 WHERE j.id=%(id)s AND j.current_version=%(version)s
-                  AND j.status='Not applied yet' AND {CANONICAL_JOB}
+                  AND {OPEN} AND {NOT_BLOCKED} AND {CANONICAL_JOB}
                 FOR UPDATE
             )
-            UPDATE assessments a SET review=%(review)s, state='queued', attempts=0
-            FROM current_job j WHERE a.version=j.current_version AND a.state='review' RETURNING a.version""",
-        {"review": Jsonb(review), "id": job_id, "version": version},
-    ).fetchone() is not None
+            UPDATE assessments a SET state='complete',error=NULL,retry_at=NULL,budget_deferred=false,
+                review=%(review)s,result=(COALESCE(a.result,'{{}}'::jsonb) - 'review_question') || %(result)s
+            FROM current_job j WHERE a.version=j.current_version AND a.state='review'""",
+        {"review": Jsonb({"decision": "accept", "note": note}), "result": Jsonb(result), "id": job_id, "version": version},
+    ).rowcount
+    if changed:
+        if task["run_id"]:
+            settle_run(conn, task["run_id"])
+        mark_inbox_changed(conn)
+    return bool(changed)
 
 
 def answer_profile_question(conn, job_id, version, decision):
@@ -121,11 +132,10 @@ def claim_run(conn):
 
 
 def claim_assessments(conn):
-    """Give saved reviews and new postings priority, and claim final attempts alone."""
+    """Give new postings priority and claim final attempts alone."""
     return conn.execute(f"""
         WITH candidates AS (
-            SELECT a.version, a.job_id, a.attempts, a.review IS NULL AS automatic,
-                   CASE WHEN a.attempts >= %(max_attempts)s THEN 1 ELSE a.attempts+1 END AS next_attempt,
+            SELECT a.version, a.job_id, a.attempts, a.attempts+1 AS next_attempt,
                    COALESCE(p.disposition<>'new', EXISTS (
                        SELECT FROM assessments prior WHERE prior.job_id=a.job_id AND prior.version<>a.version
                    )) AS recheck, r.created_at
@@ -133,15 +143,15 @@ def claim_assessments(conn):
             LEFT JOIN run_postings p ON p.run_id=a.run_id AND p.job_id=a.job_id
             LEFT JOIN runs r ON r.id=a.run_id
             WHERE a.state='queued'
-              AND (a.attempts < %(max_attempts)s OR ({UNSTARTED_REVIEW}))
-              AND (r.state IS DISTINCT FROM 'paused' OR a.review IS NOT NULL)
+              AND a.attempts < %(max_attempts)s
+              AND r.state IS DISTINCT FROM 'paused'
               AND (a.retry_at IS NULL OR a.retry_at <= now())
-            ORDER BY automatic,recheck,r.created_at,a.version
+            ORDER BY recheck,r.created_at,a.version
             LIMIT %(batch_size)s
         ), ranked AS (
             SELECT *, row_number() OVER priority AS position, first_value(next_attempt) OVER priority AS first_attempt
             FROM candidates
-            WINDOW priority AS (ORDER BY automatic,recheck,created_at,version)
+            WINDOW priority AS (ORDER BY recheck,created_at,version)
         ), batch AS (
             SELECT *
             FROM ranked
@@ -175,9 +185,7 @@ def start_final_attempt(conn, task):
 
 def recover_work(conn):
     runs = conn.execute("UPDATE runs SET state='queued' WHERE state='running'").rowcount
-    exhausted = f"""a.attempts >= %s AND (
-        a.state='running' OR (a.state='queued' AND NOT ({UNSTARTED_REVIEW}))
-    )"""
+    exhausted = "a.attempts >= %s AND a.state IN ('queued','running')"
     # Lock collected runs before changing their assessments, as cancellation and completion do.
     affected_runs = conn.execute(f"""SELECT id FROM runs WHERE state IN ('screening','paused') AND id IN (
         SELECT run_id FROM assessments a WHERE {exhausted}
@@ -333,16 +341,13 @@ def _lock_assessment_run(conn, task):
         conn.execute("SELECT id FROM runs WHERE id=%s FOR UPDATE", (task["run_id"],))
 
 
-def record_assessment_result(conn, task, data, *, paused, issues=()):
+def record_assessment_result(conn, task, data, *, issues=()):
     _lock_assessment_run(conn, task)
     question = data.get("profile_question") if data["outcome"] == "needs_review" else None
     # Take the same lock as the answer request so either side can queue the recheck.
     profile = profile_data(conn, lock=True) if question else None
-    # A paused assessment can predate the saved location while the user finishes reviewing it.
-    changed = conn.execute("""UPDATE assessments SET state=%s, error=NULL,
-                     result=(CASE WHEN result ? 'work_location' THEN jsonb_build_object('work_location', result->'work_location')
-                                  ELSE '{}'::jsonb END) || %s WHERE version=%s AND state='running'""",
-                           ("review" if paused else "complete", Jsonb(data), task["version"])).rowcount
+    changed = conn.execute("""UPDATE assessments SET state='complete',error=NULL,result=%s
+                              WHERE version=%s AND state='running'""", (Jsonb(data), task["version"])).rowcount
     if changed and question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
         _rescreen_question_jobs(conn, profile, question["fact_id"])
     if changed and task["run_id"]:
@@ -359,7 +364,7 @@ def record_assessment_result(conn, task, data, *, paused, issues=()):
 
 def supersede_assessment(conn, task):
     _lock_assessment_run(conn, task)
-    conn.execute("UPDATE assessments SET state='superseded',review=NULL,error=NULL WHERE version=%s AND state='running'",
+    conn.execute("UPDATE assessments SET state='superseded',error=NULL WHERE version=%s AND state='running'",
                  (task["version"],))
     if task["run_id"]:
         settle_run(conn, task["run_id"])
@@ -367,7 +372,7 @@ def supersede_assessment(conn, task):
 
 def record_assessment_failure(conn, task, exc):
     _lock_assessment_run(conn, task)
-    if task['run_id'] and task['review'] is None and failure_reason(exc) == OPENAI_QUOTA_ERROR:
+    if task['run_id'] and failure_reason(exc) == OPENAI_QUOTA_ERROR:
         paused = conn.execute("""UPDATE runs SET state='paused',error=%s
             WHERE id=%s AND state IN ('screening','paused')
               AND EXISTS (SELECT FROM assessments WHERE version=%s AND state='running')""",

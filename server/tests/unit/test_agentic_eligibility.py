@@ -1,5 +1,4 @@
 import pytest
-from langgraph.checkpoint.memory import MemorySaver
 
 from rolewatch import graph
 from tests.screening_cases import DEMO_PROFILE, screening_postings
@@ -156,20 +155,19 @@ def test_employer_location_picker_uses_geographic_groups():
     assert {"BR", "CA"} <= locations and "US" not in locations
 
 
-def test_confirmed_eligibility_asks_applicant_only_the_required_question(monkeypatch):
-    question = "Can you attend quarterly onsite meetings?"
+def test_confirmed_eligibility_keeps_the_profile_question_without_research(monkeypatch):
     posting = screening_postings()[0]
-    proof = assessment(remote_quote=posting["location"])
-    card = result("needs_review", question) | {"review_question": question}
+    question = {"experience": "maintaining production APIs", "quote": posting["description"].splitlines()[0],
+                "fact_id": graph.experience_fact_id("maintaining production APIs")}
+    card = result("needs_review", "API experience is unclear.") | {"profile_question": question}
+    monkeypatch.setenv("EXA_API_KEY", "stub")
     monkeypatch.setattr(graph, "evaluate", lambda _: {
-        "assessment": card, "eligibility": proof.model_dump(), "model_calls": 1,
+        "assessment": card, "eligibility": assessment(remote_quote=posting["location"]).model_dump(), "model_calls": 1,
     })
     monkeypatch.setattr(graph, "research", lambda *_a, **_k: pytest.fail("Eligibility is already established"))
-    workflow = graph.build_graph(MemorySaver())
-    output = workflow.invoke({"input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"}},
-                             {"configurable": {"thread_id": "review"}})
+    output = graph.build_graph().invoke({"input": {"posting": posting, "profile": DEMO_PROFILE}})
     assert output["model_calls"] == 1
-    assert output["__interrupt__"][0].value["question"] == question
+    assert output["result"]["profile_question"] == question
 
 
 @pytest.mark.parametrize("proof", ["posting", "research", "missing", "source_error", "model_error"])
@@ -195,9 +193,8 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
         return {"parsed": followup}, {"model_calls": 1}
 
     monkeypatch.setattr(graph, "invoke_screening", screen)
-    output = graph.build_graph(MemorySaver()).invoke(
+    output = graph.build_graph().invoke(
         {"input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"}},
-        {"configurable": {"thread_id": "remote-proof"}},
     )
     assert output.get("model_calls", 0) == int(proof in ("research", "missing"))
     assert output["result"]["outcome"] == "strong"
@@ -227,9 +224,7 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
         return ({"url": url, "text": address},), None
 
     monkeypatch.setattr(graph, "evaluate", lambda _: {
-        "assessment": result("needs_review", "Can you attend quarterly meetings?") | {
-            "review_question": "Can you attend quarterly meetings?",
-        },
+        "assessment": result("needs_review", "Relevant experience is unclear."),
         "eligibility": assessment(remote_quote=remote).model_dump(),
         "model_calls": 1, "input_tokens": 120, "output_tokens": 30,
     })
@@ -240,13 +235,11 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
                      "source": 1 if employer_country else None},
     }}, {"model_calls": 1, "input_tokens": 40, "output_tokens": 10}))
 
-    workflow = graph.build_graph(MemorySaver())
-    output = workflow.invoke({"input": {"posting": posting, "profile": profile, "mode": "model"}},
-                             {"configurable": {"thread_id": "eligible"}})
+    workflow = graph.build_graph()
+    output = workflow.invoke({"input": {"posting": posting, "profile": profile, "mode": "model"}})
     assert calls == [{"need_remote": False, "need_employer": True, "employer_name": None, "work_arrangements": []}]
     confirmed_local = employer_country == "BR" and usable
     assert output["result"]["outcome"] == ("excluded" if confirmed_local else "needs_review")
-    assert ("__interrupt__" in output) == (not confirmed_local)
     if employer_country and usable:
         assert output["result"]["employer_evidence"]["source_url"] == url
         assert not output["result"]["uncertainties"]
