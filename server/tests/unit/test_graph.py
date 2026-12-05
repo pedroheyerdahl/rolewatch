@@ -198,6 +198,7 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
     assert other["outcome"] == "excluded"
     assert other["evidence"] == [{"quote": primary, "fact_ids": []}]
     assert assess(primary_work="other", outcome="excluded", requirements_fit="conflict") == other
+    assert assess(primary_work="other", central_duty="Invented duty")["outcome"] == "needs_review"
     assert assess(primary_work="unclear")["outcome"] == "needs_review"
     assert assess(primary_work="unclear", outcome="excluded")["outcome"] == "excluded"
 
@@ -366,31 +367,49 @@ def test_currency_and_target_influence_pay_fit_without_a_minimum(monkeypatch, po
         assert output["assessment"]["outcome"] == "strong"
 
 
-@pytest.mark.parametrize(("kind", "preference", "quote", "expected"), [
-    ("missing_skill", "cloud platform", "Proficiency with Cloud Platform pipelines is required.", "excluded"),
-    ("missing_skill", "cloud platform", "Cloud Platform experience is a plus.", "plausible"),
-    ("missing_skill", "other platform", "Proficiency with Cloud Platform pipelines is required.", "plausible"),
-    ("avoid_work", "incident operations", "Own the team's incident response rotation.", "excluded"),
+@pytest.mark.parametrize(("kind", "preference", "quote", "primary_work", "expected"), [
+    ("missing_skill", "cloud platform", "Proficiency with Cloud Platform pipelines is required.", "target", "excluded"),
+    ("missing_skill", "cloud platform", "Cloud Platform experience is a plus.", "target", "needs_review"),
+    ("missing_skill", "cloud platform", "Cloud Platform experience is a plus.", "other", "excluded"),
+    ("missing_skill", "other platform", "Proficiency with Cloud Platform pipelines is required.", "target", "plausible"),
+    ("avoid_work", "incident operations", "Own the team's incident response rotation.", "target", "excluded"),
 ])
-def test_explicit_conflict_overrides_generic_fit(monkeypatch, postings, kind, preference, quote, expected):
+def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, postings, kind, preference, quote, primary_work, expected):
     duty = "Own the team's incident response rotation."
     required = "Proficiency with Cloud Platform pipelines is required."
     optional = "Cloud Platform experience is a plus."
     finding = {"kind": kind, "preference": preference, "quote": quote}
-    parsed = dict(outcome="plausible", reason="The candidate has transferable skills.",
+    parsed = dict(outcome="excluded" if quote == optional else "plausible", reason="The model assessed the candidate's skills.",
                   evidence=[{"quote": duty, "fact_ids": ["agents"]}], uncertainties=[],
-                  primary_work="target", requirements_fit="gaps", central_duty=duty,
+                  primary_work=primary_work, requirements_fit="gaps", central_duty=duty,
                   review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
                   preference_conflict=finding)
-    monkeypatch.setattr(graph, "structured_model", model_reply(parsed, conflict_confirmed=quote != optional)[1])
+    sent, create_model = model_reply(parsed, conflict_confirmed=quote != optional)
+    monkeypatch.setattr(graph, "structured_model", create_model)
     profile = {**DEMO_PROFILE, "missing_skills": ["Cloud Platform"],
                "criteria": {**DEMO_PROFILE["criteria"], "avoid": ["incident operations"]}}
     posting = {**postings["agent"], "description": "\n".join([duty, optional if quote == optional else required])}
     state = {"input": {"posting": posting, "profile": profile}, "profile_facts": DEMO_PROFILE["facts"]}
+    if primary_work == "other":
+        pay = "Base salary is USD 96,000 p.a."
+        posting.update(description=f"{posting['description']}\n{pay}", salary="Not disclosed", salary_cap=None)
+        parsed["pay"] = {"quote": pay, "maximum": "96,000", "period": "year", "period_quote": "p.a."}
 
-    card = graph.evaluate(state)["assessment"]
+        def reserve():
+            if sent:
+                raise PaidUsageLimit("Daily call limit reached.", date(2026, 1, 1))
+
+        monkeypatch.setattr(graph, "screening_call_guard", ContextVar("screening_call_guard", default=reserve))
+
+    output = graph.evaluate(state)
+    card = output["assessment"]
     assert card["outcome"] == expected
-    if expected == "excluded":
+    if primary_work == "other":
+        assert card["exclusion_basis"] == "criteria"
+        assert card["evidence"] == [{"quote": duty, "fact_ids": []}]
+        assert len(sent) == 1
+        assert output["screening_issues"] == []
+    elif expected == "excluded":
         assert card["preference_conflict"]["quote"] == quote
         assert card["evidence"][0]["quote"] == quote
         parsed["preference_conflict"] = None
