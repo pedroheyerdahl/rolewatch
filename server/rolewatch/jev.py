@@ -250,11 +250,11 @@ def assess_posting(posting, profile, key):
         "staff_principal": "Technical direction across teams", NO_EVIDENCE: "Unclear",
     })
     evidence("level_quote", "Find the description of ownership and authority that establishes role level.")
-    option_modes = [*criteria["work_arrangements"], None] if criteria["residence"] else criteria["work_arrangements"]
+    option_modes = [*state["work_arrangements"], None] if criteria["residence"] else state["work_arrangements"]
     for mode in option_modes:
         name = f"option_{mode or 'all'}"
         scope = (f"Evaluate the {mode} option only." if mode else
-                 "Evaluate a role-wide hiring boundary. With no selected mode, an eligible offered option also qualifies.")
+                 "Evaluate a role-wide hiring boundary. When all arrangements are allowed, an eligible offered option also qualifies.")
         options = {"eligible": "The hiring area covers the residence country",
                    "excluded": "The hiring area explicitly rules out the residence country",
                    "unknown": "Offered, with unclear hiring geography",
