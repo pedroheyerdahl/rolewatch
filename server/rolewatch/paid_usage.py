@@ -11,6 +11,7 @@ from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.exceptions import ModelRefusalError
 from langchain_core.messages import AIMessage
 from langchain_core.messages.ai import UsageMetadata
+from langchain_core.runnables import ConfigurableField
 from openai import ContentFilterFinishReasonError
 from psycopg import sql
 
@@ -157,8 +158,14 @@ def structured_model(name, schema, prompt, *, timeout=35, include_raw=False, rea
     options = {} if reasoning_effort is None else {"reasoning_effort": reasoning_effort}
     key = "rolewatch-" + sha256(prompt.encode()).hexdigest()[:24]
     # The worker owns retries so each provider attempt goes through the call ledger.
-    return init_chat_model(name, timeout=timeout, max_retries=0, **options).with_structured_output(
-        schema, include_raw=include_raw, prompt_cache_key=key,
+    model = init_chat_model(name, timeout=timeout, max_retries=0, **options)
+    response_options = {"include_raw": include_raw, "prompt_cache_key": key}
+    # Bind request options at the chat model, before the raw response wrapper.
+    budgeted = model.with_structured_output(
+        schema, max_completion_tokens=OPENAI_OUTPUT_TOKEN_LIMIT, service_tier="default", **response_options,
+    )
+    return model.with_structured_output(schema, **response_options).configurable_alternatives(
+        ConfigurableField(id="rolewatch_openai_request"), budgeted=budgeted,
     ).with_config(metadata={"rolewatch_openai_model": model_name})
 
 
@@ -178,8 +185,10 @@ def invoke_openai(model, prompt: str, payload: str | dict):
     try:
         if usage is None:
             return model.invoke(messages)
-        options = {"max_completion_tokens": OPENAI_OUTPUT_TOKEN_LIMIT, "service_tier": "default"} if call[3] else {}
-        return model.invoke(messages, config={"callbacks": [usage]}, **options)
+        config = {"callbacks": [usage]}
+        if call[3]:
+            config["configurable"] = {"rolewatch_openai_request": "budgeted"}
+        return model.invoke(messages, config=config)
     except ContentFilterFinishReasonError as error:
         # The SDK can raise before LangChain has a response or runs its usage callback.
         filtered_usage: UsageMetadata | None = None

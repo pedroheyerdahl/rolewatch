@@ -678,7 +678,13 @@ def evaluate(state: State):
             prompt = REQUIREMENT_CONFLICT_PROMPT
             evidence = {**context, "description": posting["description"], "rule": REQUIREMENT_RULES[finding.kind],
                         "country": finding.country, "quote": candidate["evidence"][0]["quote"]}
-        return verify_conflict(PreferenceConflictConfirmation, prompt, evidence) is True
+        try:
+            return verify_conflict(PreferenceConflictConfirmation, prompt, evidence) is True
+        except PaidUsageLimit as error:
+            if error.reason != LIFETIME_BUDGET_ERROR:
+                raise
+            screening_issues.append(LIFETIME_BUDGET_ERROR)
+            return False
 
     card = apply_screening_findings(work_card, assessment, posting, profile, criteria,
                                    saved_preference=preference_gate, confirm=confirm)
