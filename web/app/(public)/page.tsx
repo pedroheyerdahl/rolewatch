@@ -65,16 +65,6 @@ export default async function Landing() {
             </div>
           </div>
         </section>
-        <figure className="match-example page-width" aria-labelledby="match-example-caption">
-          <figcaption id="match-example-caption">Example from the job inbox</figcaption>
-          <p className="match-example-title">Senior Data Platform Engineer</p>
-          <p className="match-example-meta">Northline Systems · Remote in Latin America</p>
-          <p className="match-example-reason">
-            <strong>Why it matches</strong>
-            The role calls for building data pipelines and dbt models, both in your profile. The
-            posting accepts applicants based in Brazil.
-          </p>
-        </figure>
         <section className="demo page-width" aria-labelledby="demo-title">
           <div className="demo-grid">
             <div>
