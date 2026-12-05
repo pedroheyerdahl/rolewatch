@@ -782,12 +782,12 @@ def finalize_eligibility(state: State) -> Command[Literal["human_review", "__end
     return Command(update={"review_question": question}, goto="human_review" if question else END)
 
 
-def build_graph(checkpointer):
+def build_graph(checkpointer, *, allow_research=True):
     graph = StateGraph(State)
     for fn in (gate, assess, check_eligibility, finalize_eligibility, human_review):
         graph.add_node(fn.__name__, fn)
     graph.add_edge(START, "gate")
-    graph.add_conditional_edges("assess", lambda state: "research" if needs_research(state) else "finalize",
+    graph.add_conditional_edges("assess", lambda state: "research" if allow_research and needs_research(state) else "finalize",
                                 {"research": "check_eligibility", "finalize": "finalize_eligibility"})
     graph.add_edge("check_eligibility", "finalize_eligibility")
     graph.add_edge("human_review", END)

@@ -1,23 +1,30 @@
-"""Replay the matcher against saved assessments for openings the user acted on."""
+"""Replay screening on saved assessments or a versioned fixture panel."""
 import argparse
 import json
+import os
+import re
+import subprocess
 import sys
 from collections import Counter
 from contextlib import redirect_stdout
 from pathlib import Path
+from statistics import median
 from time import perf_counter
 
 from psycopg import sql
 
-from .config import model_configured
+from .config import SEARCH_MODEL, model_configured
 from .queues import CANONICAL_JOB
-from .store import APPLIED_STATUSES, db, digest, profile_data
+from .store import APPLIED_STATUSES, POLICY, db, digest, profile_data
 from .telemetry import failure_reason
 
 VISIBLE_OUTCOMES = ("strong", "plausible", "needs_review")
 OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
 DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_duty", "location_scope", "work_location",
-                   "remote_evidence", "employer_evidence", "role_level", "pay_fit", "requirements_fit", "review_question"}
+                   "remote_evidence", "employer_evidence", "role_level", "pay_fit", "requirements_fit", "review_question",
+                   "primary_work", "screening_criterion"}
+EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion"}
+DEFAULT_CALL_LIMIT = 120
 APPLIED_STATUS_SQL = sql.SQL(", ").join(map(sql.Literal, APPLIED_STATUSES)).as_string()
 # A rejection is an employer outcome. An explicit candidate skip is negative.
 DECISION_CASE = f"""CASE WHEN j.status IN ({APPLIED_STATUS_SQL}) THEN 'consider'
@@ -68,24 +75,48 @@ def _restore_archived_pay(graph_input, *, saved_profile):
     return {"posting": posting, "profile": profile}
 
 
-def replay(rows, *, profile=None, baseline=None):
+class ReplayBudgetExhausted(RuntimeError):
+    pass
+
+
+def replay(rows, *, profile=None, baseline=None, engine="live", max_calls=None):
     """Full graph replay; model calls may incur charges."""
     from langchain_core.callbacks import UsageMetadataCallbackHandler
 
-    from .graph import build_graph
+    from .graph import build_graph, screening_call_guard
 
-    if not model_configured():
-        raise ValueError("Set OPENAI_API_KEY for a full graph replay.")
-    graph = build_graph(None)
+    if engine == "jev":
+        from .jev import assess_posting
+
+        key = os.getenv("AI_GATEWAY_API_KEY", "").strip()
+        if not key:
+            raise ValueError("Set AI_GATEWAY_API_KEY for a Jev fixture replay.")
+    else:
+        if not model_configured():
+            raise ValueError("Set OPENAI_API_KEY for a full graph replay.")
+        graph = build_graph(None) if max_calls is None else build_graph(None, allow_research=False)
+
+    attempts = 0
+
+    def reserve():
+        nonlocal attempts
+        if attempts >= max_calls:
+            raise ReplayBudgetExhausted
+        attempts += 1
+
     results = []
     for row in rows:
         version = row["version"]
         item = {"version": version, "label": row["label"], "original_queue": row["stratum"],
                 "original_result": decision_evidence(row.get("original_result")), "input_digest": None}
+        if max_calls is not None:
+            item["expected"] = row["expected"]
         usage = UsageMetadataCallbackHandler()
         output, decision = {}, None
         status = "ok"
         start = perf_counter()
+        before = attempts
+        guard_token = screening_call_guard.set(reserve) if max_calls is not None else None
         try:
             envelope = row["input"]
             graph_input = {"posting": envelope["posting"],
@@ -95,19 +126,29 @@ def replay(rows, *, profile=None, baseline=None):
                 status = "not_run"
             else:
                 restored_input = _restore_archived_pay(graph_input, saved_profile=profile is None)
-                output = graph.invoke({"input": restored_input}, {"callbacks": [usage]})
+                if engine == "jev":
+                    output = {"result": assess_posting(restored_input["posting"], restored_input["profile"], key)}
+                else:
+                    output = graph.invoke({"input": restored_input}, {"callbacks": [usage]})
                 decision = decision_evidence(output.get("result"))
                 if issues := output.get("screening_issues"):
                     status = "incomplete"
                     item["screening_issues"] = issues
                 elif not decision or decision.get("outcome") not in OUTCOMES:
                     status = "unavailable"
+        except ReplayBudgetExhausted:
+            status = "incomplete"
+            item["error"] = "call_budget_exhausted"
         except Exception as exc:
             status = "error"
             item["error"] = failure_reason(exc)
+        finally:
+            if guard_token is not None:
+                screening_call_guard.reset(guard_token)
+                item["model_attempts"] = attempts - before
         elapsed_ms = None if status == "not_run" else round((perf_counter() - start) * 1000, 3)
         reported = usage.usage_metadata.values()
-        model_calls = output.get("model_calls")
+        model_calls = item.get("model_attempts", output.get("model_calls"))
         # A completed decision without a model call ends before eligibility research.
         if status == "not_run" or (status == "ok" and model_calls is None and not reported):
             model_calls = 0
@@ -170,6 +211,8 @@ def pairing_issue(baseline, candidate):
         return "input_changed"
     if baseline["label"] != candidate["label"]:
         return "label_changed"
+    if baseline.get("expected") != candidate.get("expected"):
+        return "expectation_changed"
     return None
 
 
@@ -193,12 +236,133 @@ def compare_replays(baseline, candidate):
             "items": items}
 
 
+def fixture_panel(path):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("version"), str) or not data["version"]:
+        raise ValueError("Fixture panel needs a version.")
+    profiles, cases = data.get("profiles"), data.get("cases")
+    if not isinstance(profiles, dict) or not isinstance(cases, list) or not cases:
+        raise ValueError("Fixture panel needs profiles and at least one case.")
+    rows, seen = [], set()
+    for case in cases:
+        case_id = case.get("id") if isinstance(case, dict) else None
+        if not isinstance(case_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", case_id) or case_id in seen:
+            raise ValueError("Fixture cases need unique lowercase IDs.")
+        seen.add(case_id)
+        profile_name = case.get("profile")
+        profile = profiles.get(profile_name) if isinstance(profile_name, str) else None
+        posting = case.get("posting")
+        if (not isinstance(profile, dict) or not isinstance(posting, dict)
+                or not all(isinstance(posting.get(field), str) and posting[field].strip() for field in ("title", "description"))):
+            raise ValueError(f"Case {case_id} needs a known profile and a posting title and description.")
+        expected = case.get("expected")
+        if (not isinstance(expected, dict) or expected.get("outcome") not in ("visible", "excluded")
+                or expected.keys() - EXPECTED_FIELDS or not all(isinstance(value, str) for value in expected.values())):
+            raise ValueError(f"Case {case_id} needs supported expectation fields and an outcome of visible or excluded.")
+        posting = {"company": "Example employer", **posting, "key": case_id, "url": f"https://example.test/jobs/{case_id}"}
+        rows.append({"version": case_id, "label": "consider" if expected["outcome"] == "visible" else "skip",
+                     "expected": expected, "stratum": None, "input": {"posting": posting, "profile": profile}})
+    return {"version": data["version"], "digest": digest(data)}, rows
+
+
+def fixture_score(item):
+    if item["current"] == "unavailable":
+        return None
+    actual = item.get("result") or {}
+    screened_out = item["current"] == "excluded" or actual.get("location_scope") == "excluded"
+    actual = {**actual, "outcome": "excluded" if screened_out else "visible"}
+    return {field: actual.get(field) for field, expected in item["expected"].items() if actual.get(field) != expected}
+
+
+def fixture_evaluation(items, baseline, comparison):
+    failures = {item["version"]: findings for item in items if (findings := fixture_score(item))}
+    false_drops = sorted(case for case, findings in failures.items() if findings.get("outcome") == "excluded")
+    missed_conflicts = sorted(case for case, findings in failures.items() if findings.get("outcome") == "visible")
+    usable = [item for item in items if item["current"] != "unavailable"]
+    comparable = comparison["summary"]["comparable"] if comparison else len(usable)
+    complete = comparable == len(items) and (comparison is None or comparison["summary"]["case_count"] == len(items))
+    result = {"verdict": "complete" if complete else "inconclusive", "cases": len(items),
+              "comparable": comparable, "false_drops": false_drops, "missed_conflicts": missed_conflicts,
+              "failures": failures, "model_attempts": sum(item["model_attempts"] for item in items),
+              "median_elapsed_ms": median(item["elapsed_ms"] for item in usable) if usable else None}
+    if baseline is None or result["verdict"] == "inconclusive":
+        return result
+    previous = {key: mismatches for key, item in baseline.items() if (mismatches := fixture_score(item))}
+    previous_checks = {(case, field) for case, fields in previous.items() for field in fields}
+    checks = {(case, field) for case, fields in failures.items() for field in fields}
+    new = sorted(checks - previous_checks)
+    fixed = sorted(previous_checks - checks)
+    new_false_drops = [case for case in false_drops if previous.get(case, {}).get("outcome") != "excluded"]
+    result.update(new_false_drops=new_false_drops, new_failed_checks=new, fixed_checks=fixed,
+                  baseline_false_drops=sum(fields.get("outcome") == "excluded" for fields in previous.values()),
+                  baseline_missed_conflicts=sum(fields.get("outcome") == "visible" for fields in previous.values()))
+    if new_false_drops:
+        result["verdict"] = "regressed"
+    elif new:
+        result["verdict"] = "mixed" if fixed else "regressed"
+    else:
+        result["verdict"] = "improved" if fixed else "unchanged"
+    return result
+
+
+def fixture_markdown(report, baseline):
+    score = report["evaluation"]
+    lines = ["## Screening evaluation", "", f"**{score['verdict'].capitalize()}** · {score['comparable']}/{score['cases']} cases",
+             f"Engine: `{report['configuration']['engine']}` · Model attempts: {score['model_attempts']}"]
+    if score["median_elapsed_ms"] is not None:
+        lines.append(f"Median time per scored case: {score['median_elapsed_ms']:,.0f} ms")
+    lines.extend(["",
+             "| Measure | Cases |", "| --- | ---: |", f"| False drops | {len(score['false_drops'])} |",
+             f"| Missed confirmed conflicts | {len(score['missed_conflicts'])} |",
+             f"| Cases failing any expectation | {len(score['failures'])} |"])
+    if "new_false_drops" in score:
+        lines.extend([f"| Baseline false drops | {score['baseline_false_drops']} |",
+                      f"| Baseline missed confirmed conflicts | {score['baseline_missed_conflicts']} |",
+                      f"| New false drops | {len(score['new_false_drops'])} |"])
+    changes = []
+    for item in report["items"]:
+        case = item["version"]
+        previous = baseline.get(case) if baseline is not None else None
+        if case in score["failures"] or item["current"] == "unavailable" or (previous and previous["current"] != item["current"]):
+            before = previous["current"] if previous else "—"
+            details = ", ".join(score["failures"].get(case, ())) or item.get("error", item["status"])
+            changes.append(f"| `{case}` | {before} | {item['current']} | {details} |")
+    if changes:
+        lines.extend(["", "| Case | Baseline | Candidate | Check |", "| --- | --- | --- | --- |", *changes])
+    return "\n".join(lines) + "\n"
+
+
+def fixture_configuration(engine, max_calls):
+    if engine == "jev":
+        from .jev import MODEL
+    else:
+        MODEL = SEARCH_MODEL
+    revision = os.getenv("GITHUB_SHA")
+    if not revision:
+        try:
+            revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.CalledProcessError):
+            revision = None
+    return {"engine": engine, "model": MODEL, "policy": POLICY, "revision": revision,
+            "eligibility_research": False, "attempt_limit": max_calls}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Replay the configured model on saved assessments. May incur provider charges.")
     parser.add_argument("--current-brief", action="store_true",
                         help="Replay using the current profile and Search Brief rather than the historical version.")
     parser.add_argument("--baseline", help="Compare with a saved JSON report. Use - to read from stdin.")
+    parser.add_argument("--fixtures", type=Path, help="Read a versioned fixture panel instead of workspace history.")
+    parser.add_argument("--engine", choices=("live", "jev"), default="live", help="Model path for fixture replay.")
+    parser.add_argument("--max-calls", type=int, help=f"Fixture provider attempt cap (default {DEFAULT_CALL_LIMIT}).")
+    parser.add_argument("--markdown", type=Path, help="Write the fixture scorecard as Markdown.")
     args = parser.parse_args()
+    if args.fixtures and args.current_brief:
+        parser.error("Fixture replay uses the supplied profiles. Omit --current-brief.")
+    if not args.fixtures and (args.engine != "live" or args.max_calls is not None or args.markdown):
+        parser.error("--engine jev, --max-calls and --markdown require --fixtures.")
+    if args.max_calls is not None and args.max_calls < 1:
+        parser.error("--max-calls must be positive.")
     baseline = None
     if args.baseline is not None:
         try:
@@ -207,8 +371,27 @@ def main():
             baseline = index_cases(saved.get("items") if isinstance(saved, dict) else None)
         except (OSError, ValueError) as exc:
             parser.error(f"Cannot read baseline report: {exc}")
-        if not any(case.get("input_digest") and case["current"] in OUTCOMES for case in baseline.values()):
+        if not args.fixtures and not any(case.get("input_digest") and case["current"] in OUTCOMES for case in baseline.values()):
             parser.error("No usable baseline cases. Generate a fresh baseline report with at least one complete result.")
+    if args.fixtures:
+        try:
+            panel, rows = fixture_panel(args.fixtures)
+            if baseline is not None and (saved.get("panel") != panel or any("expected" not in item for item in baseline.values())):
+                parser.error("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
+            max_calls = args.max_calls or DEFAULT_CALL_LIMIT
+            with redirect_stdout(sys.stderr):
+                results = replay(rows, baseline=baseline, engine=args.engine, max_calls=max_calls)
+            comparison = compare_replays(baseline, index_cases(results)) if baseline is not None else None
+            report = {"panel": panel, "configuration": fixture_configuration(args.engine, max_calls),
+                      "evaluation": fixture_evaluation(results, baseline, comparison), "items": results}
+            if comparison is not None:
+                report.update(comparison=comparison, baseline_configuration=saved.get("configuration"))
+            if args.markdown:
+                args.markdown.write_text(fixture_markdown(report, baseline), encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(report, indent=2))
+        return 2 if report["evaluation"]["verdict"] == "inconclusive" else 0
     try:
         # Keep graph telemetry out of stdout so the report can be saved as JSON.
         with redirect_stdout(sys.stderr):
@@ -227,4 +410,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
