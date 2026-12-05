@@ -1,6 +1,7 @@
 export const siteOrigin = 'https://rolewatch.app';
 export const guidesPath = '/guides';
 export const inviteRequestPath = '/sign-in?request=invite';
+export const signupCompletedCookie = 'rolewatch-signup-completed';
 
 export function encodeJsonLd(value: unknown) {
   return JSON.stringify(value).replace(/</g, '\\u003c');

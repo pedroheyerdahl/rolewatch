@@ -8,6 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from rolewatch import auth
+from rolewatch.config import validate_pilot_limits
 
 
 def test_railway_requires_workos_mode(monkeypatch):
@@ -15,6 +16,26 @@ def test_railway_requires_workos_mode(monkeypatch):
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_ID", "ci")
     with pytest.raises(RuntimeError, match="ROLEWATCH_AUTH_MODE=workos"):
         auth.pilot_enabled()
+
+
+@pytest.mark.parametrize(("invite_only", "cap", "missing_limit"), [
+    ("", "", "OPENAI"),
+    ("false", "", "EXA"),
+    ("true", "2", "EXA"),
+])
+def test_open_signup_and_capped_pilots_require_shared_provider_limits(monkeypatch, invite_only, cap, missing_limit):
+    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", invite_only)
+    monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", cap)
+    monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "100")
+    monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "100")
+    variable = f"ROLEWATCH_{missing_limit}_DAILY_CALL_LIMIT"
+    monkeypatch.delenv(variable)
+
+    with pytest.raises(RuntimeError, match="both OpenAI and Exa"):
+        validate_pilot_limits()
+
+    monkeypatch.setenv(variable, "100")
+    validate_pilot_limits()
 
 
 @pytest.fixture
@@ -43,7 +64,7 @@ def test_valid_auth_token_resolves_existing_workspace(token, workspace_lookup):
     workspace_id = uuid4()
     workspace_lookup.configure_mock(side_effect=None, return_value=workspace_id)
 
-    assert auth._resolve_token(token()['Authorization']) == (workspace_id, 'user_alice', 'alice@example.test')
+    assert auth._resolve_token(token()['Authorization']) == (workspace_id, 'user_alice', 'alice@example.test', False)
     workspace_lookup.assert_called_once_with('user_alice')
 
 

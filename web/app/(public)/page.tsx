@@ -1,6 +1,7 @@
 import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { LandingAnalytics, LandingLink } from '../../components/landing-analytics';
 import { openSignupEnabled, pilotEnabled, signupPath } from '../../lib/auth-mode';
 import {
   encodeJsonLd,
@@ -9,7 +10,6 @@ import {
   siteOrigin,
   withInviteSource,
 } from '../../lib/public-site';
-import { LandingAction, LandingAnalytics } from './landing-analytics';
 import LandingDotOrbit from './landing-dot-orbit';
 import { SearchFlowMotion, Walkthrough } from './landing-playback';
 import { PublicFooter } from './public-footer';
@@ -56,11 +56,17 @@ export default async function Landing({
   const destination = pilot && !session?.user ? '/sign-in' : '/inbox';
   const source = inviteSource((await searchParams).utm_source);
   const requestingInvite = destination === '/sign-in' && !openSignup;
+  const landingEvent = requestingInvite
+    ? 'invite-cta-clicked'
+    : destination === '/sign-in'
+      ? 'signup-cta-clicked'
+      : undefined;
   const matchesDestination = requestingInvite
     ? withInviteSource(inviteRequestPath, source)
     : destination === '/sign-in'
       ? registrationPath
       : destination;
+  const matchesLabel = requestingInvite ? 'Request an invite' : 'Find my matches';
   return (
     <div className="landing">
       <LandingAnalytics websiteId={process.env.UMAMI_WEBSITE_ID} />
@@ -85,11 +91,15 @@ export default async function Landing({
         </Link>
         <nav className="auth-links" aria-label="Account">
           {destination === '/inbox' ? (
-            <Link href="/inbox">Open workspace</Link>
+            <LandingLink href="/inbox">Open workspace</LandingLink>
           ) : (
             <>
               <Link href={withInviteSource('/sign-in', source)}>Sign in</Link>
-              {openSignup && <Link href={registrationPath}>Sign up</Link>}
+              {openSignup && (
+                <LandingLink href={registrationPath} event="signup-cta-clicked">
+                  Sign up
+                </LandingLink>
+              )}
             </>
           )}
         </nav>
@@ -104,12 +114,10 @@ export default async function Landing({
                 Rolewatch uses your résumé and preferences to find openings, then screens them for
                 your experience and where you can work.
               </p>
-              <LandingAction href={matchesDestination} requestingInvite={requestingInvite} />
-              {pilot && (
-                <p className="entry-note">
-                  {openSignup ? 'Limited pilot places available.' : 'Invite-only during the pilot.'}
-                </p>
-              )}
+              <LandingLink href={matchesDestination} event={landingEvent} className="button-link">
+                {matchesLabel}
+              </LandingLink>
+              {requestingInvite && <p className="entry-note">Invite-only during the pilot.</p>}
             </div>
           </div>
         </section>
@@ -355,7 +363,9 @@ export default async function Landing({
           <h2 className="section-title" id="closing-title">
             Ready to find your next role?
           </h2>
-          <LandingAction href={matchesDestination} requestingInvite={requestingInvite} />
+          <LandingLink href={matchesDestination} event={landingEvent} className="button-link">
+            {matchesLabel}
+          </LandingLink>
         </section>
       </main>
       <PublicFooter source={source} />

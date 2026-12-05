@@ -440,6 +440,66 @@ async function submitSignupPasswords(
   await page.getByRole('button', { name: 'Create account' }).click();
 }
 
+async function landingEvents(page: Page) {
+  await page.addInitScript(() => {
+    window.umami = {
+      track(event) {
+        const events = JSON.parse(sessionStorage.getItem('analytics-events') ?? '[]');
+        sessionStorage.setItem('analytics-events', JSON.stringify([...events, event]));
+      },
+    };
+  });
+  return () => page.evaluate(() => JSON.parse(sessionStorage.getItem('analytics-events') ?? '[]'));
+}
+
+test.describe('open signup', () => {
+  test.use({ baseURL: process.env.ROLEWATCH_TEST_OPEN_SIGNUP_URL ?? '' });
+
+  test('verifies a new account and records the landing conversion once', async ({ page }) => {
+    const events = await landingEvents(page);
+    const conversions: unknown[] = [];
+    const gateway = 'https://gateway.umami.is/api/send';
+    await page.route('https://cloud.umami.is/script.js', (route) => route.abort());
+    await page.route(gateway, (route) => {
+      if (route.request().method() === 'POST')
+        conversions.push(route.request().postDataJSON().payload);
+      return route.fulfill({
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-headers': 'content-type',
+        },
+        body: '{}',
+      });
+    });
+
+    await page.goto('/?utm_source=community&utm_campaign=launch&unrelated=ignored');
+    await page.getByRole('link', { name: 'Find my matches' }).first().click();
+    await expect(page).toHaveURL('/sign-in?mode=register');
+    await expect(page.getByRole('link', { name: 'Request an invite' })).toHaveCount(0);
+    expect(await events()).toEqual(['signup-cta-clicked']);
+
+    await fillSignupDetails(page, `open-signup-${Date.now()}@example.test`);
+    await submitSignupPasswords(page);
+    await page.getByLabel('Verification code').fill('123456');
+    await page.getByRole('button', { name: 'Verify email' }).click();
+    await expect(page).toHaveURL('/inbox');
+    await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+
+    await expect
+      .poll(() => conversions)
+      .toMatchObject([
+        {
+          name: 'signup-completed',
+          url: '/inbox?utm_source=community&utm_campaign=launch',
+        },
+      ]);
+    await expect(page.locator('script[data-website-id]')).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+    expect(conversions).toHaveLength(1);
+  });
+});
+
 test('an invited email user corrects a rejected password and verifies before signing in', async ({
   page,
 }) => {
@@ -556,26 +616,15 @@ async function submitInviteRequest(page: Page, email: string) {
 test('landing analytics records the invite click and the successful request separately', async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    Object.assign(window, {
-      umami: {
-        track(...args: unknown[]) {
-          const events = JSON.parse(sessionStorage.getItem('analytics-events') ?? '[]');
-          sessionStorage.setItem('analytics-events', JSON.stringify([...events, args]));
-        },
-      },
-    });
-  });
-  const events = () =>
-    page.evaluate(() => JSON.parse(sessionStorage.getItem('analytics-events') ?? '[]'));
+  const events = await landingEvents(page);
 
   await page.goto('/?utm_source=community');
   await page.getByRole('link', { name: 'Request an invite' }).first().click();
   await expect(page.getByRole('heading', { name: 'Request a beta invite' })).toBeVisible();
-  expect(await events()).toEqual([['invite-cta-clicked']]);
+  expect(await events()).toEqual(['invite-cta-clicked']);
 
   await submitInviteRequest(page, `analytics-${Date.now()}@example.test`);
-  await expect.poll(events).toEqual([['invite-cta-clicked'], ['invite-request-submitted']]);
+  await expect.poll(events).toEqual(['invite-cta-clicked', 'invite-request-submitted']);
 });
 
 test('a visitor’s request can be approved and emailed from Pilot Admin', async ({

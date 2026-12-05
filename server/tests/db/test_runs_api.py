@@ -162,7 +162,7 @@ def test_screening_preserves_pending_work_and_flags_openai_billing(api_client, c
 
 def test_hosted_pause_persists_without_a_worker_and_billing_status_stays_in_its_workspace(pilot_client, token):
     store.allow_workspace_email("alice@example.test")
-    workspace = store.provision_workspace("user_alice", "alice@example.test")
+    workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
     with store.bind_workspace(workspace), store.db() as conn:
         run_id = enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))

@@ -23,6 +23,13 @@ def pilot_enabled() -> bool:
     return mode == "workos"
 
 
+def invite_only_enabled() -> bool:
+    value = os.getenv("ROLEWATCH_INVITE_ONLY", "")
+    if value not in ("", "false", "true"):
+        raise RuntimeError("ROLEWATCH_INVITE_ONLY must be true or false")
+    return value == "true"
+
+
 def model_configured():
     return bool(os.getenv("OPENAI_API_KEY", "").strip())
 
@@ -67,5 +74,6 @@ def provider_call_limit(provider):
 def validate_pilot_limits():
     admin_screening_call_limit()
     limits = [provider_call_limit(provider) for provider in ("openai", "exa")]
-    if open_signup_cap() is not None and None in limits:
-        raise RuntimeError("Open signup requires both OpenAI and Exa daily call limits")
+    cap = open_signup_cap()
+    if (not invite_only_enabled() or cap is not None) and None in limits:
+        raise RuntimeError("Open signup and workspace caps require both OpenAI and Exa daily call limits")

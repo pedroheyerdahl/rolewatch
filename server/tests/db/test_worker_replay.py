@@ -69,6 +69,7 @@ def test_local_worker_rejects_stale_claim_and_reacquires_ownership(disposable_da
 
 def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "true")
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     monkeypatch.setattr(worker, "discovery_run", lambda _: None)
     collect = Mock(side_effect=AssertionError("A completed board should not be fetched again"))
@@ -78,7 +79,7 @@ def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monk
     old_lock = -43
     monkeypatch.setattr(store, "randbits", Mock(side_effect=[-1 - old_lock, 43]))
     store.allow_workspace_email("worker-replay@example.test")
-    workspace = store.provision_workspace("user_worker_replay", "worker-replay@example.test")
+    workspace, _ = store.provision_workspace("user_worker_replay", "worker-replay@example.test")
     with store.bind_workspace(workspace), store.db() as conn:
         source = store.add_source(conn, "Example", "lever", "https://api.lever.co/v0/postings/example")
         receipts = [{"id": source["id"], "state": "ok", "seen": 0, "error": None}]
@@ -185,7 +186,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     monkeypatch.delenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", raising=False)
     store.allow_workspace_email("alice@example.test")
-    workspace = store.provision_workspace("user_alice", "alice@example.test")
+    workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
     postings = [job for job in screening_postings() if job["key"] in ("agent", "data")]
     with (store.bind_workspace(workspace),
           screening_replay(monkeypatch, postings, headers=token()) as (client, pool)):

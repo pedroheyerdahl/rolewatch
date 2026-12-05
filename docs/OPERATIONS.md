@@ -21,9 +21,12 @@ On Railway, the API and worker refuse to start without `ROLEWATCH_AUTH_MODE=work
 
 To enable landing page analytics, add `rolewatch.app` in Umami Cloud and set
 `UMAMI_WEBSITE_ID` to the tracking code’s website ID on the Railway web service.
-In Umami, use the landing path `/` and the events `invite-cta-clicked` and
+For invite-only signup, use the landing path `/` in Umami and the events `invite-cta-clicked` and
 `invite-request-submitted` for the funnel. Use `invite-request-submitted` as
 the conversion event in the Attribution report.
+For open signup, use `signup-cta-clicked` and `signup-completed`. The completion
+event counts a newly created workspace after sign-in succeeds and carries the
+campaign tags from the landing signup click.
 
 The web container admits up to 16 concurrent résumé previews, with at most four
 per client and a 20-second upload idle timeout. Railway's public HTTP edge
@@ -33,7 +36,7 @@ trusted services. [Railway public networking limits](https://docs.railway.com/ne
 
 Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `ROLEWATCH_AUTH_CALLBACK_URL`. Include `email` and `email_verified` in the WorkOS JWT template. [.env.example](../.env.example) points to the issuer and JWKS discovery URL.
 
-In WorkOS, enable **Authentication → Features → Sign-up** so invitees can
+In WorkOS, enable **Authentication → Features → Sign-up** so new users can
 create their accounts. In invite-only mode, Rolewatch creates workspaces only
 for approved email addresses.
 
@@ -68,7 +71,13 @@ Models and discovery budgets live in [Rolewatch config](../server/rolewatch/conf
 
 ### Pilot access and usage
 
-Invite-only is the default. Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
+Verified accounts can sign up by default. To require an invitation, set
+`ROLEWATCH_INVITE_ONLY=true` on the Railway web, API, and worker services. Set it
+to `false` or remove it on all three services to reopen signup.
+People who already joined can sign in in either mode. **Pilot Admin** shows the
+current mode under **Workspaces**.
+
+Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
 operator's immutable WorkOS user ID (`user_…`). Sign in to a registered workspace
 and open **Admin** from the workspace menu to review requests and invite users.
 With Resend configured on the worker, Rolewatch emails the admin's verified
@@ -91,25 +100,20 @@ unblocking a workspace requires a reason and records the admin and timestamp.
 A block denies workspace access and stops new paid requests. Requests already
 reserved may finish. Unblocking restores access and allows queued work to resume.
 
-When ready for limited signup:
-
-1. While signup is closed, set
-   `ROLEWATCH_OPENAI_DAILY_CALL_LIMIT` and `ROLEWATCH_EXA_DAILY_CALL_LIMIT`
-   to the same positive values on the API and worker.
-2. Confirm each enabled sign-in method returns a verified email claim. Set
-   `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive
-   value on the web, API, and worker. The cap includes existing workspaces.
-   Test with a fresh account in staging before turning it on in production.
-3. Clear `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` on all three services to return
-   to invitations. People who already joined can still sign in.
+Before opening signup, set matching positive values for
+`ROLEWATCH_OPENAI_DAILY_CALL_LIMIT` and `ROLEWATCH_EXA_DAILY_CALL_LIMIT` on the
+API and worker. Both services check these limits at startup. To cap total
+workspaces in either mode, set
+`ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive value on the API and
+worker. The cap includes existing workspaces and also requires both provider
+limits.
 
 The standard screening allowance is 2,500 model calls per workspace per UTC
 day. A job can use more than one call. To give the admin workspace a higher
 allowance, set the same `ROLEWATCH_ADMIN_SUBJECT` and
 `ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT` on both the API and worker, for
 example `ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT=10000`. The worker checks
-deferred screening against the new allowance at startup. The optional
-provider limits below also apply when configured.
+deferred screening against the new allowance at startup.
 
 Each provider limit counts request attempts across all workspaces on that UTC
 day. The per-workspace share divides the limit by the greater of registered

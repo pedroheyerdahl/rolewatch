@@ -35,6 +35,7 @@ type Usage = { calls: number; limit: number | null };
 type PendingInvitation = { email: string; approved_at: string | null };
 type AdminOverview = {
   workspaces: Workspace[];
+  invite_only: boolean;
   workspace_limit: number | null;
   invitations?: (PendingInvitation & { email_sent_at: string | null; source?: string | null })[];
   invite_requests?: { email: string; requested_at: string; source?: string | null }[];
@@ -355,7 +356,7 @@ export function PilotAdmin() {
               <dt>Workspaces</dt>
               <dd>
                 {limit(data.workspaces.length, data.workspace_limit)}
-                {data.workspace_limit === null && <small>Invite-only</small>}
+                <small>{data.invite_only ? 'Invite-only' : 'Open signup'}</small>
               </dd>
             </div>
             <div>

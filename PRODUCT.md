@@ -49,8 +49,8 @@ Keep the professional Profile, Search preferences, and Schedule in Settings.
 Use the Account menu for appearance and session actions.
 
 Give visitors a clear example of what Rolewatch finds before they sign in.
-Hosted access starts with invitations. The pilot can open a limited number of
-places to verified accounts with shared daily provider limits. After signing
+Hosted signup is open to verified accounts with shared daily provider limits.
+The operator can require invitations or cap total workspaces. After signing
 in, guide new users through adding experience, confirming their search
 preferences, and running their first search.
 

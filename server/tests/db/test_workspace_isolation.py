@@ -17,7 +17,8 @@ from tests.search_fixtures import insert_legacy_run
 def new_workspace(subject):
     email = f"{subject.removeprefix('user_')}@example.test"
     store.allow_workspace_email(email)
-    return store.provision_workspace(subject, email)
+    workspace, _ = store.provision_workspace(subject, email)
+    return workspace
 
 
 def workspace_scope(subject):
@@ -180,8 +181,12 @@ def test_workspace_provisioning_is_atomic_on_retry(disposable_database):
     invite = ('user_same', 'same@example.test')
     store.allow_workspace_email(invite[1])
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first, second = pool.map(lambda _: store.provision_workspace(*invite), range(2))
-    assert first == second == store.provision_workspace(*invite)
+        (first, first_created), (second, second_created) = pool.map(
+            lambda _: store.provision_workspace(*invite), range(2),
+        )
+    assert first == second
+    assert sorted((first_created, second_created)) == [False, True]
+    assert store.provision_workspace(*invite) == (first, False)
     with workspace_scope('user_same'), store.db() as conn:
         assert conn.execute('SELECT count(*) FROM profile').fetchone()['count'] == 1
         assert conn.execute('SELECT count(*) FROM sources').fetchone()['count'] == 0

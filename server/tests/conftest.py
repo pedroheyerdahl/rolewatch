@@ -115,6 +115,7 @@ def token(monkeypatch, workos_signing_key):
 
     issuer = 'https://api.workos.com/user_management/client_test'
     monkeypatch.setenv('ROLEWATCH_AUTH_MODE', 'workos')
+    monkeypatch.setenv('ROLEWATCH_INVITE_ONLY', 'true')
     monkeypatch.setenv('WORKOS_ISSUER', issuer)
     monkeypatch.setenv('WORKOS_JWKS_URL', 'https://api.workos.com/test-rolewatch-jwks')
     monkeypatch.setenv('WORKOS_CLIENT_ID', 'client_test')

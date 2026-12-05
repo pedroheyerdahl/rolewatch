@@ -144,7 +144,7 @@ input. Provider calls from that attempt can repeat. After the final attempt,
 an interruption marks the assessment failed and settles its run. The database
 test suite replays these paths with synthetic postings in a disposable database.
 
-Local Compose exposes web, API, and database ports on loopback. The web container rejects résumé uploads larger than 5 MB before forwarding requests to Next.js. In hosted mode, the Next.js proxy handles WorkOS sessions and same-origin writes. The API independently verifies the access token and selects a Postgres schema from the authenticated account. The worker processes each workspace within its own schema, including schedules, jobs, and assessments. A new account needs an approved email by default. In capped signup mode a verified account can join while slots remain. The API and worker reserve paid calls against the same Postgres ledger. A workspace block denies new API requests and paid-call reservations.
+Local Compose exposes web, API, and database ports on loopback. The web container rejects résumé uploads larger than 5 MB before forwarding requests to Next.js. In hosted mode, the Next.js proxy handles WorkOS sessions and same-origin writes. The API independently verifies the access token and selects a Postgres schema from the authenticated account. The worker processes each workspace within its own schema, including schedules, jobs, and assessments. New accounts need a verified email. Invite-only mode also requires approval for that address. An optional workspace cap limits both modes. The API and worker reserve paid calls against the same Postgres ledger. A workspace block denies new API requests and paid-call reservations.
 
 ## Hosted deployment
 

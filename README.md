@@ -6,7 +6,7 @@ Rolewatch is an AI job search app. Upload your CV to autofill your profile, then
 
 **[Open Rolewatch](https://rolewatch.app/)**
 
-Workspace access is invite-only during the pilot.
+Hosted signup is open by default. The operator can require invitations in [pilot access settings](docs/OPERATIONS.md#pilot-access-and-usage).
 
 ![The Rolewatch inbox showing two example roles and the evidence behind a recommended match](docs/rolewatch-inbox.webp)
 
