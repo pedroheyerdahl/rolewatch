@@ -8,7 +8,7 @@ from rolewatch.graph import Eligibility, eligibility_result, result
 
 def assessment(remote="eligible", remote_quote="Remote within Brazil", country=None, country_quote=None):
     return Eligibility.model_validate({
-        "remote": {"status": remote, "quote": remote_quote, "source": 0 if remote_quote else None},
+        "work_options": [{"arrangement": None, "status": remote, "quote": remote_quote, "source": 0}] if remote_quote else [],
         "employer": {"country": country, "quote": country_quote, "source": 0 if country_quote else None},
     })
 
@@ -18,17 +18,17 @@ def test_unknown_employer_is_kept_and_portuguese_alone_does_not_exclude():
     sources = [{"url": "https://jobs.example.com/a",
                 "text": "Remote within Brazil\nConstrua pipelines. Our headquarters are in Canada."}]
     criteria = {"residence": "BR", "employer_locations": ["CA"]}
-    kept = eligibility_result(card, assessment(), criteria, sources)
+    kept = eligibility_result(card, assessment(), criteria, sources, sources[0]["text"])
     assert kept["outcome"] == "strong" and kept["reason"] == card["reason"]
     assert kept["uncertainties"] == ["The hiring employer’s home country is unconfirmed."]
     proven = assessment(country="CA", country_quote="Our headquarters are in Canada.")
-    assert eligibility_result(card, proven, criteria, sources)["outcome"] == "strong"
+    assert eligibility_result(card, proven, criteria, sources, sources[0]["text"])["outcome"] == "strong"
     local = assessment(country="BR", country_quote="Our headquarters are in Brazil.")
     local_sources = [{**sources[0], "text": sources[0]["text"].replace("Canada", "Brazil")}]
-    excluded = eligibility_result(card, local, criteria, local_sources)
+    excluded = eligibility_result(card, local, criteria, local_sources, local_sources[0]["text"])
     assert (excluded["outcome"], excluded["exclusion_basis"]) == ("excluded", "criteria")
     invented = assessment(country="BR", country_quote="This company is based in Brazil.")
-    unsupported = eligibility_result(card, invented, criteria, sources)
+    unsupported = eligibility_result(card, invented, criteria, sources, sources[0]["text"])
     assert unsupported["outcome"] == "strong" and "employer_hq_country" not in unsupported
     assert unsupported["uncertainties"] == kept["uncertainties"]
 
@@ -39,14 +39,18 @@ def test_unknown_remote_scope_is_kept_and_confirmed_conflict_is_excluded():
     sources = [{"url": "https://jobs.example.com/a", "text": "U.S. only"}]
     unknown = assessment(remote="unknown", remote_quote=None)
     denied = assessment(remote="excluded", remote_quote="U.S. only")
-    kept = eligibility_result(card, unknown, criteria, sources)
+    kept = eligibility_result(card, unknown, criteria, sources, sources[0]["text"])
     assert kept["outcome"] == "plausible" and kept["location_scope"] == "unknown"
     assert kept["uncertainties"] == ["Eligibility from your country of residence is unconfirmed."]
-    excluded = eligibility_result(card, denied, criteria, sources)
+    excluded = eligibility_result(card, denied, criteria, sources, sources[0]["text"])
     assert (excluded["outcome"], excluded["exclusion_basis"]) == ("excluded", "criteria")
-    unsupported = denied.model_copy(update={"remote": denied.remote.model_copy(update={"quote": "Invented"})})
-    assert eligibility_result(card, unsupported, criteria, sources) == kept
-    unconfigured = eligibility_result(card, denied, {}, sources)
+    uncertain_mode = graph.WorkOption(arrangement="remote", status="unknown", quote="U.S. only", source=0)
+    denied.work_options.append(uncertain_mode)
+    assert eligibility_result(card, denied, {**criteria, "work_arrangements": ["remote"]},
+                              sources, sources[0]["text"])["outcome"] == "excluded"
+    unsupported = assessment(remote="excluded", remote_quote="Invented")
+    assert eligibility_result(card, unsupported, criteria, sources, sources[0]["text"]) == kept
+    unconfigured = eligibility_result(card, denied, {}, sources, sources[0]["text"])
     assert unconfigured["outcome"] == "plausible" and unconfigured["location_scope"] == "unknown"
     assert unconfigured["uncertainties"] == ["Set your country of residence to confirm location eligibility."]
 
@@ -61,13 +65,13 @@ def test_work_location_preserves_all_cited_cities_independently_of_eligibility(a
     data["work_location"] = {"arrangement": arrangement, "places": ["São Paulo", "Rio de Janeiro"],
                              "quote": quote, "source": 0}
     card = result("plausible", "Owns the production data platform.")
-    decision = eligibility_result(card, Eligibility.model_validate(data), {"residence": "BR"}, sources)
+    decision = eligibility_result(card, Eligibility.model_validate(data), {"residence": "BR"}, sources, sources[0]["text"])
     assert decision["location_scope"] == "unknown"
     assert decision["work_location"]["arrangement"] == arrangement
     assert decision["work_location"]["places"] == ["São Paulo", "Rio de Janeiro"]
     assert decision["work_location"]["evidence"]["quote"] == quote
     data["work_location"]["places"] = ["São Paulo", "Mexico City"]
-    assert "work_location" not in eligibility_result(card, Eligibility.model_validate(data), {}, sources)
+    assert "work_location" not in eligibility_result(card, Eligibility.model_validate(data), {}, sources, sources[0]["text"])
 
 
 @pytest.mark.parametrize(("quote", "place", "expected"), [
@@ -88,7 +92,7 @@ def test_work_location_normalizes_only_grounded_places(quote, place, expected):
     data["work_location"] = {"arrangement": "remote", "places": [place], "quote": quote, "source": 0}
     sources = [{"url": "https://jobs.example.com/a", "text": quote}]
     card = result("plausible", "Owns the production data platform.")
-    decision = eligibility_result(card, Eligibility.model_validate(data), {}, sources)
+    decision = eligibility_result(card, Eligibility.model_validate(data), {}, sources, sources[0]["text"])
     assert decision.get("work_location", {}).get("places") == expected
 
 
@@ -106,7 +110,7 @@ def test_work_location_can_use_an_explicit_board_workplace_and_hiring_area(publi
     data = assessment("unknown", None).model_dump()
     data["work_location"] = {"arrangement": "remote", "places": places, "quote": quote, "source": 0}
     card = result("plausible", "Owns the production data platform.")
-    decision = eligibility_result(card, Eligibility.model_validate(data), {}, posting_sources(posting))
+    decision = eligibility_result(card, Eligibility.model_validate(data), {}, posting_sources(posting), "")
     assert decision["work_location"]["places"] == expected
 
 
@@ -124,9 +128,14 @@ def test_structured_job_facts_keep_worksites_and_applicant_locations_separate():
     assert source["source_facts"] == posting["source_facts"]
     assert "Buenos Aires" in source["text"].splitlines()
     assert "BR" in source["text"].splitlines()
-    assert graph.citation(assessment(remote_quote="BR").remote, [source])["quote"] == "BR"
-    assert graph.citation(assessment(remote_quote="Buenos Aires").remote, [source])["quote"] == "Buenos Aires"
-    assert graph.citation(assessment(remote_quote="Published applicant locations: Brazil").remote, [source]) is None
+    assert graph.citation(assessment(remote_quote="BR").work_options[0], [source])["quote"] == "BR"
+    assert graph.citation(assessment(remote_quote="Buenos Aires").work_options[0], [source])["quote"] == "Buenos Aires"
+    assert graph.citation(assessment(remote_quote="Published applicant locations: Brazil").work_options[0], [source]) is None
+    card = result("strong", "Owns the production data platform.")
+    criteria = {"residence": "US"}
+    for quote, expected in (("Buenos Aires", "strong"), ("BR", "excluded")):
+        finding = assessment(remote="excluded", remote_quote=quote)
+        assert eligibility_result(card, finding, criteria, [source], posting["description"])["outcome"] == expected
     assert "provider payload" not in str(source)
 
 
@@ -138,10 +147,10 @@ def test_employer_countries_and_regions_filter_only_confirmed_headquarters():
     quote = "Our headquarters are in Portugal."
     sources = [{"url": "https://jobs.example.com/a", "text": "Remote within Brazil\n" + quote}]
     portuguese = assessment(country="PT", country_quote=quote)
-    assert eligibility_result(card, portuguese, brief, sources)["outcome"] == "strong"
-    assert eligibility_result(card, portuguese, {**brief, "employer_locations": ["CA"]}, sources)["outcome"] == "excluded"
-    assert eligibility_result(card, portuguese, {}, sources)["outcome"] == "strong"
-    assert eligibility_result(card, assessment(), brief, sources)["outcome"] == "strong"
+    assert eligibility_result(card, portuguese, brief, sources, sources[0]["text"])["outcome"] == "strong"
+    assert eligibility_result(card, portuguese, {**brief, "employer_locations": ["CA"]}, sources, sources[0]["text"])["outcome"] == "excluded"
+    assert eligibility_result(card, portuguese, {}, sources, sources[0]["text"])["outcome"] == "strong"
+    assert eligibility_result(card, assessment(), brief, sources, sources[0]["text"])["outcome"] == "strong"
 
 
 def test_employer_location_picker_uses_geographic_groups():
@@ -181,7 +190,7 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
     initial = assessment(remote_quote=quote) if proof == "posting" else assessment("unknown", None)
     followup = assessment(remote_quote=quote).model_dump() if proof == "research" else initial.model_dump()
     if proof == "research":
-        followup["remote"]["source"] = 1
+        followup["work_options"][0]["source"] = 1
     monkeypatch.setenv("EXA_API_KEY", "stub")
     monkeypatch.setattr(graph, "evaluate", lambda _: {
         "assessment": result("strong", "Owns production agent engineering."), "eligibility": initial.model_dump(),
@@ -212,8 +221,10 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
         assert output["result"]["remote_evidence"] == {"quote": quote, "source_url": url, "fact_ids": []}
 
 
-@pytest.mark.parametrize(("employer_country", "usable"), [("CA", True), ("BR", True), (None, True), ("BR", False)])
-def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, employer_country, usable):
+@pytest.mark.parametrize(("employer_country", "usable", "archived"), [
+    ("CA", True, False), ("BR", True, False), (None, True, False), ("BR", False, False), ("CA", True, True),
+])
+def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, employer_country, usable, archived):
     monkeypatch.setenv("EXA_API_KEY", "stub")
     posting = screening_postings()[0]
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "employer_locations": ["CA"]}}
@@ -235,14 +246,21 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
     })
     monkeypatch.setattr(graph, "research", research)
     monkeypatch.setattr(graph, "invoke_screening", lambda *_: ({"parsed": {
-        "remote": {"status": "unknown", "quote": None, "source": None},
         "employer": {"country": employer_country, "quote": (address if usable else "Unverified evidence") if employer_country else None,
                      "source": 1 if employer_country else None},
     }}, {"model_calls": 1, "input_tokens": 40, "output_tokens": 10}))
 
     workflow = graph.build_graph(MemorySaver())
-    output = workflow.invoke({"input": {"posting": posting, "profile": profile, "mode": "model"}},
-                             {"configurable": {"thread_id": "eligible"}})
+    inputs = {"input": {"posting": posting, "profile": profile, "mode": "model"}}
+    config = {"configurable": {"thread_id": "eligible"}}
+    if archived:
+        saved = workflow.invoke(inputs, config, interrupt_before=["check_eligibility"])
+        eligibility = saved["eligibility"]
+        remote_option, = eligibility.pop("work_options")
+        eligibility["remote"] = {key: remote_option[key] for key in ("status", "quote", "source")}
+        config = workflow.update_state(config, {"eligibility": eligibility})
+        inputs = None
+    output = workflow.invoke(inputs, config)
     assert calls == [{"need_remote": False, "need_employer": True, "employer_name": None, "work_arrangements": []}]
     confirmed_local = employer_country == "BR" and usable
     assert output["result"]["outcome"] == ("excluded" if confirmed_local else "needs_review")
@@ -252,6 +270,7 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
         assert not output["result"]["uncertainties"]
     else:
         assert output["result"]["uncertainties"] == ["The hiring employer’s home country is unconfirmed."]
+    assert output["result"]["location_scope"] == "eligible"
     assert output["result"]["remote_evidence"]["quote"] == remote
     assert (output["model_calls"], output["input_tokens"], output["output_tokens"]) == (2, 160, 40)
 
@@ -266,8 +285,9 @@ def test_work_arrangement_conflict_requires_a_selection_and_posting_evidence(cho
     quote = "This role is hybrid only."
     sources = [{"url": "https://jobs.example.com/a", "text": f"{quote} Work from London three days a week."}]
     eligibility = assessment("unknown", None).model_dump()
-    eligibility["arrangement_conflict"] = {"quote": conflict, "source": 0} if conflict else None
+    eligibility["work_options"] = [{"arrangement": mode, "status": "unavailable", "quote": conflict, "source": 0}
+                                   for mode in choices if conflict and mode != "hybrid"]
     card = result("strong", "Owns the production data platform.")
     decision = eligibility_result(card, Eligibility.model_validate(eligibility),
-                                  {"residence": "GB", "work_arrangements": choices}, sources)
+                                  {"residence": "GB", "work_arrangements": choices}, sources, sources[0]["text"])
     assert decision["outcome"] == expected

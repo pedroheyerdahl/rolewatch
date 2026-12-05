@@ -173,8 +173,6 @@ def structured_source_facts(kind, raw):
                 add("workplace", "location.hybrid", "hybrid")
             elif location.get("remote") is True:
                 add("workplace", "location.remote", "remote")
-            elif location.get("remote") is False:
-                add("workplace", "location.remote", "onsite")
     elif kind == "breezy":
         for index, location in enumerate(raw.get("locations") or [raw.get("location")]):
             if isinstance(location, dict):

@@ -478,6 +478,25 @@ def preset_jobs(conn, profile):
     return locations
 
 
+def test_published_pay_uses_the_current_ad_after_a_refresh(api_client, conn, profile):
+    pay = "USD 150,000 per year"
+    posting = {**POSTING, "description": f"Build production systems. Salary: {pay}.", "salary": "Not disclosed"}
+    run = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, profile, run)
+    job_id = digest(posting["key"])[:24]
+    record_status(conn, job_id, "Submitted")
+    conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
+                 (Jsonb({"outcome": "plausible", "published_pay_quote": pay}), job_id))
+
+    def published():
+        return api_client.get("/api/jobs/browse", params={"queue": "applications", "pay": "published"}).json()["jobs"]
+
+    assert [job["salary"] for job in published()] == [pay]
+    assert not version_posting(conn, {**posting, "description": "Build production systems. Ask about pay."}, profile, run)
+    assert api_client.get(f"/api/jobs/{job_id}").json()["salary"] is None
+    assert published() == []
+
+
 def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(api_client, conn, preset_jobs):
     def total(queue, **filters):
         metadata = api_client.get("/api/jobs/metadata", params={"queue": queue, "scope": "filtered", **filters})

@@ -30,7 +30,7 @@ from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-reusable-profile-questions"
+POLICY = "2026-12-scoped-screening-evidence"
 WORKSPACE_BASELINE_VERSION = 4
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 CONTROL_MIGRATIONS = (
@@ -912,7 +912,7 @@ def screening_content(posting: dict) -> dict:
 
 def screening_profile(profile: dict) -> dict:
     criteria = screening_criteria(profile)
-    for field in ("titles", "skills", "avoid", "authorized", "employer_locations", "excluded_posting_languages", "employment_types",
+    for field in ("titles", "skills", "avoid", "avoid_required_duties", "authorized", "employer_locations", "excluded_posting_languages", "employment_types",
                   "work_arrangements"):
         criteria[field] = sorted(criteria[field], key=str.casefold)
     saved = {key: value for key, value in profile.items() if key not in ("resume", "resume_evidence")}

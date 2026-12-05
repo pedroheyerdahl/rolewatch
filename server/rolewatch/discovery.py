@@ -74,6 +74,7 @@ work_arrangement: remote (including regional and worldwide openings that cover t
 country), hybrid, or on-site. When none are selected, search across arrangements.
 Use the selected headquarters locations, employment types, and excluded posting
 languages as search hints. A posting's language is never proof of employer location.
+Use avoid_required_duties to steer away from openings that require those duties.
 Do not reuse search queries.
 Leave feedback_ids empty unless supplied feedback examples influenced the query.
 Inspect only observed IDs marked candidate. Return an empty queries list for no
@@ -418,7 +419,7 @@ def run_search_agent(run_id, receipts):
         else:
             feedback = search_feedback(conn, reasons)
     residence = brief["residence"]
-    brief = {k: brief[k] for k in (*WORK_BRIEF_FIELDS, "target_levels", "employer_locations", "employment_types",
+    brief = {k: brief[k] for k in (*WORK_BRIEF_FIELDS, "avoid_required_duties", "target_levels", "employer_locations", "employment_types",
                                   "excluded_posting_languages", "exclude_local_payroll", "work_arrangements")}
     brief["employer_locations"] = [EMPLOYER_LOCATION_NAMES[item] for item in brief["employer_locations"]]
     brief["residence_country"] = COUNTRIES["names"][residence]
