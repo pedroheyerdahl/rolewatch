@@ -51,7 +51,7 @@ test('pilot protects private pages and APIs before any browser session', async (
   expect(icon.headers()['content-type']).toContain('image/svg+xml');
 });
 
-test('the hosted landing, public pages, and sign-in work on mobile', async ({ page }) => {
+test('public entry works on mobile and in short desktop windows', async ({ page }) => {
   await page.goto('/');
   const footer = page.getByRole('navigation', { name: 'Footer' });
   const github = footer.getByRole('link', { name: 'Rolewatch on GitHub' });
@@ -77,6 +77,9 @@ test('the hosted landing, public pages, and sign-in work on mobile', async ({ pa
   await expect(page.getByRole('link', { name: 'Sign up', exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: 'Find my matches' }).first().click();
   await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
+  await expect(
+    page.getByRole('complementary', { name: 'Find jobs under the radar.' }),
+  ).toBeHidden();
   await expect(page.getByRole('link', { name: 'Continue with Google' })).toHaveAttribute(
     'href',
     '/auth/start?provider=google',
@@ -107,6 +110,87 @@ test('the hosted landing, public pages, and sign-in work on mobile', async ({ pa
   await expect(page.getByRole('main').getByRole('alert')).toContainText(
     'Use the email address that received your Rolewatch invitation.',
   );
+
+  await page.setViewportSize({ width: 1280, height: 360 });
+  await expect(
+    page.getByRole('complementary', { name: 'Find jobs under the radar.' }),
+  ).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Continue with email' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
+});
+
+test('desktop radar loops, pauses with the keyboard, and respects reduced motion', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+
+  const preview = page.getByRole('complementary', { name: 'Find jobs under the radar.' });
+  const pause = preview.getByRole('checkbox', { name: 'Pause animation' });
+  const beam = preview.locator('.sign-in-radar-sweep');
+  const animationCount = () =>
+    preview.evaluate((panel) => panel.getAnimations({ subtree: true }).length);
+
+  await test.step('Sweep from the top-right corner and reveal each job before going quiet', async () => {
+    const radar = (await preview.locator('.sign-in-radar').boundingBox())!;
+    expect(radar.y).toBe(0);
+    expect(radar.x + radar.width).toBe(
+      await page.evaluate(() => document.documentElement.clientWidth),
+    );
+
+    const opacitiesAt = (time: number) =>
+      preview.evaluate((panel, time) => {
+        for (const animation of panel.getAnimations({ subtree: true })) {
+          animation.pause();
+          animation.currentTime = time;
+        }
+        return Array.from(panel.querySelectorAll('.sign-in-radar-sweep, li'), (element) =>
+          Number(getComputedStyle(element).opacity),
+        );
+      }, time);
+
+    // Each row contains the beam opacity followed by the three job opacities.
+    for (const [time, expected] of [
+      [1550, [1, 1, 0, 0]],
+      [2750, [1, 0, 1, 0]],
+      [3950, [1, 0, 0, 1]],
+      [5000, [0, 0, 0, 0]],
+      [11_900, [0, 0, 0, 0]],
+      [13_550, [1, 1, 0, 0]],
+    ] as const) {
+      expect(await opacitiesAt(time)).toEqual(expected);
+    }
+    for (const [time, index] of [
+      [420, 0],
+      [1200, 1],
+      [2080, 1],
+      [4420, 0],
+    ]) {
+      const opacity = (await opacitiesAt(time))[index];
+      expect(opacity).toBeGreaterThan(0.3);
+      expect(opacity).toBeLessThan(0.7);
+    }
+  });
+
+  await test.step('Pause and restart from the keyboard', async () => {
+    await page.getByRole('link', { name: 'Request an invite' }).focus();
+    await page.keyboard.press('Tab');
+    await expect(pause).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(pause).toBeChecked();
+    await expect(beam).toBeHidden();
+    expect(await animationCount()).toBe(0);
+    await page.keyboard.press('Space');
+    await expect(pause).not.toBeChecked();
+    await expect(beam).toBeVisible();
+  });
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(pause).toBeHidden();
+  await expect(preview.getByRole('listitem').first()).toHaveCSS('opacity', '1');
+  expect(await animationCount()).toBe(0);
 });
 
 async function signIn(page: Page) {
