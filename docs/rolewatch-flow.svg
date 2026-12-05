@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="550" viewBox="0 0 640 550" role="img" aria-labelledby="title desc">
+  <title id="title">Rolewatch services and integrations</title>
+  <desc id="desc">Rolewatch service architecture. Next.js uses WorkOS for sign-in and sends requests to FastAPI. The API and Python worker use PostgreSQL for runs, decisions, and checkpoints. The worker's adaptive search agent uses earlier Exa leads and application or skip feedback to revise queries. The worker verifies employer postings before LangGraph screening, which checks evidence and resumes after human review. FastAPI and the worker use the OpenAI API.</desc>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --canvas: #ffffff;
+      --system: #f5f7f5;
+      --service: #ffffff;
+      --line: #dee6e0;
+      --connector: #687d70;
+      --ink: #171c26;
+      --muted: #4d5c53;
+      --accent: #206048;
+      --accent-surface: #e8f3ec;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #101012;
+        --system: #181b1a;
+        --service: #222623;
+        --line: #353f38;
+        --connector: #8da095;
+        --ink: #f3f4f7;
+        --muted: #bacac0;
+        --accent: #a1dbbc;
+        --accent-surface: #20352c;
+      }
+    }
+
+    text { font-family: "DM Sans", system-ui, sans-serif; }
+  </style>
+  <defs>
+    <marker id="arrow" markerWidth="5" markerHeight="5" refX="5" refY="2.5" orient="auto" viewBox="0 0 5 5">
+      <path d="M0 0 5 2.5 0 5Z" fill="var(--connector)"/>
+    </marker>
+  </defs>
+
+  <rect width="640" height="550" rx="16" fill="var(--canvas)"/>
+  <rect x="10" y="12" width="420" height="526" rx="16" fill="var(--system)"/>
+  <rect x="30" y="316" width="380" height="210" rx="12" fill="var(--accent-surface)"/>
+
+  <g fill="none" stroke="var(--connector)" stroke-width="1.5" marker-end="url(#arrow)">
+    <path d="M52 110v28"/>
+    <path d="M52 184v28"/>
+    <path d="M52 316v-42"/>
+    <path d="M410 90h60"/>
+    <path d="M410 152h60"/>
+    <path d="M410 334h36q4 0 4-4V179q0-4 4-4h16"/>
+    <path d="M394 388h76"/>
+    <path d="M410 444h60"/>
+    <path d="M64 420v38"/>
+  </g>
+
+  <g fill="var(--service)" stroke="var(--line)">
+    <rect x="30" y="64" width="380" height="46" rx="10"/>
+    <rect x="30" y="138" width="380" height="46" rx="10"/>
+    <rect x="30" y="212" width="380" height="62" rx="10"/>
+    <rect x="46" y="363" width="348" height="57" rx="9"/>
+    <rect x="46" y="458" width="348" height="57" rx="9"/>
+  </g>
+
+  <g fill="var(--ink)" font-weight="500">
+    <text x="30" y="46" font-size="23" font-weight="600" letter-spacing="-.4">Rolewatch</text>
+    <text x="486" y="46" font-size="18">Integrations</text>
+    <g font-size="19">
+      <text x="47" y="94">Next.js</text>
+      <text x="47" y="168">FastAPI</text>
+      <text x="47" y="238">PostgreSQL</text>
+      <text x="47" y="345">Python worker</text>
+    </g>
+    <g font-size="18">
+      <text x="486" y="91">WorkOS</text>
+      <text x="486" y="157">OpenAI API</text>
+      <text x="486" y="388">Exa</text>
+      <text x="486" y="444">Employer sites</text>
+    </g>
+  </g>
+  <g fill="var(--muted)" font-size="17">
+    <text x="393" y="94" text-anchor="end">Job search workspace</text>
+    <text x="393" y="168" text-anchor="end">Workspace API</text>
+    <text x="47" y="261">Runs, decisions, and checkpoints</text>
+    <text x="68" y="300">Run state and feedback</text>
+    <text x="486" y="113">Sign-in</text>
+    <text x="486" y="179">Model inference</text>
+    <text x="486" y="410">Lead retrieval</text>
+    <text x="486" y="466">Original postings</text>
+  </g>
+  <g fill="var(--accent)" font-size="19" font-weight="500">
+    <text x="62" y="387">Adaptive AI search agent</text>
+    <text x="62" y="482">LangGraph screening</text>
+  </g>
+  <g fill="var(--muted)" font-size="17">
+    <text x="62" y="409">Search leads and decision feedback</text>
+    <text x="80" y="446">Verifies employer postings</text>
+    <text x="62" y="504">Evidence checks · Human review</text>
+  </g>
+</svg>
