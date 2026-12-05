@@ -57,6 +57,7 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v19.sql",
     MIGRATIONS_DIR / "schema_v20.sql",
     schema_v21.migrate,
+    MIGRATIONS_DIR / "schema_v22.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
@@ -116,22 +117,22 @@ class WorkspaceSchemaPending(RuntimeError):
     """This API cannot provision a workspace at the target database version."""
 
 
-def _configured_database_url() -> str:
-    return os.environ.get("DATABASE_URL", DEFAULT_DB_URL)
-
-
 def _workspace_schema(workspace_id: UUID) -> str:
     return f"rw_{workspace_id.hex}"
 
 
+def _configured_database_url(*, workspace_id: UUID | None = None) -> str:
+    url = os.environ.get("DATABASE_URL", DEFAULT_DB_URL)
+    options = conninfo_to_dict(url).get("options", os.environ.get("PGOPTIONS", ""))
+    # Compilation can dominate execution time for short queries with high estimated costs.
+    options += " -c jit=off"
+    if workspace_id is not None:
+        options += f" -csearch_path={_workspace_schema(workspace_id)}"
+    return make_conninfo(url, options=options.strip())
+
+
 def database_url() -> str:
-    url = _configured_database_url()
-    workspace_id = _workspace.get()
-    if workspace_id is None:
-        return url
-    options = conninfo_to_dict(url).get("options", "")
-    options = f"{options} -csearch_path={_workspace_schema(workspace_id)}".strip()
-    return make_conninfo(url, options=options)
+    return _configured_database_url(workspace_id=_workspace.get())
 
 
 def connection_pool():

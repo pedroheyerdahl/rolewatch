@@ -36,11 +36,17 @@ def _save_leads(conn, run_id, query, leads, *, from_agent=False):
             known = conn.execute("""SELECT 1 FROM jobs j
                 LEFT JOIN assessments a ON a.version=j.current_version
                 WHERE j.duplicate_of IS NULL
-                AND (j.url=%s OR j.identity_keys @> ARRAY[%s]::text[] OR EXISTS (
-                    SELECT FROM discovery_leads prior WHERE prior.url=%s AND prior.job_id=j.id))
-                AND (j.status<>'Not applied yet' OR (a.state<>ALL(%s) AND EXISTS (
+                AND j.id IN (
+                    SELECT id FROM jobs WHERE duplicate_of IS NULL AND url=%(url)s
+                    UNION ALL
+                    SELECT id FROM jobs WHERE duplicate_of IS NULL AND %(native)s::text IS NOT NULL
+                        AND identity_keys @> ARRAY[%(native)s]::text[]
+                    UNION ALL
+                    SELECT job_id FROM discovery_leads WHERE url=%(url)s
+                )
+                AND (j.status<>'Not applied yet' OR (a.state<>ALL(%(retryable)s) AND EXISTS (
                     SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board))) LIMIT 1""",
-                (lead["url"], native, lead["url"], list(RETRYABLE_ASSESSMENT_STATES))).fetchone()
+                {"url": lead["url"], "native": native, "retryable": list(RETRYABLE_ASSESSMENT_STATES)}).fetchone()
             if known:
                 state = "known"
             elif not board or lead.get("needs_offer_match"):

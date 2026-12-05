@@ -428,8 +428,6 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
     group_selection = "DISTINCT ON (group_key)" if params["queue"] == "review" else ""
     group_order = f"ORDER BY group_key, can_apply DESC, {JOB_ORDER}" if group_selection else ""
     with db() as conn:
-        # Compilation dominates the execution time of large inbox queries.
-        conn.execute("SET LOCAL jit = off")
         rows = conn.execute(f"""
         WITH {job_choices(params, ordered=True)}, matching AS (
             SELECT {group_selection} id, job_date, newest_at, queue_date, fit_rank
@@ -474,8 +472,6 @@ JOB_QUEUE_COUNTS = f"""
 def jobs_metadata(scope: Literal["combined", "filtered", "queues"] = "combined",
                   params: dict = Depends(job_filters)):
     with db() as conn:
-        # Compilation cost dominates the measured request on large workspaces.
-        conn.execute("SET LOCAL jit = off")
         if scope == "queues":
             return {"totals": conn.execute(JOB_QUEUE_COUNTS).fetchone()}
 
