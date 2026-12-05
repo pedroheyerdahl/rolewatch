@@ -79,6 +79,18 @@ exclusively as an environment secret. Select `main` under **Actions → Model
 regression → Run workflow**. Each run makes paid model calls. Use the local
 command above to verify a reviewed PR branch before merging.
 
+## Regenerate the README diagram
+
+Edit [the Mermaid source](rolewatch-flow.mmd) directly or paste it into the [Mermaid Live Editor](https://mermaid.live/). With Node.js 22.13 or later, run this from the repository root to regenerate the static image.
+
+```sh
+npx --yes --package @mermaid-js/mermaid-cli@12.2.0 mmdc \
+  --input docs/rolewatch-flow.mmd --output docs/rolewatch-flow.svg \
+  --backgroundColor transparent --svgId rolewatch-flow --no-font-embed
+```
+
+Commit the Mermaid source and generated SVG together.
+
 ## Develop and verify
 
 Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. The unit lane needs no database. To run the database lane, set `ROLEWATCH_TEST_DB_URL` to a PostgreSQL database whose role can create and drop disposable test databases. The local [API docs](http://localhost:8039/docs) are available when Compose is running.
