@@ -894,7 +894,6 @@ blockquote {
     outline-offset: -3px;
   }
   .job-detail {
-    position: static;
     width: 100%;
     padding: 16px 16px 24px;
     overflow: visible;
