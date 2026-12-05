@@ -335,7 +335,9 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
     adapt = feedback_outcome == "query"
     criteria = client.get("/api/criteria").json()
     targets = ["senior", "staff_principal"]
-    assert client.put("/api/criteria", json={**criteria, "target_levels": targets}).status_code == 200
+    assert client.put("/api/criteria", json={
+        **criteria, "target_levels": targets, "employer_locations": ["CA"],
+    }).status_code == 200
     run = start_search(client, conn)
     worker.process_run(run)
     assert calls["steps"][0]["brief"]["target_levels"] == targets
@@ -371,6 +373,14 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
     assert application["status"] == "Submitted"
     skipped, version = _feedback_job(conn, run["id"], "skipped", "US-only ML Engineer")
     skip = client.post(f"{skipped}/skip", json={"version": version, "reason": "country-restriction"}).json()
+    employer_skip, employer_version = _feedback_job(conn, run["id"], "employer-skip", "ML Engineer")
+    employer_decision = client.post(f"{employer_skip}/skip", json={
+        "version": employer_version, "reason": "employer-location-mismatch",
+    }).json()
+    legacy_skip, legacy_version = _feedback_job(conn, run["id"], "legacy-employer-skip", "ML Developer")
+    assert client.post(f"{legacy_skip}/skip", json={
+        "version": legacy_version, "reason": "local-employer",
+    }).status_code == 200
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run["id"],))
     screening_runs.settle_run(conn, run["id"])
 
@@ -379,19 +389,21 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
     alternatives = {**POSTING, "key": POSTING["key"].replace(":exact", ":platform"),
                     "url": POSTING["url"].replace("/exact", "/platform"),
                     "title": "ML Platform Engineer", "raw": {"id": "platform"}}
-    guided_query = "ML infrastructure hiring in Brazil"
+    guided_query = "ML infrastructure jobs at Canadian employers hiring remotely in Brazil"
 
     def decide(messages):
         data = json.loads(messages[-1][1])
         if "feedback_examples" not in data:
             return original_decide(messages)
         assert data["brief"]["target_levels"] == targets
+        assert data["brief"]["employer_locations"] == ["Canada"]
         feedback_steps.append(data["feedback_examples"])
         if len(feedback_steps) == 1:
             raise InterruptedError("Stop after the first query checkpoint")
         if feedback_outcome == "timeout":
             raise APITimeoutError(request=httpx.Request("POST", "https://model.example.test"))
-        ids = [f"application:{application['event_id']}", f"skip:{skip['decision_id']}"]
+        ids = [f"application:{application['event_id']}", f"skip:{skip['decision_id']}",
+               f"skip:{employer_decision['decision_id']}"]
         queries = [discovery.DiscoveryQuery(scope="web", query=guided_query, feedback_ids=ids)] if adapt else []
         return discovery.DiscoveryStep(queries=queries, inspect=[])
 
@@ -421,9 +433,10 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
     assert client.post(f"{skipped}/restore", json={"version": version}).status_code == 200
     worker.process_run(repeat)
     assert len(feedback_steps) == 2 and feedback_steps[0] == feedback_steps[1]
-    assert [(row["title"], row["reason"]) for row in feedback_steps[0]] == [
-        (POSTING["title"], None), ("US-only ML Engineer", "country-restriction"),
-    ]
+    assert {row["title"]: row["reason"] for row in feedback_steps[0]} == {
+        POSTING["title"]: None, "US-only ML Engineer": "country-restriction",
+        "ML Engineer": "employer-location-mismatch", "ML Developer": "local-employer",
+    }
     assert (guided_query in calls["searches"]) == adapt
     assert len(calls["searches"]) == 4 + adapt
     if adapt:
