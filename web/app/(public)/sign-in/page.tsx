@@ -1,8 +1,8 @@
+import { randomInt } from 'node:crypto';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
-import type { CSSProperties } from 'react';
 import {
   enabledSocialProviders,
   openSignupEnabled,
@@ -22,6 +22,7 @@ import {
 } from './entry-actions';
 import { EmailSignupForm, EmailVerificationForm } from './email-signup-form';
 import { InviteRequestForm } from './invite-request-form';
+import { SignInRadar } from './sign-in-radar';
 import './sign-in.css';
 
 export const dynamic = 'force-dynamic';
@@ -32,30 +33,6 @@ const providerMarks = {
   linkedin: linkedinMark,
   apple: appleMark,
 };
-
-const radarOpenings = [
-  {
-    role: 'Customer Support Specialist',
-    company: 'Cedar Labs',
-    bearing: 252,
-    distance: '76%',
-    tag: 'right',
-  },
-  {
-    role: 'Backend Engineer',
-    company: 'Northline Systems',
-    bearing: 230,
-    distance: '65%',
-    tag: 'right',
-  },
-  {
-    role: 'Data Analyst',
-    company: 'Juniper Works',
-    bearing: 208,
-    distance: '88%',
-    tag: 'left',
-  },
-];
 
 type EntryPageProps = {
   searchParams: Promise<{ problem?: string; request?: string; mode?: string; verify?: string }>;
@@ -198,40 +175,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
           </a>
         )}
       </main>
-      <SignInRadar />
+      <SignInRadar initialLayoutSeed={randomInt(2 ** 32)} />
     </div>
-  );
-}
-
-function SignInRadar() {
-  return (
-    <aside className="sign-in-preview" aria-labelledby="search-preview-title">
-      <div className="sign-in-preview-content">
-        <h2 id="search-preview-title">
-          Don’t let your next job fly <span>under the radar.</span>
-        </h2>
-        <p>Discover openings beyond your usual job boards.</p>
-      </div>
-      <div className="sign-in-radar">
-        <div className="sign-in-radar-face" aria-hidden="true">
-          <span className="sign-in-radar-sweep" />
-        </div>
-        <ul role="list" aria-label="Sample job openings" className="sign-in-radar-openings">
-          {radarOpenings.map(({ role, company, bearing, distance, tag }) => (
-            <li
-              key={role}
-              data-label-side={tag}
-              style={{ '--bearing': bearing, '--distance': distance } as CSSProperties}
-            >
-              <span className="sign-in-radar-blip" aria-hidden="true" />
-              <div className="sign-in-radar-tag">
-                <strong>{role}</strong>
-                <span>{company}</span>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </aside>
   );
 }

@@ -122,24 +122,38 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
 });
 
-test('desktop radar loops without a pause control and respects reduced motion', async ({
-  page,
-}) => {
+test('desktop signup radar reveals seven jobs and respects reduced motion', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.goto('/');
-  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await page.goto('/sign-in?mode=invite');
+  await expect(page.getByRole('heading', { name: 'Sign up for Rolewatch' })).toBeVisible();
 
   const preview = page.getByRole('complementary', {
     name: 'Don’t let your next job fly under the radar.',
   });
   const pause = preview.getByRole('checkbox', { name: 'Pause animation' });
+  const beam = preview.locator('.sign-in-radar-sweep');
   const animationCount = () =>
     preview.evaluate((panel) => panel.getAnimations({ subtree: true }).length);
+  const hitTimes = () =>
+    preview
+      .getByRole('listitem')
+      .evaluateAll((openings) =>
+        openings.map((opening) => opening.getAnimations()[0].effect!.getTiming().delay!),
+      );
 
   await expect(preview).toBeVisible();
   await expect(pause).toHaveCount(0);
   await test.step('Sweep from the top-right corner and reveal each job before going quiet', async () => {
+    await expect(preview.getByRole('listitem').locator('strong')).toHaveText([
+      'Operations Manager',
+      'Product Designer',
+      'Backend Engineer',
+      'Customer Support Specialist',
+      'Data Analyst',
+      'Marketing Manager',
+      'Recruiter',
+    ]);
     const radar = (await preview.locator('.sign-in-radar').boundingBox())!;
     expect(radar.y).toBe(0);
     expect(radar.x + radar.width).toBe(
@@ -157,38 +171,56 @@ test('desktop radar loops without a pause control and respects reduced motion', 
         );
       }, time);
 
-    // Each row contains the beam opacity followed by the three job opacities.
-    for (const [time, expected] of [
-      [1550, [1, 1, 0, 0]],
-      [2750, [1, 0, 1, 0]],
-      [3950, [1, 0, 0, 1]],
-      [5000, [0, 0, 0, 0]],
-      [11_900, [0, 0, 0, 0]],
-      [13_550, [1, 1, 0, 0]],
-    ] as const) {
-      expect(await opacitiesAt(time)).toEqual(expected);
+    const initialHits = await hitTimes();
+    const orderedHits = initialHits.toSorted((left, right) => left - right);
+    expect(initialHits.at(-1)).toBeGreaterThan(Math.max(...initialHits.slice(0, -1)));
+    const gaps = orderedHits.slice(1).map((time, index) => time - orderedHits[index]);
+    expect(Math.max(...gaps) - Math.min(...gaps)).toBeGreaterThan(300);
+    for (const [index, hit] of initialHits.entries()) {
+      const beforeHit = await opacitiesAt(hit - 50);
+      expect(beforeHit[index + 1]).toBe(0);
+      const afterHit = await opacitiesAt(hit + 550);
+      expect(afterHit[index + 1]).toBe(1);
     }
-    for (const [time, index] of [
-      [420, 0],
-      [1200, 1],
-      [2080, 1],
-      [4420, 0],
-    ]) {
-      const opacity = (await opacitiesAt(time))[index];
+    for (const time of [630, 6624]) {
+      const [opacity] = await opacitiesAt(time);
       expect(opacity).toBeGreaterThan(0.3);
       expect(opacity).toBeLessThan(0.7);
     }
+    expect(await opacitiesAt(11_900)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+
+    await beam.evaluate((element) => {
+      for (const animation of element.getAnimations()) animation.play();
+    });
+    await expect.poll(hitTimes).not.toEqual(initialHits);
+    const nextHits = await hitTimes();
+    expect(nextHits.at(-1)).toBeGreaterThan(Math.max(...nextHits.slice(0, -1)));
   });
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(preview.getByRole('listitem').first()).toHaveCSS('opacity', '1');
+  await expect(beam).toBeHidden();
+  for (const opening of await preview.getByRole('listitem').all()) {
+    await expect(opening).toHaveCSS('opacity', '1');
+  }
   expect(await animationCount()).toBe(0);
 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.goto('/sign-in?mode=invite');
-  await expect(page.getByRole('heading', { name: 'Sign up for Rolewatch' })).toBeVisible();
+  await page.goto('/sign-in');
+  await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
   await expect(preview).toBeVisible();
   await expect(pause).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1280, height: 440 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const spaceAboveHeadline = await preview.evaluate((panel) => {
+    const headlineTop = panel.querySelector('h2')!.getBoundingClientRect().top;
+    const labelBottoms = Array.from(
+      panel.querySelectorAll('.sign-in-radar-tag'),
+      (label) => label.getBoundingClientRect().bottom,
+    );
+    return headlineTop - Math.max(...labelBottoms);
+  });
+  expect(spaceAboveHeadline).toBeGreaterThanOrEqual(0);
 });
 
 async function signIn(page: Page) {
