@@ -14,12 +14,43 @@ _PAY_AMOUNT = re.compile(
     re.I,
 )
 _PAY_SCALE = {"k": 1000, "thousand": 1000, "m": 1000000, "million": 1000000}
+_CURRENCY_MARKERS = {
+    "USD": r"\bU\.?S\.? dollars\b|\bUS\$",
+    "EUR": r"€|\beuros?\b",
+    "GBP": r"\bpounds sterling\b|\bBritish pounds\b",
+    "BRL": r"\bR\$|\bBrazilian reais\b",
+    "CAD": r"\bCA\$|\bCanadian dollars\b",
+    "AUD": r"\bAU\$|\bAustralian dollars\b",
+}
 
 
-def quoted_pay_terms(quote):
-    """Read the upper amount and unambiguous cadence from a complete posting line."""
+def _quoted_amounts(quote, currency):
+    marker = rf"\b{re.escape(currency)}\b"
+    if currency in _CURRENCY_MARKERS:
+        marker += "|" + _CURRENCY_MARKERS[currency]
+    if not re.search(marker, quote, re.I):
+        return []
+    label, separator, value = quote.partition(":")
+    numbered_label = bool(separator and _PAY_AMOUNT.search(label)
+                          and re.match(rf"\s*(?:{marker})\s*[$€£]?\s*\d", value, re.I))
+    if numbered_label:
+        # A tier label can contain a level number. A second currency amount is ambiguous.
+        if re.search(r"[$€£]|\b[A-Z]{3}\s+\d|\d\s+[A-Z]{3}\b", label):
+            return []
+        quote = value
     amounts = list(_PAY_AMOUNT.finditer(quote))
     if not 1 <= len(amounts) <= 2 or len(amounts[-1][0]) > 32:
+        return []
+    if numbered_label and len(amounts) == 2:
+        between = quote[amounts[0].end():amounts[1].start()]
+        if not re.fullmatch(rf"\s*(?:{marker})?\s*(?:[-–—]|to|and)\s*(?:{marker})?\s*\$?\s*", between, re.I):
+            return []
+    return amounts
+
+
+def quoted_pay_terms(quote, currency):
+    """Read the upper amount and unambiguous cadence from a complete posting line."""
+    if not (amounts := _quoted_amounts(quote, currency)):
         return None
     periods = {"year": r"\b(?:year(?:ly)?|annual(?:ly|ized|ised)?|per annum)\b|\bp\.a\.|/\s*yr\b",
                "month": r"\bmonth(?:ly)?\b|/\s*mo\b"}
@@ -34,21 +65,8 @@ def quoted_annual_maximum(pay, description, currency):
     """Verify quoted pay in the selected currency and annualize the stated period."""
     if not currency or not pay or f"\n{pay.quote}\n" not in f"\n{description}\n" or pay.period_quote not in pay.quote:
         return None
-    currency_markers = {
-        "USD": r"\bU\.?S\.? dollars\b|\bUS\$",
-        "EUR": r"€|\beuros?\b",
-        "GBP": r"\bpounds sterling\b|\bBritish pounds\b",
-        "BRL": r"\bR\$|\bBrazilian reais\b",
-        "CAD": r"\bCA\$|\bCanadian dollars\b",
-        "AUD": r"\bAU\$|\bAustralian dollars\b",
-    }
-    marker = rf"\b{re.escape(currency)}\b"
-    if currency in currency_markers:
-        marker += "|" + currency_markers[currency]
-    if not re.search(marker, pay.quote, re.I):
-        return None
-    amounts = list(_PAY_AMOUNT.finditer(pay.quote))
-    if not 1 <= len(amounts) <= 2 or amounts[-1][0] != pay.maximum:
+    amounts = _quoted_amounts(pay.quote, currency)
+    if not amounts or amounts[-1][0] != pay.maximum:
         return None
     values = []
     for amount in amounts:

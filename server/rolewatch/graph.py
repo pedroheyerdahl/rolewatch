@@ -222,7 +222,8 @@ def grounded_model_result(value, description: str, facts: list[dict]) -> dict:
                               assessment.primary_work, assessment.central_duty, description)
     primary_work, central_duty = card["primary_work"], card["central_duty"]
     has_profile_evidence = any(e["fact_ids"] for e in card["evidence"])
-    if card["outcome"] == "excluded" and primary_work != "other" and not has_profile_evidence:
+    if (card["outcome"] == "excluded" and primary_work != "other"
+            and (assessment.requirements_fit != "conflict" or not has_profile_evidence)):
         card = result("needs_review", "The posting does not establish a reason to exclude this opening.",
                       uncertainties=["Confirm that the opening meets your search requirements."])
     if card["outcome"] in ("strong", "plausible") and not has_profile_evidence:

@@ -1429,7 +1429,7 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     hybrid = "Hybrid work is available in São Paulo, Brazil."
     on_call = "Participate in the on-call rotation."
     azure = "Proficiency in using Azure Synapse Analytics is required."
-    pay = "Base salary: USD 7,500 to USD 8,500 per month. Equity is available."
+    pay = "Analytics Engineer Level 2: USD 7,500 to USD 8,500 per month. Equity is available."
     unclear_hq = "We support customers based in the United States."
     profile = {"facts": ["private candidate evidence"], "languages": [],
                "missing_skills": ["Azure"],

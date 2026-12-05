@@ -263,7 +263,9 @@ def test_primary_work_decides_before_overlap_and_match_needs_evidence():
     assert assess(primary_work="other", outcome="excluded", requirements_fit="conflict") == other
     assert assess(primary_work="other", central_duty="Invented duty")["outcome"] == "needs_review"
     assert assess(primary_work="unclear")["outcome"] == "needs_review"
-    assert assess(primary_work="unclear", outcome="excluded")["outcome"] == "excluded"
+    assert assess(primary_work="unclear", outcome="excluded")["outcome"] == "needs_review"
+    assert assess(outcome="excluded", requirements_fit="met")["outcome"] == "needs_review"
+    assert assess(outcome="excluded", requirements_fit="conflict")["outcome"] == "excluded"
 
     assert assess(outcome="needs_review")["outcome"] == "needs_review"
 
@@ -286,7 +288,8 @@ def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citatio
                  evidence=[{"quote": quote, "fact_ids": ["context"]},
                            {"quote": "Own the production search service.", "fact_ids": ["context"]},
                            {"quote": quote, "fact_ids": ["unknown"]}],
-                 primary_work="target", requirements_fit="met", central_duty=quote, review_question=None,
+                 primary_work="target", requirements_fit="conflict" if outcome == "excluded" else "met",
+                 central_duty=quote, review_question=None,
                  eligibility=UNKNOWN_ELIGIBILITY)
     card = graph.grounded_model_result(model, duty, DEMO_PROFILE["facts"])
 
@@ -306,6 +309,9 @@ def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citatio
                      "POST", "https://api.openai.com/v1/responses")), body={"code": "insufficient_quota"}), id="billing"),
     ("The salary range is $4,500 – $6,000 per month (Gross in USD).", None, "6,000", "month", "per month", "below_minimum", None),
     ("Base salary is USD 80k to 105k annually.", None, "105k", "year", "annually", "below_minimum", None),
+    ("Analytics Engineer Level 2: USD 60000 - 80000 per year", None, "80000", "year", "per year", "below_minimum", None),
+    ("Alternate EUR 150000: USD 60000 - 80000 per year", None, "80000", "year", "per year", "unknown", None),
+    ("Analytics Engineer Level 2: USD 60000 - EUR 80000 per year", None, "80000", "year", "per year", "unknown", None),
     ("Base salary is 105,000 US dollars per year.", None, "105,000", "year", "per year", "below_minimum", None),
     ("Salary of $8,000 to $11,000 USD per month.", None, "11,000", "month", "per month", "at_or_above_minimum", None),
     ("The total compensation range is $90,000 - $105,000 annually.", None, "105,000", "year", "annually", "unknown", None),
@@ -402,10 +408,13 @@ def test_structured_pay_must_match_the_selected_currency(postings, currency, exp
     assert bool(facts_gate(posting, profile)) is expected
 
 
-def test_selected_currency_uses_localized_published_amounts_only():
-    line = "Salaire de 5.000,50 € par mois"
-    pay = graph.PayFinding(quote=line, maximum="5.000,50", period="month", period_quote="par mois")
-    assert quoted_annual_maximum(pay, line, "EUR") == 60006
+@pytest.mark.parametrize(("line", "maximum", "period", "cadence", "annual"), [
+    ("Salaire de 5.000,50 € par mois", "5.000,50", "month", "par mois", 60006),
+    ("Salaire: EUR 40.000 à 50.000 par an", "50.000", "year", "par an", 50000),
+])
+def test_selected_currency_uses_localized_published_amounts_only(line, maximum, period, cadence, annual):
+    pay = graph.PayFinding(quote=line, maximum=maximum, period=period, period_quote=cadence)
+    assert quoted_annual_maximum(pay, line, "EUR") == annual
     assert quoted_annual_maximum(pay, line, "USD") is None
     assert quoted_annual_maximum(pay, line, None) is None
 

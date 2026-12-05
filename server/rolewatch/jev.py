@@ -301,7 +301,7 @@ def assess_posting(posting, profile, key):
         description = posting["description"]
         lines = set(description.splitlines())
         for name, quote in passages.items():
-            if quote not in lines or not (pay_terms := quoted_pay_terms(quote)):
+            if quote not in lines or not (pay_terms := quoted_pay_terms(quote, currency)):
                 continue
             amount, period, cadence = pay_terms
             finding = PayFinding(quote=quote, maximum=amount, period=period, period_quote=cadence)
