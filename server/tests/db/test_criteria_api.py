@@ -120,6 +120,16 @@ def test_pay_settings_accept_large_local_currency_amounts(api_client):
     assert {key: saved[key] for key in payload} == payload
 
 
+def test_oversized_profile_is_rejected(api_client):
+    # One account must not inflate the profile that travels with every screening call.
+    huge = [{"id": f"manual-{i}", "text": f"{i:05d} " + "x" * 1990} for i in range(200)]
+    response = api_client.put("/api/profile", json={"facts": huge, "languages": []})
+    assert response.status_code == 413
+    assert "too large" in response.json()["detail"]
+    too_many = [{"id": f"manual-{i}", "text": "valid fact"} for i in range(401)]
+    assert api_client.put("/api/profile", json={"facts": too_many, "languages": []}).status_code == 422
+
+
 def test_api_keeps_criteria_and_experience_separate(conn, api_client, resume_model):
     from rolewatch import store
     from tests.search_fixtures import POSTING

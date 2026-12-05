@@ -81,6 +81,12 @@ RETRYABLE_ASSESSMENT_STATES = ("error", "superseded", "cancelled")
 STATUSES = (
     "Not applied yet", "Decided not to apply", *APPLIED_STATUSES, UNKNOWN_APPLICATION_STAGE,
 )
+# Bound what a single workspace can send the model: the profile travels with every
+# assessment, and each re-screen replays it across the whole inbox. ~256 KB is roughly
+# eight times a large résumé-derived profile. shortcut: generous char bound, tighten if
+# legitimate profiles approach it.
+MAX_PROFILE_BYTES = 256 * 1024
+MAX_POSTING_DESCRIPTION_CHARS = 60_000  # Matches the live web page cap in exa_client.
 
 # Undo follows the previous decision for the job. Remove both status transitions in each pair.
 UNDONE_DECISION_EVENTS = """
@@ -96,6 +102,10 @@ UNDONE_DECISION_EVENTS = """
 _workspace = ContextVar[UUID | None]("rolewatch_workspace", default=None)
 _pool = ContextVar[ConnectionPool | None]("rolewatch_pool", default=None)
 _worker_lock = ContextVar[int | None]("rolewatch_worker_lock", default=None)
+
+
+class ProfileTooLarge(ValueError):
+    """The submitted profile exceeds the per-workspace storage and model-input bound."""
 
 
 class WorkspaceNotFound(LookupError):
@@ -250,8 +260,9 @@ def _initialize_pilot(conn):
 
 
 def _pilot_at_capacity(conn, cap: int | None) -> bool:
+    # Blocked workspaces release their seat so an admin can reclaim capacity from abuse.
     return cap is not None and conn.execute(
-        "SELECT count(*) AS total FROM rolewatch_control.workspaces"
+        "SELECT count(*) AS total FROM rolewatch_control.workspaces WHERE blocked_at IS NULL"
     ).fetchone()["total"] >= cap
 
 
@@ -622,7 +633,13 @@ def inbox_onboarding(conn):
     return status
 
 
+def profile_within_limit(data: dict) -> bool:
+    return len(json.dumps(data, ensure_ascii=False).encode()) <= MAX_PROFILE_BYTES
+
+
 def save_profile(conn, data: dict):
+    if not profile_within_limit(data):
+        raise ProfileTooLarge("Your profile is too large to save. Remove some experience or skill entries and try again.")
     # Keep dismissal, and remember completion if the user later removes their last profile fact.
     conn.execute(f"""
         UPDATE profile SET data=%s || CASE
@@ -948,6 +965,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     kind = lead[0]["kind"] if lead else posting["key"].split(":", 1)[0]
     _, workplace, evidence = posting_location(kind, raw)
     posting = {**posting, "workplace": workplace or posting.get("workplace"),
+               "description": (posting.get("description") or "")[:MAX_POSTING_DESCRIPTION_CHARS],
                "location_evidence": evidence if evidence != "Not disclosed" else
                (posting.get("location_evidence") or posting.get("location") or evidence),
                "location_scope": "unknown"}

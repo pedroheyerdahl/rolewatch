@@ -35,7 +35,7 @@ from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL
                      NOT_BLOCKED, QUESTION_FACT_ID, REVIEW_PENDING, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
-                    WorkspaceBlocked,
+                    ProfileTooLarge, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, digest, enqueue_run, inbox_onboarding, initialize, lead_suppression, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_hosted_schema, save_profile,
@@ -108,6 +108,12 @@ async def workspace_blocked(_request: Request, exc: WorkspaceBlocked):
     return JSONResponse({"detail": str(exc)}, status_code=423)
 
 
+@app.exception_handler(ProfileTooLarge)
+async def profile_too_large(request: Request, exc: ProfileTooLarge):
+    request.state.reason = "profile_too_large"
+    return JSONResponse({"detail": str(exc)}, status_code=413)
+
+
 @app.exception_handler(RequestValidationError)
 async def observe_validation(request: Request, exc: RequestValidationError):
     request.state.reason = "validation_error"
@@ -152,7 +158,7 @@ class Fact(BaseModel):
 
 
 class Profile(BaseModel):
-    facts: list[Fact]
+    facts: list[Fact] = Field(max_length=400)
     revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     languages: list[str] = Field(max_length=20)
     missing_skills: list[Term] | None = Field(default=None, max_length=80)

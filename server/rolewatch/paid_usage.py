@@ -107,7 +107,7 @@ def reserve_call(provider, maximum_cost: Decimal):
         if limit is not None:
             usage = conn.execute("""SELECT COALESCE(sum(calls),0) AS total,
                     COALESCE(sum(calls) FILTER (WHERE workspace_id=%s),0) AS workspace_calls,
-                    (SELECT count(*) FROM rolewatch_control.workspaces) AS workspaces
+                    (SELECT count(*) FROM rolewatch_control.workspaces WHERE blocked_at IS NULL) AS workspaces
                 FROM rolewatch_control.provider_usage WHERE provider=%s AND day=%s""",
                 (workspace, provider, day)).fetchone()
             seats = max(usage["workspaces"], open_signup_cap() or 1)
