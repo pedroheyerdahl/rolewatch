@@ -8,7 +8,7 @@ import pytest
 from openai import RateLimitError
 
 from rolewatch import screening_runs
-from rolewatch import discovery_leads, store, worker
+from rolewatch import discovery_leads, worker
 from rolewatch.boards import ats_lead, posting_key, workday
 from rolewatch.migrations import schema_v17
 from rolewatch.store import digest, enqueue_run, ingest_posting, posting_id, record_presence, record_status, version_posting
