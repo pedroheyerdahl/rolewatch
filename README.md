@@ -20,16 +20,11 @@ The inbox puts the shortlist beside the job details, so you can see why a role m
 
 ## Architecture at a glance
 
-```mermaid
-flowchart LR
-    Profile["Profile and preferences"] --> Search["AI discovery"]
-    Search --> Verify["Employer verification"]
-    Verify --> Screen["AI screening"]
-    Screen --> Inbox["Job inbox"]
-    Inbox -. Applications and skip reasons .-> Search
-```
+![Profile and preferences guide the AI search agent. Discovery leads and watched job boards feed employer verification, LangGraph screening, and the job inbox. Applications and skip reasons feed back into later searches.](docs/rolewatch-flow.svg)
 
-Next.js and FastAPI serve the app. A Python worker runs discovery and LangGraph screening, with progress saved in PostgreSQL. [Architecture details](docs/ARCHITECTURE.md)
+The search agent chooses follow-up queries from earlier results. When it uses feedback, it cites the applications or skip reasons that informed the query. LangGraph screening checks structured posting facts, uses an LLM to interpret ambiguous requirements, and validates quotes against the original posting. It can pause for your input and resume the same assessment.
+
+Next.js and FastAPI serve the app. A Python worker runs discovery and screening, with run progress and assessment checkpoints saved in PostgreSQL. [Architecture details](docs/ARCHITECTURE.md)
 
 ## Develop and verify
 
