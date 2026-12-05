@@ -396,7 +396,7 @@ def record_assessment_result(conn, task, data, *, issues=()):
     if changed and question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
         _rescreen_question_jobs(conn, profile, question["fact_id"])
     if changed and task["run_id"]:
-        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, LIFETIME_BUDGET_ERROR}.intersection(issues)):
+        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR}.intersection(issues)):
             _record_screening_issue(conn, task["run_id"], category)
         settle_run(conn, task["run_id"])
     if changed:

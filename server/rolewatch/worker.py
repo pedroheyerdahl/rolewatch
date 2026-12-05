@@ -334,17 +334,16 @@ def process_run(run):
 def process_assessment(task, graph):
     if screening_engine() == "jev":
         saved = task["input"]
-        data = jev.assess_posting(saved["posting"], saved["profile"], jev_api_key())
+        output = jev.assess_posting(saved["posting"], saved["profile"], jev_api_key())
+        data = output["result"]
         data.setdefault("screening_stage", "assessment")
         data["screening_model"] = jev.MODEL
-        issues = ()
     else:
         output = graph.invoke({"input": task["input"]})
         data = screening_result(output)
         data.update({key: output[key] for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens") if key in output})
-        issues = output.get("screening_issues", ())
     with db() as conn:
-        screening_runs.record_assessment_result(conn, task, data, issues=issues)
+        screening_runs.record_assessment_result(conn, task, data, issues=output.get("screening_issues", ()))
 
 
 def assess(task, graph):

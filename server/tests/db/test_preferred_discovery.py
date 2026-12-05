@@ -262,7 +262,7 @@ def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
     task, = screening_runs.claim_assessments(conn)
     assert task["input"]["posting"]["url"] == opening
     assert client.get("/api/companies").json()["watched"] == []
-    monkeypatch.setattr(jev, "assess_posting", lambda *_: {"outcome": "needs_review"})
+    monkeypatch.setattr(jev, "assess_posting", lambda *_: {"result": {"outcome": "needs_review"}})
     worker.process_assessment(task, None)
     assert client.get("/api/companies").json()["watched"] == []
     assert client.post(f"/api/jobs/{task['job_id']}/watch-company").json() == {"mode": "board"}

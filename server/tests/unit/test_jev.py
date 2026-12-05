@@ -50,12 +50,13 @@ def test_jev_settles_the_lifetime_budget_reservation(monkeypatch, usage):
     record.assert_called_once_with("reservation", **expected)
 
 
-@pytest.mark.parametrize(("quote", "status", "confirmed"), [
-    ("Everyone must travel to the team meeting once a quarter.", "excluded", False),
-    ("Everyone must work from the office three days a week.", "unavailable", True),
-    ("Remote applicants must reside in the United States.", "excluded", None),
+@pytest.mark.parametrize(("quote", "status", "confirmed", "issue"), [
+    ("Everyone must travel to the team meeting once a quarter.", "excluded", False, None),
+    ("Everyone must work from the office three days a week.", "unavailable", True, None),
+    ("Remote applicants must reside in the United States.", "excluded", False, "account_lifetime"),
+    ("Remote applicants must reside in the United States.", "excluded", False, "jev_billing"),
 ])
-def test_jev_checks_the_evidence_before_excluding_for_location(monkeypatch, quote, status, confirmed):
+def test_jev_checks_the_evidence_before_excluding_for_location(monkeypatch, quote, status, confirmed, issue):
     posting = {"title": "Data Engineer", "company": "Fixture", "url": "https://example.test/job",
                "description": quote}
     profile = {"criteria": {"residence": "BR", "work_arrangements": ["remote"]}}
@@ -64,8 +65,10 @@ def test_jev_checks_the_evidence_before_excluding_for_location(monkeypatch, quot
     def evaluate(state, questions, key):
         if "restrictions" in state:
             reviewed.append(state["restrictions"])
-            if confirmed is None:
-                raise paid_usage.PaidUsageLimit("Workspace lifetime provider budget reached", None, reason="account_lifetime")
+            if issue == "jev_billing":
+                raise HTTPError("https://ai-gateway.vercel.sh/v1/evaluate", 402, "quota_for_entity_exceeded", {}, None)
+            if issue:
+                raise paid_usage.PaidUsageLimit("Workspace lifetime provider budget reached", None, reason=issue)
             return {name: {"probability": float(not confirmed)} for name in questions}
         passage = next(name for name, value in state["passages"].items() if value == quote)
         answers = {}
@@ -77,11 +80,13 @@ def test_jev_checks_the_evidence_before_excluding_for_location(monkeypatch, quot
         return answers
 
     monkeypatch.setattr(jev, "evaluate", evaluate)
-    decision = jev.assess_posting(posting, profile, "fixture")
+    output = jev.assess_posting(posting, profile, "fixture")
+    decision = output["result"]
 
     assert reviewed == [{"option_0": {"arrangement": "remote", "quote": quote}}]
     assert decision["outcome"] == ("excluded" if confirmed else "needs_review")
     assert decision["location_scope"] == ("excluded" if confirmed else "unknown")
+    assert output["screening_issues"] == ([issue] if issue else [])
 
 
 def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):

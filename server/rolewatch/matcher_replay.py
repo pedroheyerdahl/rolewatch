@@ -127,7 +127,7 @@ def replay(rows, *, profile=None, baseline=None, engine="live", max_calls=None):
             else:
                 restored_input = _restore_archived_pay(graph_input, saved_profile=profile is None)
                 if engine == "jev":
-                    output = {"result": assess_posting(restored_input["posting"], restored_input["profile"], gateway_key)}
+                    output = assess_posting(restored_input["posting"], restored_input["profile"], gateway_key)
                 else:
                     output = graph.invoke({"input": restored_input}, {"callbacks": [usage]})
                 decision = decision_evidence(output.get("result"))
