@@ -7,7 +7,7 @@ published: 2026-12-05
 
 A small business that once hired someone to set up its social media operation can now use AI to draft a campaign plan, generate copy, and outline a workflow before the first meeting. That changes what the business is willing to pay someone to do. If the team wants to use the workflow every week, someone still has to choose the tools, decide how to review the output, and teach the team to run it.
 
-That shift matters if you’re thinking about changing careers. Part of your previous job may be easier for someone else to do now. Other parts can open up a move into a new field because you already know how the work needs to run.
+AI is forcing people to rethink their work, including people who planned to stay in the same field. You may need to learn skills you’ve never used on the job. Employers can ask for experience with the very work you’re trying to get a chance to do. Look for roles where the experience you already have counts, then find a project where you can put the new skill to work.
 
 ## What AI is changing about the work
 
@@ -43,7 +43,9 @@ Some job boards let you describe that intent in your own words. When you open th
 
 For each promising role, write down one line from the posting that describes the main responsibility. Then pick a project that shows how your experience applies and one gap you would have to explain. Check which qualifications are mandatory. If a role fits and the employer only lists a tool as preferred, you may have a plausible move. If building production integrations is a core duty, find out how much technical ownership it requires before treating the role as a fit.
 
-The same notes tell you what to do next. Move the most relevant project up your résumé. If the same gap comes up across several roles you want, use it to choose what to learn next. If rollout roles keep asking for experience evaluating AI tools, try one workflow with public or sample data. Decide how a person would review the output and what you would measure before rolling it out. Use the result as a project you can explain in an interview. [Tailor your résumé to a job posting](/guides/tailor-your-resume-to-a-job-posting)
+The same notes tell you what to study. If several roles you want ask for the same skill, use the postings to figure out what you’d need to do with it. Give yourself a way to use the skill while you’re learning it. You could volunteer for a pilot on your current team or build a small project on your own. If rollout roles keep asking for experience evaluating AI tools, try one workflow with public or sample data. Decide how a person would review the output, record what happened, and explain what you’d change before rolling it out.
+
+Put the most relevant example from your previous work near the top of your résumé. Include the pilot or project with a clear account of what you did and what you can show. You’ll have an example from the new field to discuss in an interview alongside the experience you bring from your old one. [Tailor your résumé to a job posting](/guides/tailor-your-resume-to-a-job-posting)
 
 ## How Rolewatch can help
 

@@ -7,7 +7,7 @@ published: 2026-12-05
 
 Uma pequena empresa que antes contratava alguém para montar sua operação de mídias sociais agora pode usar IA para esboçar uma campanha, gerar textos e rascunhar um fluxo de trabalho antes da primeira reunião. Isso muda o tipo de trabalho pelo qual a empresa está disposta a pagar. Se a equipe quiser usar esse fluxo toda semana, ainda precisa de alguém para escolher ferramentas, decidir como revisar o que a IA produz e ensinar as pessoas a tocar o processo.
 
-Essa mudança importa para quem está pensando em mudar de carreira. Parte do seu trabalho anterior pode ter ficado mais fácil para outra pessoa fazer. Outras tarefas podem abrir caminho para outra área porque você já sabe o que é preciso para que o trabalho funcione no dia a dia.
+A IA está obrigando muita gente a repensar o próprio trabalho, inclusive quem planejava continuar na mesma área. Você pode precisar aprender habilidades que nunca usou profissionalmente. É difícil conseguir a primeira chance quando as empresas já pedem experiência justamente no trabalho que você quer começar a fazer. Procure vagas que valorizem o que você já sabe fazer e encontre um projeto em que possa praticar a nova habilidade.
 
 ## O que a IA está mudando no trabalho
 
@@ -43,7 +43,9 @@ Algumas plataformas permitem descrever o que você procura com suas próprias pa
 
 Para cada vaga promissora, anote um trecho do anúncio que descreva a responsabilidade principal. Em seguida, escolha um projeto que mostre como sua experiência se aplica e um ponto que você teria de explicar. Confira quais requisitos são obrigatórios. Se o trabalho se encaixa no que você procura e uma ferramenta aparece como desejável, a mudança pode fazer sentido. Se criar integrações em produção for parte central da vaga, descubra quanta responsabilidade técnica vai ficar com você.
 
-Essas anotações também orientam o próximo passo. Coloque no começo do currículo o projeto mais relevante. Se a mesma lacuna aparecer em várias vagas que você quer, use essa informação para escolher o que aprender. Se vagas de implantação pedirem experiência em avaliar ferramentas de IA, teste um fluxo de trabalho com dados públicos ou fictícios. Decida como uma pessoa revisaria o resultado e o que você mediria antes de colocar a ferramenta em uso. Você terá um projeto para explicar na entrevista. [Como adaptar seu currículo para uma vaga](/guides/adaptar-curriculo-para-uma-vaga)
+Essas anotações ajudam a decidir o que estudar. Se várias vagas pedem a mesma habilidade, use as descrições para descobrir o que você precisaria fazer com ela. Encontre uma forma de praticar enquanto aprende. Você pode se oferecer para participar de um piloto na sua equipe atual ou montar um projeto pequeno por conta própria. Se vagas de implantação pedirem experiência em avaliar ferramentas de IA, teste um fluxo com dados públicos ou fictícios. Decida como uma pessoa revisaria o resultado, registre o que aconteceu e explique o que mudaria antes de colocar a ferramenta em uso.
+
+Coloque perto do começo do currículo o exemplo mais relevante do seu trabalho anterior. Inclua o piloto ou projeto com uma descrição clara do que você fez e que resultado consegue mostrar. Assim você tem um exemplo da nova área para discutir na entrevista, além da experiência que já traz da área anterior. [Como adaptar seu currículo para uma vaga](/guides/adaptar-curriculo-para-uma-vaga)
 
 ## Como o Rolewatch pode ajudar
 
