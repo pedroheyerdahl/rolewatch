@@ -181,6 +181,7 @@
     --preview-mint: #a9f0c9;
     --preview-line: #7cd3a633;
     --preview-inset: clamp(24px, 4vw, 56px);
+    --radar-size: min(56vw, 78dvh);
 
     display: grid;
     place-items: end start;
@@ -191,6 +192,8 @@
     overflow: hidden;
     padding: var(--preview-inset);
     padding-inline-start: clamp(24px, 3vw, 40px);
+    /* Reserve space above the headline for the lowest job label. */
+    padding-block-start: calc(var(--radar-size) * 0.86 + 32px);
     background: radial-gradient(ellipse at 70% 28%, #1d523c, #102e25 62%, #0b231d);
     color: #f0fcf5;
   }
@@ -229,12 +232,12 @@
 
   .sign-in-radar {
     --orbit-duration: 12s;
-    --sweep-duration: calc(var(--orbit-duration) * 0.4);
+    --sweep-duration: calc(var(--orbit-duration) * 0.6);
 
     position: absolute;
     top: 0;
     right: 0;
-    width: min(100%, 78dvh);
+    width: min(100%, var(--radar-size));
     aspect-ratio: 1;
     content-visibility: auto;
   }
@@ -357,7 +360,7 @@
     from {
       transform: rotate(270deg);
     }
-    40% {
+    60% {
       transform: rotate(180deg);
     }
     to {
@@ -367,12 +370,12 @@
 
   @keyframes sign-in-radar-beam-fade {
     0%,
-    40%,
+    60%,
     100% {
       opacity: 0;
     }
-    7%,
-    33.6% {
+    10.5%,
+    50.4% {
       opacity: 1;
     }
   }
