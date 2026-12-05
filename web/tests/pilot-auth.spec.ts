@@ -78,7 +78,7 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
   await page.getByRole('link', { name: 'Find my matches' }).first().click();
   await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
   await expect(
-    page.getByRole('complementary', { name: 'Find jobs under the radar.' }),
+    page.getByRole('complementary', { name: 'Don’t let your next job fly under the radar.' }),
   ).toBeHidden();
   await expect(page.getByRole('link', { name: 'Continue with Google' })).toHaveAttribute(
     'href',
@@ -116,7 +116,7 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
 
   await page.setViewportSize({ width: 1280, height: 360 });
   await expect(
-    page.getByRole('complementary', { name: 'Find jobs under the radar.' }),
+    page.getByRole('complementary', { name: 'Don’t let your next job fly under the radar.' }),
   ).toBeHidden();
   await expect(page.getByRole('link', { name: 'Continue with email' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
@@ -130,7 +130,9 @@ test('desktop radar loops, pauses with the keyboard, and respects reduced motion
   await page.goto('/');
   await page.getByRole('link', { name: 'Sign in', exact: true }).click();
 
-  const preview = page.getByRole('complementary', { name: 'Find jobs under the radar.' });
+  const preview = page.getByRole('complementary', {
+    name: 'Don’t let your next job fly under the radar.',
+  });
   const pause = preview.getByRole('checkbox', { name: 'Pause animation' });
   const beam = preview.locator('.sign-in-radar-sweep');
   const animationCount = () =>

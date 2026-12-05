@@ -208,7 +208,7 @@ function SignInRadar() {
     <aside className="sign-in-preview" aria-labelledby="search-preview-title">
       <div className="sign-in-preview-content">
         <h2 id="search-preview-title">
-          Find jobs <span>under the radar.</span>
+          Don’t let your next job fly <span>under the radar.</span>
         </h2>
         <p>Discover openings beyond your usual job boards.</p>
       </div>
