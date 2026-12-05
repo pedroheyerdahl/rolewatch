@@ -2,6 +2,7 @@ import { compiler, RuleType, sanitizer } from 'markdown-to-jsx/react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { Children, cloneElement, isValidElement, type ComponentProps } from 'react';
 import { readGuideTopics } from '../../../../lib/guides';
 import {
   encodeJsonLd,
@@ -37,6 +38,18 @@ function findEdition(slug: string) {
   notFound();
 }
 
+function GuideTableRow({ children }: ComponentProps<'tr'>) {
+  const cells = Children.toArray(children);
+  const first = cells[0];
+  if (isValidElement<ComponentProps<'td'>>(first) && first.type === 'td') {
+    const label = Children.toArray(first.props.children);
+    if (label.length === 1 && isValidElement(label[0]) && label[0].type === 'strong') {
+      cells[0] = <th {...first.props} key={first.key} scope="row" />;
+    }
+  }
+  return <tr>{cells}</tr>;
+}
+
 function renderGuideBody(body: string, source?: string) {
   let sectionId: string | undefined;
   return compiler(body, {
@@ -51,51 +64,17 @@ function renderGuideBody(body: string, source?: string) {
       return withInviteSource(href, source ?? (home ? 'guide' : undefined));
     },
     slugify: (text, defaultSlugify) => headingAnchor.exec(text)?.[1] ?? defaultSlugify(text),
-    renderRule(next, node, renderChildren, state) {
+    overrides: { tr: GuideTableRow, th: { props: { scope: 'col' } } },
+    renderRule(next, node) {
       if (node.type === RuleType.heading) {
         sectionId = node.id;
         const last = node.children.at(-1);
         if (last?.type === RuleType.text) last.text = last.text.replace(headingAnchor, '');
       }
-      if (node.type !== RuleType.table) return next();
-
-      return (
-        <table key={state.key} aria-labelledby={sectionId}>
-          <thead>
-            <tr>
-              {node.header.map((cell, column) => (
-                <th key={column} scope="col" style={{ textAlign: node.align[column] ?? undefined }}>
-                  {renderChildren(cell)}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {node.cells.map((row, index) => (
-              <tr key={index}>
-                {row.map((cell, column) => {
-                  const [label] = cell;
-                  const rowHeader =
-                    column === 0 &&
-                    cell.length === 1 &&
-                    label.type === RuleType.textFormatted &&
-                    label.tag === 'strong';
-                  const Cell = rowHeader ? 'th' : 'td';
-                  return (
-                    <Cell
-                      key={column}
-                      scope={rowHeader ? 'row' : undefined}
-                      style={{ textAlign: node.align[column] ?? undefined }}
-                    >
-                      {renderChildren(cell)}
-                    </Cell>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      );
+      const rendered = next();
+      return node.type === RuleType.table && isValidElement<ComponentProps<'table'>>(rendered)
+        ? cloneElement(rendered, { 'aria-labelledby': sectionId })
+        : rendered;
     },
   });
 }

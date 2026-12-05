@@ -31,4 +31,4 @@ Se o anúncio indicar que a vaga aceita candidatos no Brasil, confira em que con
 
 Para encontrar mais vagas abertas a quem mora no Brasil, combine o cargo em inglês com “remote Brazil”, “remote LATAM” ou “remote worldwide”. Comece pelos resultados que mencionam o Brasil ou uma região que inclua o país e abra o anúncio no site da empresa para conferir os detalhes.
 
-Se você faz essa busca com frequência, o Rolewatch pode encontrar vagas com base na sua experiência, localização e preferências. Em cada vaga, ele mostra o que a empresa informa sobre onde você pode trabalhar e o que ainda precisa ser confirmado. [Conheça o Rolewatch](/).
+Se você faz essa busca com frequência, o Rolewatch pode encontrar vagas com base na sua experiência, localização e preferências. Em cada vaga, ele mostra o que a empresa informa sobre onde você pode trabalhar e o que ainda precisa ser confirmado. [Conheça o Rolewatch](https://rolewatch.app/).

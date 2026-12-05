@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { cache } from 'react';
 import { parse } from 'yaml';
 import { guidesPath } from './public-site';
 
@@ -56,7 +55,7 @@ function readEdition(file: string, locale: string) {
   };
 }
 
-export const readGuideTopics = cache(() => {
+function loadGuideTopics() {
   const slugs = new Set<string>();
   const topics = readdirSync(contentRoot, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
@@ -86,4 +85,11 @@ export const readGuideTopics = cache(() => {
     const primary = editions.find(({ language }) => language === 'en') ?? editions[0];
     return [{ editions, primary }];
   });
-});
+}
+
+let publishedTopics: ReturnType<typeof loadGuideTopics> | undefined;
+
+export function readGuideTopics() {
+  if (process.env.NODE_ENV !== 'production') return loadGuideTopics();
+  return (publishedTopics ??= loadGuideTopics());
+}

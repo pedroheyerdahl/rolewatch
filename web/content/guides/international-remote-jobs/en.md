@@ -31,4 +31,4 @@ If the listing appears to cover your country, check whether you could take the j
 
 To find more openings you could take from where you live, search for the job title together with your country, your region, or “remote worldwide.” Start with results that name a place where you can work, then open the employer’s listing to check the details.
 
-If you run the same search regularly, Rolewatch can find openings based on your experience, location, and preferences. For each match, it shows what the employer says about where you can work and what still needs confirmation. [See how Rolewatch works](https://rolewatch.app/).
+If you run the same search regularly, Rolewatch can find openings based on your experience, location, and preferences. For each match, it shows what the employer says about where you can work and what still needs confirmation. [See how Rolewatch works](/).
