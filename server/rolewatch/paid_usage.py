@@ -1,4 +1,4 @@
-"""Reserve shared daily provider capacity and record reported usage per workspace."""
+"""Reserve provider capacity and record reported usage per workspace."""
 import json
 import re
 from datetime import datetime, time, timedelta, timezone
@@ -14,13 +14,17 @@ from langchain_core.messages.ai import UsageMetadata
 from openai import ContentFilterFinishReasonError
 from psycopg import sql
 
-from .config import open_signup_cap, provider_call_limit
+from .config import admin_subject, open_signup_cap, provider_call_limit
 from .store import WorkspaceBlocked, current_workspace_id, db
-from .telemetry import event
+from .telemetry import LIFETIME_BUDGET_ERROR, event
 
 SCREENING_LIMIT_MESSAGE = "Daily screening limit reached. Screening resumes at 00:00 UTC."
 ACCOUNT_SCREENING = "account_screening"
 RUN_RECHECKS = "run_rechecks"
+LIFETIME_PROVIDER_BUDGET = Decimal("2.50")
+LIFETIME_RESERVATION_PENDING = "account_lifetime_pending"
+OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
+OPENAI_SCHEMA_BYTE_LIMIT = 16_384
 
 # Older workers stored display messages on queued assessments.
 LEGACY_SCREENING_LIMITS = {
@@ -58,28 +62,48 @@ def _openai_cost(model_name: str, usage: UsageMetadata) -> Decimal | None:
 
 class PaidUsageLimit(Exception):
     status_code = 429
-    work_deferred = True
 
     def __init__(self, message, day, *, reason="unknown"):
         super().__init__(message)
         self.reason = reason
-        self.retry_at = datetime.combine(day + timedelta(days=1), time(), timezone.utc)
+        self.work_deferred = day is not None
+        self.retry_at = datetime.combine(day + timedelta(days=1), time(), timezone.utc) if day is not None else None
 
 
-def reserve_call(provider):
+def reserve_call(provider, maximum_cost: Decimal):
     workspace = current_workspace_id()
     if workspace is None:
         return None
+    if not maximum_cost.is_finite() or maximum_cost <= 0:
+        raise ValueError("A positive provider reservation is required")
     day = datetime.now(timezone.utc).date()
     limit = provider_call_limit(provider)
     with db() as conn:
         # Order paid reservations and block changes on the same workspace row.
-        access = conn.execute("""SELECT blocked_at FROM rolewatch_control.workspaces
+        access = conn.execute("""SELECT auth_subject, blocked_at FROM rolewatch_control.workspaces
             WHERE id=%s FOR SHARE""", (workspace,)).fetchone()
         if access["blocked_at"] is not None:
             raise WorkspaceBlocked
-        if limit is not None:
+        reserved = maximum_cost if access["auth_subject"] != admin_subject() else Decimal(0)
+        if limit is not None or reserved:
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
+        if reserved:
+            totals = conn.execute("""SELECT
+                    COALESCE(sum(COALESCE(estimated_dollars,0) +
+                        COALESCE(openai_estimated_dollars,0) + unreported_dollars),0) AS spent,
+                    COALESCE(sum(reserved_dollars),0) AS held
+                FROM rolewatch_control.provider_usage WHERE workspace_id=%s""", (workspace,)).fetchone()
+            if totals["spent"] + reserved > LIFETIME_PROVIDER_BUDGET:
+                raise PaidUsageLimit(
+                    f"This request would exceed your workspace's ${LIFETIME_PROVIDER_BUDGET} lifetime provider budget.",
+                    None, reason=LIFETIME_BUDGET_ERROR,
+                )
+            if totals["spent"] + totals["held"] + reserved > LIFETIME_PROVIDER_BUDGET:
+                raise PaidUsageLimit(
+                    "Other requests are holding the remaining lifetime provider budget. Try again shortly.",
+                    None, reason=LIFETIME_RESERVATION_PENDING,
+                )
+        if limit is not None:
             usage = conn.execute("""SELECT COALESCE(sum(calls),0) AS total,
                     COALESCE(sum(calls) FILTER (WHERE workspace_id=%s),0) AS workspace_calls,
                     (SELECT count(*) FROM rolewatch_control.workspaces) AS workspaces
@@ -93,43 +117,69 @@ def reserve_call(provider):
                     f"{label} reached its daily {provider} call limit. Try again after midnight UTC.",
                     day, reason=f"{scope}_{provider}",
                 )
-        conn.execute("""INSERT INTO rolewatch_control.provider_usage(workspace_id,day,provider,calls)
-            VALUES (%s,%s,%s,1) ON CONFLICT (workspace_id,day,provider)
-            DO UPDATE SET calls=provider_usage.calls+1""", (workspace, day, provider))
-    return workspace, day, provider
+        conn.execute("""INSERT INTO rolewatch_control.provider_usage(workspace_id,day,provider,calls,reserved_dollars)
+            VALUES (%s,%s,%s,1,%s) ON CONFLICT (workspace_id,day,provider)
+            DO UPDATE SET calls=provider_usage.calls+1,
+                          reserved_dollars=provider_usage.reserved_dollars+excluded.reserved_dollars""",
+                     (workspace, day, provider, reserved))
+    return workspace, day, provider, reserved
 
 
 def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=None):
-    workspace, day, provider = call
+    workspace, day, provider, reserved = call
+    cost = Decimal(str(estimated_dollars)) if estimated_dollars is not None else None
+    if not (reserved or input_tokens or output_tokens) and cost is None:
+        return
+    # A completed attempt without usage can still be billed at up to its reservation.
+    unreported = reserved if cost is None else Decimal(0)
     # Older APIs sum estimated_dollars across providers to report Exa spend.
     cost_column = sql.Identifier("openai_estimated_dollars" if provider == "openai" else "estimated_dollars")
     with db() as conn:
         conn.execute(sql.SQL("""UPDATE rolewatch_control.provider_usage SET
             input_tokens=input_tokens+%s, output_tokens=output_tokens+%s,
+            reserved_dollars=reserved_dollars-%s,
+            unreported_dollars=unreported_dollars+%s,
             {cost}=COALESCE({cost}+%s, {cost}, %s)
             WHERE workspace_id=%s AND day=%s AND provider=%s""").format(cost=cost_column),
-            (input_tokens, output_tokens, estimated_dollars, estimated_dollars, workspace, day, provider))
+            (input_tokens, output_tokens, reserved, unreported, cost, cost, workspace, day, provider))
+    if reserved and cost is not None and cost > reserved:
+        event("provider_reservation_exceeded", level="warn", provider=provider,
+              workspace_id=str(workspace), cost_usd=float(cost))
 
 
 @lru_cache(maxsize=16)
 def structured_model(name, schema, prompt, *, timeout=35, include_raw=False, reasoning_effort=None):
+    provider, _, model_name = name.partition(":")
+    if provider != "openai" or model_name not in OPENAI_TOKEN_RATES:
+        raise ValueError(f"No provider reservation pricing for {name}")
+    if len(json.dumps(schema.model_json_schema()).encode()) > OPENAI_SCHEMA_BYTE_LIMIT:
+        raise ValueError("The structured output schema exceeds the provider reservation allowance")
     options = {} if reasoning_effort is None else {"reasoning_effort": reasoning_effort}
     key = "rolewatch-" + sha256(prompt.encode()).hexdigest()[:24]
     # The worker owns retries so each provider attempt goes through the call ledger.
     return init_chat_model(name, timeout=timeout, max_retries=0, **options).with_structured_output(
         schema, include_raw=include_raw, prompt_cache_key=key,
-    )
+    ).with_config(metadata={"rolewatch_openai_model": model_name})
 
 
 def invoke_openai(model, prompt: str, payload: str | dict):
     content = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     messages = [("system", prompt), ("human", content)]
-    call = reserve_call("openai")
+    # Text tokenizers cannot emit more body tokens than UTF-8 bytes. Allow for the schema and message framing.
+    input_bound = len(prompt.encode()) + len(content.encode()) + 2 * OPENAI_SCHEMA_BYTE_LIMIT
+    upper_usage = {"input_tokens": input_bound, "output_tokens": OPENAI_OUTPUT_TOKEN_LIMIT,
+                   "total_tokens": input_bound + OPENAI_OUTPUT_TOKEN_LIMIT,
+                   "input_token_details": {"cache_creation": input_bound}}
+    config = getattr(model, "config", None) or {}
+    model_name = config.get("metadata", {}).get("rolewatch_openai_model")
+    priced_models = (model_name,) if model_name in OPENAI_TOKEN_RATES else OPENAI_TOKEN_RATES
+    call = reserve_call("openai", max(_openai_cost(name, upper_usage) for name in priced_models))
     usage = UsageMetadataCallbackHandler() if call is not None else None
     try:
         if usage is None:
             return model.invoke(messages)
-        return model.invoke(messages, config={"callbacks": [usage]})
+        options = {"max_completion_tokens": OPENAI_OUTPUT_TOKEN_LIMIT, "service_tier": "default"} if call[3] else {}
+        return model.invoke(messages, config={"callbacks": [usage]}, **options)
     except ContentFilterFinishReasonError as error:
         # The SDK can raise before LangChain has a response or runs its usage callback.
         filtered_usage: UsageMetadata | None = None
@@ -143,16 +193,18 @@ def invoke_openai(model, prompt: str, payload: str | dict):
                 usage.usage_metadata[error.completion.model or ""] = filtered_usage
         raise ModelRefusalError(raw_message=AIMessage(content="", usage_metadata=filtered_usage)) from None
     finally:
-        if usage is not None and usage.usage_metadata:
+        if usage is not None:
             reported = usage.usage_metadata.values()
             input_tokens = sum(item["input_tokens"] for item in reported)
             output_tokens = sum(item["output_tokens"] for item in reported)
             details = [(kind, count) for item in reported for kind, count in item.get("input_token_details", {}).items()]
             estimates = [cost for name, tokens in usage.usage_metadata.items()
                          if (cost := _openai_cost(name, tokens)) is not None]
-            estimated_dollars = sum(estimates) if estimates else None
+            estimated_dollars = sum(estimates) if estimates and len(estimates) == len(reported) else None
             record_usage(call, input_tokens=input_tokens, output_tokens=output_tokens, estimated_dollars=estimated_dollars)
-            event("openai_input_usage", provider="openai", workspace_id=str(call[0]), input_tokens=input_tokens,
-                  output_tokens=output_tokens, cost_usd=float(estimated_dollars) if estimated_dollars is not None else None,
-                  cache_read_tokens=sum(count for kind, count in details if kind.endswith("cache_read")),
-                  cache_write_tokens=sum(count for kind, count in details if kind.endswith("cache_creation")))
+            if reported:
+                event("openai_input_usage", provider="openai", workspace_id=str(call[0]), input_tokens=input_tokens,
+                      output_tokens=output_tokens,
+                      cost_usd=float(estimated_dollars) if estimated_dollars is not None else None,
+                      cache_read_tokens=sum(count for kind, count in details if kind.endswith("cache_read")),
+                      cache_write_tokens=sum(count for kind, count in details if kind.endswith("cache_creation")))

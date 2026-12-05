@@ -12,6 +12,7 @@ ERROR_DETAIL_LIMIT = 250
 # Stable reason codes shared by telemetry and Search runs.
 OPENAI_QUOTA_ERROR = 'openai_billing'
 EXA_QUOTA_ERROR = 'exa_billing'
+LIFETIME_BUDGET_ERROR = 'account_lifetime'
 
 _context = ContextVar('telemetry_context', default={})
 _FIELDS = {'request_id', 'run_id', 'workspace_id', 'assessment_id', 'route', 'method', 'status',
@@ -66,6 +67,8 @@ def classify_failure(exc):
     from openai import APIConnectionError, APIStatusError
     from psycopg import Error as DatabaseError
     status = getattr(exc, 'status_code', getattr(exc, 'code', None))
+    if getattr(exc, 'reason', None) == LIFETIME_BUDGET_ERROR:
+        return LIFETIME_BUDGET_ERROR
     if isinstance(exc, APIStatusError) and exc.code in ('insufficient_quota', 'billing_hard_limit_reached'):
         return OPENAI_QUOTA_ERROR
     if status == 402 and isinstance(exc, HTTPError) and urlsplit(exc.url).hostname == 'api.exa.ai':
@@ -95,6 +98,7 @@ def source_failure_category(reason):
     return {
         OPENAI_QUOTA_ERROR: OPENAI_QUOTA_ERROR,
         EXA_QUOTA_ERROR: EXA_QUOTA_ERROR,
+        LIFETIME_BUDGET_ERROR: LIFETIME_BUDGET_ERROR,
         'rate_limited': 'rate_limited',
         'authentication_failed': 'blocked',
         'not_found': 'unavailable',

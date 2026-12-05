@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from decimal import Decimal
 from random import Random
 
 import pytest
@@ -122,7 +123,7 @@ def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, m
         assert store.ingest_posting(first, posting, profile, store.enqueue_run(first, 'live'))[1]
         with store.bind_workspace(bob), store.db() as second:
             assert store.ingest_posting(second, posting, profile, store.enqueue_run(second, 'live'))[1]
-        assert reserve_call('openai')[0] == alice
+        assert reserve_call('openai', Decimal('0.01'))[0] == alice
         with pytest.raises(LockNotAvailable), store.db() as competing:
             store.ingest_posting(competing, other, profile, store.enqueue_run(competing, 'live'))
 
@@ -572,11 +573,15 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
             conn.execute("""INSERT INTO job_sources(job_id,source_id,on_board)
                 VALUES ('existing','live-source',true), ('existing','inactive-source',false)""")
     with store.db() as conn:
-        conn.execute("""INSERT INTO rolewatch_control.provider_usage (workspace_id, day, provider, calls, estimated_dollars)
-            VALUES (%s, '2026-01-01', 'exa', 1, 0.50)""", (first,))
+        conn.execute("""INSERT INTO rolewatch_control.provider_usage
+            (workspace_id, day, provider, calls, estimated_dollars, input_tokens, output_tokens)
+            VALUES (%s, '2026-01-01', 'exa', 1, 0.50, 0, 0),
+                   (%s, '2026-01-01', 'openai', 1, NULL, 10000, 1000)""", (first, first))
         # Recreate the unversioned control schema after seeding the workspace data.
         conn.execute("""
             ALTER TABLE rolewatch_control.provider_usage DROP COLUMN openai_estimated_dollars;
+            ALTER TABLE rolewatch_control.provider_usage DROP COLUMN reserved_dollars;
+            ALTER TABLE rolewatch_control.provider_usage DROP COLUMN unreported_dollars;
             ALTER TABLE rolewatch_control.invite_requests DROP COLUMN source;
             ALTER TABLE rolewatch_control.invite_requests DROP COLUMN notification_due_at;
             INSERT INTO rolewatch_control.invite_requests (email) VALUES ('existing-request@example.test');
@@ -601,10 +606,13 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
     store.require_hosted_schema()
     assert store.migrate_hosted() == 0
     with store.db() as conn:
-        assert conn.execute("""SELECT calls, estimated_dollars, openai_estimated_dollars
-            FROM rolewatch_control.provider_usage WHERE workspace_id=%s""", (first,)).fetchone() == {
-            'calls': 1, 'estimated_dollars': 0.5, 'openai_estimated_dollars': None,
-        }
+        assert conn.execute("""SELECT provider, calls, estimated_dollars, openai_estimated_dollars, reserved_dollars
+            FROM rolewatch_control.provider_usage WHERE workspace_id=%s ORDER BY provider""", (first,)).fetchall() == [
+            {'provider': 'exa', 'calls': 1, 'estimated_dollars': Decimal('0.50'),
+             'openai_estimated_dollars': None, 'reserved_dollars': 0},
+            {'provider': 'openai', 'calls': 1, 'estimated_dollars': None,
+             'openai_estimated_dollars': Decimal('0.0175'), 'reserved_dollars': 0},
+        ]
         assert conn.execute("SELECT invite_source FROM rolewatch_control.workspaces ORDER BY id").fetchall() == [
             {"invite_source": None}, {"invite_source": None},
         ]

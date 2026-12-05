@@ -35,7 +35,9 @@ Se você não encontrar um contato, decida quanto tempo vale investir antes de o
 
 ## Onde buscar {#search-remote}
 
-Faça buscas separadas pelo cargo com o nome do país, da região e com termos para vagas mundiais. Se você trabalha com engenharia de dados, teste _data engineer remote Brazil_, _data engineer remote LATAM_ e _data engineer remote worldwide_. Cada busca pode trazer anúncios diferentes. Quando encontrar uma empresa cuja política de localização funciona para você, salve a página de carreiras e confira as outras vagas diretamente por lá.
+Faça buscas separadas pelo cargo com o nome do país, da região e com termos para vagas mundiais. Se você trabalha com engenharia de dados, teste _data engineer remote Brazil_, _data engineer remote LATAM_ e _data engineer remote worldwide_. Uma busca por LATAM também pode trazer vagas de empresas brasileiras. Se você quer trabalhar para uma empresa de fora, use o site da empresa para conferir onde ela está sediada e o anúncio para ver de onde ela aceita contratar. Se o anúncio informar a faixa salarial, confira também a moeda.
+
+Quando encontrar uma empresa cuja política de localização funciona para você, salve a página de carreiras e confira as outras vagas diretamente por lá.
 
 Se uma vaga parecer promissora, guarde o link original, a frase que indica de onde você pode trabalhar e as perguntas que ficaram em aberto. Isso ajuda quando o anúncio é republicado ou quando chega a hora de conversar com a pessoa responsável pelo recrutamento. Se o mesmo título continuar trazendo o tipo errado de trabalho, experimente buscar pelas responsabilidades que você quer assumir. [Como encontrar vagas que aproveitam as habilidades que você já tem](/guides/vagas-com-habilidades-transferiveis)
 

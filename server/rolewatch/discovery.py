@@ -475,7 +475,7 @@ def run_search_agent(run_id, receipts):
                 decide = structured_model(OPENAI_MODEL, DiscoveryStep, prompt)
                 step = invoke_openai(decide, prompt, data)
         except PaidUsageLimit as exc:
-            failures.append({"error": str(exc), "category": "rate_limited"})
+            failures.append({"error": str(exc), "category": source_failure_category(failure_reason(exc))})
             break
         except APIError as exc:
             reason = failure_reason(exc)

@@ -3,7 +3,7 @@ import re
 from functools import lru_cache
 from time import time
 
-from .telemetry import EXA_QUOTA_ERROR, event, failure_reason
+from .telemetry import EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, event, failure_reason
 from . import exa_client
 from .boards import ats_lead
 from .boards.common import public_url, registrable_domain
@@ -71,8 +71,8 @@ def research(posting, residence_country, *, need_remote, need_employer, employer
         except exa_client.ExaError as error:
             reason = failure_reason(error)
             event("employer_research_unavailable", level="warn", provider="exa", reason=reason)
-            if reason == EXA_QUOTA_ERROR:
-                issue = EXA_QUOTA_ERROR
+            if reason in (EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR):
+                issue = reason
                 break
             issue = "employer_research_unavailable"
             continue

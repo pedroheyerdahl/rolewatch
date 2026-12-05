@@ -14,7 +14,7 @@ from psycopg import OperationalError
 from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs
-from rolewatch import api, discovery, discovery_leads, graph, store, worker
+from rolewatch import api, discovery, discovery_leads, exa_client, graph, store, worker
 from rolewatch.paid_usage import PaidUsageLimit
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
@@ -330,8 +330,9 @@ def test_interrupted_followup_restarts_the_assessment(disposable_database, monke
         assert {key: saved["result"][key] for key in totals} == totals
 
 
-def test_exa_billing_failure_in_eligibility_keeps_match_and_marks_run_partial(
-    disposable_database, monkeypatch, exa_transport,
+@pytest.mark.parametrize("category", ["exa_billing", "account_lifetime"])
+def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
+    disposable_database, monkeypatch, exa_transport, category,
 ):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     posting = {**posting, "url": "https://jobs.ashbyhq.com/northstar/fixture"}
@@ -339,14 +340,21 @@ def test_exa_billing_failure_in_eligibility_keeps_match_and_marks_run_partial(
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         assert worker.work_once(pool)
         monkeypatch.setenv("EXA_API_KEY", "fixture")
-        exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
+        if category == "account_lifetime":
+            reserve = Mock(side_effect=PaidUsageLimit("Lifetime budget reached", None, reason=category))
+            monkeypatch.setattr(exa_client, "reserve_call", reserve)
+        else:
+            exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
         assert worker.work_once(pool)
+        if category == "account_lifetime":
+            reserve.assert_called_once()
+            assert not exa_transport.requests
 
         run, = client.get("/api/runs").json()
         assert (run["phase"], run["matches"], run["failed_assessments"]) == ("partial", 1, 0)
         assert run["source_checks"] == 1
         assert run["source_failures"] == [{"name": "Screening follow-up", "stage": "screening",
-                                           "category": "exa_billing", "error": None}]
+                                           "category": category, "error": None}]
 
 
 def test_cancelled_budget_deferred_screening_can_be_requeued(disposable_database, monkeypatch):
@@ -376,6 +384,36 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(disposable_database
             assert conn.execute("SELECT version,state FROM assessments").fetchall() == [
                 {"version": saved["version"], "state": "complete"}
             ]
+
+
+@pytest.mark.parametrize("settles", [True, False])
+def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(disposable_database, monkeypatch, settles):
+    posting = next(job for job in screening_postings() if job["key"] == "agent")
+    with screening_replay(monkeypatch, [posting]) as (client, pool):
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert worker.work_once(pool)
+        temporary_limit = PaidUsageLimit("Budget is reserved", None, reason="account_lifetime_pending")
+        with monkeypatch.context() as pending:
+            pending.setattr(graph, "evaluate", Mock(side_effect=temporary_limit))
+            assert worker.work_once(pool)
+            with store.db() as conn:
+                assessment = conn.execute("SELECT state,attempts,retry_at,budget_deferred FROM assessments").fetchone()
+                assert assessment["state"] == "queued"
+                assert assessment["attempts"] == 1 and not assessment["budget_deferred"]
+                assert assessment["retry_at"] > datetime.now(timezone.utc)
+                conn.execute("UPDATE assessments SET retry_at=now()")
+            if not settles:
+                for _ in range(1, screening_runs.MAX_ATTEMPTS):
+                    assert worker.work_once(pool)
+                    with store.db() as conn:
+                        conn.execute("UPDATE assessments SET retry_at=now() WHERE state='queued'")
+                assert not worker.work_once(pool)
+
+        if settles:
+            assert worker.work_once(pool)
+        run, = client.get("/api/runs").json()
+        expected = ("ready", 1, 0) if settles else ("partial", 0, 1)
+        assert (run["phase"], run["matches"], run["failed_assessments"]) == expected
 
 
 def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(disposable_database, monkeypatch):

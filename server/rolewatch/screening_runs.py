@@ -6,13 +6,13 @@ from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
 from .config import DAILY_RUN_RECHECK_CALLS
-from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
+from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, NOT_BLOCKED, OPEN, QUESTION_FACT_ID
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, db,
                     enqueue_run, profile_data, reserve_screening_usage, save_profile, screening_call_limit,
                     screening_profile, version_posting)
-from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
+from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
 RUN_CAN_START = "(collection_started_at IS NOT NULL OR start_deadline IS NULL OR start_deadline>clock_timestamp())"
@@ -369,6 +369,14 @@ def _lock_assessment_run(conn, task):
         conn.execute("SELECT id FROM runs WHERE id=%s FOR UPDATE", (task["run_id"],))
 
 
+def _record_screening_issue(conn, run_id, category):
+    receipt = {"id": f"screening:{category}", "name": "Screening follow-up", "stage": "screening",
+               "state": "partial", "category": category}
+    conn.execute("""UPDATE runs SET sources=sources || %s
+                    WHERE id=%s AND state IN ('screening','paused') AND NOT sources @> %s""",
+                 (Jsonb([receipt]), run_id, Jsonb([{"id": receipt["id"]}])))
+
+
 def record_assessment_result(conn, task, data, *, issues=()):
     _lock_assessment_run(conn, task)
     question = data.get("profile_question") if data["outcome"] == "needs_review" else None
@@ -379,12 +387,8 @@ def record_assessment_result(conn, task, data, *, issues=()):
     if changed and question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
         _rescreen_question_jobs(conn, profile, question["fact_id"])
     if changed and task["run_id"]:
-        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR}.intersection(issues)):
-            receipt = {"id": f"screening:{category}", "name": "Screening follow-up", "stage": "screening",
-                       "state": "partial", "category": category}
-            conn.execute("""UPDATE runs SET sources=sources || %s
-                            WHERE id=%s AND state IN ('screening','paused') AND NOT sources @> %s""",
-                         (Jsonb([receipt]), task["run_id"], Jsonb([{"id": receipt["id"]}])))
+        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, LIFETIME_BUDGET_ERROR}.intersection(issues)):
+            _record_screening_issue(conn, task["run_id"], category)
         settle_run(conn, task["run_id"])
     if changed:
         mark_inbox_changed(conn)
@@ -400,7 +404,8 @@ def supersede_assessment(conn, task):
 
 def record_assessment_failure(conn, task, exc):
     _lock_assessment_run(conn, task)
-    if task['run_id'] and failure_reason(exc) == OPENAI_QUOTA_ERROR:
+    reason = failure_reason(exc)
+    if task['run_id'] and reason == OPENAI_QUOTA_ERROR:
         paused = conn.execute("""UPDATE runs SET state='paused',error=%s
             WHERE id=%s AND state IN ('screening','paused')
               AND EXISTS (SELECT FROM assessments WHERE version=%s AND state='running')""",
@@ -409,7 +414,7 @@ def record_assessment_failure(conn, task, exc):
             conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=NULL
                             WHERE version=%s""", (task['version'],))
             return
-    budget_deferred = isinstance(exc, PaidUsageLimit)
+    budget_deferred = isinstance(exc, PaidUsageLimit) and exc.work_deferred
     if budget_deferred or isinstance(exc, WorkspaceBlocked):
         retry_at = exc.retry_at if budget_deferred else None
         conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s
@@ -425,7 +430,8 @@ def record_assessment_failure(conn, task, exc):
                                    OR (NOT a.budget_deferred AND a.retry_at<%s))""",
                          (RUN_RECHECKS, retry_at, task["run_id"], retry_at))
         return
-    retry = task["attempt"] < MAX_ATTEMPTS
+    pending_reservation = isinstance(exc, PaidUsageLimit) and exc.reason == LIFETIME_RESERVATION_PENDING
+    retry = task["attempt"] < MAX_ATTEMPTS and (pending_reservation or not isinstance(exc, PaidUsageLimit))
     delay = _assessment_retry_delay(exc, task["attempt"]) if retry else None
     changed = conn.execute(
         """UPDATE assessments SET state=%s,error=%s,retry_at=now()+%s*interval '1 second'
@@ -433,6 +439,8 @@ def record_assessment_failure(conn, task, exc):
         ("queued" if retry else "error", f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}", delay, task["version"]),
     )
     if task["run_id"]:
+        if changed.rowcount and not retry and (pending_reservation or reason == LIFETIME_BUDGET_ERROR):
+            _record_screening_issue(conn, task["run_id"], LIFETIME_BUDGET_ERROR)
         settle_run(conn, task["run_id"])
     if not retry and changed.rowcount:
         mark_inbox_changed(conn)
