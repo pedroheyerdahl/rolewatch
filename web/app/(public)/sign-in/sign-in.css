@@ -142,7 +142,6 @@
 }
 
 .sign-in-preview,
-.sign-in-radar-pause,
 .sign-in-radar-sweep {
   display: none;
 }
@@ -329,62 +328,28 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .sign-in-radar-pause {
+  .sign-in-radar-sweep {
+    display: block;
     position: absolute;
-    z-index: 1;
-    top: var(--preview-inset);
-    left: var(--preview-inset);
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 44px;
-    padding-inline: 10px;
-    border: 1px solid var(--preview-line);
-    border-radius: var(--radius-button);
-    background: #0c261d;
-    color: var(--preview-muted);
-    font-size: var(--text-control);
-    cursor: pointer;
+    inset: -100% -100% 0 0;
+    border-radius: 50%;
+    background: conic-gradient(
+      #afffd4 0deg 0.55deg,
+      #83ffac50 0.55deg,
+      #83ffac0d 45deg,
+      transparent 85deg
+    );
+    animation:
+      sign-in-radar-sweep var(--orbit-duration) linear infinite,
+      sign-in-radar-beam-fade var(--orbit-duration) ease-in-out infinite;
   }
 
-  .sign-in-radar-pause input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    accent-color: var(--preview-mint);
-    color-scheme: dark;
-    cursor: inherit;
+  .sign-in-radar-openings li {
+    animation: sign-in-radar-contact var(--orbit-duration) ease-in-out var(--hit-time) infinite both;
   }
 
-  .sign-in-radar-pause input:focus-visible {
-    outline-color: var(--preview-mint);
-  }
-
-  .sign-in-preview:not(:has(.sign-in-radar-pause input:checked)) {
-    .sign-in-radar-sweep {
-      display: block;
-      position: absolute;
-      inset: -100% -100% 0 0;
-      border-radius: 50%;
-      background: conic-gradient(
-        #afffd4 0deg 0.55deg,
-        #83ffac50 0.55deg,
-        #83ffac0d 45deg,
-        transparent 85deg
-      );
-      animation:
-        sign-in-radar-sweep var(--orbit-duration) linear infinite,
-        sign-in-radar-beam-fade var(--orbit-duration) ease-in-out infinite;
-    }
-
-    .sign-in-radar-openings li {
-      animation: sign-in-radar-contact var(--orbit-duration) ease-in-out var(--hit-time) infinite
-        both;
-    }
-
-    .sign-in-radar-blip {
-      animation: sign-in-radar-shine var(--orbit-duration) ease-in-out var(--hit-time) infinite both;
-    }
+  .sign-in-radar-blip {
+    animation: sign-in-radar-shine var(--orbit-duration) ease-in-out var(--hit-time) infinite both;
   }
 
   @keyframes sign-in-radar-sweep {

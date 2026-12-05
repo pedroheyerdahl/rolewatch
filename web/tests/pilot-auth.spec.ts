@@ -122,7 +122,7 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
 });
 
-test('desktop radar loops, pauses with the keyboard, and respects reduced motion', async ({
+test('desktop radar loops without a pause control and respects reduced motion', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -132,10 +132,11 @@ test('desktop radar loops, pauses with the keyboard, and respects reduced motion
 
   const preview = page.getByRole('complementary', { name: 'Find jobs under the radar.' });
   const pause = preview.getByRole('checkbox', { name: 'Pause animation' });
-  const beam = preview.locator('.sign-in-radar-sweep');
   const animationCount = () =>
     preview.evaluate((panel) => panel.getAnimations({ subtree: true }).length);
 
+  await expect(preview).toBeVisible();
+  await expect(pause).toHaveCount(0);
   await test.step('Sweep from the top-right corner and reveal each job before going quiet', async () => {
     const radar = (await preview.locator('.sign-in-radar').boundingBox())!;
     expect(radar.y).toBe(0);
@@ -177,23 +178,15 @@ test('desktop radar loops, pauses with the keyboard, and respects reduced motion
     }
   });
 
-  await test.step('Pause and restart from the keyboard', async () => {
-    await page.getByRole('link', { name: 'Request an invite' }).focus();
-    await page.keyboard.press('Tab');
-    await expect(pause).toBeFocused();
-    await page.keyboard.press('Space');
-    await expect(pause).toBeChecked();
-    await expect(beam).toBeHidden();
-    expect(await animationCount()).toBe(0);
-    await page.keyboard.press('Space');
-    await expect(pause).not.toBeChecked();
-    await expect(beam).toBeVisible();
-  });
-
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(pause).toBeHidden();
   await expect(preview.getByRole('listitem').first()).toHaveCSS('opacity', '1');
   expect(await animationCount()).toBe(0);
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/sign-in?mode=invite');
+  await expect(page.getByRole('heading', { name: 'Sign up for Rolewatch' })).toBeVisible();
+  await expect(preview).toBeVisible();
+  await expect(pause).toHaveCount(0);
 });
 
 async function signIn(page: Page) {
