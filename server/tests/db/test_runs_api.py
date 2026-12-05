@@ -10,6 +10,7 @@ from openai import RateLimitError
 
 from rolewatch import api, collector, discovery_leads, screening_runs, store, worker
 from rolewatch.boards import workday
+from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
 from rolewatch.store import add_source, digest, enqueue_run, profile_data, record_presence, record_status, version_posting
 
 from tests.search_fixtures import POSTING, queue_discovery_leads, verify_discovery_leads
@@ -142,6 +143,53 @@ def test_hosted_pause_persists_without_a_worker_and_billing_status_stays_in_its_
     assert pilot_client.put(f"/api/runs/{run_id}/screening", headers=bob, json={"paused": False}).status_code == 404
 
 
+@pytest.mark.parametrize(("subject", "override", "limit"), [
+    ("user_alice", "10000", 10_000),
+    ("user_bob", "10000", 2_500),
+    ("user_alice", "", 2_500),
+], ids=["admin", "member", "override-disabled"])
+def test_hosted_screening_reservations_and_run_history_use_the_workspace_allowance(
+    pilot_client, token, monkeypatch, subject, override, limit,
+):
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", override)
+    email = subject.removeprefix("user_") + "@example.test"
+    store.allow_workspace_email(email)
+    workspace = store.provision_workspace(subject, email)
+    with store.bind_workspace(workspace):
+        with store.db() as conn:
+            enqueue_run(conn, "search")
+            conn.execute(f"INSERT INTO screening_usage(day,used) VALUES ({store.SCREENING_DAY},%s)", (limit - 1,))
+        worker.reserve_screening_call()
+        with pytest.raises(PaidUsageLimit) as error:
+            worker.reserve_screening_call()
+        assert error.value.reason == ACCOUNT_SCREENING
+    run, = pilot_client.get("/api/runs", headers=token(subject, email)).json()
+    assert run["screening_daily_call_limit"] == limit
+
+
+@pytest.mark.parametrize(("subject", "should_resume"), [("user_alice", True), ("user_bob", False)])
+def test_worker_recovery_uses_admin_allowance_for_deferred_screening(
+    disposable_database, monkeypatch, profile, subject, should_resume,
+):
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", "10000")
+    email = subject.removeprefix("user_") + "@example.test"
+    store.allow_workspace_email(email)
+    workspace = store.provision_workspace(subject, email)
+    with store.bind_workspace(workspace), store.db() as conn:
+        run_id = enqueue_run(conn, "search")
+        assert version_posting(conn, POSTING, profile, run_id)
+        screening_runs.settle_run(conn, run_id, collected=True)
+        conn.execute(f"INSERT INTO screening_usage(day,used) VALUES ({store.SCREENING_DAY},2500)")
+        conn.execute("""UPDATE assessments SET budget_deferred=true,error=%s,retry_at=now()+interval '1 day'
+                        WHERE run_id=%s""", (ACCOUNT_SCREENING, run_id))
+
+        screening_runs.recover_work(conn)
+
+        assert bool(screening_runs.claim_assessments(conn)) is should_resume
+
+
 @pytest.mark.parametrize("used_today", [2500, 2000, 0], ids=["current-cap", "old-cap", "past-day"])
 def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
     disposable_database, monkeypatch, profile, used_today,
@@ -182,7 +230,7 @@ def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
             "SELECT job_id,retry_at FROM assessments WHERE error LIKE 'Rolewatch%%' OR error LIKE 'TimeoutError%%' ORDER BY job_id"
         ).fetchall() == existing_retries
         workspace_id = store.posting_id({**POSTING, "key": "fixture:workspace"})
-        if used_today == worker.DAILY_SCREENING_CALLS:
+        if used_today == store.DAILY_SCREENING_CALLS:
             assert not screening_runs.claim_assessments(conn)
             conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (workspace_id,))
         resumed, = screening_runs.claim_assessments(conn)

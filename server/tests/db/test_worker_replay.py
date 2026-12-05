@@ -208,7 +208,7 @@ def test_screening_resumes_after_both_daily_limits(disposable_database, monkeypa
         monkeypatch.setattr(graph, "structured_model", lambda *_, **__: None)
         monkeypatch.setattr(graph, "invoke_openai", invoke)
         monkeypatch.setattr(graph, "evaluate", screen)
-        monkeypatch.setattr(worker, "DAILY_SCREENING_CALLS", 1)
+        monkeypatch.setattr(store, "DAILY_SCREENING_CALLS", 1)
 
         assert worker.work_once(pool, graph_factory)
         assert not worker.work_once(pool, graph_factory)
@@ -339,7 +339,7 @@ def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_databa
         assert run.status_code == 202
         assert worker.work_once(pool, graph_factory)
         with monkeypatch.context() as limited:
-            limited.setattr(worker, "DAILY_SCREENING_CALLS", 1)
+            limited.setattr(store, "DAILY_SCREENING_CALLS", 1)
             worker.reserve_screening_call()
             limited.setattr(graph, "evaluate", defer)
             assert worker.work_once(pool, graph_factory)

@@ -4,12 +4,11 @@ from datetime import datetime, timezone
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from .config import DAILY_SCREENING_CALLS
 from .paid_usage import ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, enqueue_run,
-                    screening_profile, version_posting)
+                    screening_call_limit, screening_profile, version_posting)
 from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
@@ -145,7 +144,7 @@ def recover_work(conn):
     conn.execute(f"""UPDATE assessments SET retry_at=NULL,budget_deferred=false,error=NULL
                      WHERE state='queued' AND budget_deferred AND retry_at>now() AND error IN (%s,%s)
                        AND COALESCE((SELECT used FROM screening_usage WHERE day={SCREENING_DAY}), 0)<%s""",
-                 (ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, DAILY_SCREENING_CALLS))
+                 (ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, screening_call_limit(conn)))
     for run in affected_runs:
         settle_run(conn, run["id"])
     event("worker_recovered", recovered_runs=runs, recovered_assessments=assessments)

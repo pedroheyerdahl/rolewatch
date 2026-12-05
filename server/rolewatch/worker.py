@@ -22,7 +22,7 @@ from psycopg.types.json import Jsonb
 from . import screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, model_configured, pilot_enabled, validate_pilot_limits
+from .config import SEARCH_MODEL, model_configured, pilot_enabled, validate_pilot_limits
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
@@ -35,7 +35,7 @@ from .store import (POLICY, SCREENING_DAY, CheckpointPool, WorkerOwnershipLost, 
                     check_run_cancelled, connection_pool, db, digest, enqueue_run,
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
                     record_presence, record_requisition_absences, require_workspace_schema, reserve_screening_usage,
-                    saved_criteria, screening_profile, search_rule, version_posting, worker_ownership)
+                    saved_criteria, screening_call_limit, screening_profile, search_rule, version_posting, worker_ownership)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_WORKSPACES = 2
@@ -51,7 +51,7 @@ def reserve_screening_call(assessment_version=None):
             "SELECT 1 FROM assessments WHERE version=%s AND state='running'", (assessment_version,),
         ).fetchone():
             raise CancelledError
-        if not reserve_screening_usage(conn, DAILY_SCREENING_CALLS):
+        if not reserve_screening_usage(conn, screening_call_limit(conn)):
             day = conn.execute(f"SELECT {SCREENING_DAY} AS day").fetchone()["day"]
             raise PaidUsageLimit(SCREENING_LIMIT_MESSAGE, day, reason=ACCOUNT_SCREENING)
 
