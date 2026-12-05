@@ -59,6 +59,7 @@ WORKSPACE_MIGRATIONS = (
     schema_v21.migrate,
     MIGRATIONS_DIR / "schema_v22.sql",
     MIGRATIONS_DIR / "schema_v23.sql",
+    MIGRATIONS_DIR / "schema_v24.sql",
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
@@ -842,9 +843,11 @@ def reserve_preferred_discovery(conn, limit):
     """, (limit,)).fetchone() is not None
 
 
-def enqueue_run(conn, kind: str):
+def enqueue_run(conn, kind: str, *, created_at: datetime | None = None, start_deadline: datetime | None = None):
     run_id = uuid4()
-    conn.execute("INSERT INTO runs(id,kind) VALUES (%s,%s)", (run_id, kind))
+    conn.execute("""INSERT INTO runs(id,kind,created_at,start_deadline)
+                    VALUES (%s,%s,COALESCE(%s,now()),%s)""",
+                 (run_id, kind, created_at, start_deadline))
     return run_id
 
 

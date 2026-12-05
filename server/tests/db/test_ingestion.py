@@ -1,5 +1,5 @@
 from contextlib import nullcontext
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.error import HTTPError
 
@@ -1157,10 +1157,11 @@ def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, 
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
     monkeypatch.setattr(worker, "collect", collector.collect)
+    slot = datetime.now(UTC).replace(hour=19, minute=0, second=0, microsecond=0) + timedelta(days=1)
     conn.execute("UPDATE runs SET state='complete',created_at=%s WHERE id=%s",
-                 (datetime(2026, 11, 19, 8, tzinfo=UTC), prior))
-    worker.scheduled_run(conn, datetime(2026, 11, 19, 19, tzinfo=UTC),
-                         {"mode": "daily", "times": ["19:00"], "timezone": "UTC"})
+                 (slot.replace(hour=8), prior))
+    assert client.put("/api/schedule", json={"mode": "daily", "times": ["19:00"], "timezone": "UTC"}).status_code == 200
+    assert worker.check_schedule(now=slot)
     run = screening_runs.claim_run(conn)
     assert run["kind"] == "live"
     worker.process_run(run)

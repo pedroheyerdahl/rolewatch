@@ -7,11 +7,12 @@ from psycopg.types.json import Jsonb
 from .paid_usage import ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
 from .source_http import retry_after_seconds
-from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, enqueue_run,
-                    screening_call_limit, screening_profile, version_posting)
+from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled,
+                    enqueue_run, screening_call_limit, screening_profile, version_posting)
 from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
+RUN_CAN_START = "(collection_started_at IS NOT NULL OR start_deadline IS NULL OR start_deadline>clock_timestamp())"
 # The previous API could queue a saved answer without resetting its screening attempts.
 UNSTARTED_REVIEW = "a.review IS NOT NULL AND a.error IS NULL AND a.retry_at IS NULL"
 # Assessments wait on the model, so a few run at once.
@@ -69,11 +70,33 @@ def queue_review(conn, job_id, version, review):
     ).fetchone() is not None
 
 
-def claim_run(conn):
+def refresh_scheduled_queue(conn) -> bool:
+    """Expire missed starts and report whether a scheduled run is waiting."""
     return conn.execute("""
-        UPDATE runs SET state='running', collection_started_at=COALESCE(collection_started_at,now()) WHERE id=(
-            SELECT id FROM runs WHERE state='queued' ORDER BY created_at,id LIMIT 1
-        ) AND state='queued' RETURNING *
+        WITH expired AS (
+            UPDATE runs SET state='cancelled', finished_at=start_deadline,
+                            error='Scheduled time passed before collection started'
+            WHERE state='queued' AND collection_started_at IS NULL AND start_deadline<=statement_timestamp()
+        )
+        SELECT EXISTS (
+            SELECT FROM runs WHERE state='queued' AND collection_started_at IS NULL
+                AND start_deadline>statement_timestamp()
+        ) AS waiting
+    """).fetchone()["waiting"]
+
+
+def claim_run(conn):
+    return conn.execute(f"""
+        WITH candidate AS (
+            SELECT id FROM runs WHERE state='queued'
+              AND {RUN_CAN_START}
+            ORDER BY (collection_started_at IS NULL AND start_deadline IS NOT NULL) DESC, created_at, id
+            LIMIT 1 FOR UPDATE SKIP LOCKED
+        )
+        UPDATE runs r SET state='running', collection_started_at=COALESCE(r.collection_started_at,now())
+        FROM candidate WHERE r.id=candidate.id
+          AND {RUN_CAN_START}
+        RETURNING r.*
     """).fetchone()
 
 
@@ -223,6 +246,10 @@ def finish_rescreen(conn, run_id, seen):
                     new_versions=(SELECT count(*) FROM assessments WHERE run_id=runs.id)
                     WHERE id=%s""", (seen, run_id))
     settle_run(conn, run_id, collected=True)
+
+
+def requeue_rescreen(conn, run_id):
+    conn.execute("UPDATE runs SET state='queued' WHERE id=%s AND kind='rescreen' AND state='running'", (run_id,))
 
 
 def retry_rescreen(conn, run_id):

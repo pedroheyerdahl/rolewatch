@@ -1,6 +1,47 @@
 import { expect, test, type Route } from '@playwright/test';
 import { emptyMetadata } from './responses.mjs';
 
+test('drags both pay handles on one bar with whole-dollar labels', async ({ page }) => {
+  await page.route('**/api/criteria', async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({
+      json: {
+        ...(await response.json()),
+        pay_period: 'annual',
+        pay_currency: 'USD',
+        salary_minimum: 100000,
+        salary_target: 200000,
+      },
+    });
+  });
+  await page.goto('/settings/search-preferences');
+  const minimum = page.getByRole('slider', { name: 'Adjust minimum pay' });
+  const maximum = page.getByRole('slider', { name: 'Adjust maximum pay' });
+  await minimum.scrollIntoViewIfNeeded();
+  const bar = (await minimum.boundingBox())!;
+  expect(await maximum.boundingBox()).toEqual(bar);
+  await expect(page.getByText('$0', { exact: true })).toBeVisible();
+  await expect(page.getByText('$400,000', { exact: true })).toBeVisible();
+
+  const y = bar.y + bar.height / 2;
+  const middle = bar.x + bar.width / 2;
+  const drag = async (from: number, to: number) => {
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    await page.mouse.move(to, y, { steps: 5 });
+    await page.mouse.up();
+  };
+  await drag(bar.x + bar.width / 4, middle + bar.width / 4);
+  await expect(minimum).toHaveValue('200000');
+  await expect(maximum).toHaveValue('200000');
+  await expect(maximum).toHaveAttribute('aria-valuemin', '200000');
+
+  await drag(middle + 4, bar.x + bar.width - 1);
+  await expect(minimum).toHaveValue('200000');
+  await expect(maximum).toHaveValue('400000');
+  await expect(minimum).toHaveAttribute('aria-valuemax', '400000');
+});
+
 test('saves and reloads pay, work arrangements, and seniority levels', async ({ page }) => {
   let saved: Record<string, unknown> | undefined;
   const saveStarted = Promise.withResolvers<void>();
@@ -72,6 +113,8 @@ test('saves and reloads pay, work arrangements, and seniority levels', async ({ 
   expect(saved?.pay_currency).toBeNull();
   expect(saved?.salary_minimum).toBeNull();
   expect(saved?.salary_target).toBeNull();
+
+  saved = { ...saved, salary_minimum: 108000, salary_target: 185000 };
   await page.reload();
   await expect(senior).toBeChecked();
   await expect(staff).toBeChecked();
@@ -80,27 +123,29 @@ test('saves and reloads pay, work arrangements, and seniority levels', async ({ 
   await expect(page.getByRole('checkbox', { name: 'On-site', exact: true })).not.toBeChecked();
   await page.getByLabel('Pay currency').selectOption('VND');
   await page.getByLabel('Pay period').selectOption('monthly');
-  await minimumSlider.press('PageUp');
-  await expect(minimumSlider).toHaveValue('40000');
+  await expect(minimumSlider).toHaveAttribute('aria-valuetext', '₫9,000');
+  await expect(page.getByText('About ₫15,417', { exact: true })).toBeVisible();
+  await minimumSlider.press('ArrowRight');
+  await expect(minimumSlider).toHaveAttribute('aria-valuetext', '₫9,001');
   await page.getByRole('checkbox', { name: 'On-site', exact: true }).check();
   await senior.uncheck();
   await staff.uncheck();
   await save.click();
   await expect.poll(() => saved?.pay_currency).toBe('VND');
-  expect(saved?.salary_minimum).toBe(40000);
-  expect(saved?.salary_target).toBeNull();
+  expect(saved?.salary_minimum).toBe(108012);
+  expect(saved?.salary_target).toBe(185000);
   expect(saved?.pay_period).toBe('monthly');
   expect(saved?.work_arrangements).toEqual(['remote', 'hybrid', 'onsite']);
   expect(saved?.target_levels).toEqual([]);
   await page.reload();
-  await expect(maximumSlider).toHaveValue('100000');
-  await expect(minimumSlider).toHaveValue('40000');
+  await expect(maximumSlider).toHaveValue('15417');
+  await expect(minimumSlider).toHaveValue('9001');
   await maximumSlider.press('End');
-  await expect(maximumSlider).toHaveValue('400000');
+  await expect(maximumSlider).toHaveValue('33333');
   await maximumSlider.press('Home');
   await save.click();
-  await expect.poll(() => saved?.salary_target).toBe(40000);
-  expect(saved?.salary_minimum).toBe(40000);
+  await expect.poll(() => saved?.salary_target).toBe(108012);
+  expect(saved?.salary_minimum).toBe(108012);
 
   saved = { ...saved, pay_period: 'annual', salary_minimum: 180000000, salary_target: 200000000 };
   await page.reload();

@@ -1,5 +1,4 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 from random import Random
 
 import pytest
@@ -15,6 +14,7 @@ from psycopg.types.json import Jsonb
 from rolewatch import screening_runs
 from rolewatch import api, store, worker
 from rolewatch.paid_usage import reserve_call
+from tests.search_fixtures import insert_legacy_run
 
 def new_workspace(subject):
     email = f"{subject.removeprefix('user_')}@example.test"
@@ -267,7 +267,7 @@ def test_current_workspace_upgrade_preserves_screening_history_and_search_checkp
         with store.bind_workspace(workspace):
             insert_job('opening')
             with store.db() as conn:
-                run = store.enqueue_run(conn, 'search')
+                run = insert_legacy_run(conn, 'search')
                 conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb([
                     {'id': 'board:source', 'state': 'ok'},
                     {'id': 'agent:step:00', 'state': 'ok', 'query': 'Remote engineering',
@@ -341,7 +341,7 @@ def test_workspace_upgrade_restarts_affected_screening_and_keeps_history_usable(
         previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:1])
         workspace = new_workspace("user_old_assessment")
         with store.bind_workspace(workspace), store.db() as conn:
-            run = store.enqueue_run(conn, "search")
+            run = insert_legacy_run(conn, "search")
             for key, version, state in (("history", "a" * 64, "complete"), ("interrupted", "b" * 64, "running")):
                 conn.execute("INSERT INTO jobs(id,title,company,url,current_version,posting) VALUES (%s,%s,%s,%s,%s,%s)",
                              (key, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)))
@@ -713,12 +713,11 @@ def test_checkpoint_cleanup_preserves_results_and_resumable_threads(disposable_d
             assert {row['thread_id'] for row in rows} == expected, table
 
     monkeypatch.setattr(worker, 'CHECKPOINT_PRUNE_BATCH_SIZE', 1)
-    now = datetime.now(timezone.utc)
     worker_state = worker.WorkerState()
     with store.bind_workspace(alice):
         prunable = sorted(finished | {'startup-superseded'})
         for batch in range(len(prunable) + 1):
-            worker.check_schedule(worker_state, now, batch * 30)
+            worker.maintain_workspace(worker_state, batch * 30)
             with store.db() as conn:
                 assert_threads(conn, states.keys() - set(prunable[:batch + 1]))
         with store.db() as conn:
@@ -911,72 +910,112 @@ def test_pilot_worker_waits_for_control_schema_upgrade(disposable_database, monk
         conn.execute("""CREATE SCHEMA rolewatch_control;
             CREATE TABLE rolewatch_control.workspaces (id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)""")
     monkeypatch.setattr(worker, 'workspace_turn', lambda workspace_id, *_: workspace_id)
-    now = datetime.now(timezone.utc)
     with store.CheckpointPool(1, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=1) as pool:
         dispatcher = worker.PilotDispatcher(pool, pool, checkpoints)
-        assert dispatcher.dispatch(now, tick=0) == ()
+        assert dispatcher.dispatch(tick=0) == ()
         store.migrate_hosted()
         workspace = new_workspace('user_after_control_upgrade')
-        (turn,) = dispatcher.dispatch(now, tick=1)
+        (turn,) = dispatcher.dispatch(tick=1)
         assert turn.result(timeout=8) == workspace
 
 
 def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(disposable_database, monkeypatch):
     from datetime import datetime
+    from functools import partial
     from zoneinfo import ZoneInfo
 
-    for subject, schedule in [('user_alice', 'bad'), ('user_bob', '08:30')]:
+    for subject, zone in [('user_alice', 'Invalid/Zone'), ('user_bob', 'America/Sao_Paulo')]:
         with store.bind_workspace(new_workspace(subject)), store.db() as conn:
             conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)",
-                         (Jsonb({'mode': 'daily', 'timezone': 'America/Sao_Paulo', 'times': [schedule]}),))
+                         (Jsonb({'mode': 'daily', 'timezone': zone, 'times': ['08:30']}),))
             store.save_profile(conn, {"facts": [], "languages": [], "criteria": {
                 "residence": "BR", "salary_minimum": 80000, "skills": ["Build data pipelines"],
             }})
     monkeypatch.setattr(worker, 'work_once', lambda *_, **__: False)
-    now = datetime(2026, 12, 1, 9, tzinfo=ZoneInfo('America/Sao_Paulo'))
+    slot = datetime(2026, 12, 1, 8, 30, tzinfo=ZoneInfo('America/Sao_Paulo'))
+    monkeypatch.setattr(worker, 'check_schedule', partial(worker.check_schedule, now=slot))
+    period = 0
+    monkeypatch.setattr(worker, "schedule_check_period", lambda: period)
     with (store.CheckpointPool(2, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool,
           ThreadPoolExecutor(max_workers=2) as workspaces):
         dispatcher = worker.PilotDispatcher(pool, workspaces, checkpoints)
-        for turn in dispatcher.dispatch(now, tick=0):
+        for turn in dispatcher.dispatch(tick=0):
             turn.result(timeout=8)
         with workspace_scope('user_bob'), store.db() as conn:
             assert conn.execute('SELECT kind FROM runs').fetchall() == [{'kind': 'search'}]
         with workspace_scope('user_alice'), store.db() as conn:
             assert not conn.execute('SELECT 1 FROM runs').fetchone()
             conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)",
-                         (Jsonb({'mode': 'daily', 'timezone': 'America/Sao_Paulo', 'times': ['08:00']}),))
-        for turn in dispatcher.dispatch(now, tick=31):
+                         (Jsonb({'mode': 'daily', 'timezone': 'America/Sao_Paulo', 'times': ['08:30']}),))
+        period += 1
+        for turn in dispatcher.dispatch(tick=31):
             turn.result(timeout=8)
         with workspace_scope('user_alice'), store.db() as conn:
             assert conn.execute('SELECT kind FROM runs').fetchall() == [{'kind': 'search'}]
 
 
-def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_database, monkeypatch):
-    from datetime import datetime, timezone
+def test_due_workspace_enters_the_queue_while_both_worker_slots_are_busy(disposable_database, monkeypatch):
+    from concurrent.futures import Future
+    from datetime import datetime, timedelta, timezone
 
+    busy_a, busy_b, ordinary, scheduled = sorted(new_workspace(f"user_{index}") for index in range(4))
+    slot = datetime.now(timezone.utc).replace(second=0, microsecond=0) + timedelta(minutes=2)
+    with store.bind_workspace(scheduled), store.db() as conn:
+        store.save_profile(conn, {"facts": [], "criteria": {"residence": "BR", "skills": ["Build data pipelines"]}})
+        conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)",
+                     (Jsonb({"mode": "daily", "times": [slot.strftime("%H:%M")], "timezone": "UTC"}),))
+
+    now = slot - timedelta(seconds=1)
+    poll = worker.check_schedule
+    monkeypatch.setattr(worker, "check_schedule", lambda **kwargs: poll(now=now, **kwargs))
+    monkeypatch.setattr(worker, "schedule_check_period", lambda: int(now.timestamp()) // 5)
+    monkeypatch.setattr(worker, "workspace_turn", lambda workspace_id, *_: workspace_id)
+    with store.CheckpointPool(2, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool:
+        dispatcher = worker.PilotDispatcher(pool, pool, checkpoints)
+        first, second = Future(), Future()
+        dispatcher.active.update({busy_a: first, busy_b: second})
+        dispatcher.last = busy_b
+        assert dispatcher.dispatch(0) == (first, second)
+        with store.bind_workspace(scheduled), store.db() as conn:
+            assert not conn.execute("SELECT 1 FROM runs").fetchone()
+
+        now = slot
+        assert dispatcher.dispatch(1) == (first, second)
+        with store.bind_workspace(scheduled), store.db() as conn:
+            assert conn.execute("SELECT state FROM runs").fetchall() == [{"state": "queued"}]
+
+        first.set_result(False)
+        still_busy, next_turn = dispatcher.dispatch(2)
+        assert still_busy is second
+        assert next_turn.result(timeout=4) == scheduled
+        assert ordinary not in dispatcher.active
+
+
+def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_database, monkeypatch):
     new_workspace('user_alice')
     with workspace_scope('user_alice'), store.db() as conn:
         run_id = store.enqueue_run(conn, 'live')
+        conn.execute("UPDATE runs SET start_deadline=now()+interval '1 minute' WHERE id=%s", (run_id,))
 
     def fail_after_claim(_pool, _graph_factory, **_):
         with store.db() as conn:
             claimed, _ = screening_runs.claim_work(conn)
             assert claimed['id'] == run_id
+            conn.execute("UPDATE runs SET start_deadline=now()-interval '1 minute' WHERE id=%s", (run_id,))
         raise RuntimeError('Temporary checkpoint failure')
 
     real_work = worker.work_once
-    now = datetime.now(timezone.utc)
     with (store.CheckpointPool(2, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=2) as pool,
           ThreadPoolExecutor(max_workers=2) as workspaces):
         dispatcher = worker.PilotDispatcher(pool, workspaces, checkpoints)
         monkeypatch.setattr(worker, 'work_once', fail_after_claim)
-        (turn,) = dispatcher.dispatch(now, tick=0)
+        (turn,) = dispatcher.dispatch(tick=0)
         assert not turn.result(timeout=8)
-        assert not dispatcher.dispatch(now, tick=29)
+        assert not dispatcher.dispatch(tick=29)
         monkeypatch.setattr(worker, 'work_once', real_work)
         monkeypatch.setattr(worker, 'process_run', lambda run: finished.append(run['id']))
         finished = []
-        (turn,) = dispatcher.dispatch(now, tick=31)
+        (turn,) = dispatcher.dispatch(tick=31)
         assert turn.result(timeout=8)
         assert finished == [run_id]
 
@@ -1009,17 +1048,16 @@ def test_final_attempt_does_not_block_other_workspaces(disposable_database, monk
 
     monkeypatch.setattr(worker, "process_run", process_run)
     monkeypatch.setattr(worker, "process_assessment", lambda *_: None)
-    now = datetime.now(timezone.utc)
     with (store.CheckpointPool(4, hosted=True) as checkpoints, ThreadPoolExecutor(max_workers=4) as assessments,
           ThreadPoolExecutor(max_workers=2) as workspaces):
         dispatcher = worker.PilotDispatcher(assessments, workspaces, checkpoints)
-        slow_turn, final_turn = dispatcher.dispatch(now, tick=0)
+        slow_turn, final_turn = dispatcher.dispatch(tick=0)
         try:
             assert started.wait(4)
             assert final_turn.result(timeout=4)
             with store.bind_workspace(final), store.db() as conn:
                 assert conn.execute("SELECT attempts FROM assessments").fetchone()["attempts"] == screening_runs.MAX_ATTEMPTS
-            active_turn, waiting_turn = dispatcher.dispatch(now, tick=1)
+            active_turn, waiting_turn = dispatcher.dispatch(tick=1)
             assert active_turn is slow_turn
             assert waiting_turn.result(timeout=4)
             assert processed == [waiting_run]
@@ -1042,9 +1080,9 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
 
     with store.db() as conn:
         conn.execute("INSERT INTO screening_usage VALUES (CURRENT_DATE, 3)")
-        links_run = store.enqueue_run(conn, "links")
-        demo_run = store.enqueue_run(conn, "demo")
-        search_run = store.enqueue_run(conn, "search")
+        links_run = insert_legacy_run(conn, "links")
+        demo_run = insert_legacy_run(conn, "demo")
+        search_run = insert_legacy_run(conn, "search")
         conn.execute("UPDATE runs SET state='complete',finished_at=now() WHERE id=%s", (search_run,))
         profile = store.profile_data(conn)
         posting = {**POSTING, "workplace": None, "location_evidence": POSTING["location"], "location_scope": "unknown"}
@@ -1137,7 +1175,7 @@ def test_v19_locks_writers_before_checking_pending_pay_and_migrates_on_retry(dis
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
                         VALUES (%s,%s,%s,%s,%s,%s)""",
                      (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)))
-        store.queue_assessment(conn, version, job_id, store.enqueue_run(conn, "search"),
+        store.queue_assessment(conn, version, job_id, insert_legacy_run(conn, "search"),
                                {"posting": posting, "profile": legacy_screening_profile, "policy": store.POLICY})
         assessment = conn.execute("SELECT version,input FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
         conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES (%s,'test-board')", (job_id,))

@@ -107,7 +107,7 @@ def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monk
             disconnect_worker_ownership()
             with store.worker_ownership():
                 replacement = worker.PilotDispatcher(launcher, launcher, checkpoints)
-                turn, = replacement.dispatch(datetime.now(timezone.utc), monotonic())
+                turn, = replacement.dispatch(monotonic())
                 assert turn.result(timeout=10)
                 with store.db() as probe:
                     # Another probe of the old key is still open when the stale turn tries to write.
@@ -277,7 +277,7 @@ def test_resume_preserves_cumulative_usage_from_pending_checkpoint_write(disposa
         screening.checkpointer.put_writes(checkpoint.config, list({**totals, "result": saved_result}.items()), followup.id)
 
         assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
-        worker.check_schedule(worker.WorkerState(), datetime.now(timezone.utc), 0)
+        worker.maintain_workspace(worker.WorkerState(), 0)
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         assert worker.work_once(pool, graph_factory)
 
@@ -369,7 +369,7 @@ def test_cancelled_screening_restarts_after_checkpoint_cleanup(disposable_databa
             conn.execute("""UPDATE checkpoints SET metadata=jsonb_set(metadata, '{step}', '5')
                             WHERE thread_id=%s""", (saved["version"],))
         assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
-        worker.check_schedule(worker.WorkerState(), datetime.now(timezone.utc), 0)
+        worker.maintain_workspace(worker.WorkerState(), 0)
         assert screening.checkpointer.get(config) is None
 
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
@@ -399,13 +399,13 @@ def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(disposa
             changed = {**posting, "description": f"{posting['description']} Revised requirements."}
             assert store.version_posting(conn, changed, store.profile_data(conn), new_run)
 
-        worker.check_schedule(worker.WorkerState(), datetime.now(timezone.utc), 0)
+        worker.maintain_workspace(worker.WorkerState(), 0)
         with store.db() as conn:
             assert conn.execute("SELECT input FROM assessments WHERE version=%s",
                                 (old["version"],)).fetchone()["input"] == old["input"]
             conn.execute("UPDATE jobs SET previous_assessment_version=NULL WHERE id=%s", (old["job_id"],))
 
-        worker.check_schedule(worker.WorkerState(), datetime.now(timezone.utc), 0)
+        worker.maintain_workspace(worker.WorkerState(), 0)
         with store.db() as conn:
             assert conn.execute("SELECT run_id,state,input FROM assessments WHERE version=%s",
                                 (old["version"],)).fetchone() == {

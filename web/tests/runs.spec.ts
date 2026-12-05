@@ -548,6 +548,17 @@ test('Search runs picks up a scheduled search without closing the previous run',
       finished_at: '2026-11-24T13:00:10Z',
     },
     previousSearch,
+    {
+      ...previousSearch,
+      id: 'missed-schedule',
+      phase: 'cancelled',
+      error: 'Scheduled time passed before collection started',
+      created_at: '2026-11-24T11:00:00Z',
+      finished_at: '2026-11-24T11:01:00Z',
+      matches: 0,
+      source_checks: 0,
+      new_versions: 0,
+    },
   ];
   await page.clock.fastForward(30_000);
   const row = page
@@ -602,7 +613,9 @@ test('Search runs picks up a scheduled search without closing the previous run',
     'Recent runs',
     'Update complete',
     'Search complete',
+    'Cancelled',
   ]);
+  await expect(page.getByText('Scheduled time passed before collection started')).toBeVisible();
   const blocked = page.getByRole('region', { name: 'Search progress' }).filter({
     hasText: 'Screening blocked',
   });

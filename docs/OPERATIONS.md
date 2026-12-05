@@ -150,18 +150,21 @@ The hosted worker waits for the pilot control schema before dispatching work.
 Run the same command before starting a local WorkOS API. Plain Compose
 initializes its own database.
 
-For version 23, stop the previous worker before migrating and start the
+The hosted API starts only when every workspace is at the current schema version.
+Append new files to `WORKSPACE_MIGRATIONS` and keep applied migrations
+intact. Test upgrades with saved data. Coordinate reader and writer upgrades
+before removing tables, columns, or values. [Migration order](../server/rolewatch/store.py)
+
+Version 23 records when new scheduled runs must start collection. Existing runs
+retain their history and recovery behavior.
+
+For version 24, stop the previous worker before migrating and start the
 updated worker after the upgrade. The new worker processes preference-driven
 inbox updates as their own run type. The migration converts existing
 preference-driven runs and preserves their assessments and history. It also
 adds the workspace revision used to refresh the inbox when results change.
 Deploy the updated API and worker before the web service so the inbox can read
 the new status and result fields.
-
-The hosted API starts only when every workspace is at the current schema version.
-Append new files to `WORKSPACE_MIGRATIONS` and keep applied migrations
-intact. Test upgrades with saved data. Coordinate reader and writer upgrades
-before removing tables, columns, or values. [Migration order](../server/rolewatch/store.py)
 
 Run backfills over personal Railway SSH on the deployed worker. Confirm the
 environment and workspace, preview the scope, and verify the result. Make runs

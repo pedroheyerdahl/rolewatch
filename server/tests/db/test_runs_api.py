@@ -13,7 +13,7 @@ from rolewatch import api, collector, discovery_leads, screening_runs, store, wo
 from rolewatch.boards import workday
 from rolewatch.store import add_source, digest, enqueue_run, profile_data, record_presence, record_status, version_posting
 
-from tests.search_fixtures import POSTING, queue_discovery_leads, verify_discovery_leads
+from tests.search_fixtures import POSTING, insert_legacy_run, queue_discovery_leads, verify_discovery_leads
 
 
 def test_search_requires_model_credentials_and_rejects_retired_run_types(api_client, conn, monkeypatch):
@@ -189,8 +189,7 @@ def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
         old_version.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:12])  # Through v15.
         store.initialize()
         with store.db() as conn:
-            run_id = enqueue_run(conn, "live")
-            conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
+            run_id = insert_legacy_run(conn, "live", state="screening")
             for kind in ("workspace", "provider", "timeout"):
                 posting = {**POSTING, "key": f"fixture:{kind}"}
                 job_id = store.posting_id(posting)
@@ -273,7 +272,7 @@ def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_clie
                     WHERE run_id=%s""", (initial_run,))
     conn.execute("UPDATE runs SET state='complete',created_at=now()-interval '1 day' WHERE id=%s", (initial_run,))
 
-    # Reverting preferences reuses the older match. The more recent exclusion is no longer active.
+    # A search with the restored preferences reuses the older match.
     assert api_client.put("/api/criteria", json={**criteria, "salary_minimum": 150000}).status_code == 200
     assert worker.work_once(None)
     exclusion_run = conn.execute("SELECT id FROM runs WHERE kind='rescreen'").fetchone()["id"]
@@ -285,17 +284,18 @@ def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_clie
     assert api_client.put("/api/criteria", json={**criteria, "skills": ["Design data platforms"]}).status_code == 200
     assert worker.work_once(None)
     rescreen, = [run for run in api_client.get("/api/runs").json() if run["phase"] == "screening"]
+    rescreen_id = rescreen["id"]
     newer_search = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='complete', created_at=now()+interval '1 second' WHERE id=%s", (newer_search,))
     latest = api_client.get("/api/runs/latest?include_onboarding=true").json()
     assert latest["latest"]["phase"] == latest["latest_search"]["phase"] == "ready"
 
-    assert api_client.post(f"/api/runs/{rescreen['id']}/cancel").status_code == 200
-    screening_runs.settle_run(conn, rescreen["id"], collected=True)
+    assert api_client.post(f"/api/runs/{rescreen_id}/cancel").status_code == 200
+    screening_runs.settle_run(conn, rescreen_id, collected=True)
     assert not screening_runs.claim_assessments(conn)
     jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
     assert [(job["id"], job["outcome"], job["previous_assessment"]) for job in jobs] == [(job_id, "strong", True)]
-    assert latest["active_run_id"] == rescreen["id"]
+    assert latest["active_run_id"] == rescreen_id
     assert api_client.get("/api/runs/latest").json()["active_run_id"] is None
     assert version_posting(conn, POSTING, profile_data(conn), enqueue_run(conn, "search"))
 
@@ -312,6 +312,7 @@ def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(a
     result = '{"outcome":"needs_review","review_question":"Did you lead this work?"}'
     original = conn.execute("UPDATE assessments SET state='review',result=%s WHERE run_id=%s RETURNING version",
                             (result, initial)).fetchone()["version"]
+    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (initial,))
     if answered:
         assert api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": original}).status_code == 200
     assert api_client.put("/api/criteria", json={
