@@ -64,7 +64,7 @@ them. For changes to the web interface, read [Frontend design](DESIGN.md).
   worker recovery. See the [README](README.md#develop-and-verify) and
   [CI workflow](.github/workflows/ci.yml).
 - For a failed browser check in CI, inspect the
-  [Playwright trace from that run](DESIGN.md#debug-a-browser-failure).
+  [Playwright trace from that run](docs/DEVELOPMENT.md#debug-a-browser-failure).
 - Verify the changed flow through its normal entry point. For a performance fix,
   measure the affected path under realistic conditions before and after.
 

@@ -7,7 +7,8 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 
 | Surface | Pattern |
 | --- | --- |
-| [Public entry](web/app/(public)/page.tsx) | The landing page at `/` introduces AI search and matching. Silent walkthroughs show first search setup, application tracking, and Stats & Trends. A diagram explains adaptive search. The sign-in action opens the workspace at `/inbox`. Keep invitation and sign-in errors with the Google sign-in action. |
+| [Landing page](web/app/(public)/page.tsx) | The landing page at `/` introduces AI search and matching. Silent walkthroughs show first search setup, application tracking, and Stats & Trends. A diagram explains adaptive search. |
+| [Sign-in](web/app/(public)/sign-in/page.tsx) | Offer one button per configured social provider and a **Continue with email** action. Keep invitation and sign-in errors near the relevant form or actions. After sign-in, open the workspace at `/inbox`. |
 | [Job inbox](web/components/job-workspace.tsx) | Keep the queue and selected job side by side on desktop. On a phone, let people open details and return to the queue. Keep role, company, status, and relevant actions easy to scan. Show the screening reason, source links, and missing evidence in the details. |
 | [Search runs](web/components/search-runs.tsx) | Show queued, collecting, screening, and paused runs under Active, followed by finished runs under Recent runs. Use compact rows with a state icon, neutral status label, run type, and time. Show provider billing issues in the row summary. Active rows start open so controls are visible. Expanded rows show screening outcomes, collection steps, and source issues grouped by category. |
 | [First search](web/components/first-search.tsx) | Show one setup action at a time and keep progress in view. Reuse résumé import and manual profile entry. Ask for target work and residence in guided Search preferences. Let users set pay preferences there if they want. Show progress in the inbox and let users retry an incomplete search. |
@@ -91,47 +92,6 @@ and follow-on work.
 Review the changed flow at desktop and phone widths with representative fixture
 data. Check its primary action and the loading, empty, or error states affected
 by the change. Include matched before and after captures and browser check
-results when reviewing a material visual change. Start the app as described in the
-[development guide](README.md#develop-and-verify), then run from `web/`:
-
-```sh
-ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test tests/inbox.spec.ts --grep 'screening verdicts' --trace on
-```
-
-The traces show the same example job in the desktop split view and the phone
-queue and details. Open a trace with `npx playwright show-trace <path-to-trace.zip>`.
-
-### Debug a browser failure
-
-Playwright writes failure traces to `web/test-results/**/trace.zip`. Open the
-failed GitHub Actions run and look under **Summary → Artifacts** for
-`playwright-failure-traces`. CI keeps the artifact for seven days.
-
-From `web/`, replace `RUN_ID` with the number at the end of the run URL:
-
-```sh
-gh run download RUN_ID --name playwright-failure-traces --dir data/ci-traces/RUN_ID
-find data/ci-traces/RUN_ID -name trace.zip
-npx playwright show-trace path/to/trace.zip
-```
-
-Open the archive for the failing test and inspect the failed action, page
-snapshot, console, and network response. If the run has no trace, check the
-browser job logs and reproduce the failing test locally with `--trace on`.
-
-### Capture the inbox
-
-Use the same capture command on the baseline and each design preview. It opens
-the real app with fictional jobs and saves the desktop inbox, desktop
-Applications, phone queue, and phone details under both browser color
-preferences.
-
-```sh
-cd web
-npx playwright install chromium
-ROLEWATCH_BROWSER_URL=http://localhost:3039 node tests/capture-inbox.mjs data/inbox-review/baseline
-```
-
-Point `ROLEWATCH_BROWSER_URL` at the preview and give it a different output
-directory for each comparison. Keep the browser, viewport, and font
-environment the same across captures.
+results when reviewing a material visual change. See the development guide for
+[browser checks](docs/DEVELOPMENT.md#browser-checks) and
+[inbox captures](docs/DEVELOPMENT.md#capture-the-inbox).
