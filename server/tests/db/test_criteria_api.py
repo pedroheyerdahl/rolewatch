@@ -12,6 +12,8 @@ Staff Engineer | Example Company
 • Led evaluation for deployed agent workflows.
 Education
 • Completed a technical course at Example University.
+Languages
+English (C1) – fluent, Spanish
 """
 EVIDENCE = [
     "Built production retrieval services and shipped a hybrid search API.",
@@ -29,6 +31,7 @@ def resume_model(monkeypatch):
         if messages[-1][1] != TEXT:
             return {"skills": ["Python", "SQL"]}
         return {
+            "languages": ["English (C1) – fluent", "Spanish"],
             "work_history": [{"title": "Staff Engineer", "company": "Example Company", "responsibilities": [
                 {"source": EVIDENCE[0], "rewrite": "Shipped a hybrid search API with production retrieval services."},
                 {"source": EVIDENCE[1], "rewrite": "Evaluated deployed agent workflows."},
@@ -116,6 +119,8 @@ def test_api_keeps_criteria_and_experience_separate(conn, api_client, resume_mod
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
+    manual_languages = ["chinese – cantonese", "english - fluent"]
+    assert api_client.put("/api/profile", json={"facts": [], "languages": manual_languages}).status_code == 200
     initial = api_client.get("/api/profile").json()
     assert "criteria" not in initial
     criteria = api_client.get("/api/criteria").json()
@@ -132,6 +137,7 @@ def test_api_keeps_criteria_and_experience_separate(conn, api_client, resume_mod
     assert response.status_code == 200, response.text
     drafted = response.json()
     assert drafted["unassigned_candidates"] == []
+    assert drafted["languages"] == ["English", "Spanish"]
     role, = drafted["work_history"]
     assert role["responsibilities"] == [
         "Shipped a hybrid search API with production retrieval services.", "Evaluated deployed agent workflows.",
@@ -145,6 +151,7 @@ def test_api_keeps_criteria_and_experience_separate(conn, api_client, resume_mod
     assert response.status_code == 200, response.text
     first = response.json()
     assert first["resume"]["filename"] == drafted["filename"]
+    assert api_client.get("/api/profile").json()["languages"] == [*manual_languages, "spanish"]
     assert drafted["work_source_quotes"] == {role["id"]: EVIDENCE}
     assert {fact["text"] for fact in first["facts"]} == {
         "Work: Staff Engineer · Example Company", *role["responsibilities"],
