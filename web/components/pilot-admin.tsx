@@ -36,7 +36,7 @@ type PendingInvitation = { email: string; approved_at: string | null };
 type AdminOverview = {
   workspaces: Workspace[];
   workspace_limit: number | null;
-  invitations?: (PendingInvitation & { email_sent_at: string | null })[];
+  invitations?: (PendingInvitation & { email_sent_at: string | null; source?: string | null })[];
   invite_requests?: { email: string; requested_at: string; source?: string | null }[];
   providers: { openai: Usage; exa: Usage };
 };
@@ -641,7 +641,7 @@ export function PilotAdmin() {
                 </p>
               )}
               <ul className="pilot-invite-list">
-                {invitations.map(({ email, approved_at, email_sent_at }) => {
+                {invitations.map(({ email, approved_at, email_sent_at, source }) => {
                   const isSending = sendingEmails.includes(email);
                   const isCanceling = cancelingEmails.includes(email);
                   const busy = isSending || isCanceling;
@@ -651,6 +651,7 @@ export function PilotAdmin() {
                       <div>
                         <span>{email}</span>
                         <small>{email_sent_at ? 'Email sent' : 'Email not sent'}</small>
+                        {source && <small>Source: {source}</small>}
                       </div>
                       <div className="pilot-invite-actions" data-pending-action={busy || undefined}>
                         {!data.at_capacity && (

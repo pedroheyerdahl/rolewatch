@@ -303,8 +303,9 @@ def record_invite_request(email: str, source: str | None = None):
         source = None
     with db() as conn:
         conn.execute("""
-            INSERT INTO rolewatch_control.invite_requests (email, source) VALUES (%s, %s)
-            ON CONFLICT DO NOTHING
+            INSERT INTO rolewatch_control.invite_requests AS saved (email, source) VALUES (%s, %s)
+            ON CONFLICT (email) DO UPDATE SET source=EXCLUDED.source
+            WHERE saved.source IS NULL AND EXCLUDED.source IS NOT NULL
         """, (email, source))
 
 

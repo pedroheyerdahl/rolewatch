@@ -58,7 +58,7 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
     assert [row["email"] for row in overview["invitations"]] == ["legacy@example.test", "new.user@example.test"]
     assert pilot_client.get("/api/session", headers=newcomer).status_code == 200
     assert pilot_client.get(workspaces, headers=alice).json()["invitations"] == [
-        {"email": "legacy@example.test", "approved_at": None, "email_sent_at": None},
+        {"email": "legacy@example.test", "approved_at": None, "email_sent_at": None, "source": None},
     ]
     assert pilot_client.post(path, headers=alice, json=invite).json()["status"] == "already_joined"
     changed_email = token("user_new", "changed@example.test")
@@ -88,11 +88,31 @@ def test_admin_sees_first_invite_source_before_and_after_joining(pilot_client, t
     }
 
     store.allow_workspace_email("new@example.test")
+    pending = pilot_client.get(overview, headers=admin).json()["invitations"]
+    assert [(row["email"], row.get("source")) for row in pending] == [
+        ("new@example.test", "linkedin"),
+    ]
     assert pilot_client.get("/api/session", headers=newcomer).status_code == 200
     rows = pilot_client.get(overview, headers=admin).json()["workspaces"]
     assert {row["auth_subject"]: row["invite_source"] for row in rows} == {
         "user_new": "linkedin", "user_alice": None,
     }
+
+
+def test_tagged_retry_adds_source_to_an_untagged_invite_request(pilot_client):
+    requests = "/internal/invite-requests"
+    email = "retry@example.test"
+    assert pilot_client.post(requests, json={"email": email}).status_code == 201
+    with store.db() as conn:
+        original = conn.execute(
+            "SELECT requested_at FROM rolewatch_control.invite_requests WHERE email=%s", (email,),
+        ).fetchone()
+    assert pilot_client.post(requests, json={"email": email, "source": "community"}).status_code == 201
+    with store.db() as conn:
+        saved = conn.execute(
+            "SELECT requested_at, source FROM rolewatch_control.invite_requests WHERE email=%s", (email,),
+        ).fetchone()
+    assert saved == {"requested_at": original["requested_at"], "source": "community"}
 
 
 def test_existing_only_sign_in_leaves_an_invitation_pending(pilot_client, token):

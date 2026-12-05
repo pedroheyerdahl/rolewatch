@@ -526,8 +526,7 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
 });
 
 async function submitInviteRequest(page: Page, email: string) {
-  await page.goto('/sign-in');
-  await page.getByRole('link', { name: 'Request an invite' }).click();
+  await page.goto('/sign-in?request=invite&utm_source=community');
   await page.getByRole('textbox', { name: 'Email address' }).fill(email);
   await page.getByRole('button', { name: 'Submit request' }).click();
   await expect(page.getByRole('status')).toContainText('Request received.');
@@ -558,6 +557,9 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
   await expect(pending.getByText(email, { exact: true })).toBeVisible();
   await expect(pending.getByRole('listitem').filter({ hasText: email })).toContainText(
     'Email sent',
+  );
+  await expect(pending.getByRole('listitem').filter({ hasText: email })).toContainText(
+    'Source: community',
   );
   await expect(pending.getByRole('button', { name: 'Copy invite link' })).toHaveCount(0);
 });

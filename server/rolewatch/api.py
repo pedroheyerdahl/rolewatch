@@ -905,7 +905,9 @@ def admin_workspaces(request: Request):
                      ) latest) AS latest_search
             """).format(schema)).fetchone())
         pending_invitations = conn.execute("""
-            SELECT i.email, i.approved_at, i.email_sent_at FROM rolewatch_control.invitations i
+            SELECT i.email, i.approved_at, i.email_sent_at, r.source
+            FROM rolewatch_control.invitations i
+            LEFT JOIN rolewatch_control.invite_requests r USING (email)
             WHERE i.accepted_by IS NULL AND NOT EXISTS (
                 SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=i.email
             ) ORDER BY i.email
