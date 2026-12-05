@@ -1,5 +1,5 @@
 {
-  "version": "screening-v2",
+  "version": "screening-v5",
   "profiles": {
     "remote": {
       "criteria": {
@@ -390,6 +390,18 @@
       }
     },
     {
+      "id": "remote-with-quarterly-travel",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "description": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality. We work remotely. Everyone must travel to a company hub for a planning week once a quarter. We cover travel and lodging."
+      },
+      "expected": {
+        "outcome": "visible",
+        "location_scope": "unknown"
+      }
+    },
+    {
       "id": "advertised-worksite-only",
       "profile": "remote",
       "posting": {
@@ -443,7 +455,7 @@
       },
       "expected": {
         "outcome": "visible",
-        "location_scope": "eligible"
+        "location_scope": "unknown"
       }
     },
     {
@@ -630,6 +642,18 @@
       "posting": {
         "title": "Data Platform Engineer",
         "description": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality. Applicants may work fully remotely from any country, including Brazil.\nEngineer Level 2: USD 60000 - 100000 GBP per year"
+      },
+      "expected": {
+        "outcome": "visible",
+        "pay_fit": "unknown"
+      }
+    },
+    {
+      "id": "mixed-currency-unlabelled-range",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "description": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality. Applicants may work fully remotely from any country, including Brazil.\nBase salary is USD 60000 - GBP 100000 per year."
       },
       "expected": {
         "outcome": "visible",
@@ -840,7 +864,8 @@
         "screening_criterion": "employment_type",
         "evidence": [
           [
-            "internship only"
+            "internship only",
+            "We do not offer employee or contractor positions for this opening"
           ]
         ]
       }

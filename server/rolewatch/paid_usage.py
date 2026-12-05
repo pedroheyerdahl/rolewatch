@@ -14,7 +14,7 @@ from langchain_core.messages.ai import UsageMetadata
 from openai import ContentFilterFinishReasonError
 from psycopg import sql
 
-from .config import open_signup_cap, provider_call_limit
+from .config import ai_engine, open_signup_cap, provider_call_limit
 from .store import WorkspaceBlocked, current_workspace_id, db
 from .telemetry import event
 
@@ -121,6 +121,8 @@ def structured_model(name, schema, prompt, *, timeout=35, include_raw=False, rea
 
 
 def invoke_openai(model, prompt: str, payload: str | dict):
+    if ai_engine() != "openai":
+        raise RuntimeError("Direct OpenAI requests are disabled in Jev mode.")
     content = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     messages = [("system", prompt), ("human", content)]
     call = reserve_call("openai")

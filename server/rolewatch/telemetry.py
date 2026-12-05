@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 ERROR_DETAIL_LIMIT = 250
 # Stable reason codes shared by telemetry and Search runs.
 OPENAI_QUOTA_ERROR = 'openai_billing'
+JEV_QUOTA_ERROR = 'jev_billing'
 EXA_QUOTA_ERROR = 'exa_billing'
 
 _context = ContextVar('telemetry_context', default={})
@@ -66,10 +67,11 @@ def classify_failure(exc):
     from openai import APIConnectionError, APIStatusError
     from psycopg import Error as DatabaseError
     status = getattr(exc, 'status_code', getattr(exc, 'code', None))
-    if isinstance(exc, APIStatusError) and exc.code in ('insufficient_quota', 'billing_hard_limit_reached'):
+    if isinstance(exc, APIStatusError) and exc.code in ('insufficient_quota', 'billing_hard_limit_reached', 'credit_balance_exhausted'):
         return OPENAI_QUOTA_ERROR
-    if status == 402 and isinstance(exc, HTTPError) and urlsplit(exc.url).hostname == 'api.exa.ai':
-        return EXA_QUOTA_ERROR
+    if status == 402 and isinstance(exc, HTTPError):
+        if reason := {'api.exa.ai': EXA_QUOTA_ERROR, 'ai-gateway.vercel.sh': JEV_QUOTA_ERROR}.get(urlsplit(exc.url).hostname):
+            return reason
     if status == 429:
         return 'rate_limited'
     if status in (401, 403):
@@ -94,6 +96,7 @@ def classify_failure(exc):
 def source_failure_category(reason):
     return {
         OPENAI_QUOTA_ERROR: OPENAI_QUOTA_ERROR,
+        JEV_QUOTA_ERROR: JEV_QUOTA_ERROR,
         EXA_QUOTA_ERROR: EXA_QUOTA_ERROR,
         'rate_limited': 'rate_limited',
         'authentication_failed': 'blocked',

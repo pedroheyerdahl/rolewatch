@@ -16,8 +16,15 @@ from rolewatch.store import add_source, digest, enqueue_run, posting_id, profile
 from tests.search_fixtures import LEADS, POSTING, employer_pages, queue_discovery_leads, verify_discovery_leads, start_search
 
 
-def test_hacker_news_lead_retries_after_a_transient_board_failure(search_connections, monkeypatch, conn):
-    monkeypatch.delenv("EXA_API_KEY", raising=False)
+@pytest.mark.parametrize("engine", ["openai", "jev"])
+def test_hacker_news_lead_retries_after_a_transient_board_failure(search_connections, monkeypatch, conn, engine):
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", engine)
+    if engine == "jev":
+        monkeypatch.setenv("EXA_API_KEY", "fixture")
+        monkeypatch.setattr(jobgether, "candidates", lambda _: ([], []))
+        monkeypatch.setattr(discovery, "run_search_agent", lambda *_: pytest.fail("Direct OpenAI search planner"))
+    else:
+        monkeypatch.delenv("EXA_API_KEY", raising=False)
     url = "https://jobs.ashbyhq.com/retry-fixture/req"
     posting = {"key": "ashby:api.ashbyhq.com:retry-fixture:req", "title": "AI Engineer", "company": "Retry",
                "url": url, "location": "Brazil remote", "description": "Own agent workflows.",

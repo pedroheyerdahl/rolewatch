@@ -72,8 +72,13 @@ export type JobDetail = JobRow & {
   } | null;
 };
 export type ScreeningBudgetReason =
-  'account_screening' | 'account_openai' | 'shared_openai' | 'unknown';
-type BillingIssue = 'exa_billing' | 'openai_billing';
+  | 'account_screening'
+  | 'account_openai'
+  | 'shared_openai'
+  | 'account_jev'
+  | 'shared_jev'
+  | 'unknown';
+type BillingIssue = 'exa_billing' | 'openai_billing' | 'jev_billing';
 
 export type Run = {
   id: string;
@@ -122,6 +127,8 @@ export type RunSummary = {
   active_run_id: string | null;
   onboarding?: OnboardingStatus;
   screening_billing_blocked?: boolean;
+  screening_billing_issue?: BillingIssue | null;
+  ai_engine?: 'openai' | 'jev';
   watching: boolean;
   polling: boolean;
   inbox_revision: string;

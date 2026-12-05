@@ -304,9 +304,11 @@ def work_option_evidence(option, sources, description):
         return proof
     if option.status == "excluded":
         # Only structured applicant geography can rule out a country without a posting quote.
+        quoted_lines = option.quote.splitlines()
         for row in sources[0].get("source_facts", {}).get("applicant_locations", []):
             value = row["value"]
-            if option.quote == value or isinstance(value, dict) and option.quote in value.values():
+            values = value.values() if isinstance(value, dict) else (value,)
+            if any(part in quoted_lines for part in values):
                 return proof
     return None
 
@@ -329,9 +331,6 @@ def eligibility_result(card, eligibility, criteria, sources, description, *, con
         remote, remote_proof = "eligible", confirmed_location.get("remote_evidence")
     elif residence and (eligible := next((proof for option, proof in eligible_options if option.status == "eligible"), None)):
         remote, remote_proof = "eligible", eligible
-    elif residence and universal_exclusion:
-        remote, remote_proof = "excluded", universal_exclusion
-        conflict_proofs = [remote_proof]
     elif not any(option.status == "unknown" for option, _ in matching):
         blocked = [(option, proof) for option, proof in matching
                    if option.status == "unavailable" or (residence and option.status == "excluded")]
@@ -340,6 +339,9 @@ def eligibility_result(card, eligibility, criteria, sources, description, *, con
             conflict_proofs = [proof for _, proof in blocked]
             remote = "excluded"
             remote_proof = next((proof for option, proof in blocked if option.status == "excluded"), conflict_proofs[0])
+    if remote == "unknown" and residence and universal_exclusion:
+        remote, remote_proof = "excluded", universal_exclusion
+        conflict_proofs = [remote_proof]
 
     data = {**card, "location_scope": remote}
     if remote_proof:
@@ -781,12 +783,19 @@ For each arrangement, tie the quoted hiring area to that exact mode and opening.
 applicant location establishes hiring geography. A worksite, office, pay market, or time-zone
 window alone leaves the hiring boundary unknown. A company-wide remote perk is context.
 Use eligible when the terms cover the residence country and excluded when all variants of
-that mode explicitly rule it out. Use unavailable only when the description expressly rules out
+that mode explicitly rule it out. When the terms require living in a particular city or state
+within the residence country, use unknown unless the candidate's location meets that requirement.
+Use unavailable only when the description expressly rules out
 the mode, such as mandatory days in the office for remote. A hybrid label alone establishes
 neither an exclusive arrangement nor a hiring boundary. Use unknown when scope is unclear.
-Use a null arrangement only for a hiring boundary that applies to all options, or to report a
-supported option when all arrangements are allowed. Consider every option before
-reporting a role-wide exclusion. Use exact posting or first-party hiring evidence for this role."""
+Use a null arrangement only when the cited hiring terms apply to the opening regardless of
+arrangement. If separate terms block every allowed mode, report each under its own mode so the
+application can combine their evidence. Use exact posting or first-party hiring evidence for this role."""
+
+LOCAL_PAYROLL_RULE = """The posting explicitly requires employment on local payroll to work from
+residence_country. Look for exclusive local payroll or an equivalent employment-only requirement
+in that country. A contractor or other hiring option available from residence_country defeats this
+conflict. Full-time hours, an office, or an optional local payroll arrangement are insufficient."""
 
 ELIGIBILITY_PROMPT = f"""Assess where this exact opening can be worked.
 {WORK_OPTIONS_RULES}
@@ -901,12 +910,9 @@ be compared. Check every rule in requirement_checks independently, even when fit
 or another part of the posting conflicts. Return each established conflict in
 requirement_conflicts using its key and an exact posting quote. Evaluate requirements
 in the context of the actual work options.
-For a search brief with exclude_local_payroll enabled, use local_payroll_quote only
-if the opening explicitly requires employment on local payroll in residence_country
-and gives no other hiring arrangement available there. Full-time hours, employer
-location, benefits, and a payroll option alongside an available contractor option
-do not qualify.
-Copy the exact text that establishes this requirement. Otherwise use null.
+For a search brief with exclude_local_payroll enabled, apply this rule to local_payroll_quote:
+{LOCAL_PAYROLL_RULE}
+Copy the exact passage establishing the mandate. Otherwise use null.
 
 Use needs_review with one profile_question only when
 the target work is supported by profile evidence and a single unanswered mandatory

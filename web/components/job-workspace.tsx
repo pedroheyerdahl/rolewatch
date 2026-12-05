@@ -103,6 +103,21 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const inInbox = queue === 'review';
   const applicationView = queue === 'applications';
   const searchParams = useSearchParams();
+  const runView = queue === 'review' || queue === 'screened_out' ? queue : null;
+  const summaryQuery = useQuery({
+    ...(runView === 'review'
+      ? apiQuery<RunSummary>('runs/latest?include_onboarding=true', ['run-latest', 'onboarding'])
+      : apiQuery<RunSummary>('runs/latest', ['run-latest'])),
+    enabled: !!runView,
+    subscribed: !!runView,
+    refetchInterval: ({ state }) =>
+      state.data?.polling
+        ? ACTIVE_RUN_POLL_MS
+        : runView === 'review' || state.data?.watching
+          ? IDLE_RUN_POLL_MS
+          : false,
+  });
+  const runSummary = summaryQuery.data;
   const requestedDays = searchParams.get('days');
   const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
   const filters = {
@@ -117,7 +132,10 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       ),
   };
   const q = searchParams.get('q') || '';
-  const sort = searchParams.get('sort') === 'newest' ? 'newest' : 'recommended';
+  const defaultSort = runSummary?.ai_engine === 'jev' ? 'newest' : 'recommended';
+  const requestedSort = searchParams.get('sort');
+  const sort =
+    requestedSort === 'newest' || requestedSort === 'recommended' ? requestedSort : defaultSort;
   const requestedPay = searchParams.get('pay');
   const pay = requestedPay === 'published' || requestedPay === 'undisclosed' ? requestedPay : '';
   const eligibility = searchParams.get('eligibility') || '';
@@ -161,21 +179,6 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     },
     [queryClient],
   );
-  const runView = queue === 'review' || queue === 'screened_out' ? queue : null;
-  const summaryQuery = useQuery({
-    ...(runView === 'review'
-      ? apiQuery<RunSummary>('runs/latest?include_onboarding=true', ['run-latest', 'onboarding'])
-      : apiQuery<RunSummary>('runs/latest', ['run-latest'])),
-    enabled: !!runView,
-    subscribed: !!runView,
-    refetchInterval: ({ state }) =>
-      state.data?.polling
-        ? ACTIVE_RUN_POLL_MS
-        : runView === 'review' || state.data?.watching
-          ? IDLE_RUN_POLL_MS
-          : false,
-  });
-  const runSummary = summaryQuery.data;
   const watching = !!runView && !!runSummary?.watching;
   const inboxRevision = runSummary?.inbox_revision;
   const browseQueryKey = ['jobs', 'browse', jobsQuery, String(page)];
@@ -534,7 +537,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     window.history.pushState(null, '', href);
   }
 
-  const clearFiltersUrl = sort === 'newest' ? `${jobView.href}?sort=newest` : jobView.href;
+  const clearFiltersUrl = sort === defaultSort ? jobView.href : `${jobView.href}?sort=${sort}`;
   const clearFilters: LinkProps['onNavigate'] = (event) => {
     event.preventDefault();
     focusSearchAfterClear.current = true;
@@ -666,8 +669,9 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       {runView === 'review' && runSummary?.screening_billing_blocked && (
         <WorkspaceNotice isError>
           <span>
-            OpenAI billing paused screening. Your queued jobs are saved.{' '}
-            <Link href="/runs">View Search runs</Link> to resume after billing is restored.
+            {runSummary.screening_billing_issue === 'jev_billing' ? 'Jev' : 'OpenAI'} billing paused
+            screening. Your queued jobs are saved. <Link href="/runs">View Search runs</Link> to
+            resume after billing is restored.
           </span>
         </WorkspaceNotice>
       )}

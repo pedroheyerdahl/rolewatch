@@ -33,6 +33,9 @@ def _quoted_maximum(quote, currency):
         marker += "|" + _CURRENCY_MARKERS[currency]
     if not re.search(marker, quote, re.I):
         return None
+    if any(code != currency and re.search(rf"\b{code}\b|{aliases}", quote, re.I)
+           for code, aliases in _CURRENCY_MARKERS.items()):
+        return None
     label, separator, value = quote.partition(":")
     numbered_label = bool(separator and _PAY_AMOUNT.search(label)
                           and re.match(rf"\s*(?:{marker})\s*[$€£]?\s*\d", value, re.I))

@@ -73,6 +73,17 @@ test('Run search acknowledges the accepted request while history reloads', async
   await expect(search).toBeEnabled();
 });
 
+test('Jev mode opens All jobs and keeps Recommended available', async ({ page }) => {
+  await mockLatestRun(page, () => ({ ...runSummary(false), ai_engine: 'jev' }));
+  await mockBrowse(page, () => [pollingJob]);
+  await page.goto('/inbox');
+
+  const view = page.getByRole('combobox', { name: 'Show' });
+  await expect(view).toHaveValue('newest');
+  await view.selectOption('recommended');
+  await expect(view).toHaveValue('recommended');
+});
+
 test('Search runs polls only active work and refreshes history when an inbox update stops', async ({
   page,
 }) => {
@@ -581,6 +592,7 @@ test('Search runs picks up a scheduled search without closing the previous run',
       id: 'billing-paused',
       kind: 'live',
       phase: 'paused',
+      error: 'jev_billing',
       screening_billing_blocked: true,
       created_at: '2026-11-24T13:30:00Z',
       finished_at: null,
@@ -617,7 +629,7 @@ test('Search runs picks up a scheduled search without closing the previous run',
   const blocked = page.getByRole('region', { name: 'Search progress' }).filter({
     hasText: 'Screening blocked',
   });
-  await expect(blocked.getByText(/OpenAI billing needs attention/)).toBeVisible();
+  await expect(blocked.getByText(/Jev billing needs attention/)).toBeVisible();
   await expect(blocked.getByRole('button', { name: 'Resume screening' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run search' })).toBeDisabled();
   await expect(collectionSteps).toBeVisible();

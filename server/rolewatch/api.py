@@ -18,11 +18,11 @@ from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
-from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
+from .telemetry import EXA_QUOTA_ERROR, JEV_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, workos_config
 from .boards import watchable_board
-from .config import invite_only_enabled, model_configured, open_signup_cap, pilot_enabled, provider_call_limit, validate_pilot_limits
+from .config import ai_engine, invite_only_enabled, model_configured, open_signup_cap, pilot_enabled, provider_call_limit, validate_pilot_limits
 from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
@@ -778,7 +778,7 @@ def analyze_application_skills(days: application_stats.Days = "90"):
 
 @app.post("/api/runs", status_code=202)
 def run(request: RunRequest):
-    if not model_configured():
+    if ai_engine() == "openai" and not model_configured():
         raise HTTPException(503, "Set OPENAI_API_KEY to run a search.")
     with db() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(111917)")
@@ -818,9 +818,9 @@ def retry_inbox_update(run_id: UUID):
 RECENT_RUNS = "FROM runs WHERE kind IN ('search','live','rescreen') ORDER BY created_at DESC, id DESC"
 LATEST_SEARCH = "FROM runs r WHERE kind='search' ORDER BY created_at DESC, id DESC LIMIT 1"
 RUN_PHASE = "CASE r.state WHEN 'complete' THEN 'ready' WHEN 'running' THEN 'collecting' ELSE r.state END"
-SCREENING_BILLING_BLOCKED = f"state='paused' AND error='{OPENAI_QUOTA_ERROR}'"
+SCREENING_BILLING_BLOCKED = f"state='paused' AND error IN ('{OPENAI_QUOTA_ERROR}','{JEV_QUOTA_ERROR}')"
 RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
-    'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}') THEN error END,
+    'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}','{JEV_QUOTA_ERROR}') THEN error END,
     'category', COALESCE(category, 'failed')) ||
     CASE WHEN stage IS NOT NULL THEN jsonb_build_object('stage', stage) ELSE '{{}}'::jsonb END), '[]') FROM (
     SELECT x->>'name' AS name,issue.error,issue.category,x->>'stage' AS stage
@@ -992,14 +992,16 @@ def admin_workspaces(request: Request):
             WHERE {PENDING_INVITE_REQUEST}
             ORDER BY r.requested_at, r.email
         """).fetchall()
+    engine = ai_engine()
     return {
         "workspaces": workspaces,
         "invite_requests": invite_requests,
         "invite_only": invite_only_enabled(),
+        "ai_engine": engine,
         "workspace_limit": open_signup_cap(),
         "invitations": pending_invitations,
         "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}
-                      for provider in ("openai", "exa")},
+                      for provider in (("openai", "exa", "jev") if engine == "jev" else ("openai", "exa"))},
     }
 
 
@@ -1042,14 +1044,14 @@ def latest_run(include_onboarding: bool = False):
                    (EXISTS (SELECT FROM runs WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running'))
                     OR EXISTS (SELECT {eligible_assessments} AND (a.retry_at IS NULL OR a.retry_at<=now())))
                         AS polling,
-                   EXISTS (SELECT FROM runs WHERE %s AND kind IN ('search','live','rescreen')
-                       AND {SCREENING_BILLING_BLOCKED}) AS screening_billing_blocked
+                   (SELECT error FROM runs WHERE %s AND kind IN ('search','live','rescreen')
+                       AND {SCREENING_BILLING_BLOCKED} ORDER BY created_at DESC LIMIT 1) AS screening_billing_issue
             FROM inbox_revision i
             LEFT JOIN (SELECT id,created_at,finished_at,state,sources {RECENT_RUNS} LIMIT 1) r ON true
         """, (include_onboarding,)).fetchone()
         active_run_id = row.pop("active_run_id")
         pending_assessments = row.pop("pending_assessments")
-        billing_blocked = row.pop("screening_billing_blocked")
+        billing_issue = row.pop("screening_billing_issue")
         summary = {"active_run_id": active_run_id, "watching": bool(active_run_id or pending_assessments),
                    "polling": row.pop("polling"), "inbox_revision": row.pop("inbox_revision"),
                    "latest": row if row["created_at"] else None}
@@ -1058,7 +1060,9 @@ def latest_run(include_onboarding: bool = False):
                 SELECT r.created_at, r.finished_at, {RUN_PHASE} AS phase
                 {LATEST_SEARCH}
             """).fetchone()
-            summary["screening_billing_blocked"] = billing_blocked
+            summary["screening_billing_blocked"] = bool(billing_issue)
+            summary["screening_billing_issue"] = billing_issue
+            summary["ai_engine"] = ai_engine()
             summary["onboarding"] = inbox_onboarding(conn)
         return summary
 
@@ -1087,6 +1091,7 @@ def runs(active_only: bool = False):
     """
     budget_wait = "r.state='screening' AND a.state='queued' AND a.budget_deferred AND a.retry_at>now()"
     budget_reasons = LEGACY_SCREENING_LIMITS | {reason: reason for reason in LEGACY_SCREENING_LIMITS.values()}
+    budget_reasons.update(account_jev="account_jev", shared_jev="shared_jev")
     with db() as conn:
         return conn.execute(f"""
             SELECT r.id,r.kind,r.created_at,r.finished_at,r.seen,r.new_versions,r.error,
@@ -1324,6 +1329,9 @@ def preview_resume(text: str, filename: str):
 
 @app.post("/api/profile/resume/preview")
 async def create_resume_preview(request: Request):
+    if ai_engine() == "jev":
+        request.state.reason = "model_unconfigured"
+        raise HTTPException(503, "Résumé autofill is unavailable. Add your experience manually in Profile.")
     content_type = request.headers.get("content-type", "").split(";")[0]
     docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     if content_type not in ("application/pdf", docx, "text/plain"):

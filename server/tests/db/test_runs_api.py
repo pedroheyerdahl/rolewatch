@@ -139,19 +139,24 @@ def test_resuming_a_paused_run_with_no_remaining_assessments_closes_it(api_clien
     assert api_client.post(f"/api/runs/{run_id}/cancel").status_code == 409
 
 
-def test_screening_preserves_pending_work_and_flags_openai_billing(api_client, conn, profile):
+@pytest.mark.parametrize("reason", ["openai_billing", "jev_billing"])
+def test_screening_preserves_pending_work_and_flags_provider_billing(api_client, conn, profile, reason):
     run_id = enqueue_run(conn, "live")
     assert version_posting(conn, POSTING, profile, run_id)
     screening_runs.settle_run(conn, run_id, collected=True)
     task, = screening_runs.claim_assessments(conn)
-    response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
-    error = RateLimitError("Provider error", response=response, body={"code": "insufficient_quota"})
+    if reason == "jev_billing":
+        error = HTTPError("https://ai-gateway.vercel.sh/v1/evaluate", 402, "Provider error", {}, None)
+    else:
+        response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
+        error = RateLimitError("Provider error", response=response, body={"code": "insufficient_quota"})
     screening_runs.record_assessment_failure(conn, task, error)
 
     run, = api_client.get("/api/runs").json()
     assert run["screening_billing_blocked"] and run["phase"] == "paused"
     assert run["pending_assessments"] == 1 and run["failed_assessments"] == 0
-    assert api_client.get("/api/runs/latest?include_onboarding=true").json()["screening_billing_blocked"]
+    summary = api_client.get("/api/runs/latest?include_onboarding=true").json()
+    assert summary["screening_billing_blocked"] and summary["screening_billing_issue"] == reason
     screening_runs.recover_work(conn)
     assert screening_runs.claim_assessments(conn) == []
     assert api_client.put(f"/api/runs/{run_id}/screening", json={"paused": False}).status_code == 200

@@ -39,7 +39,8 @@ type AdminOverview = {
   workspace_limit: number | null;
   invitations?: (PendingInvitation & { email_sent_at: string | null; source?: string | null })[];
   invite_requests?: { email: string; requested_at: string; source?: string | null }[];
-  providers: { openai: Usage; exa: Usage };
+  ai_engine?: 'openai' | 'jev';
+  providers: { openai: Usage; exa: Usage; jev?: Usage };
 };
 type AdminData = AdminOverview & { at_capacity: boolean };
 
@@ -310,6 +311,9 @@ export function PilotAdmin() {
           row.auth_subject.toLowerCase().includes(query)),
     ) ?? [];
 
+  const engine = data?.ai_engine ?? 'openai';
+  const modelUsage = data?.providers[engine];
+
   return (
     <section className="pilot-admin" aria-labelledby="pilot-admin-title">
       <header className="app-toolbar pilot-admin-toolbar">
@@ -360,8 +364,8 @@ export function PilotAdmin() {
               </dd>
             </div>
             <div>
-              <dt>OpenAI calls today</dt>
-              <dd>{limit(data.providers.openai.calls, data.providers.openai.limit)}</dd>
+              <dt>{engine === 'jev' ? 'Jev' : 'OpenAI'} calls today</dt>
+              <dd>{modelUsage ? limit(modelUsage.calls, modelUsage.limit) : '—'}</dd>
             </div>
             <div>
               <dt>Exa calls today</dt>

@@ -431,7 +431,6 @@ def test_search_preserves_review_acceptance_and_application_history(disposable_d
 
         with monkeypatch.context() as old:
             old.setattr(store, "POLICY", "previous-policy")
-            old.setattr(worker, "POLICY", store.POLICY)
             search = client.post("/api/runs", json={"kind": "search"})
             assert search.status_code == 202
             run_id = search.json()["id"]

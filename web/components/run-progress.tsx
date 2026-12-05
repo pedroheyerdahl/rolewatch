@@ -16,12 +16,15 @@ const sourceFailureLabels = {
 const billingLabels = {
   exa_billing: 'Exa billing needs attention',
   openai_billing: 'OpenAI billing needs attention',
+  jev_billing: 'Jev billing needs attention',
 } as const;
 
 const budgetLabels = {
   account_screening: 'Daily screening limit reached',
   account_openai: 'Your OpenAI allowance is used up',
   shared_openai: 'Shared OpenAI limit reached',
+  account_jev: 'Your Jev allowance is used up',
+  shared_jev: 'Shared Jev limit reached',
   unknown: 'Daily limit reached',
 } satisfies Record<ScreeningBudgetReason, string>;
 
@@ -85,12 +88,15 @@ export function RunProgress({
   const failures = new Map<string, number>();
   const notices = new Set<string>();
   if (run.phase === 'cancelled' && run.error) notices.add(run.error);
-  if (run.screening_billing_blocked) notices.add(billingLabels.openai_billing);
+  if (run.screening_billing_blocked)
+    notices.add(
+      run.error === 'jev_billing' ? billingLabels.jev_billing : billingLabels.openai_billing,
+    );
   let hasSourceBilling = false;
   let hasAssessmentBilling = false;
   let hasBoardLimit = false;
   for (const { category, stage } of run.source_failures) {
-    if (category === 'exa_billing' || category === 'openai_billing') {
+    if (category === 'exa_billing' || category === 'openai_billing' || category === 'jev_billing') {
       if (stage === 'screening') hasAssessmentBilling = true;
       else hasSourceBilling = true;
       notices.add(billingLabels[category]);
@@ -183,7 +189,7 @@ export function RunProgress({
             )}
             {run.screening_billing_blocked && (
               <p className="search-outcomes">
-                Pending jobs are saved. Select Resume screening once OpenAI billing is restored.
+                Pending jobs are saved. Select Resume screening once billing is restored.
               </p>
             )}
             {resumesAt && (

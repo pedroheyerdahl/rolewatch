@@ -631,6 +631,48 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
+def test_jev_only_search_queues_and_screens_without_openai(api_client, conn, monkeypatch, search_connections):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+
+    from rolewatch import graph, jev, store
+
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
+    monkeypatch.setattr(graph, "invoke_openai", lambda *_: pytest.fail("Direct OpenAI screening"))
+    assert api_client.put("/api/criteria", json={"residence": "BR", "skills": ["Build data systems"]}).status_code == 200
+    response = api_client.post("/api/runs", json={"kind": "search"})
+    assert response.status_code == 202
+    run = response.json()["id"]
+    assert version_posting(conn, POSTING, store.profile_data(conn), run)
+    conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
+    job_id = posting_id(POSTING)
+    record_presence(conn, "fixture-jev", [job_id])
+
+    def respond(request, _timeout):
+        assert request.get_header("Authorization") == "Bearer fixture"
+        payload = json.loads(request.data)
+        assert json.loads(payload["state"])["residence_country"] == "Brazil"
+        return json.dumps({"answers": {
+            name: {"probability": 0} if question["type"] == "boolean" else {
+                "choice": choice, "probabilities": {option: float(option == choice) for option in question["criteria"]},
+            }
+            for name, question in payload["questions"].items()
+            for choice in ["no_evidence" if "no_evidence" in question.get("criteria", {}) else "ambiguous"]
+        }})
+
+    monkeypatch.setattr(jev, "read_response", respond)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert worker.work_once(pool)
+
+    opening, = api_client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
+    assert (opening["id"], opening["outcome"]) == (job_id, "needs_review")
+    saved = conn.execute("SELECT input,result FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
+    assert saved["input"]["policy"] == store.screening_policy()
+    assert saved["result"]["screening_model"] == jev.MODEL
+
+
 def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(monkeypatch, conn, profile):
     from rolewatch import graph
     from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
@@ -1465,6 +1507,10 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     def respond(request, _timeout):
         payload = json.loads(request.data)
         state = json.loads(payload["state"])
+        if "restrictions" in state:
+            assert all(finding["quote"] in (remote, hybrid_canada, onsite_unavailable)
+                       for finding in state["restrictions"].values())
+            return json.dumps({"answers": {name: {"probability": 0} for name in payload["questions"]}})
         saved = state["search_criteria"]
         assert {k: saved[k] for k in ("authorized", "employment_types", "avoid_required_duties")} == {
             "authorized": ["CA"], "employment_types": ["contract"], "avoid_required_duties": ["on-call"],

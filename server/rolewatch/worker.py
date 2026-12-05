@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from heapq import nsmallest
+from http.client import HTTPException
+from itertools import batched
 from uuid import UUID
 
 from openai import APIError
@@ -16,10 +18,10 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import screening_runs
+from . import jev, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import SEARCH_MODEL, admin_subject, model_configured, pilot_enabled, validate_pilot_limits
+from .config import SEARCH_MODEL, admin_subject, ai_engine, jev_api_key, model_configured, pilot_enabled, validate_pilot_limits
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
@@ -29,12 +31,12 @@ from .paid_usage import ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, PaidUsageLim
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
-from .store import (PENDING_INVITE_REQUEST, POLICY, SCREENING_DAY, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
+from .store import (PENDING_INVITE_REQUEST, SCREENING_DAY, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
                     check_run_cancelled, connection_pool, db, digest, enqueue_run,
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_workspace_schema, reserve_screening_usage,
-                    saved_criteria, screening_profile, search_rule, version_posting, worker_ownership)
-from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
+                    saved_criteria, screening_policy, screening_profile, search_rule, version_posting, worker_ownership)
+from .telemetry import ERROR_DETAIL_LIMIT, JEV_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_WORKSPACES = 2
 SCHEDULE_CHECK_SECONDS = 5
@@ -58,7 +60,8 @@ def reserve_screening_call(assessment_version=None):
 
 
 def board_title_filter(source, brief):
-    context_key = digest([SEARCH_MODEL, TITLE_TRIAGE_PROMPT, brief])
+    use_jev = ai_engine() == "jev"
+    context_key = digest([jev.MODEL, jev.TITLE_INSTRUCTIONS, brief] if use_jev else [SEARCH_MODEL, TITLE_TRIAGE_PROMPT, brief])
     saved = source["title_triage"] or {}
     decisions = dict(saved["titles"]) if saved.get("context") == context_key else {}
     attempted = False
@@ -70,17 +73,23 @@ def board_title_filter(source, brief):
         if pending and not attempted:
             attempted = True
             try:
-                excluded = triage_titles(pending, brief)
+                if use_jev:
+                    key = jev_api_key()
+                    excluded = set()
+                    for batch in batched(pending, 32):
+                        excluded.update(jev.excluded_titles(jev.title_choices(batch, brief, key)))
+                else:
+                    excluded = triage_titles(pending, brief)
             except PaidUsageLimit as error:
                 source["triage_deferred"] = error.reason
-            except (APIError, ValueError, TimeoutError) as error:
+            except (APIError, ValueError, OSError, HTTPException) as error:
                 reason = failure_reason(error)
-                if reason == OPENAI_QUOTA_ERROR:
-                    source["triage_billing_blocked"] = True
+                if reason in (OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR):
+                    source["triage_billing_blocked"] = reason
                 event("title_triage_unavailable", level="warn", reason=reason)
             else:
                 decisions.update({title: title in excluded for title in pending})
-                if os.getenv("ROLEWATCH_JEV_SHADOW") == "1":
+                if not use_jev and os.getenv("ROLEWATCH_JEV_SHADOW") == "1":
                     # Hash order samples across the batch instead of taking an alphabetical prefix.
                     sample = nsmallest(JEV_SAMPLE_SIZE, pending, key=digest)
                     source["title_triage_sample"] = {
@@ -191,7 +200,7 @@ def source_run(run, *, tracked_board_keys=None):
                 postings = enrich_board_pay(run["id"], source, postings, skipped)
             if "title_triage_sample" in source:
                 receipt["title_triage_sample"] = source["title_triage_sample"]
-            triage_issue = OPENAI_QUOTA_ERROR if source.get("triage_billing_blocked") else source.get("triage_deferred")
+            triage_issue = source.get("triage_billing_blocked") or source.get("triage_deferred")
             if triage_issue:
                 if failure is None:
                     receipt.update(state="partial", category=triage_issue)
@@ -299,6 +308,7 @@ def process_run(run):
         verify_board_leads(run["id"])
     with stage("settle_run"):
         run_id = run["id"]
+        policy = screening_policy()
         open_assessments = f"""
             FROM jobs j JOIN assessments a ON a.job_id=j.id AND a.version=j.current_version
             WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}
@@ -314,7 +324,7 @@ def process_run(run):
                 jobs.extend(conn.execute(f"""
                     SELECT j.id {open_assessments} AND {old_policy_match}
                     ORDER BY j.id LIMIT 100
-                """, (POLICY,)).fetchall())
+                """, (policy,)).fetchall())
         job_ids = [job["id"] for job in jobs]
         for offset in range(0, len(job_ids), BOARD_WRITE_BATCH_SIZE):
             with db() as conn:
@@ -323,7 +333,7 @@ def process_run(run):
                 batch = conn.execute(f"""
                     SELECT j.posting {open_assessments} AND j.id=ANY(%s)
                       AND (a.state='cancelled' OR (%s AND {old_policy_match}))
-                """, (job_ids[offset:offset + BOARD_WRITE_BATCH_SIZE], run["kind"] == "search", POLICY)).fetchall()
+                """, (job_ids[offset:offset + BOARD_WRITE_BATCH_SIZE], run["kind"] == "search", policy)).fetchall()
                 queued = sum(version_posting(conn, job["posting"], profile, run_id) for job in batch)
                 if queued:
                     screening_runs.record_run_progress(conn, run_id, new_versions=queued)
@@ -333,15 +343,19 @@ def process_run(run):
 
 
 def process_assessment(task, graph):
-    output = graph.invoke({"input": task["input"]})
-    data = screening_result(output)
-    for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
-        if key in output:
-            data[key] = output[key]
+    if ai_engine() == "jev":
+        saved = task["input"]
+        data = jev.assess_posting(saved["posting"], saved["profile"], jev_api_key())
+        data.setdefault("screening_stage", "assessment")
+        data["screening_model"] = jev.MODEL
+        issues = ()
+    else:
+        output = graph.invoke({"input": task["input"]})
+        data = screening_result(output)
+        data.update({key: output[key] for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens") if key in output})
+        issues = output.get("screening_issues", ())
     with db() as conn:
-        screening_runs.record_assessment_result(
-            conn, task, data, issues=output.get("screening_issues", ()),
-        )
+        screening_runs.record_assessment_result(conn, task, data, issues=issues)
 
 
 def assess(task, graph):
@@ -617,7 +631,10 @@ class PilotDispatcher:
 
 
 def main():
-    if not model_configured():
+    if ai_engine() == "jev":
+        if not jev_api_key():
+            raise SystemExit("Set AI_GATEWAY_API_KEY to start the Rolewatch worker in Jev mode.")
+    elif not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
     hosted = pilot_enabled()
     if hosted:

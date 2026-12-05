@@ -3,7 +3,72 @@ from urllib.error import HTTPError
 
 import pytest
 
-from rolewatch import jev, worker
+from rolewatch import jev, paid_usage, worker
+
+
+def test_jev_mode_blocks_direct_openai_and_can_be_reversed(monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
+    monkeypatch.setenv("OPENAI_API_KEY", "retained-key")
+    monkeypatch.setattr(paid_usage, "reserve_call", lambda _: pytest.fail("Unexpected OpenAI reservation"))
+    with pytest.raises(RuntimeError, match="Direct OpenAI requests are disabled"):
+        paid_usage.invoke_openai(None, "Prompt", "Payload")
+
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "openai")
+    monkeypatch.setattr(paid_usage, "reserve_call", lambda _: None)
+
+    class Model:
+        def invoke(self, messages):
+            return messages[-1]
+
+    assert paid_usage.invoke_openai(Model(), "Prompt", "Payload") == ("human", "Payload")
+
+
+def test_jev_mode_uses_jev_for_watched_titles(monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
+    monkeypatch.setenv("ROLEWATCH_JEV_SHADOW", "1")
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "benchmark-key")
+    monkeypatch.setattr(worker, "triage_titles", lambda *_: pytest.fail("Direct OpenAI title triage"))
+
+    def choose(titles, brief, key):
+        assert list(titles) == ["Account Executive", "Data Engineer"]
+        assert key == "benchmark-key"
+        return {"Account Executive": ("different_work", {"different_work": 1})}
+
+    monkeypatch.setattr(jev, "title_choices", choose)
+    source = {"title_triage": None}
+    filter_titles = worker.board_title_filter(source, {"titles": ["Data Engineer"]})
+    assert filter_titles(["Data Engineer", "Account Executive"]) == {"Account Executive"}
+    assert "title_triage_sample" not in source
+
+
+@pytest.mark.parametrize(("quote", "status", "confirmed"), [
+    ("Everyone must travel to the team meeting once a quarter.", "excluded", False),
+    ("Everyone must work from the office three days a week.", "unavailable", True),
+])
+def test_jev_checks_the_evidence_before_excluding_for_location(monkeypatch, quote, status, confirmed):
+    posting = {"title": "Data Engineer", "company": "Fixture", "url": "https://example.test/job",
+               "description": quote}
+    profile = {"criteria": {"residence": "BR", "work_arrangements": ["remote"]}}
+    reviewed = []
+
+    def evaluate(state, questions, key):
+        if "restrictions" in state:
+            reviewed.append(state["restrictions"])
+            return {name: {"probability": float(not confirmed)} for name in questions}
+        passage = next(name for name, value in state["passages"].items() if value == quote)
+        answers = {}
+        for name, question in questions.items():
+            choices = question["criteria"]
+            selection = {"option_remote": status, "option_remote_quote": passage}.get(name)
+            selection = selection or ("no_evidence" if "no_evidence" in choices else "ambiguous")
+            answers[name] = {"choice": selection, "probabilities": {choice: float(choice == selection) for choice in choices}}
+        return answers
+
+    monkeypatch.setattr(jev, "evaluate", evaluate)
+    decision = jev.assess_posting(posting, profile, "fixture")
+
+    assert reviewed == [{"option_0": {"arrangement": "remote", "quote": quote}}]
+    assert decision["outcome"] == ("excluded" if confirmed else "needs_review")
 
 
 def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):

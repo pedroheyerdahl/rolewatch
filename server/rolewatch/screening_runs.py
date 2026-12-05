@@ -9,7 +9,7 @@ from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, NO
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled,
                     enqueue_run, profile_data, save_profile, screening_call_limit, screening_profile, version_posting)
-from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
+from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, JEV_QUOTA_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
 RUN_CAN_START = "(collection_started_at IS NOT NULL OR start_deadline IS NULL OR start_deadline>clock_timestamp())"
@@ -374,11 +374,12 @@ def supersede_assessment(conn, task):
 
 def record_assessment_failure(conn, task, exc):
     _lock_assessment_run(conn, task)
-    if task['run_id'] and failure_reason(exc) == OPENAI_QUOTA_ERROR:
+    reason = failure_reason(exc)
+    if task['run_id'] and reason in (OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR):
         paused = conn.execute("""UPDATE runs SET state='paused',error=%s
             WHERE id=%s AND state IN ('screening','paused')
               AND EXISTS (SELECT FROM assessments WHERE version=%s AND state='running')""",
-                              (OPENAI_QUOTA_ERROR, task['run_id'], task['version'])).rowcount
+                              (reason, task['run_id'], task['version'])).rowcount
         if paused:
             conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=NULL
                             WHERE version=%s""", (task['version'],))
