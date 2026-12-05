@@ -91,6 +91,9 @@ attempts at 120 by default, including failed calls and confirmations. Use
 and panel digest. Rerun the baseline after changing the panel.
 
 Review new false drops, missed confirmed conflicts, and changed evidence checks.
+Each exclusion fixture lists the evidence it must cite. Every evidence group
+needs a match, and each group can list alternative excerpts. A comparison can
+report improvement only when at least one case goes from failing to passing.
 The report marks incomplete comparisons as **inconclusive** and exits with
 status 2. This includes provider failures and exhausted call budgets. A completed
 paid run is advisory. Use the case IDs to inspect disagreements and add verified

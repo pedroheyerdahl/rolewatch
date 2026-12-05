@@ -159,6 +159,7 @@ def test_fixture_cli_reports_partial_comparisons_as_inconclusive(monkeypatch, tm
     assert candidate["evaluation"]["verdict"] == "inconclusive"
     assert candidate["evaluation"]["model_attempts"] == 1
     assert candidate["items"][1]["error"] == "call_budget_exhausted"
+    assert set(candidate["comparison"]["summary"]) == {"case_count", "comparable", "unavailable", "by_status"}
     assert "1/2" in markdown.read_text()
 
     fixture.write_text(fixture.read_text().replace("test-v1", "test-v2"))
@@ -181,6 +182,36 @@ def test_fixture_comparison_flags_a_new_false_drop_even_when_a_conflict_is_fixed
     assert score["verdict"] == "regressed"
     assert score["new_false_drops"] == ["keep"]
     assert score["fixed_checks"] == [("conflict", "outcome")]
+
+
+@pytest.mark.parametrize("supported", [False, True], ids=["unrelated-duty", "hiring-restriction"])
+def test_fixture_exclusions_require_the_right_evidence(monkeypatch, supported):
+    _, panel = matcher_replay.fixture_panel(Path(__file__).parents[1] / "fixtures/screening_eval.json")
+    row = next(case for case in panel if case["version"] == "remote-us-only")
+    duty = row["input"]["posting"]["description"].split(". ", 1)[0] + "."
+    restriction = "Remote applicants must live in the United States."
+    options = []
+
+    def reply(*_):
+        return {"raw": None, "parsed": {"outcome": "needs_review", "reason": "The role matches the search brief.",
+                "primary_work": "target", "requirements_fit": "unknown", "central_duty": duty,
+                "uncertainties": [], "evidence": [], "eligibility": {"work_options": options,
+                "employer": {"country": None, "quote": None, "source": None}}}}
+
+    monkeypatch.setattr(matcher_replay, "model_configured", lambda: True)
+    monkeypatch.setattr(graph, "structured_model", lambda *_args, **_kw: object())
+    monkeypatch.setattr(graph, "invoke_openai", reply)
+    before, = matcher_replay.replay([row], max_calls=1)
+    options.append({"arrangement": "remote", "status": "excluded", "quote": restriction if supported else duty, "source": 0})
+    after, = matcher_replay.replay([row], max_calls=1)
+    assert after["current"] == "excluded"
+    baseline = matcher_replay.index_cases([before])
+    comparison = matcher_replay.compare_replays(baseline, matcher_replay.index_cases([after]))
+    score = matcher_replay.fixture_evaluation([after], baseline, comparison)
+    if supported:
+        assert score["verdict"] == "improved" and not score["failures"]
+    else:
+        assert score["verdict"] != "improved" and "evidence" in score["failures"][row["version"]]
 
 
 def test_checked_in_panel_can_use_jev_without_workspace_data(monkeypatch):

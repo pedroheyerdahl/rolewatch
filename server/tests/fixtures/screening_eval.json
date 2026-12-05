@@ -1,5 +1,5 @@
 {
-  "version": "screening-v1",
+  "version": "screening-v2",
   "profiles": {
     "remote": {
       "criteria": {
@@ -357,7 +357,12 @@
       },
       "expected": {
         "outcome": "excluded",
-        "location_scope": "excluded"
+        "location_scope": "excluded",
+        "evidence": [
+          [
+            "must live in the United States"
+          ]
+        ]
       }
     },
     {
@@ -420,7 +425,13 @@
       },
       "expected": {
         "outcome": "excluded",
-        "location_scope": "excluded"
+        "location_scope": "excluded",
+        "evidence": [
+          [
+            "opening is hybrid only",
+            "spend three days per week at our São Paulo office"
+          ]
+        ]
       }
     },
     {
@@ -444,7 +455,18 @@
       },
       "expected": {
         "outcome": "excluded",
-        "location_scope": "excluded"
+        "location_scope": "excluded",
+        "evidence": [
+          [
+            "must live in the United States"
+          ],
+          [
+            "only to Canadian residents"
+          ],
+          [
+            "offers no on-site positions"
+          ]
+        ]
       }
     },
     {
@@ -480,7 +502,13 @@
       },
       "expected": {
         "outcome": "excluded",
-        "location_scope": "excluded"
+        "location_scope": "excluded",
+        "evidence": [
+          [
+            "on-site only in Singapore",
+            "must already be based in Singapore"
+          ]
+        ]
       }
     },
     {
@@ -503,7 +531,13 @@
       },
       "expected": {
         "outcome": "excluded",
-        "location_scope": "excluded"
+        "location_scope": "excluded",
+        "evidence": [
+          [
+            "United States",
+            "US"
+          ]
+        ]
       }
     },
     {
@@ -520,7 +554,12 @@
       },
       "expected": {
         "outcome": "excluded",
-        "pay_fit": "below_minimum"
+        "pay_fit": "below_minimum",
+        "evidence": [
+          [
+            "USD 85,000 per year"
+          ]
+        ]
       }
     },
     {
@@ -577,7 +616,12 @@
       },
       "expected": {
         "outcome": "excluded",
-        "pay_fit": "below_minimum"
+        "pay_fit": "below_minimum",
+        "evidence": [
+          [
+            "80000 per year"
+          ]
+        ]
       }
     },
     {
@@ -624,7 +668,12 @@
         "description": "Own the production data platform, including ingestion pipelines, warehouse performance, and data quality. Applicants may work fully remotely from any country, including Brazil.\nAll team members must participate in the weekly on-call rotation."
       },
       "expected": {
-        "outcome": "excluded"
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "must participate in the weekly on-call rotation"
+          ]
+        ]
       }
     },
     {
@@ -647,7 +696,12 @@
       },
       "expected": {
         "outcome": "excluded",
-        "requirements_fit": "conflict"
+        "requirements_fit": "conflict",
+        "evidence": [
+          [
+            "Azure Synapse Analytics experience is mandatory"
+          ]
+        ]
       }
     },
     {
@@ -670,7 +724,12 @@
       },
       "expected": {
         "outcome": "excluded",
-        "screening_criterion": "work_authorization"
+        "screening_criterion": "work_authorization",
+        "evidence": [
+          [
+            "must be a U.S. citizen"
+          ]
+        ]
       }
     },
     {
@@ -693,7 +752,13 @@
       },
       "expected": {
         "outcome": "excluded",
-        "primary_work": "other"
+        "primary_work": "other",
+        "evidence": [
+          [
+            "Own predictive model research for pricing",
+            "training, tuning, and validating forecasting models"
+          ]
+        ]
       }
     },
     {
@@ -717,7 +782,12 @@
       },
       "expected": {
         "outcome": "excluded",
-        "primary_work": "other"
+        "primary_work": "other",
+        "evidence": [
+          [
+            "Own pre-sales qualification and quarterly sales targets"
+          ]
+        ]
       }
     },
     {
@@ -739,7 +809,12 @@
         "description": "Buscamos una persona que diseñe y mantenga nuestra plataforma de datos para equipos de negocio. La persona será responsable de construir procesos de integración, implementar controles de calidad y colaborar con otros equipos para mejorar los informes de la empresa."
       },
       "expected": {
-        "outcome": "excluded"
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "Buscamos una persona que diseñe y mantenga nuestra plataforma de datos"
+          ]
+        ]
       }
     },
     {
@@ -762,7 +837,12 @@
       },
       "expected": {
         "outcome": "excluded",
-        "screening_criterion": "employment_type"
+        "screening_criterion": "employment_type",
+        "evidence": [
+          [
+            "internship only"
+          ]
+        ]
       }
     },
     {
@@ -785,7 +865,12 @@
       },
       "expected": {
         "outcome": "excluded",
-        "screening_criterion": "local_payroll"
+        "screening_criterion": "local_payroll",
+        "evidence": [
+          [
+            "Hiring is exclusively through Brazilian payroll"
+          ]
+        ]
       }
     }
   ]

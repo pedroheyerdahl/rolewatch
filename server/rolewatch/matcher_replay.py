@@ -23,7 +23,7 @@ OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
 DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_duty", "location_scope", "work_location",
                    "remote_evidence", "employer_evidence", "role_level", "pay_fit", "requirements_fit", "review_question",
                    "primary_work", "screening_criterion"}
-EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion"}
+EXPECTED_FIELDS = {"outcome", "primary_work", "location_scope", "pay_fit", "requirements_fit", "screening_criterion", "evidence"}
 DEFAULT_CALL_LIMIT = 120
 APPLIED_STATUS_SQL = sql.SQL(", ").join(map(sql.Literal, APPLIED_STATUSES)).as_string()
 # A rejection is an employer outcome. An explicit candidate skip is negative.
@@ -216,7 +216,7 @@ def pairing_issue(baseline, candidate):
     return None
 
 
-def compare_replays(baseline, candidate):
+def compare_replays(baseline, candidate, *, include_history=True):
     items = []
     paired = []
     for version in sorted(baseline.keys() | candidate.keys()):
@@ -229,11 +229,12 @@ def compare_replays(baseline, candidate):
         items.append({"version": version, "status": status, "baseline_outcome": before["current"] if before else None,
                       "candidate_outcome": after["current"] if after else None})
     statuses = Counter(item["status"] for item in items)
-    return {"summary": {"case_count": len(items), "comparable": len(paired), "unavailable": len(items) - len(paired),
-                        "by_status": dict(statuses),
-                        "baseline": replay_summary([baseline[version] for version in paired]),
-                        "candidate": replay_summary([candidate[version] for version in paired])},
-            "items": items}
+    summary = {"case_count": len(items), "comparable": len(paired), "unavailable": len(items) - len(paired),
+               "by_status": dict(statuses)}
+    if include_history:
+        summary.update(baseline=replay_summary([baseline[version] for version in paired]),
+                       candidate=replay_summary([candidate[version] for version in paired]))
+    return {"summary": summary, "items": items}
 
 
 def fixture_panel(path):
@@ -257,8 +258,14 @@ def fixture_panel(path):
             raise ValueError(f"Case {case_id} needs a known profile and a posting title and description.")
         expected = case.get("expected")
         if (not isinstance(expected, dict) or expected.get("outcome") not in ("visible", "excluded")
-                or expected.keys() - EXPECTED_FIELDS or not all(isinstance(value, str) for value in expected.values())):
+                or expected.keys() - EXPECTED_FIELDS
+                or not all(isinstance(value, str) for field, value in expected.items() if field != "evidence")):
             raise ValueError(f"Case {case_id} needs supported expectation fields and an outcome of visible or excluded.")
+        evidence = expected.get("evidence", [])
+        if (not isinstance(evidence, list) or (expected["outcome"] == "excluded" and not evidence)
+                or not all(isinstance(group, list) and group and all(isinstance(text, str) and text.strip() for text in group)
+                           for group in evidence)):
+            raise ValueError(f"Case {case_id} needs nonempty evidence groups for an exclusion, with at least one excerpt per group.")
         posting = {"company": "Example employer", **posting, "key": case_id, "url": f"https://example.test/jobs/{case_id}"}
         rows.append({"version": case_id, "label": "consider" if expected["outcome"] == "visible" else "skip",
                      "expected": expected, "stratum": None, "input": {"posting": posting, "profile": profile}})
@@ -271,7 +278,17 @@ def fixture_score(item):
     actual = item.get("result") or {}
     screened_out = item["current"] == "excluded" or actual.get("location_scope") == "excluded"
     actual = {**actual, "outcome": "excluded" if screened_out else "visible"}
-    return {field: actual.get(field) for field, expected in item["expected"].items() if actual.get(field) != expected}
+    expected = item["expected"]
+    mismatches = {field: actual.get(field) for field, value in expected.items() if field != "evidence" and actual.get(field) != value}
+    if actual["outcome"] == expected["outcome"] and (groups := expected.get("evidence")):
+        quotes = [" ".join(evidence["quote"].casefold().split()) for evidence in actual.get("evidence", [])]
+        missing = [group for group in groups if not any(
+            re.search(rf"(?<!\w){re.escape(' '.join(excerpt.casefold().split()))}(?!\w)", quote)
+            for excerpt in group for quote in quotes
+        )]
+        if missing:
+            mismatches["evidence"] = missing
+    return mismatches
 
 
 def fixture_evaluation(items, baseline, comparison):
@@ -292,16 +309,17 @@ def fixture_evaluation(items, baseline, comparison):
     checks = {(case, field) for case, fields in failures.items() for field in fields}
     new = sorted(checks - previous_checks)
     fixed = sorted(previous_checks - checks)
+    fixed_cases = sorted(previous.keys() - failures.keys())
     new_false_drops = [case for case in false_drops if previous.get(case, {}).get("outcome") != "excluded"]
-    result.update(new_false_drops=new_false_drops, new_failed_checks=new, fixed_checks=fixed,
+    result.update(new_false_drops=new_false_drops, new_failed_checks=new, fixed_checks=fixed, fixed_cases=fixed_cases,
                   baseline_false_drops=sum(fields.get("outcome") == "excluded" for fields in previous.values()),
                   baseline_missed_conflicts=sum(fields.get("outcome") == "visible" for fields in previous.values()))
     if new_false_drops:
         result["verdict"] = "regressed"
     elif new:
-        result["verdict"] = "mixed" if fixed else "regressed"
+        result["verdict"] = "mixed" if fixed_cases else "regressed"
     else:
-        result["verdict"] = "improved" if fixed else "unchanged"
+        result["verdict"] = "improved" if fixed_cases else "unchanged"
     return result
 
 
@@ -314,6 +332,7 @@ def fixture_markdown(report, baseline):
     lines.extend(["",
              "| Measure | Cases |", "| --- | ---: |", f"| False drops | {len(score['false_drops'])} |",
              f"| Missed confirmed conflicts | {len(score['missed_conflicts'])} |",
+             f"| Cases missing expected evidence | {sum('evidence' in fields for fields in score['failures'].values())} |",
              f"| Cases failing any expectation | {len(score['failures'])} |"])
     if "new_false_drops" in score:
         lines.extend([f"| Baseline false drops | {score['baseline_false_drops']} |",
@@ -381,7 +400,7 @@ def main():
             max_calls = args.max_calls or DEFAULT_CALL_LIMIT
             with redirect_stdout(sys.stderr):
                 results = replay(rows, baseline=baseline, engine=args.engine, max_calls=max_calls)
-            comparison = compare_replays(baseline, index_cases(results)) if baseline is not None else None
+            comparison = compare_replays(baseline, index_cases(results), include_history=False) if baseline is not None else None
             report = {"panel": panel, "configuration": fixture_configuration(args.engine, max_calls),
                       "evaluation": fixture_evaluation(results, baseline, comparison), "items": results}
             if comparison is not None:
