@@ -485,7 +485,7 @@ def _publisher_domain(publisher, url):
     return registrable_domain(public_url((publisher or {}).get("homepage")) or public_url(url))
 
 
-def find_job_identity(conn, keys, *, posting, web_id, redirect_sources):
+def resolve_job_identity(conn, keys, *, posting, web_id, redirect_sources):
     rows = conn.execute(
         """SELECT id, status, url, posting->>'key' AS key, posting #> '{raw,publisher}' AS publisher
            FROM jobs WHERE duplicate_of IS NULL AND (identity_keys && %s OR id=%s)""", (keys, web_id),
@@ -516,6 +516,10 @@ def find_job_identity(conn, keys, *, posting, web_id, redirect_sources):
         rows = eligible
     match = min(rows, key=lambda row: (row["status"] not in APPLIED_STATUSES,
                                       row["status"] == "Not applied yet", row["id"]), default=None)
+    if match and match["status"] in APPLIED_STATUSES:
+        copies = sorted({row["id"] for row in rows if row["status"] == "Not applied yet"})
+        if copies:
+            reconcile_inbox_copies(conn, match["id"], copies)
     return match, blocked_web_id
 
 
@@ -523,6 +527,34 @@ def remember_identities(conn, job_id, keys):
     conn.execute("""UPDATE jobs SET identity_keys=ARRAY(
         SELECT DISTINCT unnest(COALESCE(identity_keys,'{}') || %s::text[]))
         WHERE id=%s AND (identity_keys IS NULL OR NOT identity_keys @> %s::text[])""", (keys, job_id, keys))
+
+
+def reconcile_inbox_copies(conn, applied_id, copy_ids):
+    # Lock the jobs before checking for decisions that a concurrent request could have saved.
+    statuses = {row["id"]: row["status"] for row in conn.execute(
+        "SELECT id,status FROM jobs WHERE id=ANY(%s) ORDER BY id FOR UPDATE", ([applied_id, *copy_ids],),
+    )}
+    if statuses.get(applied_id) not in APPLIED_STATUSES:
+        return
+    copies = conn.execute("""UPDATE jobs j SET duplicate_of=%s
+        WHERE j.id=ANY(%s) AND j.duplicate_of IS NULL AND j.status='Not applied yet'
+          AND j.next_action IS NULL AND j.restore_override IS NULL
+          AND NOT EXISTS (SELECT FROM application_events e WHERE e.job_id=j.id)
+          AND NOT EXISTS (SELECT FROM decision_feedback d WHERE d.job_id=j.id)
+          AND NOT EXISTS (SELECT FROM assessments a WHERE a.job_id=j.id AND a.review IS NOT NULL)
+        RETURNING j.id,j.identity_keys""", (applied_id, copy_ids)).fetchall()
+    if not copies:
+        return
+    ids = [row["id"] for row in copies]
+    remember_identities(conn, applied_id, sorted({key for row in copies for key in row["identity_keys"] or ()}))
+    conn.execute("""INSERT INTO job_sources (job_id,source_id,last_seen_at,on_board,last_check_present)
+        SELECT %s, source_id, max(last_seen_at), bool_or(on_board), bool_or(last_check_present)
+        FROM job_sources WHERE job_id=ANY(%s) GROUP BY source_id
+        ON CONFLICT (job_id,source_id) DO UPDATE SET
+            last_seen_at=GREATEST(job_sources.last_seen_at, excluded.last_seen_at),
+            on_board=job_sources.on_board OR excluded.on_board,
+            last_check_present=job_sources.last_check_present OR excluded.last_check_present""", (applied_id, ids))
+    conn.execute("UPDATE discovery_leads SET job_id=%s WHERE job_id=ANY(%s)", (applied_id, ids))
 
 
 def search_rule(conn, *, lock=False):
@@ -985,8 +1017,8 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
         # Use the schema OID to serialize identity resolution only within this workspace.
         conn.execute("SELECT pg_advisory_xact_lock(%s, current_schema()::regnamespace::oid::integer)",
                      (JOB_IDENTITY_LOCK,))
-    match, blocked_web_id = find_job_identity(conn, keys, posting=posting, web_id=web_id,
-                                              redirect_sources=redirect_sources)
+    match, blocked_web_id = resolve_job_identity(conn, keys, posting=posting, web_id=web_id,
+                                                 redirect_sources=redirect_sources)
     if blocked_web_id and not match:
         # The original URL still owns the row's key after a move.
         return None, False, "unverified"
@@ -997,6 +1029,8 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
     copy = matching_copy(conn, posting) if not match else None
     if copy and copy["id"] != native:
         if copy["status"] != "Not applied yet":
+            if copy["status"] in APPLICATION_STAGES:
+                remember_identities(conn, copy["id"], keys)
             return copy["id"], False, "tracked"
         if listed_urls is not None and copy["url"] not in listed_urls:
             queued = version_posting(conn, {**posting, "key": copy["key"]}, profile, run_id)
@@ -1083,14 +1117,19 @@ def record_presence(conn, source_id: str, job_ids: list[str], *, complete=False)
 
 def record_requisition_absences(conn, board, missing):
     keys = [posting_key(board["kind"], board["url"], req) for req in missing]
-    rows = conn.execute("""SELECT j.id,j.url,
-        (j.id=ANY(%s) OR j.identity_keys && %s OR EXISTS (
-            SELECT FROM discovery_leads prior WHERE prior.job_id=j.id
-            AND prior.board->>'url'=%s AND prior.requisition=ANY(%s))) AS linked
+    rows = conn.execute("""WITH sightings AS (
+        SELECT job_id, bool_or(requisition=ANY(%(missing)s)) AS missing,
+            bool_or(requisition<>ALL(%(missing)s) AND state IN ('verified','known')) AS other_verified
+        FROM discovery_leads WHERE board->>'url'=%(board_url)s AND job_id IS NOT NULL GROUP BY job_id
+    ) SELECT j.id,j.url,
+        (j.id=ANY(%(ids)s) OR j.identity_keys && %(keys)s OR sightings.missing) AS linked
         FROM job_sources s JOIN jobs j ON j.id=s.job_id
-        WHERE s.source_id=%s AND j.duplicate_of IS NULL AND (s.on_board OR s.last_check_present IS DISTINCT FROM false)""",
-        ([posting_id({"key": key}) for key in keys], [ats_identity_key(key) for key in keys],
-         board["url"], list(missing), board["id"]))
+        LEFT JOIN sightings ON sightings.job_id=j.id
+        WHERE s.source_id=%(source_id)s AND j.duplicate_of IS NULL
+          AND (s.on_board OR s.last_check_present IS DISTINCT FROM false)
+          AND (j.status<>ALL(%(tracked)s) OR sightings.other_verified IS NOT TRUE)""",
+        {"ids": [posting_id({"key": key}) for key in keys], "keys": [ats_identity_key(key) for key in keys],
+         "board_url": board["url"], "missing": list(missing), "source_id": board["id"], "tracked": list(APPLICATION_STAGES)})
     absent = []
     for job in rows:
         # The current link wins when a live repost replaced the original requisition.

@@ -290,22 +290,24 @@ def discovery_run(run):
     if use_exa:
         with db() as conn:
             check_run_cancelled(conn, run["id"], lock=True)
-            # Recheck previously verified pages even when their search rank drops.
-            # A failed crawl never closes a job; only an explicit closed posting does.
+            # Retry live pages even when their search rank drops. A confirmed closure retires that URL.
             rechecks = conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
                             SELECT %s, l.url, max(j.title), '', 'Open web recheck', 'pending'
                             FROM discovery_leads l
                             JOIN runs attempt ON attempt.id=l.run_id
                             LEFT JOIN jobs j ON l.board IS NULL AND j.id=l.job_id
-                              AND j.status='Not applied yet' AND j.duplicate_of IS NULL AND EXISTS
+                              AND j.status=ANY(%s) AND j.duplicate_of IS NULL AND EXISTS
                                 (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.source_id LIKE 'web:%%' AND s.on_board)
-                            WHERE l.state IN ('verified','not_listed','unverified','board_unavailable')
+                            WHERE (l.state IN ('verified','not_listed','unverified','board_unavailable')
+                                   OR (l.state='known' AND l.board IS NULL AND l.job_id IS NOT NULL))
                             AND NOT EXISTS (SELECT FROM discovery_leads current
                                 WHERE current.run_id=%s AND current.query='Open web recheck')
                             GROUP BY l.url
-                            HAVING count(j.id)>0 AND max(attempt.created_at)<=now()-interval '7 days'
+                            HAVING max(attempt.created_at) FILTER (WHERE j.id IS NOT NULL) > COALESCE(
+                                       max(attempt.created_at) FILTER (WHERE l.state='not_listed'), '-infinity')
+                               AND max(attempt.created_at)<=now()-interval '7 days'
                             ORDER BY max(attempt.created_at), l.url LIMIT 10
-                            ON CONFLICT DO NOTHING""", (run["id"], run["id"])).rowcount
+                            ON CONFLICT DO NOTHING""", (run["id"], ["Not applied yet", *APPLICATION_STAGES], run["id"])).rowcount
             if rechecks:
                 screening_runs.record_run_progress(conn, run["id"], seen=rechecks)
     discovery_leads.queue_board_rechecks(run["id"])

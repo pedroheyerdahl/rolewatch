@@ -1100,6 +1100,64 @@ def test_web_rechecks_prioritize_oldest_attempt_over_url_order(search_stack, mon
     assert calls["steps"][0]["inspections_left"] == config.DISCOVERY_MAX_INSPECTIONS - 1
 
 
+def test_search_closes_a_merged_application_after_its_employer_page_disappears(search_stack, monkeypatch, conn):
+    client, _ = search_stack
+    applied, copy = [
+        {**POSTING, "key": f"ashby:api.ashbyhq.com:{board}:exact", "url": f"https://jobs.ashbyhq.com/{board}/exact"}
+        for board in ("primary", "secondary")
+    ]
+    listings = {"primary": [applied], "secondary": [copy]}
+    monkeypatch.setattr(discovery_leads, "collect", lambda board: listings.get(board["url"].rsplit("/", 1)[-1], []))
+    verify_discovery_leads(conn, applied["url"], copy["url"])
+    path = f"/api/jobs/{posting_id(applied)}"
+    event_id = client.patch(f"{path}/application", json={"status": "Submitted"}).json()["event_id"]
+
+    web_url = "https://fixture-employer.com/jobs/engineer"
+    alternate_url = f"{web_url}/listing"
+    page = f"Fixture. Build production pipelines. [Apply now]({copy['url']})", "AI Engineer | Fixture"
+    read_open = employer_pages({web_url: page, alternate_url: page})
+    monkeypatch.setattr(discovery_leads, "get_live_pages", read_open)
+    verify_discovery_leads(conn, web_url, alternate_url)
+    listings["secondary"] = [{**copy, "application_url": applied["url"]}]
+    verify_discovery_leads(conn, copy["url"])
+    assert client.get(f"/api/jobs/{posting_id(copy)}").status_code == 404
+    assert conn.execute("SELECT job_id FROM discovery_leads WHERE url=%s", (web_url,)).fetchone() == {
+        "job_id": posting_id(applied),
+    }
+
+    def read_after_closure(urls):
+        pages = read_open(urls)
+        if web_url in urls:
+            pages[web_url] = None
+        return pages
+
+    listings.clear()
+    monkeypatch.setattr(exa, "search", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(discovery_leads, "get_live_pages", read_after_closure)
+    conn.execute("UPDATE runs SET created_at=now()-interval '9 days'")
+    first = start_search(client, conn)
+    worker.process_run(first)
+    assert {row["url"]: row["state"] for row in conn.execute(
+        "SELECT url,state FROM discovery_leads WHERE run_id=%s AND query='Open web recheck'", (first["id"],),
+    )} == {web_url: "not_listed", alternate_url: "known"}
+    assert client.get(path).json()["posting_status"] is None
+
+    recent = start_search(client, conn)
+    worker.process_run(recent)
+    assert not conn.execute("SELECT 1 FROM discovery_leads WHERE run_id=%s AND query='Open web recheck'",
+                            (recent["id"],)).fetchone()
+
+    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: dict.fromkeys(urls))
+    conn.execute("UPDATE runs SET created_at=now()-interval '8 days' WHERE id=%s", (first["id"],))
+    final = start_search(client, conn)
+    worker.process_run(final)
+    assert [row["url"] for row in conn.execute(
+        "SELECT url FROM discovery_leads WHERE run_id=%s AND query='Open web recheck'", (final["id"],),
+    )] == [alternate_url]
+    detail = client.get(path).json()
+    assert (detail["posting_status"], detail["application_event_id"]) == ("Closed", event_id)
+
+
 def test_workable_discovery_keeps_the_verified_employer_opening(search_stack, monkeypatch, conn):
     from rolewatch.collector import collect
 
