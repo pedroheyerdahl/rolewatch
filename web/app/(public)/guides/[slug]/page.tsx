@@ -24,12 +24,6 @@ const languageLabels: Record<string, string> = {
 };
 const headingAnchor = /\s+\{#([a-z0-9]+(?:-[a-z0-9]+)*)\}$/;
 
-export const dynamicParams = false;
-
-export function generateStaticParams() {
-  return readGuideTopics().flatMap(({ editions }) => editions.map(({ slug }) => ({ slug })));
-}
-
 function findEdition(slug: string) {
   for (const topic of readGuideTopics()) {
     const guide = topic.editions.find((edition) => edition.slug === slug);

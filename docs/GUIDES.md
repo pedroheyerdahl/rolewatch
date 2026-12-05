@@ -1,11 +1,12 @@
 # Publish a guide
 
-Each Markdown file in `web/content/guides/<topic>/<locale>.md` publishes one
-language edition. Create a folder for a new topic. Use a language tag such as
-`en`, `pt-BR`, or `es` for the filename. One edition is enough to publish.
+To revise an article, open its [guide file](../web/content/guides) in GitHub,
+edit it, and propose the change in a pull request. The next web build after
+merge includes the edit.
 
-Copy this into `web/content/guides/compare-remote-offers/en.md` and replace the
-example text and date with your own.
+For a new topic, copy this example to `web/content/guides/<topic>/<locale>.md`.
+For example, use `web/content/guides/compare-remote-offers/en.md` for the English
+edition. One file is enough to publish.
 
 ```markdown
 ---
@@ -25,26 +26,22 @@ Start with the written offer and check which country the employer can hire you i
 See also [how to find international remote jobs](/guides/remote-jobs-from-your-country).
 ```
 
-The title becomes the page heading. Start body sections at `##`. Use standard
-Markdown links, lists, and pipe tables. For a related guide, link to
-`/guides/<slug>` using the `slug` of the edition you want readers to open.
-Give each table a section heading. If the first column labels each row, wrap
-those labels in `**bold**` so screen readers can announce them as row headers.
-To keep a section link working when you rename its heading, end the heading
-with its existing ID, as in `## What to confirm {#before-applying}`.
+To add a translation, add a file such as `pt-BR.md` in the same folder with
+its own slug, title, description, and date. The Guides index, language links,
+and search metadata update automatically.
 
-To add a translation, put another locale file in the same topic folder. Give it
-its own translated title and description, publication date, and unique slug.
-Keep a published slug when editing an edition so existing links keep working.
-The index, language links, and search metadata update from the files.
+Link to related editions at `/guides/<slug>`. Keep published slugs and any
+existing `{#section-id}` suffixes when editing so shared links keep working.
 
-From the repository root, install dependencies and start the preview.
+## Preview locally
+
+From the repository root, install the web dependencies once, then build and
+start the app.
 
 ```sh
 npm --prefix web ci
-npm --prefix web run dev -- --port 3039
+npm --prefix web run build && npm --prefix web run start -- --port 3040
 ```
 
-Open [the guides index](http://localhost:3039/guides), follow your edition, and
-check its links. Open a normal pull request with your Markdown changes when
-the guide is ready to publish.
+Open [the guides index](http://localhost:3040/guides) and check your article.
+Stop the server and rerun the build-and-start command after an edit.

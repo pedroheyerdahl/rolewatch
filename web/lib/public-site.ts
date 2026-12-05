@@ -16,5 +16,5 @@ export function withInviteSource(path: string, value: string | string[] | undefi
   const url = URL.parse(path, siteOrigin);
   if (url?.origin !== siteOrigin) return path;
   url.searchParams.set('utm_source', source);
-  return `${url.pathname}${url.search}${url.hash}`;
+  return url.pathname.startsWith('//') ? url.href : `${url.pathname}${url.search}${url.hash}`;
 }
