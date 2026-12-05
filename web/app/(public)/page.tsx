@@ -80,7 +80,7 @@ export default async function Landing() {
                 <li>
                   <strong>Set your preferences</strong>
                   <br />
-                  Choose your target roles, work locations, and employer locations.
+                  Choose your target roles, where you live, and how you want to work.
                 </li>
                 <li>
                   <strong>Run your first search</strong>
@@ -93,7 +93,7 @@ export default async function Landing() {
               recording="setup"
               label="Rolewatch setup and first search recording"
               posterAlt="The Rolewatch résumé import screen"
-              videoLabel="PDF résumé autofill, suggested search targets, work authorization, employer headquarters, and matches in customer success and customer support"
+              videoLabel="PDF résumé autofill, suggested search targets, country of residence, remote work preferences, and matches in customer success and customer support"
             />
           </div>
         </section>
@@ -296,7 +296,7 @@ export default async function Landing() {
               recording="stats"
               label="Rolewatch Stats & Trends recording"
               posterAlt="Application flow chart showing the recorded stages and outcomes of 24 example applications"
-              videoLabel="Application outcomes, a comparison of Data Analyst and Analytics Engineer postings, and tips for building and documenting dbt and dimensional modeling skills"
+              videoLabel="Application outcomes and daily application counts, a comparison of Data Analyst and Analytics Engineer postings, and tips for building and documenting dbt and dimensional modeling skills"
             />
           </div>
         </section>
