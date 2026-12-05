@@ -29,3 +29,5 @@ LangGraph screening combines deterministic checks on structured posting facts wi
 ## Develop and verify
 
 [Local setup and tests](docs/DEVELOPMENT.md) · [Deployment and operations](docs/OPERATIONS.md)
+
+[Publish a guide](docs/GUIDES.md)

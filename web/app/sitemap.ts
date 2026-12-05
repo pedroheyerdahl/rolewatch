@@ -1,6 +1,12 @@
 import type { MetadataRoute } from 'next';
-import { brazilRemoteJobsGuide, siteOrigin } from '../lib/public-site';
+import { readGuideTopics } from '../lib/guides';
+import { guidesPath, siteOrigin } from '../lib/public-site';
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return ['/', brazilRemoteJobsGuide].map((path) => ({ url: `${siteOrigin}${path}` }));
+  const editionPaths = readGuideTopics().flatMap(({ editions }) =>
+    editions.map(({ path }) => path),
+  );
+  return ['/', guidesPath, ...editionPaths].map((path) => ({
+    url: `${siteOrigin}${path}`,
+  }));
 }
