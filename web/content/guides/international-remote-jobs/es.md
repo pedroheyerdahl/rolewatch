@@ -5,30 +5,38 @@ description: 'Aprende a identificar ofertas remotas abiertas a Latinoamérica y 
 published: 2026-12-05
 ---
 
-Puede que encuentres una oferta remota que encaje con tu experiencia y solo al postularte descubras que la empresa limita la contratación a ciertos países. Antes de llenar el formulario, revisa el campo de ubicación en la oferta original. La descripción y las preguntas del formulario pueden precisar en qué países contrata la empresa.
+Encuentras una oferta remota que encaja con tu experiencia. Empiezas a postularte y descubres que el formulario solo deja elegir estados de otro país. La empresa contrata de forma remota dentro de ese país, un detalle fácil de pasar por alto en los resultados de búsqueda. Unos minutos con el anuncio original pueden ayudarte a decidir si preparas la postulación o sigues buscando.
 
 ## Qué significan las etiquetas de ubicación {#location-examples}
 
-| Etiqueta        | Qué comprobar en la oferta                                                                                                                                                                                                                                                 |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Worldwide**   | Canonical describe el puesto como “Home based – Worldwide”. Revisa si hay excepciones por país, horarios comunes o viajes obligatorios. [Canonical: Software Engineer, Sustaining Engineering](https://canonical.com/careers/3326693/linux-engineering-open-source-remote) |
-| **LATAM-only**  | CodeRoad limita el puesto a Latinoamérica y pregunta dónde vive cada persona. Si la oferta enumera los países admitidos, comprueba si incluye el tuyo. [CodeRoad: Agentic AI Engineer](https://job-boards.greenhouse.io/coderoad/jobs/4406476009)                          |
-| **Remote - US** | Energy Solutions anuncia el puesto como remoto dentro de Estados Unidos. Si vives fuera del país, pregunta si hay excepciones antes de postularte. [Energy Solutions: Engineer I](https://job-boards.greenhouse.io/energysolutions/jobs/5265637007)                        |
+Abre la oferta original en la página de empleo de la empresa. Revisa el campo de ubicación y busca en la descripción y las primeras preguntas del formulario si hay países admitidos, franjas horarias o viajes obligatorios. Una plataforma puede mostrar una oferta como totalmente remota e indicar un estado o país donde debes vivir. [Política de Indeed sobre ubicación de puestos, en inglés](https://www.indeed.com/help/employers/articles/appropriate-use-of-location-on-indeed)
 
-_Ejemplos consultados en la fecha de la guía. Las empresas pueden actualizar o cerrar las ofertas._
+| Lo que dice la oferta           | Qué comprobar                                                                                                                    |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| **Remoto desde cualquier país** | Busca posibles excepciones por país y revisa si el equipo exige viajes u horarios específicos.                                   |
+| **Remoto dentro de una región** | Busca una lista de países admitidos. Si la oferta solo nombra la región, pregunta si la empresa contrata en el país donde vives. |
+| **Remoto dentro de un país**    | Comprueba si debes vivir allí y si la empresa limita la contratación a ciertos estados o provincias.                             |
+
+Una empresa también puede decir que el equipo trabaja desde distintos puntos de América y especificar un solo país para la vacante. Usa la ubicación que el anuncio indica para ese puesto al decidir si sigues.
 
 ## Qué confirmar antes de postularte {#before-applying}
 
-Si la oferta parece incluir tu país, comprueba en qué condiciones podrías trabajar desde allí. La propia oferta puede aclarar algunos puntos. Anota las dudas que queden para consultarlas con la persona encargada de la contratación.
+Si la oferta parece admitir personas de tu país, comprueba cómo sería trabajar desde allí. El lugar de residencia, los permisos de trabajo, el horario del equipo y el tipo de contratación pueden afectar tu decisión.
 
-**Residencia.** Confirma dónde tendrías que vivir y si la oferta exige algún permiso de trabajo.
+- **Dónde puedes vivir.** Comprueba si puedes seguir viviendo en tu país después de empezar y si el puesto exige mudarte o ir a una oficina. Si la oferta pregunta por un permiso de trabajo, lee la pregunta completa para saber de qué país habla.
+- **En qué horario trabajarías.** Averigua si el equipo espera que coincidas unas horas o que cubras un turno completo en su huso horario. Convierte esas horas a tu horario local y revisa si la diferencia cambia con el horario de verano del equipo.
+- **Cómo contrata la empresa.** Si existe la posibilidad de trabajar como empleado o como contratista, pregunta qué modalidad ofrece la empresa en tu país. Confirma el rango de remuneración, la moneda y las prestaciones que te importa comparar.
 
-**Horario.** Comprueba cuántas horas deben coincidir con las del equipo y si el turno es fijo.
+Si una duda basta para decidir, vale la pena resolverla antes de invertir tiempo en la postulación. Un mensaje breve le da a la persona que contrata una pregunta concreta.
 
-**Contratación y pago.** Pregunta cómo contrata la empresa en tu país y en qué moneda paga.
+> Hola, me interesa el puesto de [nombre del puesto]. Vivo en [país] y tengo previsto seguir trabajando desde aquí. ¿Se puede ocupar este puesto desde [país]? Si es posible, ¿cómo contrata la empresa allí?
+
+Si no encuentras a quién escribir, decide cuánto tiempo vale la pena invertir antes de tener una respuesta. Una postulación breve y precisa puede valer la pena si el trabajo encaja bien contigo. Si el proceso empieza con una evaluación larga, guarda la oferta y sigue buscando mientras intentas confirmar la ubicación.
 
 ## Dónde buscar {#search-remote}
 
-Para encontrar más puestos abiertos a candidatos de tu país, busca el nombre del puesto en inglés junto al del país o con términos como “remote LATAM” y “remote worldwide”. Empieza por los resultados que mencionen tu país o una región que lo incluya y abre la oferta en el sitio de la empresa para comprobar los detalles.
+Haz búsquedas separadas con el nombre del puesto y el del país, el de la región y términos para trabajos mundiales. Si trabajas en ingeniería de datos desde Colombia, prueba _data engineer remote Colombia_, _data engineer remote LATAM_ y _data engineer remote worldwide_. Cada búsqueda puede devolver ofertas distintas. Si la política de ubicación de una empresa te sirve, guarda su página de empleo y revisa allí las demás ofertas.
 
-Si haces esta búsqueda con frecuencia, Rolewatch puede encontrar ofertas que se ajusten a tu experiencia, ubicación y preferencias. En cada oferta, te muestra lo que indica la empresa sobre dónde puedes trabajar y qué falta por confirmar. [Conoce Rolewatch](/).
+Si un puesto parece prometedor, guarda el enlace original, la frase que indica desde dónde se puede trabajar y las preguntas pendientes. Esto te sirve si la oferta vuelve a publicarse o si hablas con la persona responsable de la contratación. Si un título sigue devolviendo el tipo de trabajo equivocado, prueba a buscar por las responsabilidades que quieres asumir. [Cómo encontrar empleos que aprovechen las habilidades que ya tienes](/guides/empleos-con-habilidades-transferibles)
+
+Rolewatch puede ayudarte cuando repites estas comprobaciones en muchas ofertas. Busca puestos según tu experiencia y tus preferencias, muestra qué respalda cada coincidencia y señala qué falta por confirmar. Puedes abrir el anuncio original y decidir si lo siguiente es postularte o hacer una pregunta. [Conoce Rolewatch](https://rolewatch.app/)

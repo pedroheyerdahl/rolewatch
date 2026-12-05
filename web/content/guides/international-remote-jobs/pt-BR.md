@@ -5,30 +5,38 @@ description: 'Veja como identificar vagas remotas abertas ao Brasil, interpretar
 published: 2026-12-05
 ---
 
-Uma vaga remota pode combinar com a sua experiência, e só na hora de preencher o formulário você descobre que a empresa contrata em determinados países. Antes de preencher seus dados, confira o campo de localização no anúncio original. Ele dá a primeira pista, e a lista de países aceitos pode aparecer na descrição da vaga ou no próprio formulário.
+Você encontra uma vaga remota que combina com sua experiência. Começa a candidatura e percebe que o formulário só deixa escolher estados de outro país. A empresa contrata remotamente dentro daquele país, um detalhe fácil de perder nos resultados da busca. Alguns minutos no anúncio original podem ajudar você a decidir se vale preparar a candidatura ou continuar procurando.
 
 ## Como ler a localização no anúncio {#location-examples}
 
-| Rótulo          | O que conferir no anúncio                                                                                                                                                                                                                                             |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Worldwide**   | A Canonical identifica a vaga como “Home based – Worldwide”. Confira possíveis exceções por país, exigências de horário e viagens. [Canonical: Software Engineer, Sustaining Engineering](https://canonical.com/careers/3326693/linux-engineering-open-source-remote) |
-| **LATAM-only**  | A CodeRoad limita a vaga à América Latina e pergunta onde a pessoa mora. Se um anúncio regional listar os países aceitos, confira se o Brasil está na lista. [CodeRoad: Agentic AI Engineer](https://job-boards.greenhouse.io/coderoad/jobs/4406476009)               |
-| **Remote - US** | A Energy Solutions anuncia a vaga como remota dentro dos Estados Unidos. Se você mora no Brasil, confirme se há alguma exceção antes de se candidatar. [Energy Solutions: Engineer I](https://job-boards.greenhouse.io/energysolutions/jobs/5265637007)               |
+Abra o anúncio na página de carreiras da empresa. Confira o campo de localização e procure na descrição e nas primeiras perguntas do formulário os países aceitos, os fusos horários e eventuais viagens obrigatórias. Uma plataforma pode marcar uma vaga como totalmente remota e ainda informar um estado ou país onde a pessoa precisa morar. [Política do Indeed sobre localização de vagas, em inglês](https://www.indeed.com/help/employers/articles/appropriate-use-of-location-on-indeed)
 
-_Exemplos consultados na data do guia. As empresas podem atualizar ou encerrar os anúncios._
+| O que aparece no anúncio        | O que conferir                                                                                                |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **Remoto no mundo todo**        | Procure restrições por país e confira se a equipe exige viagens ou horários específicos.                      |
+| **Remoto dentro de uma região** | Procure a lista de países aceitos. Se o anúncio só falar na região, pergunte se a empresa contrata no Brasil. |
+| **Remoto dentro de um país**    | Confira se é preciso morar naquele país e se a empresa limita a contratação a alguns estados ou províncias.   |
+
+Uma empresa também pode dizer que a equipe está espalhada pelas Américas e indicar um país específico para a vaga. Use a localização informada para aquela vaga ao decidir se vale seguir.
 
 ## O que confirmar antes de se candidatar {#before-applying}
 
-Se o anúncio indicar que a vaga aceita candidatos no Brasil, confira em que condições você poderia trabalhar daqui. Algumas respostas podem estar no anúncio. Leve as dúvidas que sobrarem à pessoa responsável pelo recrutamento.
+Se o anúncio indicar que é possível trabalhar do Brasil, confira como seria a rotina. Local de residência, autorização para trabalhar, horários da equipe e forma de contratação podem afetar sua decisão.
 
-**Residência.** Confirme onde você precisa morar e se a vaga exige alguma autorização de trabalho.
+- **Onde você pode morar.** Confira se pode continuar morando no Brasil depois de começar e se a vaga exige mudança ou visitas ao escritório. Se o formulário perguntar sobre autorização de trabalho, leia a pergunta inteira para saber de que país ele está falando.
+- **Em que horário você vai trabalhar.** Pergunte se a equipe precisa de algumas horas em comum ou de um turno completo no fuso dela. Converta para o seu horário local e veja se a diferença muda quando a equipe entra ou sai do horário de verão.
+- **Como a empresa contrata.** Se houver possibilidade de vínculo empregatício ou de prestação de serviços, pergunte qual modalidade a empresa oferece no Brasil. Confirme a faixa de remuneração, a moeda e os benefícios que importam na hora de comparar propostas.
 
-**Horário.** Confira quantas horas precisam coincidir com as da equipe e se o turno é fixo.
+Se uma dúvida for suficiente para você decidir, vale perguntar antes de investir em uma candidatura mais trabalhosa. Uma mensagem curta dá à pessoa responsável pelo recrutamento algo que ela consegue responder.
 
-**Contratação e pagamento.** Pergunte como a empresa contrata no Brasil e em que moeda o pagamento é feito.
+> Olá, tenho interesse na vaga de [nome do cargo]. Moro no Brasil e pretendo continuar trabalhando daqui. É possível ocupar essa vaga a partir do Brasil? Se for, como a empresa costuma contratar por aqui?
+
+Se você não encontrar um contato, decida quanto tempo vale investir antes de obter a resposta. Uma candidatura curta, com informações corretas, pode valer a pena quando a vaga combina bem com você. Se o processo começa com uma avaliação longa, salve o anúncio e siga procurando enquanto tenta confirmar a localização.
 
 ## Onde buscar {#search-remote}
 
-Para encontrar mais vagas abertas a quem mora no Brasil, combine o cargo em inglês com “remote Brazil”, “remote LATAM” ou “remote worldwide”. Comece pelos resultados que mencionam o Brasil ou uma região que inclua o país e abra o anúncio no site da empresa para conferir os detalhes.
+Faça buscas separadas pelo cargo com o nome do país, da região e com termos para vagas mundiais. Se você trabalha com engenharia de dados, teste _data engineer remote Brazil_, _data engineer remote LATAM_ e _data engineer remote worldwide_. Cada busca pode trazer anúncios diferentes. Quando encontrar uma empresa cuja política de localização funciona para você, salve a página de carreiras e confira as outras vagas diretamente por lá.
 
-Se você faz essa busca com frequência, o Rolewatch pode encontrar vagas com base na sua experiência, localização e preferências. Em cada vaga, ele mostra o que a empresa informa sobre onde você pode trabalhar e o que ainda precisa ser confirmado. [Conheça o Rolewatch](https://rolewatch.app/).
+Se uma vaga parecer promissora, guarde o link original, a frase que indica de onde você pode trabalhar e as perguntas que ficaram em aberto. Isso ajuda quando o anúncio é republicado ou quando chega a hora de conversar com a pessoa responsável pelo recrutamento. Se o mesmo título continuar trazendo o tipo errado de trabalho, experimente buscar pelas responsabilidades que você quer assumir. [Como encontrar vagas que aproveitam as habilidades que você já tem](/guides/vagas-com-habilidades-transferiveis)
+
+O Rolewatch pode ajudar quando você precisa repetir essas verificações em muitos anúncios. Ele busca vagas com base na sua experiência e nas suas preferências, mostra o que sustenta cada indicação e sinaliza o que ainda precisa ser confirmado. Você pode abrir o anúncio original e decidir se vale enviar uma candidatura ou fazer uma pergunta. [Conheça o Rolewatch](https://rolewatch.app/)
