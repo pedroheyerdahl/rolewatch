@@ -95,6 +95,8 @@ npm --prefix web run build
 
 Run `npm --prefix web run format` to apply Prettier to the frontend.
 
+### Browser checks
+
 Run Playwright against a disposable Compose instance. Set `ROLEWATCH_BROWSER_URL` to its web address (Compose defaults to port 3039). The pilot specs run when `ROLEWATCH_TEST_PILOT_URL` and `ROLEWATCH_TEST_UNCONFIGURED_URL` point to the WorkOS and unconfigured Railway fixtures used in CI.
 
 For manual testing with the WorkOS fixture, sign in with `pilot@example.test` and
@@ -105,6 +107,49 @@ cd web
 npx playwright install chromium
 ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test
 ```
+
+### Debug a browser failure
+
+Playwright writes failure traces to `web/test-results/**/trace.zip`. Open the
+failed GitHub Actions run and look under **Summary → Artifacts** for
+`playwright-failure-traces`. CI keeps the artifact for seven days.
+
+From `web/`, replace `RUN_ID` with the number at the end of the run URL.
+
+```sh
+gh run download RUN_ID --name playwright-failure-traces --dir data/ci-traces/RUN_ID
+find data/ci-traces/RUN_ID -name trace.zip
+npx playwright show-trace path/to/trace.zip
+```
+
+Open the archive for the failing test and inspect the failed action, page
+snapshot, console, and network response. If the run has no trace, check the
+browser job logs and reproduce the failing test locally with `--trace on`.
+For example, run the inbox verdict tests from `web/` to capture the desktop
+split view and the phone queue and details.
+
+```sh
+ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test tests/inbox.spec.ts --grep 'screening verdicts' --trace on
+```
+
+### Capture the inbox
+
+Use the same capture command on the baseline and each design preview. It opens
+the real app with fictional jobs and saves the desktop inbox, desktop
+Applications, phone queue, and phone details under both browser color
+preferences.
+
+```sh
+cd web
+npx playwright install chromium
+ROLEWATCH_BROWSER_URL=http://localhost:3039 node tests/capture-inbox.mjs data/inbox-review/baseline
+```
+
+Point `ROLEWATCH_BROWSER_URL` at the preview and give it a different output
+directory for each comparison. Keep the browser, viewport, and font
+environment the same across captures.
+
+### Worker and discovery checks
 
 The database suite includes a [synthetic worker replay](OBSERVABILITY.md#smoke-checks)
 that verifies saved review recovery and application history.

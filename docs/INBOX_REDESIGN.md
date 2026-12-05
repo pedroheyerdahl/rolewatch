@@ -17,7 +17,7 @@ Reuse the existing queue, job details, and CSS roles when extending them.
 
 - Capture the same fictional jobs and viewports in both themes. Include the
   long title with unknown pay and eligibility and the selected Submitted
-  application. Use the [inbox review command](../DESIGN.md#capture-the-inbox).
+  application. Use the [inbox review command](DEVELOPMENT.md#capture-the-inbox).
 - Walk through a populated inbox, an empty inbox, a details load failure, and
   a partial search. Keep the main action clear and keep evidence available.
   Check that skip, restore, mark applied, and original posting links still
