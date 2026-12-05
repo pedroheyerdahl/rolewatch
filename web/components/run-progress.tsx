@@ -304,12 +304,6 @@ export function RunProgress({
                     </div>
                   </>
                 )}
-                {run.failed_assessments > 0 && (
-                  <div>
-                    <dt>Jobs we couldn&apos;t check</dt>
-                    <dd>{run.failed_assessments}</dd>
-                  </div>
-                )}
               </dl>
               {failures.size > 0 && (
                 <>

@@ -91,7 +91,6 @@ export type Run = {
   screening_billing_blocked?: boolean;
   matches: number;
   waiting_for_review: number;
-  failed_assessments: number;
   source_checks: number;
   postings: Partial<Record<'new' | 'updated' | 'reused', number>> | null;
   source_failures: {

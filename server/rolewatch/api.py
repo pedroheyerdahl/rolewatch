@@ -1122,7 +1122,7 @@ def runs(active_only: bool = False):
                    {RUN_PHASE} AS phase, (r.kind='search' AND {RUN_BLOCKS_START}) AS blocks_search,
                    ({SCREENING_BILLING_BLOCKED}) IS TRUE AS screening_billing_blocked,
                    m.pending AS pending_assessments, m.review AS waiting_for_review,
-                   m.errors AS failed_assessments, m.matches,
+                   m.matches,
                    m.budget_deferred AS screening_budget_deferred, m.resumes_at AS screening_resumes_at,
                    m.budget_reasons AS screening_budget_reasons, %s AS screening_daily_call_limit,
                    (SELECT count(*) FROM jsonb_array_elements(r.sources) source
@@ -1143,7 +1143,6 @@ def runs(active_only: bool = False):
                      COALESCE(array_agg(DISTINCT COALESCE(%s::jsonb ->> a.error, 'unknown'))
                          FILTER (WHERE {budget_wait}), ARRAY[]::text[]) AS budget_reasons,
                      count(*) FILTER (WHERE state='review') AS review,
-                     count(*) FILTER (WHERE state='error') AS errors,
                      count(*) FILTER (WHERE {MATCH}) AS matches
               FROM assessments a
               WHERE a.run_id=r.id
