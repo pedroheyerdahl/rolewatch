@@ -70,7 +70,10 @@ def classify_failure(exc):
     status = getattr(exc, 'status_code', getattr(exc, 'code', None))
     if getattr(exc, 'reason', None) == LIFETIME_BUDGET_ERROR:
         return LIFETIME_BUDGET_ERROR
-    if isinstance(exc, APIStatusError) and exc.code in ('insufficient_quota', 'billing_hard_limit_reached', 'credit_balance_exhausted'):
+    if isinstance(exc, APIStatusError) and (
+        exc.code in ('insufficient_quota', 'billing_hard_limit_reached', 'credit_balance_exhausted')
+        or (status == 429 and 'You have no credits remaining.' in exc.message)
+    ):
         return OPENAI_QUOTA_ERROR
     if status == 402 and isinstance(exc, HTTPError):
         if reason := {'api.exa.ai': EXA_QUOTA_ERROR, 'ai-gateway.vercel.sh': JEV_QUOTA_ERROR}.get(urlsplit(exc.url).hostname):

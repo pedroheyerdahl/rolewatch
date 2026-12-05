@@ -177,16 +177,17 @@ def test_screening_billing_pause_follows_the_active_provider(api_client, conn, p
     assert version_posting(conn, POSTING, profile, run_id)
     screening_runs.settle_run(conn, run_id, collected=True)
     task, = screening_runs.claim_assessments(conn)
-    if reason == "jev_billing":
+    if engine == "jev":
         error = HTTPError("https://ai-gateway.vercel.sh/v1/evaluate", 402, "Provider error", {}, None)
     else:
         response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
-        error = RateLimitError("Provider error", response=response, body={"code": "insufficient_quota"})
+        message = "You have no credits remaining. Add credits to continue using the API."
+        error = RateLimitError(f"Error code: 429 - {message}", response=response, body={"message": message})
     screening_runs.record_assessment_failure(conn, task, error)
 
     run, = api_client.get("/api/runs").json()
     assert run["screening_billing_blocked"] and run["phase"] == "paused"
-    assert run["pending_assessments"] == 1 and run["failed_assessments"] == 0
+    assert run["pending_assessments"] == 1
     summary = api_client.get("/api/runs/latest?include_onboarding=true").json()
     assert summary["screening_billing_blocked"] and summary["screening_billing_issue"] == reason
     screening_runs.recover_work(conn)

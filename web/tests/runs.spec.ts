@@ -19,7 +19,6 @@ const searchRun = {
   new_versions: 1,
   pending_assessments: 0,
   waiting_for_review: 0,
-  failed_assessments: 0,
   source_checks: 1,
   source_failures: [],
 };
@@ -209,7 +208,6 @@ test('cancelling a screening run updates Search runs and keeps Pause visually st
     finished_at: null as Run['finished_at'],
     matches: 0,
     waiting_for_review: 0,
-    failed_assessments: 0,
     pending_assessments: 0,
     source_checks: 0,
     new_versions: 0,
@@ -257,7 +255,6 @@ test('screening shows the budget reset in local time and can be paused and resum
     finished_at: null,
     matches: 1,
     waiting_for_review: 0,
-    failed_assessments: 0,
     pending_assessments: 10153,
     source_checks: 1,
     new_versions: 10421,
@@ -342,7 +339,7 @@ test('runs explain partial results and report failed checks without employer det
           created_at: '2026-11-26T12:00:00Z',
           matches,
           waiting_for_review: 0,
-          failed_assessments: 1,
+          failed_assessments: 1, // Older API responses included this count.
           pending_assessments: 0,
           source_checks: 1,
           new_versions: 2,
@@ -412,6 +409,7 @@ test('runs explain partial results and report failed checks without employer det
   }
   await expect(featured).not.toContainText('Example Employer');
   await expect(featured).not.toContainText('Forbidden');
+  await expect(featured.getByText("Jobs we couldn't check", { exact: true })).toHaveCount(0);
   await expect(featured.getByText(/Some pay or eligibility checks could not finish/)).toBeVisible();
   await expect(featured.getByText(/next board refresh after the daily limit resets/)).toBeVisible();
   await runSummaryRow.click();

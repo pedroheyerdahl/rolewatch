@@ -103,6 +103,9 @@ def test_database_failure_logs_reason_and_hides_connection_details(monkeypatch, 
     (RateLimitError("private provider detail", response=httpx.Response(
         429, request=httpx.Request("POST", "https://api.openai.com/v1/responses")),
         body={"code": "insufficient_quota"}), None, "error", "error", "openai_billing"),
+    (RateLimitError("private provider detail", response=httpx.Response(
+        429, request=httpx.Request("POST", "https://api.openai.com/v1/responses")),
+        body={"code": "rate_limit_exceeded"}), None, "error", "error", "rate_limited"),
     (RuntimeError("Model call failed"), HTTPError("https://api.exa.ai/search?private-query", 402,
                                                 "private provider detail", {}, None),
      "error", "error", "exa_billing"),
