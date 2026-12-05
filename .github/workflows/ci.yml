@@ -13,31 +13,68 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      required_result: ${{ job.status == 'success' && steps.paths.outputs.docs_only == 'true' && 'skipped' || 'success' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check for documentation-only changes
+        id: paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # The PR checkout is the proposed merge. Compare it with the base parent.
+          if git diff --quiet --no-renames "$BASE_SHA" HEAD -- . \
+            ':(top,exclude)README.md' \
+            ':(top,glob,exclude)docs/**/*.md' \
+            ':(top,glob,exclude)docs/**/*.mmd' \
+            ':(top,glob,exclude)docs/**/*.svg' \
+            ':(top,glob,exclude)docs/**/*.webp'; then
+            echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+          fi
+
   server:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.required_result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: '0.10.9'
-      - run: uv run --locked --python 3.12 --directory server ruff check .
-      - name: Run unit tests
-        run: >-
-          uv run --locked --python 3.12 --directory server python -m pytest -q
-          tests/unit --cov=rolewatch --cov-branch --cov-report=
+      - name: Start PostgreSQL while running lint and unit tests
+        run: |
+          docker compose up -d --wait db &
+          db_start_pid=$!
+          trap 'kill "$db_start_pid" 2>/dev/null || true' EXIT
+          uv run --locked --python 3.12 --directory server ruff check .
+          uv run --locked --python 3.12 --directory server python -m pytest -q \
+            tests/unit --cov=rolewatch --cov-branch --cov-report=
+          wait "$db_start_pid"
+          trap - EXIT
       - name: Run PostgreSQL tests and report server coverage
         env:
           ROLEWATCH_TEST_DB_URL: postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch_test
         run: |
-          docker compose up -d --wait db
           docker compose exec -T db createdb -U rolewatch rolewatch_test
           uv run --locked --python 3.12 --directory server python -m pytest -q \
-            tests/db --cov=rolewatch --cov-branch --cov-append --cov-report=term-missing
+            tests/db --durations=10 --cov=rolewatch --cov-branch --cov-append --cov-report=term-missing
 
   browser:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.required_result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -53,11 +90,12 @@ jobs:
       - name: Check frontend lint and formatting
         working-directory: web
         run: |
-          npm ci --no-audit
+          npm ci --no-audit --prefer-offline
           npm run lint
           npm run format:check
           playwright_version=$(node -p "require('@playwright/test/package.json').version")
           echo "PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v${playwright_version}-noble" >> "$GITHUB_ENV"
+          echo "NPM_DOWNLOADS=$(npm config get cache)/_cacache" >> "$GITHUB_ENV"
 
       - name: Build and start the app
         # Node actions have access to the Actions cache credentials BuildKit needs.
@@ -68,7 +106,10 @@ jobs:
         with:
           script: |
             const webCache = 'type=gha,scope=browser-web';
-            const build = {cache_from: [webCache + ',timeout=15s']};
+            const build = {
+              cache_from: [webCache + ',timeout=15s'],
+              additional_contexts: {'npm-downloads': process.env.NPM_DOWNLOADS},
+            };
             if (context.eventName === 'push') {
               // Export intermediate layers so the Docker npm install can be reused.
               build.cache_to = [webCache + ',mode=max,timeout=45s,ignore-error=true'];
@@ -131,10 +172,11 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     if: always()
-    needs: [server, browser]
+    needs: [changes, server, browser]
     steps:
       - name: Require all test jobs
         env:
+          REQUIRED_RESULT: ${{ needs.changes.outputs.required_result || 'success' }}
           SERVER: ${{ needs.server.result }}
           BROWSER: ${{ needs.browser.result }}
-        run: test "$SERVER" = success && test "$BROWSER" = success
+        run: test "$SERVER" = "$REQUIRED_RESULT" && test "$BROWSER" = "$REQUIRED_RESULT"
