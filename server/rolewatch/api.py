@@ -255,8 +255,10 @@ SKIP_REASON = f"""(
     )
     ORDER BY e.id DESC LIMIT 1
 )"""
-SALARY = """CASE WHEN lower(trim(j.posting->>'salary')) NOT IN ('', 'not disclosed', 'undisclosed')
-              THEN j.posting->>'salary' END"""
+SALARY = """COALESCE(CASE WHEN lower(trim(j.posting->>'salary')) NOT IN ('', 'not disclosed', 'undisclosed')
+              THEN j.posting->>'salary' END,
+              CASE WHEN strpos(j.posting->>'description', NULLIF(a.result->>'published_pay_quote', '')) > 0
+                   THEN a.result->>'published_pay_quote' END)"""
 ASSESSED_RESULT = f"(CASE WHEN {ASSESSED} THEN a.result END)"
 ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"

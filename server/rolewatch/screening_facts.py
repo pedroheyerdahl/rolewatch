@@ -14,28 +14,45 @@ _PAY_AMOUNT = re.compile(
     re.I,
 )
 _PAY_SCALE = {"k": 1000, "thousand": 1000, "m": 1000000, "million": 1000000}
+_CURRENCY_MARKERS = {
+    "USD": r"\bU\.?S\.? dollars\b|\bUS\$",
+    "EUR": r"€|\beuros?\b",
+    "GBP": r"\bpounds sterling\b|\bBritish pounds\b",
+    "BRL": r"\bR\$|\bBrazilian reais\b",
+    "CAD": r"\bCA\$|\bCanadian dollars\b",
+    "AUD": r"\bAU\$|\bAustralian dollars\b",
+}
+_CURRENCY_SUFFIX = re.compile(
+    r"(?:[A-Z]{0,3}[$€£]|(?!(?:per|par)\b)[A-Z]{3}\b|" + "|".join(_CURRENCY_MARKERS.values()) + ")", re.I,
+)
 
 
-def quoted_annual_maximum(pay, description, currency):
-    """Verify quoted pay in the selected currency and annualize the stated period."""
-    if not currency or not pay or f"\n{pay.quote}\n" not in f"\n{description}\n" or pay.period_quote not in pay.quote:
-        return None
-    currency_markers = {
-        "USD": r"\bU\.?S\.? dollars\b|\bUS\$",
-        "EUR": r"€|\beuros?\b",
-        "GBP": r"\bpounds sterling\b|\bBritish pounds\b",
-        "BRL": r"\bR\$|\bBrazilian reais\b",
-        "CAD": r"\bCA\$|\bCanadian dollars\b",
-        "AUD": r"\bAU\$|\bAustralian dollars\b",
-    }
+def _quoted_maximum(quote, currency):
     marker = rf"\b{re.escape(currency)}\b"
-    if currency in currency_markers:
-        marker += "|" + currency_markers[currency]
-    if not re.search(marker, pay.quote, re.I):
+    if currency in _CURRENCY_MARKERS:
+        marker += "|" + _CURRENCY_MARKERS[currency]
+    if not re.search(marker, quote, re.I):
         return None
-    amounts = list(_PAY_AMOUNT.finditer(pay.quote))
-    if not 1 <= len(amounts) <= 2 or amounts[-1][0] != pay.maximum:
+    label, separator, value = quote.partition(":")
+    numbered_label = bool(separator and _PAY_AMOUNT.search(label)
+                          and re.match(rf"\s*(?:{marker})\s*[$€£]?\s*\d", value, re.I))
+    if numbered_label:
+        # A tier label can contain a level number. A second currency amount is ambiguous.
+        if re.search(r"[$€£]|\b[A-Z]{3}\s+\d|\d\s+[A-Z]{3}\b", label):
+            return None
+        quote = value
+    amounts = list(_PAY_AMOUNT.finditer(quote))
+    if not 1 <= len(amounts) <= 2 or len(amounts[-1][0]) > 32:
         return None
+    if numbered_label:
+        tail = quote[amounts[-1].end():].lstrip().removeprefix("(").lstrip()
+        suffix = _CURRENCY_SUFFIX.match(tail)
+        if suffix and suffix[0] != "$" and not re.fullmatch(marker, suffix[0], re.I):
+            return None
+        if len(amounts) == 2:
+            between = quote[amounts[0].end():amounts[1].start()]
+            if not re.fullmatch(rf"\s*(?:{marker})?\s*(?:[-–—]|to|and)\s*(?:{marker})?\s*\$?\s*", between, re.I):
+                return None
     values = []
     for amount in amounts:
         number = amount["number"]
@@ -45,7 +62,30 @@ def quoted_annual_maximum(pay, description, currency):
         values.append(Decimal(normalized) * _PAY_SCALE.get((amount["scale"] or "").strip().casefold(), 1))
     if values[0] <= 0 or values[-1] < values[0]:
         return None
-    return values[-1] * (12 if pay.period == "month" else 1)
+    return amounts[-1][0], values[-1]
+
+
+def quoted_pay_terms(quote, currency):
+    """Read the upper amount and unambiguous cadence from a complete posting line."""
+    if not (maximum := _quoted_maximum(quote, currency)):
+        return None
+    periods = {"year": r"\b(?:year(?:ly)?|annual(?:ly|ized|ised)?|per annum)\b|\bp\.a\.|/\s*yr\b",
+               "month": r"\bmonth(?:ly)?\b|/\s*mo\b"}
+    cadences = [(period, match[0]) for period, pattern in periods.items() if (match := re.search(pattern, quote, re.I))]
+    if len(cadences) == 1:
+        period, cadence = cadences[0]
+        return maximum[0], period, cadence
+    return None
+
+
+def quoted_annual_maximum(pay, description, currency):
+    """Verify quoted pay in the selected currency and annualize the stated period."""
+    if not currency or not pay or f"\n{pay.quote}\n" not in f"\n{description}\n" or pay.period_quote not in pay.quote:
+        return None
+    maximum = _quoted_maximum(pay.quote, currency)
+    if not maximum or maximum[0] != pay.maximum:
+        return None
+    return maximum[1] * (12 if pay.period == "month" else 1)
 
 
 @lru_cache(maxsize=1)

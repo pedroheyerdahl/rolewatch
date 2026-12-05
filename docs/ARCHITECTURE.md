@@ -60,9 +60,11 @@ structured posting facts establish a conflict. When the posting needs
 interpretation, the model assesses the actual work and requirements using the
 candidate’s saved work history, education, certifications, languages, and manual
 facts. It also interprets ambiguous location and pay terms. The workflow checks
-that each quote appears in its source and each cited profile fact exists. Code
-compares published pay with the candidate’s minimum. A pay cap inferred from
-posting text needs a second model check before it can screen out an opening.
+that each quote appears in its source and each cited profile fact exists.
+A qualification exclusion needs a second check of the mandatory requirement
+and the cited profile facts. Code compares published pay with the candidate’s
+minimum. A pay cap inferred from posting text needs a second model check before
+it can screen out an opening.
 
 If relevant location eligibility remains unclear, the workflow can look up
 more evidence about where the person can work or where the employer is based.
@@ -77,6 +79,15 @@ Missing evidence stays marked as unclear. Recommended lists openings with
 evidence that the core work and requirements fit, and jobs the user restored.
 All jobs also shows openings with unresolved fit.
 
+Live screening and the Jev shadow replay use the same saved screening criteria
+and the same rules for applying grounded findings. Each assesses the opening’s
+primary work once and checks explicit must-haves independently. Location
+exclusions require evidence that the candidate cannot use any of their selected
+work arrangements. A workplace tag or office location alone leaves hiring
+eligibility unclear. Target seniority ranks the inbox, preferred employers
+guide discovery, and the pay period controls how the candidate's thresholds are
+displayed.
+
 Watched boards batch unseen titles against the Search Brief and cache decisions for titles on the latest complete listing. Only clearly off-target titles are filtered for new openings. Workday applies this filter before fetching details. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
 
 Saving search preferences updates the brief for subsequent collection. The
@@ -89,7 +100,14 @@ keeps the previous result visible while a recheck is pending, failed, or
 cancelled. Experience answers also inform future assessments. Application
 decisions have their own history.
 
-Each workspace has a daily screening allowance for title triage, follow-ups, and retries. See [pilot usage](OPERATIONS.md#pilot-access-and-usage) for the cap. At the screening limit, known openings still refresh, untriaged new titles wait for the next board refresh, and Search runs shows when deferred assessments can resume. Users can pause screening for a run while in-flight checks finish, then resume or cancel it from Search runs. If the main assessment uses the last call, it can finish with eligibility still unconfirmed.
+Each workspace has a daily screening allowance for title triage, follow-ups,
+and retries. At the limit, known openings still refresh and untriaged titles
+wait for the next board refresh. An assessment that still needs to confirm a
+mandatory requirement waits for the allowance to reset. Search runs shows
+when deferred assessments can resume. If the main assessment uses the last
+call, optional pay or eligibility evidence can remain unconfirmed. Users can
+pause screening for a run while in-flight checks finish, then resume or cancel
+it from Search runs. [Pilot usage](OPERATIONS.md#pilot-access-and-usage)
 
 ## Service boundaries
 

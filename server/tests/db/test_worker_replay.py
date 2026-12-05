@@ -164,7 +164,7 @@ def screening_replay(monkeypatch, postings, *, headers=None):
     def evaluate(state):
         card = graph.result("strong", "The role matches the search brief.")
         return {"assessment": card, "eligibility": {
-            "remote": {"status": "unknown", "quote": None, "source": None},
+            "work_options": [],
             "employer": {"country": None, "quote": None, "source": None},
         }}
 
@@ -259,7 +259,7 @@ def test_interrupted_followup_restarts_the_assessment(disposable_database, monke
         research = Mock(side_effect=[KeyboardInterrupt(), ((source,), None)])
         monkeypatch.setattr(graph, "research", research)
         monkeypatch.setattr(graph, "invoke_screening", lambda *_: ({"parsed": {
-            "remote": {"status": "eligible", "quote": quote, "source": 1},
+            "work_options": [{"arrangement": "remote", "status": "eligible", "quote": quote, "source": 1}],
             "employer": {"country": None, "quote": None, "source": None},
         }}, {"model_calls": 1, "input_tokens": 400, "output_tokens": 20}))
 

@@ -196,6 +196,7 @@ export function SearchPreferences({
         titles: terms(criteria.titles),
         skills: terms(criteria.skills),
         avoid: terms(criteria.avoid),
+        avoid_required_duties: terms(criteria.avoid_required_duties ?? []),
       }),
     onSuccess: async (saved, { returnAfterSave, submittedFrom }) => {
       await queryClient.cancelQueries({ queryKey: ['criteria'] });
@@ -364,16 +365,21 @@ export function SearchPreferences({
                     'Work to avoid',
                     'Add duties you’d rule out if they were the main focus of a job.',
                   ],
+                  [
+                    'avoid_required_duties',
+                    'Required duties to rule out',
+                    'Add duties you would decline even as part of a role you want, such as on-call rotation.',
+                  ],
                 ] as const
               )
-                .filter(([field]) => !guidedSetup || field !== 'avoid')
+                .filter(([field]) => !guidedSetup || field === 'titles' || field === 'skills')
                 .map(([field, label, help]) => (
                   <Tags
                     key={field}
                     label={label}
                     help={help}
-                    values={criteria[field]}
-                    disabled={loadingSuggestions && field !== 'avoid'}
+                    values={criteria[field] ?? []}
+                    disabled={loadingSuggestions && (field === 'titles' || field === 'skills')}
                     onChange={(values) => onChange({ ...criteria, [field]: values })}
                   />
                 ))}
