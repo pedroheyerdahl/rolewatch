@@ -120,23 +120,17 @@ def application_report(conn, days: Days):
             stage, outcome = (furthest if furthest >= 0 else 4), 3
         counts[stage][outcome] += 1
         outcomes[outcome] += 1
-    monthly = days == "all"
-    bucket = (lambda day: day.replace(day=1)) if monthly else (lambda day: day - timedelta(days=day.weekday()))
-    volume_counts = Counter()
-    for day, count in dates.items():
-        volume_counts[bucket(day)] += count
     volume = []
     if dates:
-        start = cutoff or min(dates)
-        point = bucket(start)
-        while point <= bucket(today):
-            volume.append({"date": point, "count": volume_counts[point]})
-            point = (point + timedelta(days=32)).replace(day=1) if monthly else point + timedelta(days=7)
+        day = cutoff or min(dates)
+        while day <= today:
+            volume.append({"date": day, "count": dates[day]})
+            day += timedelta(days=1)
     return {
         "applications": len(rows), "undated": undated, "interview_or_later": interviews, "offers": offers,
         "outcomes": [{"label": label, "count": count} for label, count in zip(OUTCOMES, outcomes, strict=True)],
         "flow": [{"stage": stage, "counts": values} for stage, values in zip(STAGE_GROUPS, counts, strict=True) if any(values)],
-        "volume": volume, "volume_unit": "month" if monthly else "week",
+        "volume": volume,
     }
 
 

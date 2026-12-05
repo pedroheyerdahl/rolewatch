@@ -5,7 +5,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
 });
 
-test('traces outcomes and aligns volume bars after changing the date range', async ({ page }) => {
+test('explores application flows and volume after changing the date range', async ({ page }) => {
   await page.route('**/api/stats/applications?*', (route) => {
     const days = new URL(route.request().url()).searchParams.get('days');
     const active = days === '30' ? 1 : 3;
@@ -28,14 +28,14 @@ test('traces outcomes and aligns volume bars after changing the date range', asy
         volume:
           days === 'all'
             ? [
-                { date: '2026-11-01', count: active },
-                { date: '2026-12-01', count: 1 },
+                { date: '2026-12-01', count: active },
+                { date: '2026-12-02', count: 1 },
               ]
             : [
-                { date: '2026-11-23', count: 0 },
-                { date: '2026-11-30', count: active + 1 },
+                { date: '2026-11-28', count: 0 },
+                { date: '2026-11-29', count: active },
+                { date: '2026-11-30', count: 1 },
               ],
-        volume_unit: days === 'all' ? 'month' : 'week',
       },
     });
   });
@@ -46,26 +46,29 @@ test('traces outcomes and aligns volume bars after changing the date range', asy
   await expect(report).toHaveAttribute('aria-current', 'page');
   const range = page.getByRole('combobox', { name: 'Application date range' });
   await range.selectOption('30');
-  await page.getByRole('button', { name: 'Rejected, 1 application' }).click();
-  await expect(page.getByText('Rejected: 1 of 2 applications')).toBeVisible();
-  const week = page.getByRole('button', { name: 'Nov 30: 2 applications' });
-  const count = week.getByText('Nov 30: 2', { exact: true });
-  await week.hover();
-  await expect(count).toBeVisible();
+  const flow = page.getByRole('region', { name: 'Application flow' });
+  const rejected = flow.getByRole('button', { name: 'Rejected, 1 application' });
+  await rejected.click();
+  await expect(flow.locator('.stats-band-selected')).toHaveCount(1);
+  await rejected.hover();
+  await expect(flow.getByRole('tooltip')).toHaveCount(0);
+  await expect(flow.getByText('Rejected: 1 of 2 applications')).toBeVisible();
+  const volume = page.getByRole('region', { name: 'Applications by day' });
+  const chart = volume.getByRole('application', { name: 'Application counts by day' });
+  const count = volume.getByRole('tooltip');
+  await volume.locator('.stats-volume-bar').last().hover();
+  await expect(count).toHaveText('1');
+  await expect(volume.locator('.recharts-tooltip-cursor')).toHaveCount(0);
   await range.hover();
   await expect(count).toBeHidden();
-  await week.focus();
-  await expect(count).toBeVisible();
-  const emptyWeek = page.getByRole('button', { name: 'Nov 23: 0 applications' });
-  await emptyWeek.hover();
-  await expect(emptyWeek.getByText('Nov 23: 0', { exact: true })).toBeVisible();
+  await chart.focus();
+  await expect(count).toHaveText('0');
+  await chart.press('ArrowRight');
+  await expect(count).toHaveText('1');
   await range.selectOption('all');
-  await expect(page.getByRole('heading', { name: 'Applications by month' })).toBeVisible();
-  const [bar, date] = await Promise.all([
-    page.getByRole('button', { name: 'Dec 2026: 1 application' }).boundingBox(),
-    page.locator('.stats-volume-dates span').last().boundingBox(),
-  ]);
-  expect(Math.abs(bar!.x + bar!.width - date!.x - date!.width)).toBeLessThanOrEqual(1);
+  await expect(volume.getByText('Dec 2', { exact: true })).toBeVisible();
+  await volume.locator('.stats-volume-bar').last().hover();
+  await expect(count).toHaveText('1');
 });
 
 test('retains verified skills after a batch error and continues on retry', async ({ page }) => {
@@ -158,38 +161,69 @@ test('retains verified skills after a batch error and continues on retry', async
   await expect(page.getByText('Own Airflow workflows.')).toBeVisible();
 });
 
-test('keeps small Sankey outcomes inside the chart on a narrow screen', async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 780 });
-  await page.route('**/api/stats/applications?*', (route) =>
-    route.fulfill({
-      json: {
-        applications: 64,
-        undated: 0,
-        interview_or_later: 1,
-        offers: 0,
-        outcomes: [
-          { label: 'Active', count: 61 },
-          { label: 'Rejected', count: 1 },
-          { label: 'Declined', count: 1 },
-          { label: 'Unknown', count: 1 },
-        ],
-        flow: [
-          { stage: 'Submitted', counts: [61, 1, 0, 0] },
-          { stage: 'Interview', counts: [0, 0, 1, 0] },
-          { stage: 'Stage unknown', counts: [0, 0, 0, 1] },
-        ],
-        volume: [],
-        volume_unit: 'week',
-      },
-    }),
-  );
+test.describe('on a narrow touch screen', () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 780 } });
 
-  await page.goto('/stats');
-  const unknown = page.getByRole('button', { name: 'Unknown, 1 application' });
-  await expect(unknown).toBeVisible();
-  const chart = await page.getByRole('img').boundingBox();
-  const label = await unknown.boundingBox();
-  expect(chart).not.toBeNull();
-  expect(label).not.toBeNull();
-  expect(label!.y + label!.height).toBeLessThanOrEqual(chart!.y + chart!.height + 1);
+  test('keeps labels readable and charts interactive on a narrow screen', async ({ page }) => {
+    await page.route('**/api/stats/applications?*', (route) =>
+      route.fulfill({
+        json: {
+          applications: 132,
+          undated: 0,
+          interview_or_later: 2,
+          offers: 1,
+          outcomes: [
+            { label: 'Active', count: 129 },
+            { label: 'Rejected', count: 1 },
+            { label: 'Declined', count: 1 },
+            { label: 'Unknown', count: 1 },
+          ],
+          flow: [
+            { stage: 'Submitted', counts: [127, 1, 0, 0] },
+            { stage: 'Recruiter screen', counts: [1, 0, 0, 0] },
+            { stage: 'Interview', counts: [0, 0, 1, 0] },
+            { stage: 'Offer', counts: [1, 0, 0, 0] },
+            { stage: 'Stage unknown', counts: [0, 0, 0, 1] },
+          ],
+          volume: Array.from({ length: 90 }, (_, index) => ({
+            date: new Date(Date.UTC(2026, 8, 2 + index)).toISOString().slice(0, 10),
+            count: index >= 87 && index <= 88 ? 66 : 0,
+          })),
+        },
+      }),
+    );
+
+    await page.goto('/stats');
+    const flow = page.getByRole('group', { name: 'Application flow chart' });
+    const submitted = flow.locator('.stats-flow-label').filter({ hasText: 'Submitted' });
+    const count = submitted.getByText('128', { exact: true });
+    await expect(count).toBeVisible();
+    const countBox = (await count.boundingBox())!;
+    const statusNode = (await flow
+      .locator('rect:has(+ foreignObject button)')
+      .first()
+      .boundingBox())!;
+    expect(countBox.x + countBox.width).toBeLessThanOrEqual(statusNode.x);
+
+    const unknown = flow.getByRole('button', { name: 'Unknown, 1 application' });
+    const chart = (await flow.boundingBox())!;
+    const label = (await unknown.boundingBox())!;
+    expect(label.y + label.height).toBeLessThanOrEqual(chart.y + chart.height + 1);
+    await unknown.tap();
+    await expect(page.getByText('Unknown: 1 of 132 applications')).toBeVisible();
+
+    const volume = page.getByRole('region', { name: 'Applications by day' });
+    const date = volume.getByText('Nov 29', { exact: true });
+    await expect(date).toHaveCount(0);
+    const bars = volume.locator('.stats-volume-bar');
+    await expect(bars).toHaveCount(2);
+    const [left, right] = await Promise.all([
+      bars.first().boundingBox(),
+      bars.last().boundingBox(),
+    ]);
+    expect(Math.abs(right!.x - left!.x - left!.width)).toBeLessThan(0.05);
+    await bars.last().tap();
+    await expect(volume.getByRole('tooltip')).toHaveText('66');
+    await expect(date).toBeVisible();
+  });
 });
