@@ -15,8 +15,8 @@ from psycopg import OperationalError, sql
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from rolewatch import api, discovery, exa_client, source_http, store, worker
-from rolewatch.paid_usage import PaidUsageLimit, invoke_openai, reserve_call
+from rolewatch import api, discovery, exa, exa_client, source_http, store, worker
+from rolewatch.paid_usage import PaidUsageLimit, invoke_openai, record_usage, reserve_call
 from tests.search_fixtures import POSTING
 
 
@@ -415,6 +415,9 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
     with store.db() as conn:
         conn.execute("""INSERT INTO rolewatch_control.provider_usage (workspace_id,day,provider,calls,input_tokens)
             VALUES (%s, '2026-01-01', 'openai', 1, 1000)""", (bob_id,))
+        conn.execute("""INSERT INTO rolewatch_control.provider_usage
+            (workspace_id,day,provider,calls,openai_estimated_dollars)
+            VALUES (%s, '2026-01-01', 'openai', 1, 3.00)""", (alice_id,))
     with store.bind_workspace(alice_id):
         invoke_openai(model, "Test prompt", "test")
     usage, = [event for event in map(json.loads, capsys.readouterr().out.splitlines())
@@ -443,8 +446,8 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
     assert admin["providers"] == {"openai": {"calls": 1, "limit": 1}, "exa": {"calls": 1, "limit": 1}}
     rows = {row["auth_subject"]: row for row in admin["workspaces"]}
     assert [(row["openai_calls"], row["input_tokens"], row["output_tokens"])
-            for row in (rows["user_alice"], rows["user_bob"])] == [(1, 12_000, 4_000), (1, 1_000, 0)]
-    assert rows["user_alice"]["openai_estimated_dollars"] == expected_cost
+            for row in (rows["user_alice"], rows["user_bob"])] == [(2, 12_000, 4_000), (1, 1_000, 0)]
+    assert rows["user_alice"]["openai_estimated_dollars"] == pytest.approx(3 + expected_cost)
     assert rows["user_bob"]["openai_estimated_dollars"] is None
     for workspace_id, row in zip((alice_id, bob_id), (rows["user_alice"], rows["user_bob"])):
         assert row["exa_calls"] == int(allowed[workspace_id])
@@ -453,6 +456,49 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
         # The previous API sums this column without filtering by provider.
         legacy = conn.execute("SELECT sum(estimated_dollars) AS exa FROM rolewatch_control.provider_usage").fetchone()
     assert legacy["exa"] == Decimal("0.005")
+
+
+def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, token, monkeypatch, exa_transport):
+    headers = token()
+    store.allow_workspace_email("alice@example.test")
+    assert pilot_client.get("/api/session", headers=headers).status_code == 200
+    workspace = store.workspace_id_for_subject("user_alice")
+    with store.db() as conn:
+        conn.execute("""INSERT INTO rolewatch_control.provider_usage
+            (workspace_id,day,provider,calls,openai_estimated_dollars,estimated_dollars)
+            VALUES (%s,'2026-01-01','openai',1,2.25,NULL), (%s,'2026-01-01','exa',1,NULL,0.20)""",
+                     (workspace, workspace))
+
+    def attempt(provider):
+        with store.bind_workspace(workspace):
+            try:
+                return reserve_call(provider, Decimal("0.05"))
+            except PaidUsageLimit as error:
+                assert error.reason == "account_lifetime_pending"
+                return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        accepted, = [call for call in pool.map(attempt, ("openai", "exa")) if call]
+    record_usage(accepted, estimated_dollars=Decimal("0.028"))
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    exa_transport.body = b'{"results":[]}'
+    with store.bind_workspace(workspace):
+        exa.search("Data roles")  # Uses the remaining $0.022, with no reported cost.
+        with pytest.raises(PaidUsageLimit) as error:
+            reserve_call("openai", Decimal("0.001"))
+        assert error.value.reason == "account_lifetime"
+
+    profile = {"facts": [{"id": "known", "text": "Built data pipelines"}], "languages": []}
+    assert pilot_client.put("/api/profile", headers=headers, json=profile).status_code == 200
+
+    def unexpected_model_call(*_args, **_kwargs):
+        pytest.fail("Over-budget requests must stop before calling OpenAI")
+
+    monkeypatch.setattr(discovery, "structured_model", lambda *_args, **_kwargs: SimpleNamespace(invoke=unexpected_model_call))
+    response = pilot_client.post("/api/profile/work-suggestions", headers=headers, json={"prompt": "Data roles"})
+    assert response.status_code == 429
+    assert "$2.50 lifetime provider budget" in response.json()["detail"]
+    assert pilot_client.get("/api/profile", headers=headers).json()["facts"] == profile["facts"]
 
 
 def test_job_identity_matching_does_not_block_paid_reservations(disposable_database, monkeypatch, profile):
@@ -465,7 +511,7 @@ def test_job_identity_matching_does_not_block_paid_reservations(disposable_datab
     with store.bind_workspace(workspace), store.db() as conn:
         run = store.enqueue_run(conn, "live")
         assert store.ingest_posting(conn, POSTING, profile, run)[1]
-        assert reserve_call("openai")
+        assert reserve_call("openai", Decimal("0.01"))
 
 
 def test_capped_signup_preserves_provider_capacity_for_other_workspaces(pilot_client, token, monkeypatch):
@@ -517,7 +563,7 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     assert invitation.json() == {"email": "bob@example.test", "status": "blocked", "workspace_id": str(bob_id)}
 
     with store.bind_workspace(bob_id), pytest.raises(store.WorkspaceBlocked):
-        reserve_call("openai")
+        reserve_call("openai", Decimal("0.01"))
 
     monkeypatch.setattr(worker, "workspace_turn", lambda workspace_id, *_: workspace_id)
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -530,7 +576,7 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     assert pilot_client.patch(path, headers=alice, json={"blocked": False, "reason": "Reviewed"}).status_code == 200
     assert pilot_client.get("/api/profile", headers=bob).status_code == 200
     with store.bind_workspace(bob_id):
-        assert reserve_call("openai")
+        assert reserve_call("openai", Decimal("0.01"))
     with store.db() as conn:
         assert conn.execute("SELECT 1 FROM rolewatch_control.invitations WHERE email='bob@example.test'").fetchone() is None
         actions = conn.execute("""SELECT blocked,reason,admin_subject FROM rolewatch_control.workspace_admin_actions

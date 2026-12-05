@@ -39,6 +39,7 @@ CONTROL_MIGRATIONS = (
     MIGRATIONS_DIR / "control_v3.sql",
     MIGRATIONS_DIR / "control_v4.sql",
     MIGRATIONS_DIR / "control_v5.sql",
+    MIGRATIONS_DIR / "control_v6.sql",
 )
 WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema.sql",
