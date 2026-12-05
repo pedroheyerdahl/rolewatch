@@ -16,18 +16,24 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 
 ## Style defaults
 
-The approved Job inbox is the visual reference for Rolewatch. Use a framed
-workspace with a distinct, rounded detail pane on desktop. Give the detail
-pane more width than the queue, and show location and pay together with a dot
-separator.
-Keep the phone queue and the opened detail view as separate steps, and
-return focus to the opening when details close.
+Give every page a clear reading order. Keep related facts and controls close
+together, and leave more space between groups. Use typography, alignment, and
+subtle surface changes to establish hierarchy. Use rounded frames where they
+group related content, with quieter dividers inside. Keep the facts people need
+for their next decision visible as the layout adapts.
+
+When a list and detail pane work together, give them one frame and aligned
+edges on desktop. Size each pane for the information it holds. In the Job inbox,
+keep location and pay visible in the list at desktop and phone widths. On a
+phone, open details as a separate step and return focus to the selected row
+when details close.
+
 On phones, keep the logo, Menu, and Account in one header row. Open the
 workspace destinations in a drawer with the current page and queue counts
 visible. Close the drawer when navigating with Back or Forward.
 
 Use DM Sans for interface text, the wordmark, and job titles. Set queue
-titles at 18px semibold and the selected title at 24–34px bold. Let long
+titles at 16px semibold and the selected title at 24–34px bold. Let long
 titles wrap, give evidence prose generous line spacing, and put location,
 pay, and the primary action close to the title.
 
@@ -35,10 +41,10 @@ On the landing page, use Exo 2 for the wordmark and headings. Use DM Sans
 for body copy and controls.
 
 Use predominantly white surfaces in light mode and near-black surfaces in
-dark mode. Distinguish the frame and detail pane with subtle surface colors
-and borders. Use forest green for the primary action and a green tint for
-selection. Use neutral outlined buttons for supporting actions. Indigo
-marks keyboard focus and the Submitted badge through distinct style roles.
+dark mode. Use forest green for the primary action and a quiet tint for
+selection. Use neutral controls for supporting actions and text links for
+navigation. Indigo marks keyboard focus and the Submitted badge through
+distinct style roles.
 Use a consistent set of outline icons beside workspace navigation labels
 and for search, filters, and mobile back. Pair View job post with an external-link
 icon and use a text label alone for Mark applied. Pair the Submitted checkmark
@@ -46,9 +52,10 @@ with its text label. Keep keyboard focus visible and give icon-only controls
 accessible names.
 
 The `:root` block in [`styles.css`](web/app/styles.css) holds the shared color,
-type, and corner roles. Reuse them when applying the inbox's visual language
-to Applications, Search runs, and Settings. In the inbox, the posting link
-leads while reviewing an opening. Run search leads when the inbox is empty.
+type, and corner roles. Reuse them across workspace and public pages.
+
+In the inbox, the posting link leads while reviewing an opening. Run search
+leads when the inbox is empty.
 Restore leads when reviewing a skipped or screened-out opening.
 Use Mark applied in the inbox and edit application stages in Applications.
 Keep the full job description collapsed by default.
@@ -64,18 +71,20 @@ honor reduced-motion preferences.
 ## Pilot admin
 
 Show Admin in the workspace menu for the pilot admin. Present activity and
-usage in one framed table, with a labeled two-column layout per account on
-phones. Open account details under the selected row. Confirm blocking and
+usage in one framed table, with separate counts for searches, matches, and
+applications and a labeled two-column layout per account on phones. Open
+account details under the selected row. Confirm blocking and
 unblocking in a dialog with a reason. Use the workspace's appearance, type,
 and focus roles.
 
 ## Review the changed flow
 
 Use Impeccable for substantial visual changes or design reviews. For a redesign,
-compare type, density, borders, corner radii, and icons using the same inbox
-content. Preview each direction on a predominantly white light canvas and a
-predominantly black dark canvas. Give primary and secondary accents consistent
-roles across modes. Record the agreed direction here and set its values in CSS.
+compare type, spacing, borders, corner radii, and icons using the same
+representative content on the affected page. Preview each direction on a
+predominantly white light canvas and a predominantly black dark canvas. Give
+primary and secondary accents consistent roles across modes. Record the agreed
+direction here and set its values in CSS.
 See [INBOX_REDESIGN.md](docs/INBOX_REDESIGN.md) for the inbox comparison
 and follow-on work.
 

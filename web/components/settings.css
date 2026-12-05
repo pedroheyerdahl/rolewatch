@@ -4,6 +4,10 @@
 #search-preferences-form > .form-controls > .preferences-group:last-child {
   margin-bottom: 0;
 }
+#search-preferences-form:not(.guided-preferences *) .preferences-group + .preferences-group,
+#search-preferences-form:not(.guided-preferences *) > .preferences-group {
+  margin-block-start: 28px;
+}
 .preferences-group > p,
 .schedule p,
 .resume-import p,
@@ -19,6 +23,10 @@
   font-weight: 600;
   font-size: var(--text-control);
 }
+.preferences-group > h3 {
+  font-size: 18px;
+  font-weight: 600;
+}
 .preferences-countries,
 .preferences-pay,
 .preferences-tag-grid {
@@ -27,9 +35,10 @@
   gap: 14px;
   margin: 14px 0;
 }
-.preferences-pay,
 .preferences-tag-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: 1fr;
+  gap: 28px;
+  margin-block: 32px;
 }
 .preferences-tag-field {
   min-width: 0;
@@ -40,11 +49,19 @@
 .preferences-tag-grid > .preferences-tag-field {
   display: flex;
   flex-direction: column;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.preferences-tag-grid > .preferences-tag-field + .preferences-tag-field {
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
 }
 .preferences-tag-grid .add-input {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   margin-top: auto;
+  max-width: 520px;
 }
 .preferences-tag-field p {
   font-size: var(--text-meta);
@@ -91,8 +108,9 @@
   padding: 1px 2px 1px 9px;
   border: 1px solid var(--line);
   border-radius: var(--radius-button);
-  color: var(--accent);
-  font-weight: 600;
+  background: var(--sidebar);
+  color: var(--ink);
+  font-weight: 400;
 }
 .skill-chips .input-chip button {
   width: 24px;
@@ -105,6 +123,39 @@
 }
 .skill-chips .input-chip button:hover:enabled {
   background: var(--chip-action-hover);
+}
+.preferences-tag-grid .input-chip {
+  padding: 3px 6px 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-input);
+  background: var(--sidebar);
+  color: var(--ink);
+  font-weight: 400;
+}
+.preferences-tag-grid .input-chip button {
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: var(--radius-icon);
+  color: var(--muted);
+}
+.preferences-tag-grid .input-chip button:hover:enabled {
+  background: var(--hover-surface);
+  color: var(--ink);
+}
+.preferences-tag-grid > .preferences-tag-field:nth-child(n + 2) .input-chips {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 4px;
+}
+.preferences-tag-grid > .preferences-tag-field:nth-child(n + 2) .input-chip {
+  justify-content: space-between;
+  width: 100%;
+}
+.preferences-tag-grid .add-input button,
+.manual-facts form > button {
+  border-color: var(--control-line);
+  background: var(--surface);
+  color: var(--ink);
 }
 .manual-facts form {
   display: flex;
@@ -242,6 +293,35 @@
 .resume-import > .button-link {
   margin: 8px 0;
 }
+.resume-import[data-compact] .resume-steps {
+  display: none;
+}
+.resume-import[data-compact] .resume-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 60px;
+  padding: 10px 12px;
+  border-style: solid;
+  border-color: var(--line);
+  background: var(--sidebar);
+  text-align: left;
+}
+.resume-import[data-compact] .resume-upload-mark {
+  width: 30px;
+  height: 30px;
+  margin: 0;
+}
+.resume-import[data-compact] .resume-dropzone > span:last-child {
+  margin-left: auto;
+}
+.resume-import[data-compact] .resume-dropzone:hover,
+.resume-import[data-compact] .resume-dropzone[data-dragging='true'] {
+  border-color: var(--control-line);
+  background: var(--hover-surface);
+}
 .resume-dropzone {
   display: grid;
   justify-items: center;
@@ -348,6 +428,79 @@
   max-width: 350px;
   margin-top: 10px;
 }
+.schedule select {
+  min-width: 0;
+  max-width: 100%;
+}
+.schedule-zone {
+  display: grid;
+  gap: 5px;
+  max-width: 350px;
+  margin-top: 10px;
+  font-size: var(--text-control);
+  font-weight: 600;
+}
+.schedule-zone .location-picker {
+  position: relative;
+  margin: 0;
+  border-color: var(--control-line);
+}
+.schedule-zone .location-picker > summary {
+  padding: 8px 10px;
+}
+.schedule-zone summary[aria-disabled='true'] {
+  cursor: default;
+}
+.schedule-zone .popup-panel {
+  inset: calc(100% + 6px) -1px auto;
+  display: grid;
+  gap: 6px;
+}
+.schedule-zone .location-picker-list {
+  display: grid;
+  gap: 2px;
+  max-height: min(220px, 35dvh);
+  overscroll-behavior: contain;
+}
+.schedule-zone .location-picker-list button {
+  justify-content: flex-start;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 500;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.schedule-zone .location-picker-list button:is(:hover, :focus-visible, [aria-current]) {
+  background: var(--hover-surface);
+}
+.schedule-zone .location-picker-list button:focus-visible {
+  outline-offset: -2px;
+}
+.preferences-group label:has(> textarea) + button {
+  margin-block-start: 8px;
+}
+.schedule {
+  max-width: 700px;
+  padding: clamp(16px, 2vw, 26px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.schedule-time > button,
+.schedule .form-controls > .quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+.schedule-time > button:hover:enabled,
+.schedule .form-controls > .quiet:hover:enabled {
+  background: var(--hover-surface);
+  color: var(--ink);
+}
 .guided-setup-back {
   display: inline-flex;
   align-items: center;
@@ -380,7 +533,7 @@
   border-top: 1px solid var(--line);
   border-radius: 0;
 }
-.guided-preferences :is(.preferences-tag-grid, .preferences-pay) {
+.guided-preferences .preferences-pay {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
 }
 .guided-preferences .preferences-tag-field {
@@ -495,7 +648,10 @@ details.profile-record[open] {
 .schedule .form-controls > .quiet {
   margin-top: 8px;
 }
-.pay-minimum input {
+.pay-slider + .pay-slider {
+  margin-top: 12px;
+}
+.pay-slider input {
   width: 100%;
   height: 32px;
   margin: 0;
@@ -503,7 +659,6 @@ details.profile-record[open] {
   background: transparent;
   border: 0;
   accent-color: var(--accent);
-  cursor: ew-resize;
 }
 .pay-range-footer {
   display: flex;

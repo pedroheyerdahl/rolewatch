@@ -269,24 +269,36 @@ export function StatsTrends() {
   const runningPeriodLabel = analysis.isPending ? analysis.variables?.label : undefined;
 
   return (
-    <div className="page-section">
+    <div className="page-section stats-page">
       <header className="app-toolbar stats-toolbar">
         <h1>Stats &amp; Trends</h1>
-        <select
-          className="control-picker"
-          aria-label="Application date range"
-          value={period.days}
-          onChange={(event) => {
-            const next = periods.find(({ days }) => days === event.target.value);
-            if (next) setPeriod(next);
-          }}
-        >
-          {periods.map(({ days, label }) => (
-            <option key={days} value={days}>
-              {label}
-            </option>
-          ))}
-        </select>
+        <div className="stats-period">
+          <select
+            className="control-picker"
+            aria-label="Application date range"
+            value={period.days}
+            onChange={(event) => {
+              const next = periods.find(({ days }) => days === event.target.value);
+              if (next) setPeriod(next);
+            }}
+          >
+            {periods.map(({ days, label }) => (
+              <option key={days} value={days}>
+                {label}
+              </option>
+            ))}
+          </select>
+          {tab === 'applications' && !!applications.data?.undated && (
+            <p className="stats-meta">
+              {applications.data.undated}{' '}
+              {applications.data.undated === 1 ? 'application has' : 'applications have'} no
+              recorded date.
+              {period.days === 'all'
+                ? ' Undated applications are excluded from the volume chart.'
+                : ' Choose All time to include them.'}
+            </p>
+          )}
+        </div>
       </header>
       <div className="workspace-tabs" role="group" aria-label="Report sections">
         <button
@@ -309,11 +321,7 @@ export function StatsTrends() {
         <RetryAlert error={activeQuery.error.message} onRetry={() => void activeQuery.refetch()} />
       )}
       {tab === 'applications' && applications.data && (
-        <ApplicationFlow
-          key={period.days}
-          report={applications.data}
-          allTime={period.days === 'all'}
-        />
+        <ApplicationFlow key={period.days} report={applications.data} />
       )}
       {tab === 'skills' && skills.data && (
         <Skills

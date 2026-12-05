@@ -9,7 +9,7 @@ import type { Run } from '../lib/types';
 import { RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 
-type Search = Pick<Run, 'phase' | 'created_at' | 'matches'>;
+type Search = Pick<Run, 'phase' | 'created_at'>;
 type AdminAction = { blocked: boolean; admin_subject: string; reason: string; recorded_at: string };
 type Workspace = {
   id: string;
@@ -20,8 +20,9 @@ type Workspace = {
   blocked_at: string | null;
   is_self: boolean;
   last_admin_action: AdminAction | null;
-  first_search: Search | null;
   latest_search: Search | null;
+  searches: number;
+  matches: number;
   applications: number;
   openai_calls: number;
   openai_estimated_dollars?: number | null;
@@ -466,7 +467,10 @@ export function PilotAdmin() {
                       Last active
                     </th>
                     <th scope="col" role="columnheader">
-                      First search
+                      Searches
+                    </th>
+                    <th scope="col" role="columnheader">
+                      Matches
                     </th>
                     <th scope="col" role="columnheader">
                       Applications
@@ -517,15 +521,11 @@ export function PilotAdmin() {
                             'Unrecorded'
                           )}
                         </td>
-                        <td role="cell" data-label="First search">
-                          {row.first_search ? (
-                            <>
-                              {RUN_PHASES[row.first_search.phase] ?? row.first_search.phase}
-                              <small>{count(row.first_search.matches, 'match', 'matches')}</small>
-                            </>
-                          ) : (
-                            'Not started'
-                          )}
+                        <td role="cell" data-label="Searches">
+                          {number.format(row.searches)}
+                        </td>
+                        <td role="cell" data-label="Matches">
+                          {number.format(row.matches)}
                         </td>
                         <td role="cell" data-label="Applications">
                           {number.format(row.applications)}
@@ -546,7 +546,7 @@ export function PilotAdmin() {
                       </tr>
                       {selected === row.id && (
                         <tr className="pilot-admin-detail" role="row" id={`workspace-${row.id}`}>
-                          <td colSpan={7} role="cell">
+                          <td colSpan={8} role="cell">
                             <dl>
                               <div>
                                 <dt>WorkOS ID</dt>

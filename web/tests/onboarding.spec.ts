@@ -88,6 +88,7 @@ test(
         });
       const brief = route.request().postDataJSON();
       expect(brief.salary_minimum).toBeNull();
+      expect(brief.salary_target).toBeNull();
       expect(brief.pay_currency).toBeNull();
       expect(brief.work_arrangements).toEqual(['hybrid']);
       briefSaved = true;
@@ -131,6 +132,7 @@ test(
     ).toBeFocused();
     await expect(page.getByLabel('Country of residence')).toHaveValue('');
     await expect(page.getByRole('slider', { name: 'Adjust minimum pay' })).toHaveValue('0');
+    await expect(page.getByRole('slider', { name: 'Adjust maximum pay' })).toHaveValue('100000');
     await page.getByLabel('Add Target responsibilities').fill('Build retrieval services');
     await page.getByLabel('Add Target responsibilities').press('Enter');
     await page.getByLabel('Country of residence').selectOption('PT');

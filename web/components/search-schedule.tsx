@@ -1,10 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiQuery, send } from '../lib/api-client';
 import { toggleValue } from './input-controls';
+import { Popup } from './popup';
 import { RetryAlert, SavedNotice } from './workflow-feedback';
+import { WorkspaceIcon } from './workspace-icon';
 
 type Frequency = 'paused' | 'daily' | 'weekly';
 type Schedule = {
@@ -15,6 +17,115 @@ type Schedule = {
 };
 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const timeZones = Intl.supportedValuesOf('timeZone');
+
+function zoneSearchText(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[_/]/g, ' ');
+}
+
+function TimeZonePicker({
+  zone,
+  zones,
+  disabled,
+  onSelect,
+}: {
+  zone: string;
+  zones: string[];
+  disabled: boolean;
+  onSelect: (zone: string) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const options = useRef<HTMLDivElement>(null);
+  const query = zoneSearchText(search.trim());
+  const matches = [zone, ...zones.filter((name) => name !== zone)].filter((name) =>
+    zoneSearchText(name).includes(query),
+  );
+
+  return (
+    <div className="schedule-zone">
+      <span>Time zone</span>
+      <Popup
+        className="location-picker"
+        onToggle={(event) => {
+          if (event.currentTarget.open) input.current?.focus();
+          else setSearch('');
+        }}
+      >
+        <summary
+          aria-label={`Time zone: ${zone}`}
+          aria-disabled={disabled || undefined}
+          onClick={(event) => {
+            if (disabled) event.preventDefault();
+          }}
+        >
+          {zone}
+          <WorkspaceIcon name="chevronDown" />
+        </summary>
+        <div className="popup-panel location-picker-options">
+          <input
+            ref={input}
+            type="search"
+            aria-label="Search time zones"
+            placeholder="Search time zones"
+            value={search}
+            onChange={(event) => {
+              event.stopPropagation();
+              setSearch(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'ArrowDown' && event.key !== 'Enter') return;
+              event.preventDefault();
+              const first = options.current?.querySelector('button');
+              if (event.key === 'Enter' && matches.length === 1) first?.click();
+              else first?.focus();
+            }}
+          />
+          <div
+            className="location-picker-list"
+            role="group"
+            aria-label="Time zones"
+            tabIndex={-1}
+            ref={options}
+            onKeyDown={(event) => {
+              if (!(event.target instanceof HTMLButtonElement)) return;
+              const next =
+                event.key === 'ArrowDown'
+                  ? event.target.nextElementSibling
+                  : event.key === 'ArrowUp'
+                    ? event.target.previousElementSibling
+                    : null;
+              if (!(next instanceof HTMLButtonElement)) return;
+              event.preventDefault();
+              next.focus();
+            }}
+          >
+            {matches.map((name) => (
+              <button
+                key={name}
+                type="button"
+                tabIndex={-1}
+                aria-current={name === zone || undefined}
+                onClick={(event) => {
+                  const picker = event.currentTarget.closest('details');
+                  if (picker) picker.open = false;
+                  picker?.querySelector('summary')?.focus();
+                  if (name !== zone) onSelect(name);
+                }}
+              >
+                {name}
+              </button>
+            ))}
+            {!matches.length && <p role="status">No matching time zones.</p>}
+          </div>
+        </div>
+      </Popup>
+    </div>
+  );
+}
 
 function describe(schedule: Schedule) {
   if (schedule.mode === 'weekly')
@@ -90,19 +201,15 @@ export function SearchSchedule() {
                 <option value="weekly">Weekly</option>
               </select>
             </label>
-            <label>
-              Time zone
-              <select
-                value={zone}
-                onChange={(event) => setDraft({ ...form, timezone: event.target.value })}
-              >
-                {zones.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <TimeZonePicker
+              zone={zone}
+              zones={zones}
+              disabled={save.isPending}
+              onSelect={(timezone) => {
+                save.reset();
+                setDraft({ ...form, timezone });
+              }}
+            />
             {frequency === 'weekly' && (
               <fieldset className="schedule-days">
                 <legend>Days of the week</legend>

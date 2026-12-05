@@ -45,19 +45,23 @@ function WorkspaceNotice({
   onExpire,
   isError,
   recoverFocus,
+  reveal,
 }: {
   children: ReactNode;
   autoDismiss?: boolean;
   onExpire?: () => void;
   isError?: boolean;
   recoverFocus?: boolean;
+  reveal?: boolean;
 }) {
   const message = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState(false);
   const [expired, setExpired] = useState(false);
   useEffect(() => {
-    if (recoverFocus && document.activeElement === document.body) message.current?.focus();
-  }, [recoverFocus]);
+    if (reveal) message.current?.scrollIntoView({ block: 'nearest' });
+    if (recoverFocus && document.activeElement === document.body)
+      message.current?.focus({ preventScroll: reveal });
+  }, [recoverFocus, reveal]);
   useEffect(() => {
     if (!autoDismiss || focused || expired) return;
     const timeout = window.setTimeout(onExpire ?? (() => setExpired(true)), NOTICE_DURATION);
@@ -84,6 +88,7 @@ function WorkspaceNotice({
 export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const jobView = JOB_VIEWS[queue];
   const inInbox = queue === 'review';
+  const applicationView = queue === 'applications';
   const searchParams = useSearchParams();
   const requestedDays = searchParams.get('days');
   const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
@@ -464,6 +469,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   function changePage(index: number) {
     clearSelection();
     setPagination({ viewKey, index });
+    jobList.current?.scrollTo(0, 0);
     jobList.current?.scrollIntoView({ block: 'start' });
   }
 
@@ -519,6 +525,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     <WorkspaceNotice
       key={notice.undo ? `${notice.undo.kind}:${notice.undo.eventId}` : notice.text}
       recoverFocus={notice.recoverFocus && !busy}
+      reveal={!showFeedbackInDetails && !!notice.undo}
       autoDismiss={notice.autoDismiss}
       onExpire={clearNotice}
     >
@@ -777,8 +784,19 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
               <Link href="/feedback">Screening feedback</Link>
             )}
           </div>
-          <div className="workspace" data-detail-open={activeSelection ? '' : undefined}>
+          <div
+            className="workspace"
+            data-application-view={applicationView || undefined}
+            data-detail-open={activeSelection ? '' : undefined}
+          >
             <section ref={jobList} className="jobs-list" aria-label={jobView.label} tabIndex={-1}>
+              {!!jobs?.length && (
+                <div className="job-list-heading" aria-hidden="true">
+                  <span>Role</span>
+                  <span>{applicationView ? 'Stage' : 'Location'}</span>
+                  <span>{applicationView ? 'Activity' : 'Published pay'}</span>
+                </div>
+              )}
               {!showFeedbackInDetails && actionFeedback}
               {jobs === null ? (
                 <p className="empty-inline" role="status">
@@ -789,6 +807,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                   <JobCard
                     key={job.id}
                     job={job}
+                    applicationView={applicationView}
                     selected={selectedId === job.id}
                     onOpen={() => {
                       clearError();
@@ -865,6 +884,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 key={activeSelection.viewKey}
                 id={activeSelection.id}
                 title={jobs?.find((job) => job.id === activeSelection.id)?.title}
+                applicationView={applicationView}
                 inInbox={inInbox}
                 pollInterval={watching ? ACTIVE_RUN_POLL_MS : false}
                 busy={busy}

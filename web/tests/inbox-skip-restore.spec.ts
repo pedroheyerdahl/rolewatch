@@ -190,7 +190,8 @@ test('screening feedback displays the reason and evidence', async ({ page }) => 
   await page.goto('/skipped');
   await page.getByRole('link', { name: 'Screening feedback' }).click();
   await expect(page.getByText('Skipped · Seniority mismatch')).toBeVisible();
-  await expect(page.getByText(`Decision evidence: ${evidence.reason}`)).toBeVisible();
+  await page.getByText('Decision evidence', { exact: true }).click();
+  await expect(page.getByText(evidence.reason)).toBeVisible();
   await expect(page.getByText('Three days in the office.')).toBeVisible();
 });
 
@@ -198,6 +199,12 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   page,
 }) => {
   let skipped = false;
+  let showOtherJobs = true;
+  const otherJobs = Array.from({ length: 9 }, (_, index) => ({
+    ...pollingJob,
+    id: `other-job-${index}`,
+    title: `Other role ${index + 1}`,
+  }));
   const currentJob = () => ({
     ...pollingJob,
     status: skipped ? 'Decided not to apply' : pollingJob.status,
@@ -208,10 +215,14 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   await mockLatestRun(page, () => runSummary(false));
   await page.route('**/api/jobs/browse?*', (route) => {
     const queue = new URL(route.request().url()).searchParams.get('queue');
+    const visibleJobs = skipped === (queue === 'skipped') ? [currentJob()] : [];
     return route.fulfill({
-      json: browseResponse(skipped === (queue === 'skipped') ? [currentJob()] : []),
+      json: browseResponse(
+        queue === 'review' && showOtherJobs ? [...otherJobs, ...visibleJobs] : visibleJobs,
+      ),
     });
   });
+  await page.route('**/api/jobs/other-job-*', (route) => route.fulfill({ json: otherJobs[0] }));
   await page.route(`**/api/jobs/${pollingJob.id}/*`, async (route) => {
     const action = new URL(route.request().url()).pathname.split('/').at(-1);
     if (action === 'restore') {
@@ -230,10 +241,12 @@ test('job decision feedback and Undo stay in the queue that made the decision', 
   await page.goto('/inbox');
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   const moved = page.getByRole('status').filter({ hasText: 'Moved to Skipped.' });
+  await page.getByRole('button', { name: /Data Engineer/ }).click();
   await page.getByRole('button', { name: 'Skip', exact: true }).click();
   await page.getByRole('button', { name: 'Skip role', exact: true }).click();
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
-  await expect(undo).toBeVisible();
+  await expect(undo).toBeInViewport();
+  showOtherJobs = false;
   await nav.getByRole('link', { name: 'Settings' }).click();
   await expect(page.getByRole('heading', { name: 'Profile', exact: true })).toBeVisible();
   await expect(moved).toHaveCount(0);

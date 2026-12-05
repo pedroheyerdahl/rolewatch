@@ -887,16 +887,15 @@ def admin_workspaces(request: Request):
                 sql.SQL(f"""SELECT count(*) AS total FROM {{}}.jobs j
                     WHERE {CANONICAL_JOB} AND {APPLICATIONS}""").format(schema),
             ).fetchone()["total"]
-            searches = conn.execute(sql.SQL(f"""
-                SELECT {RUN_PHASE} AS phase, r.created_at,
-                    (SELECT count(*) FROM {{0}}.assessments a WHERE a.run_id=r.id AND {MATCH}) AS matches
-                FROM {{0}}.runs r WHERE r.id IN (
-                    (SELECT id FROM {{0}}.runs WHERE kind='search' ORDER BY created_at,id LIMIT 1),
-                    (SELECT id FROM {{0}}.runs WHERE kind='search' ORDER BY created_at DESC,id DESC LIMIT 1)
-                ) ORDER BY r.created_at,r.id
-            """).format(schema)).fetchall()
-            workspace["first_search"] = searches[0] if searches else None
-            workspace["latest_search"] = searches[-1] if searches else None
+            workspace.update(conn.execute(sql.SQL(f"""
+                SELECT (SELECT count(*) FROM {{0}}.runs WHERE kind='search') AS searches,
+                    (SELECT count(*) FROM {{0}}.assessments a
+                     JOIN {{0}}.runs r ON r.id=a.run_id WHERE r.kind='search' AND {MATCH}) AS matches,
+                    (SELECT row_to_json(latest) FROM (
+                         SELECT {RUN_PHASE} AS phase, r.created_at FROM {{0}}.runs r
+                         WHERE r.kind='search' ORDER BY r.created_at DESC,r.id DESC LIMIT 1
+                     ) latest) AS latest_search
+            """).format(schema)).fetchone())
         pending_invitations = conn.execute("""
             SELECT i.email, i.approved_at, i.email_sent_at FROM rolewatch_control.invitations i
             WHERE i.accepted_by IS NULL AND NOT EXISTS (

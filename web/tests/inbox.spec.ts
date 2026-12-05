@@ -66,9 +66,8 @@ test('the inbox card leaves the screening verdicts and explanation to the detail
   await expect(card).toHaveAttribute('aria-pressed', 'true');
   await expect(card.getByText('Selected', { exact: true })).toHaveCount(0);
   await expect(card.getByText('Ready to review', { exact: true })).toHaveCount(0);
-  await expect(
-    card.getByText('Remote · Brazil · Pay not disclosed', { exact: true }),
-  ).toBeVisible();
+  await expect(card.getByText('Remote · Brazil', { exact: true })).toBeVisible();
+  await expect(card.getByText('Pay not disclosed', { exact: true })).toBeVisible();
   await expect(
     detail.getByText('Remote · Brazil · Pay not disclosed', { exact: true }),
   ).toBeVisible();
@@ -111,9 +110,8 @@ test('the phone inbox opens and closes details with screening verdicts @mobile',
   const card = page.getByRole('button', { name: /Data Engineer.*Example/ });
   const detail = page.getByRole('complementary', { name: 'Job details' });
 
-  await expect(
-    card.getByText('Remote · Brazil · Pay not disclosed', { exact: true }),
-  ).toBeVisible();
+  await expect(card.getByText('Remote · Brazil', { exact: true })).toBeVisible();
+  await expect(card.getByText('Pay not disclosed', { exact: true })).toBeVisible();
   const menu = page.getByRole('button', { name: 'Menu', exact: true });
   await expect(menu).toBeVisible();
   await expect(detail).toBeHidden();
@@ -190,8 +188,8 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
   const detail = page.getByRole('complementary', { name: 'Job details' });
   await card.click();
   const companyActions = detail.getByRole('group', { name: 'Company actions for Example' });
-  const watchButton = companyActions.getByRole('button', { name: 'Watch company' });
-  const avoidButton = companyActions.getByRole('button', { name: 'Avoid company' });
+  const watchButton = detail.getByRole('button', { name: 'Watch company' });
+  const avoidButton = detail.getByRole('button', { name: 'Avoid company' });
   const markApplied = detail.getByRole('button', { name: 'Mark applied' });
   const skip = detail.getByRole('button', { name: 'Skip', exact: true });
   await expect(watchButton).toBeVisible();
@@ -232,6 +230,9 @@ test('company actions hide inbox jobs and keep saved jobs open @mobile', async (
       await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
       await page.goto(`/${queue}`);
       await card.click();
+      if (queue === 'applications') {
+        await detail.getByText('Company', { exact: true }).click();
+      }
       await expect(watchButton).toBeVisible();
       await avoidButton.click();
       await expect(detail.getByRole('status')).toContainText('Jobs from Example are now hidden');

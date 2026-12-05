@@ -27,11 +27,8 @@ export function ScreeningFeedback() {
         {entries.length} recorded {pluralize(entries.length, 'reason')}.
       </p>
       {entries.map((entry) => (
-        <section className="screening-decision" key={entry.id}>
-          <strong>
-            {entry.title} · {entry.company}
-          </strong>
-          <p>
+        <section className="feedback-entry" key={entry.id}>
+          <p className="feedback-reason">
             {entry.action === 'skip'
               ? 'Skipped'
               : entry.source === 'screened'
@@ -39,10 +36,19 @@ export function ScreeningFeedback() {
                 : 'Restored skipped role'}{' '}
             · {screeningReasonLabel(entry.reason)}
           </p>
-          {entry.evidence.reason && <p>Decision evidence: {entry.evidence.reason}</p>}
-          {entry.evidence.evidence?.map((item, index) => (
-            <EvidenceQuote key={index} evidence={item} />
-          ))}
+          <div className="feedback-entry-heading">
+            <h2>{entry.title}</h2>
+            <span>{entry.company}</span>
+          </div>
+          {(entry.evidence.reason || !!entry.evidence.evidence?.length) && (
+            <details className="feedback-evidence">
+              <summary>Decision evidence</summary>
+              {entry.evidence.reason && <p>{entry.evidence.reason}</p>}
+              {entry.evidence.evidence?.map((item, index) => (
+                <EvidenceQuote key={index} evidence={item} />
+              ))}
+            </details>
+          )}
         </section>
       ))}
     </div>

@@ -3,7 +3,19 @@
 }
 .pilot-admin-toolbar {
   flex-wrap: wrap;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
+}
+.pilot-admin-toolbar h1 {
+  font-size: clamp(28px, 2.5vw, 36px);
+  font-weight: 650;
+}
+.pilot-admin > section.panel {
+  padding: 20px 24px;
+  border-radius: var(--radius-frame);
+}
+.pilot-admin > section.panel h2 {
+  font-size: 18px;
+  font-weight: 600;
 }
 .pilot-invite-dialog strong {
   overflow-wrap: anywhere;
@@ -22,7 +34,8 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  padding-block: 10px;
+  min-height: 56px;
+  padding-block: 6px;
   border-bottom: 1px solid var(--line);
 }
 .pilot-invite-list li:last-child {
@@ -40,6 +53,16 @@
 .pilot-invite-list button {
   min-height: 44px;
 }
+.pilot-invite-actions button.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+.pilot-invite-actions button.quiet:hover:enabled {
+  background: var(--hover-surface);
+  color: var(--ink);
+}
 .pilot-invite-list .pilot-invite-actions {
   justify-content: flex-end;
 }
@@ -53,9 +76,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: 10px 32px;
-  margin: 18px 0 24px;
-  padding: 12px 0;
-  border-block: 1px solid var(--line);
+  margin: 12px 0 24px;
+  padding: 0 0 18px;
+  border-bottom: 1px solid var(--line);
 }
 .pilot-admin-limits div {
   display: flex;
@@ -74,7 +97,7 @@
   font-variant-numeric: tabular-nums;
 }
 .pilot-admin-limits dd {
-  font-weight: 700;
+  font-weight: 600;
 }
 .pilot-admin-limits small {
   color: var(--muted);
@@ -93,7 +116,7 @@
   display: grid;
   gap: 4px;
   font-size: var(--text-control);
-  font-weight: 600;
+  font-weight: 500;
 }
 .pilot-admin-filters label:first-child {
   width: min(100%, 300px);
@@ -102,6 +125,7 @@
   margin: 0 0 9px auto;
 }
 .pilot-admin-table {
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-frame);
   background: var(--surface);
@@ -114,14 +138,14 @@
   font-variant-numeric: tabular-nums;
 }
 .pilot-admin caption {
-  padding: 8px 12px;
+  padding: 12px 14px 8px;
   text-align: left;
   color: var(--muted);
   font-size: var(--text-meta);
 }
 .pilot-admin th,
 .pilot-admin td {
-  padding: 12px;
+  padding: 10px 14px;
   vertical-align: top;
   overflow-wrap: anywhere;
 }
@@ -151,6 +175,7 @@
   background: none;
   color: var(--accent);
   text-align: left;
+  font-weight: 600;
 }
 .pilot-admin-account:hover {
   text-decoration: underline;
@@ -171,6 +196,9 @@
   margin-top: 16px;
 }
 @container (max-width:760px) {
+  .pilot-admin > section.panel {
+    padding: 16px;
+  }
   .pilot-admin table,
   .pilot-admin caption,
   .pilot-admin tbody {
@@ -208,5 +236,16 @@
   }
   .pilot-admin-detail:last-child {
     border-radius: 0 0 var(--radius-frame) var(--radius-frame);
+  }
+}
+@container (max-width:500px) {
+  .pilot-invite-list li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding-block: 8px;
+  }
+  .pilot-invite-list .pilot-invite-actions {
+    justify-content: flex-start;
+    margin-left: -10px;
   }
 }

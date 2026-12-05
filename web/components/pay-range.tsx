@@ -1,9 +1,9 @@
-import { useState } from 'react';
 import type { SearchPreferencesData } from '../lib/types';
 
 const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency' });
 const currencies = Intl.supportedValuesOf('currency');
-const DEFAULT_SLIDER_LIMIT = 360_000;
+const DEFAULT_MAXIMUM = 100_000;
+const PAY_LIMIT = 400_000;
 
 export function PayRange({
   criteria,
@@ -14,13 +14,10 @@ export function PayRange({
   onChange: (value: SearchPreferencesData) => void;
   saving: boolean;
 }) {
-  const [sliderLimit, setSliderLimit] = useState(DEFAULT_SLIDER_LIMIT);
   const divisor = criteria.pay_period === 'monthly' ? 12 : 1;
   const minimum = criteria.salary_minimum ?? 0;
-  const target = criteria.salary_target ?? 0;
-  const maximum = Math.max(minimum, target > 0 ? target : sliderLimit);
-  const atSliderLimit = maximum === Number.MAX_SAFE_INTEGER;
-  const displayAmount = (amount: number) => Number((amount / divisor).toFixed(2));
+  const maximum = Math.max(criteria.salary_target ?? DEFAULT_MAXIMUM, minimum);
+  const exceedsLimit = maximum > PAY_LIMIT;
   const moneyFormat = new Intl.NumberFormat(
     'en-US',
     criteria.pay_currency ? { style: 'currency', currency: criteria.pay_currency } : undefined,
@@ -40,10 +37,9 @@ export function PayRange({
           <select
             value={criteria.pay_currency ?? ''}
             disabled={saving}
-            onChange={(event) => {
-              setSliderLimit(DEFAULT_SLIDER_LIMIT);
-              onChange({ ...criteria, pay_currency: event.target.value || null });
-            }}
+            onChange={(event) =>
+              onChange({ ...criteria, pay_currency: event.target.value || null })
+            }
           >
             <option value="">No currency preference</option>
             {availableCurrencies.map((currency) => (
@@ -70,66 +66,83 @@ export function PayRange({
             <option value="monthly">Per month</option>
           </select>
         </label>
-        <label>
-          Target pay
-          <input
-            type="number"
-            readOnly={saving}
-            min={displayAmount(minimum || 1)}
-            max={Number.MAX_SAFE_INTEGER / divisor}
-            step="any"
-            value={target ? displayAmount(target) : ''}
-            onChange={(event) => {
-              const amount = Math.round(event.target.valueAsNumber * divisor);
-              onChange({
-                ...criteria,
-                salary_target: Math.min(Number.MAX_SAFE_INTEGER, amount) || null,
-              });
-            }}
-          />
-        </label>
       </div>
-      <label className="pay-minimum">
-        <span>
-          Minimum pay{' '}
-          <span className="pay-range-limit">{minimum ? money(minimum) : 'Not set'}</span>
-        </span>
-        <input
-          type="range"
-          disabled={saving}
-          aria-label="Adjust minimum pay"
-          aria-valuetext={minimum ? money(minimum) : 'Unset'}
-          min={0}
-          max={maximum}
-          step={1}
-          value={minimum}
-          onChange={(event) => {
-            if (target <= 0) setSliderLimit(maximum);
-            onChange({ ...criteria, salary_minimum: event.target.valueAsNumber || null });
-          }}
-        />
-      </label>
-      <div className="pay-range-footer">
-        <span className="pay-range-limit" aria-live="polite">
-          Up to {money(maximum)}
-        </span>
-        {target <= 0 && (
-          <button
-            className="quiet"
-            type="button"
-            disabled={saving || atSliderLimit}
-            data-pending-action={(saving && !atSliderLimit) || undefined}
-            onClick={() => setSliderLimit(Math.min(Number.MAX_SAFE_INTEGER, maximum * 10))}
-          >
-            Increase slider range
-          </button>
-        )}
-      </div>
+      {exceedsLimit ? (
+        <>
+          <p>
+            Saved minimum pay is{' '}
+            {criteria.salary_minimum ? money(criteria.salary_minimum) : 'not set'}. Saved maximum
+            pay is {criteria.salary_target ? money(criteria.salary_target) : 'not set'}.
+          </p>
+          <p className="field-help">
+            This range exceeds the {money(PAY_LIMIT)} slider limit. Reset the pay range to edit it.
+          </p>
+        </>
+      ) : (
+        <>
+          <label className="pay-slider">
+            <span>
+              Minimum pay <span className="pay-range-limit">{money(minimum)}</span>
+            </span>
+            <input
+              type="range"
+              disabled={saving}
+              aria-label="Adjust minimum pay"
+              aria-valuetext={money(minimum)}
+              min={0}
+              max={PAY_LIMIT}
+              value={minimum}
+              onChange={(event) =>
+                onChange({
+                  ...criteria,
+                  salary_minimum: Math.min(event.target.valueAsNumber, maximum) || null,
+                })
+              }
+            />
+          </label>
+          <label className="pay-slider">
+            <span>
+              Maximum pay <span className="pay-range-limit">{money(maximum)}</span>
+            </span>
+            <input
+              type="range"
+              disabled={saving}
+              aria-label="Adjust maximum pay"
+              aria-valuetext={money(maximum)}
+              min={1}
+              max={PAY_LIMIT}
+              value={maximum}
+              onChange={(event) =>
+                onChange({
+                  ...criteria,
+                  salary_target: Math.max(minimum, event.target.valueAsNumber),
+                })
+              }
+            />
+          </label>
+          <div className="pay-range-footer">
+            <span className="pay-range-limit">{money(0)}</span>
+            <span className="pay-range-limit">{money(PAY_LIMIT)}</span>
+          </div>
+        </>
+      )}
       <p className="field-help">
         Pay preferences are optional. Choose a currency to compare published pay. Rolewatch screens
-        out jobs when the highest comparable published base pay is below your minimum and uses your
-        target to rank matches. Jobs with missing or unclear pay can still appear in your inbox.
+        out jobs when the highest comparable base pay falls below your minimum. Adjust the maximum
+        to set a ranking target. Higher-paying jobs and jobs with missing or unclear pay can still
+        appear.
       </p>
+      {(criteria.salary_minimum || criteria.salary_target) && (
+        <button
+          className="quiet"
+          type="button"
+          disabled={saving}
+          data-pending-action={saving || undefined}
+          onClick={() => onChange({ ...criteria, salary_minimum: null, salary_target: null })}
+        >
+          Reset pay range
+        </button>
+      )}
     </section>
   );
 }

@@ -1,7 +1,8 @@
+import { Popup } from './popup';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { apiQuery } from '../lib/api-client';
-import { JobFacts, StatusBadge } from './job-card';
+import { JobDate, JobFacts, StatusBadge } from './job-card';
 import { restoreReasons, skipReasons } from '../lib/screening-reasons';
 import { WorkspaceIcon } from './workspace-icon';
 import {
@@ -112,6 +113,7 @@ export function SelectedJob({
   id,
   title,
   inInbox,
+  applicationView,
   pollInterval,
   busy,
   pendingAction,
@@ -126,6 +128,7 @@ export function SelectedJob({
   id: string;
   title?: string;
   inInbox: boolean;
+  applicationView: boolean;
   pollInterval: number | false;
   busy: boolean;
   pendingAction?: JobAction;
@@ -199,7 +202,9 @@ export function SelectedJob({
           job && (
             <>
               <span className="job-company">{job.company}</span>
-              <StatusBadge job={job} />
+              {(!applicationView || job.posting_status || isClosedApplication(job.status)) && (
+                <StatusBadge job={job} />
+              )}
             </>
           )
         )}
@@ -210,6 +215,7 @@ export function SelectedJob({
             key={job.id}
             job={job}
             inInbox={inInbox}
+            applicationView={applicationView}
             busy={busy}
             pendingAction={pendingAction}
             actionFeedback={actionFeedback}
@@ -230,6 +236,7 @@ export function SelectedJob({
 function JobPanel({
   job,
   inInbox,
+  applicationView,
   busy,
   pendingAction,
   actionFeedback,
@@ -241,6 +248,7 @@ function JobPanel({
 }: {
   job: JobDetail;
   inInbox: boolean;
+  applicationView: boolean;
   busy: boolean;
   pendingAction?: JobAction;
   actionFeedback: ReactNode;
@@ -307,6 +315,37 @@ function JobPanel({
         ))}
       </select>
     </label>
+  );
+  const companyActions = onCompanyAction && job.company.trim() && (
+    <>
+      <button
+        type="button"
+        disabled={busy}
+        aria-busy={pendingAction === 'watch' || undefined}
+        onClick={() => onCompanyAction(job, 'watch')}
+      >
+        Watch company
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        aria-busy={pendingAction === 'avoid' || undefined}
+        onClick={() => onCompanyAction(job, 'avoid')}
+      >
+        Avoid company
+      </button>
+    </>
+  );
+  const assessment = (
+    <>
+      <JobFit job={job} />
+      {job.previous_assessment && (
+        <p className="field-help">
+          This is the previous screening result. It may reflect earlier search preferences or
+          posting details.
+        </p>
+      )}
+    </>
   );
   return (
     <>
@@ -383,7 +422,13 @@ function JobPanel({
         </WorkspaceDialog>
       )}
       <h2>{job.title}</h2>
-      <JobFacts job={job} />
+      {applicationView ? (
+        <div className="job-detail-meta">
+          <JobDate job={job} />
+        </div>
+      ) : (
+        <JobFacts job={job} />
+      )}
       {job.screened_out && (
         <ScreeningDecision
           title="Screened out"
@@ -412,6 +457,7 @@ function JobPanel({
         </details>
       )}
       <div className="application-actions" aria-label="Application actions">
+        {applicationView && statusPicker}
         {canRestore && (
           <>
             <button
@@ -428,7 +474,7 @@ function JobPanel({
         )}
         {job.posting_url && (
           <a
-            className={canRestore ? 'button-link quiet' : 'button-link'}
+            className={canRestore || applicationView ? 'button-link quiet' : 'button-link'}
             href={job.posting_url}
             target="_blank"
             rel="noreferrer"
@@ -462,30 +508,23 @@ function JobPanel({
             Edit closing stage
           </button>
         )}
+        {applicationView && companyActions && (
+          <Popup className="job-company-menu">
+            <summary aria-label={`Company actions for ${job.company}`}>
+              Company <WorkspaceIcon name="chevronDown" />
+            </summary>
+            <div className="popup-panel">{companyActions}</div>
+          </Popup>
+        )}
       </div>
-      {!inInbox && !inReview && statusPicker}
-      {onCompanyAction && job.company.trim() && (
+      {!applicationView && !inInbox && !inReview && statusPicker}
+      {!applicationView && companyActions && (
         <div
           className="company-actions"
           role="group"
           aria-label={`Company actions for ${job.company}`}
         >
-          <button
-            type="button"
-            disabled={busy}
-            aria-busy={pendingAction === 'watch' || undefined}
-            onClick={() => onCompanyAction(job, 'watch')}
-          >
-            Watch company
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            aria-busy={pendingAction === 'avoid' || undefined}
-            onClick={() => onCompanyAction(job, 'avoid')}
-          >
-            Avoid company
-          </button>
+          {companyActions}
         </div>
       )}
       {actionFeedback}
@@ -494,13 +533,7 @@ function JobPanel({
           <strong>Next action</strong> · {nextAction}
         </p>
       )}
-      <JobFit job={job} />
-      {job.previous_assessment && (
-        <p className="field-help">
-          This is the previous screening result. It may reflect earlier search preferences or
-          posting details.
-        </p>
-      )}
+      {!applicationView && assessment}
       {inReview &&
         original?.version !== job.version &&
         (roleLevel || (!needsReview && job.reason)) && (
@@ -564,7 +597,7 @@ function JobPanel({
           <dl className="posting-facts">
             {(!inInbox || locationSource) && (
               <>
-                <dt>Work location</dt>
+                <dt>{applicationView ? 'Location' : 'Work location'}</dt>
                 <dd>
                   {!inInbox && (job.location || 'Location unclear')}
                   {!inInbox && locationSource && ' '}
@@ -583,7 +616,7 @@ function JobPanel({
             )}
             {!inInbox && (
               <>
-                <dt>Published compensation</dt>
+                <dt>{applicationView ? 'Published pay' : 'Published compensation'}</dt>
                 <dd>{job.salary ?? 'Not disclosed'}</dd>
               </>
             )}
@@ -609,6 +642,18 @@ function JobPanel({
               </>
             )}
           </dl>
+        </details>
+      )}
+      {applicationView && (
+        <details className="posting job-assessment">
+          <summary>
+            {job.previous_assessment ? 'Previous screening' : 'Screening assessment'}
+          </summary>
+          {assessment}
+          {job.reason && <p>{job.reason}</p>}
+          {job.evidence.map((item, index) => (
+            <EvidenceQuote key={index} evidence={item} />
+          ))}
         </details>
       )}
       {job.description && (

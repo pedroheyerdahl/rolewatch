@@ -327,27 +327,12 @@ function ApplicationVolume({ volume }: Pick<ApplicationReport, 'volume'>) {
   );
 }
 
-export function ApplicationFlow({
-  report,
-  allTime,
-}: {
-  report: ApplicationReport;
-  allTime: boolean;
-}) {
-  const undated = report.undated > 0 && (
-    <p className="stats-meta">
-      {report.undated} {report.undated === 1 ? 'application has' : 'applications have'} no recorded
-      date.
-      {allTime
-        ? ' Undated applications are excluded from the volume chart.'
-        : ' Choose All time to include them.'}
-    </p>
-  );
+export function ApplicationFlow({ report }: { report: ApplicationReport }) {
   if (!report.applications)
     return (
       <section className="panel">
         <h2>No applications in this period</h2>
-        {undated || (
+        {!report.undated && (
           <p className="stats-meta">Mark jobs as applied to start tracking their progress.</p>
         )}
         <Link href="/applications">View applications</Link>
@@ -376,7 +361,6 @@ export function ApplicationFlow({
           <dd>{report.offers}</dd>
         </div>
       </dl>
-      {undated}
       <ApplicationSankey report={report} />
       <ApplicationVolume volume={report.volume} />
     </>
