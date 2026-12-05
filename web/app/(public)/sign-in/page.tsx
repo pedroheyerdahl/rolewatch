@@ -11,6 +11,7 @@ import {
   signupPath,
 } from '../../../lib/auth-mode';
 import { inviteRequestPath, inviteSource, withInviteSource } from '../../../lib/public-site';
+import { LandingAnalytics } from '../landing-analytics';
 import appleMark from './apple.png';
 import googleMark from './google-g.png';
 import linkedinMark from './linkedin.png';
@@ -117,7 +118,10 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
             </p>
           )}
           {requesting ? (
-            <InviteRequestForm action={submitInviteRequest.bind(null, inviteSource(source))} />
+            <>
+              <LandingAnalytics websiteId={process.env.UMAMI_WEBSITE_ID} />
+              <InviteRequestForm action={submitInviteRequest.bind(null, inviteSource(source))} />
+            </>
           ) : verifying ? (
             <>
               {email ? (

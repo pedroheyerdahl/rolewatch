@@ -553,6 +553,31 @@ async function submitInviteRequest(page: Page, email: string) {
   await expect(page.getByRole('status')).toContainText('Request received.');
 }
 
+test('landing analytics records the invite click and the successful request separately', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      umami: {
+        track(...args: unknown[]) {
+          const events = JSON.parse(sessionStorage.getItem('analytics-events') ?? '[]');
+          sessionStorage.setItem('analytics-events', JSON.stringify([...events, args]));
+        },
+      },
+    });
+  });
+  const events = () =>
+    page.evaluate(() => JSON.parse(sessionStorage.getItem('analytics-events') ?? '[]'));
+
+  await page.goto('/?utm_source=community');
+  await page.getByRole('link', { name: 'Request an invite' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Request a beta invite' })).toBeVisible();
+  expect(await events()).toEqual([['invite-cta-clicked']]);
+
+  await submitInviteRequest(page, `analytics-${Date.now()}@example.test`);
+  await expect.poll(events).toEqual([['invite-cta-clicked'], ['invite-request-submitted']]);
+});
+
 test('a visitor’s request can be approved and emailed from Pilot Admin', async ({
   page,
   baseURL,

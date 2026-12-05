@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState } from 'react';
 
+import { trackLandingEvent } from '../landing-analytics';
 import type { InviteRequestResult } from './entry-actions';
 
 export function InviteRequestForm({
@@ -14,6 +15,7 @@ export function InviteRequestForm({
   const confirmation = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
+    if (result && 'submitted' in result) trackLandingEvent('invite-request-submitted');
     confirmation.current?.focus();
   }, [result]);
 
