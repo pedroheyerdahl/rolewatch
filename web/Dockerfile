@@ -3,7 +3,9 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --no-audit
 COPY . .
-RUN npm run build && npm prune --omit=dev --no-audit
+RUN npm run build \
+    && rm -rf .next/cache/turbopack \
+    && npm prune --omit=dev --no-audit
 
 FROM node:22-alpine
 WORKDIR /app
