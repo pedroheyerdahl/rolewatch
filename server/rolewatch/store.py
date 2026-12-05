@@ -747,12 +747,12 @@ def screening_call_limit(conn) -> int:
     return override if admin else DAILY_SCREENING_CALLS
 
 
-def reserve_screening_usage(conn, limit):
+def reserve_screening_usage(conn):
     return conn.execute(f"""
         INSERT INTO screening_usage(day,used) VALUES ({SCREENING_DAY},1)
         ON CONFLICT (day) DO UPDATE SET used=screening_usage.used+1
         WHERE screening_usage.used < %s RETURNING used
-    """, (limit,)).fetchone() is not None
+    """, (screening_call_limit(conn),)).fetchone() is not None
 
 
 def reserve_preferred_discovery(conn, limit):

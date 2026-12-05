@@ -142,7 +142,7 @@ def test_daily_preferred_budget_counts_interrupted_attempts_across_runs(configur
 
     usage = conn.execute("SELECT used,preferred_attempts FROM screening_usage").fetchone()
     assert usage["preferred_attempts"] == 2 and usage["used"] == 0
-    assert reserve_screening_usage(conn, 1)
+    assert reserve_screening_usage(conn)
     conn.execute("UPDATE screening_usage SET day=day-1")
     enqueue_run(conn, "live")
     worker.process_run(screening_runs.claim_run(conn))
