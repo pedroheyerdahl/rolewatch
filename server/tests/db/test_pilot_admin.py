@@ -115,6 +115,31 @@ def test_tagged_retry_adds_source_to_an_untagged_invite_request(pilot_client):
     assert saved == {"requested_at": original["requested_at"], "source": "community"}
 
 
+@pytest.mark.parametrize("had_untagged_request", [False, True])
+def test_tagged_request_cannot_attribute_an_existing_workspace(pilot_client, token, monkeypatch, had_untagged_request):
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
+    requests = "/internal/invite-requests"
+    email = "alice@example.test"
+    if had_untagged_request:
+        assert pilot_client.post(requests, json={"email": email}).status_code == 201
+    store.allow_workspace_email(email)
+    admin = token()
+    assert pilot_client.get("/api/session", headers=admin).status_code == 200
+
+    current_email = "alice-renamed@example.test"
+    assert pilot_client.get("/api/session", headers=token(email=current_email)).status_code == 200
+    for address in (email, current_email):
+        response = pilot_client.post(requests, json={"email": address, "source": "google_ads"})
+        assert response.status_code == 201
+        assert response.json() == {"ok": True}
+    overview = pilot_client.get("/api/admin/workspaces", headers=admin).json()
+    assert overview["workspaces"][0]["email"] == current_email
+    assert overview["workspaces"][0]["invite_source"] is None
+    with store.db() as conn:
+        rows = conn.execute("SELECT email, source FROM rolewatch_control.invite_requests").fetchall()
+    assert rows == ([{"email": email, "source": None}] if had_untagged_request else [])
+
+
 def test_existing_only_sign_in_leaves_an_invitation_pending(pilot_client, token):
     headers = token()
     store.allow_workspace_email("alice@example.test")

@@ -102,6 +102,15 @@ test('a visitor can request an invite from a tagged landing page', async ({ page
   await expect(invites.getByText('Source: linkedin', { exact: true })).toBeVisible();
 });
 
+test('sign-in keeps the landing source when the visitor requests an invite', async ({ page }) => {
+  await page.goto('/?utm_source=google_ads');
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
+  await page.getByRole('link', { name: 'Request an invite' }).click();
+  await expect(page.getByRole('heading', { name: 'Request a beta invite' })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('utm_source')).toBe('google_ads');
+});
+
 test('public entry works on mobile and in short desktop windows', async ({ page }) => {
   await page.goto('/');
   const footer = page.getByRole('navigation', { name: 'Footer' });

@@ -71,7 +71,7 @@ export default async function Landing({
             <Link href="/inbox">Open workspace</Link>
           ) : (
             <>
-              <Link href="/sign-in">Sign in</Link>
+              <Link href={withInviteSource('/sign-in', source)}>Sign in</Link>
               {openSignup && <Link href={registrationPath}>Sign up</Link>}
             </>
           )}

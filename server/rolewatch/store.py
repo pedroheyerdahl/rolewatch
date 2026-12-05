@@ -302,11 +302,20 @@ def record_invite_request(email: str, source: str | None = None):
     }:
         source = None
     with db() as conn:
+        # Keep attribution in step with invitation acceptance in provision_workspace.
+        conn.execute(WORKSPACE_SCHEMA_LOCK)
         conn.execute("""
-            INSERT INTO rolewatch_control.invite_requests AS saved (email, source) VALUES (%s, %s)
+            INSERT INTO rolewatch_control.invite_requests AS saved (email, source)
+            SELECT %(email)s, %(source)s
+            WHERE NOT EXISTS (
+                SELECT 1 FROM rolewatch_control.invitations
+                WHERE email=%(email)s AND accepted_by IS NOT NULL
+            ) AND NOT EXISTS (
+                SELECT 1 FROM rolewatch_control.workspaces WHERE email=%(email)s
+            )
             ON CONFLICT (email) DO UPDATE SET source=EXCLUDED.source
             WHERE saved.source IS NULL AND EXCLUDED.source IS NOT NULL
-        """, (email, source))
+        """, {"email": email, "source": source})
 
 
 def decline_invite_request(email: str) -> bool:
