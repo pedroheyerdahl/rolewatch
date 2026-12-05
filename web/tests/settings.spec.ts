@@ -42,7 +42,9 @@ test('drags both pay handles on one bar with whole-dollar labels', async ({ page
   await expect(minimum).toHaveAttribute('aria-valuemax', '400000');
 });
 
-test('saves and reloads pay, work arrangements, and seniority levels', async ({ page }) => {
+test('saves and reloads pay, work arrangements, seniority levels, and required duties', async ({
+  page,
+}) => {
   let saved: Record<string, unknown> | undefined;
   const saveStarted = Promise.withResolvers<void>();
   const releaseSave = Promise.withResolvers<void>();
@@ -67,6 +69,7 @@ test('saves and reloads pay, work arrangements, and seniority levels', async ({ 
         salary_target: null,
         work_arrangements: [],
         target_levels: undefined,
+        avoid_required_duties: undefined,
       },
     });
   });
@@ -78,6 +81,9 @@ test('saves and reloads pay, work arrangements, and seniority levels', async ({ 
   await staff.check();
   await page.getByRole('checkbox', { name: 'Remote', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Hybrid', exact: true }).check();
+  const requiredDuty = page.getByRole('textbox', { name: 'Add Required duties to rule out' });
+  await requiredDuty.fill('on-call');
+  await requiredDuty.press('Enter');
   const minimumSlider = page.getByRole('slider', { name: 'Adjust minimum pay' });
   const maximumSlider = page.getByRole('slider', { name: 'Adjust maximum pay' });
   const save = page.getByRole('button', { name: 'Save search preferences' });
@@ -96,6 +102,7 @@ test('saves and reloads pay, work arrangements, and seniority levels', async ({ 
   await expect(page.getByText('Search preferences saved.')).toBeVisible();
   expect(saved?.work_arrangements).toEqual(['remote', 'hybrid']);
   expect(saved?.target_levels).toEqual(['senior', 'staff_principal']);
+  expect(saved?.avoid_required_duties).toEqual(['on-call']);
   expect(saved?.pay_currency).toBeNull();
   expect(saved?.salary_minimum).toBeNull();
   expect(saved?.salary_target).toBeNull();
@@ -104,6 +111,9 @@ test('saves and reloads pay, work arrangements, and seniority levels', async ({ 
   await page.reload();
   await expect(senior).toBeChecked();
   await expect(staff).toBeChecked();
+  await expect(
+    page.getByRole('button', { name: 'Remove on-call from Required duties to rule out' }),
+  ).toBeVisible();
   await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Hybrid', exact: true })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'On-site', exact: true })).not.toBeChecked();
@@ -223,12 +233,13 @@ test('suggested targets remain editable drafts until preferences are saved', asy
   );
   await expect(page.getByRole('heading', { name: 'Companies to watch' })).toBeVisible();
   const addButtons = page.locator('.preferences-tag-grid .add-input > button');
-  await expect(addButtons).toHaveCount(3);
+  await expect(addButtons).toHaveCount(4);
   const rows = await addButtons.evaluateAll((buttons) =>
     buttons.map((button) => button.getBoundingClientRect().y),
   );
   expect(rows[0]).toBeLessThan(rows[1]);
   expect(rows[1]).toBeLessThan(rows[2]);
+  expect(rows[2]).toBeLessThan(rows[3]);
   const save = page.getByRole('button', { name: 'Save search preferences' });
   await expect(page.getByRole('region', { name: 'Companies to avoid' })).toBeVisible();
   expect(

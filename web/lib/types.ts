@@ -145,6 +145,7 @@ export type SearchPreferencesData = {
   titles: string[];
   skills: string[];
   avoid: string[];
+  avoid_required_duties?: string[];
   target_levels: RoleLevel[];
   preferred_employers: string[];
   salary_minimum: number | null;

@@ -632,6 +632,51 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
+def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(monkeypatch, conn, profile):
+    from langgraph.checkpoint.memory import InMemorySaver
+    from rolewatch import graph
+    from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
+
+    duty = POSTING["description"]
+    restriction = "U.S. citizenship is required for this role."
+    posting = {**POSTING, "description": f"{duty}\n{restriction}"}
+    profile = {**profile, "criteria": {"residence": "BR", "skills": ["Build production systems"], "authorized": ["BR"]}}
+    run = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, profile, run)
+    record_presence(conn, "requirements-board", [posting_id(posting)])
+    limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
+    calls = iter([None, limit, None, None])
+
+    def invoke(schema, *_):
+        if error := next(calls):
+            raise error
+        parsed = {"confirmed": True}
+        if schema is graph.ModelAssessment:
+            parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[], evidence=[],
+                          primary_work="target", requirements_fit="unknown", central_duty=duty, review_question=None,
+                          eligibility={"remote": {"status": "unknown", "source": None, "quote": None},
+                                       "employer": {"country": None, "source": None, "quote": None}},
+                          requirement_conflicts=[{"kind": "work_authorization", "country": "US", "quote": restriction}])
+        return {"parsed": parsed}, {"model_calls": 1}
+
+    monkeypatch.setattr(graph, "invoke_screening", invoke)
+    monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    matcher = graph.build_graph(InMemorySaver())
+    task, = screening_runs.claim_assessments(conn)
+    worker.assess(task, matcher)
+    read = "SELECT state,budget_deferred,retry_at,result FROM assessments WHERE version=%s"
+    params = (task["version"],)
+    assert conn.execute(read, params).fetchone() == {
+        "state": "queued", "budget_deferred": True, "retry_at": limit.retry_at, "result": None,
+    }
+    conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", params)
+    task, = screening_runs.claim_assessments(conn)
+    worker.assess(task, matcher)
+    saved = conn.execute(read, params).fetchone()
+    assert saved["state"] == "complete"
+    assert saved["result"]["screening_criterion"] == "work_authorization"
+
+
 @pytest.mark.parametrize("legacy", [False, True], ids=["recorded-basis", "legacy"])
 def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     conn, api_client, search_connections, monkeypatch, legacy,
@@ -1334,7 +1379,7 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
     assert conn.execute("SELECT id FROM jobs").fetchall() == [{"id": posting_id(known)}]
 
 
-def test_jev_location_replay_uses_saved_arrangements_and_posting_evidence(monkeypatch, conn, capsys):
+def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monkeypatch, conn, capsys):
     import json
     import sys
 
@@ -1343,78 +1388,86 @@ def test_jev_location_replay_uses_saved_arrangements_and_posting_evidence(monkey
 
     run_id = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (run_id,))
-    source_facts = {"worksites": [{"value": {"country": "BR"}, "source": "location.country"}]}
-    mixed_modes = "Remote hiring is limited to the United States. Hybrid work is available in São Paulo, Brazil."
+    duty = "Build production data pipelines."
+    remote = "Remote hiring is limited to the United States."
+    hybrid = "Hybrid work is available in São Paulo, Brazil."
+    on_call = "Participate in the on-call rotation."
+    azure = "Proficiency in using Azure Synapse Analytics is required."
+    pay = "Base salary: USD 7,500 to USD 8,500 per month. Equity is available."
+    unclear_hq = "We support customers based in the United States."
     profile = {"facts": ["private candidate evidence"], "languages": [],
-               "criteria": {"residence": "BR", "work_arrangements": ["remote"]}}
-    cases = {
-        "external-evidence": ("excluded", None),
-        "mixed-arrangements": ("excluded", 0.95),
-        "conflicting-answers": ("excluded", 0.95),
-        "title-market-only": ("excluded", 0.95),
-        "at-cutoff": ("unknown", 0.70),
-        "legacy-below-cutoff": ("unknown", 0.69),
-        "invalid-probability": ("unknown", True),
-        "arrangement-exclusion": ("excluded", None),
-    }
-    for name, (scope, _) in cases.items():
-        url = f"https://jobs.example.com/{name}"
-        posting = {**POSTING, "key": f"fixture:jev:{name}", "url": url,
-                   "source_facts": source_facts}
-        posting["description"] = mixed_modes if name == "mixed-arrangements" else mixed_modes.split(". ")[0] + "."
-        if name in ("at-cutoff", "conflicting-answers"):
-            posting.update(title="Data Engineer (Remote, US)", description="Build data pipelines.")
-        if name == "title-market-only":
-            posting.update(title="Customer Success, UK and EMEA", description="Serve clients globally.")
+               "missing_skills": ["Azure"],
+               "criteria": {"residence": "BR", "authorized": ["CA"], "work_arrangements": ["remote"],
+                            "employment_types": ["contract"], "excluded_posting_languages": ["es"],
+                            "employer_locations": ["BR"], "salary_minimum": 108000, "pay_currency": "USD",
+                            "avoid": ["Platform operations"], "avoid_required_duties": ["on-call"]}}
+    for name, evidence in {"remote-scope": f"{remote} {hybrid}", "mandatory-duty": on_call,
+                           "missing-skill": azure, "below-pay": pay, "unclear-hq": unclear_hq}.items():
+        posting = {**POSTING, "key": f"fixture:jev:{name}", "url": f"https://jobs.example.com/{name}",
+                   "company": name, "description": f"{duty}\n{evidence}"}
         assert version_posting(conn, posting, profile, run_id)
-        evidence_url = "https://employer.com/eligibility" if name == "external-evidence" else url
-        result = {"location_scope": scope, "remote_evidence": {"source_url": evidence_url}}
-        if name == "arrangement-exclusion":
-            result["reason"] = "The posting rules out your selected work arrangements."
         conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
-                     (Jsonb(result), posting_id(posting)))
-        if name == "legacy-below-cutoff":
-            conn.execute("UPDATE assessments SET input=input #- '{profile,criteria,work_arrangements}' WHERE job_id=%s",
-                         (posting_id(posting),))
+                     (Jsonb({"outcome": "plausible", "location_scope": "unknown",
+                             "reason": "private candidate evidence",
+                             "profile_facts": [{"id": "private", "text": "private candidate evidence"}],
+                             "evidence": [{"quote": duty, "fact_ids": ["private"]}]}), posting_id(posting)))
+    # Older assessments can predate the arrangement setting.
+    conn.execute("""UPDATE assessments SET input=input #- '{profile,criteria,work_arrangements}'
+                    WHERE input#>>'{posting,url}' LIKE '%mandatory-duty'""")
+    conn.execute("INSERT INTO employer_exclusions(name) VALUES ('unclear-hq')")
 
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
-    monkeypatch.setattr(jev, "db", lambda: nullcontext(conn))
     def respond(request, _timeout):
         payload = json.loads(request.data)
         state = json.loads(payload["state"])
-        assert state["residence_country"] == "Brazil"
-        assert state["posting"]["source_facts"] == source_facts
-        assert "private candidate evidence" not in payload["state"] and "raw" not in state["posting"]
-        name = state["posting"]["url"].rsplit("/", 1)[1]
-        assert state["work_arrangements"] == ([] if name == "legacy-below-cutoff" else ["remote"])
+        saved = state["search_criteria"]
+        assert {k: saved[k] for k in ("authorized", "employment_types", "avoid_required_duties")} == {
+            "authorized": ["CA"], "employment_types": ["contract"], "avoid_required_duties": ["on-call"],
+        }
+        assert state["candidate_missing_skills"] == ["Azure"]
+        assert "private candidate evidence" not in payload["state"]
+        name = state["sources"][0]["url"].rsplit("/", 1)[1]
+        assert saved["work_arrangements"] == ([] if name == "mandatory-duty" else ["remote"])
         questions = payload["questions"]
-        assert questions["location_conflict"]["type"] == questions["location_allowed"]["type"] == "boolean"
-        evidence = questions["location_evidence"]["criteria"]
-        assert "worksites_0" not in evidence and "job_title" in evidence
-        selected = "no_evidence" if name == "mixed-arrangements" else "job_title"
-        _, conflict = cases[name]
-        assert conflict is not None, f"Replay sent the {name} assessment to Jev"
-        return json.dumps({"answers": {
-            "location_conflict": {"probability": conflict},
-            "location_allowed": {"probability": 0.9 if name == "conflicting-answers" else 0.1},
-            "title_geography": {"probability": 0.1 if name == "title-market-only" else 0.9},
-            "location_evidence": {"choice": selected, "probabilities": {key: int(key == selected) for key in evidence}},
-        }})
+        assert {"employment_type", "work_authorization"} <= questions.keys()
+        passages = {text: key for key, text in state["passages"].items()}
+        choices = {"work": "target_work", "work_quote": passages[duty], "residence": "unknown"}
+        if name == "remote-scope":
+            choices.update(option_remote="excluded", option_remote_quote=passages[remote])
+        elif name == "mandatory-duty":
+            choices.update(work="different_work", avoid_work="0", required_duty="0", required_duty_quote=passages[on_call])
+        elif name == "missing-skill":
+            assert set(questions["missing_skill_0_quote"]["criteria"]) == {passages[azure], "no_evidence"}
+            choices.update(missing_skill_0_quote=passages[azure])
+        elif name == "below-pay":
+            assert set(questions["applicable_pay"]["criteria"]) == {passages[pay], "no_evidence"}
+            choices.update(applicable_pay=passages[pay])
+        else:
+            choices.update(employer="US", employer_quote=passages[unclear_hq])
+        answers = {}
+        for key, question in questions.items():
+            if question["type"] == "boolean":
+                answers[key] = {"probability": int((key, name) in {
+                        ("missing_skill_0", "missing-skill"),
+                    ("owns_target_work", "mandatory-duty"),
+                })}
+            else:
+                selected = choices.get(key, "no_evidence")
+                scores = {option: int(option == selected) for option in question["criteria"]}
+                if name == "unclear-hq" and key == "employer":
+                    scores.update(US=0.51, no_evidence=0.49)
+                answers[key] = {"choice": selected, "probabilities": scores}
+        return json.dumps({"answers": answers})
 
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
+    monkeypatch.setattr(jev, "db", lambda: nullcontext(conn))
     monkeypatch.setattr(jev, "read_response", respond)
     monkeypatch.setattr(sys, "argv", ["jev", str(run_id), "--postings"])
     jev.main()
 
-    report = json.loads(capsys.readouterr().out)["postings"]
-    assert (report["sampled"], report["scored"]) == (6, 5)
-    assert [item["reason"] for item in report["failures"]] == ["validation_error"]
-    assert report["jev_scopes"] == {"unclear": 4, "residence_out_of_scope": 1}
-    assert report["jev_excluded"] == 1
-    assert len(report["disagreements"]) == 4
-    assert {(item["current_location_scope"], item["jev_location_scope"], item["jev_excluded"])
-            for item in report["disagreements"]} == {
-        ("excluded", "unclear", False), ("unknown", "residence_out_of_scope", True),
-    }
-    flagged = next(item for item in report["disagreements"] if item["jev_excluded"])
-    assert flagged["jev_evidence"]["quote"] == "Data Engineer (Remote, US)"
-    assert flagged["jev_evidence"]["source_url"] == "https://jobs.example.com/at-cutoff"
+    output = capsys.readouterr().out
+    assert "private candidate evidence" not in output
+    report = json.loads(output)["postings"]
+    assert (report["sampled"], report["scored"], report["failures"]) == (5, 5, [])
+    assert report["disagreements"]["screened_out"] == 4
+    assert {item["quote"] for row in report["decisions"] for item in row["jev"]["evidence"]} == {remote, on_call, azure, pay}
+    assert all([evidence["quote"] for evidence in row["current"]["evidence"]] == [duty] for row in report["decisions"])

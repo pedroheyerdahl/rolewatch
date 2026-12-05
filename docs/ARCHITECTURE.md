@@ -72,6 +72,11 @@ The inbox shows separate verdicts for role, requirements, location, and pay.
 Missing evidence stays marked as unclear. Recommended uses the saved assessment
 to order openings before paginating them.
 
+Live screening and the Jev shadow replay use the same saved screening criteria
+and the same rules for applying grounded findings. Target seniority ranks the
+inbox, preferred employers guide discovery, and the pay period controls how
+the candidate's thresholds are displayed.
+
 Watched boards batch unseen titles against the Search Brief and cache decisions for titles on the latest complete listing. Only clearly off-target titles are filtered for new openings. Workday applies this filter before fetching details. Profile-only changes reuse grounded exclusions that depend on the posting and search preferences.
 
 Saving search preferences updates the brief for subsequent collection. The
@@ -84,7 +89,7 @@ keeps the previous result visible while a recheck is pending, failed, or
 cancelled. A screening answer applies to the current assessment. Application
 decisions have their own history.
 
-Each workspace has a daily screening allowance for title triage, follow-ups, and retries. See [pilot usage](OPERATIONS.md#pilot-access-and-usage) for the cap. At the screening limit, known openings still refresh, untriaged new titles wait for the next board refresh, and Search runs shows when deferred assessments can resume. Users can pause screening for a run while in-flight checks finish, then resume or cancel it from Search runs. If the main assessment used the last call, it can finish with pay unconfirmed.
+Each workspace has a daily screening allowance for title triage, follow-ups, and retries. See [pilot usage](OPERATIONS.md#pilot-access-and-usage) for the cap. At the screening limit, known openings still refresh, untriaged new titles wait for the next board refresh, and Search runs shows when deferred assessments can resume. An assessment that still needs to confirm a mandatory requirement waits for the allowance to reset. Users can pause screening for a run while in-flight checks finish, then resume or cancel it from Search runs. If the main assessment used the last call, it can finish with pay unconfirmed.
 
 ## Service boundaries
 

@@ -33,9 +33,27 @@ def test_missing_eligibility_and_pay_preserve_candidate(postings):
     assert facts_gate({**postings["data"], "salary_cap": {"currency": "USD", "annual_maximum": 85000}}, DEMO_PROFILE) is None
 
 
-def test_hybrid_label_does_not_preempt_explicit_remote_alternative():
-    posting = {"workplace": "hybrid", "location": "Toronto", "description": "Candidates in Brazil can work fully remotely."}
-    assert facts_gate(posting, DEMO_PROFILE) is None
+@pytest.mark.parametrize("remote_option", [False, True])
+def test_posting_wide_mode_yields_to_a_grounded_remote_alternative(remote_option):
+    posting = {"title": "Data Engineer", "url": "https://example.test/work", "workplace": "hybrid",
+               "description": "Candidates in Brazil can work fully remotely." if remote_option else "Build production pipelines.",
+               "source_facts": {"workplace": [{"value": "hybrid", "source": "workplaceType"}]}}
+    options = [graph.WorkOption(arrangement="remote", status="eligible", source=0, quote=posting["description"])] if remote_option else []
+    eligibility = graph.Eligibility(**UNKNOWN_ELIGIBILITY, work_options=options)
+    criteria = {**DEMO_PROFILE["criteria"], "residence": "BR", "work_arrangements": ["remote"]}
+    card = graph.eligibility_result(graph.result("plausible", "The work fits."), eligibility, criteria, graph.posting_sources(posting))
+    assert card["location_scope"] == ("eligible" if remote_option else "excluded")
+    assert card["outcome"] == ("plausible" if remote_option else "excluded")
+
+
+def test_archived_smartrecruiters_nonremote_flag_does_not_prove_onsite_only():
+    posting = {"url": "https://jobs.smartrecruiters.com/Example/123", "description": "Build data pipelines.",
+               "source_facts": {"workplace": [{"value": "onsite", "source": "location.remote"}]}}
+    eligibility = graph.Eligibility(**UNKNOWN_ELIGIBILITY, arrangement_conflict={"source": 0, "quote": "onsite"})
+    criteria = {"residence": "BR", "work_arrangements": ["hybrid"]}
+    card = graph.eligibility_result(graph.result("plausible", "The work fits."), eligibility, criteria, graph.posting_sources(posting))
+    assert card["outcome"] == "plausible"
+    assert card["location_scope"] == "unknown"
 
 
 @pytest.mark.parametrize(("amount", "maximum"), [("160 thousand", 160000), ("0.16 million", 160000), ("160k", 160000)])
@@ -159,6 +177,24 @@ def test_missing_model_output_raises_so_the_worker_retries(monkeypatch, postings
         graph.evaluate(state)
 
 
+@pytest.mark.parametrize(("authorized", "expected"), [(["BR"], "excluded"), (["US"], "strong"), ([], "strong")])
+def test_citizenship_requirement_checks_declared_work_authorization(monkeypatch, postings, authorized, expected):
+    duty = "Build and own production agent orchestration"
+    terms = "U.S. citizenship is required for this opening."
+    posting = {**postings["agent"], "description": f"{duty}.\n{terms}"}
+    parsed = dict(outcome="strong", reason="Owns agent orchestration.", uncertainties=[],
+                  evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met",
+                  central_duty=duty, review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
+                  requirement_conflicts=[{"kind": "work_authorization", "country": "US", "quote": terms}])
+    sent, create_model = model_reply(parsed)
+    monkeypatch.setattr(graph, "structured_model", create_model)
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "authorized": authorized}}
+    output = graph.build_graph(None).invoke({"input": {"posting": posting, "profile": profile}})
+    assert output["result"]["outcome"] == expected
+    assert len(sent) == (2 if expected == "excluded" else 1)
+
+
 def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings):
     duty = "Build and own production agent orchestration"
     terms = "Contratação exclusivamente CLT no Brasil."
@@ -210,6 +246,7 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
     assert "review_question" not in assess(outcome="needs_review", review_question=question, evidence=[])
 
     assert assess(outcome="excluded", evidence=[])["outcome"] == "needs_review"
+    assert assess(outcome="excluded", evidence=[{"quote": adjacent, "fact_ids": []}])["outcome"] == "needs_review"
     assert assess(outcome="excluded", evidence=[{"quote": "Invented reason", "fact_ids": []}])["outcome"] == "needs_review"
     assert assess(evidence=[{"quote": adjacent, "fact_ids": []}])["outcome"] == "needs_review"
     ungrounded = assess(evidence=[{"quote": "Invented reason", "fact_ids": ["context"]}])
@@ -373,6 +410,7 @@ def test_currency_and_target_influence_pay_fit_without_a_minimum(monkeypatch, po
     ("missing_skill", "cloud platform", "Cloud Platform experience is a plus.", "other", "excluded"),
     ("missing_skill", "other platform", "Proficiency with Cloud Platform pipelines is required.", "target", "plausible"),
     ("avoid_work", "incident operations", "Own the team's incident response rotation.", "target", "excluded"),
+    ("required_duty", "on-call", "Join the on-call rotation.", "target", "excluded"),
 ])
 def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, postings, kind, preference, quote, primary_work, expected):
     duty = "Own the team's incident response rotation."
@@ -383,18 +421,19 @@ def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, posti
                   evidence=[{"quote": duty, "fact_ids": ["agents"]}], uncertainties=[],
                   primary_work=primary_work, requirements_fit="gaps", central_duty=duty,
                   review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
-                  preference_conflict=finding)
+                  preference_conflicts=[finding])
     sent, create_model = model_reply(parsed, conflict_confirmed=quote != optional)
     monkeypatch.setattr(graph, "structured_model", create_model)
     profile = {**DEMO_PROFILE, "missing_skills": ["Cloud Platform"],
-               "criteria": {**DEMO_PROFILE["criteria"], "avoid": ["incident operations"]}}
-    posting = {**postings["agent"], "description": "\n".join([duty, optional if quote == optional else required])}
+               "criteria": {**DEMO_PROFILE["criteria"], "avoid": ["incident operations"], "avoid_required_duties": ["on-call"]}}
+    posting = {**postings["agent"], "description": "\n".join(dict.fromkeys([duty, required, quote]))}
     state = {"input": {"posting": posting, "profile": profile}, "profile_facts": DEMO_PROFILE["facts"]}
-    if primary_work == "other":
+    if expected == "excluded":
         pay = "Base salary is USD 96,000 p.a."
         posting.update(description=f"{posting['description']}\n{pay}", salary="Not disclosed", salary_cap=None)
         parsed["pay"] = {"quote": pay, "maximum": "96,000", "period": "year", "period_quote": "p.a."}
 
+    if primary_work == "other":
         def reserve():
             if sent:
                 raise PaidUsageLimit("Daily call limit reached.", date(2026, 1, 1))
@@ -410,17 +449,19 @@ def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, posti
         assert len(sent) == 1
         assert output["screening_issues"] == []
     elif expected == "excluded":
+        assert len(sent) == 2
         assert card["preference_conflict"]["quote"] == quote
         assert card["evidence"][0]["quote"] == quote
-        parsed["preference_conflict"] = None
+        parsed["pay"] = None
+        parsed["preference_conflicts"] = []
         state["input"]["preference_conflict"] = card["preference_conflict"]
         assert graph.evaluate(state)["assessment"]["outcome"] == "excluded"
         state["input"]["profile"] = {**profile, "missing_skills": [],
-                                     "criteria": {**profile["criteria"], "avoid": []}}
+                                     "criteria": {**profile["criteria"], "avoid": [], "avoid_required_duties": []}}
         assert graph.evaluate(state)["assessment"]["outcome"] == "plausible"
         if kind == "missing_skill":
             state["input"] = {"posting": posting, "profile": profile}
-            parsed["preference_conflict"] = finding
+            parsed["preference_conflicts"] = [finding]
             invoke = graph.invoke_screening
 
             def model(schema, *args):

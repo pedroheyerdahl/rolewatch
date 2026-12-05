@@ -127,9 +127,10 @@ Set `ROLEWATCH_JEV_SHADOW=1` on the worker or in the local Compose `.env` to
 capture samples from live title screening. Once the run finishes collecting,
 export `AI_GATEWAY_API_KEY` in the shell that runs the replay. Title replay
 sends the saved Search Brief and sampled titles to Vercel AI Gateway and can
-include job descriptions with `--title-details`. Location replay sends posting
-evidence, the candidate’s country of residence, and saved work arrangements to
-the same service.
+include job descriptions with `--title-details`. Full screening replay with
+`--postings` sends up to eight saved postings and their screening criteria,
+declared languages, and declared missing skills. The live workflow also uses
+résumé facts and can research unresolved eligibility.
 
 Run the first command locally with Compose or the second in the hosted worker
 environment.
@@ -142,7 +143,8 @@ python -m rolewatch.jev RUN_ID --workspace WORKSPACE_ID
 For each board in the title replay report, check `reason` first. A non-null
 value means the comparison failed and `jev_only` will be empty. When `reason`
 is null, `jev_only` lists titles Jev would have dropped and the live filter kept.
-See `python -m rolewatch.jev --help` for description and location replay options.
+The full screening report shows decision fields and verified public posting
+quotes. Replay leaves application queues untouched.
 [Replay implementation](../server/rolewatch/jev.py)
 
 ## Schema upgrades and backfills
