@@ -34,7 +34,8 @@ from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL
                      INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED,
                      REVIEW_PENDING, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
-from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, STATUSES, UNDONE_DECISION_EVENTS, WorkspaceBlocked,
+from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
+                    WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
                     db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, lead_suppression, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_hosted_schema, save_profile,
@@ -963,11 +964,9 @@ def admin_workspaces(request: Request):
                 SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=i.email
             ) ORDER BY i.email
         """).fetchall()
-        invite_requests = conn.execute("""
+        invite_requests = conn.execute(f"""
             SELECT r.email, r.requested_at, r.source FROM rolewatch_control.invite_requests r
-            WHERE r.declined_at IS NULL
-              AND NOT EXISTS (SELECT 1 FROM rolewatch_control.invitations i WHERE i.email=r.email)
-              AND NOT EXISTS (SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=r.email)
+            WHERE {PENDING_INVITE_REQUEST}
             ORDER BY r.requested_at, r.email
         """).fetchall()
     return {

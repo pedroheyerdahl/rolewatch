@@ -92,7 +92,8 @@ Next.js serves the web app and forwards API requests to FastAPI. FastAPI reads
 and writes workspace data in Postgres, calls OpenAI for résumé import, search
 suggestions, and skill analysis, and sends invitation emails through Resend.
 A separate worker collects postings, runs assessments, and saves source
-receipts and LangGraph checkpoints in the same database.
+receipts and LangGraph checkpoints in the same database. It also sends invite
+request alerts from the database through Resend.
 
 ```mermaid
 flowchart LR
@@ -102,6 +103,7 @@ flowchart LR
     API --> OpenAI
     API --> Resend
     DB <--> Worker
+    Worker --> Resend
     Worker --> OpenAI
     Sources[Employer boards and careers sites] --> Worker
     Worker <--> Discovery[Discovery agent]

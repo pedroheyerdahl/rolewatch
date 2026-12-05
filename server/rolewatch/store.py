@@ -37,6 +37,7 @@ CONTROL_MIGRATIONS = (
     MIGRATIONS_DIR / "control_v1.sql",
     MIGRATIONS_DIR / "control_v2.sql",
     MIGRATIONS_DIR / "control_v3.sql",
+    MIGRATIONS_DIR / "control_v4.sql",
 )
 WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema.sql",
@@ -290,6 +291,13 @@ def _pilot_at_capacity(conn, cap: int | None) -> bool:
     ).fetchone()["total"] >= cap
 
 
+PENDING_INVITE_REQUEST = """
+    r.declined_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM rolewatch_control.invitations i WHERE i.email=r.email)
+    AND NOT EXISTS (SELECT 1 FROM rolewatch_control.workspaces w WHERE w.email=r.email)
+"""
+
+
 def _normalize_invite_email(email: str) -> str:
     email = email.strip().casefold()
     if (email.count("@") != 1 or not all(email.split("@")) or not email.isprintable()
@@ -306,12 +314,11 @@ def record_invite_request(email: str, source: str | None = None):
         source = None
     with db() as conn:
         conn.execute("""
-            INSERT INTO rolewatch_control.invite_requests AS saved (email, source)
-            SELECT %(email)s, %(source)s
-            WHERE NOT EXISTS (
-                SELECT 1 FROM rolewatch_control.invitations
-                WHERE email=%(email)s AND accepted_by IS NOT NULL
-            ) AND NOT EXISTS (
+            INSERT INTO rolewatch_control.invite_requests AS saved (email, source, notification_due_at)
+            SELECT %(email)s, %(source)s, CASE WHEN invitation.email IS NULL THEN now() END
+            FROM (SELECT %(email)s AS email) AS request
+            LEFT JOIN rolewatch_control.invitations AS invitation USING (email)
+            WHERE invitation.accepted_by IS NULL AND NOT EXISTS (
                 SELECT 1 FROM rolewatch_control.workspaces WHERE email=%(email)s
             )
             ON CONFLICT (email) DO UPDATE SET source=EXCLUDED.source

@@ -14,6 +14,7 @@ Run hosted application commands inside the Railway environment.
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
 | Web, API | `ROLEWATCH_AUTH_CALLBACK_URL`, `WORKOS_CLIENT_ID`, and `WORKOS_ISSUER` |
 | API | `WORKOS_JWKS_URL`, plus `RESEND_API_KEY` and `ROLEWATCH_INVITE_FROM_EMAIL` for invitation emails |
+| Worker | `ROLEWATCH_ADMIN_SUBJECT`, `ROLEWATCH_AUTH_CALLBACK_URL`, `RESEND_API_KEY`, and `ROLEWATCH_INVITE_FROM_EMAIL` for invite request alerts. Use the same values as the API. |
 | Backup | `BACKUP_BUCKET` and `BACKUP_ENDPOINT` for the S3-compatible bucket name and endpoint URL. Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for a credential that can upload and read objects under `rolewatch/` in that bucket. |
 
 On Railway, the API and worker refuse to start without `ROLEWATCH_AUTH_MODE=workos`.
@@ -64,6 +65,10 @@ Models and discovery budgets live in [Rolewatch config](../server/rolewatch/conf
 Invite-only is the default. Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
 operator's immutable WorkOS user ID (`user_…`). Sign in to a registered workspace
 and open **Admin** from the workspace menu to review requests and invite users.
+With Resend configured on the worker, Rolewatch emails the admin's verified
+address when a new request enters the review queue. The worker retries failed
+deliveries every five minutes while the request is pending. Requests appear in
+**Admin** as soon as they are saved.
 Approve the email address the recipient will sign in with. Canceling a pending
 invitation revokes the approval and returns the original request to the review
 queue, if there was one. When the pilot is full, Rolewatch saves the approval
@@ -151,9 +156,9 @@ Run the same command before starting a local WorkOS API. Plain Compose
 initializes its own database.
 
 The hosted API starts only when every workspace is at the current schema version.
-Append new files to `WORKSPACE_MIGRATIONS` and keep applied migrations
-intact. Test upgrades with saved data. Coordinate reader and writer upgrades
-before removing tables, columns, or values. [Migration order](../server/rolewatch/store.py)
+Append new files to `CONTROL_MIGRATIONS` or `WORKSPACE_MIGRATIONS` and keep
+applied migrations intact. Test upgrades with saved data. Coordinate reader and
+writer upgrades before removing tables, columns, or values. [Migration order](../server/rolewatch/store.py)
 
 Version 23 records when new scheduled runs must start collection. Existing runs
 retain their history and recovery behavior.
