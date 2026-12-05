@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -10,17 +10,41 @@ ZONE = ZoneInfo("America/Sao_Paulo")
 MONDAY = datetime(2026, 11, 30, 9, tzinfo=ZONE)
 
 
-def test_weekly_slots_respect_weekdays():
-    weekly = SearchSchedule(timezone=ZONE.key, mode="weekly", weekdays=[0, 2], times=["08:30"]).stored(MONDAY)
-    assert due_slot(MONDAY, weekly) == MONDAY.replace(hour=8, minute=30)
-    assert due_slot(MONDAY + timedelta(days=1), weekly) == MONDAY.replace(hour=8, minute=30)
-
-
-def test_daily_slots_and_weekly_validation():
-    daily = SearchSchedule(mode="daily", timezone=ZONE.key, times=["08:00", "10:00"]).stored(MONDAY)
-    assert due_slot(MONDAY, daily) == MONDAY.replace(hour=8)
+def test_weekly_slot_requires_the_configured_weekday_and_minute():
+    monday_slot = MONDAY.replace(hour=8, minute=30)
+    weekly = SearchSchedule(timezone=ZONE.key, mode="weekly", weekdays=[0, 2], times=["08:30"]).stored(
+        monday_slot - timedelta(days=1)
+    )
+    assert due_slot(monday_slot + timedelta(seconds=59), weekly) == monday_slot
+    assert due_slot(monday_slot + timedelta(minutes=1), weekly) is None
+    assert due_slot(monday_slot + timedelta(days=1), weekly) is None
     with pytest.raises(ValueError):
         SearchSchedule(timezone=ZONE.key, mode="weekly", weekdays=[], times=["08:00"])
+
+
+def test_daily_slots_only_match_during_the_configured_minute():
+    daily = SearchSchedule(mode="daily", timezone=ZONE.key, times=["08:00", "10:00"]).stored(MONDAY)
+    slot = MONDAY.replace(hour=10)
+    assert due_slot(MONDAY, daily) is None
+    assert due_slot(slot - timedelta(seconds=1), daily) is None
+    assert due_slot(slot + timedelta(seconds=59), daily) == slot
+    assert due_slot(slot + timedelta(minutes=1), daily) is None
+
+
+def test_saving_a_schedule_after_the_slot_starts_skips_that_slot():
+    slot = MONDAY.replace(hour=8)
+    saved_at = slot + timedelta(seconds=15)
+    daily = SearchSchedule(mode="daily", timezone=ZONE.key, times=["08:00"]).stored(saved_at)
+    assert due_slot(saved_at, daily) is None
+    assert due_slot(slot + timedelta(days=1), daily) == slot + timedelta(days=1)
+
+
+def test_daily_slot_occurs_once_when_the_clock_goes_back():
+    zone = ZoneInfo("America/New_York")
+    first = datetime(2026, 11, 1, 1, 30, tzinfo=zone)
+    daily = SearchSchedule(mode="daily", timezone=zone.key, times=["01:30"]).stored(first - timedelta(days=1))
+    assert due_slot(first, daily) == first.astimezone(timezone.utc)
+    assert due_slot(first.replace(fold=1), daily) is None
 
 
 def test_saved_zone_controls_daily_and_weekly_wall_times():

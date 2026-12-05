@@ -79,6 +79,7 @@ export function RunProgress({
   const timestamp = run.finished_at ?? run.created_at;
   const failures = new Map<string, number>();
   const notices = new Set<string>();
+  if (run.phase === 'cancelled' && run.error) notices.add(run.error);
   if (run.screening_billing_blocked) notices.add(billingLabels.openai_billing);
   let hasSourceBilling = false;
   let hasAssessmentBilling = false;

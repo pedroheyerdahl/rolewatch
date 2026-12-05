@@ -11,6 +11,12 @@ from rolewatch.boards.common import registrable_domain
 from rolewatch.discovery import DiscoveryQuery, DiscoveryStep
 
 
+def insert_legacy_run(conn, kind, *, state="queued"):
+    return conn.execute(
+        "INSERT INTO runs(id,kind,state) VALUES (gen_random_uuid(),%s,%s) RETURNING id", (kind, state),
+    ).fetchone()["id"]
+
+
 @pytest.fixture
 def search_connections(monkeypatch, conn):
     for module in (discovery, discovery_leads, preferred, worker):

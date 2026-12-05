@@ -235,6 +235,9 @@ content. The migration preserves posting IDs and application history. After
 deployment, full searches queue older inbox assessments for the revised
 comparison and preference checks through the ordinary screening budget.
 
+Version 23 adds a first-collection deadline to new scheduled runs. Existing
+runs retain their state because their original trigger was not recorded.
+
 Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades
 before removing tables, columns, or values.
