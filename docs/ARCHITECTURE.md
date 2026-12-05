@@ -60,9 +60,11 @@ structured posting facts establish a conflict. When the posting needs
 interpretation, the model assesses the actual work and requirements using the
 candidate’s saved work history, education, certifications, languages, and manual
 facts. It also interprets ambiguous location and pay terms. The workflow checks
-that each quote appears in its source and each cited profile fact exists. Code
-compares published pay with the candidate’s minimum. A pay cap inferred from
-posting text needs a second model check before it can screen out an opening.
+that each quote appears in its source and each cited profile fact exists.
+A qualification exclusion needs a second check of the mandatory requirement
+and the cited profile facts. Code compares published pay with the candidate’s
+minimum. A pay cap inferred from posting text needs a second model check before
+it can screen out an opening.
 
 If relevant location eligibility remains unclear, the workflow can look up
 more evidence about where the person can work or where the employer is based.

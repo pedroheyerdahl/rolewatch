@@ -688,23 +688,30 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     from rolewatch import graph, store
 
     criteria = {"residence": "BR", "skills": ["Build agent systems"], "work_arrangements": ["remote"]}
-    profile = {"facts": [{"id": "agents", "text": "Built agent systems."}], "languages": []}
+    missing_experience = {"id": "no-clinical", "text": "I have never worked with clinical data."}
+    profile = {"facts": [{"id": "agents", "text": "Built agent systems."}, missing_experience], "languages": []}
     assert api_client.put("/api/criteria", json=criteria).status_code == 200
     assert api_client.put("/api/profile", json=profile).status_code == 200
 
     duty = POSTING["description"]
     quote = "This role is on-site only."
+    requirement = "Clinical data experience is required."
+    profile_posting = {**POSTING, "description": f"{duty}\n{requirement}"}
     outside_role = {**POSTING, "key": "fixture:outside-role", "title": "Outside target"}
     onsite = {**POSTING, "key": "fixture:onsite", "title": "On-site engineer", "location": "São Paulo",
               "countries": [], "workplace": "onsite", "description": f"{duty} {quote}"}
     run = enqueue_run(conn, "live")
     original = store.profile_data(conn)
-    for posting in (POSTING, outside_role, onsite):
+    for posting in (profile_posting, outside_role, onsite):
         assert version_posting(conn, posting, original, run)
     record_presence(conn, "worker-fixture", [posting_id(job) for job in (POSTING, outside_role, onsite)])
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
 
     def screen(_schema, _prompt, data):
+        if _schema is graph.PreferenceConflictConfirmation:
+            assert data["quote"] == requirement
+            assert data["profile_facts"] == [missing_experience]
+            return {"parsed": {"confirmed": True}}, {"model_calls": 1}
         title = data["title"]
         reply = {
             "outcome": "excluded" if title == POSTING["title"] else "strong",
@@ -719,6 +726,8 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
             reply["eligibility"]["work_options"] = [
                 {"arrangement": "remote", "status": "unavailable", "quote": quote, "source": 0},
             ]
+        if title == profile_posting["title"]:
+            reply["qualification_conflict"] = {"quote": requirement, "fact_ids": [missing_experience["id"]]}
         return {"parsed": reply}, {"model_calls": 1}
 
     monkeypatch.setattr(graph, "invoke_screening", screen)
@@ -738,7 +747,7 @@ def test_refresh_reuses_grounded_exclusions_after_profile_edit(
     assert api_client.put("/api/profile", json=profile).status_code == 200
     updated = store.profile_data(conn)
     refresh = enqueue_run(conn, "live")
-    assert version_posting(conn, POSTING, updated, refresh)
+    assert version_posting(conn, profile_posting, updated, refresh)
     assert version_posting(conn, outside_role, updated, refresh) == legacy
     assert not version_posting(conn, onsite, updated, refresh)
     openings = api_client.get("/api/jobs/browse", params={"queue": "screened_out"}).json()["jobs"]
@@ -1430,6 +1439,7 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     on_call = "Participate in the on-call rotation."
     azure = "Proficiency in using Azure Synapse Analytics is required."
     pay = "Analytics Engineer Level 2: USD 7,500 to USD 8,500 per month. Equity is available."
+    mixed_pay = "Analytics Engineer Level 3: USD 8,000 to 9,000 GBP per month."
     unclear_hq = "We support customers based in the United States."
     profile = {"facts": ["private candidate evidence"], "languages": [],
                "missing_skills": ["Azure"],
@@ -1438,7 +1448,7 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
                             "employer_locations": ["BR"], "salary_minimum": 108000, "pay_currency": "USD",
                             "avoid": ["Platform operations"], "avoid_required_duties": ["on-call"]}}
     for name, evidence in {"remote-scope": f"{remote} {hybrid}", "mandatory-duty": on_call,
-                           "missing-skill": azure, "below-pay": pay, "unclear-hq": unclear_hq}.items():
+                           "missing-skill": azure, "below-pay": f"{pay}\n{mixed_pay}", "unclear-hq": unclear_hq}.items():
         posting = {**POSTING, "key": f"fixture:jev:{name}", "url": f"https://jobs.example.com/{name}",
                    "company": name, "description": f"{duty}\n{evidence}"}
         assert version_posting(conn, posting, profile, run_id)

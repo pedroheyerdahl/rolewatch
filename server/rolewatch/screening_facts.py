@@ -22,6 +22,9 @@ _CURRENCY_MARKERS = {
     "CAD": r"\bCA\$|\bCanadian dollars\b",
     "AUD": r"\bAU\$|\bAustralian dollars\b",
 }
+_CURRENCY_SUFFIX = re.compile(
+    r"(?:[A-Z]{0,3}[$€£]|(?!(?:per|par)\b)[A-Z]{3}\b|" + "|".join(_CURRENCY_MARKERS.values()) + ")", re.I,
+)
 
 
 def _quoted_amounts(quote, currency):
@@ -41,10 +44,15 @@ def _quoted_amounts(quote, currency):
     amounts = list(_PAY_AMOUNT.finditer(quote))
     if not 1 <= len(amounts) <= 2 or len(amounts[-1][0]) > 32:
         return []
-    if numbered_label and len(amounts) == 2:
-        between = quote[amounts[0].end():amounts[1].start()]
-        if not re.fullmatch(rf"\s*(?:{marker})?\s*(?:[-–—]|to|and)\s*(?:{marker})?\s*\$?\s*", between, re.I):
+    if numbered_label:
+        tail = quote[amounts[-1].end():].lstrip().removeprefix("(").lstrip()
+        suffix = _CURRENCY_SUFFIX.match(tail)
+        if suffix and suffix[0] != "$" and not re.fullmatch(marker, suffix[0], re.I):
             return []
+        if len(amounts) == 2:
+            between = quote[amounts[0].end():amounts[1].start()]
+            if not re.fullmatch(rf"\s*(?:{marker})?\s*(?:[-–—]|to|and)\s*(?:{marker})?\s*\$?\s*", between, re.I):
+                return []
     return amounts
 
 

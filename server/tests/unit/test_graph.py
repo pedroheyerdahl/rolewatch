@@ -265,7 +265,7 @@ def test_primary_work_decides_before_overlap_and_match_needs_evidence():
     assert assess(primary_work="unclear")["outcome"] == "needs_review"
     assert assess(primary_work="unclear", outcome="excluded")["outcome"] == "needs_review"
     assert assess(outcome="excluded", requirements_fit="met")["outcome"] == "needs_review"
-    assert assess(outcome="excluded", requirements_fit="conflict")["outcome"] == "excluded"
+    assert assess(outcome="excluded", requirements_fit="conflict")["outcome"] == "needs_review"
 
     assert assess(outcome="needs_review")["outcome"] == "needs_review"
 
@@ -280,22 +280,60 @@ def test_primary_work_decides_before_overlap_and_match_needs_evidence():
     assert ungrounded["evidence"] == []
 
 
-@pytest.mark.parametrize("outcome", ["strong", "excluded"])
-def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citations(outcome):
+def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citations():
     duty = "Own the production\n  retrieval service."
     quote = "own the production retrieval service."
-    model = dict(outcome=outcome, reason="Owns production retrieval.", uncertainties=[],
+    model = dict(outcome="strong", reason="Owns production retrieval.", uncertainties=[],
                  evidence=[{"quote": quote, "fact_ids": ["context"]},
                            {"quote": "Own the production search service.", "fact_ids": ["context"]},
                            {"quote": quote, "fact_ids": ["unknown"]}],
-                 primary_work="target", requirements_fit="conflict" if outcome == "excluded" else "met",
-                 central_duty=quote, review_question=None,
+                 primary_work="target", requirements_fit="met", central_duty=quote, review_question=None,
                  eligibility=UNKNOWN_ELIGIBILITY)
     card = graph.grounded_model_result(model, duty, DEMO_PROFILE["facts"])
 
-    assert card["outcome"] == outcome
+    assert card["outcome"] == "strong"
     assert card["central_duty"] == duty
     assert card["evidence"] == [{"quote": duty, "fact_ids": ["context"]}]
+
+
+@pytest.mark.parametrize(("finding", "confirm", "known_missing", "expected"), [
+    (None, True, False, "needs_review"),
+    ({"quote": "Invented mandatory experience.", "fact_ids": ["context"]}, True, False, "needs_review"),
+    ({"quote": "Clinical data experience is required.", "fact_ids": ["unknown"]}, True, False, "needs_review"),
+    ({"quote": "Clinical data experience is required.", "fact_ids": ["context"]}, False, False, "needs_review"),
+    ({"quote": "Clinical data experience is required.", "fact_ids": ["context"]}, False, True, "needs_review"),
+    ({"quote": "Clinical data experience is required.", "fact_ids": ["context"]}, True, False, "excluded"),
+])
+def test_profile_exclusion_requires_verified_mandatory_conflict(monkeypatch, postings, finding, confirm, known_missing, expected):
+    import json
+
+    duty = "Build and own production agent orchestration."
+    requirement = "Clinical data experience is required."
+    posting = {**postings["agent"], "description": f"{duty}\n{requirement}"}
+    fact = {"id": "context", "text": "I have never worked with clinical data."}
+    profile = {**DEMO_PROFILE, "facts": [fact], "missing_skills": ["clinical data"] if known_missing else []}
+    seen, create_model = model_reply(dict(
+        outcome="excluded", reason="The required clinical experience is missing.", uncertainties=[],
+        evidence=[{"quote": duty, "fact_ids": ["context"]}], primary_work="target", requirements_fit="conflict",
+        central_duty=duty, eligibility=UNKNOWN_ELIGIBILITY, qualification_conflict=finding,
+        preference_conflicts=[{"kind": "missing_skill", "preference": "clinical data", "quote": requirement}] if known_missing else [],
+    ), conflict_confirmed=confirm)
+    monkeypatch.setattr(graph, "structured_model", create_model)
+    monkeypatch.setattr(graph, "exa_configured", lambda: False)
+    result = graph.build_graph(None).invoke({"input": {"posting": posting, "profile": profile}})["result"]
+
+    assert result["outcome"] == expected
+    valid = finding == {"quote": requirement, "fact_ids": ["context"]}
+    assert len(seen) == (2 if valid else 1)
+    if valid and not known_missing:
+        verification = json.loads(seen[1][1][1])
+        assert verification["quote"] == requirement
+        assert verification["profile_facts"] == [fact]
+    if expected == "excluded":
+        assert result["requirements_fit"] == "conflict"
+        assert result["evidence"] == [{"quote": requirement, "fact_ids": ["context"], "source_url": posting["url"]}]
+    else:
+        assert result["requirements_fit"] == "unknown"
 
 
 @pytest.mark.parametrize(("published", "quote", "maximum", "period", "period_quote", "pay_fit", "budget_error"), [
@@ -312,6 +350,9 @@ def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citatio
     ("Analytics Engineer Level 2: USD 60000 - 80000 per year", None, "80000", "year", "per year", "below_minimum", None),
     ("Alternate EUR 150000: USD 60000 - 80000 per year", None, "80000", "year", "per year", "unknown", None),
     ("Analytics Engineer Level 2: USD 60000 - EUR 80000 per year", None, "80000", "year", "per year", "unknown", None),
+    ("Analytics Engineer Level 2: USD 60000 - 100000 GBP per year", None, "100000", "year", "per year", "unknown", None),
+    ("Analytics Engineer Level 2: USD 60000 - 100000 (GBP) per year", None, "100000", "year", "per year", "unknown", None),
+    ("Analytics Engineer Level 2: USD 60000 - 80000 USD PER YEAR", None, "80000", "year", "PER YEAR", "below_minimum", None),
     ("Base salary is 105,000 US dollars per year.", None, "105,000", "year", "per year", "below_minimum", None),
     ("Salary of $8,000 to $11,000 USD per month.", None, "11,000", "month", "per month", "at_or_above_minimum", None),
     ("The total compensation range is $90,000 - $105,000 annually.", None, "105,000", "year", "annually", "unknown", None),
