@@ -587,9 +587,9 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     if refusal == "model":
         message["refusal"] = "Private refusal detail"
     if refusal:
-        call = ("fixture-workspace", date(2026, 1, 1), "openai")
+        call = ("fixture-workspace", date(2026, 1, 1), "openai", Decimal("0.10"))
         record = Mock()
-        monkeypatch.setattr(paid_usage, "reserve_call", lambda _: call)
+        monkeypatch.setattr(paid_usage, "reserve_call", Mock(return_value=call))
         monkeypatch.setattr(paid_usage, "record_usage", record)
     respond = Mock(return_value=httpx.Response(200, json={
         "id": "chatcmpl-test", "object": "chat.completion", "created": 0, "model": "gpt-6.1-terra",
@@ -631,26 +631,33 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
-def test_jev_only_search_queues_and_screens_without_openai(api_client, conn, monkeypatch, search_connections):
+@pytest.mark.parametrize(("queued_engine", "active_engine"), [("openai", "jev"), ("jev", "openai")])
+def test_worker_screens_queued_work_under_the_active_engine(api_client, conn, monkeypatch, search_connections,
+                                                          queued_engine, active_engine):
     import json
     from concurrent.futures import ThreadPoolExecutor
 
     from rolewatch import graph, jev, store
 
-    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", active_engine)
+    if active_engine == "jev":
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
     monkeypatch.setattr(graph, "invoke_openai", lambda *_: pytest.fail("Direct OpenAI screening"))
     assert api_client.put("/api/criteria", json={"residence": "BR", "skills": ["Build data systems"]}).status_code == 200
     response = api_client.post("/api/runs", json={"kind": "search"})
     assert response.status_code == 202
     run = response.json()["id"]
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", queued_engine)
     assert version_posting(conn, POSTING, store.profile_data(conn), run)
     conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
     job_id = posting_id(POSTING)
     record_presence(conn, "fixture-jev", [job_id])
+    queued_version = conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()["current_version"]
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", active_engine)
 
     def respond(request, _timeout):
+        assert active_engine == "jev"
         assert request.get_header("Authorization") == "Bearer fixture"
         payload = json.loads(request.data)
         assert json.loads(payload["state"])["residence_country"] == "Brazil"
@@ -663,14 +670,25 @@ def test_jev_only_search_queues_and_screens_without_openai(api_client, conn, mon
         }})
 
     monkeypatch.setattr(jev, "read_response", respond)
+
+    def screen(payload):
+        assert active_engine == "openai"
+        assert payload["input"]["policy"] == store.screening_policy()
+        return {"result": graph.result("needs_review", "Fixture")}
+
+    monkeypatch.setattr(worker.SCREENING_GRAPH, "invoke", screen)
     with ThreadPoolExecutor(max_workers=1) as pool:
+        assert worker.work_once(pool)
+        obsolete = conn.execute("SELECT state,result FROM assessments WHERE version=%s", (queued_version,)).fetchone()
+        assert obsolete == {"state": "superseded", "result": None}
         assert worker.work_once(pool)
 
     opening, = api_client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
     assert (opening["id"], opening["outcome"]) == (job_id, "needs_review")
-    saved = conn.execute("SELECT input,result FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
+    saved = conn.execute("""SELECT a.input,a.result FROM jobs j JOIN assessments a ON a.version=j.current_version
+                            WHERE j.id=%s""", (job_id,)).fetchone()
     assert saved["input"]["policy"] == store.screening_policy()
-    assert saved["result"]["screening_model"] == jev.MODEL
+    assert saved["result"].get("screening_model") == (jev.MODEL if active_engine == "jev" else None)
 
 
 def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(monkeypatch, conn, profile):

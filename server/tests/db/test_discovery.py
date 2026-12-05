@@ -177,7 +177,9 @@ def jobgether_search(search_stack, monkeypatch):
     return offer, direct, queries
 
 
-def test_jobgether_search_verifies_original_requisition(search_stack, jobgether_search, conn, monkeypatch):
+@pytest.mark.parametrize("engine", ["openai", "jev"])
+def test_jobgether_requires_the_discovery_planner(search_stack, jobgether_search, conn, monkeypatch, engine):
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", engine)
     client, calls = search_stack
     offer, direct, queries = jobgether_search
     repost = "https://jobs.lever.co/jobgether/repost"
@@ -188,6 +190,11 @@ def test_jobgether_search_verifies_original_requisition(search_stack, jobgether_
     }]))
     run = start_search(client, conn)
     worker.process_run(run)
+    saved = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
+    if engine == "jev":
+        assert not queries and not calls["steps"]
+        assert [r["id"] for r in saved["sources"]] == ["hn:jobs"]
+        return
     assert {tuple(q["locations"]) for q in queries} == {("brazil",)}
     assert all("remoteType" not in query for query in queries)
     assert calls["steps"][0]["brief"]["work_arrangements"] == ["remote", "hybrid"]
@@ -197,7 +204,6 @@ def test_jobgether_search_verifies_original_requisition(search_stack, jobgether_
             "exclude_local_payroll"} <= calls["steps"][0]["brief"].keys()
     assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/discovery-fixture"]
     assert sum(q.startswith("Engineer, Applied AI") for q in calls["searches"]) == 2
-    saved = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
     leads = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s", (run["id"],)).fetchall()
     assert {lead["url"]: lead["state"] for lead in leads if lead["url"] in (direct, repost)} == {
         direct: "verified", repost: "excluded",

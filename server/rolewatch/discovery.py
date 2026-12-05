@@ -283,8 +283,6 @@ def discovery_run(run):
         with db() as conn:
             discovery_leads.save_discovery(conn, run["id"], receipts, receipt, leads)
     use_exa = exa_configured()
-    if use_exa and "jobgether:jobs" not in finished:
-        _jobgether_discovery(run["id"], receipts)
     if use_exa:
         with db() as conn:
             check_run_cancelled(conn, run["id"], lock=True)
@@ -316,6 +314,8 @@ def discovery_run(run):
     stopped = discovery_leads.verify_web_leads(run["id"], stop_failure, **verification)
     try:
         if run_agent and not (stop_failure or stopped):
+            if "jobgether:jobs" not in finished:
+                _jobgether_discovery(run["id"], receipts)
             run_search_agent(run["id"], receipts)
     finally:
         if run_agent:
@@ -475,7 +475,7 @@ def run_search_agent(run_id, receipts):
                 decide = structured_model(SEARCH_MODEL, DiscoveryStep, prompt)
                 step = invoke_openai(decide, prompt, data)
         except PaidUsageLimit as exc:
-            failures.append({"error": str(exc), "category": "rate_limited"})
+            failures.append({"error": str(exc), "category": source_failure_category(failure_reason(exc))})
             break
         except APIError as exc:
             reason = failure_reason(exc)

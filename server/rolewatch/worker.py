@@ -75,11 +75,12 @@ def board_title_filter(source, brief):
             try:
                 if use_jev:
                     key = jev_api_key()
-                    excluded = set()
                     for batch in batched(pending, 32):
-                        excluded.update(jev.excluded_titles(jev.title_choices(batch, brief, key)))
+                        excluded = jev.excluded_titles(jev.title_choices(batch, brief, key))
+                        decisions.update({title: title in excluded for title in batch})
                 else:
                     excluded = triage_titles(pending, brief)
+                    decisions.update({title: title in excluded for title in pending})
             except PaidUsageLimit as error:
                 source["triage_deferred"] = error.reason
             except (APIError, ValueError, OSError, HTTPException) as error:
@@ -88,7 +89,6 @@ def board_title_filter(source, brief):
                     source["triage_billing_blocked"] = reason
                 event("title_triage_unavailable", level="warn", reason=reason)
             else:
-                decisions.update({title: title in excluded for title in pending})
                 if not use_jev and os.getenv("ROLEWATCH_JEV_SHADOW") == "1":
                     # Hash order samples across the batch instead of taking an alphabetical prefix.
                     sample = nsmallest(JEV_SAMPLE_SIZE, pending, key=digest)
@@ -371,6 +371,10 @@ def assess(task, graph):
     try:
         with context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]):
             with stage("assessment", attempt=task["attempt"]):
+                if task["input"].get("policy") != screening_policy():
+                    with db() as conn:
+                        screening_runs.supersede_assessment(conn, task, requeue=True)
+                    return
                 process_assessment(task, graph)
     except CancelledError:
         return

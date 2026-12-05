@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from urllib.error import HTTPError
 
 import pytest
@@ -9,12 +10,12 @@ from rolewatch import jev, paid_usage, worker
 def test_jev_mode_blocks_direct_openai_and_can_be_reversed(monkeypatch):
     monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
     monkeypatch.setenv("OPENAI_API_KEY", "retained-key")
-    monkeypatch.setattr(paid_usage, "reserve_call", lambda _: pytest.fail("Unexpected OpenAI reservation"))
+    monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: pytest.fail("Unexpected OpenAI reservation"))
     with pytest.raises(RuntimeError, match="Direct OpenAI requests are disabled"):
         paid_usage.invoke_openai(None, "Prompt", "Payload")
 
     monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "openai")
-    monkeypatch.setattr(paid_usage, "reserve_call", lambda _: None)
+    monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: None)
 
     class Model:
         def invoke(self, messages):
@@ -23,22 +24,48 @@ def test_jev_mode_blocks_direct_openai_and_can_be_reversed(monkeypatch):
     assert paid_usage.invoke_openai(Model(), "Prompt", "Payload") == ("human", "Payload")
 
 
-def test_jev_mode_uses_jev_for_watched_titles(monkeypatch):
+@pytest.mark.parametrize("hit_limit", [False, True])
+def test_jev_mode_uses_jev_for_watched_titles(monkeypatch, hit_limit):
     monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
     monkeypatch.setenv("ROLEWATCH_JEV_SHADOW", "1")
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "benchmark-key")
     monkeypatch.setattr(worker, "triage_titles", lambda *_: pytest.fail("Direct OpenAI title triage"))
 
-    def choose(titles, brief, key):
-        assert list(titles) == ["Account Executive", "Data Engineer"]
+    titles = ["Account Executive", *(f"Data Engineer {i:02}" for i in range(32))] if hit_limit else [
+        "Account Executive", "Data Engineer"
+    ]
+    batches = []
+
+    def choose(batch, brief, key):
+        batches.append(list(batch))
         assert key == "benchmark-key"
+        if len(batches) == 2:
+            raise paid_usage.PaidUsageLimit("Daily limit", date(2026, 12, 5), reason="shared_jev")
         return {"Account Executive": ("different_work", {"different_work": 1})}
 
     monkeypatch.setattr(jev, "title_choices", choose)
     source = {"title_triage": None}
     filter_titles = worker.board_title_filter(source, {"titles": ["Data Engineer"]})
-    assert filter_titles(["Data Engineer", "Account Executive"]) == {"Account Executive"}
+    expected_skips = {titles[0], titles[-1]} if hit_limit else {titles[0]}
+    assert filter_titles(titles) == expected_skips
+    assert source["title_triage"]["titles"] == {title: title == titles[0] for title in titles[:32]}
+    assert batches == ([titles[:32], titles[32:]] if hit_limit else [titles])
     assert "title_triage_sample" not in source
+
+
+@pytest.mark.parametrize("usage", [{}, {"inputTokens": 100}])
+def test_jev_settles_the_lifetime_budget_reservation(monkeypatch, usage):
+    def reserve(provider, cost):
+        assert (provider, cost) == ("jev", jev.MAX_REQUEST_COST)
+        return "reservation"
+
+    monkeypatch.setattr(jev, "reserve_call", reserve)
+    monkeypatch.setattr(jev, "read_response", lambda *_: json.dumps({"answers": {"match": {}}, "usage": usage}))
+    recorded = []
+    monkeypatch.setattr(jev, "record_usage", lambda call, **kwargs: recorded.append((call, kwargs)))
+    jev.evaluate({}, {"match": {}}, "fixture")
+    expected = {"input_tokens": 100, "estimated_dollars": 100 * jev.INPUT_TOKEN_COST} if usage else {}
+    assert recorded == [("reservation", expected)]
 
 
 @pytest.mark.parametrize(("quote", "status", "confirmed"), [

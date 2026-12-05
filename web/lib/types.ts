@@ -104,6 +104,7 @@ export type Run = {
     stage?: 'screening';
     category:
       | 'rate_limited'
+      | 'account_lifetime'
       | 'blocked'
       | 'unavailable'
       | 'temporarily_unavailable'

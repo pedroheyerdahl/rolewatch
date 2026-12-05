@@ -2,6 +2,7 @@
 import json
 import math
 from contextlib import suppress
+from decimal import Decimal
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
@@ -34,10 +35,38 @@ def post(endpoint, payload, error_type=ExaError):
         raise error_type("Set EXA_API_KEY in .env and recreate the worker.", stop=True)
     request = Request(f"https://api.exa.ai/{endpoint}", data=json.dumps(payload).encode(),
                       headers={"Content-Type": "application/json", "x-api-key": key}, method="POST")
+    # https://exa.ai/pricing: search includes text and highlights, while Contents bills per view.
+    if endpoint == "search" and payload.get("type", "auto") in ("auto", "fast", "lite", "instant"):
+        results = payload.get("numResults", 10)
+        base = Decimal("0.004") if payload.get("type") in ("lite", "instant") else Decimal("0.007")
+        summaries = results if payload.get("contents", {}).get("summary") else 0
+        maximum_cost = base + Decimal("0.001") * (max(0, results - 10) + summaries)
+    elif endpoint == "contents":
+        pages = len(payload["urls"]) * (1 + payload.get("subpages", 0))
+        views = sum(bool(payload.get(kind)) for kind in ("text", "highlights", "summary"))
+        maximum_cost = Decimal("0.001") * pages * max(1, views)
+    else:
+        raise ValueError("No provider reservation pricing for this Exa request")
     try:
-        call = reserve_call("exa")
+        call = reserve_call("exa", maximum_cost)
     except PaidUsageLimit as error:
         raise error_type(str(error), stop=True) from error
+    total = None
+    try:
+        result = _read_result(request, endpoint, error_type)
+        cost = result.get("costDollars")
+        amount = cost.get("total") if isinstance(cost, dict) else None
+        if type(amount) in (float, int) and math.isfinite(amount) and amount >= 0:
+            total = amount
+            if call is None:
+                event("exa_cost", provider="exa", kind=endpoint, cost_usd=total)
+        return result
+    finally:
+        if call is not None:
+            record_usage(call, estimated_dollars=total)
+
+
+def _read_result(request, endpoint, error_type):
     # Contents batches include full page excerpts and link metadata.
     response_limit = 4_000_000 if endpoint == "contents" else 2_000_000
     body = None
@@ -60,13 +89,6 @@ def post(endpoint, payload, error_type=ExaError):
         raise error_type(f"Exa did not return a readable {endpoint} response.") from None
     if not isinstance(result, dict) or not isinstance(result.get("results"), list):
         raise error_type("Exa did not return a result list.")
-    cost = result.get("costDollars")
-    total = cost.get("total") if isinstance(cost, dict) else None
-    if type(total) in (float, int) and math.isfinite(total) and total >= 0:
-        if call:
-            record_usage(call, estimated_dollars=total)
-        else:
-            event("exa_cost", provider="exa", kind=endpoint, cost_usd=total)
     return result
 
 

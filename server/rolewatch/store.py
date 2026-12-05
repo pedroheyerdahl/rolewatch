@@ -40,6 +40,7 @@ CONTROL_MIGRATIONS = (
     MIGRATIONS_DIR / "control_v3.sql",
     MIGRATIONS_DIR / "control_v4.sql",
     MIGRATIONS_DIR / "control_v5.sql",
+    MIGRATIONS_DIR / "control_v6.sql",
 )
 WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema.sql",
@@ -894,6 +895,8 @@ def screening_profile(profile: dict) -> dict:
 
 
 def record_run_posting(conn, run_id, job_id: str, disposition: str):
+    if run_id is None:
+        return
     # A second sighting on another source must not overwrite an assessment queued by this run.
     # Rediscovering an assessment still queued in an earlier run is not a reused result.
     conn.execute(

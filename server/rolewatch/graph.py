@@ -19,7 +19,7 @@ from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .resume import experience_fact_id, profile_facts
 from .screening_facts import posting_language, published_cap, quoted_annual_maximum
 from .store import digest
-from .telemetry import OPENAI_QUOTA_ERROR, event, failure_reason, stage
+from .telemetry import LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
 screening_call_guard = ContextVar("screening_call_guard", default=None)
 ARRANGEMENT_CONFLICT_REASON = "The posting rules out your selected work arrangements."
@@ -645,8 +645,9 @@ def evaluate(state: State):
                 usage = {key: value + verification_usage.get(key, 0) for key, value in usage.items()}
                 confirmed = PayConfirmation.model_validate(proof["parsed"])
                 return confirmed.maximum == finding.maximum and confirmed.period == finding.period
-            except PaidUsageLimit:
-                screening_issues.append("pay_confirmation_deferred")
+            except PaidUsageLimit as error:
+                screening_issues.append(LIFETIME_BUDGET_ERROR if error.reason == LIFETIME_BUDGET_ERROR
+                                        else "pay_confirmation_deferred")
             except (APIError, ValueError) as error:
                 reason = failure_reason(error)
                 event("pay_confirmation_unavailable", level="warn", reason=reason)
@@ -756,8 +757,9 @@ def check_eligibility(state: State):
         confirmed_location = state["result"] if state["result"]["location_scope"] == "eligible" else None
         updates["result"] = eligibility_result(state["assessment"], eligibility, criteria, sources, posting["description"],
                                                confirmed_location=confirmed_location)
-    except PaidUsageLimit:
-        screening_issues.append("eligibility_followup_deferred")
+    except PaidUsageLimit as error:
+        screening_issues.append(LIFETIME_BUDGET_ERROR if error.reason == LIFETIME_BUDGET_ERROR
+                                else "eligibility_followup_deferred")
     except (APIError, ValueError) as error:
         reason = failure_reason(error)
         event("eligibility_followup_unavailable", level="warn", reason=reason)

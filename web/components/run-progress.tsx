@@ -96,6 +96,10 @@ export function RunProgress({
   let hasAssessmentBilling = false;
   let hasBoardLimit = false;
   for (const { category, stage } of run.source_failures) {
+    if (category === 'account_lifetime') {
+      notices.add('Lifetime provider budget reached');
+      continue;
+    }
     if (category === 'exa_billing' || category === 'openai_billing' || category === 'jev_billing') {
       if (stage === 'screening') hasAssessmentBilling = true;
       else hasSourceBilling = true;

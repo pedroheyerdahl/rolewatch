@@ -4,6 +4,7 @@ import json
 import re
 from collections import defaultdict
 from contextlib import nullcontext
+from decimal import Decimal
 from http.client import HTTPException
 from itertools import batched
 from time import monotonic
@@ -18,7 +19,7 @@ from .graph import (LOCAL_PAYROLL_RULE, WORK_OPTIONS_RULES, Eligibility, Employe
                     RequirementConflict, RoleLevelFinding, ScreeningFindings, WorkOption,
                     apply_primary_work, apply_screening_findings, eligibility_result, facts_gate, mentions_skill,
                     posting_sources, result, screening_call_guard, screening_context)
-from .paid_usage import reserve_call
+from .paid_usage import record_usage, reserve_call
 from .screening_facts import quoted_pay_terms
 from .source_http import build_request, read_response
 from .store import bind_workspace, db
@@ -28,6 +29,9 @@ TITLE_CONFLICT = "different_work"
 TITLE_CONFIDENCE_CUTOFF = 0.80
 DESCRIPTION_TARGET_FLOOR = 0.20
 EVIDENCE_CONFIDENCE_CUTOFF = 0.70
+# The pinned Gateway model has a 32K context window and no output charge.
+INPUT_TOKEN_COST = Decimal("0.000000042")
+MAX_REQUEST_COST = 32_000 * INPUT_TOKEN_COST
 TIMEOUT = 10
 POSTING_SAMPLE_SIZE = 8
 TITLE_INSTRUCTIONS = (
@@ -73,8 +77,19 @@ def evaluate(state, questions, key):
     request.add_unredirected_header("Authorization", f"Bearer {key}")
     if guard := screening_call_guard.get():
         guard()
-    reserve_call("jev")
-    response = json.loads(read_response(request, TIMEOUT))
+    call = reserve_call("jev", MAX_REQUEST_COST)
+    input_tokens = None
+    try:
+        response = json.loads(read_response(request, TIMEOUT))
+        usage = response.get("usage") if isinstance(response, dict) else None
+        if isinstance(usage, dict):
+            input_tokens = usage.get("inputTokens")
+    finally:
+        if call is not None:
+            if type(input_tokens) is int and input_tokens >= 0:
+                record_usage(call, input_tokens=input_tokens, estimated_dollars=input_tokens * INPUT_TOKEN_COST)
+            else:
+                record_usage(call)
     answers = response.get("answers") if isinstance(response, dict) else None
     if not isinstance(answers, dict) or any(not isinstance(answers.get(name), dict) for name in questions):
         raise ValueError("Missing Jev answers")
