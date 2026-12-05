@@ -3,7 +3,7 @@
 Discovery and screening read the same saved Search Brief.
 Location and compensation preferences are applied to each posting.
 """
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
@@ -13,6 +13,7 @@ Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 WorkStatement = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 EmploymentType = Literal["full-time", "part-time", "contract", "temporary", "internship", "volunteer", "other"]
 WorkArrangement = Literal["remote", "hybrid", "onsite"]
+WORK_ARRANGEMENTS = get_args(WorkArrangement)
 RoleLevel = Literal["entry", "mid", "senior", "staff_principal"]
 MAX_PAY_AMOUNT = 2**53 - 1  # The browser sends salary amounts as JSON numbers.
 BELOW_MINIMUM_REASON = "The published comparable annual maximum is below your minimum."
@@ -125,6 +126,10 @@ def employer_countries(locations):
 
 def criteria_from(profile: dict) -> dict:
     return SearchCriteria(**profile.get("criteria", {})).model_dump()
+
+
+def allowed_work_arrangements(criteria: dict) -> list[WorkArrangement]:
+    return criteria.get("work_arrangements") or list(WORK_ARRANGEMENTS)
 
 
 def screening_criteria(profile: dict) -> dict:

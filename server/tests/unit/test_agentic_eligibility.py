@@ -275,19 +275,26 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
     assert (output["model_calls"], output["input_tokens"], output["output_tokens"]) == (2, 160, 40)
 
 
-@pytest.mark.parametrize(("choices", "conflict", "expected"), [
-    (["onsite", "remote"], "This role is hybrid only.", "excluded"),
-    (["onsite", "hybrid"], None, "strong"),
-    (["onsite"], "Unpublished arrangement requirement.", "strong"),
-    ([], "This role is hybrid only.", "strong"),
+@pytest.mark.parametrize(("choices", "conflict", "hybrid_blocked", "expected"), [
+    (["onsite", "remote"], "This role is hybrid only.", False, "excluded"),
+    (["onsite", "hybrid"], None, False, "strong"),
+    (["onsite"], "Unpublished arrangement requirement.", False, "strong"),
+    ([], "This role is hybrid only.", False, "strong"),
+    ([], "This role is hybrid only.", True, "excluded"),
+    (["remote", "hybrid", "onsite"], "This role is hybrid only.", True, "excluded"),
 ])
-def test_work_arrangement_conflict_requires_a_selection_and_posting_evidence(choices, conflict, expected):
+def test_work_arrangement_conflict_requires_evidence_for_every_allowed_option(choices, conflict, hybrid_blocked, expected):
     quote = "This role is hybrid only."
-    sources = [{"url": "https://jobs.example.com/a", "text": f"{quote} Work from London three days a week."}]
-    eligibility = assessment("unknown", None).model_dump()
-    eligibility["work_options"] = [{"arrangement": mode, "status": "unavailable", "quote": conflict, "source": 0}
-                                   for mode in choices if conflict and mode != "hybrid"]
+    hybrid = "Hybrid applicants must reside in Canada."
+    sources = [{"url": "https://jobs.example.com/a", "text": f"{quote} {hybrid}"}]
+    eligibility = assessment("unknown", quote).model_dump()
+    if conflict:
+        eligibility["work_options"].extend({"arrangement": mode, "status": "unavailable", "quote": conflict, "source": 0}
+                                           for mode in ("onsite", "remote"))
+    if hybrid_blocked:
+        eligibility["work_options"].append({"arrangement": "hybrid", "status": "excluded", "quote": hybrid, "source": 0})
     card = result("strong", "Owns the production data platform.")
     decision = eligibility_result(card, Eligibility.model_validate(eligibility),
                                   {"residence": "GB", "work_arrangements": choices}, sources, sources[0]["text"])
     assert decision["outcome"] == expected
+    assert decision["location_scope"] == ("excluded" if expected == "excluded" else "unknown")
