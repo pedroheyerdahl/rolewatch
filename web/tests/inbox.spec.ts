@@ -102,6 +102,47 @@ test('the inbox card leaves the screening verdicts and explanation to the detail
   }
 });
 
+for (const [view, path, eligibility] of [
+  ['desktop inbox', '/inbox', 'eligible'],
+  ['phone inbox @mobile', '/inbox', 'unknown'],
+  ['applications', '/applications', 'eligible'],
+] as const) {
+  test(`${view} summarizes long location lists and keeps the full evidence`, async ({ page }) => {
+    const application = path === '/applications';
+    const summary = 'Remote · 18 locations';
+    const location =
+      'Remote · State of São Paulo / San José / Santo Domingo / Buenos Aires / Santiago / Bogota / Quito / Guatemala City / Tegucigalpa / Lima / Montevideo Department / Belize City / San Salvador / Toronto / Mexico City / Managua / Panama City / Milton';
+    const postingUrl = 'https://example.test/posting';
+    const job = {
+      ...pollingJob,
+      outcome: 'strong',
+      status: application ? 'Submitted' : pollingJob.status,
+      location,
+      fit: { role: 'target', requirements: 'met', location: eligibility, pay: 'unknown' },
+    };
+    await mockLatestRun(page, () => runSummary(false));
+    await mockBrowse(page, () => [job]);
+    await page.route(`**/api/jobs/${job.id}`, (route) =>
+      route.fulfill({ json: { ...job, posting_url: postingUrl, location_source: postingUrl } }),
+    );
+
+    await page.goto(path);
+    const card = page.getByRole('button', { name: /Data Engineer.*Example/ });
+    const detail = page.getByRole('complementary', { name: 'Job details' });
+    const facts = `${summary} · Pay not disclosed`;
+    await expect(card.getByText(application ? facts : summary, { exact: true })).toBeVisible();
+    await expect(card.getByText(location)).toHaveCount(0);
+    await card.click();
+    await expect(detail.getByText(facts, { exact: true })).toBeVisible();
+    const fullLocation = detail.getByText(location);
+    await expect(fullLocation).toBeHidden();
+    await detail
+      .getByText(application ? 'Location and compensation' : 'Location evidence', { exact: true })
+      .click();
+    await expect(fullLocation).toBeVisible();
+  });
+}
+
 test('the phone inbox opens and closes details with screening verdicts @mobile', async ({
   page,
 }) => {

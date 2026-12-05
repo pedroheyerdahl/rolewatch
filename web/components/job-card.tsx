@@ -66,11 +66,20 @@ export function StatusBadge({ job }: { job: JobRow }) {
   );
 }
 
+export function jobLocationLabel(job: JobRow) {
+  const location = job.location || 'Location unknown';
+  const count = location.split(' / ').length;
+  if (count <= 2) return location;
+
+  const prefix = location.match(/^(?:Remote|Hybrid|On-site) · (?:Posted in )?/)?.[0] ?? '';
+  return `${prefix}${count} locations`;
+}
+
 export function JobFacts({ job, showDate = true }: { job: JobRow; showDate?: boolean }) {
   return (
     <div className="job-facts">
       <span>
-        {job.location || 'Location unknown'}&nbsp;· {job.salary ?? 'Pay not disclosed'}
+        {jobLocationLabel(job)}&nbsp;· {job.salary ?? 'Pay not disclosed'}
       </span>
       {showDate && <JobDate job={job} />}
     </div>
@@ -124,7 +133,7 @@ export function JobCard({
         </>
       ) : (
         <>
-          <span className="job-row-location">{job.location || 'Location unknown'}</span>
+          <span className="job-row-location">{jobLocationLabel(job)}</span>
           <span className="job-row-pay">{job.salary ?? 'Pay not disclosed'}</span>
         </>
       )}
