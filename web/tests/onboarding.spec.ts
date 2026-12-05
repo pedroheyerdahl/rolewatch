@@ -26,7 +26,11 @@ test(
     } = { facts: [], languages: [] };
     await page.route('**/api/jobs/browse?*', (route) =>
       route.fulfill({
-        json: browseResponse(phase === 'ready' ? [{ ...pollingJob, outcome: 'plausible' }] : []),
+        json: browseResponse(
+          phase === 'ready' ? [{ ...pollingJob, outcome: 'plausible' }] : [],
+          false,
+          phase === 'ready' ? '1' : '0',
+        ),
       }),
     );
     await page.route('**/api/profile', (route) => route.fulfill({ json: profile }));
@@ -54,7 +58,7 @@ test(
     await page.route('**/api/runs/latest*', (route) =>
       route.fulfill({
         json: {
-          watching: phase === 'queued',
+          ...runSummary(phase === 'queued', phase === 'ready' ? '1' : '0'),
           latest_search: phase ? { ...runSummary(phase === 'queued').latest, phase } : null,
           onboarding: {
             brief_saved: briefSaved,
@@ -99,7 +103,7 @@ test(
       expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
       await starting.promise;
       phase = 'queued';
-      return route.fulfill({ json: { id: 'first-search' } });
+      return route.fulfill({ json: { ...runSummary(true).latest, id: 'first-search', phase } });
     });
 
     await page.goto('/inbox');

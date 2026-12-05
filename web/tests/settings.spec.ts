@@ -48,7 +48,15 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   let saved: Record<string, unknown> | undefined;
   const saveStarted = Promise.withResolvers<void>();
   const releaseSave = Promise.withResolvers<void>();
-  await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
+  const refreshStarted = Promise.withResolvers<void>();
+  const releaseRefresh = Promise.withResolvers<void>();
+  await page.route('**/api/jobs/metadata?*', async (route) => {
+    if (saved) {
+      refreshStarted.resolve();
+      await releaseRefresh.promise;
+    }
+    await route.fulfill({ json: emptyMetadata });
+  });
   await page.route('**/api/criteria', async (route) => {
     if (route.request().method() === 'PUT') {
       saveStarted.resolve();
@@ -99,7 +107,13 @@ test('saves and reloads pay, work arrangements, seniority levels, and required d
   } finally {
     releaseSave.resolve();
   }
-  await expect(page.getByText('Search preferences saved.')).toBeVisible();
+  await refreshStarted.promise;
+  try {
+    await expect(page.getByText('Search preferences saved.')).toBeVisible();
+    await expect(save).toBeEnabled();
+  } finally {
+    releaseRefresh.resolve();
+  }
   expect(saved?.work_arrangements).toEqual(['remote', 'hybrid']);
   expect(saved?.target_levels).toEqual(['senior', 'staff_principal']);
   expect(saved?.avoid_required_duties).toEqual(['on-call']);

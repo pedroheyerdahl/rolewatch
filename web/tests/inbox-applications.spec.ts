@@ -53,6 +53,7 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
   const submitted = { ...job, status: 'Submitted', status_changed_at: '2026-11-24T12:00:00Z' };
   let application: (typeof submitted & { posting_status?: 'Closed' }) | undefined;
   let submissionEvent: number | null = 42;
+  const reload = Promise.withResolvers<void>();
   await page.route('**/api/runs/latest*', (route) =>
     route.fulfill({
       json: {
@@ -72,7 +73,8 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
     const visible = queue === 'applications' ? application : application ? null : job;
     return route.fulfill({ json: browseResponse(visible ? [visible] : []) });
   });
-  await page.route(`**/api/jobs/${job.id}`, (route) => {
+  await page.route(`**/api/jobs/${job.id}`, async (route) => {
+    if (application) await reload.promise;
     return route.fulfill({ json: application ?? job });
   });
   await page.route(`**/api/jobs/${job.id}/application`, (route) => {
@@ -104,8 +106,13 @@ test('opens the first job and refreshes the inbox after a submission', async ({ 
     .filter({ hasText: 'Application marked submitted' });
   await detail.getByRole('button', { name: 'Mark applied' }).press('Enter');
   const card = page.getByRole('button', { name: /Data Engineer/ });
-  await expect(card).toHaveCount(0);
-  await expect(submittedMessage).toBeFocused();
+  try {
+    await expect(card).toHaveCount(0);
+    await expect(submittedMessage).toBeFocused();
+    await expect(detail.getByRole('button', { name: 'Mark applied' })).toHaveCount(0);
+  } finally {
+    reload.resolve();
+  }
   await page.keyboard.press('Tab');
   const undo = submittedMessage.getByRole('button', { name: 'Undo' });
   await expect(undo).toBeFocused();

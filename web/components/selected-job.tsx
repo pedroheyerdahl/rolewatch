@@ -114,7 +114,6 @@ export function SelectedJob({
   title,
   inInbox,
   applicationView,
-  pollInterval,
   busy,
   pendingAction,
   actionError,
@@ -130,7 +129,6 @@ export function SelectedJob({
   title?: string;
   inInbox: boolean;
   applicationView: boolean;
-  pollInterval: number | false;
   busy: boolean;
   pendingAction?: JobAction;
   actionError: string;
@@ -158,7 +156,6 @@ export function SelectedJob({
     ...apiQuery<JobDetail>(`jobs/${id}`, ['job', id]),
     placeholderData: (previousJob) =>
       previousJob && !window.matchMedia(MOBILE_WORKSPACE).matches ? previousJob : undefined,
-    refetchInterval: ({ state }) => (state.data ? pollInterval : false),
     refetchOnWindowFocus: ({ state }) => Boolean(state.data),
     refetchOnReconnect: ({ state }) => Boolean(state.data),
   });

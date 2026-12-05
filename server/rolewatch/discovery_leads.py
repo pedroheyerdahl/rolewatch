@@ -16,7 +16,7 @@ from .exa_client import ContentsError, ContentsResponseTooLarge, ExaError, get_l
 from .paid_usage import PaidUsageLimit
 from .store import (APPLICATION_STAGES, RETRYABLE_ASSESSMENT_STATES, TRACKED_BOARD_RECHECK, UNWATCHED_BOARD_RECHECK,
                     check_run_cancelled, db, digest, ingest_posting, lead_suppression, lock_board_for_write,
-                    profile_data, record_presence, record_requisition_absences, remember_identities,
+                    profile_data, record_absences, record_presence, record_requisition_absences, remember_identities,
                     unwatched_board_recheck_candidates, web_source_id)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, failure_reason, source_failure_category
 from .web_postings import verify_pages
@@ -266,6 +266,9 @@ def _record_removed_board(conn, run_id, leads):
                  (run_id, [lead["url"] for lead in leads]))
 
 
+BOARD_LEAD_BATCH_SIZE = 25
+
+
 def _record_board_results(run_id, board, leads, postings, *, failure, ats_redirects):
     posted = {}
     # Successful per-requisition reads say nothing about other openings on the board.
@@ -279,32 +282,46 @@ def _record_board_results(run_id, board, leads, postings, *, failure, ats_redire
         public = ats_lead(posting["url"])
         if public and public[0]["url"] == board["url"]:
             posted[public[1]] = posting
+    missing = {lead["requisition"] for lead in leads} - posted.keys()
+    confirmed = missing if failure is None else set()
+    if isinstance(failure, PartialBoardRead):
+        confirmed = missing & failure.closed_requisitions
+    unavailable = missing - confirmed
+    live = [lead for lead in leads if lead["requisition"] in posted]
+    for offset in range(0, len(live), BOARD_LEAD_BATCH_SIZE):
+        with db() as conn:
+            if not lock_board_for_write(conn, run_id, board["id"], allow_unregistered=True):
+                _record_removed_board(conn, run_id, leads)
+                return
+            profile = profile_data(conn, lock=True)
+            count = sum(
+                _record_result(conn, run_id, profile, lead["url"], posted[lead["requisition"]],
+                               board["id"], "verified", listed_urls=listed_urls,
+                               redirects=ats_redirects.get(lead["url"], ()))
+                for lead in live[offset:offset + BOARD_LEAD_BATCH_SIZE]
+            )
+            screening_runs.record_run_progress(conn, run_id, new_versions=count, inbox_changed=True)
+
+    if not missing:
+        return
+    # Keep absent leads pending until listed replacements have been saved.
     with db() as conn:
         if not lock_board_for_write(conn, run_id, board["id"], allow_unregistered=True):
             _record_removed_board(conn, run_id, leads)
             return
-        profile = profile_data(conn, lock=True)
-        missing = {lead["requisition"] for lead in leads} - posted.keys()
-        confirmed = missing if failure is None else set()
-        if isinstance(failure, PartialBoardRead):
-            confirmed = missing & failure.closed_requisitions
         if confirmed:
-            record_requisition_absences(conn, board, confirmed)
-        unavailable = missing - confirmed
+            closed = record_requisition_absences(conn, board, confirmed)
+            for lead in leads:
+                if lead["requisition"] in confirmed:
+                    _record_result(conn, run_id, None, lead["url"], None, board["id"], "not_listed",
+                                   error="The opening was not listed on the employer board.")
+            if closed:
+                screening_runs.mark_inbox_changed(conn)
         if unavailable:
             conn.execute("""UPDATE discovery_leads SET state='board_unavailable',error=%s,failure_category=%s
                             WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
                          (str(failure)[:ERROR_DETAIL_LIMIT], source_failure_category(failure_reason(failure)), run_id,
                           [lead["url"] for lead in leads if lead["requisition"] in unavailable]))
-        count = 0
-        for lead in leads:
-            posting = posted.get(lead["requisition"])
-            if lead["requisition"] in unavailable:
-                continue
-            error = None if posting else "The opening was not listed on the employer board."
-            count += _record_result(conn, run_id, profile, lead["url"], posting, board["id"], "not_listed",
-                                    error=error, listed_urls=listed_urls, redirects=ats_redirects.get(lead["url"], ()))
-        screening_runs.record_run_progress(conn, run_id, new_versions=count)
 
 
 def _record_result(conn, run_id, profile, url, posting, source_id, state, *,
@@ -448,11 +465,14 @@ def _record_missing_pages(run_id, urls):
     # An exact HTTP absence is conclusive even if the model fails on another page.
     with db() as conn:
         check_run_cancelled(conn, run_id, lock=True)
+        closed = 0
         for url in urls:
             presence = web_source_id(url)
-            record_presence(conn, presence, [], complete=True)
+            closed += record_absences(conn, presence)
             _record_result(conn, run_id, None, url, None, presence, "not_listed",
                            error="The posting returned HTTP 404 or 410.")
+        if closed:
+            screening_runs.mark_inbox_changed(conn)
 
 
 def _record_web_findings(run_id, original_urls, pages, findings, receipts, employer_receipt, crawl_failure):
@@ -498,9 +518,9 @@ def _record_web_findings(run_id, original_urls, pages, findings, receipts, emplo
             target = findings.redirects.get(url, url)
             resolved = target in publisher_pages or target in findings.postings or target in findings.boards
             if url in findings.closures:
-                record_presence(conn, presence, [], complete=True)
+                record_absences(conn, presence)
                 if target != url and target in findings.closures:
-                    record_presence(conn, web_source_id(target), [], complete=True)
+                    record_absences(conn, web_source_id(target))
                 state, reason = "not_listed", findings.closures[url]
             elif posting:
                 state, reason = "verified", None
@@ -516,7 +536,8 @@ def _record_web_findings(run_id, original_urls, pages, findings, receipts, emplo
             queued += _record_result(conn, run_id, profile, url, posting, presence, state,
                                      error=reason, redirects=redirects)
             handled.add(url)
-        screening_runs.record_run_progress(conn, run_id, new_versions=queued)
+        screening_runs.record_run_progress(conn, run_id, new_versions=queued,
+                                           inbox_changed=bool(findings.postings or findings.closures))
         if new_urls or board_urls:
             screening_runs.refresh_discovery_seen(conn, run_id)
     return handled

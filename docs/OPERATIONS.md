@@ -165,6 +165,14 @@ writer upgrades before removing tables, columns, or values. [Migration order](..
 Version 23 records when new scheduled runs must start collection. Existing runs
 retain their history and recovery behavior.
 
+For version 24, stop the previous worker before migrating and start the
+updated worker after the upgrade. The new worker processes preference-driven
+inbox updates as their own run type. The migration converts existing
+preference-driven runs and preserves their assessments and history. It also
+adds the workspace revision used to refresh the inbox when results change.
+Deploy the updated API and worker before the web service so the inbox can read
+the new status and result fields.
+
 Run backfills over personal Railway SSH on the deployed worker. Confirm the
 environment and workspace, preview the scope, and verify the result. Make runs
 resumable. For releases that depend on a backfill, document when it runs and how

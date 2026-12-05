@@ -1,7 +1,8 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiQuery } from '../lib/api-client';
+import { useEffect, useRef } from 'react';
+import { api } from '../lib/api-client';
 import {
   ACTIVE_RUN_PHASES,
   ACTIVE_RUN_POLL_MS,
@@ -20,10 +21,35 @@ function isActiveRun(run: Run) {
   return ACTIVE_RUN_PHASES.includes(run.phase) || run.phase === 'paused';
 }
 
+function hasRunWork(run: Run) {
+  return isActiveRun(run) || run.pending_assessments > 0;
+}
+
 export function SearchRuns() {
   const queryClient = useQueryClient();
+  const historyFetchedAt = useRef(0);
   const historyQuery = useQuery({
-    ...apiQuery<Run[]>('runs'),
+    queryKey: ['runs'],
+    queryFn: async ({ signal }) => {
+      const state = queryClient.getQueryState<Run[]>(['runs']);
+      if (
+        state?.data &&
+        !state.isInvalidated &&
+        Date.now() - historyFetchedAt.current < IDLE_RUN_POLL_MS
+      ) {
+        const active = (await api<Run[]>('runs?active_only=true', { signal })).filter(hasRunWork);
+        const activeIds = new Set(active.map((run) => run.id));
+        // A run no longer in progress needs its final results from history.
+        if (!state.data.some((run) => hasRunWork(run) && !activeIds.has(run.id))) {
+          return [...active, ...state.data.filter((run) => !activeIds.has(run.id))].sort(
+            (a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
+          );
+        }
+      }
+      const history = await api<Run[]>('runs', { signal });
+      historyFetchedAt.current = Date.now();
+      return history;
+    },
     refetchInterval: (query) =>
       query.state.data?.some(
         (run) =>
@@ -47,14 +73,23 @@ export function SearchRuns() {
     mutate: runAction,
     isPending: busy,
     variables,
+    data: acceptedSearchId,
+    reset,
     error,
   } = useMutation({
-    mutationFn: (action: { kind: 'start' } | { kind: SearchRunAction; id: string }) =>
+    mutationFn: async (
+      action: { kind: 'start' } | { kind: SearchRunAction; id: string },
+    ): Promise<string | void> =>
       action.kind === 'start'
         ? startSearch(queryClient)
         : changeSearchRun(queryClient, action.id, action.kind),
   });
   const action = busy ? variables : undefined;
+  const searchSeen = !!acceptedSearchId && runs?.some((run) => run.id === acceptedSearchId);
+  useEffect(() => {
+    if (searchSeen) reset();
+  }, [searchSeen, reset]);
+  const searchQueued = !!acceptedSearchId && !searchSeen;
   const runCard = (run: Run) => (
     <RunProgress
       key={run.id}
@@ -63,6 +98,11 @@ export function SearchRuns() {
       busy={busy}
       pendingAction={action && 'id' in action && action.id === run.id ? action.kind : undefined}
       onCancel={isActiveRun(run) ? () => runAction({ kind: 'cancel', id: run.id }) : undefined}
+      onRetry={
+        run.kind === 'rescreen' && run.phase === 'error'
+          ? () => runAction({ kind: 'retry', id: run.id })
+          : undefined
+      }
       onScreeningPause={
         run.phase === 'screening' || run.phase === 'paused'
           ? (paused) => runAction({ kind: paused ? 'pause' : 'resume', id: run.id })
@@ -85,11 +125,16 @@ export function SearchRuns() {
           <h1>Search runs</h1>
         </div>
         <div className="search-toolbar-actions" data-pending-action={busy || undefined}>
+          {searchQueued && (
+            <span role="status" className="search-activity">
+              Search queued
+            </span>
+          )}
           <button
             id="run-search"
             className={latestSearch && !retrySearch ? 'quiet' : undefined}
-            disabled={busy || !!activeSearch}
-            data-unavailable={activeSearch || undefined}
+            disabled={busy || !!activeSearch || searchQueued}
+            data-unavailable={activeSearch || searchQueued || undefined}
             aria-busy={action?.kind === 'start' || undefined}
             onClick={() => runAction({ kind: 'start' })}
           >
