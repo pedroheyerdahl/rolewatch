@@ -30,12 +30,12 @@ def stub_resume_model(monkeypatch, **suggestions):
 
 def test_resume_builder_imports_past_roles_and_explicit_languages(monkeypatch):
     stub_resume_model(monkeypatch, work_history=[{"title": "Staff Engineer", "company": "Example Company"}],
-                       languages=["English", "Portuguese"])
-    proposed = preview(PROFILE, TEXT + "\nLanguages: English (fluent), Portuguese, Python\n", "resume.txt")
+                       languages=["English (fluent)", "english", "Portuguese", "Chinese – Cantonese"])
+    proposed = preview(PROFILE, TEXT + "\nLanguages: English (fluent), Portuguese, Chinese – Cantonese\n", "resume.txt")
     assert proposed["work_history"][0]["title"] == "Staff Engineer"
-    assert proposed["languages"] == ["English", "Portuguese"]
-    saved = merge(PROFILE, ResumeImport(languages=proposed["languages"]), "today")
-    assert saved["languages"] == ["english", "portuguese"]
+    assert proposed["languages"] == ["English", "Portuguese", "Chinese – Cantonese"]
+    saved = merge(PROFILE, ResumeImport(languages=[*proposed["languages"], "Portuguese (native)"]), "today")
+    assert saved["languages"] == ["chinese – cantonese", "english", "portuguese"]
     assert criteria_from(saved)["titles"] == []
 
 
