@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
-import { rolewatchRepository } from '../../public-footer';
+import { rolewatchRepository } from '../public-footer';
+import { PublicInfo } from '../public-info';
 
 export const metadata: Metadata = {
   title: 'Contact | Rolewatch',
@@ -8,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function Contact() {
   return (
-    <>
+    <PublicInfo>
       <h1>Contact</h1>
 
       <section aria-labelledby="contact-private">
@@ -28,6 +29,6 @@ export default function Contact() {
           report.
         </p>
       </section>
-    </>
+    </PublicInfo>
   );
 }

@@ -24,8 +24,10 @@ The inbox puts the shortlist beside the job details, so you can see why a role m
 
 The search agent uses job titles, excerpts, and lead status from earlier searches to choose its next Exa queries and decide which leads to inspect. It records which saved decisions shape a feedback-driven query. For example, skipping a role because it excludes Brazil can lead to a query for similar roles that explicitly hire there.
 
-LangGraph screening combines deterministic checks on structured posting facts with LLM interpretation. It validates quotes against the employer posting and checks cited facts against your profile. When it needs your judgment, it pauses for review and resumes the same assessment from a PostgreSQL checkpoint. [Architecture details](docs/ARCHITECTURE.md)
+LangGraph screening combines deterministic checks on structured posting facts with LLM interpretation. It validates quotes against the employer posting and checks cited facts against your profile. When it needs your judgment, it pauses for review and resumes the same assessment from a PostgreSQL checkpoint. [Architecture details](docs/ARCHITECTURE.md) · [Mermaid source](docs/rolewatch-flow.mmd) · [Regenerate the diagram](docs/DEVELOPMENT.md#regenerate-the-readme-diagram)
 
 ## Develop and verify
 
 [Local setup and tests](docs/DEVELOPMENT.md) · [Deployment and operations](docs/OPERATIONS.md)
+
+[Publish a guide](docs/GUIDES.md)

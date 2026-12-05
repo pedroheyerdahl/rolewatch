@@ -3,6 +3,12 @@ import { expect, test, type Page } from '@playwright/test';
 const unconfiguredOrigin = process.env.ROLEWATCH_TEST_UNCONFIGURED_URL;
 test.skip(({ baseURL }) => !baseURL, 'Requires the WorkOS pilot fixture');
 
+const guidePaths = {
+  en: '/guides/remote-jobs-from-your-country',
+  'pt-BR': '/guides/remote-jobs-from-brazil',
+  es: '/guides/empleos-remotos-internacionales',
+};
+
 test('pilot protects private pages and APIs before any browser session', async ({
   request,
   baseURL,
@@ -55,6 +61,7 @@ test('search crawlers can read the public pages and sitemap without a session', 
   request,
 }) => {
   const options = { maxRedirects: 0, headers: { 'User-Agent': 'Googlebot' } };
+  const origin = 'https://rolewatch.app';
   const robots = await request.get('/robots.txt', options);
   expect(robots.status()).toBe(200);
   expect(robots.headers()['content-type']).toContain('text/plain');
@@ -65,8 +72,10 @@ test('search crawlers can read the public pages and sitemap without a session', 
   expect(sitemap.headers()['content-type']).toContain('xml');
   const urls = await sitemap.text();
   expect(urls).toContain('<loc>https://rolewatch.app/</loc>');
-  expect(urls).toContain('<loc>https://rolewatch.app/guides/remote-jobs-from-brazil</loc>');
-  expect(urls).not.toMatch(/\/sign-in|\/inbox/);
+  for (const path of ['/guides', ...Object.values(guidePaths)]) {
+    expect(urls).toContain(`<loc>${origin}${path}</loc>`);
+  }
+  expect(urls).not.toMatch(/\/sign-in|\/inbox|utm_source/);
 
   const landing = await request.get('/?utm_source=linkedin', options);
   const html = await landing.text();
@@ -75,11 +84,37 @@ test('search crawlers can read the public pages and sitemap without a session', 
   );
   expect(html).toContain('name="google-site-verification"');
   expect(html).toContain('name="msvalidate.01"');
+  expect(html).toContain('"@type":"WebSite"');
 
-  const guide = await request.get('/guides/remote-jobs-from-brazil', options);
-  expect(guide.status()).toBe(200);
-  expect(await guide.text()).toContain(
-    'rel="canonical" href="https://rolewatch.app/guides/remote-jobs-from-brazil"',
+  const index = await request.get('/guides', options);
+  expect(index.status()).toBe(200);
+  expect(await index.text()).toContain(`rel="canonical" href="${origin}/guides"`);
+
+  for (const [language, path] of Object.entries(guidePaths)) {
+    const guide = await request.get(`${path}?utm_source=linkedin`, options);
+    expect(guide.status()).toBe(200);
+    const body = await guide.text();
+    expect(body).toContain(`rel="canonical" href="${origin}${path}"`);
+    for (const [locale, alternate] of Object.entries({
+      ...guidePaths,
+      'x-default': guidePaths.en,
+    })) {
+      expect(body.toLowerCase()).toContain(
+        `rel="alternate" hreflang="${locale.toLowerCase()}" href="${origin}${alternate}"`,
+      );
+    }
+    expect(body).toMatch(new RegExp(`<article[^>]+lang="${language}"`));
+    expect(body).toContain('"@type":"Article"');
+    expect(body).toContain(`"inLanguage":"${language}"`);
+    expect(body).toContain(`"mainEntityOfPage":"${origin}${path}"`);
+    expect(body).toMatch(/"datePublished":"\d{4}-\d{2}-\d{2}"/);
+    for (const section of ['location-examples', 'before-applying', 'search-remote']) {
+      expect(body).toContain(`<h2 id="${section}">`);
+    }
+  }
+  expect((await request.get('/guides/unknown-guide', options)).status()).toBe(404);
+  expect(await (await request.get(guidePaths['pt-BR'], options)).text()).toContain(
+    'href="/?utm_source=guide"',
   );
   const entry = await request.get('/sign-in?request=invite', options);
   expect(await entry.text()).toContain('name="robots" content="noindex');
@@ -524,9 +559,25 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const email = `request-${Date.now()}@example.test`;
-  await page.goto('/?utm_source=community');
-  await page.getByRole('link', { name: 'Vagas remotas no exterior' }).click();
-  await page.getByRole('link', { name: 'Conheça o Rolewatch' }).click();
+  const source = '?utm_source=community';
+  await page.goto(`/${source}`);
+  await page.getByRole('link', { name: 'Guides', exact: true }).click();
+  const english = page.locator(`h2 a[href="${guidePaths.en}${source}"]`);
+  const topic = page.getByRole('region').filter({ has: english });
+  await expect(topic.locator('a[hreflang="pt-BR"]')).toBeVisible();
+  await expect(topic.locator('a[hreflang="es"]')).toBeVisible();
+  await english.click();
+  const examples = page.locator('table[aria-labelledby="location-examples"]');
+  await expect(examples.getByRole('rowheader').first()).toBeVisible();
+  await page.getByRole('link', { name: 'Español', exact: true }).click();
+  await expect(page).toHaveURL(`${guidePaths.es}${source}`);
+  await page.getByRole('link', { name: 'Português (Brasil)', exact: true }).click();
+  await expect(page).toHaveURL(`${guidePaths['pt-BR']}${source}`);
+  await expect(page.getByRole('link', { name: 'All guides' })).toHaveAttribute(
+    'href',
+    `/guides${source}`,
+  );
+  await page.locator(`article a[href="/${source}"]`).first().click();
   await expect(page.getByRole('link', { name: 'Request an invite' }).first()).toHaveAttribute(
     'href',
     '/sign-in?request=invite&utm_source=community',

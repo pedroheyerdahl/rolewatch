@@ -5,10 +5,10 @@ from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
 from .paid_usage import ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
-from .queues import CANONICAL_JOB, NOT_BLOCKED, OPEN
+from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, NOT_BLOCKED, OPEN, QUESTION_FACT_ID
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled,
-                    enqueue_run, screening_call_limit, screening_profile, version_posting)
+                    enqueue_run, profile_data, save_profile, screening_call_limit, screening_profile, version_posting)
 from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
@@ -68,6 +68,26 @@ def queue_review(conn, job_id, version, review):
             FROM current_job j WHERE a.version=j.current_version AND a.state='review' RETURNING a.version""",
         {"review": Jsonb(review), "id": job_id, "version": version},
     ).fetchone() is not None
+
+
+def answer_profile_question(conn, job_id, version, decision):
+    profile = profile_data(conn, lock=True)
+    row = conn.execute(f"""SELECT a.result->'profile_question' AS question
+        FROM jobs j JOIN assessments a ON a.version=j.current_version
+        WHERE j.id=%s AND j.current_version=%s AND {CANONICAL_JOB} AND {CURRENT_PROFILE_QUESTION}
+        FOR UPDATE OF j""", (job_id, version)).fetchone()
+    if not row:
+        return False
+    question = row["question"]
+    fact_id = question["fact_id"]
+    if any(fact["id"] == fact_id for fact in profile["facts"]):
+        return False
+    prefix = "Experience" if decision == "yes" else "No experience"
+    profile["facts"].append({"id": fact_id, "text": f"{prefix} with {question['experience']}."})
+    save_profile(conn, profile)
+    _rescreen_question_jobs(conn, profile, fact_id)
+    mark_inbox_changed(conn)
+    return True
 
 
 def refresh_scheduled_queue(conn) -> bool:
@@ -259,6 +279,19 @@ def retry_rescreen(conn, run_id):
         raise RunControlError("conflict", "Only failed inbox updates can be retried.")
 
 
+def _rescreen_question_jobs(conn, profile, fact_id):
+    jobs = conn.execute(f"""SELECT j.posting
+        FROM jobs j JOIN assessments a ON a.version=j.current_version
+        WHERE {CANONICAL_JOB} AND {CURRENT_PROFILE_QUESTION} AND {QUESTION_FACT_ID}=%s
+        ORDER BY j.id""", (fact_id,)).fetchall()
+    if jobs:
+        run_id = enqueue_run(conn, "rescreen")
+        conn.execute("UPDATE runs SET collection_started_at=now() WHERE id=%s", (run_id,))
+        for job in jobs:
+            version_posting(conn, job["posting"], profile, run_id)
+        finish_rescreen(conn, run_id, len(jobs))
+
+
 def settle_run(conn, run_id, *, collected=False):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
     row = conn.execute("SELECT kind,sources,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
@@ -302,11 +335,16 @@ def _lock_assessment_run(conn, task):
 
 def record_assessment_result(conn, task, data, *, paused, issues=()):
     _lock_assessment_run(conn, task)
+    question = data.get("profile_question") if data["outcome"] == "needs_review" else None
+    # Take the same lock as the answer request so either side can queue the recheck.
+    profile = profile_data(conn, lock=True) if question else None
     # A paused assessment can predate the saved location while the user finishes reviewing it.
     changed = conn.execute("""UPDATE assessments SET state=%s, error=NULL,
                      result=(CASE WHEN result ? 'work_location' THEN jsonb_build_object('work_location', result->'work_location')
                                   ELSE '{}'::jsonb END) || %s WHERE version=%s AND state='running'""",
                            ("review" if paused else "complete", Jsonb(data), task["version"])).rowcount
+    if changed and question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
+        _rescreen_question_jobs(conn, profile, question["fact_id"])
     if changed and task["run_id"]:
         for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR}.intersection(issues)):
             receipt = {"id": f"screening:{category}", "name": "Screening follow-up", "stage": "screening",

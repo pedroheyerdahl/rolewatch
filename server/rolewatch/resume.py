@@ -244,6 +244,13 @@ def _fact_key(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+EXPERIENCE_FACT_PREFIX = "experience-"
+
+
+def experience_fact_id(experience: str) -> str:
+    return EXPERIENCE_FACT_PREFIX + digest(_fact_key(experience))[:24]
+
+
 def profile_facts(profile):
     facts = [fact for fact in profile["facts"] if not fact["id"].startswith(("work-", "credential-"))]
     skills = {fact["text"].casefold() for fact in facts if fact["id"].startswith("skill-")}

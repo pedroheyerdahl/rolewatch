@@ -1,19 +1,15 @@
 import Link from 'next/link';
+import { withInviteSource } from '../../lib/public-site';
 
 export const rolewatchRepository = 'https://github.com/pedroheyerdahl/rolewatch';
 
-export function PublicFooter({ guideHref }: { guideHref?: string }) {
+export function PublicFooter({ source }: { source?: string }) {
   return (
     <footer className="public-footer">
-      <Link className="footer-wordmark" href="/">
+      <Link className="footer-wordmark" href={withInviteSource('/', source)}>
         Rolewatch
       </Link>
       <nav aria-label="Footer">
-        {guideHref && (
-          <Link href={guideHref} lang="pt-BR">
-            Vagas remotas no exterior
-          </Link>
-        )}
         <Link href="/privacy">Privacy</Link>
         <Link href="/contact">Contact</Link>
         <a className="footer-github" href={rolewatchRepository} aria-label="Rolewatch on GitHub">

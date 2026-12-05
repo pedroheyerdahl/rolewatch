@@ -811,6 +811,17 @@ def test_job_application_isolation(pilot_client, pilot_accounts):
     assert pilot_client.get('/api/jobs/same-opening', headers=alice).json()['role_level']['matches_target'] is True
     assert pilot_client.get('/api/jobs/same-opening', headers=bob).json()['role_level']['matches_target'] is False
     assert pilot_client.get('/api/jobs/alice-only', headers=bob).status_code == 404
+    version = 'a' * 64
+    with workspace_scope('user_alice'), store.db() as conn:
+        conn.execute("UPDATE jobs SET current_version=%s WHERE id='alice-only'", (version,))
+        conn.execute("INSERT INTO assessments(version,job_id,state,input,result) VALUES (%s,'alice-only','complete','{}',%s)",
+                     (version, Jsonb({'outcome': 'needs_review', 'profile_question': {
+                         'experience': 'maintaining APIs', 'fact_id': 'experience-api', 'quote': 'API maintenance required.',
+                     }})))
+        store.record_presence(conn, 'alice-source', ['alice-only'])
+    assert pilot_client.post('/api/jobs/alice-only/review', headers=bob,
+                             json={'decision': 'yes', 'version': version}).status_code == 409
+    assert pilot_client.get('/api/jobs/alice-only', headers=alice).json()['profile_question']
     assert pilot_client.put('/api/jobs/alice-only/application', headers=bob, json={'status': 'Stage unknown'}).status_code == 404
     for subject, headers, status in [('user_alice', alice, 'Submitted'), ('user_bob', bob, 'Stage unknown')]:
         assert pilot_client.put('/api/jobs/same-opening/application', headers=headers, json={'status': status}).status_code == 200

@@ -220,7 +220,33 @@ def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings
     assert assess(True)["outcome"] == "strong"
 
 
-def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evidence():
+@pytest.mark.parametrize(("grounded", "already_answered"), [(True, False), (False, False), (True, True)])
+def test_profile_question_requires_a_grounded_unanswered_requirement(grounded, already_answered):
+    duty = "Build and operate data platforms."
+    requirement = "Production API maintenance is required."
+    experience = "maintaining production APIs"
+    facts = DEMO_PROFILE["facts"].copy()
+    if already_answered:
+        facts.append({"id": graph.experience_fact_id(experience), "text": f"No experience with {experience}."})
+    model = dict(
+        outcome="needs_review", reason="The API maintenance requirement is unresolved.", uncertainties=[],
+        evidence=[{"quote": duty, "fact_ids": ["context"]}], primary_work="target", requirements_fit="unknown",
+        central_duty=duty, eligibility=UNKNOWN_ELIGIBILITY,
+        profile_question={"experience": experience, "quote": requirement if grounded else "Invented requirement"},
+    )
+
+    assessment = graph.grounded_model_result(model, f"{duty}\n{requirement}", facts)
+
+    assert assessment["outcome"] == "needs_review"
+    if grounded and not already_answered:
+        assert assessment["profile_question"] == {
+            "experience": experience, "quote": requirement, "fact_id": graph.experience_fact_id(experience),
+        }
+    else:
+        assert "profile_question" not in assessment
+
+
+def test_primary_work_decides_before_overlap_and_match_needs_evidence():
     primary = "领导团队"  # Lead a team.
     adjacent = "带领团队采用智能体工具。"
     model = dict(outcome="plausible", reason="There is overlap with agent tooling.",
@@ -239,12 +265,7 @@ def test_primary_work_decides_before_overlap_and_review_needs_a_question_and_evi
     assert assess(primary_work="unclear")["outcome"] == "needs_review"
     assert assess(primary_work="unclear", outcome="excluded")["outcome"] == "excluded"
 
-    question = "Can you travel weekly?"
-    assert assess(outcome="needs_review", review_question=question)["review_question"] == question
-    assert assess(outcome="needs_review")["outcome"] == "plausible"
-    assert assess(outcome="needs_review", review_question=question, evidence=[])["outcome"] == "needs_review"
-    assert assess(outcome="needs_review", review_question=question, evidence=[])["requirements_fit"] == "unknown"
-    assert "review_question" not in assess(outcome="needs_review", review_question=question, evidence=[])
+    assert assess(outcome="needs_review")["outcome"] == "needs_review"
 
     assert assess(outcome="excluded", evidence=[])["outcome"] == "needs_review"
     assert assess(outcome="excluded", evidence=[{"quote": adjacent, "fact_ids": []}])["outcome"] == "needs_review"

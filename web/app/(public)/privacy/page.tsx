@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { PublicInfo } from '../public-info';
 
 export const metadata: Metadata = {
   title: 'Privacy | Rolewatch',
@@ -8,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function Privacy() {
   return (
-    <>
+    <PublicInfo>
       <h1>Privacy</h1>
       <p>
         Rolewatch uses your information to find jobs that fit your goals and help you track
@@ -58,6 +59,6 @@ export default function Privacy() {
           your message to Gmail. Rolewatch uses the information you send to respond to your request.
         </p>
       </section>
-    </>
+    </PublicInfo>
   );
 }

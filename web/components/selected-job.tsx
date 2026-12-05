@@ -27,7 +27,8 @@ import { WorkspaceDialog } from './workspace-dialog';
 export const MOBILE_WORKSPACE = '(max-width: 760px)';
 
 export type CompanyAction = 'watch' | 'avoid';
-export type JobAction = CompanyAction | 'application' | 'keep' | 'skip' | 'restore';
+export type ReviewDecision = 'accept' | 'yes' | 'no';
+export type JobAction = CompanyAction | ReviewDecision | 'application' | 'skip' | 'restore';
 
 type UpdateApplication = (
   job: JobDetail,
@@ -120,7 +121,7 @@ export function SelectedJob({
   actionFeedback,
   onClose,
   onSelectPosting,
-  onKeep,
+  onReview,
   onApplication,
   onDecide,
   onCompanyAction,
@@ -135,7 +136,7 @@ export function SelectedJob({
   onClose: () => void;
   onSelectPosting: (id: string) => void;
   actionFeedback: ReactNode;
-  onKeep: (job: JobDetail) => void;
+  onReview: (job: JobDetail, decision: ReviewDecision) => void;
   onApplication: UpdateApplication;
   onDecide: (
     action: 'skip' | 'restore',
@@ -218,7 +219,7 @@ export function SelectedJob({
             busy={busy}
             pendingAction={pendingAction}
             actionFeedback={actionFeedback}
-            onKeep={() => onKeep(job)}
+            onReview={(decision) => onReview(job, decision)}
             onApplication={onApplication}
             onSelectPosting={onSelectPosting}
             onSkip={(...decision) => onDecide('skip', ...decision)}
@@ -240,7 +241,7 @@ function JobPanel({
   busy,
   pendingAction,
   actionFeedback,
-  onKeep,
+  onReview,
   onRestore,
   onSkip,
   onApplication,
@@ -253,7 +254,7 @@ function JobPanel({
   busy: boolean;
   pendingAction?: JobAction;
   actionFeedback: ReactNode;
-  onKeep: () => void;
+  onReview: (decision: ReviewDecision) => void;
   onRestore: (reason: string, id: string, version: string, status: ApplicationStatus) => void;
   onSkip: (reason: string, id: string, version: string, status: ApplicationStatus) => void;
   onApplication: UpdateApplication;
@@ -573,6 +574,34 @@ function JobPanel({
             )}
           </section>
         )}
+      {inReview && job.profile_question && (
+        <div className="posting" role="group" aria-labelledby="profile-question">
+          <strong id="profile-question">
+            Do you have experience with {job.profile_question.experience}?
+          </strong>
+          <p>Your answer updates your profile.</p>
+          <div className="profile-answer-actions">
+            <button
+              type="button"
+              className="quiet"
+              disabled={busy}
+              aria-busy={pendingAction === 'yes' || undefined}
+              onClick={() => onReview('yes')}
+            >
+              Yes
+            </button>
+            <button
+              type="button"
+              className="quiet"
+              disabled={busy}
+              aria-busy={pendingAction === 'no' || undefined}
+              onClick={() => onReview('no')}
+            >
+              No
+            </button>
+          </div>
+        </div>
+      )}
       {unacted && job.review_question && (needsReview || job.previous_assessment) && (
         <div className="uncertain">
           <b>Before applying</b>
@@ -581,8 +610,8 @@ function JobPanel({
             <button
               className="quiet"
               disabled={busy}
-              aria-busy={pendingAction === 'keep' || undefined}
-              onClick={() => void onKeep()}
+              aria-busy={pendingAction === 'accept' || undefined}
+              onClick={() => onReview('accept')}
             >
               Keep job
             </button>

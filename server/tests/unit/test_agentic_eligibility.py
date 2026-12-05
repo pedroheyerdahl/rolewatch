@@ -44,6 +44,10 @@ def test_unknown_remote_scope_is_kept_and_confirmed_conflict_is_excluded():
     assert kept["uncertainties"] == ["Eligibility from your country of residence is unconfirmed."]
     excluded = eligibility_result(card, denied, criteria, sources, sources[0]["text"])
     assert (excluded["outcome"], excluded["exclusion_basis"]) == ("excluded", "criteria")
+    uncertain_mode = graph.WorkOption(arrangement="remote", status="unknown", quote="U.S. only", source=0)
+    denied.work_options.append(uncertain_mode)
+    assert eligibility_result(card, denied, {**criteria, "work_arrangements": ["remote"]},
+                              sources, sources[0]["text"])["outcome"] == "excluded"
     unsupported = assessment(remote="excluded", remote_quote="Invented")
     assert eligibility_result(card, unsupported, criteria, sources, sources[0]["text"]) == kept
     unconfigured = eligibility_result(card, denied, {}, sources, sources[0]["text"])

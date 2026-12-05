@@ -333,6 +333,59 @@ def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(a
     assert api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": detail["version"]}).status_code == 200
 
 
+@pytest.fixture
+def job_with_profile_question(conn, profile):
+    initial = enqueue_run(conn, "search")
+    assert version_posting(conn, POSTING, profile, initial)
+    job_id = digest(POSTING["key"])[:24]
+    record_presence(conn, "review-source", [job_id])
+    experience = "maintaining production APIs"
+    question = {"experience": experience, "quote": "Required: maintaining production APIs.",
+                "fact_id": api.resume.experience_fact_id(experience)}
+    version = conn.execute("UPDATE assessments SET state='complete',result=%s WHERE run_id=%s RETURNING version",
+                           (Jsonb({"outcome": "needs_review", "profile_question": question}), initial)).fetchone()["version"]
+    return f"/api/jobs/{job_id}", version, question
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_stale_profile_draft_keeps_an_answer_saved_from_the_inbox(api_client, job_with_profile_question, legacy):
+    detail_path, version, _ = job_with_profile_question
+    draft = api_client.get("/api/profile").json()
+    if legacy:
+        draft.pop("revision")
+
+    assert api_client.post(f"{detail_path}/review", json={"decision": "no", "version": version}).status_code == 200
+    response = api_client.put("/api/profile", json={**draft, "languages": ["English"]})
+
+    assert response.status_code == 200
+    assert response.json()["languages"] == ["english"]
+    note, = response.json()["facts"]
+    assert note["text"] == "No experience with maintaining production APIs."
+
+
+def test_rewriting_an_experience_note_releases_the_original_question(api_client, conn, profile, job_with_profile_question):
+    detail_path, version, question = job_with_profile_question
+    original = {"id": question["fact_id"], "text": f"Experience with {question['experience']}."}
+    before_answer = api_client.get("/api/profile").json()
+    store.save_profile(conn, {**profile, "facts": [original]})
+    assert api_client.get(detail_path).json()["profile_question"] is None
+    draft = api_client.get("/api/profile").json()
+
+    response = api_client.put("/api/profile", json={**draft, "facts": [
+        {**original, "text": "Designed dashboards for finance teams."},
+    ]})
+
+    assert response.status_code == 200
+    note, = response.json()["facts"]
+    assert note["id"] != original["id"]
+    assert note["text"] == "Designed dashboards for finance teams."
+    assert api_client.put("/api/profile", json={**draft, "facts": []}).status_code == 409
+    assert api_client.put("/api/profile", json={**before_answer, "languages": ["English"]}).status_code == 409
+    assert api_client.get("/api/profile").json()["facts"] == [note]
+    assert api_client.get(detail_path).json()["profile_question"] == question
+    assert api_client.post(f"{detail_path}/review", json={"decision": "no", "version": version}).status_code == 200
+
+
 def test_cancelling_during_a_board_read_discards_the_late_postings(api_client, conn, monkeypatch):
     run_id = enqueue_run(conn, "search")
     add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
@@ -400,6 +453,8 @@ def preset_jobs(conn, profile):
         posting = {**POSTING, "key": f"fixture:preset:{name}", "company": "Preset test",
                    "location": {"open": "US", "review": "Remote"}.get(name, "Mexico"), "workplace": "remote"}
         result = {"outcome": "plausible", "location_scope": "eligible"}
+        if name == "open":
+            result.update(primary_work="target", requirements_fit="met")
         if name == "submitted":
             posting["salary"] = "US$120,000 per year"
             result["work_location"] = {"arrangement": "remote", "places": ["São Paulo", "Rio de Janeiro"],
@@ -442,7 +497,7 @@ def test_published_pay_uses_the_current_ad_after_a_refresh(api_client, conn, pro
     assert published() == []
 
 
-def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(api_client, preset_jobs):
+def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(api_client, conn, preset_jobs):
     def total(queue, **filters):
         metadata = api_client.get("/api/jobs/metadata", params={"queue": queue, "scope": "filtered", **filters})
         assert metadata.status_code == 200, metadata.text
@@ -469,6 +524,14 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     filtered = api_client.get("/api/jobs/metadata", params={**filters, "scope": "filtered"}).json()
     assert filtered.keys() == {"total", "facets"}
     assert filtered["total"] == 1
+    shortlist = {"queue": "review", "shortlist": "true"}
+    match, = api_client.get("/api/jobs/browse", params=shortlist).json()["jobs"]
+    assert match["fit"]["requirements"] == "met"
+    assert total("review", shortlist="true") == 1
+    conn.execute("UPDATE assessments SET result=result || %s WHERE job_id=%s",
+                 (Jsonb({"requirements_fit": "unknown"}), match["id"]))
+    assert api_client.get("/api/jobs/browse", params=shortlist).json()["jobs"] == []
+    assert total("review", shortlist="true") == 0
     totals = {"review": 2, "applications": 1, "screened_out": 0, "skipped": 1}
     assert api_client.get("/api/jobs/metadata", params={**filters, "scope": "queues"}).json() == {"totals": totals}
     assert api_client.get("/api/jobs/metadata", params=filters).json() == {

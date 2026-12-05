@@ -1,0 +1,60 @@
+---
+config:
+  theme: base
+  look: classic
+  layout: elk
+  htmlLabels: false
+  deterministicIds: true
+  deterministicIDSeed: rolewatch-flow
+  themeVariables:
+    fontFamily: system-ui, sans-serif
+    fontSize: 16px
+    primaryColor: '#ffffff'
+    primaryBorderColor: '#dee6e0'
+    primaryTextColor: '#171c26'
+    lineColor: '#687d70'
+    clusterBkg: '#f5f7f5'
+    clusterBorder: '#dee6e0'
+    edgeLabelBackground: '#ffffff'
+  flowchart:
+    nodeSpacing: 18
+    rankSpacing: 20
+    padding: 8
+    wrappingWidth: 270
+  themeCSS: |
+    text { font-family: system-ui, sans-serif; }
+    .node rect { rx: 9px; ry: 9px; }
+    .cluster rect { rx: 12px; ry: 12px; }
+    .cluster[id$="-worker"] rect { fill: #e8f3ec; stroke: #b9d0c1; }
+    .workflow text { font-weight: 500; }
+    @media (prefers-color-scheme: dark) {
+      .node rect { fill: #222623; stroke: #353f38; }
+      .cluster rect { fill: #181b1a; stroke: #353f38; }
+      .cluster[id$="-worker"] rect { fill: #20352c; stroke: #466855; }
+      .node text, .cluster-label text, .edgeLabel text { fill: #f3f4f7; }
+      .edgeLabel rect { fill: #181b1a; }
+      .flowchart-link { stroke: #8da095; }
+      .marker { fill: #8da095; stroke: #8da095; }
+    }
+---
+flowchart TB
+    accTitle: Rolewatch services and integrations
+    accDescr: Rolewatch service architecture. Next.js uses WorkOS for sign-in and sends requests to FastAPI. The API and Python worker use PostgreSQL for runs, decisions, and checkpoints. The worker's adaptive search agent uses earlier Exa leads and application or skip feedback to revise queries. The worker verifies employer postings before LangGraph screening, which checks evidence and resumes after human review. FastAPI and the worker use the OpenAI API.
+
+    subgraph rolewatch[Rolewatch]
+        web("Next.js<br/>Job search workspace") --> api("FastAPI<br/>Workspace API")
+        api --> db("PostgreSQL<br/>Runs, decisions, and checkpoints")
+
+        subgraph worker[Python worker]
+            search("Adaptive AI search agent<br/>Search leads and decision feedback"):::workflow
+            search -->|Verifies employer postings| screening("LangGraph screening<br/>Evidence checks · Human review"):::workflow
+        end
+
+        db <-->|Run state and feedback| worker
+    end
+
+    web --> workos("WorkOS<br/>Sign-in")
+    api --> openai("OpenAI API<br/>Model inference")
+    worker --> openai
+    search --> exa("Exa<br/>Lead retrieval")
+    worker --> employers("Employer sites<br/>Original postings")

@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test';
 import type { PaperShaderElement } from '@paper-design/shaders';
+import { siteOrigin, withInviteSource } from '../lib/public-site';
+
+test('invite attribution preserves the origin of same-site links', () => {
+  const href = withInviteSource(`${siteOrigin}//example.test/guide`, 'community');
+  const url = new URL(href, siteOrigin);
+  expect(url.origin).toBe(siteOrigin);
+  expect(url.searchParams.get('utm_source')).toBe('community');
+});
 
 test('Dot Orbit keeps moving and can be paused', async ({ page }) => {
   await page.goto('/');

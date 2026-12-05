@@ -31,13 +31,13 @@ from .discovery import suggest_search_targets
 from .invitation_email import send_invitation_email
 from .paid_usage import LEGACY_SCREENING_LIMITS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
-                     INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW, NOT_BLOCKED,
-                     REVIEW_PENDING, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
+                     CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
+                     NOT_BLOCKED, QUESTION_FACT_ID, REVIEW_PENDING, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
 from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
-                    db, decline_invite_request, enqueue_run, inbox_onboarding, initialize, lead_suppression, profile_data,
+                    db, decline_invite_request, digest, enqueue_run, inbox_onboarding, initialize, lead_suppression, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_hosted_schema, save_profile,
                     saved_criteria, screening_call_limit, search_rule, _normalize_invite_email, _pilot_at_capacity, _workspace_schema)
 
@@ -123,7 +123,7 @@ class ScreeningControl(BaseModel):
 
 
 class ReviewRequest(BaseModel):
-    decision: Literal["accept"]
+    decision: Literal["accept", "yes", "no"]
     version: str = Field(pattern=r"^[0-9a-f]{64}$")
     note: str = Field(default="", max_length=650)
 
@@ -153,6 +153,7 @@ class Fact(BaseModel):
 
 class Profile(BaseModel):
     facts: list[Fact]
+    revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     languages: list[str] = Field(max_length=20)
     missing_skills: list[Term] | None = Field(default=None, max_length=80)
     work_history: list[resume.WorkRole] | None = Field(default=None, max_length=40)
@@ -372,13 +373,14 @@ def job_filters(status: list[str] = Query(default=[]),
                 queue: Literal["review", "applications", "all", "screened_out", "skipped"] = "all",
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
-                days: Literal["7", "30"] | None = None):
+                days: Literal["7", "30"] | None = None, shortlist: bool = False):
     # Older tabs may still send the retired assessment filter until they reload.
     if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
                          "Closed", "Assessment unavailable") for value in status):
         raise HTTPException(422, "Unknown job status")
     return {"status": status, "title": title, "place": place,
-            "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility}
+            "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility,
+            "shortlist": shortlist}
 
 
 def job_choices(params, *, ordered: bool = False):
@@ -393,6 +395,10 @@ def job_choices(params, *, ordered: bool = False):
     group_key = REVIEW_GROUP_KEY if review else "j.id"
     review_join = REVIEW_AD_JOIN if review else ""
     queue_filter = f"{TO_REVIEW} AND {REVIEW_GROUP_VISIBLE}" if review else QUEUE_FILTERS[params["queue"]]
+    if review and params.get("shortlist"):
+        queue_filter += f""" AND (j.restore_override IS NOT NULL OR (
+            ({MATCH}) AND a.result->>'primary_work'='target' AND a.result->>'requirements_fit' IN ('met','gaps')
+            AND NOT COALESCE({REVIEW_PENDING},false)))"""
     return f"""
         entries AS (
             SELECT j.id, j.title, {group_key} AS group_key,
@@ -542,6 +548,9 @@ def job_detail(conn, job_id):
                    {TARGET_LEVEL_MATCH} AS matches_target_level,
                    CASE WHEN {REVIEW_PENDING} THEN current_assessment.result->>'review_question'
                         ELSE a.result->>'review_question' END AS review_question,
+                   CASE WHEN {CURRENT_PROFILE_QUESTION} AND NOT EXISTS (
+                       SELECT FROM profile WHERE data->'facts' @> jsonb_build_array(jsonb_build_object('id', {QUESTION_FACT_ID}))
+                   ) THEN a.result->'profile_question' END AS profile_question,
                    COALESCE(a.result, '{{}}') AS result {JOBS} {WORK_LOCATION_JOIN} WHERE j.id=%(id)s AND {CANONICAL_JOB}""",
         {"id": job_id}).fetchone()
     if not job:
@@ -691,7 +700,10 @@ def undo(job_id: str, request: UndoRequest):
 @app.post("/api/jobs/{job_id}/review")
 def review(job_id: str, request: ReviewRequest):
     with db() as conn:
-        queued = screening_runs.queue_review(conn, job_id, request.version, request.model_dump(exclude={"version"}))
+        if request.decision == "accept":
+            queued = screening_runs.queue_review(conn, job_id, request.version, request.model_dump(exclude={"version"}))
+        else:
+            queued = screening_runs.answer_profile_question(conn, job_id, request.version, request.decision)
     if not queued:
         raise HTTPException(409, "This version no longer needs a review. Refresh the job.")
     return {"queued": True}
@@ -1202,11 +1214,15 @@ def update_skill_gaps(profile: dict, gaps: list[str] | None):
         profile.pop("missing_skills", None)
 
 
+def experience_notes(facts):
+    return {fact["id"]: fact["text"] for fact in facts if fact["id"].startswith(resume.EXPERIENCE_FACT_PREFIX)}
+
+
 def public_profile(data):
     profile = {key: item for key, item in data.items() if key not in ("resume_evidence", "criteria")}
     if "resume" in profile:
         profile["resume"] = {key: value for key, value in profile["resume"].items() if key != "imported_work"}
-    return profile
+    return {**profile, "revision": digest(profile)}
 
 
 @app.get("/api/profile")
@@ -1221,9 +1237,26 @@ def update_profile(profile: Profile):
     languages = sorted({language.strip().casefold() for language in profile.languages if language.strip()})
     with db() as conn:
         old = profile_data(conn, lock=True)
-        active_ids = {fact["id"] for fact in resume.profile_facts(old)}
+        active_facts = resume.profile_facts(old)
+        active_ids = {fact["id"] for fact in active_facts}
         retired = {(fact["id"], fact["text"]) for fact in old["facts"] if fact["id"] not in active_ids}
-        saved = {**old, "facts": profile.model_dump()["facts"], "languages": languages}
+        facts = profile.model_dump()["facts"]
+        current_notes = experience_notes(active_facts)
+        submitted_notes = experience_notes(facts)
+        current = public_profile({**old, "facts": active_facts})
+        if profile.revision != current.pop("revision"):
+            added = current_notes.keys() - submitted_notes.keys()
+            current["facts"] = [fact for fact in active_facts if fact["id"] not in added]
+            # Rebase drafts over newly captured answers when the rest of the profile agrees.
+            if (not submitted_notes.items() <= current_notes.items()
+                    or (profile.revision is not None and profile.revision != digest(current))):
+                raise HTTPException(409, "Your profile changed. Reload Profile before saving these edits.")
+            facts.extend(fact for fact in active_facts if fact["id"] in added)
+        else:
+            for fact in facts:
+                if fact["id"] in submitted_notes and current_notes.get(fact["id"]) != fact["text"]:
+                    fact["id"] = f"manual-{uuid4()}"
+        saved = {**old, "facts": facts, "languages": languages}
         for key in ("work_history", "education", "certifications"):
             rows = getattr(profile, key)
             if rows is not None:
