@@ -10,7 +10,7 @@ import {
   signupMode,
   signupPath,
 } from '../../../lib/auth-mode';
-import { withInviteSource } from '../../../lib/public-site';
+import { inviteRequestPath, inviteSource, withInviteSource } from '../../../lib/public-site';
 import appleMark from './apple.png';
 import googleMark from './google-g.png';
 import linkedinMark from './linkedin.png';
@@ -79,7 +79,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const inviteNotice = !open && (
     <div className="sign-in-beta">
       <p>Rolewatch is invite-only during beta.</p>
-      <a href={withInviteSource('/sign-in?request=invite', source)}>Request an invite</a>
+      <a href={withInviteSource(inviteRequestPath, source)}>Request an invite</a>
     </div>
   );
   const error =
@@ -117,12 +117,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
             </p>
           )}
           {requesting ? (
-            <InviteRequestForm
-              action={submitInviteRequest.bind(
-                null,
-                typeof source === 'string' && source.length <= 32 ? source : undefined,
-              )}
-            />
+            <InviteRequestForm action={submitInviteRequest.bind(null, inviteSource(source))} />
           ) : verifying ? (
             <>
               {email ? (

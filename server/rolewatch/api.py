@@ -865,11 +865,7 @@ def decline_workspace_invitation_request(invitation: WorkspaceInvitationRequest)
 def admin_workspaces(request: Request):
     with db(read_snapshot=True) as conn:
         workspaces = conn.execute("""
-            SELECT w.id, w.auth_subject, w.email, w.joined_at, w.last_activity_at, w.blocked_at,
-                (SELECT r.source FROM rolewatch_control.invitations i
-                 JOIN rolewatch_control.invite_requests r USING (email)
-                 WHERE i.accepted_by=w.auth_subject AND r.source IS NOT NULL
-                 ORDER BY r.requested_at, r.email LIMIT 1) AS invite_source,
+            SELECT w.id, w.auth_subject, w.email, w.joined_at, w.last_activity_at, w.blocked_at, w.invite_source,
                 COALESCE(sum(u.calls) FILTER (WHERE u.provider='openai'),0)::bigint AS openai_calls,
                 COALESCE(sum(u.input_tokens),0)::bigint AS input_tokens,
                 COALESCE(sum(u.output_tokens),0)::bigint AS output_tokens,

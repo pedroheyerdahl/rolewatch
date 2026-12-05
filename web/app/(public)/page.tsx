@@ -2,7 +2,7 @@ import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { openSignupEnabled, pilotEnabled, signupPath } from '../../lib/auth-mode';
-import { brazilRemoteJobsGuide, withInviteSource } from '../../lib/public-site';
+import { brazilRemoteJobsGuide, inviteRequestPath, withInviteSource } from '../../lib/public-site';
 import LandingDotOrbit from './landing-dot-orbit';
 import { SearchFlowMotion, Walkthrough } from './landing-playback';
 import { PublicFooter } from './public-footer';
@@ -50,7 +50,7 @@ export default async function Landing({
   const { utm_source: source } = await searchParams;
   const requestingInvite = destination === '/sign-in' && !openSignup;
   const matchesDestination = requestingInvite
-    ? withInviteSource('/sign-in?request=invite', source)
+    ? withInviteSource(inviteRequestPath, source)
     : destination === '/sign-in'
       ? registrationPath
       : destination;

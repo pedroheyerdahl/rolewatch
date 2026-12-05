@@ -85,32 +85,6 @@ test('search crawlers can read the public pages and sitemap without a session', 
   expect(await entry.text()).toContain('name="robots" content="noindex');
 });
 
-test('a visitor can request an invite from a tagged landing page', async ({ page }) => {
-  await page.goto('/?utm_source=linkedin');
-  await page.getByRole('link', { name: 'Vagas remotas no exterior' }).click();
-  await expect(page.getByRole('heading', { name: /vagas remotas internacionais/ })).toBeVisible();
-  await page.getByRole('link', { name: 'Conheça o Rolewatch' }).click();
-  await page.getByRole('link', { name: 'Request an invite' }).first().click();
-  await expect(page.getByRole('heading', { name: 'Request a beta invite' })).toBeVisible();
-  await page.getByRole('textbox', { name: 'Email address' }).fill('discovery-source@example.test');
-  await page.getByRole('button', { name: 'Submit request' }).click();
-  await expect(page.getByRole('status')).toContainText('Request received.');
-  await signIn(page);
-  await page.goto('/admin');
-  const invites = page.getByRole('region', { name: 'Invite requests' });
-  await expect(invites.getByText('discovery-source@example.test')).toBeVisible();
-  await expect(invites.getByText('Source: linkedin', { exact: true })).toBeVisible();
-});
-
-test('sign-in keeps the landing source when the visitor requests an invite', async ({ page }) => {
-  await page.goto('/?utm_source=google_ads');
-  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
-  await page.getByRole('link', { name: 'Request an invite' }).click();
-  await expect(page.getByRole('heading', { name: 'Request a beta invite' })).toBeVisible();
-  expect(new URL(page.url()).searchParams.get('utm_source')).toBe('google_ads');
-});
-
 test('public entry works on mobile and in short desktop windows', async ({ page }) => {
   await page.goto('/');
   const footer = page.getByRole('navigation', { name: 'Footer' });
@@ -535,7 +509,6 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
 });
 
 async function submitInviteRequest(page: Page, email: string) {
-  await page.goto('/sign-in?request=invite&utm_source=community');
   await page.getByRole('textbox', { name: 'Email address' }).fill(email);
   await page.getByRole('button', { name: 'Submit request' }).click();
   await expect(page.getByRole('status')).toContainText('Request received.');
@@ -547,6 +520,16 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const email = `request-${Date.now()}@example.test`;
+  await page.goto('/?utm_source=community');
+  await page.getByRole('link', { name: 'Vagas remotas no exterior' }).click();
+  await page.getByRole('link', { name: 'Conheça o Rolewatch' }).click();
+  await expect(page.getByRole('link', { name: 'Request an invite' }).first()).toHaveAttribute(
+    'href',
+    '/sign-in?request=invite&utm_source=community',
+  );
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in to Rolewatch' })).toBeVisible();
+  await page.getByRole('link', { name: 'Request an invite' }).click();
   await submitInviteRequest(page, email);
   await signIn(page);
   const direct = await page.request.post('/api/invite-requests', {
@@ -556,20 +539,18 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
   expect(direct.status()).toBe(404);
   await page.goto('/admin');
   const requests = page.getByRole('region', { name: 'Invite requests' });
-  const approve = requests.getByRole('button', { name: `Invite ${email}` });
+  const visitor = requests.getByRole('listitem').filter({ hasText: email });
+  await expect(visitor).toContainText('Source: community');
+  const approve = visitor.getByRole('button', { name: `Invite ${email}` });
   await approve.click();
   const dialog = page.getByRole('dialog', { name: 'Invite user' });
   await expect(dialog.getByRole('textbox', { name: 'Email address' })).toHaveValue(email);
   await dialog.getByRole('button', { name: 'Approve and email' }).click();
   await expect(approve).toHaveCount(0);
   const pending = page.getByRole('region', { name: 'Pending invitations' });
-  await expect(pending.getByText(email, { exact: true })).toBeVisible();
-  await expect(pending.getByRole('listitem').filter({ hasText: email })).toContainText(
-    'Email sent',
-  );
-  await expect(pending.getByRole('listitem').filter({ hasText: email })).toContainText(
-    'Source: community',
-  );
+  const pendingInvite = pending.getByRole('listitem').filter({ hasText: email });
+  await expect(pendingInvite).toContainText('Email sent');
+  await expect(pendingInvite).toContainText('Source: community');
   await expect(pending.getByRole('button', { name: 'Copy invite link' })).toHaveCount(0);
 });
 
@@ -589,7 +570,9 @@ test('Pilot Admin can decline requests independently and restore focus after the
   const stamp = Date.now();
   const email = `decline-${stamp}@example.test`;
   const otherEmail = `other-${stamp}@example.test`;
+  await page.goto('/sign-in?request=invite');
   await submitInviteRequest(page, email);
+  await page.reload();
   await submitInviteRequest(page, otherEmail);
 
   await signIn(page);

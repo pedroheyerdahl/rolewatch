@@ -302,8 +302,6 @@ def record_invite_request(email: str, source: str | None = None):
     }:
         source = None
     with db() as conn:
-        # Keep attribution in step with invitation acceptance in provision_workspace.
-        conn.execute(WORKSPACE_SCHEMA_LOCK)
         conn.execute("""
             INSERT INTO rolewatch_control.invite_requests AS saved (email, source)
             SELECT %(email)s, %(source)s
@@ -383,8 +381,12 @@ def provision_workspace(auth_subject: str, email: str) -> UUID:
         if _pilot_at_capacity(conn, cap):
             raise SignupCapacityReached
         workspace_id = uuid4()
-        conn.execute("INSERT INTO rolewatch_control.workspaces(id,auth_subject,email) VALUES (%s,%s,%s)",
-                     (workspace_id, auth_subject, email))
+        conn.execute("""
+            INSERT INTO rolewatch_control.workspaces (id, auth_subject, email, invite_source)
+            VALUES (%(id)s, %(subject)s, %(email)s, (
+                SELECT source FROM rolewatch_control.invite_requests WHERE email=%(email)s
+            ))
+        """, {"id": workspace_id, "subject": auth_subject, "email": email})
         invite = conn.execute("""UPDATE rolewatch_control.invitations SET accepted_by=%s
             WHERE email=%s AND accepted_by IS NULL RETURNING email""", (auth_subject, email)).fetchone()
         if cap is None and not invite:

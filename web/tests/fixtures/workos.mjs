@@ -261,12 +261,8 @@ createServer(async (request, response) => {
   }
   if (request.method === 'POST' && request.url === '/internal/invite-requests') {
     const { email, source } = await json(request);
-    const saved = requests.get(email);
-    requests.set(email, {
-      email,
-      source: saved?.source ?? source,
-      requested_at: saved?.requested_at ?? new Date().toISOString(),
-    });
+    if (!requests.has(email))
+      requests.set(email, { email, source, requested_at: new Date().toISOString() });
     return response.writeHead(201).end(JSON.stringify({ ok: true }));
   }
   const authenticated = sessions.get(request.headers.authorization);

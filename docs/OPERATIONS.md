@@ -95,9 +95,9 @@ to open the same invitation dialog with the address filled in. Select
 For launch links, tag the homepage or guide with `utm_source`. Rolewatch
 recognizes `linkedin`, `reddit`, `newsletter`, `community`, `google`, `bing`,
 `chatgpt.com`, and `google_ads`. The guide uses `guide` for untagged visits.
-Admin shows the first known source for an email address on the request, the
-pending invitation, and the workspace after the invitation is accepted. Use
-the workspace’s **Searches** count to see whether that person ran a search.
+Admin shows the first known source on the request and pending invitation.
+Rolewatch saves that source when the person joins. Use the workspace’s
+**Searches** count to see whether that person ran a search.
 
 The API checks the verified subject on every admin request. Search by email or
 WorkOS ID, open an account, and give a reason to block or unblock it. Each
