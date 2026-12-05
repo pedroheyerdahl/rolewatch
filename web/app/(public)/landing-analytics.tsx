@@ -52,8 +52,13 @@ export function LandingAnalytics({ websiteId }: { websiteId?: string }) {
           }
           url.search = campaign.toString();
           url.hash = '';
-          const referrer = URL.parse(payload.referrer);
-          return { ...payload, url: url.href, referrer: referrer?.origin ?? '' };
+          let referrer = '';
+          try {
+            referrer = new URL(payload.referrer).origin;
+          } catch {
+            // An absent or invalid referrer should not discard the event.
+          }
+          return { ...payload, url: url.href, referrer };
         };
       `}</Script>
       <Script
