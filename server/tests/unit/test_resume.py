@@ -291,10 +291,11 @@ def test_profile_facts_include_saved_work_history_details():
                and f['id'].startswith('work-') for f in facts)
 
 
-@pytest.mark.parametrize("legacy_models", [False, True])
-def test_resume_preview_uses_repository_model(monkeypatch, legacy_models):
+@pytest.mark.parametrize(("legacy_models", "budgeted"), [(False, False), (True, False), (False, True)])
+def test_resume_preview_uses_repository_model(monkeypatch, legacy_models, budgeted):
     import json
     from hashlib import sha256
+    from unittest.mock import Mock
 
     import httpx
     from langchain_openai import ChatOpenAI
@@ -304,6 +305,9 @@ def test_resume_preview_uses_repository_model(monkeypatch, legacy_models):
         payload = json.loads(request.content)
         assert payload["model"] == "gpt-6-luna"
         assert payload["reasoning_effort"] == "none"
+        if budgeted:
+            assert payload["max_completion_tokens"] == paid_usage.OPENAI_OUTPUT_TOKEN_LIMIT
+            assert payload["service_tier"] == "default"
         system, user = payload["messages"]
         assert payload["prompt_cache_key"] == "rolewatch-" + sha256(system["content"].encode()).hexdigest()[:24]
         assert user["content"] == "Skills: SQL"
@@ -324,7 +328,19 @@ def test_resume_preview_uses_repository_model(monkeypatch, legacy_models):
     else:
         monkeypatch.delenv("ROLEWATCH_MODEL", raising=False)
         monkeypatch.delenv("ROLEWATCH_RESUME_MODEL", raising=False)
+    if budgeted:
+        def reserve(provider, maximum):
+            assert provider == "openai"
+            assert 0 < maximum < 0.05  # Luna fits even when only five cents remain.
+            return ("fixture", None, provider, maximum)
+
+        record = Mock()
+        monkeypatch.setattr(paid_usage, "reserve_call", reserve)
+        monkeypatch.setattr(paid_usage, "record_usage", record)
     with httpx.Client(transport=httpx.MockTransport(respond)) as http:
         monkeypatch.setattr(resume, "structured_model", paid_usage.structured_model.__wrapped__)
         monkeypatch.setattr(paid_usage, "init_chat_model", connect)
         assert preview(PROFILE, "Skills: SQL", "cv.txt")["skills"] == ["SQL"]
+    if budgeted:
+        record.assert_called_once()
+        assert record.call_args.kwargs["estimated_dollars"] is None

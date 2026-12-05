@@ -115,6 +115,17 @@ allowance, set the same `ROLEWATCH_ADMIN_SUBJECT` and
 example `ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT=10000`. The worker checks
 deferred screening against the new allowance at startup.
 
+Each hosted workspace has a **$2.50 lifetime provider budget** across OpenAI and
+Exa. The workspace with the configured `ROLEWATCH_ADMIN_SUBJECT` is exempt from
+this lifetime limit. Rolewatch counts historical recorded estimates and uses
+conservative standard pricing to estimate older OpenAI costs from token totals
+where a cost is missing. It reserves budget before each request using the
+selected model's rates and settles against reported usage. Finished requests
+without a usage report count at their reserved cost. Screening retries a limited
+number of times when in-flight requests tie up the remaining budget. Requests
+that would exceed the budget stop before the provider call. Saved jobs and
+account data remain available.
+
 Each provider limit counts request attempts across all workspaces on that UTC
 day. The per-workspace share divides the limit by the greater of registered
 workspaces or the open signup cap, rounds down, and allows at least one call

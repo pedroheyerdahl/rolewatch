@@ -587,9 +587,9 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     if refusal == "model":
         message["refusal"] = "Private refusal detail"
     if refusal:
-        call = ("fixture-workspace", date(2026, 1, 1), "openai")
+        call = ("fixture-workspace", date(2026, 1, 1), "openai", Decimal("0.10"))
         record = Mock()
-        monkeypatch.setattr(paid_usage, "reserve_call", lambda _: call)
+        monkeypatch.setattr(paid_usage, "reserve_call", Mock(return_value=call))
         monkeypatch.setattr(paid_usage, "record_usage", record)
     respond = Mock(return_value=httpx.Response(200, json={
         "id": "chatcmpl-test", "object": "chat.completion", "created": 0, "model": "gpt-6.1-terra",
