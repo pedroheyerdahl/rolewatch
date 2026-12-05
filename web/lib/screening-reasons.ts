@@ -2,7 +2,7 @@ export const skipReasons = {
   'country-restriction': "Can't work from my country",
   'not-remote': 'Job is not remote',
   'location-error': 'Listed job location is incorrect',
-  'local-employer': 'Employer is in my country',
+  'employer-location-mismatch': 'Employer outside preferred locations',
   'below-minimum': 'Pay below my minimum',
   'work-mismatch': "Job duties aren't a fit",
   'target-level-mismatch': 'Seniority mismatch',
@@ -19,7 +19,11 @@ export const restoreReasons = {
   'changed-mind': 'I changed my mind',
 };
 
-const reasonLabels: Record<string, string> = { ...skipReasons, ...restoreReasons };
+const reasonLabels: Record<string, string> = {
+  ...skipReasons,
+  ...restoreReasons,
+  'local-employer': 'Employer is in my country',
+};
 
 export function screeningReasonLabel(reason: string) {
   return Object.hasOwn(reasonLabels, reason) ? reasonLabels[reason] : reason;

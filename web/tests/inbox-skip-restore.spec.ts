@@ -16,7 +16,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   const job = { ...pollingJob, outcome: 'plausible' };
   let skipped = false;
   let reason: string;
-  const skipReasons = ['possible-duplicate', 'target-level-mismatch'];
+  const skipReasons = ['possible-duplicate', 'employer-location-mismatch'];
   const counts = Promise.withResolvers<void>();
   await page.route('**/api/jobs/metadata?scope=queues&*', async (route) => {
     if (skipped) await counts.promise;
@@ -98,7 +98,7 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
   await detail.getByRole('button', { name: 'Skip', exact: true }).click();
   await dialog
     .getByRole('combobox', { name: 'Reason' })
-    .selectOption({ label: 'Seniority mismatch' });
+    .selectOption({ label: 'Employer outside preferred locations' });
   await dialog.getByRole('button', { name: 'Skip role' }).click();
   await expect(moved).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run search', exact: true })).toHaveCount(0);
@@ -108,7 +108,9 @@ test('skip and restore dialogs send the chosen reason and offer undo', async ({ 
 
   await page.getByRole('link', { name: /^Skipped(?: \d+)?$/ }).click();
   const card = page.getByRole('button', { name: /Data Engineer/ });
-  await expect(card.getByText('Seniority mismatch', { exact: true })).toBeVisible();
+  await expect(
+    card.getByText('Employer outside preferred locations', { exact: true }),
+  ).toBeVisible();
   await expect(card.getByText('Skipped', { exact: true })).toHaveCount(0);
   await detail.getByRole('button', { name: 'Restore with reason' }).click();
   const restore = page.getByRole('dialog', { name: 'Restore this role?' });
@@ -180,7 +182,7 @@ test('screening feedback displays the reason and evidence', async ({ page }) => 
             company: 'Example',
             action: 'skip',
             source: 'review',
-            reason: 'target-level-mismatch',
+            reason: 'local-employer',
             evidence,
           },
         ],
@@ -189,7 +191,7 @@ test('screening feedback displays the reason and evidence', async ({ page }) => 
   );
   await page.goto('/skipped');
   await page.getByRole('link', { name: 'Screening feedback' }).click();
-  await expect(page.getByText('Skipped · Seniority mismatch')).toBeVisible();
+  await expect(page.getByText('Skipped · Employer is in my country')).toBeVisible();
   await page.getByText('Decision evidence', { exact: true }).click();
   await expect(page.getByText(evidence.reason)).toBeVisible();
   await expect(page.getByText('Three days in the office.')).toBeVisible();
