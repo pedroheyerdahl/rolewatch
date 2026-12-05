@@ -318,7 +318,7 @@ def test_resume_preview_uses_repository_model(monkeypatch, legacy_models, budget
         })
 
     def connect(name, **options):
-        assert name == config.RESUME_REVIEW_MODEL
+        assert name == config.OPENAI_MODEL
         assert options == {"timeout": 40, "max_retries": 0, "reasoning_effort": "none"}
         return ChatOpenAI(model=name.removeprefix("openai:"), api_key="fixture", http_client=http, **options)
 

@@ -21,6 +21,7 @@ from .telemetry import LIFETIME_BUDGET_ERROR, event
 
 SCREENING_LIMIT_MESSAGE = "Daily screening limit reached. Screening resumes at 00:00 UTC."
 ACCOUNT_SCREENING = "account_screening"
+RUN_RECHECKS = "run_rechecks"
 LIFETIME_PROVIDER_BUDGET = Decimal("2.50")
 LIFETIME_RESERVATION_PENDING = "account_lifetime_pending"
 OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
@@ -204,13 +205,15 @@ def invoke_openai(model, prompt: str, payload: str | dict):
         if usage is not None:
             reported = usage.usage_metadata.values()
             input_tokens = sum(item["input_tokens"] for item in reported)
+            output_tokens = sum(item["output_tokens"] for item in reported)
             details = [(kind, count) for item in reported for kind, count in item.get("input_token_details", {}).items()]
             estimates = [cost for name, tokens in usage.usage_metadata.items()
                          if (cost := _openai_cost(name, tokens)) is not None]
-            record_usage(call, input_tokens=input_tokens,
-                         output_tokens=sum(item["output_tokens"] for item in reported),
-                         estimated_dollars=sum(estimates) if estimates and len(estimates) == len(reported) else None)
+            estimated_dollars = sum(estimates) if estimates and len(estimates) == len(reported) else None
+            record_usage(call, input_tokens=input_tokens, output_tokens=output_tokens, estimated_dollars=estimated_dollars)
             if reported:
                 event("openai_input_usage", provider="openai", workspace_id=str(call[0]), input_tokens=input_tokens,
+                      output_tokens=output_tokens,
+                      cost_usd=float(estimated_dollars) if estimated_dollars is not None else None,
                       cache_read_tokens=sum(count for kind, count in details if kind.endswith("cache_read")),
                       cache_write_tokens=sum(count for kind, count in details if kind.endswith("cache_creation")))

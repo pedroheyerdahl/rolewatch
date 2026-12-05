@@ -115,6 +115,10 @@ allowance, set the same `ROLEWATCH_ADMIN_SUBJECT` and
 example `ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT=10000`. The worker checks
 deferred screening against the new allowance at startup.
 
+Each run can make up to 250 screening calls per UTC day for jobs with an earlier
+screening result, including follow-ups and retries. Pending rechecks resume
+automatically after midnight UTC, and new searches can continue while a run is waiting.
+
 Each hosted workspace has a **$2.50 lifetime provider budget** across OpenAI and
 Exa. The workspace with the configured `ROLEWATCH_ADMIN_SUBJECT` is exempt from
 this lifetime limit. Rolewatch counts historical recorded estimates and uses
@@ -139,7 +143,9 @@ latest search’s status and creation time. Last active updates on sign-in or
 successful user writes.
 Old workspaces can have unknown signup dates. OpenAI tokens and Exa's
 [estimated costs](https://exa.ai/docs/reference/search) reflect usage reported
-since metering began. Jev replays use the operator's Gateway key and run
+since metering began. Worker usage events include input tokens, output tokens,
+and estimated OpenAI cost by run when rate and usage metadata are available.
+Jev replays use the operator's Gateway key and run
 outside this ledger.
 
 ### Review Jev shadow comparisons

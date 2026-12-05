@@ -53,7 +53,7 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
     monkeypatch.setattr(api, "saved_criteria", lambda _: {"titles": []})
 
     def structured_model(model, schema, _prompt, *, timeout, include_raw):
-        assert model == config.SEARCH_MODEL
+        assert model == config.OPENAI_MODEL
         assert schema is discovery.SearchTargetSuggestions and timeout == 40 and include_raw
         return SimpleNamespace(invoke=lambda messages: calls.append(messages) or {"parsed": wanted})
 

@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from .boards import ats_lead
 from .boards.common import public_url, registrable_domain
-from .config import SEARCH_MODEL, model_configured
+from .config import OPENAI_MODEL, model_configured
 from .paid_usage import invoke_openai, structured_model
 
 
@@ -230,7 +230,7 @@ def verify_pages(pages, *, fetch=None, brief=None, evidence=()):
         data = list(observed.values())
         model_pages = [{**page, "text": page["text"][:12_000]} for page in data]
         try:
-            model = structured_model(SEARCH_MODEL, Openings, _PAGE_PROMPT)
+            model = structured_model(OPENAI_MODEL, Openings, _PAGE_PROMPT)
             findings = invoke_openai(model, _PAGE_PROMPT, {"brief": brief, "pages": model_pages})
         except Exception as exc:
             result.reader_error = exc

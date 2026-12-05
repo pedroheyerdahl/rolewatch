@@ -1,20 +1,27 @@
 """Persist search-run and screening transitions for the request and worker paths."""
+from concurrent.futures import CancelledError
 from datetime import datetime, timezone
 
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
+from .config import DAILY_RUN_RECHECK_CALLS
+from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, NOT_BLOCKED, OPEN, QUESTION_FACT_ID
 from .source_http import retry_after_seconds
-from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled,
-                    enqueue_run, profile_data, save_profile, screening_call_limit, screening_profile, version_posting)
+from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, db,
+                    enqueue_run, profile_data, reserve_screening_usage, save_profile, screening_call_limit,
+                    screening_profile, version_posting)
 from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
 RUN_CAN_START = "(collection_started_at IS NOT NULL OR start_deadline IS NULL OR start_deadline>clock_timestamp())"
 # Assessments wait on the model, so a few run at once.
 CONCURRENT_ASSESSMENTS = 4
+RECHECK = """EXISTS (SELECT FROM assessments prior
+    WHERE prior.job_id=a.job_id AND prior.version<>a.version AND prior.result IS NOT NULL)"""
+ACTIONABLE_ASSESSMENT = f"""{CANONICAL_JOB} AND j.current_version=a.version AND j.status='Not applied yet'
+    AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)"""
 
 
 class RunControlError(Exception):
@@ -121,7 +128,7 @@ def claim_run(conn):
         WITH candidate AS (
             SELECT id FROM runs WHERE state='queued'
               AND {RUN_CAN_START}
-            ORDER BY (collection_started_at IS NULL AND start_deadline IS NOT NULL) DESC, created_at, id
+            ORDER BY (collection_started_at IS NULL AND start_deadline IS NOT NULL) DESC, kind='rescreen', created_at, id
             LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE runs r SET state='running', collection_started_at=COALESCE(r.collection_started_at,now())
@@ -132,15 +139,12 @@ def claim_run(conn):
 
 
 def claim_assessments(conn):
-    """Give new postings priority and claim final attempts alone."""
+    """Give first assessments priority and claim final attempts alone."""
     return conn.execute(f"""
         WITH candidates AS (
             SELECT a.version, a.job_id, a.attempts, a.attempts+1 AS next_attempt,
-                   COALESCE(p.disposition<>'new', EXISTS (
-                       SELECT FROM assessments prior WHERE prior.job_id=a.job_id AND prior.version<>a.version
-                   )) AS recheck, r.created_at
+                   {RECHECK} AS recheck, r.created_at
             FROM assessments a
-            LEFT JOIN run_postings p ON p.run_id=a.run_id AND p.job_id=a.job_id
             LEFT JOIN runs r ON r.id=a.run_id
             WHERE a.state='queued'
               AND a.attempts < %(max_attempts)s
@@ -149,22 +153,21 @@ def claim_assessments(conn):
             ORDER BY recheck,r.created_at,a.version
             LIMIT %(batch_size)s
         ), ranked AS (
-            SELECT *, row_number() OVER priority AS position, first_value(next_attempt) OVER priority AS first_attempt
+            SELECT *, row_number() OVER priority AS position, first_value(next_attempt) OVER priority AS first_attempt,
+                   first_value(recheck) OVER priority AS first_recheck
             FROM candidates
             WINDOW priority AS (ORDER BY recheck,created_at,version)
         ), batch AS (
             SELECT *
             FROM ranked
-            WHERE position=1 OR GREATEST(next_attempt,first_attempt) < %(max_attempts)s
+            WHERE position=1 OR (recheck=first_recheck AND GREATEST(next_attempt,first_attempt) < %(max_attempts)s)
         ), claimed AS (
             -- The last attempt is counted when an assessment thread starts it.
-            UPDATE assessments task SET state='running',retry_at=NULL,budget_deferred=false,
+            UPDATE assessments a SET state='running',retry_at=NULL,budget_deferred=false,
                 attempts=CASE WHEN c.next_attempt=%(max_attempts)s THEN c.attempts ELSE c.next_attempt END
             FROM batch c JOIN jobs j ON j.id=c.job_id
-            WHERE task.version=c.version AND task.state='queued' AND task.attempts=c.attempts
-            RETURNING task.*, c.next_attempt AS attempt,
-                {CANONICAL_JOB} AND j.current_version=task.version AND j.status='Not applied yet'
-                AND EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS actionable
+            WHERE a.version=c.version AND a.state='queued' AND a.attempts=c.attempts
+            RETURNING a.*, c.next_attempt AS attempt, c.recheck, {ACTIONABLE_ASSESSMENT} AS actionable
         )
         SELECT claimed.* FROM batch c JOIN claimed USING (version)
         ORDER BY c.position
@@ -174,6 +177,29 @@ def claim_assessments(conn):
 def claim_work(conn):
     run = claim_run(conn)
     return run, [] if run else claim_assessments(conn)
+
+
+def reserve_screening_call(assessment_version=None, *, recheck_run_id=None):
+    # Reserve both allowances before calling the provider. A failed reservation rolls back both.
+    with db() as conn:
+        if recheck_run_id and not conn.execute(f"""
+            UPDATE runs
+            SET recheck_calls=CASE WHEN recheck_usage_day={SCREENING_DAY} THEN recheck_calls+1 ELSE 1 END,
+                recheck_usage_day={SCREENING_DAY}
+            WHERE id=%s AND (recheck_usage_day IS DISTINCT FROM {SCREENING_DAY} OR recheck_calls<%s)
+            RETURNING id
+        """, (recheck_run_id, DAILY_RUN_RECHECK_CALLS)).fetchone():
+            message, reason = "This run reached its daily recheck limit.", RUN_RECHECKS
+        elif assessment_version is not None and not conn.execute(
+            "SELECT 1 FROM assessments WHERE version=%s AND state='running'", (assessment_version,),
+        ).fetchone():
+            raise CancelledError
+        elif not reserve_screening_usage(conn):
+            message, reason = SCREENING_LIMIT_MESSAGE, ACCOUNT_SCREENING
+        else:
+            return
+        day = conn.execute(f"SELECT {SCREENING_DAY} AS day").fetchone()["day"]
+        raise PaidUsageLimit(message, day, reason=reason)
 
 
 def start_final_attempt(conn, task):
@@ -394,6 +420,15 @@ def record_assessment_failure(conn, task, exc):
         conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s
                         WHERE version=%s AND state='running'""",
                      (exc.reason if budget_deferred else str(exc), retry_at, budget_deferred, task["version"]))
+        if budget_deferred and exc.reason == RUN_RECHECKS:
+            # Obsolete assessments can be discarded immediately without spending a call.
+            conn.execute(f"""UPDATE assessments a SET error=%s,retry_at=%s,budget_deferred=true
+                            FROM jobs j
+                            WHERE a.job_id=j.id AND a.run_id=%s AND a.state='queued'
+                              AND {RECHECK} AND {ACTIONABLE_ASSESSMENT}
+                              AND (a.retry_at IS NULL OR a.retry_at<=now()
+                                   OR (NOT a.budget_deferred AND a.retry_at<%s))""",
+                         (RUN_RECHECKS, retry_at, task["run_id"], retry_at))
         return
     pending_reservation = isinstance(exc, PaidUsageLimit) and exc.reason == LIFETIME_RESERVATION_PENDING
     retry = task["attempt"] < MAX_ATTEMPTS and (pending_reservation or not isinstance(exc, PaidUsageLimit))

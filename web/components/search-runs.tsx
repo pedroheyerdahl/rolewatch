@@ -65,9 +65,7 @@ export function SearchRuns() {
   const latestSearch = runs?.find((run) => run.kind === 'search');
   const activeRuns = runs?.filter(isActiveRun) ?? [];
   const recentRuns = runs?.filter((run) => !isActiveRun(run)) ?? [];
-  const activeSearch = runs?.some(
-    (run) => run.kind === 'search' && ACTIVE_RUN_PHASES.includes(run.phase),
-  );
+  const activeSearch = runs?.some((run) => run.blocks_search);
   const retrySearch = latestSearch?.phase === 'error';
   const {
     mutate: runAction,
