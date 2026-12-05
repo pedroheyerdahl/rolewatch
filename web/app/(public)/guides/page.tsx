@@ -23,22 +23,28 @@ export default async function GuidesIndex({
       {readGuideTopics().map(({ primary, editions }) => (
         <section key={primary.slug} aria-labelledby={primary.slug}>
           <h2 id={primary.slug} lang={primary.language}>
-            {primary.title}
+            <Link href={withInviteSource(primary.path, source)} hrefLang={primary.language}>
+              {primary.title}
+            </Link>
           </h2>
           <p lang={primary.language}>{primary.description}</p>
-          <div className="guide-languages">
-            {editions.map((edition) => (
-              <Link
-                key={edition.slug}
-                href={withInviteSource(edition.path, source)}
-                hrefLang={edition.language}
-                lang={edition.language}
-                title={edition.title}
-              >
-                {edition.languageName}
-              </Link>
-            ))}
-          </div>
+          {editions.length > 1 && (
+            <div className="guide-languages">
+              {editions
+                .filter((edition) => edition !== primary)
+                .map((edition) => (
+                  <Link
+                    key={edition.slug}
+                    href={withInviteSource(edition.path, source)}
+                    hrefLang={edition.language}
+                    lang={edition.language}
+                    title={edition.title}
+                  >
+                    {edition.languageName}
+                  </Link>
+                ))}
+            </div>
+          )}
         </section>
       ))}
     </PublicInfo>

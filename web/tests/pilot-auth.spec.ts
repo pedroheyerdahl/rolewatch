@@ -562,7 +562,7 @@ test('a visitor’s request can be approved and emailed from Pilot Admin', async
   const source = '?utm_source=community';
   await page.goto(`/${source}`);
   await page.getByRole('link', { name: 'Guides', exact: true }).click();
-  const english = page.locator(`a[href="${guidePaths.en}${source}"]`);
+  const english = page.locator(`h2 a[href="${guidePaths.en}${source}"]`);
   const topic = page.getByRole('region').filter({ has: english });
   await expect(topic.locator('a[hreflang="pt-BR"]')).toBeVisible();
   await expect(topic.locator('a[hreflang="es"]')).toBeVisible();
