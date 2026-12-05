@@ -1,5 +1,22 @@
 import Link from 'next/link';
-import { useState, type CSSProperties } from 'react';
+import { useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Sankey,
+  Tooltip,
+  XAxis,
+  YAxis,
+  type BarShapeProps,
+  type SankeyData,
+  useActiveTooltipCoordinate,
+  useActiveTooltipLabel,
+  useIsTooltipActive,
+  usePlotArea,
+  useXAxisTicks,
+} from 'recharts';
 
 export type ApplicationReport = {
   applications: number;
@@ -9,211 +26,169 @@ export type ApplicationReport = {
   outcomes: { label: string; count: number }[];
   flow: { stage: string; counts: number[] }[];
   volume: { date: string; count: number }[];
-  volume_unit: 'week' | 'month';
 };
 
-const chartHeight = 236;
-const sourceX = 0;
-const stageX = 332;
-const outcomeX = 800;
-const nodeWidth = 6;
-const nodeColors = [
+const stageColor = 'var(--status-submitted-ink)';
+const outcomeColors = [
   'var(--accent)',
   'var(--status-rejected-ink)',
   'var(--muted)',
   'var(--uncertain-ink)',
 ];
-const stageColor = 'var(--status-submitted-ink)';
+const statusLabelWidth = 90;
+const nodeGap = 44;
+const labelGap = 5;
+const flowMargin = { top: 23, right: statusLabelWidth, bottom: 23, left: 2 };
+const axisTick = { fill: 'var(--muted)', fontSize: 'var(--text-small)' };
 
-function band(fromX: number, fromY: number, toX: number, toY: number, height: number) {
-  const middle = (fromX + toX) / 2;
-  return `M${fromX} ${fromY} C${middle} ${fromY} ${middle} ${toY} ${toX} ${toY}
-    v${height} C${middle} ${toY + height} ${middle} ${fromY + height} ${fromX} ${fromY + height} Z`;
-}
-
-function column(counts: number[], unit: number, gap: number, minLabelGap: number) {
-  let y = 12;
-  let labelY = -minLabelGap / 2;
-  const nodes = counts.map((count) => {
-    const start = y;
-    const height = count * unit;
-    if (count) {
-      y += height + gap;
-      labelY = Math.max(labelY + minLabelGap, start + height / 2);
-    }
-    return { start, height, label: labelY };
-  });
-  let bottom = chartHeight - minLabelGap / 2;
-  for (const node of nodes.toReversed()) {
-    if (!node.height) continue;
-    node.label = Math.min(node.label, bottom);
-    bottom = node.label - minLabelGap;
-  }
-  return nodes;
-}
-
-function layoutFlow(report: ApplicationReport) {
-  const stageCounts = report.flow.map(({ counts }) =>
-    counts.reduce((total, count) => total + count, 0),
-  );
-  const unit = 128 / report.applications;
-  const stages = column(stageCounts, unit, 17, 23);
-  const outcomes = column(
-    report.outcomes.map(({ count }) => count),
-    unit,
-    22,
-    42,
-  );
-  const endY = outcomes.map(({ start }) => start);
-  let sourceY = 26;
-  const ribbons = report.flow.map(({ stage, counts }, index) => {
-    let fromY = stages[index].start;
-    const start = sourceY;
-    sourceY += stages[index].height;
-    return {
-      stage,
-      first: band(sourceX + nodeWidth, start, stageX, fromY, stages[index].height),
-      links: counts.flatMap((count, outcome) => {
-        if (!count) return [];
-        const height = count * unit;
-        const path = band(stageX + nodeWidth, fromY, outcomeX, endY[outcome], height);
-        fromY += height;
-        endY[outcome] += height;
-        return [{ path, count, outcome }];
-      }),
-    };
-  });
-  return { stageCounts, stages, outcomes, ribbons };
+function applicationCount(count: number) {
+  return `${count} ${count === 1 ? 'application' : 'applications'}`;
 }
 
 function ApplicationSankey({ report }: { report: ApplicationReport }) {
   const [selected, setSelected] = useState<number | null>(null);
-  const { stageCounts, stages, outcomes, ribbons } = layoutFlow(report);
-  const detail = selected === null ? null : report.outcomes[selected];
-  const showStage = (index: number) => selected === null || report.flow[index].counts[selected] > 0;
+  const stages = report.flow.map(({ stage, counts }) => ({
+    name: stage,
+    counts,
+    count: counts.reduce((total, count) => total + count, 0),
+    fill: stageColor,
+  }));
+  const outcomes = report.outcomes.flatMap(({ label, count }, outcomeIndex) =>
+    count ? [{ name: label, count, fill: outcomeColors[outcomeIndex], outcomeIndex }] : [],
+  );
+  const detail = outcomes.find(({ outcomeIndex }) => outcomeIndex === selected);
+  const active = detail?.outcomeIndex;
+  const nodes = [
+    { name: 'Applied', count: report.applications, fill: stageColor },
+    ...stages,
+    ...outcomes,
+  ];
+  const data: SankeyData = {
+    nodes,
+    links: stages.flatMap(({ count, counts }, index) => [
+      {
+        source: 0,
+        target: index + 1,
+        value: count,
+        stroke: stageColor,
+        className: active !== undefined && !counts[active] ? 'stats-band-dim' : 'stats-band',
+      },
+      ...outcomes.flatMap(({ outcomeIndex: outcome, fill }, columnIndex) =>
+        counts[outcome]
+          ? [
+              {
+                source: index + 1,
+                target: stages.length + 1 + columnIndex,
+                value: counts[outcome],
+                stroke: fill,
+                className:
+                  active === outcome
+                    ? 'stats-band-selected'
+                    : active === undefined
+                      ? 'stats-band'
+                      : 'stats-band-dim',
+              },
+            ]
+          : [],
+      ),
+    ]),
+  };
 
   return (
-    <section className="panel stats-flow" aria-labelledby="stats-flow-heading">
+    <section className="panel" aria-labelledby="stats-flow-heading">
       <h2 id="stats-flow-heading">Application flow</h2>
       <div className="stats-flow-columns" aria-hidden="true">
         <span>Applied</span>
         <span>Recorded stage</span>
         <span>Current status</span>
       </div>
-      <div className="stats-flow-chart">
-        <svg
-          viewBox={`0 0 1000 ${chartHeight}`}
-          preserveAspectRatio="none"
-          role="img"
-          aria-label={report.flow
+      <div
+        role="group"
+        aria-label="Application flow chart"
+        aria-describedby="stats-flow-description"
+      >
+        <p id="stats-flow-description" className="sr-only">
+          {stages
             .map(
-              ({ stage, counts }) =>
-                `${stage}: ${counts.flatMap((count, index) => (count ? [`${count} ${report.outcomes[index].label.toLowerCase()}`] : [])).join(', ')}`,
+              ({ name: stage, counts }) =>
+                `${stage}: ${outcomes.flatMap(({ name, outcomeIndex }) => (counts[outcomeIndex] ? [`${name} ${counts[outcomeIndex]}`] : [])).join(', ')}`,
             )
             .join('. ')}
+        </p>
+        <ResponsiveContainer
+          width="100%"
+          height={Math.max(242, 158 + (Math.max(stages.length, outcomes.length) - 1) * nodeGap)}
         >
-          {ribbons.map(({ stage, first, links }, index) => (
-            <g key={stage}>
-              <path
-                d={first}
-                fill={stageColor}
-                className="stats-band"
-                data-dim={!showStage(index)}
-              />
-              {links.map(({ path, count, outcome }) => (
-                <path
-                  key={outcome}
-                  d={path}
-                  fill={nodeColors[outcome]}
-                  className="stats-band"
-                  data-dim={selected !== null && selected !== outcome}
-                  data-selected={selected === outcome}
-                >
-                  <title>
-                    {stage} to {report.outcomes[outcome].label.toLowerCase()}, {count}{' '}
-                    {count === 1 ? 'application' : 'applications'}
-                  </title>
-                </path>
-              ))}
-            </g>
-          ))}
-          <rect x={sourceX} y={26} width={nodeWidth} height={128} rx={2} fill={stageColor} />
-          {stages.map(({ start, height }, index) => (
-            <rect
-              key={report.flow[index].stage}
-              x={stageX}
-              y={start}
-              width={nodeWidth}
-              height={height}
-              rx={2}
-              fill={stageColor}
-            />
-          ))}
-          {outcomes.map(
-            ({ start, height }, index) =>
-              height > 0 && (
-                <rect
-                  key={report.outcomes[index].label}
-                  x={outcomeX}
-                  y={start}
-                  width={nodeWidth}
-                  height={height}
-                  rx={2}
-                  fill={nodeColors[index]}
-                />
-              ),
-          )}
-        </svg>
-        <span className="stats-flow-label stats-flow-total" aria-hidden="true">
-          {report.applications}
-        </span>
-        {report.flow.map(({ stage }, index) => (
-          <span
-            key={stage}
-            className="stats-flow-label stats-flow-stage"
-            style={{ top: stages[index].label }}
-            aria-hidden="true"
-          >
-            {stage === 'Recruiter screen' ? (
-              <>
-                <span className="stats-stage-full">Recruiter screen</span>
-                <span className="stats-stage-short">Screen</span>
-              </>
-            ) : (
-              stage
-            )}
-            <strong>{stageCounts[index]}</strong>
-          </span>
-        ))}
-        {report.outcomes.map(
-          ({ label, count }, index) =>
-            count > 0 && (
-              <button
-                key={label}
-                type="button"
-                className="stats-flow-label stats-flow-outcome"
-                style={{ top: outcomes[index].label }}
-                aria-label={`${label}, ${count} ${count === 1 ? 'application' : 'applications'}`}
-                aria-pressed={selected === index}
-                onClick={() => setSelected(selected === index ? null : index)}
-              >
-                {label} <strong>{count}</strong>
-              </button>
-            ),
-        )}
+          <Sankey
+            data={data}
+            accessibilityLayer={false}
+            margin={flowMargin}
+            nodePadding={nodeGap}
+            nodeWidth={6}
+            sort={false}
+            node={({ x, y, width, height, index, fill }) => {
+              const node = nodes[index];
+              const { name, count } = node;
+              const outcome = 'outcomeIndex' in node ? node.outcomeIndex : undefined;
+              const labelX = x + width + labelGap;
+              const center = y + height / 2;
+              // The stage column is halfway between Applied and the status column.
+              const stageLabelWidth = Math.max(1, x - flowMargin.left - width - 2 * labelGap);
+              return (
+                <g>
+                  <rect x={x} y={y} width={width} height={height} rx={2} fill={fill} />
+                  {outcome !== undefined ? (
+                    <foreignObject
+                      x={labelX}
+                      y={center - 22}
+                      width={statusLabelWidth - labelGap}
+                      height={44}
+                    >
+                      <button
+                        type="button"
+                        className="stats-flow-outcome"
+                        aria-label={`${name}, ${applicationCount(count)}`}
+                        aria-pressed={active === outcome}
+                        onClick={() => setSelected(active === outcome ? null : outcome)}
+                      >
+                        {name} <strong>{count}</strong>
+                      </button>
+                    </foreignObject>
+                  ) : (
+                    <foreignObject
+                      x={labelX}
+                      y={center - nodeGap / 2}
+                      width={index === 0 ? statusLabelWidth : stageLabelWidth}
+                      height={nodeGap}
+                      pointerEvents="none"
+                      aria-hidden="true"
+                    >
+                      <div className="stats-flow-label">
+                        <span>
+                          {index > 0 && `${name} `}
+                          <strong>{count}</strong>
+                        </span>
+                      </div>
+                    </foreignObject>
+                  )}
+                </g>
+              );
+            }}
+          />
+        </ResponsiveContainer>
       </div>
       <div className="stats-meta" aria-live="polite">
         {detail ? (
           <>
             <p>
               <strong>
-                {detail.label}: {detail.count} of {report.applications} applications
+                {detail.name}: {detail.count} of {report.applications} applications
               </strong>
             </p>
             <p>
-              {report.flow
-                .flatMap(({ stage, counts }) =>
-                  selected !== null && counts[selected] ? [`${stage} ${counts[selected]}`] : [],
+              {stages
+                .flatMap(({ name, counts }) =>
+                  counts[detail.outcomeIndex] ? [`${name} ${counts[detail.outcomeIndex]}`] : [],
                 )
                 .join(' · ')}
             </p>
@@ -229,80 +204,125 @@ function ApplicationSankey({ report }: { report: ApplicationReport }) {
   );
 }
 
-function ApplicationVolume({
-  volume,
-  volume_unit: unit,
-}: Pick<ApplicationReport, 'volume' | 'volume_unit'>) {
-  const [activeDate, setActiveDate] = useState<string | null>(null);
-  if (!volume.length) return null;
-  const max = Math.max(2, Math.ceil(Math.max(...volume.map(({ count }) => count)) / 2) * 2);
-  const dates = new Intl.DateTimeFormat(
-    undefined,
-    unit === 'week'
-      ? { month: 'short', day: 'numeric', timeZone: 'UTC' }
-      : { month: 'short', year: 'numeric', timeZone: 'UTC' },
-  );
-  const format = (date: string) => dates.format(new Date(`${date}T00:00:00Z`));
-  const last = volume[volume.length - 1];
-  const clearDate = (date: string) =>
-    setActiveDate((current) => (current === date ? null : current));
+function ActiveVolumeDate({ format }: { format: (date: string) => string }) {
+  const active = useIsTooltipActive();
+  const label = useActiveTooltipLabel();
+  const point = useActiveTooltipCoordinate();
+  const plot = usePlotArea();
+  const ticks = useXAxisTicks();
+  if (!active || typeof label !== 'string' || !point || !plot || !ticks) return null;
+  if (ticks.some((tick) => tick.value === label)) return null;
+
+  const { x } = point;
+  const anchor = x < plot.x + 36 ? 'start' : x > plot.x + plot.width - 36 ? 'end' : 'middle';
   return (
-    <section className="panel stats-volume" aria-labelledby="stats-volume-heading">
-      <h2 id="stats-volume-heading">Applications by {unit}</h2>
+    <text
+      {...axisTick}
+      x={x}
+      y={plot.y + plot.height + 30}
+      textAnchor={anchor}
+      dominantBaseline="central"
+      fontWeight={600}
+      pointerEvents="none"
+      aria-hidden="true"
+    >
+      {format(label)}
+    </text>
+  );
+}
+
+function DailyBars({ days }: { days: number }) {
+  const plot = usePlotArea();
+  if (!plot) return null;
+  // Recharts rounds its default bar width. Use the full day band at fractional widths too.
+  const width = plot.width / days;
+  const renderBar = ({ x, y, height, isActive, fill }: BarShapeProps) =>
+    height > 0 ? (
+      <rect
+        className="stats-volume-bar"
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        fill={isActive ? 'var(--accent)' : fill}
+        shapeRendering={width >= 1 ? 'crispEdges' : undefined}
+      />
+    ) : null;
+  return (
+    <Bar
+      dataKey="count"
+      fill="var(--progress-line)"
+      shape={renderBar}
+      activeBar={renderBar}
+      isAnimationActive={false}
+    />
+  );
+}
+
+function ApplicationVolume({ volume }: Pick<ApplicationReport, 'volume'>) {
+  if (!volume.length) return null;
+  const spansYears = volume[0].date.slice(0, 4) !== volume[volume.length - 1].date.slice(0, 4);
+  const dates = new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: spansYears ? 'numeric' : undefined,
+    timeZone: 'UTC',
+  });
+  const format = (date: string) => dates.format(new Date(`${date}T00:00:00Z`));
+  return (
+    <section className="panel" aria-labelledby="stats-volume-heading">
+      <h2 id="stats-volume-heading">Applications by day</h2>
       <p className="stats-meta">First recorded application date (UTC)</p>
-      <div className="stats-volume-chart">
-        <div className="stats-volume-axis" aria-hidden="true">
-          <span>{max}</span>
-          <span>{max / 2}</span>
-          <span>0</span>
-        </div>
-        <div
-          className="stats-volume-bars"
-          role="group"
-          aria-label={`Application counts by ${unit}`}
-        >
-          {volume.map(({ date, count }, index) => {
-            const label = `${format(date)}: ${count}`;
-            const position = volume.length === 1 ? 50 : (100 * index) / (volume.length - 1);
+      <BarChart
+        className="stats-volume-chart"
+        aria-label="Application counts by day"
+        data={volume}
+        barCategoryGap={0}
+        responsive
+        width="100%"
+        height={164}
+        margin={{ top: 9, right: 6, bottom: 0, left: 0 }}
+      >
+        <CartesianGrid vertical={false} stroke="var(--line)" />
+        <XAxis
+          dataKey="date"
+          tickFormatter={format}
+          tick={axisTick}
+          tickLine={false}
+          axisLine={false}
+          minTickGap={24}
+          height={41}
+        />
+        <ActiveVolumeDate format={format} />
+        <YAxis
+          allowDecimals={false}
+          domain={[0, (max: number) => Math.max(max, 2)]}
+          tickCount={3}
+          width="auto"
+          tick={axisTick}
+          tickLine={false}
+          axisLine={false}
+        />
+        <DailyBars days={volume.length} />
+        <Tooltip
+          cursor={false}
+          isAnimationActive={false}
+          content={({ active, label, payload }) => {
+            const count = payload[0]?.value;
+            if (!active || typeof label !== 'string' || typeof count !== 'number') return null;
             return (
-              <button
-                key={date}
-                type="button"
-                className="stats-volume-bin"
-                style={
-                  {
-                    '--bar-height': `${(count / max) * 100}%`,
-                    '--tooltip-position': `${position}%`,
-                  } as CSSProperties
-                }
-                aria-label={`${label} ${count === 1 ? 'application' : 'applications'}`}
-                onPointerEnter={(event) => {
-                  if (event.pointerType !== 'touch') setActiveDate(date);
-                }}
-                onPointerLeave={(event) => {
-                  if (event.pointerType !== 'touch') clearDate(date);
-                }}
-                onFocus={() => setActiveDate(date)}
-                onBlur={() => clearDate(date)}
-                onClick={() => setActiveDate(date)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') clearDate(date);
-                }}
+              <div
+                className="stats-chart-tooltip"
+                role="tooltip"
+                aria-live="polite"
+                aria-label={`${format(label)}, ${applicationCount(count)}`}
               >
-                {activeDate === date && (
-                  <span className="stats-volume-tooltip" aria-hidden="true">
-                    {label}
-                  </span>
-                )}
-              </button>
+                {count}
+              </div>
             );
-          })}
-        </div>
-        <div className="stats-volume-dates" aria-hidden="true">
-          <span>{format(volume[0].date)}</span>
-          {volume.length > 1 && <span>{format(last.date)}</span>}
-        </div>
-      </div>
+          }}
+        />
+      </BarChart>
     </section>
   );
 }
@@ -358,7 +378,7 @@ export function ApplicationFlow({
       </dl>
       {undated}
       <ApplicationSankey report={report} />
-      <ApplicationVolume volume={report.volume} volume_unit={report.volume_unit} />
+      <ApplicationVolume volume={report.volume} />
     </>
   );
 }

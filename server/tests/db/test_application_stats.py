@@ -25,6 +25,8 @@ def test_flow_uses_current_application_history_and_keeps_undated_imports(conn, a
     store.record_status(conn, "active", "Submitted")
     add_job(conn, "rejected")
     store.record_status(conn, "rejected", "Rejected", closed_at_stage="Recruiter screen")
+    conn.execute("UPDATE application_events SET recorded_at=%s WHERE job_id='active'", (today - timedelta(days=2),))
+    conn.execute("UPDATE application_events SET recorded_at=%s WHERE job_id='rejected'", (today - timedelta(days=1),))
     add_job(conn, "old")
     store.record_status(conn, "old", "Offer")
     conn.execute("UPDATE application_events SET recorded_at=%s WHERE job_id='old'", (today - timedelta(days=60),))
@@ -43,8 +45,19 @@ def test_flow_uses_current_application_history_and_keeps_undated_imports(conn, a
         {"stage": "Submitted", "counts": [1, 0, 0, 0]},
         {"stage": "Recruiter screen", "counts": [0, 1, 0, 0]},
     ]
-    assert sum(point["count"] for point in report["volume"]) == 2
+    assert len(report["volume"]) == 30
+    assert report["volume"][0] == {"date": (today.date() - timedelta(days=29)).isoformat(), "count": 0}
+    assert report["volume"][-3:] == [
+        {"date": (today.date() - timedelta(days=2)).isoformat(), "count": 1},
+        {"date": (today.date() - timedelta(days=1)).isoformat(), "count": 1},
+        {"date": today.date().isoformat(), "count": 0},
+    ]
+    last_90 = api_client.get("/api/stats/applications?days=90").json()["volume"]
+    assert len(last_90) == 90
     all_time = api_client.get("/api/stats/applications?days=all").json()
+    assert len(all_time["volume"]) == 61
+    assert all_time["volume"][0] == {"date": (today.date() - timedelta(days=60)).isoformat(), "count": 1}
+    assert last_90[-61:] == all_time["volume"]
     assert all_time["applications"] == 4
     assert all_time["interview_or_later"] == all_time["offers"] == 1
     assert all_time["flow"][-1] == {"stage": "Stage unknown", "counts": [0, 0, 0, 1]}
