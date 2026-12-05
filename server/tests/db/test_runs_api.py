@@ -94,7 +94,8 @@ def test_cancelling_an_empty_queued_run_is_repeatable_and_prevents_claims(api_cl
     assert not latest["watching"]
 
 
-def test_paused_screening_stays_in_history_and_can_resume_or_cancel(api_client, conn, profile):
+def test_paused_screening_stays_in_history_and_can_resume_or_cancel(api_client, conn, profile, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
     run_id = enqueue_run(conn, "live")
     assert version_posting(conn, POSTING, profile, run_id)
     screening_runs.settle_run(conn, run_id, collected=True)
@@ -117,6 +118,12 @@ def test_paused_screening_stays_in_history_and_can_resume_or_cancel(api_client, 
     task, = screening_runs.claim_assessments(conn)
     assert task["run_id"] == run_id
     assert api_client.put(f"{path}/screening", json={"paused": True}).status_code == 200
+    error = HTTPError("https://ai-gateway.vercel.sh/v1/evaluate", 402, "Provider error", {}, None)
+    screening_runs.record_assessment_failure(conn, task, error)
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "openai")
+    screening_runs.recover_work(conn)
+    assert not screening_runs.claim_assessments(conn)
+    assert not api_client.get("/api/runs/latest?include_onboarding=true").json()["screening_billing_blocked"]
     assert api_client.post(f"{path}/cancel").status_code == 200
     assert conn.execute("SELECT state,cancelled_after_collection FROM runs WHERE id=%s", (run_id,)).fetchone() == {
         "state": "cancelled", "cancelled_after_collection": True,
@@ -139,8 +146,10 @@ def test_resuming_a_paused_run_with_no_remaining_assessments_closes_it(api_clien
     assert api_client.post(f"/api/runs/{run_id}/cancel").status_code == 409
 
 
-@pytest.mark.parametrize("reason", ["openai_billing", "jev_billing"])
-def test_screening_preserves_pending_work_and_flags_provider_billing(api_client, conn, profile, reason):
+@pytest.mark.parametrize("engine", ["openai", "jev"])
+def test_screening_billing_pause_follows_the_active_provider(api_client, conn, profile, monkeypatch, engine):
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", engine)
+    reason = f"{engine}_billing"
     run_id = enqueue_run(conn, "live")
     assert version_posting(conn, POSTING, profile, run_id)
     screening_runs.settle_run(conn, run_id, collected=True)
@@ -159,7 +168,8 @@ def test_screening_preserves_pending_work_and_flags_provider_billing(api_client,
     assert summary["screening_billing_blocked"] and summary["screening_billing_issue"] == reason
     screening_runs.recover_work(conn)
     assert screening_runs.claim_assessments(conn) == []
-    assert api_client.put(f"/api/runs/{run_id}/screening", json={"paused": False}).status_code == 200
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev" if engine == "openai" else "openai")
+    screening_runs.recover_work(conn)
     resumed, = screening_runs.claim_assessments(conn)
     assert resumed["version"] == task["version"] and resumed["attempt"] == task["attempt"]
     assert not api_client.get("/api/runs").json()[0]["screening_billing_blocked"]
@@ -189,9 +199,10 @@ def test_hosted_pause_persists_without_a_worker_and_billing_status_stays_in_its_
     assert pilot_client.put(f"/api/runs/{run_id}/screening", headers=bob, json={"paused": False}).status_code == 404
 
 
-@pytest.mark.parametrize("used_today", [2500, 2000, 0], ids=["current-cap", "old-cap", "past-day"])
+@pytest.mark.parametrize(("used_today", "engine"), [(2500, "openai"), (2000, "openai"), (0, "openai"), (2500, "jev")],
+                         ids=["current-cap", "old-cap", "past-day", "engine-switch"])
 def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
-    disposable_database, monkeypatch, profile, used_today,
+    disposable_database, monkeypatch, profile, used_today, engine,
 ):
     with monkeypatch.context() as old_version:
         old_version.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:12])  # Through v15.
@@ -228,8 +239,14 @@ def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
     store.initialize()
     run, = TestClient(api.app).get("/api/runs").json()
     assert run["screening_budget_deferred"] == 1 + bool(used_today)
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", engine)
     worker.prepare_workspace()
     with store.db() as conn:
+        if engine == "jev":
+            resumed, = screening_runs.claim_assessments(conn)
+            assert resumed["job_id"] == store.posting_id({**POSTING, "key": "fixture:provider"})
+            assert not screening_runs.claim_assessments(conn)
+            return
         assert conn.execute(
             "SELECT job_id,retry_at FROM assessments WHERE error LIKE 'Rolewatch%%' OR error LIKE 'TimeoutError%%' ORDER BY job_id"
         ).fetchall() == existing_retries

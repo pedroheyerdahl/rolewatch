@@ -103,21 +103,6 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const inInbox = queue === 'review';
   const applicationView = queue === 'applications';
   const searchParams = useSearchParams();
-  const runView = queue === 'review' || queue === 'screened_out' ? queue : null;
-  const summaryQuery = useQuery({
-    ...(runView === 'review'
-      ? apiQuery<RunSummary>('runs/latest?include_onboarding=true', ['run-latest', 'onboarding'])
-      : apiQuery<RunSummary>('runs/latest', ['run-latest'])),
-    enabled: !!runView,
-    subscribed: !!runView,
-    refetchInterval: ({ state }) =>
-      state.data?.polling
-        ? ACTIVE_RUN_POLL_MS
-        : runView === 'review' || state.data?.watching
-          ? IDLE_RUN_POLL_MS
-          : false,
-  });
-  const runSummary = summaryQuery.data;
   const requestedDays = searchParams.get('days');
   const days = requestedDays === '7' || requestedDays === '30' ? requestedDays : '';
   const filters = {
@@ -132,16 +117,18 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       ),
   };
   const q = searchParams.get('q') || '';
-  const defaultSort = runSummary?.ai_engine === 'jev' ? 'newest' : 'recommended';
   const requestedSort = searchParams.get('sort');
-  const sort =
-    requestedSort === 'newest' || requestedSort === 'recommended' ? requestedSort : defaultSort;
+  const explicitSort =
+    requestedSort === 'newest' || requestedSort === 'recommended' ? requestedSort : undefined;
   const requestedPay = searchParams.get('pay');
   const pay = requestedPay === 'published' || requestedPay === 'undisclosed' ? requestedPay : '';
   const eligibility = searchParams.get('eligibility') || '';
-  const shortlist = inInbox && sort === 'recommended';
-  const query = new URLSearchParams({ queue });
-  if (shortlist) query.set('shortlist', 'true');
+  const query = new URLSearchParams({
+    queue,
+    sort: explicitSort ?? 'recommended',
+  });
+  if (inInbox && explicitSort !== 'newest') query.set('shortlist', 'true');
+  if (inInbox && explicitSort === undefined) query.set('default_view', 'true');
   if (eligibility) query.set('eligibility', eligibility);
   if (q) query.set('q', q);
   if (pay) query.set('pay', pay);
@@ -149,8 +136,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   for (const [name, values] of Object.entries(filters)) {
     values.forEach((value) => query.append(name, value));
   }
-  const filtersQuery = query.toString();
-  const jobsQuery = `${filtersQuery}&sort=${sort}`;
+  const jobsQuery = query.toString();
   const viewKey = `jobs:${jobsQuery}`;
   const [pagination, setPagination] = useState({ viewKey, index: 0 });
   const page = pagination.viewKey === viewKey ? pagination.index : 0;
@@ -179,6 +165,21 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     },
     [queryClient],
   );
+  const runView = queue === 'review' || queue === 'screened_out' ? queue : null;
+  const summaryQuery = useQuery({
+    ...(runView === 'review'
+      ? apiQuery<RunSummary>('runs/latest?include_onboarding=true', ['run-latest', 'onboarding'])
+      : apiQuery<RunSummary>('runs/latest', ['run-latest'])),
+    enabled: !!runView,
+    subscribed: !!runView,
+    refetchInterval: ({ state }) =>
+      state.data?.polling
+        ? ACTIVE_RUN_POLL_MS
+        : runView === 'review' || state.data?.watching
+          ? IDLE_RUN_POLL_MS
+          : false,
+  });
+  const runSummary = summaryQuery.data;
   const watching = !!runView && !!runSummary?.watching;
   const inboxRevision = runSummary?.inbox_revision;
   const browseQueryKey = ['jobs', 'browse', jobsQuery, String(page)];
@@ -189,8 +190,11 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     ),
   );
   const listing = browseQuery.data;
+  const defaultSort = listing?.default_sort ?? 'recommended';
+  const sort = explicitSort ?? defaultSort;
+  const shortlist = inInbox && sort === 'recommended';
   const metadataQuery = useQuery({
-    ...jobMetadataQuery(filtersQuery),
+    ...jobMetadataQuery(jobsQuery),
     placeholderData: keepPreviousData,
   });
   const metadata = metadataQuery.data;

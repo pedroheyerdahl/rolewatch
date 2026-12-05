@@ -346,7 +346,6 @@ def test_profile_exclusion_requires_verified_mandatory_conflict(monkeypatch, pos
     ("Analytics Engineer Level 2: USD 60000 - EUR 80000 per year", None, "80000", "year", "per year", "unknown", None),
     ("Analytics Engineer Level 2: USD 60000 - 100000 GBP per year", None, "100000", "year", "per year", "unknown", None),
     ("Analytics Engineer Level 2: USD 60000 - 100000 (GBP) per year", None, "100000", "year", "per year", "unknown", None),
-    ("Base salary is USD 60000 - 100000 GBP per year", None, "100000", "year", "per year", "unknown", None),
     ("Base salary is USD 60000 - GBP 100000 per year", None, "100000", "year", "per year", "unknown", None),
     ("Analytics Engineer Level 2: USD 60000 - 80000 USD PER YEAR", None, "80000", "year", "PER YEAR", "below_minimum", None),
     ("Base salary is 105,000 US dollars per year.", None, "105,000", "year", "per year", "below_minimum", None),

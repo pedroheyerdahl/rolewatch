@@ -634,42 +634,34 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
 @pytest.mark.parametrize(("queued_engine", "active_engine"), [("openai", "jev"), ("jev", "openai")])
 def test_worker_screens_queued_work_under_the_active_engine(api_client, conn, monkeypatch, search_connections,
                                                           queued_engine, active_engine):
-    import json
     from concurrent.futures import ThreadPoolExecutor
 
-    from rolewatch import graph, jev, store
+    from rolewatch import discovery, graph, jev, store
 
-    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", active_engine)
-    if active_engine == "jev":
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
-    monkeypatch.setattr(graph, "invoke_openai", lambda *_: pytest.fail("Direct OpenAI screening"))
-    assert api_client.put("/api/criteria", json={"residence": "BR", "skills": ["Build data systems"]}).status_code == 200
-    response = api_client.post("/api/runs", json={"kind": "search"})
-    assert response.status_code == 202
-    run = response.json()["id"]
     monkeypatch.setenv("ROLEWATCH_AI_ENGINE", queued_engine)
-    assert version_posting(conn, POSTING, store.profile_data(conn), run)
-    conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run,))
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    monkeypatch.setattr(discovery, "hacker_news", lambda _: ([], 0, []))
+    monkeypatch.setattr(worker, "collect", lambda _: [POSTING])
+    monkeypatch.setattr(worker, "triage_titles", lambda *_: set())
+    monkeypatch.setattr(graph, "invoke_openai", lambda *_: pytest.fail("Direct OpenAI screening"))
+    store.add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
+    assert api_client.put("/api/criteria", json={"residence": "BR", "skills": ["Build data systems"]}).status_code == 200
     job_id = posting_id(POSTING)
-    record_presence(conn, "fixture-jev", [job_id])
-    queued_version = conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()["current_version"]
-    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", active_engine)
 
-    def respond(request, _timeout):
-        assert active_engine == "jev"
-        assert request.get_header("Authorization") == "Bearer fixture"
-        payload = json.loads(request.data)
-        assert json.loads(payload["state"])["residence_country"] == "Brazil"
-        return json.dumps({"answers": {
+    def respond(state, questions, key):
+        assert key == "fixture"
+        if "passages" in state:
+            assert state["residence_country"] == "Brazil"
+        return {
             name: {"probability": 0} if question["type"] == "boolean" else {
                 "choice": choice, "probabilities": {option: float(option == choice) for option in question["criteria"]},
             }
-            for name, question in payload["questions"].items()
+            for name, question in questions.items()
             for choice in ["no_evidence" if "no_evidence" in question.get("criteria", {}) else "ambiguous"]
-        }})
+        }
 
-    monkeypatch.setattr(jev, "read_response", respond)
+    monkeypatch.setattr(jev, "evaluate", respond)
 
     def screen(payload):
         assert active_engine == "openai"
@@ -678,6 +670,13 @@ def test_worker_screens_queued_work_under_the_active_engine(api_client, conn, mo
 
     monkeypatch.setattr(worker.SCREENING_GRAPH, "invoke", screen)
     with ThreadPoolExecutor(max_workers=1) as pool:
+        with monkeypatch.context() as credentials:
+            if queued_engine == "jev":
+                credentials.delenv("OPENAI_API_KEY", raising=False)
+            assert api_client.post("/api/runs", json={"kind": "search"}).status_code == 202
+            assert worker.work_once(pool)
+        queued_version = conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()["current_version"]
+        monkeypatch.setenv("ROLEWATCH_AI_ENGINE", active_engine)
         assert worker.work_once(pool)
         obsolete = conn.execute("SELECT state,result FROM assessments WHERE version=%s", (queued_version,)).fetchone()
         assert obsolete == {"state": "superseded", "result": None}

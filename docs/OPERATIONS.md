@@ -153,6 +153,8 @@ the Jev call limit for hosted open signup before switching. Once both services
 are running in Jev mode, direct OpenAI requests are disabled even if the key is
 still present. Keep the key and its call limit configured to switch back with
 `ROLEWATCH_AI_ENGINE=openai` on both services.
+When the worker starts, it releases saved billing and daily-limit holds from the
+previous provider. Manual pauses and the workspace-wide screening budget still apply.
 
 Jev mode continues watched-board collection and Hacker News ATS leads. It pauses
 the OpenAI-backed search planner, including Jobgether discovery, as well as preferred

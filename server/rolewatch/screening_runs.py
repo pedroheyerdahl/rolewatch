@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
+from .config import ai_engine
+from .paid_usage import ACCOUNT_SCREENING, LEGACY_SCREENING_LIMITS, LIFETIME_RESERVATION_PENDING, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, NOT_BLOCKED, OPEN, QUESTION_FACT_ID
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled,
@@ -34,7 +35,7 @@ def _lock_search_run_state(conn, run_id):
 def set_screening_paused(conn, run_id, paused):
     if _lock_search_run_state(conn, run_id) not in ("screening", "paused"):
         raise RunControlError("conflict", "This run has no screening to pause or resume.")
-    conn.execute("UPDATE runs SET state=%s WHERE id=%s", ("paused" if paused else "screening", run_id))
+    conn.execute("UPDATE runs SET state=%s,error=NULL WHERE id=%s", ("paused" if paused else "screening", run_id))
     if paused:
         return "paused"
     return settle_run(conn, run_id)
@@ -185,6 +186,10 @@ def start_final_attempt(conn, task):
 
 def recover_work(conn):
     runs = conn.execute("UPDATE runs SET state='queued' WHERE state='running'").rowcount
+    inactive_provider = "openai" if ai_engine() == "jev" else "jev"
+    inactive_billing = OPENAI_QUOTA_ERROR if inactive_provider == "openai" else JEV_QUOTA_ERROR
+    resumed_runs = conn.execute("""UPDATE runs SET state='screening',error=NULL
+                                   WHERE state='paused' AND error=%s RETURNING id""", (inactive_billing,))
     exhausted = "a.attempts >= %s AND a.state IN ('queued','running')"
     # Lock collected runs before changing their assessments, as cancellation and completion do.
     affected_runs = conn.execute(f"""SELECT id FROM runs WHERE state IN ('screening','paused') AND id IN (
@@ -194,13 +199,16 @@ def recover_work(conn):
                               error='Worker stopped repeatedly on this assessment'
                               WHERE {exhausted}""", (MAX_ATTEMPTS,)).rowcount
     assessments = conn.execute("UPDATE assessments SET state='queued' WHERE state='running'").rowcount
-    # A new worker can have a higher allowance than the one that deferred this work.
+    inactive_limits = {f"account_{inactive_provider}", f"shared_{inactive_provider}"}
+    inactive_limits.update(message for message, reason in LEGACY_SCREENING_LIMITS.items() if reason in inactive_limits)
+    # Recover holds belonging to the old provider, or workspace holds when the allowance increased.
     conn.execute(f"""UPDATE assessments SET retry_at=NULL,budget_deferred=false,error=NULL
-                     WHERE state='queued' AND budget_deferred AND retry_at>now() AND error IN (%s,%s)
-                       AND COALESCE((SELECT used FROM screening_usage WHERE day={SCREENING_DAY}), 0)<%s""",
-                 (ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, screening_call_limit(conn)))
-    for run in affected_runs:
-        settle_run(conn, run["id"])
+                     WHERE state='queued' AND budget_deferred AND retry_at>now()
+                       AND (error=ANY(%s) OR (error IN (%s,%s)
+                           AND COALESCE((SELECT used FROM screening_usage WHERE day={SCREENING_DAY}), 0)<%s))""",
+                 (sorted(inactive_limits), ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, screening_call_limit(conn)))
+    for run_id in {row["id"] for row in affected_runs} | {row["id"] for row in resumed_runs}:
+        settle_run(conn, run_id)
     if failed:
         mark_inbox_changed(conn)
     event("worker_recovered", recovered_runs=runs, recovered_assessments=assessments)
@@ -387,7 +395,8 @@ def record_assessment_failure(conn, task, exc):
     _lock_assessment_run(conn, task)
     reason = failure_reason(exc)
     if task['run_id'] and reason in (OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR):
-        paused = conn.execute("""UPDATE runs SET state='paused',error=%s
+        paused = conn.execute("""UPDATE runs SET state='paused',
+                error=CASE WHEN state='screening' THEN %s ELSE error END
             WHERE id=%s AND state IN ('screening','paused')
               AND EXISTS (SELECT FROM assessments WHERE version=%s AND state='running')""",
                               (reason, task['run_id'], task['version'])).rowcount

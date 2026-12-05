@@ -1,5 +1,6 @@
 import json
 from datetime import date
+from unittest.mock import Mock
 from urllib.error import HTTPError
 
 import pytest
@@ -55,17 +56,15 @@ def test_jev_mode_uses_jev_for_watched_titles(monkeypatch, hit_limit):
 
 @pytest.mark.parametrize("usage", [{}, {"inputTokens": 100}])
 def test_jev_settles_the_lifetime_budget_reservation(monkeypatch, usage):
-    def reserve(provider, cost):
-        assert (provider, cost) == ("jev", jev.MAX_REQUEST_COST)
-        return "reservation"
-
+    reserve = Mock(return_value="reservation")
+    record = Mock()
     monkeypatch.setattr(jev, "reserve_call", reserve)
     monkeypatch.setattr(jev, "read_response", lambda *_: json.dumps({"answers": {"match": {}}, "usage": usage}))
-    recorded = []
-    monkeypatch.setattr(jev, "record_usage", lambda call, **kwargs: recorded.append((call, kwargs)))
+    monkeypatch.setattr(jev, "record_usage", record)
     jev.evaluate({}, {"match": {}}, "fixture")
+    reserve.assert_called_once_with("jev", jev.MAX_REQUEST_COST)
     expected = {"input_tokens": 100, "estimated_dollars": 100 * jev.INPUT_TOKEN_COST} if usage else {}
-    assert recorded == [("reservation", expected)]
+    record.assert_called_once_with("reservation", **expected)
 
 
 @pytest.mark.parametrize(("quote", "status", "confirmed"), [

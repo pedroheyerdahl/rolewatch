@@ -34,7 +34,7 @@ def test_recommended_uses_assessment_verdicts_before_paginating(api_client, rank
         api_client.get("/api/jobs/browse", params={**params, "offset": offset, "separate_counts": True}).json()
         for offset in (0, 2, 4, 6)
     ]
-    assert first.keys() == {"jobs", "has_more", "inbox_revision"}
+    assert first.keys() == {"jobs", "has_more", "inbox_revision", "default_sort"}
     assert all(page["inbox_revision"] == first["inbox_revision"] for page in (second, third, final))
     assert [page["has_more"] for page in (first, second, third, final)] == [True, True, True, False]
     legacy = api_client.get("/api/jobs/browse", params=params).json()
@@ -53,7 +53,14 @@ def test_recommended_uses_assessment_verdicts_before_paginating(api_client, rank
     assert api_client.get("/api/jobs/above-minimum").json()["fit"] == first["jobs"][1]["fit"]
 
 
-def test_newest_keeps_posting_order_regardless_of_assessment(api_client, conn, ranked_jobs):
+@pytest.mark.parametrize(("engine", "default_view", "ids", "count"), [
+    ("openai", False, ["legacy-plausible", "role-unknown"], 7),
+    ("jev", True, ["legacy-plausible", "role-unknown"], 7),
+    ("openai", True, ["above-target", "above-minimum"], 5),
+])
+def test_inbox_sort_and_count_use_saved_assessments(api_client, conn, ranked_jobs, monkeypatch,
+                                                  engine, default_view, ids, count):
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", engine)
     conn.execute(
         "UPDATE jobs SET posting = %s WHERE id = 'legacy-plausible'",
         (Jsonb({"raw": {"first_published": "2025-01-07"}}),),
@@ -62,10 +69,14 @@ def test_newest_keeps_posting_order_regardless_of_assessment(api_client, conn, r
         "UPDATE jobs SET posting = %s WHERE id = 'above-target'",
         (Jsonb({"raw": {"publishedAt": "invalid", "first_published": "2025-01-08"}}),),
     )
-    response = api_client.get("/api/jobs/browse", params={
+    params = {
         "queue": "review", "q": "Assessment ranking fixture", "limit": 2, "sort": "newest",
-    })
-    assert [job["id"] for job in response.json()["jobs"]] == ["legacy-plausible", "role-unknown"]
+        "default_view": default_view, "separate_counts": True,
+    }
+    browse = api_client.get("/api/jobs/browse", params=params).json()
+    assert browse["default_sort"] == ("newest" if engine == "jev" else "recommended")
+    assert [job["id"] for job in browse["jobs"]] == ids
+    assert api_client.get("/api/jobs/metadata", params={**params, "scope": "filtered"}).json()["total"] == count
 
 
 def test_recommended_uses_current_target_level_for_saved_assessments(api_client, conn, ranked_jobs):

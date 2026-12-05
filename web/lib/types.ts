@@ -129,7 +129,6 @@ export type RunSummary = {
   onboarding?: OnboardingStatus;
   screening_billing_blocked?: boolean;
   screening_billing_issue?: BillingIssue | null;
-  ai_engine?: 'openai' | 'jev';
   watching: boolean;
   polling: boolean;
   inbox_revision: string;
@@ -183,7 +182,12 @@ export type ParsedResume = {
 };
 export type JobFacetName = 'title' | 'place' | 'status';
 export type JobFacetOption = { value: string; count: number };
-export type JobBrowse = { jobs: JobRow[]; has_more: boolean; inbox_revision: string };
+export type JobBrowse = {
+  jobs: JobRow[];
+  has_more: boolean;
+  inbox_revision: string;
+  default_sort?: 'recommended' | 'newest';
+};
 export type JobCounts = Record<string, number>;
 export type JobMetadata = {
   total: number;
