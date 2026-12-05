@@ -183,13 +183,14 @@
     --preview-inset: clamp(24px, 4vw, 56px);
 
     display: grid;
-    place-items: end center;
+    place-items: end start;
     grid-column: 2;
     grid-row: 1 / -1;
     position: relative;
     isolation: isolate;
     overflow: hidden;
     padding: var(--preview-inset);
+    padding-inline-start: clamp(24px, 3vw, 40px);
     background: radial-gradient(ellipse at 70% 28%, #1d523c, #102e25 62%, #0b231d);
     color: #f0fcf5;
   }
