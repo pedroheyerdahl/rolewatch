@@ -94,7 +94,7 @@ def replay(rows, *, profile=None, baseline=None, engine="live", max_calls=None):
     else:
         if not model_configured():
             raise ValueError("Set OPENAI_API_KEY for a full graph replay.")
-        graph = build_graph(None) if max_calls is None else build_graph(None, allow_research=False)
+        graph = build_graph(allow_research=max_calls is None)
 
     attempts = 0
 

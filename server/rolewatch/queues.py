@@ -40,8 +40,7 @@ ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT})"
 INBOX_ASSESSMENT = f"""({REVIEW_RESULT}
     OR (a.state='complete' AND a.result->>'outcome' IN ('strong','plausible','needs_review')))"""
 NEEDS_REVIEW = f"{UNACTED} AND ({REVIEW_RESULT} OR {REVIEW_PENDING})"
-TO_REVIEW = f"""{UNACTED} AND ({INBOX_ASSESSMENT} OR j.restore_override IS NOT NULL
-    OR (a.version=j.current_version AND a.state IN ('queued','running') AND a.review->>'decision'='accept'))"""
+TO_REVIEW = f"{UNACTED} AND ({INBOX_ASSESSMENT} OR j.restore_override IS NOT NULL)"
 SCREENED_OUT = f"""{OPEN} AND {NOT_BLOCKED} AND {AUTOMATED} AND ({LOCATION_SCOPE}='excluded'
                    OR (a.state='complete' AND a.result->>'outcome'='excluded'))"""
 VISIBLE = f"({DECIDED} OR ({TO_REVIEW}))"

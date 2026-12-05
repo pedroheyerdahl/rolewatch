@@ -2,7 +2,6 @@
 import os
 
 import pytest
-from langgraph.checkpoint.memory import MemorySaver
 
 from rolewatch.graph import build_graph
 from tests.screening_cases import DEMO_PROFILE, screening_postings
@@ -32,9 +31,8 @@ def test_location_screening_replay(monkeypatch, case, title, description, mode, 
         "location": "San Francisco, United States", "workplace": mode, "salary": "Not disclosed",
         "description": "Build production agent orchestration, context retrieval and tool execution. " + description,
     }
-    graph = build_graph(MemorySaver())
-    output = graph.invoke({"input": {"posting": posting, "profile": DEMO_PROFILE}},
-                          {"configurable": {"thread_id": case}})
+    graph = build_graph()
+    output = graph.invoke({"input": {"posting": posting, "profile": DEMO_PROFILE}})
     result = output["result"]
     assert result["location_scope"] == expected, result
     assert (result["outcome"] == "excluded") == (expected == "excluded"), result
@@ -59,8 +57,7 @@ def test_known_level_outside_the_target_stays_eligible_for_the_inbox(monkeypatch
                               "Build production agent orchestration and tool execution. "
                               "We hire worldwide, including Brazil. Annual base salary is USD 190000."}
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "target_levels": ["senior"]}}
-    output = build_graph(MemorySaver()).invoke({"input": {"posting": posting, "profile": profile}},
-                                             {"configurable": {"thread_id": "mid-level-replay"}})
+    output = build_graph().invoke({"input": {"posting": posting, "profile": profile}})
     result = output["result"]
     assert result["outcome"] in ("strong", "plausible"), result
     assert result["role_level"]["level"] == "mid", result
@@ -128,7 +125,7 @@ def test_screening_prioritizes_primary_ownership_over_tools_and_industry(
     }
     if profile_fact:
         profile["facts"] = [*profile["facts"], {"id": "additional-experience", "text": profile_fact}]
-    result = build_graph(None).invoke({"input": {"posting": posting, "profile": profile}})["result"]
+    result = build_graph().invoke({"input": {"posting": posting, "profile": profile}})["result"]
     assert result["outcome"] in expected_outcomes, result
     assert {field: result[field] for field in expected_fit} == expected_fit, result
     assert result["central_duty"] in duties, result

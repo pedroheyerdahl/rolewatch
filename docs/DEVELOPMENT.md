@@ -200,7 +200,7 @@ environment the same across captures.
 ### Worker and discovery checks
 
 The database suite includes a [synthetic worker replay](OBSERVABILITY.md#smoke-checks)
-that verifies saved review recovery and application history.
+that verifies assessment restart, review acceptance, and application history.
 
 For discovery changes, run `tests/db/test_discovery.py` and try a representative
 search in a disposable workspace. When checking a screening decision, compare

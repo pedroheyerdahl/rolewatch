@@ -117,7 +117,7 @@ def search_stack(api_client, monkeypatch, search_connections):
         return SimpleNamespace(invoke=lambda _: reply({
             "outcome": "needs_review", "reason": "Check the work against your experience.",
             "evidence": [], "uncertainties": [], "primary_work": "unclear", "requirements_fit": "unknown",
-            "central_duty": None, "review_question": None, "eligibility": eligibility,
+            "central_duty": None, "eligibility": eligibility,
         }))
 
     monkeypatch.setattr(graph, "structured_model", review)
