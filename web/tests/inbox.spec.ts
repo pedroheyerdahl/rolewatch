@@ -51,12 +51,12 @@ test('the inbox card leaves the screening verdicts and explanation to the detail
 }) => {
   await mockJobWithVerdicts(page);
   await page.goto('/inbox');
-  const sortHelpText = /Recommended sorts by overall fit/;
-  await expect(page.getByRole('combobox', { name: 'Sort by' })).toHaveAccessibleDescription(
+  const sortHelpText = /Recommended shows jobs whose main work matches your brief/;
+  await expect(page.getByRole('combobox', { name: 'Show' })).toHaveAccessibleDescription(
     sortHelpText,
   );
   await expect(page.getByText(sortHelpText)).toBeHidden();
-  const sortHelp = page.locator('summary[aria-label="How Recommended sorting works"]');
+  const sortHelp = page.locator('summary[aria-label="How Recommended works"]');
   await sortHelp.press('Enter');
   await expect(page.getByText(sortHelpText)).toBeVisible();
   await sortHelp.press('Escape');
@@ -433,6 +433,40 @@ test('switching jobs locks the previous details and leaves a failed load for Ret
   expect(requests).toBe(2);
 });
 
+test('asks about reusable experience only in the job details', async ({ page }) => {
+  const job = { ...pollingJob, outcome: 'needs_review', review_pending: false };
+  const question = {
+    experience: 'maintaining production APIs',
+    quote: 'Production APIs are required.',
+  };
+  let answered = false;
+  await mockLatestRun(page, () => runSummary(false));
+  await page.route('**/api/jobs/browse?*', (route) => {
+    const shortlist = new URL(route.request().url()).searchParams.get('shortlist');
+    return route.fulfill({ json: browseResponse(shortlist ? [] : [job]) });
+  });
+  await page.route(`**/api/jobs/${job.id}`, (route) =>
+    route.fulfill({ json: { ...job, profile_question: answered ? null : question } }),
+  );
+  await page.route(`**/api/jobs/${job.id}/review`, (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({ decision: 'no', version: job.version });
+    answered = true;
+    return route.fulfill({ json: { queued: true } });
+  });
+
+  await page.goto('/inbox');
+  await expect(page.getByText('No recommended jobs yet')).toBeVisible();
+  await page.getByRole('combobox', { name: 'Show' }).selectOption('newest');
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  const prompt = detail.getByRole('group', {
+    name: 'Do you have experience with maintaining production APIs?',
+  });
+  await expect(prompt).toBeVisible();
+  await prompt.getByRole('button', { name: 'No', exact: true }).click();
+  await expect(detail.getByText('Profile updated')).toBeVisible();
+  await expect(prompt).toHaveCount(0);
+});
+
 test('a previous screening question stays visible without a Keep job action', async ({ page }) => {
   const job = {
     ...pollingJob,
@@ -617,7 +651,7 @@ test('Screened out receives new results during an active search', async ({ page 
   );
 
   await page.goto('/inbox');
-  await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No recommended jobs yet' })).toBeVisible();
   watching = true;
   const summary = page.waitForResponse('**/api/runs/latest', { timeout: 5000 });
   await page.getByRole('link', { name: 'Screened out' }).click();
@@ -794,6 +828,6 @@ test('status choices stay visible while counts refresh and can be cleared by key
   await notApplied.press('Space');
   await page.getByRole('link', { name: 'Clear filters' }).press('Enter');
   await expect(page).toHaveURL('/inbox?sort=newest');
-  await expect(page.getByRole('combobox', { name: 'Sort by' })).toHaveValue('newest');
+  await expect(page.getByRole('combobox', { name: 'Show' })).toHaveValue('newest');
   await expect(page.getByRole('searchbox', { name: 'Search titles or companies' })).toBeFocused();
 });

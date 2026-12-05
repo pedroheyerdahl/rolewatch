@@ -60,6 +60,7 @@ export type JobDetail = JobRow & {
   profile_facts: Fact[];
   uncertainties: string[];
   review_question: string | null;
+  profile_question?: { experience: string; quote: string } | null;
   role_level: { level: RoleLevel; quote: string; matches_target: boolean } | null;
   restored_screening: {
     restored_from?: 'skipped';
@@ -136,6 +137,7 @@ export type WorkRole = {
 export type Credential = { id: string; name: string; organization: string; period: string };
 export type Profile = {
   facts: Fact[];
+  revision?: string;
   languages: string[];
   missing_skills?: string[];
   work_history?: WorkRole[];

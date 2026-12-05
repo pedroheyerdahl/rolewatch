@@ -163,6 +163,7 @@ export function ProfileEditor({
       perform: async () => {
         const saved = await send<Profile>('profile', 'PUT', {
           facts: facts.filter(editableFact),
+          revision: profile?.revision,
           languages: profile?.languages,
           missing_skills: missingSkills ?? profile?.missing_skills ?? [],
           work_history: workHistoryForSave(profile?.work_history),
@@ -200,7 +201,7 @@ export function ProfileEditor({
     .filter((fact) => fact.id.startsWith('skill-'))
     .map(({ id, text }) => ({ id, name: text.slice('Skill: '.length) }));
   const missingSkills = profile.missing_skills ?? [];
-  const olderNotes = profile.facts.filter(
+  const screeningNotes = profile.facts.filter(
     (fact) => editableFact(fact) && !fact.id.startsWith('skill-'),
   );
   function editProfile(change: Partial<Profile>) {
@@ -426,19 +427,19 @@ export function ProfileEditor({
               clearOnDuplicate={false}
               normalize={(value) => value.toLowerCase()}
             />
-            {olderNotes.length > 0 && (
+            {screeningNotes.length > 0 && (
               <details
                 className="profile-record older-screening-notes"
                 onInvalid={(event) => {
                   event.currentTarget.open = true;
                 }}
               >
-                <summary>Older screening notes</summary>
+                <summary>Screening notes</summary>
                 <p className="field-help">
-                  These notes still inform screening. You can move relevant details into your work
-                  history or remove outdated notes.
+                  Rolewatch uses these notes to assess jobs. Edit or remove them as your experience
+                  changes.
                 </p>
-                {olderNotes.map((note, index) => (
+                {screeningNotes.map((note, index) => (
                   <div key={note.id}>
                     <label>
                       Screening note {index + 1}

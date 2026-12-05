@@ -28,6 +28,10 @@ MATCH = "a.state='complete' AND a.result->>'outcome' IN ('strong','plausible')"
 NOT_BLOCKED = f"""NOT EXISTS (
     SELECT FROM employer_exclusions e WHERE e.name={COMPANY_NAME_KEY_SQL.format('j.company')}
 )"""
+QUESTION_FACT_ID = "a.result#>>'{profile_question,fact_id}'"
+CURRENT_PROFILE_QUESTION = f"""({OPEN}) AND {NOT_BLOCKED} AND {LOCATION_SCOPE} IS DISTINCT FROM 'excluded'
+    AND a.version=j.current_version AND a.state='complete' AND a.result->>'outcome'='needs_review'
+    AND {QUESTION_FACT_ID} IS NOT NULL"""
 UNACTED = f"""{INBOX_CANDIDATE} AND {NOT_BLOCKED}
              AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"""
 REVIEW_RESULT = """(a.state='review' OR (a.version<>j.current_version AND a.result->>'review_question' IS NOT NULL))"""

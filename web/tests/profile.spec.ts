@@ -35,30 +35,45 @@ test('the web entry enforces the résumé size limit before forwarding uploads',
   expect(await accepted.json()).toEqual({ detail: 'Use up to 40,000 characters of résumé text.' });
 });
 
-test('lets users edit and remove older screening notes', async ({ page }) => {
-  let facts = [{ id: 'manual-example', text: 'Volunteered at a food bank.' }];
-  await page.route('**/api/profile', (route) => {
-    if (route.request().method() === 'PUT') facts = route.request().postDataJSON().facts;
-    return route.fulfill({ json: { facts, languages: [] } });
-  });
-  await page.goto('/settings');
-  const section = page.getByText('Older screening notes', { exact: true });
-  const note = page.getByRole('textbox', { name: 'Screening note 1', exact: true });
-  await expect(section).toBeVisible();
-  await expect(note).toBeHidden();
-  await section.click();
-  await note.fill('Built a website for a food bank.');
-  const save = page.getByRole('button', { name: 'Save profile' });
-  await save.click();
-  await expect(page.getByText('Profile saved.')).toBeVisible();
-  expect(facts).toEqual([{ id: 'manual-example', text: 'Built a website for a food bank.' }]);
-
-  await page.getByRole('button', { name: 'Remove screening note 1' }).click();
-  await save.click();
-  await expect(page.getByText('Profile saved.')).toBeVisible();
-  await expect(section).toHaveCount(0);
-  expect(facts).toEqual([]);
-});
+for (const conflict of [false, true]) {
+  test(
+    conflict ? 'keeps a profile draft after a save conflict' : 'edits and removes screening notes',
+    async ({ page }) => {
+      const revision = 'a'.repeat(64);
+      const message = 'Your profile changed. Reload Profile before saving these edits.';
+      const editedText = 'Built a website for a food bank.';
+      let facts = [{ id: 'manual-example', text: 'Volunteered at a food bank.' }];
+      await page.route('**/api/profile', (route) => {
+        if (route.request().method() === 'PUT') {
+          const draft = route.request().postDataJSON();
+          expect(draft.revision).toBe(revision);
+          if (conflict) return route.fulfill({ status: 409, json: { detail: message } });
+          facts = draft.facts;
+        }
+        return route.fulfill({ json: { revision, facts, languages: [] } });
+      });
+      await page.goto('/settings');
+      const section = page.getByText('Screening notes', { exact: true });
+      const note = page.getByRole('textbox', { name: 'Screening note 1', exact: true });
+      await expect(note).toBeHidden();
+      await section.click();
+      await note.fill(editedText);
+      const save = page.getByRole('button', { name: 'Save profile' });
+      await save.click();
+      if (conflict) {
+        await expect(page.getByRole('alert').filter({ hasText: message })).toBeVisible();
+        await expect(note).toHaveValue(editedText);
+        return;
+      }
+      await expect(page.getByText('Profile saved.')).toBeVisible();
+      expect(facts).toEqual([{ id: 'manual-example', text: editedText }]);
+      await page.getByRole('button', { name: 'Remove screening note 1' }).click();
+      await save.click();
+      await expect(section).toHaveCount(0);
+      expect(facts).toEqual([]);
+    },
+  );
+}
 
 test('reveals a missing role title when saving a collapsed work history item', async ({ page }) => {
   await page.route('**/api/profile', (route) =>
@@ -344,7 +359,10 @@ test('imports a PDF résumé into editable profile fields', async ({ page, reque
     await expect(company).toBeVisible();
     await expect(company).toHaveValue('Example Co Ltd');
   } finally {
-    const restored = await request.put('/api/profile', { data: { ...emptyProfile, ...initial } });
+    const { revision } = await (await request.get('/api/profile')).json();
+    const restored = await request.put('/api/profile', {
+      data: { ...emptyProfile, ...initial, revision },
+    });
     expect(restored.ok()).toBe(true);
   }
 });

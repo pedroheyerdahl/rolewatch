@@ -416,6 +416,62 @@ def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(disposa
                                 (old["version"],)).fetchone() == {"state": "queued", "input": old["input"]}
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_experience_answer_can_move_multiple_openings_into_recommended(disposable_database, monkeypatch, late):
+    posting = next(job for job in screening_postings() if job["key"] == "data")
+    other = {**posting, "key": "another-data", "company": "Another employer",
+             "url": "https://example.test/jobs/another-data"}
+    job_id = store.posting_id(posting)
+    other_id = store.posting_id(other)
+    experience = "maintaining production APIs"
+    question = {"experience": experience, "quote": posting["description"].splitlines()[0],
+                "fact_id": graph.experience_fact_id(experience)}
+    other_experience = "Maintaining  production APIs"
+    other_question = {**question, "experience": other_experience, "fact_id": graph.experience_fact_id(other_experience)}
+
+    def evaluate(state):
+        confirmed = any(
+            fact["text"] == "Experience with maintaining production APIs." for fact in state["profile_facts"]
+        )
+        if confirmed:
+            card = graph.result("strong", "The profile confirms the required experience.")
+            return {"assessment": {**card, "primary_work": "target", "requirements_fit": "met"}}
+        card = graph.result("needs_review", "The role requires production API maintenance.")
+        return {"assessment": {**card, "primary_work": "target", "requirements_fit": "unknown",
+                               "profile_question": question if state["input"]["posting"]["key"] == posting["key"]
+                               else other_question}}
+
+    with screening_replay(monkeypatch, [posting, other]) as (client, pool, checkpoints):
+        monkeypatch.setattr(graph, "evaluate", evaluate)
+        graph_factory = worker.screening_graph_factory(checkpoints)
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert worker.work_once(pool, graph_factory)
+        if late:
+            with store.db() as conn:
+                conn.execute("UPDATE assessments SET retry_at=now()+interval '1 hour' WHERE job_id=%s", (other_id,))
+        while worker.work_once(pool, graph_factory):
+            pass
+
+        browse_path = "/api/jobs/browse?queue=review&shortlist=true"
+        assert client.get(browse_path).json()["jobs"] == []
+        detail = client.get(f"/api/jobs/{job_id}").json()
+        assert detail["profile_question"] == question
+        assert client.get(f"/api/jobs/{other_id}").json()["profile_question"] == (None if late else other_question)
+        answer_url = f"/api/jobs/{job_id}/review"
+        answer = {"decision": "yes", "version": detail["version"]}
+        assert client.post(answer_url, json=answer).status_code == 200
+        assert client.get(f"/api/jobs/{job_id}").json()["previous_assessment"]
+        assert client.post(answer_url, json=answer).status_code == 409
+        if late:
+            with store.db() as conn:
+                conn.execute("UPDATE assessments SET retry_at=NULL WHERE job_id=%s", (other_id,))
+        while worker.work_once(pool, graph_factory):
+            pass
+
+        recommended = client.get(browse_path).json()["jobs"]
+        assert {job["id"]: job["outcome"] for job in recommended} == {job_id: "strong", other_id: "strong"}
+
+
 @pytest.mark.parametrize("legacy_answer", [False, True])
 def test_search_resumes_saved_review_and_preserves_application_history(disposable_database, monkeypatch, legacy_answer):
     postings = [job for job in screening_postings() if job["key"] in ("agent", "ambiguous")]

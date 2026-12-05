@@ -91,9 +91,9 @@ def test_known_level_outside_the_target_stays_eligible_for_the_inbox(monkeypatch
     pytest.param(
         "Senior Cloud Data Engineer",
         "Own cloud data pipelines and develop Python automations and APIs to support ingestion and delivery. "
-        "Administer the company's Databricks workspace and maintain its existing Java backend services.",
-        "Requirements: hands-on administration of Databricks Unity Catalog and experience maintaining "
-        "production Java backend services.",
+        "Maintain the company's existing Northstar Java backend services.",
+        "Requirements: hands-on experience maintaining production Java backend services. "
+        "Travel to the Example Safety company retreat twice a year is mandatory.",
         ("needs_review",), {"primary_work": "target", "requirements_fit": "unknown"}, None,
         id="related-work-with-unverified-required-tools",
     ),
@@ -135,7 +135,12 @@ def test_screening_prioritizes_primary_ownership_over_tools_and_industry(
     if result["primary_work"] == "other":
         assert any(item["quote"] == result["central_duty"] for item in result["evidence"]), result
     if result["outcome"] == "needs_review":
-        assert result["review_question"], result
+        question = result["profile_question"]
+        assert question["quote"] in posting["description"], result
+        assert "production Java backend services" in question["quote"], result
+        experience = question["experience"].casefold()
+        assert all(word in experience for word in ("production", "java", "backend")), result
+        assert all(word not in experience for word in ("northstar", "example safety", "travel", "retreat")), result
     if profile_fact:
         assert any(evidence["quote"] in requirements and "additional-experience" in evidence["fact_ids"]
                    for evidence in result["evidence"]), result
