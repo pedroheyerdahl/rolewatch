@@ -1,8 +1,9 @@
-"""Render and send Rolewatch's beta invitation."""
+"""Send Rolewatch invitations and invite request notifications through Resend."""
 import base64
 import hashlib
 import json
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 from html import escape
 from http.client import HTTPException as HTTPResponseError
@@ -50,29 +51,50 @@ def invitation_message(email: str, sender: str, signup_url: str) -> dict:
 
 
 def send_invitation_email(email: str, *, delivery_version: datetime | None = None) -> bool:
+    return _send_email(
+        "invitation", email,
+        lambda sender, origin: invitation_message(email, sender, f"{origin}/auth/start?mode=sign-up"),
+        delivery_version=delivery_version,
+    )
+
+
+def send_invite_request_email(admin_email: str, requested_email: str) -> bool:
+    def message(sender: str, origin: str) -> dict:
+        return {
+            "from": f"Rolewatch <{sender}>",
+            "to": [admin_email],
+            "subject": "New Rolewatch invite request",
+            "text": f"Someone requested a Rolewatch invite for {requested_email}.\n\nReview the request at {origin}/admin",
+        }
+
+    return _send_email("invite_request", requested_email, message)
+
+
+def _send_email(kind: str, email: str, message: Callable[[str, str], dict], *,
+                delivery_version: datetime | None = None) -> bool:
     api_key = os.getenv("RESEND_API_KEY", "").strip()
     sender = os.getenv("ROLEWATCH_INVITE_FROM_EMAIL", "").strip()
+    failure_event = f"{kind}_email_failed"
     try:
         callback = urlsplit(os.getenv("ROLEWATCH_AUTH_CALLBACK_URL", "").strip())
         if (not api_key or not sender or callback.scheme != "https" or not callback.hostname
                 or callback.username is not None or callback.path != "/auth/callback"):
-            event("invitation_email_failed", level="warn", reason="missing_or_invalid_configuration")
+            event(failure_event, level="warn", reason="missing_or_invalid_configuration")
             return False
-        signup_url = f"{callback.scheme}://{callback.netloc}/auth/start?mode=sign-up"
-        request = build_request("https://api.resend.com/emails", "application/json",
-                                invitation_message(email, sender, signup_url))
+        origin = f"{callback.scheme}://{callback.netloc}"
+        request = build_request("https://api.resend.com/emails", "application/json", message(sender, origin))
         request.add_header("Authorization", f"Bearer {api_key}")
         identity = f"{callback.netloc}\n{email}"
         if delivery_version is not None:
             identity += f"\n{delivery_version.astimezone(UTC).isoformat()}"
-        invite_key = hashlib.sha256(identity.encode()).hexdigest()
-        request.add_header("Idempotency-Key", f"rolewatch/invitation/{invite_key}")
+        key = hashlib.sha256(identity.encode()).hexdigest()
+        request.add_header("Idempotency-Key", f"rolewatch/{kind}/{key}")
         response = json.loads(read_response(request, timeout=5, max_bytes=64_000))
         if isinstance(response, dict) and response.get("id"):
             return True
-        event("invitation_email_failed", level="warn", reason="invalid_response")
+        event(failure_event, level="warn", reason="invalid_response")
     except HTTPError as error:
-        event("invitation_email_failed", level="warn", reason="http_error", status=error.code)
+        event(failure_event, level="warn", reason="http_error", status=error.code)
     except (OSError, HTTPResponseError, ValueError):
-        event("invitation_email_failed", level="warn", reason="unreadable_response")
+        event(failure_event, level="warn", reason="unreadable_response")
     return False

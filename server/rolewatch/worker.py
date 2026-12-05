@@ -17,22 +17,24 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.types import ERROR
 from langgraph.types import Command
 from openai import APIError
+from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
 from . import screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import SEARCH_MODEL, model_configured, pilot_enabled, validate_pilot_limits
+from .config import SEARCH_MODEL, admin_subject, model_configured, pilot_enabled, validate_pilot_limits
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import TITLE_TRIAGE_PROMPT, build_graph, screening_call_guard, screening_result, triage_titles
+from .invitation_email import send_invite_request_email
 from .paid_usage import ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
-from .store import (POLICY, SCREENING_DAY, CheckpointPool, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
+from .store import (PENDING_INVITE_REQUEST, POLICY, SCREENING_DAY, CheckpointPool, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
                     check_run_cancelled, connection_pool, db, digest, enqueue_run,
                     ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
                     record_presence, record_requisition_absences, require_workspace_schema, reserve_screening_usage,
@@ -536,6 +538,31 @@ def workspace_turn(workspace_id: UUID, state: WorkerState, pool, tick: float,
         return False
 
 
+def deliver_invite_request_email(admin: str):
+    try:
+        # Keep worker ownership fenced until the provider result is committed.
+        with db() as conn:
+            request = conn.execute(f"""
+                SELECT r.email, a.email AS admin_email
+                FROM rolewatch_control.invite_requests r
+                JOIN rolewatch_control.workspaces a
+                  ON a.auth_subject=%s AND a.blocked_at IS NULL AND a.email IS NOT NULL
+                WHERE r.notification_due_at <= now() AND {PENDING_INVITE_REQUEST}
+                ORDER BY r.notification_due_at, r.email
+                LIMIT 1
+            """, (admin,)).fetchone()
+            if request is None:
+                return
+            sent = send_invite_request_email(request["admin_email"], request["email"])
+            conn.execute("""
+                UPDATE rolewatch_control.invite_requests
+                SET notification_due_at=CASE WHEN %s THEN NULL ELSE clock_timestamp() + interval '5 minutes' END
+                WHERE email=%s
+            """, (sent, request["email"]))
+    except DatabaseError:
+        event("invite_request_email_failed", level="warn", reason="database_error")
+
+
 class PilotDispatcher:
     def __init__(self, assessments: ThreadPoolExecutor, workspaces: ThreadPoolExecutor, checkpoints: CheckpointPool):
         self.assessments = assessments
@@ -548,6 +575,8 @@ class PilotDispatcher:
         self.control_ready = False
         self.last_schedule_check: int | None = None
         self.scheduled: set[UUID] = set()
+        self.invite_email_admin = admin_subject() if os.getenv("RESEND_API_KEY", "").strip() else None
+        self.invite_delivery: Future[None] | None = None
 
     def dispatch(self, tick: float) -> tuple[Future[bool], ...]:
         for workspace_id, future in list(self.active.items()):
@@ -555,16 +584,23 @@ class PilotDispatcher:
                 continue
             future.result()
             self.active.pop(workspace_id)
+        if not self.control_ready:
+            with db() as conn:
+                if not pilot_control_schema_ready(conn):
+                    return tuple(self.active.values())
+            self.control_ready = True
+        if self.invite_email_admin and (self.invite_delivery is None or self.invite_delivery.done()):
+            if self.invite_delivery is not None:
+                self.invite_delivery.result()
+            self.invite_delivery = self.workspaces.submit(
+                copy_context().run, deliver_invite_request_email, self.invite_email_admin,
+            )
         period = schedule_check_period()
         check_schedules = period != self.last_schedule_check
         if not check_schedules and len(self.active) >= CONCURRENT_WORKSPACES:
             return tuple(self.active.values())
 
         with db() as conn:
-            if not self.control_ready:
-                if not pilot_control_schema_ready(conn):
-                    return tuple(self.active.values())
-                self.control_ready = True
             workspace_ids = {row["id"] for row in conn.execute("""
                 SELECT id
                 FROM rolewatch_control.workspaces
@@ -623,7 +659,7 @@ def main():
                       connection_pool() as connections, bind_connection_pool(connections),
                       CheckpointPool(screening_runs.CONCURRENT_ASSESSMENTS, hosted=hosted) as checkpoints):
                     if hosted:
-                        with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES) as workspaces:
+                        with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES + 1) as workspaces:
                             dispatcher = PilotDispatcher(pool, workspaces, checkpoints)
                             while True:
                                 ownership.execute("SELECT 1")

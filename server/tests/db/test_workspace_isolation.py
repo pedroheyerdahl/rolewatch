@@ -436,6 +436,8 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
         conn.execute("""
             ALTER TABLE rolewatch_control.provider_usage DROP COLUMN openai_estimated_dollars;
             ALTER TABLE rolewatch_control.invite_requests DROP COLUMN source;
+            ALTER TABLE rolewatch_control.invite_requests DROP COLUMN notification_due_at;
+            INSERT INTO rolewatch_control.invite_requests (email) VALUES ('existing-request@example.test');
             ALTER TABLE rolewatch_control.workspaces DROP COLUMN invite_source;
             DROP TABLE rolewatch_control.schema_migrations;
         """)
@@ -463,6 +465,9 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
         }
         assert conn.execute("SELECT invite_source FROM rolewatch_control.workspaces ORDER BY id").fetchall() == [
             {"invite_source": None}, {"invite_source": None},
+        ]
+        assert conn.execute("SELECT email, notification_due_at FROM rolewatch_control.invite_requests").fetchall() == [
+            {"email": "existing-request@example.test", "notification_due_at": None},
         ]
 
     charlie = new_workspace('user_after_migrations')
