@@ -30,7 +30,7 @@ from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-explicit-screening-conflicts"
+POLICY = "2026-12-preserve-role-mismatch"
 WORKSPACE_BASELINE_VERSION = 4
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 CONTROL_MIGRATIONS = (
