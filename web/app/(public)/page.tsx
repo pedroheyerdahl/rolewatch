@@ -9,6 +9,7 @@ import {
   siteOrigin,
   withInviteSource,
 } from '../../lib/public-site';
+import { LandingAction, LandingAnalytics } from './landing-analytics';
 import LandingDotOrbit from './landing-dot-orbit';
 import { SearchFlowMotion, Walkthrough } from './landing-playback';
 import { PublicFooter } from './public-footer';
@@ -60,10 +61,9 @@ export default async function Landing({
     : destination === '/sign-in'
       ? registrationPath
       : destination;
-  const matchesLabel = requestingInvite ? 'Request an invite' : 'Find my matches';
-
   return (
     <div className="landing">
+      <LandingAnalytics websiteId={process.env.UMAMI_WEBSITE_ID} />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
@@ -104,9 +104,7 @@ export default async function Landing({
                 Rolewatch uses your résumé and preferences to find openings, then screens them for
                 your experience and where you can work.
               </p>
-              <a className="button-link" href={matchesDestination}>
-                {matchesLabel}
-              </a>
+              <LandingAction href={matchesDestination} requestingInvite={requestingInvite} />
               {pilot && (
                 <p className="entry-note">
                   {openSignup ? 'Limited pilot places available.' : 'Invite-only during the pilot.'}
@@ -357,9 +355,7 @@ export default async function Landing({
           <h2 className="section-title" id="closing-title">
             Ready to find your next role?
           </h2>
-          <a className="button-link" href={matchesDestination}>
-            {matchesLabel}
-          </a>
+          <LandingAction href={matchesDestination} requestingInvite={requestingInvite} />
         </section>
       </main>
       <PublicFooter source={source} />

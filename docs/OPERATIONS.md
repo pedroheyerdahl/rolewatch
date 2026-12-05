@@ -19,6 +19,12 @@ Run hosted application commands inside the Railway environment.
 
 On Railway, the API and worker refuse to start without `ROLEWATCH_AUTH_MODE=workos`.
 
+To enable landing page analytics, add `rolewatch.app` in Umami Cloud and set
+`UMAMI_WEBSITE_ID` to the tracking code’s website ID on the Railway web service.
+In Umami, use the landing path `/` and the events `invite-cta-clicked` and
+`invite-request-submitted` for the funnel. Use `invite-request-submitted` as
+the conversion event in the Attribution report.
+
 The web container admits up to 16 concurrent résumé previews, with at most four
 per client and a 20-second upload idle timeout. Railway's public HTTP edge
 supplies `X-Real-IP` and imposes a five-minute total upload deadline. Keep
