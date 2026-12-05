@@ -20,9 +20,9 @@ The inbox puts the shortlist beside the job details, so you can see why a role m
 
 ## Architecture at a glance
 
-![Rolewatch service architecture. Next.js uses WorkOS for sign-in and forwards requests to FastAPI. FastAPI and the Python worker share PostgreSQL workspace data, decision feedback, and workflow state. The worker runs adaptive AI search with Exa, verifies employer postings, and uses LangGraph screening with human review. FastAPI and the worker call OpenAI models.](docs/rolewatch-flow.svg)
+![Rolewatch service architecture. Next.js uses WorkOS for sign-in and sends requests to FastAPI. The API and Python worker use PostgreSQL for runs, decisions, and checkpoints. The worker's adaptive search agent uses earlier Exa leads and application or skip feedback to revise queries. The worker verifies employer postings before LangGraph screening, which checks evidence and resumes after human review. FastAPI and the worker use the OpenAI API.](docs/rolewatch-flow.svg)
 
-The search agent chooses Exa queries and leads to inspect based on earlier results. FastAPI saves applications and skip reasons in PostgreSQL, and the agent records which saved decisions shape its later queries. A country-restriction skip, for example, can lead to a search for remote roles that explicitly hire in Brazil.
+The search agent uses job titles, excerpts, and lead status from earlier searches to choose its next Exa queries and decide which leads to inspect. It records which saved decisions shape a feedback-driven query. For example, skipping a role because it excludes Brazil can lead to a query for similar roles that explicitly hire there.
 
 LangGraph screening combines deterministic checks on structured posting facts with LLM interpretation. It validates quotes against the employer posting and checks cited facts against your profile. When it needs your judgment, it pauses for review and resumes the same assessment from a PostgreSQL checkpoint. [Architecture details](docs/ARCHITECTURE.md)
 
