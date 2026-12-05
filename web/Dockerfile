@@ -1,12 +1,13 @@
 # syntax=docker/dockerfile:1
-# CI seeds this stage with the runner's npm downloads.
+# CI supplies the runner's npm downloads as this build context.
 FROM scratch AS npm-downloads
 
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package*.json ./
-RUN --mount=type=cache,id=rolewatch-npm,target=/root/.npm/_cacache,from=npm-downloads \
-    npm ci --no-audit --prefer-offline
+COPY --from=npm-downloads / /root/.npm/_cacache/
+RUN npm ci --no-audit --prefer-offline \
+    && rm -rf /root/.npm/_cacache
 COPY . .
 RUN npm run build \
     && rm -rf .next/cache/turbopack \
