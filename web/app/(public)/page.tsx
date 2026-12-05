@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { openSignupEnabled, pilotEnabled, signupPath } from '../../lib/auth-mode';
 import {
   encodeJsonLd,
-  guidesPath,
   inviteRequestPath,
+  inviteSource,
   siteOrigin,
   withInviteSource,
 } from '../../lib/public-site';
@@ -53,7 +53,7 @@ export default async function Landing({
   const openSignup = openSignupEnabled();
   const registrationPath = signupPath('register');
   const destination = pilot && !session?.user ? '/sign-in' : '/inbox';
-  const { utm_source: source } = await searchParams;
+  const source = inviteSource((await searchParams).utm_source);
   const requestingInvite = destination === '/sign-in' && !openSignup;
   const matchesDestination = requestingInvite
     ? withInviteSource(inviteRequestPath, source)
@@ -112,9 +112,6 @@ export default async function Landing({
                   {openSignup ? 'Limited pilot places available.' : 'Invite-only during the pilot.'}
                 </p>
               )}
-              <div className="guide-languages">
-                <Link href={withInviteSource(guidesPath, source)}>Guides</Link>
-              </div>
             </div>
           </div>
         </section>
@@ -365,7 +362,7 @@ export default async function Landing({
           </a>
         </section>
       </main>
-      <PublicFooter />
+      <PublicFooter source={source} />
     </div>
   );
 }
