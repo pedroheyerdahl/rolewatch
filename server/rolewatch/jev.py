@@ -18,7 +18,7 @@ from .graph import (WORK_OPTIONS_RULES, Eligibility, EmployerFinding, PayFinding
                     RequirementConflict, RoleLevelFinding, ScreeningFindings, WorkOption,
                     apply_primary_work, apply_screening_findings, eligibility_result, facts_gate, mentions_skill,
                     posting_sources, result, screening_context)
-from .screening_facts import quoted_annual_maximum, quoted_pay_terms
+from .screening_facts import quoted_pay_terms
 from .source_http import build_request, read_response
 from .store import bind_workspace, db
 from .telemetry import failure_reason
@@ -299,14 +299,12 @@ def assess_posting(posting, profile, key):
     pay_options = {}
     if currency := criteria["pay_currency"]:
         description = posting["description"]
-        lines = set(description.splitlines())
+        lines = set(description.split("\n"))
         for name, quote in passages.items():
             if quote not in lines or not (pay_terms := quoted_pay_terms(quote, currency)):
                 continue
             amount, period, cadence = pay_terms
-            finding = PayFinding(quote=quote, maximum=amount, period=period, period_quote=cadence)
-            if quoted_annual_maximum(finding, description, currency) is not None:
-                pay_options[name] = finding
+            pay_options[name] = PayFinding(quote=quote, maximum=amount, period=period, period_quote=cadence)
     if pay_options:
         choice("applicable_pay", "Select the highest applicable fixed base salary or upper cap from these passages. "
                "Check which market the range covers. A range explicitly stated for residence_country applies to that market, "

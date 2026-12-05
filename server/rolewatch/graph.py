@@ -311,7 +311,7 @@ def work_option_evidence(option, sources, description):
     return None
 
 
-def eligibility_result(card, eligibility, criteria, sources, description):
+def eligibility_result(card, eligibility, criteria, sources, description, *, confirmed_location=None):
     residence = criteria.get("residence")
     arrangements = criteria.get("work_arrangements", [])
     options = [(option, proof) for option in eligibility.work_options
@@ -323,7 +323,9 @@ def eligibility_result(card, eligibility, criteria, sources, description):
     conflict_proofs = []
     universal_exclusion = next((proof for option, proof in options
                                 if option.arrangement is None and option.status == "excluded"), None)
-    if residence and (eligible := next((proof for option, proof in matching if option.status == "eligible"), None)):
+    if confirmed_location is not None:
+        remote, remote_proof = "eligible", confirmed_location.get("remote_evidence")
+    elif residence and (eligible := next((proof for option, proof in matching if option.status == "eligible"), None)):
         remote, remote_proof = "eligible", eligible
     elif residence and universal_exclusion:
         remote, remote_proof = "excluded", universal_exclusion
@@ -341,6 +343,8 @@ def eligibility_result(card, eligibility, criteria, sources, description):
     if remote_proof:
         data["remote_evidence"] = remote_proof
     work_location = grounded_work_location(eligibility.work_location, sources)
+    if not work_location and confirmed_location is not None:
+        work_location = confirmed_location.get("work_location")
     if work_location:
         data["work_location"] = work_location
 
@@ -367,7 +371,8 @@ def eligibility_result(card, eligibility, criteria, sources, description):
     if need_remote:
         uncertainties.append("Eligibility from your country of residence is unconfirmed." if residence
                              else "Set your country of residence to confirm location eligibility.")
-    if 0 < len(arrangements) < 3 and not matching and (not work_location or work_location["arrangement"] not in arrangements):
+    if (need_remote and 0 < len(arrangements) < 3 and not matching
+            and (not work_location or work_location["arrangement"] not in arrangements)):
         uncertainties.append("The posting does not confirm an option in your selected work arrangements.")
     if need_employer:
         uncertainties.append("The hiring employer’s home country is unconfirmed.")
@@ -744,7 +749,9 @@ def check_eligibility(state: State):
         if (need_remote or not previous) and (location := grounded_work_location(followup.work_location, sources)):
             if location["places"] or not previous:
                 eligibility.work_location = followup.work_location
-        updates["result"] = eligibility_result(state["assessment"], eligibility, criteria, sources, posting["description"])
+        confirmed_location = state["result"] if state["result"]["location_scope"] == "eligible" else None
+        updates["result"] = eligibility_result(state["assessment"], eligibility, criteria, sources, posting["description"],
+                                               confirmed_location=confirmed_location)
     except PaidUsageLimit:
         screening_issues.append("eligibility_followup_deferred")
     except (APIError, ValueError) as error:

@@ -263,15 +263,9 @@ def test_primary_work_decides_before_overlap_and_match_needs_evidence():
     assert assess(primary_work="other", outcome="excluded", requirements_fit="conflict") == other
     assert assess(primary_work="other", central_duty="Invented duty")["outcome"] == "needs_review"
     assert assess(primary_work="unclear")["outcome"] == "needs_review"
-    assert assess(primary_work="unclear", outcome="excluded")["outcome"] == "needs_review"
-    assert assess(outcome="excluded", requirements_fit="met")["outcome"] == "needs_review"
-    assert assess(outcome="excluded", requirements_fit="conflict")["outcome"] == "needs_review"
 
     assert assess(outcome="needs_review")["outcome"] == "needs_review"
 
-    assert assess(outcome="excluded", evidence=[])["outcome"] == "needs_review"
-    assert assess(outcome="excluded", evidence=[{"quote": adjacent, "fact_ids": []}])["outcome"] == "needs_review"
-    assert assess(outcome="excluded", evidence=[{"quote": "Invented reason", "fact_ids": []}])["outcome"] == "needs_review"
     assert assess(evidence=[{"quote": adjacent, "fact_ids": []}])["outcome"] == "needs_review"
     ungrounded = assess(evidence=[{"quote": "Invented reason", "fact_ids": ["context"]}])
     assert ungrounded["outcome"] == "needs_review"

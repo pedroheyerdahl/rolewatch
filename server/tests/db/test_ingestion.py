@@ -1440,6 +1440,7 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     azure = "Proficiency in using Azure Synapse Analytics is required."
     pay = "Analytics Engineer Level 2: USD 7,500 to USD 8,500 per month. Equity is available."
     mixed_pay = "Analytics Engineer Level 3: USD 8,000 to 9,000 GBP per month."
+    reversed_pay = "Analytics Engineer Level 1: USD 8,000 to 7,000 per month."
     unclear_hq = "We support customers based in the United States."
     profile = {"facts": ["private candidate evidence"], "languages": [],
                "missing_skills": ["Azure"],
@@ -1448,7 +1449,7 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
                             "employer_locations": ["BR"], "salary_minimum": 108000, "pay_currency": "USD",
                             "avoid": ["Platform operations"], "avoid_required_duties": ["on-call"]}}
     for name, evidence in {"remote-scope": f"{remote} {hybrid}", "mandatory-duty": on_call,
-                           "missing-skill": azure, "below-pay": f"{pay}\n{mixed_pay}", "unclear-hq": unclear_hq}.items():
+                           "missing-skill": azure, "below-pay": f"{pay}\n{mixed_pay}\n{reversed_pay}", "unclear-hq": unclear_hq}.items():
         posting = {**POSTING, "key": f"fixture:jev:{name}", "url": f"https://jobs.example.com/{name}",
                    "company": name, "description": f"{duty}\n{evidence}"}
         assert version_posting(conn, posting, profile, run_id)

@@ -221,8 +221,10 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
         assert output["result"]["remote_evidence"] == {"quote": quote, "source_url": url, "fact_ids": []}
 
 
-@pytest.mark.parametrize(("employer_country", "usable"), [("CA", True), ("BR", True), (None, True), ("BR", False)])
-def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, employer_country, usable):
+@pytest.mark.parametrize(("employer_country", "usable", "archived"), [
+    ("CA", True, False), ("BR", True, False), (None, True, False), ("BR", False, False), ("CA", True, True),
+])
+def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, employer_country, usable, archived):
     monkeypatch.setenv("EXA_API_KEY", "stub")
     posting = screening_postings()[0]
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "employer_locations": ["CA"]}}
@@ -249,8 +251,16 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
     }}, {"model_calls": 1, "input_tokens": 40, "output_tokens": 10}))
 
     workflow = graph.build_graph(MemorySaver())
-    output = workflow.invoke({"input": {"posting": posting, "profile": profile, "mode": "model"}},
-                             {"configurable": {"thread_id": "eligible"}})
+    inputs = {"input": {"posting": posting, "profile": profile, "mode": "model"}}
+    config = {"configurable": {"thread_id": "eligible"}}
+    if archived:
+        saved = workflow.invoke(inputs, config, interrupt_before=["check_eligibility"])
+        eligibility = saved["eligibility"]
+        remote_option, = eligibility.pop("work_options")
+        eligibility["remote"] = {key: remote_option[key] for key in ("status", "quote", "source")}
+        config = workflow.update_state(config, {"eligibility": eligibility})
+        inputs = None
+    output = workflow.invoke(inputs, config)
     assert calls == [{"need_remote": False, "need_employer": True, "employer_name": None, "work_arrangements": []}]
     confirmed_local = employer_country == "BR" and usable
     assert output["result"]["outcome"] == ("excluded" if confirmed_local else "needs_review")
@@ -260,6 +270,7 @@ def test_followup_resolves_missing_eligibility_or_keeps_the_match(monkeypatch, e
         assert not output["result"]["uncertainties"]
     else:
         assert output["result"]["uncertainties"] == ["The hiring employer’s home country is unconfirmed."]
+    assert output["result"]["location_scope"] == "eligible"
     assert output["result"]["remote_evidence"]["quote"] == remote
     assert (output["model_calls"], output["input_tokens"], output["output_tokens"]) == (2, 160, 40)
 
