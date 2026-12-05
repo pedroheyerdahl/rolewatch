@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from random import Random
 
 import pytest
 from fastapi.testclient import TestClient
@@ -127,9 +128,10 @@ def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, m
             store.ingest_posting(competing, other, profile, store.enqueue_run(competing, 'live'))
 
 
-def test_api_pool_reuses_connections_without_leaking_workspace(disposable_database):
+def test_api_pool_reuses_connections_without_leaking_workspace(disposable_database, monkeypatch):
     alice = new_workspace('user_alice')
     bob = new_workspace('user_bob')
+    monkeypatch.setenv('PGOPTIONS', '-c jit=on -c lock_timeout=500ms')
     with store.connection_pool() as pool, store.bind_connection_pool(pool):
         pool.wait()
         with store.bind_workspace(alice):
@@ -142,6 +144,8 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
         with store.db() as conn:
             assert conn.info.backend_pid == backend
             assert conn.execute("SELECT to_regclass('jobs') AS table").fetchone()['table'] is None
+            assert conn.execute("SHOW jit").fetchone() == {'jit': 'off'}
+            assert conn.execute("SHOW lock_timeout").fetchone() == {'lock_timeout': '500ms'}
 
 
 def test_worker_claims_screening_across_workspace_table_layouts(disposable_database, profile):
@@ -413,10 +417,12 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
         previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:8])  # Through v11.
         workspaces = {new_workspace(subject): subject for subject in ('user_alice', 'user_bob')}
     first, other = sorted(workspaces)
+    # A board's tracking parameter can exceed PostgreSQL's B-tree key limit.
+    url = 'https://job-boards.greenhouse.io/example/jobs/1234?tracking=' + Random(22).randbytes(2200).hex()
     with store.bind_workspace(first):
         insert_job('existing')
         with store.db() as conn:
-            conn.execute("UPDATE jobs SET posting = %s WHERE id = 'existing'", (
+            conn.execute("UPDATE jobs SET url = %s, posting = %s WHERE id = 'existing'", (url,
                 Jsonb({'location_scope': 'excluded', 'raw': {'first_published': '2025-01-07'}}),
             ))
             conn.execute("INSERT INTO assessments(version,job_id,state,input) VALUES ('v1','existing','error','{}')")
@@ -465,8 +471,9 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
             assert conn.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall() == [
                 {'version': version} for version in range(store.WORKSPACE_BASELINE_VERSION, store.workspace_schema_version() + 1)
             ]
-            assert conn.execute('SELECT posting_published, posting_location_scope FROM jobs').fetchall() == (
-                [{'posting_published': '2025-01-07', 'posting_location_scope': 'excluded'}] if workspace == first else []
+            assert conn.execute('SELECT url, posting_published, posting_location_scope FROM jobs').fetchall() == (
+                [{'url': url, 'posting_published': '2025-01-07', 'posting_location_scope': 'excluded'}]
+                if workspace == first else []
             )
             assert conn.execute('SELECT had_terminal_failure FROM assessments').fetchall() == (
                 [{'had_terminal_failure': True}] if workspace == first else []
