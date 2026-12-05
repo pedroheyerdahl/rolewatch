@@ -88,7 +88,9 @@ Set `OPENAI_API_KEY` for live screening or set `AI_GATEWAY_API_KEY` and add
 `--engine jev` for Jev. Both paths use the same panel. Each run caps provider
 attempts at 120 by default, including failed calls and confirmations. Use
 `--max-calls` to set a different cap. Results record the commit, model, policy,
-and panel digest. Rerun the baseline after changing the panel.
+and panel digest. When changing fixtures, pass the same revised panel to both
+runs using an absolute `--fixtures` path. The base revision needs to support
+the fixture replay command before it can produce a baseline.
 
 Review new false drops, missed confirmed conflicts, and changed evidence checks.
 Each exclusion fixture lists the evidence it must cite. Every evidence group

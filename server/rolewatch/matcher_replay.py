@@ -88,8 +88,8 @@ def replay(rows, *, profile=None, baseline=None, engine="live", max_calls=None):
     if engine == "jev":
         from .jev import assess_posting
 
-        key = os.getenv("AI_GATEWAY_API_KEY", "").strip()
-        if not key:
+        gateway_key = os.getenv("AI_GATEWAY_API_KEY", "").strip()
+        if not gateway_key:
             raise ValueError("Set AI_GATEWAY_API_KEY for a Jev fixture replay.")
     else:
         if not model_configured():
@@ -127,7 +127,7 @@ def replay(rows, *, profile=None, baseline=None, engine="live", max_calls=None):
             else:
                 restored_input = _restore_archived_pay(graph_input, saved_profile=profile is None)
                 if engine == "jev":
-                    output = {"result": assess_posting(restored_input["posting"], restored_input["profile"], key)}
+                    output = {"result": assess_posting(restored_input["posting"], restored_input["profile"], gateway_key)}
                 else:
                     output = graph.invoke({"input": restored_input}, {"callbacks": [usage]})
                 decision = decision_evidence(output.get("result"))
@@ -154,9 +154,9 @@ def replay(rows, *, profile=None, baseline=None, engine="live", max_calls=None):
             model_calls = 0
         # Both paths can observe the same response. The graph uses zero for unreported usage.
         tokens = {}
-        for key in ("input_tokens", "output_tokens"):
-            counted = max(sum(counts[key] for counts in reported), output.get(key, 0))
-            tokens[key] = counted if counted or reported or model_calls == 0 else None
+        for field in ("input_tokens", "output_tokens"):
+            counted = max(sum(counts[field] for counts in reported), output.get(field, 0))
+            tokens[field] = counted if counted or reported or model_calls == 0 else None
         results.append({**item, "current": decision["outcome"] if status == "ok" else "unavailable",
                         "result": decision, "status": status, "elapsed_ms": elapsed_ms,
                         "usage": {"model_calls": model_calls, **tokens}, "cost_usd": 0 if model_calls == 0 else None})

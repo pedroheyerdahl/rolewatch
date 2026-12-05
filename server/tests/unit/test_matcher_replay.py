@@ -214,14 +214,16 @@ def test_fixture_exclusions_require_the_right_evidence(monkeypatch, supported):
         assert score["verdict"] != "improved" and "evidence" in score["failures"][row["version"]]
 
 
-def test_checked_in_panel_can_use_jev_without_workspace_data(monkeypatch):
+def test_fixture_cli_reuses_the_gateway_key_until_the_call_cap(monkeypatch, capsys):
     from rolewatch import jev
 
-    _, rows = matcher_replay.fixture_panel(Path(__file__).parents[1] / "fixtures/screening_eval.json")
-    row = next(item for item in rows if item["version"] == "remote-geography-unresolved")
+    panel = Path(__file__).parents[1] / "fixtures/screening_eval.json"
+    monkeypatch.setattr("sys.argv", ["matcher_replay", "--fixtures", str(panel), "--engine", "jev", "--max-calls", "2"])
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture-key")
+    monkeypatch.setattr(matcher_replay, "db", lambda: pytest.fail("Fixture replay opened the database"))
 
     def respond(request, _timeout):
+        assert request.get_header("Authorization") == "Bearer fixture-key"
         questions = json.loads(request.data)["questions"]
         return json.dumps({"answers": {
             name: {"probability": 0.0} if question["type"] == "boolean" else {
@@ -231,7 +233,8 @@ def test_checked_in_panel_can_use_jev_without_workspace_data(monkeypatch):
         }})
 
     monkeypatch.setattr(jev, "read_response", respond)
-    decision, blocked = matcher_replay.replay([row, row], engine="jev", max_calls=1)
-    assert matcher_replay.fixture_score(decision) == {}
-    assert decision["model_attempts"] == 1
-    assert blocked["error"] == "call_budget_exhausted"
+    assert matcher_replay.main() == 2
+    report = json.loads(capsys.readouterr().out)
+    assert [item["status"] for item in report["items"][:2]] == ["ok", "ok"]
+    assert report["items"][2]["error"] == "call_budget_exhausted"
+    assert report["evaluation"]["model_attempts"] == 2
