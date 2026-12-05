@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { openSignupEnabled, pilotEnabled, signupPath } from '../../lib/auth-mode';
 import {
   encodeJsonLd,
+  guidesPath,
   inviteRequestPath,
-  remoteJobGuidePaths,
   siteOrigin,
   withInviteSource,
 } from '../../lib/public-site';
@@ -112,17 +112,9 @@ export default async function Landing({
                   {openSignup ? 'Limited pilot places available.' : 'Invite-only during the pilot.'}
                 </p>
               )}
-              <nav className="guide-languages" aria-label="Remote job search guides">
-                <Link href={withInviteSource(remoteJobGuidePaths.en, source)}>
-                  Remote job search guide
-                </Link>
-                <Link href={withInviteSource(remoteJobGuidePaths['pt-BR'], source)} lang="pt-BR">
-                  Guia em português
-                </Link>
-                <Link href={withInviteSource(remoteJobGuidePaths.es, source)} lang="es">
-                  Guía en español
-                </Link>
-              </nav>
+              <div className="guide-languages">
+                <Link href={withInviteSource(guidesPath, source)}>Guides</Link>
+              </div>
             </div>
           </div>
         </section>

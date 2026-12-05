@@ -330,26 +330,34 @@ textarea {
 .guide-languages [aria-current='page'] {
   font-weight: 600;
 }
-.remote-job-guide .guide-languages {
+.guide-article header .guide-languages {
   margin-bottom: 12px;
 }
-.remote-job-guide .guide-meta {
+.guide-article .guide-meta {
   color: var(--muted);
   font-size: var(--text-control);
 }
-.remote-job-guide table {
+.guide-body :is(h2, h3) {
+  margin-top: 32px;
+}
+.guide-body :is(ul, ol) {
+  padding-inline-start: 1.5em;
+  line-height: 1.65;
+}
+.guide-body table {
   width: 100%;
   margin-block: 12px 8px;
   border-collapse: collapse;
   line-height: 1.55;
 }
-.remote-job-guide :is(th, td) {
+.guide-body :is(th, td) {
   padding-block: 10px;
   border-bottom: 1px solid var(--line);
   text-align: start;
   vertical-align: top;
+  overflow-wrap: anywhere;
 }
-.remote-job-guide th:first-child {
+.guide-body :is(th, td):first-child {
   padding-inline-end: 16px;
 }
 .search-activity::before,

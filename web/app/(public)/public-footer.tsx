@@ -1,11 +1,12 @@
 import Link from 'next/link';
+import { withInviteSource } from '../../lib/public-site';
 
 export const rolewatchRepository = 'https://github.com/pedroheyerdahl/rolewatch';
 
-export function PublicFooter() {
+export function PublicFooter({ source }: { source?: string }) {
   return (
     <footer className="public-footer">
-      <Link className="footer-wordmark" href="/">
+      <Link className="footer-wordmark" href={withInviteSource('/', source)}>
         Rolewatch
       </Link>
       <nav aria-label="Footer">

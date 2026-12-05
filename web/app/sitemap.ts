@@ -1,8 +1,12 @@
 import type { MetadataRoute } from 'next';
-import { remoteJobGuidePaths, siteOrigin } from '../lib/public-site';
+import { readGuideTopics } from '../lib/guides';
+import { guidesPath, siteOrigin } from '../lib/public-site';
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return ['/', ...Object.values(remoteJobGuidePaths)].map((path) => ({
+  const editionPaths = readGuideTopics().flatMap(({ editions }) =>
+    editions.map(({ path }) => path),
+  );
+  return ['/', guidesPath, ...editionPaths].map((path) => ({
     url: `${siteOrigin}${path}`,
   }));
 }

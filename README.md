@@ -34,3 +34,5 @@ Next.js and FastAPI serve the app. A Python worker runs discovery and LangGraph 
 ## Develop and verify
 
 [Local setup and tests](docs/DEVELOPMENT.md) · [Deployment and operations](docs/OPERATIONS.md)
+
+[Publish a guide](docs/GUIDES.md)
