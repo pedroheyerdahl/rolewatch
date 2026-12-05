@@ -352,7 +352,7 @@ def _record_failures(receipt, failures):
                    category=category or (categories.pop() if len(categories) == 1 else "failed"))
 
 
-def search_feedback(conn):
+def search_feedback(conn, *, has_employer_locations: bool):
     return conn.execute(f"""
         WITH undone_events AS MATERIALIZED ({UNDONE_DECISION_EVENTS}), effective AS (
             SELECT j.id AS job_id, j.current_version, j.status AS current_status, e.*
@@ -381,6 +381,7 @@ def search_feedback(conn):
             ) f ON f.reason IS NOT NULL
             WHERE e.current_status='Decided not to apply' AND e.status=e.current_status
               AND f.created_at>=now()-interval '90 days'
+              AND (%(has_employer_locations)s OR f.reason <> 'employer-location-mismatch')
             ORDER BY f.created_at DESC, f.id DESC LIMIT 4
         ), examples AS (
             SELECT * FROM applications UNION ALL SELECT * FROM skips
@@ -394,7 +395,8 @@ def search_feedback(conn):
         LEFT JOIN assessments a ON a.version=f.version AND a.job_id=j.id
         ORDER BY f.id
     """, {"closed": list(CLOSED_APPLICATION_STATUSES), "stages": list(APPLICATION_STAGES),
-          "applied": list(APPLIED_STATUSES), "reasons": Jsonb(_SKIP_REASON_CATEGORIES)}).fetchall()
+          "applied": list(APPLIED_STATUSES), "reasons": Jsonb(_SKIP_REASON_CATEGORIES),
+          "has_employer_locations": has_employer_locations}).fetchall()
 
 
 def run_search_agent(run_id, receipts):
@@ -403,7 +405,10 @@ def run_search_agent(run_id, receipts):
     with db() as conn:
         check_run_cancelled(conn, run_id)
         brief = criteria_from(profile_data(conn))
-        feedback = step_receipts[0].get("decision_examples", []) if step_receipts else search_feedback(conn)
+        if step_receipts:
+            feedback = step_receipts[0].get("decision_examples", [])
+        else:
+            feedback = search_feedback(conn, has_employer_locations=bool(brief["employer_locations"]))
     residence = brief["residence"]
     brief = {k: brief[k] for k in (*WORK_BRIEF_FIELDS, "target_levels", "employer_locations", "employment_types",
                                   "excluded_posting_languages", "exclude_local_payroll", "work_arrangements")}

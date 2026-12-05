@@ -473,11 +473,26 @@ def test_feedback_filters_private_and_duplicate_reasons_before_the_limit(api_cli
     conn.execute("""UPDATE jobs SET posting=posting || '{"tracker_import":true}' WHERE title='Imported tracker role'""")
     assert api_client.put(f"{imported}/application", json={"status": "Submitted"}).status_code == 200
 
-    assert {item["title"]: item["reason"] for item in discovery.search_feedback(conn)} == {
+    feedback = discovery.search_feedback(conn, has_employer_locations=False)
+    assert {item["title"]: item["reason"] for item in feedback} == {
         "Role 0": "country-restriction", "Role 1": "not-remote", "Role 2": "target-level-mismatch",
     }
     assert conn.execute("SELECT reason FROM decision_feedback WHERE reason=%s",
                         ("Private fixture note",)).fetchone() == {"reason": "Private fixture note"}
+
+
+def test_employer_location_skips_leave_room_for_other_feedback_without_preferences(search_stack, conn):
+    client, calls = search_stack
+    run = start_search(client, conn)
+    reasons = ["country-restriction", *(["employer-location-mismatch"] * 4)]
+    for i, reason in enumerate(reasons):
+        path, version = _feedback_job(conn, run["id"], f"reason-{i}", f"Role {i}")
+        assert client.post(f"{path}/skip", json={"version": version, "reason": reason}).status_code == 200
+
+    worker.process_run(run)
+
+    feedback = next(step["feedback_examples"] for step in calls["steps"] if "feedback_examples" in step)
+    assert [item["reason"] for item in feedback] == ["country-restriction"]
 
 
 def test_feedback_restores_the_effective_decision_after_undo(api_client, conn):
@@ -501,7 +516,8 @@ def test_feedback_restores_the_effective_decision_after_undo(api_client, conn):
         "version": version, "decision_id": restored,
     }).status_code == 200
 
-    assert [item["id"] for item in discovery.search_feedback(conn)] == [f"application:{submitted}"]
+    feedback = discovery.search_feedback(conn, has_employer_locations=False)
+    assert [item["id"] for item in feedback] == [f"application:{submitted}"]
 
 
 @pytest.mark.parametrize(("backlog", "backlog_step", "opening", "opening_step"), [
