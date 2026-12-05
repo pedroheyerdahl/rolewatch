@@ -5,6 +5,7 @@ const paths = {
   logout: 'M11 4H4v16h7m-1-8h11m-4-4 4 4-4 4',
   chevronDown: 'm6 9 6 6 6-6',
   menu: 'M4 6h16M4 12h16M4 18h16',
+  close: 'm6 6 12 12M18 6 6 18',
   collapseSidebar: 'M3 5h18v14H3zM9 5v14m7-10-3 3 3 3',
   expandSidebar: 'M3 5h18v14H3zM9 5v14m4-10 3 3-3 3',
   search: 'M21 21l-4.35-4.35M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z',

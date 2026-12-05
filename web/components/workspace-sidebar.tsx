@@ -37,6 +37,7 @@ export function WorkspaceSidebar({
   signOutAction?: () => Promise<void>;
 }) {
   const [collapsed, setCollapsed] = useState(false);
+  const [mobile, setMobile] = useState(false);
   const drawer = useRef<HTMLDialogElement>(null);
   const toggleLabel = collapsed ? 'Expand navigation' : 'Collapse navigation';
 
@@ -58,8 +59,20 @@ export function WorkspaceSidebar({
 
   useEffect(() => {
     const closeDrawer = () => drawer.current?.close();
+    const viewport = window.matchMedia('(max-width: 760px)');
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Read the viewport after hydration.
+    setMobile(viewport.matches);
+    function updateViewport(event: MediaQueryListEvent) {
+      if (!event.matches) closeDrawer();
+      setMobile(event.matches);
+    }
+
+    viewport.addEventListener('change', updateViewport);
     window.addEventListener('popstate', closeDrawer);
-    return () => window.removeEventListener('popstate', closeDrawer);
+    return () => {
+      viewport.removeEventListener('change', updateViewport);
+      window.removeEventListener('popstate', closeDrawer);
+    };
   }, []);
 
   const items: NavigationItem[] = [
@@ -147,7 +160,8 @@ export function WorkspaceSidebar({
       {navigation()}
       <button
         type="button"
-        className="quiet workspace-menu-trigger"
+        className="icon-button workspace-menu-trigger"
+        aria-label="Menu"
         aria-haspopup="dialog"
         aria-controls="workspace-menu"
         onClick={(event) => {
@@ -156,9 +170,8 @@ export function WorkspaceSidebar({
         }}
       >
         <WorkspaceIcon name="menu" />
-        Menu
       </button>
-      <AccountMenu account={account} signOutAction={signOutAction} />
+      {!mobile && <AccountMenu account={account} signOutAction={signOutAction} />}
       <dialog
         ref={drawer}
         id="workspace-menu"
@@ -177,7 +190,7 @@ export function WorkspaceSidebar({
               aria-label="Close menu"
               onClick={() => drawer.current?.close()}
             >
-              ×
+              <WorkspaceIcon name="close" />
             </button>
           </header>
           {/* eslint-disable-next-line react-hooks/refs -- The ref is read only when a link invokes the navigation callback. */}
@@ -185,6 +198,7 @@ export function WorkspaceSidebar({
             drawer.current?.close();
             window.scrollTo(0, 0);
           })}
+          {mobile && <AccountMenu inDrawer account={account} signOutAction={signOutAction} />}
         </div>
       </dialog>
     </aside>

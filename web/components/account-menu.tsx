@@ -14,9 +14,11 @@ export type WorkspaceAccount = {
 export function AccountMenu({
   account,
   signOutAction,
+  inDrawer = false,
 }: {
   account?: WorkspaceAccount;
   signOutAction?: () => Promise<void>;
+  inDrawer?: boolean;
 }) {
   const [appearance, setAppearance] = useState<Appearance>('system');
   const label = account?.name ?? 'Account';
@@ -48,77 +50,101 @@ export function AccountMenu({
     }
   }
 
+  const avatar = (
+    <span className="account-avatar" aria-hidden="true">
+      {initials || <WorkspaceIcon name="person" />}
+      {account?.photoUrl && (
+        // eslint-disable-next-line @next/next/no-img-element -- Load the identity provider's avatar directly with no referrer.
+        <img
+          src={account.photoUrl}
+          alt=""
+          referrerPolicy="no-referrer"
+          onError={(event) => {
+            event.currentTarget.hidden = true;
+          }}
+        />
+      )}
+    </span>
+  );
+  const identity = (
+    <div className="account-identity">
+      <strong>{label}</strong>
+      {account ? (
+        account.email !== label && <small>{account.email}</small>
+      ) : (
+        <small>Local workspace</small>
+      )}
+    </div>
+  );
+  const actions = (
+    <>
+      <Popup className="account-theme">
+        <summary className="account-item">
+          <WorkspaceIcon name="theme" />
+          Theme
+          <span className="account-theme-value">{themeLabel}</span>
+          <span className="account-theme-chevron">
+            <WorkspaceIcon name="chevronDown" />
+          </span>
+        </summary>
+        <fieldset className="theme-options">
+          <legend className="sr-only">Theme</legend>
+          {appearanceModes.map(({ value, label }) => (
+            <label key={value}>
+              <input
+                type="radio"
+                name="workspace-appearance"
+                value={value}
+                checked={appearance === value}
+                onChange={() => changeAppearance(value)}
+              />
+              <span>{label}</span>
+            </label>
+          ))}
+        </fieldset>
+      </Popup>
+      <a className="account-item" href="/contact" target="_blank" rel="noreferrer">
+        <WorkspaceIcon name="info" />
+        Contact support<span className="sr-only"> (opens in a new tab)</span>
+      </a>
+      <form className="account-sign-out" action={signOutAction}>
+        <button
+          type="submit"
+          className="account-item"
+          disabled={!signOutAction}
+          title={signOutAction ? undefined : 'The local workspace has no sign-in session'}
+        >
+          <WorkspaceIcon name="logout" />
+          Log out
+        </button>
+      </form>
+    </>
+  );
+
+  if (inDrawer) {
+    return (
+      <section className="drawer-account" aria-label="Account">
+        <div className="drawer-account-profile">
+          {avatar}
+          {identity}
+        </div>
+        {actions}
+      </section>
+    );
+  }
+
   return (
     <Popup className="account-menu">
       <summary aria-label={account ? `${account.name}, account menu` : 'Account menu'}>
-        <span className="account-avatar" aria-hidden="true">
-          {initials || <WorkspaceIcon name="person" />}
-          {account?.photoUrl && (
-            // eslint-disable-next-line @next/next/no-img-element -- Load the identity provider's avatar directly with no referrer.
-            <img
-              src={account.photoUrl}
-              alt=""
-              referrerPolicy="no-referrer"
-              onError={(event) => {
-                event.currentTarget.hidden = true;
-              }}
-            />
-          )}
-        </span>
+        {avatar}
         <span className="account-trigger-name">{label}</span>
         <span className="account-trigger-chevron">
           <WorkspaceIcon name="chevronDown" />
         </span>
       </summary>
       <div className="popup-panel account-panel">
-        <div className="account-identity">
-          <strong>{label}</strong>
-          {account ? (
-            account.email !== label && <small>{account.email}</small>
-          ) : (
-            <small>Local workspace</small>
-          )}
-        </div>
-        <Popup className="account-theme">
-          <summary className="account-item">
-            <WorkspaceIcon name="theme" />
-            Theme
-            <span className="account-theme-value">{themeLabel}</span>
-            <span className="account-theme-chevron">
-              <WorkspaceIcon name="chevronDown" />
-            </span>
-          </summary>
-          <fieldset className="theme-options">
-            <legend className="sr-only">Theme</legend>
-            {appearanceModes.map(({ value, label }) => (
-              <label key={value}>
-                <input
-                  type="radio"
-                  name="workspace-appearance"
-                  value={value}
-                  checked={appearance === value}
-                  onChange={() => changeAppearance(value)}
-                />
-                <span>{label}</span>
-              </label>
-            ))}
-          </fieldset>
-        </Popup>
-        <a className="account-item" href="/contact" target="_blank" rel="noreferrer">
-          <WorkspaceIcon name="info" />
-          Contact support<span className="sr-only"> (opens in a new tab)</span>
-        </a>
-        <form className="account-sign-out" action={signOutAction}>
-          <button
-            type="submit"
-            className="account-item"
-            disabled={!signOutAction}
-            title={signOutAction ? undefined : 'The local workspace has no sign-in session'}
-          >
-            <WorkspaceIcon name="logout" />
-            Log out
-          </button>
-        </form>
+        {identity}
+        {actions}
       </div>
     </Popup>
   );

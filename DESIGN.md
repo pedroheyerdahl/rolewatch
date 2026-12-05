@@ -12,7 +12,7 @@ it. See [product context](PRODUCT.md) for the audience and workflow.
 | [Search runs](web/components/search-runs.tsx) | Show queued, collecting, screening, and paused runs under Active, followed by finished runs under Recent runs. Use compact rows with a state icon, neutral status label, run type, and time. Show provider billing issues in the row summary. Active rows start open so controls are visible. Expanded rows show screening outcomes, collection steps, and source issues grouped by category. |
 | [First search](web/components/first-search.tsx) | Show one setup action at a time and keep progress in view. Reuse résumé import and manual profile entry. Ask for target work and residence in guided Search preferences. Let users set pay preferences there if they want. Show progress in the inbox and let users retry an incomplete search. |
 | [Settings](web/components/workspace.tsx) | Keep Profile, Search preferences, and Schedule distinct. Make imported or suggested values editable and show when changes are saved. |
-| [Account](web/components/account-menu.tsx) | Use the avatar for Theme and Log out. Keep the theme choice per browser and follow the system by default. |
+| [Account](web/components/account-menu.tsx) | Open account controls from the avatar on desktop. On phones, show the avatar and account controls at the bottom of the navigation drawer. Keep the theme choice per browser and follow the system by default. |
 
 ## Style defaults
 
@@ -28,9 +28,9 @@ keep location and pay visible in the list at desktop and phone widths. On a
 phone, open details as a separate step and return focus to the selected row
 when details close.
 
-On phones, keep the logo, Menu, and Account in one header row. Open the
-workspace destinations in a drawer with the current page and queue counts
-visible. Close the drawer when navigating with Back or Forward.
+On phones, put the logo on the left and an icon-only menu button on the right.
+Open the drawer from the right with the current page and queue counts visible.
+Close the drawer when navigating with Back or Forward.
 
 Use DM Sans for interface text, the wordmark, and job titles. Set queue
 titles at 16px semibold and the selected title at 24–34px bold. Let long

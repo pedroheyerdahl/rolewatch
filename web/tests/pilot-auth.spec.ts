@@ -300,8 +300,12 @@ test('an existing user can sign in with email and return to sign-in after logout
   await password.fill('Fixture password 74!');
   await submit.click();
   await expect(page).toHaveURL('/inbox');
-  await page.getByLabel(/account menu/i).click();
-  await page.getByRole('button', { name: 'Log out' }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  const account = page.getByRole('dialog', { name: 'Menu' }).getByRole('region', {
+    name: 'Account',
+  });
+  await expect(account.getByText('pilot@example.test')).toBeVisible();
+  await account.getByRole('button', { name: 'Log out' }).click();
   await expect(page).toHaveURL('/sign-in');
   await expect(page.getByRole('link', { name: 'Continue with email' })).toBeVisible();
 });

@@ -6,13 +6,24 @@ test('the account menu saves an appearance override and can follow the system ag
   await page.setViewportSize({ width: 320, height: 720 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/inbox');
-  const account = page.locator('.account-menu > summary');
-  const theme = page.locator('.account-theme > summary');
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  const drawer = page.getByRole('dialog', { name: 'Menu' });
+  const account = drawer.getByRole('region', { name: 'Account' });
+  const theme = account.locator('.account-theme > summary');
   const root = page.locator('html');
-  await expect(account).toHaveAccessibleName(/account menu$/i);
+  await expect(menu).toHaveText('');
+  await expect(menu).toHaveCSS('min-width', '44px');
+  const brand = page.getByRole('link', { name: 'Rolewatch', exact: true });
+  expect((await menu.boundingBox())!.x).toBeGreaterThan((await brand.boundingBox())!.x);
+  await expect(page.getByLabel(/account menu$/i)).toBeHidden();
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 16, 18)');
 
-  await account.press('Enter');
+  await menu.press('Enter');
+  await expect(drawer).toHaveCSS('right', '0px');
+  await drawer.getByRole('button', { name: 'Close menu' }).click();
+  await expect(menu).toBeFocused();
+  await menu.press('Enter');
+  await expect(account.getByText('Local workspace')).toBeVisible();
   const light = page.getByRole('radio', { name: 'Light' });
   await expect(theme).toHaveCSS('min-height', '44px');
   await expect(page.getByRole('button', { name: 'Log out' })).toHaveCSS('min-height', '44px');
@@ -28,7 +39,7 @@ test('the account menu saves an appearance override and can follow the system ag
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await page.reload();
   await expect(root).toHaveAttribute('data-appearance', 'light');
-  await account.click();
+  await menu.click();
   await theme.click();
   await expect(light).toBeChecked();
   await page.getByRole('radio', { name: 'System' }).check();
