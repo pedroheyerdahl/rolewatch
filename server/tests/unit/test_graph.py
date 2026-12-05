@@ -12,6 +12,7 @@ from rolewatch.graph import facts_gate
 from rolewatch.paid_usage import PaidUsageLimit
 from rolewatch.boards import posting_employment
 from rolewatch.screening_facts import quoted_annual_maximum
+from rolewatch.telemetry import LIFETIME_BUDGET_ERROR
 
 
 @pytest.fixture
@@ -297,6 +298,8 @@ def test_model_evidence_matches_across_case_and_whitespace_and_drops_bad_citatio
     ({"quote": "Clinical data experience is required.", "fact_ids": ["context"]}, False, False, "needs_review"),
     ({"quote": "Clinical data experience is required.", "fact_ids": ["context"]}, False, True, "needs_review"),
     ({"quote": "Clinical data experience is required.", "fact_ids": ["context"]}, True, False, "excluded"),
+    pytest.param({"quote": "Clinical data experience is required.", "fact_ids": ["context"]}, None, False,
+                 "needs_review", id="lifetime-cap-during-confirmation"),
 ])
 def test_profile_exclusion_requires_verified_mandatory_conflict(monkeypatch, postings, finding, confirm, known_missing, expected):
     import json
@@ -314,12 +317,21 @@ def test_profile_exclusion_requires_verified_mandatory_conflict(monkeypatch, pos
     ), conflict_confirmed=confirm)
     monkeypatch.setattr(graph, "structured_model", create_model)
     monkeypatch.setattr(graph, "exa_configured", lambda: False)
-    result = graph.build_graph().invoke({"input": {"posting": posting, "profile": profile}})["result"]
+    if confirm is None:
+        def guard():
+            if seen:
+                raise PaidUsageLimit("Lifetime budget reached", None, reason=LIFETIME_BUDGET_ERROR)
+
+        monkeypatch.setattr(graph, "screening_call_guard", ContextVar("screening_call_guard", default=guard))
+    output = graph.build_graph().invoke({"input": {"posting": posting, "profile": profile}})
+    result = output["result"]
 
     assert result["outcome"] == expected
     valid = finding == {"quote": requirement, "fact_ids": ["context"]}
-    assert len(seen) == (2 if valid else 1)
-    if valid and not known_missing:
+    assert len(seen) == (2 if valid and confirm is not None else 1)
+    if confirm is None:
+        assert output["screening_issues"] == [LIFETIME_BUDGET_ERROR]
+    elif valid and not known_missing:
         verification = json.loads(seen[1][1][1])
         assert verification["quote"] == requirement
         assert verification["profile_facts"] == [fact]
