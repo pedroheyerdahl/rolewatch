@@ -48,6 +48,7 @@ export type Fact = { id: string; text: string };
 export type JobDetail = JobRow & {
   application_event_id?: number | null;
   posting_url: string | null;
+  alternate_postings?: { id: string; title: string; location: string | null }[];
   version: string;
   description: string;
   hq_evidence: string | null;

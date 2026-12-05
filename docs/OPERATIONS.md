@@ -229,6 +229,12 @@ deferrals are picked up by the backfill. Start the updated worker after the upgr
 If migration 19 reports pending legacy pay assessments, let the previous worker
 finish them before retrying.
 
+Version 21 groups saved ads whose descriptions and hiring terms match. Ads
+with edited descriptions can group after screening verifies the equivalent
+content. The migration preserves posting IDs and application history. After
+deployment, full searches queue older inbox assessments for the revised
+comparison and preference checks through the ordinary screening budget.
+
 Append migrations to `WORKSPACE_MIGRATIONS` in `store.py` and keep applied files
 intact. Test upgrades with saved data. Coordinate reader and writer upgrades
 before removing tables, columns, or values.

@@ -11,7 +11,9 @@ from rolewatch import screening_runs
 from rolewatch import discovery_leads, worker
 from rolewatch.boards import ats_lead, posting_key, workday
 from rolewatch.migrations import schema_v17
-from rolewatch.store import digest, enqueue_run, ingest_posting, posting_id, record_presence, record_status, version_posting
+from rolewatch.store import (
+    digest, enqueue_run, ingest_posting, posting_id, record_presence, record_status, review_fingerprint, version_posting,
+)
 
 from tests.search_fixtures import POSTING, verify_discovery_leads
 
@@ -308,6 +310,11 @@ def test_tracked_application_waits_for_all_known_listings_to_close(search_stack,
     conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (prior,))
     screening_runs.recover_work(conn)
 
+    if same_board:
+        # A complete refresh can link a replacement. A detail-only lookup can then confirm it.
+        assert ingest_posting(conn, alternate, profile, prior, listed_urls={alternate["url"]}) == (
+            job_id, False, "tracked",
+        )
     alternate_state = "known"
 
     def collect(board, *, exact_urls=()):
@@ -401,6 +408,53 @@ def test_location_formatting_reuses_the_assessment_but_eligibility_changes_reope
     assert conn.execute("SELECT posting->>'location' AS name FROM jobs WHERE id=%s",
                         (job_id,)).fetchone()["name"] == visible["location"]
     assert version_posting(conn, {**visible, "location": "Remote", "location_scope": "unknown"}, profile, run_id)
+
+
+def test_board_team_change_updates_review_group_without_rescreening(conn, profile):
+    posting = {**repost_fixture(), "url": "https://jobs.lever.co/example/first",
+               "raw": {"categories": {"team": "Platform"}}}
+    run = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, profile, run)
+    job_id = posting_id(posting)
+    conn.execute("UPDATE assessments SET state='complete' WHERE job_id=%s", (job_id,))
+    revised = {**posting, "raw": {"categories": {"team": "Governance"}}}
+    assert not version_posting(conn, revised, profile, run)
+    saved = conn.execute("SELECT review_fingerprint,posting FROM jobs WHERE id=%s", (job_id,)).fetchone()
+    assert saved["posting"]["raw"]["categories"]["team"] == "Governance"
+    assert saved["review_fingerprint"] == review_fingerprint(saved["posting"])
+
+
+@pytest.mark.parametrize("previous_state", ["queued", "cancelled", "error"])
+def test_profile_edit_carries_a_grounded_preference_conflict_until_the_posting_changes(conn, profile, previous_state):
+    from psycopg.types.json import Jsonb
+
+    quote = "This role requires experience running Cloud Platform pipelines."
+    posting = {**POSTING, "description": quote}
+    profile = {**profile, "missing_skills": ["Cloud Platform"]}
+    run = enqueue_run(conn, "search")
+    assert version_posting(conn, posting, profile, run)
+    job_id = posting_id(posting)
+    conflict = {"kind": "missing_skill", "preference": "Cloud Platform", "quote": quote}
+    conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s",
+                 (Jsonb({"outcome": "excluded", "exclusion_basis": "profile", "preference_conflict": conflict}), job_id))
+
+    refresh = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, {**profile, "languages": ["english"]}, refresh)
+    assert conn.execute("SELECT input->'preference_conflict' AS conflict FROM assessments WHERE run_id=%s",
+                        (refresh,)).fetchone()["conflict"] == conflict
+    if previous_state == "cancelled":
+        screening_runs.cancel_run(conn, refresh)
+    elif previous_state == "error":
+        conn.execute("UPDATE assessments SET state='error' WHERE run_id=%s", (refresh,))
+    refresh = enqueue_run(conn, "live")
+    assert version_posting(conn, posting, {**profile, "languages": ["english", "spanish"]}, refresh)
+    assert conn.execute("""SELECT a.input->'preference_conflict' AS conflict
+                           FROM assessments a JOIN jobs j ON j.current_version=a.version WHERE j.id=%s""",
+                        (job_id,)).fetchone()["conflict"] == conflict
+    assert version_posting(conn, {**posting, "description": "Cloud Platform experience is optional."}, profile, refresh)
+    assert conn.execute("""SELECT a.input->'preference_conflict' AS conflict
+                           FROM assessments a JOIN jobs j ON j.current_version=a.version WHERE j.id=%s""",
+                        (job_id,)).fetchone()["conflict"] is None
 
 
 def test_screened_out_opening_keeps_its_queue_until_reassessment_finishes(api_client, monkeypatch, conn, profile):
@@ -725,11 +779,11 @@ def test_reposts_share_application_history_only_when_terms_match(conn, profile, 
     job_id, queued, _ = ingest_posting(conn, main, profile, run)
     assert queued
     record_status(conn, job_id, status)
-    assert ingest_posting(conn, duplicate, profile, run) == (job_id, False, "tracked")
+    assert ingest_posting(conn, duplicate, profile, run, listed_urls={duplicate["url"]}) == (job_id, False, "tracked")
     changed = {**duplicate, "key": "repost-different", "url": "https://jobs.ashbyhq.com/repostfixture/different",
                field: {**duplicate[field], **change}}
     other = posting_id(changed)
-    assert ingest_posting(conn, changed, profile, run) == (other, True, "verified")
+    assert ingest_posting(conn, changed, profile, run, listed_urls={changed["url"]}) == (other, True, "verified")
     rows = conn.execute("SELECT id, status FROM jobs WHERE id = ANY(%s)", ([job_id, other],))
     assert {row["id"]: row["status"] for row in rows} == {job_id: status, other: "Not applied yet"}
 
@@ -743,7 +797,7 @@ def test_teamtailor_reposts_with_different_locations_stay_separate(search_stack,
         posting = {**repost_fixture(), "key": f"teamtailor:regionalfixture:{req}", "location": location,
                    "url": f"https://regionalfixture.teamtailor.com/jobs/{req}-data-engineer",
                    "raw": {"screening_locations": [], "place_labels": [location], "workplaceType": "Remote"}}
-        jobs.append(ingest_posting(conn, posting, profile_data(conn), run)[0])
+        jobs.append(ingest_posting(conn, posting, profile_data(conn), run, listed_urls={posting["url"]})[0])
     assert len(set(jobs)) == 2
 
 
@@ -780,15 +834,16 @@ def test_expired_repost_link_does_not_hide_live_replacement(search_stack, monkey
         worker.process_run(run)
 
     verify_discovery_leads(conn, original["url"])
-    assert conn.execute("""SELECT j.url,j.posting->>'application_url' AS apply_url,s.on_board
-                           FROM jobs j JOIN job_sources s ON s.job_id=j.id
-                           WHERE j.id=%s AND s.source_id=%s""", (job_id, board["id"])).fetchone() == {
-        "url": replacement["url"], "apply_url": replacement["application_url"], "on_board": True,
-    }
+    visible, = conn.execute("""SELECT j.id,j.url,j.posting->>'application_url' AS apply_url
+                               FROM jobs j JOIN job_sources s ON s.job_id=j.id
+                               WHERE s.source_id=%s AND s.on_board""", (board["id"],)).fetchall()
+    # Per-requisition verification can confirm each link but cannot infer a replacement.
+    expected_id = posting_id(replacement) if kind == "teamtailor" else job_id
+    assert visible == {"id": expected_id, "url": replacement["url"], "apply_url": replacement["application_url"]}
     monkeypatch.setattr(discovery_leads, "collect", lambda _board, **_kwargs: [])
     verify_discovery_leads(conn, replacement["url"])
     assert not conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s AND source_id=%s",
-                            (job_id, board["id"])).fetchone()["on_board"]
+                            (expected_id, board["id"])).fetchone()["on_board"]
 
 
 def test_shared_application_link_preserves_copies_with_saved_decisions(conn, profile):

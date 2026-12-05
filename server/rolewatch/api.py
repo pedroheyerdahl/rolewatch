@@ -302,6 +302,41 @@ WORK_LOCATION_JOIN = """
         CASE WHEN cardinality(posted.names)=0 THEN saved.finding#>>ARRAY['evidence','quote'] END AS evidence
     ) work_location
 """
+# Keep inferred equivalents together only in review. A decision keeps its original job ID.
+def review_ads(*, same_fingerprint=False):
+    terms = "split_part(j.review_fingerprint,':',1)"
+    candidates = f"AND {terms}=%(terms)s" if same_fingerprint else f"""
+        AND {terms} IN (
+            SELECT split_part(review_fingerprint,':',1) FROM jobs
+            WHERE duplicate_of IS NULL AND review_fingerprint IS NOT NULL
+            GROUP BY 1 HAVING count(*)>1
+        )
+    """
+    return f"""
+    SELECT *, bool_and(undecided) OVER (PARTITION BY group_key) AS in_review
+    FROM (
+        SELECT j.id, j.url, j.status='Not applied yet' AS undecided,
+               CASE WHEN j.restore_override IS NULL AND j.review_fingerprint IS NOT NULL
+                         AND geo.mode IS NOT NULL AND cardinality(geo.names)>0
+                    THEN jsonb_build_array(split_part(j.review_fingerprint,':',1),
+                        COALESCE(min(CASE WHEN a.result->>'compared_posting'=j.review_fingerprint
+                                          THEN a.result->>'review_content' END)
+                            OVER (PARTITION BY split_part(j.review_fingerprint,':',1),
+                                               split_part(j.review_fingerprint,':',2)),
+                            split_part(j.review_fingerprint,':',2)), geo.mode,
+                        ARRAY(SELECT DISTINCT lower(name) FROM unnest(geo.names) AS name ORDER BY lower(name)),
+                        CASE WHEN geo.mode<>'Remote' THEN j.posting->>'location_evidence' END,
+                        {LOCATION_SCOPE})::text
+                    ELSE j.id END AS group_key
+        {JOBS} {WORK_LOCATION_JOIN}
+        WHERE {CANONICAL_JOB} AND j.review_fingerprint IS NOT NULL {candidates}
+          AND (({TO_REVIEW}) OR ({DECIDED}))
+    ) variants
+"""
+REVIEW_AD_JOIN = f"LEFT JOIN ({review_ads()}) review_ad ON review_ad.id=j.id"
+REVIEW_GROUP_KEY = "COALESCE(review_ad.group_key,j.id)"
+REVIEW_GROUP_VISIBLE = "review_ad.in_review IS DISTINCT FROM false"
+
 POSTING_STATUS = f"""CASE WHEN j.status=ANY({sql.Literal(list(APPLICATION_STAGES)).as_string()}) THEN
     CASE WHEN EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
           AND NOT EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND (s.on_board OR s.last_check_present IS TRUE))
@@ -351,9 +386,14 @@ def job_choices(params, *, ordered: bool = False):
                 CASE %(queue)s WHEN 'applications' THEN {STATUS_CHANGED} WHEN 'review' THEN {FOUND} END AS queue_date,
                 CASE WHEN %(recommended)s AND {ASSESSED} THEN {FIT_RANK} END AS fit_rank
     """ if ordered else ""
+    review = params["queue"] == "review"
+    group_key = REVIEW_GROUP_KEY if review else "j.id"
+    review_join = REVIEW_AD_JOIN if review else ""
+    queue_filter = f"{TO_REVIEW} AND {REVIEW_GROUP_VISIBLE}" if review else QUEUE_FILTERS[params["queue"]]
     return f"""
         entries AS (
-            SELECT j.id, j.title,
+            SELECT j.id, j.title, {group_key} AS group_key,
+                j.posting->>'application_url' IS NOT NULL AS can_apply,
                 CASE WHEN %(queue)s='review' AND j.restore_override IS NOT NULL THEN 'Restored'
                      WHEN %(queue)s='screened_out' THEN 'Screened out'
                      WHEN {NEEDS_REVIEW} THEN 'Needs review'
@@ -361,7 +401,7 @@ def job_choices(params, *, ordered: bool = False):
                      WHEN %(queue)s='review' THEN 'Ready to review' ELSE j.status END AS display_status,
                 work_location.places
                 {entry_date}{order_columns}
-            {JOBS} {WORK_LOCATION_JOIN} WHERE {CANONICAL_JOB} AND ({QUEUE_FILTERS[params["queue"]]})
+            {JOBS} {review_join} {WORK_LOCATION_JOIN} WHERE {CANONICAL_JOB} AND ({queue_filter})
               AND (%(eligibility)s::text IS NULL OR %(eligibility)s =
                    CASE {LOCATION_SCOPE} WHEN 'eligible' THEN 'eligible' WHEN 'excluded' THEN 'excluded' ELSE 'unknown' END)
               AND strpos(lower(j.title || ' ' || j.company), lower(%(q)s)) > 0
@@ -385,13 +425,16 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
     # Remove the unflagged response after pilot users have refreshed or closed their pre-#131 tabs.
     total_column = "" if separate_counts else "(SELECT count(*) FROM matching) AS total,"
     skip_reason_column = f", {SKIP_REASON} AS skip_reason" if params["queue"] == "skipped" else ""
+    group_selection = "DISTINCT ON (group_key)" if params["queue"] == "review" else ""
+    group_order = f"ORDER BY group_key, can_apply DESC, {JOB_ORDER}" if group_selection else ""
     with db() as conn:
         # Compilation dominates the execution time of large inbox queries.
         conn.execute("SET LOCAL jit = off")
         rows = conn.execute(f"""
         WITH {job_choices(params, ordered=True)}, matching AS (
-            SELECT id, job_date, newest_at, queue_date, fit_rank
+            SELECT {group_selection} id, job_date, newest_at, queue_date, fit_rank
             FROM choices WHERE title_ok AND place_ok AND status_ok
+            {group_order}
         ), page AS (
             SELECT * FROM matching ORDER BY {JOB_ORDER} LIMIT %(limit)s OFFSET %(offset)s
         ), cards AS (
@@ -413,9 +456,9 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
 JOB_QUEUE_COUNTS = f"""
     SELECT review, applications, screened_out, skipped
     FROM (
-        SELECT count(*) FILTER (WHERE {TO_REVIEW}) AS review,
+        SELECT count(DISTINCT {REVIEW_GROUP_KEY}) FILTER (WHERE {TO_REVIEW} AND {REVIEW_GROUP_VISIBLE}) AS review,
                count(*) FILTER (WHERE {SCREENED_OUT}) AS screened_out
-        {JOBS}
+        {JOBS} {REVIEW_AD_JOIN}
         WHERE {CANONICAL_JOB} AND {INBOX_CANDIDATE}
     ) inbox
     CROSS JOIN (
@@ -438,14 +481,14 @@ def jobs_metadata(scope: Literal["combined", "filtered", "queues"] = "combined",
 
         # Retire combined metadata with the unflagged browse response for pre-#131 tabs.
         count_column = (
-            "(SELECT count(*) FROM choices WHERE title_ok AND place_ok AND status_ok) AS total"
+            "(SELECT count(DISTINCT group_key) FROM choices WHERE title_ok AND place_ok AND status_ok) AS total"
             if scope == "filtered"
             else f"(SELECT to_jsonb(queue_counts) FROM ({JOB_QUEUE_COUNTS}) queue_counts) AS totals"
         )
         rows = conn.execute(f"""
         WITH {job_choices(params)}, counts AS (
             -- Each facet counts the jobs that pass the other two filters.
-            SELECT facet, value, count(*) FILTER (WHERE compatible) AS count
+            SELECT facet, value, count(DISTINCT group_key) FILTER (WHERE compatible) AS count
             FROM choices CROSS JOIN LATERAL (
                 SELECT 'title' AS facet, title AS value, place_ok AND status_ok AS compatible
                 UNION ALL SELECT 'place', unnest(places), title_ok AND status_ok
@@ -483,6 +526,11 @@ def job_detail(conn, job_id):
     job = conn.execute(
         f"""SELECT {JOB_CARD_COLUMNS}, {JOB_DATES}, j.posting->>'description' AS description,
                    (SELECT max(id) FROM application_events WHERE job_id=j.id) AS application_event_id,
+                   CASE WHEN j.status='Not applied yet' AND j.review_fingerprint IS NOT NULL AND EXISTS (
+                       SELECT 1 FROM jobs other WHERE other.id<>j.id AND other.duplicate_of IS NULL
+                         AND other.review_fingerprint IS NOT NULL
+                         AND split_part(other.review_fingerprint,':',1)=split_part(j.review_fingerprint,':',1)
+                   ) THEN j.review_fingerprint END AS review_fingerprint,
                    CASE WHEN j.posting->>'tracker_import' IS DISTINCT FROM 'true'
                           OR j.url IS DISTINCT FROM j.posting->>'application_url' THEN NULLIF(j.url,'') END AS posting_url,
                    a.result#>>'{{employer_evidence,quote}}' AS hq_evidence,
@@ -499,6 +547,16 @@ def job_detail(conn, job_id):
     if not job:
         return None
     result = job.pop("result")
+    fingerprint = job.pop("review_fingerprint")
+    if fingerprint:
+        ads = conn.execute(f"""WITH ads AS ({review_ads(same_fingerprint=True)})
+                               SELECT ad.id, alternate.title, alternate.posting->>'location' AS location
+                               FROM ads ad JOIN ads selected USING (group_key)
+                               JOIN jobs alternate ON alternate.id=ad.id
+                               WHERE selected.id=%(id)s AND ad.in_review AND ad.id<>%(id)s
+                               ORDER BY ad.url, ad.id""",
+                           {"terms": fingerprint.split(":", 1)[0], "id": job_id}).fetchall()
+        job["alternate_postings"] = ads
     screening_location = (result.get("remote_evidence") or {}).get("quote") or job["location_evidence"]
     evidence = screening_evidence(result, job["location_scope"], screening_location)
     matches_target = job.pop("matches_target_level")

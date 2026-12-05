@@ -95,7 +95,7 @@ UNKNOWN_ELIGIBILITY = {
 }
 
 
-def model_reply(parsed, *, confirmed=True):
+def model_reply(parsed, *, confirmed=True, conflict_confirmed=True):
     from types import SimpleNamespace
 
     sent = []
@@ -103,8 +103,10 @@ def model_reply(parsed, *, confirmed=True):
     def create_model(_name, schema, _prompt, *, timeout, include_raw):
         assert timeout == 40 and include_raw
         output = parsed
-        if schema is not graph.ModelAssessment:
+        if schema is graph.PayConfirmation:
             output = {key: parsed["pay"][key] if confirmed else None for key in ("maximum", "period")}
+        elif schema is graph.PreferenceConflictConfirmation:
+            output = {"confirmed": conflict_confirmed}
         reply = {"raw": SimpleNamespace(usage_metadata={"input_tokens": 6, "output_tokens": 2}), "parsed": output}
         return SimpleNamespace(invoke=lambda messages: sent.append(messages) or reply)
 
@@ -362,3 +364,61 @@ def test_currency_and_target_influence_pay_fit_without_a_minimum(monkeypatch, po
         output = graph.evaluate({"input": {"posting": posting, "profile": profile}, "profile_facts": profile["facts"]})
         assert output["assessment"]["pay_fit"] == expected
         assert output["assessment"]["outcome"] == "strong"
+
+
+@pytest.mark.parametrize(("kind", "preference", "quote", "expected"), [
+    ("missing_skill", "cloud platform", "Proficiency with Cloud Platform pipelines is required.", "excluded"),
+    ("missing_skill", "cloud platform", "Cloud Platform experience is a plus.", "plausible"),
+    ("missing_skill", "other platform", "Proficiency with Cloud Platform pipelines is required.", "plausible"),
+    ("avoid_work", "incident operations", "Own the team's incident response rotation.", "excluded"),
+])
+def test_explicit_conflict_overrides_generic_fit(monkeypatch, postings, kind, preference, quote, expected):
+    duty = "Own the team's incident response rotation."
+    required = "Proficiency with Cloud Platform pipelines is required."
+    optional = "Cloud Platform experience is a plus."
+    finding = {"kind": kind, "preference": preference, "quote": quote}
+    parsed = dict(outcome="plausible", reason="The candidate has transferable skills.",
+                  evidence=[{"quote": duty, "fact_ids": ["agents"]}], uncertainties=[],
+                  primary_work="target", requirements_fit="gaps", central_duty=duty,
+                  review_question=None, eligibility=UNKNOWN_ELIGIBILITY,
+                  preference_conflict=finding)
+    monkeypatch.setattr(graph, "structured_model", model_reply(parsed, conflict_confirmed=quote != optional)[1])
+    profile = {**DEMO_PROFILE, "missing_skills": ["Cloud Platform"],
+               "criteria": {**DEMO_PROFILE["criteria"], "avoid": ["incident operations"]}}
+    posting = {**postings["agent"], "description": "\n".join([duty, optional if quote == optional else required])}
+    state = {"input": {"posting": posting, "profile": profile}, "profile_facts": DEMO_PROFILE["facts"]}
+
+    card = graph.evaluate(state)["assessment"]
+    assert card["outcome"] == expected
+    if expected == "excluded":
+        assert card["preference_conflict"]["quote"] == quote
+        assert card["evidence"][0]["quote"] == quote
+        parsed["preference_conflict"] = None
+        state["input"]["preference_conflict"] = card["preference_conflict"]
+        assert graph.evaluate(state)["assessment"]["outcome"] == "excluded"
+        state["input"]["profile"] = {**profile, "missing_skills": [],
+                                     "criteria": {**profile["criteria"], "avoid": []}}
+        assert graph.evaluate(state)["assessment"]["outcome"] == "plausible"
+        if kind == "missing_skill":
+            state["input"] = {"posting": posting, "profile": profile}
+            parsed["preference_conflict"] = finding
+            invoke = graph.invoke_screening
+
+            def model(schema, *args):
+                if schema is graph.PreferenceConflictConfirmation:
+                    raise PaidUsageLimit("Daily limit", date.today())
+                return invoke(schema, *args)
+
+            monkeypatch.setattr(graph, "invoke_screening", model)
+            with pytest.raises(PaidUsageLimit):
+                graph.evaluate(state)
+
+
+def test_review_content_keeps_hiring_terms_outside_verified_boilerplate():
+    body = ("Own production data pipelines that ingest several source feeds and serve analytical models. "
+            "Diagnose failures across distributed systems and communicate tradeoffs to business stakeholders.")
+    perk = "A learning budget is available."
+    ignored = [graph.BoilerplateBlock(first=perk, last=perk)]
+    original = graph.review_content(body, ignored)
+    assert graph.review_content(f"{body}\n{perk}", ignored) == original
+    assert graph.review_content(f"Six-month contract for Client Alpha.\n{body}\n{perk}", ignored) != original

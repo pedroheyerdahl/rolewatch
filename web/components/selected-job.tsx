@@ -120,6 +120,7 @@ export function SelectedJob({
   actionError,
   actionFeedback,
   onClose,
+  onSelectPosting,
   onKeep,
   onApplication,
   onDecide,
@@ -134,6 +135,7 @@ export function SelectedJob({
   pendingAction?: JobAction;
   actionError: string;
   onClose: () => void;
+  onSelectPosting: (id: string) => void;
   actionFeedback: ReactNode;
   onKeep: (job: JobDetail) => void;
   onApplication: UpdateApplication;
@@ -221,6 +223,7 @@ export function SelectedJob({
             actionFeedback={actionFeedback}
             onKeep={() => onKeep(job)}
             onApplication={onApplication}
+            onSelectPosting={onSelectPosting}
             onSkip={(...decision) => onDecide('skip', ...decision)}
             onRestore={(...decision) => onDecide('restore', ...decision)}
             onCompanyAction={onCompanyAction}
@@ -244,6 +247,7 @@ function JobPanel({
   onRestore,
   onSkip,
   onApplication,
+  onSelectPosting,
   onCompanyAction,
 }: {
   job: JobDetail;
@@ -256,6 +260,7 @@ function JobPanel({
   onRestore: (reason: string, id: string, version: string, status: ApplicationStatus) => void;
   onSkip: (reason: string, id: string, version: string, status: ApplicationStatus) => void;
   onApplication: UpdateApplication;
+  onSelectPosting: (id: string) => void;
   onCompanyAction?: (job: JobDetail, action: CompanyAction) => void;
 }) {
   const [pending, setPending] = useState<PendingDecision | null>(null);
@@ -473,6 +478,24 @@ function JobPanel({
               Restore with reason
             </button>
           </>
+        )}
+        {inReview && !!job.alternate_postings?.length && (
+          <label className="job-status-field">
+            Job posting
+            <select
+              className="control-picker"
+              value={job.id}
+              disabled={busy}
+              onChange={(event) => onSelectPosting(event.target.value)}
+            >
+              <option value={job.id}>{job.title} (selected)</option>
+              {job.alternate_postings.map((posting, index) => (
+                <option key={posting.id} value={posting.id}>
+                  {posting.title} ({posting.location || `alternate ${index + 1}`})
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {job.posting_url && (
           <a
