@@ -22,9 +22,10 @@ def migrate(conn):
     for row in answered:
         if row["declined_job_id"]:
             record_status(conn, row["declined_job_id"], "Decided not to apply")
-    for run_id in {row["run_id"] for row in answered if row["run_id"]}:
-        settle_run(conn, run_id)
     if answered:
+        run_ids = [row["run_id"] for row in answered if row["run_id"]]
+        for run in conn.execute("SELECT id,state FROM runs WHERE id=ANY(%s)", (run_ids,)):
+            settle_run(conn, run["id"], collected=run["state"] == "partial")
         mark_inbox_changed(conn)
     conn.execute("""
         ALTER TABLE assessments ADD CONSTRAINT assessments_review_recorded

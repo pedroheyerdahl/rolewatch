@@ -264,6 +264,7 @@ def test_workspace_upgrade_applies_saved_review_answers(disposable_database, mon
     result = {"outcome": "needs_review", "reason": "Previous assessment", "review_question": "Did you lead it?",
               "evidence": [{"quote": "Lead the project"}], "screening_stage": "assessment",
               "work_location": {"arrangement": "remote"}}
+    answers = {"queued": "I led it.", "running": "", "error": "I answered before the retry failed."}
     with monkeypatch.context() as old:
         old.setattr(store, "WORKSPACE_MIGRATIONS", v24)
         if hosted:
@@ -279,13 +280,15 @@ def test_workspace_upgrade_applies_saved_review_answers(disposable_database, mon
                 for table in tables:
                     conn.execute(sql.SQL("CREATE TABLE {} (thread_id text)").format(sql.Identifier(table)))
                 runs = {}
-                for state, note in (("queued", "I led it."), ("running", ""), ("review", None)):
+                for state, note in (*answers.items(), ("review", None)):
                     run_id = store.enqueue_run(conn, "rescreen")
                     runs[state] = run_id
                     conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (run_id,))
                     review = Jsonb({"decision": "accept", "note": note}) if note is not None else None
                     conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,review,result,attempts)
                         VALUES (%s,'opening',%s,%s,'{}',%s,%s,3)""", (state, run_id, state, review, Jsonb(result)))
+                assert screening_runs.settle_run(conn, runs["error"]) == "partial"
+                finished_at = conn.execute("SELECT finished_at FROM runs WHERE id=%s", (runs["error"],)).fetchone()["finished_at"]
                 conn.execute("UPDATE jobs SET current_version='review',previous_assessment_version='running'")
 
     scope = store.bind_workspace(workspace) if hosted else nullcontext()
@@ -304,14 +307,16 @@ def test_workspace_upgrade_applies_saved_review_answers(disposable_database, mon
         assert conn.execute("SELECT current_version,previous_assessment_version FROM jobs").fetchone() == {
             "current_version": "review", "previous_assessment_version": "running",
         }
-        for state, note in (("queued", "I led it."), ("running", "")):
+        for state, note in answers.items():
             expected = {key: value for key, value in result.items() if key != "review_question"}
             expected.update(outcome="plausible", reason=note or "User chose to accept this assessment.",
                             reviewed_by_user=True)
             assert rows[state] == {"version": state, "state": "complete", "result": expected,
                                    "review": {"decision": "accept", "note": note}}
-            row = conn.execute("SELECT state,finished_at FROM runs WHERE id=%s", (runs[state],)).fetchone()
-            assert row["state"] == "complete" and row["finished_at"]
+            row = conn.execute("SELECT state,finished_at,error FROM runs WHERE id=%s", (runs[state],)).fetchone()
+            assert row["state"] == "complete" and row["error"] is None and row["finished_at"]
+            if state == "error":
+                assert row["finished_at"] == finished_at
         assert conn.execute("SELECT revision FROM inbox_revision").fetchone()["revision"] > 0
         with pytest.raises(CheckViolation), conn.transaction():
             conn.execute("""UPDATE assessments SET review='{"decision":"accept","note":""}',state='queued',attempts=0

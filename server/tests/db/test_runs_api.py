@@ -302,8 +302,12 @@ def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_clie
     assert version_posting(conn, POSTING, profile_data(conn), enqueue_run(conn, "search"))
 
 
-@pytest.mark.parametrize("note", ["", "I led that work."])
-def test_accepting_a_waiting_review_records_the_user_result(api_client, conn, profile, note):
+@pytest.mark.parametrize(("note", "restored"), [
+    pytest.param("", False, id="default-reason"),
+    pytest.param("I led that work.", False, id="user-note"),
+    pytest.param("", True, id="restored-after-closing"),
+])
+def test_accepting_a_waiting_review_records_the_user_result(api_client, conn, profile, note, restored):
     run_id = enqueue_run(conn, "rescreen")
     assert version_posting(conn, POSTING, profile, run_id)
     screening_runs.settle_run(conn, run_id, collected=True)
@@ -314,6 +318,12 @@ def test_accepting_a_waiting_review_records_the_user_result(api_client, conn, pr
     version = conn.execute("UPDATE assessments SET state='review',result=%s RETURNING version",
                            (Jsonb(prior),)).fetchone()["version"]
     path = f"/api/jobs/{job_id}"
+    if restored:
+        assert api_client.post(f"{path}/skip", json={"version": version}).status_code == 200
+        assert store.record_absences(conn, "review-source", []) == 1
+        assert api_client.post(f"{path}/restore", json={"version": version}).status_code == 200
+        job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+        assert job["id"] == job_id and job["review_pending"]
     before = api_client.get("/api/runs/latest").json()["inbox_revision"]
     answer = {"decision": "accept", "version": version, "note": note}
 

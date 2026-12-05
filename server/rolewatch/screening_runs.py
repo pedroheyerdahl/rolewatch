@@ -5,7 +5,7 @@ from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
 from .paid_usage import ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
-from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, NOT_BLOCKED, OPEN, QUESTION_FACT_ID
+from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, NOT_BLOCKED, OPEN, QUESTION_FACT_ID
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled,
                     enqueue_run, profile_data, save_profile, screening_call_limit, screening_profile, version_posting)
@@ -66,7 +66,7 @@ def accept_review(conn, job_id, version, note):
         f"""WITH current_job AS (
                 SELECT j.current_version FROM jobs j
                 WHERE j.id=%(id)s AND j.current_version=%(version)s
-                  AND {OPEN} AND {NOT_BLOCKED} AND {CANONICAL_JOB}
+                  AND {INBOX_CANDIDATE} AND {NOT_BLOCKED} AND {CANONICAL_JOB}
                 FOR UPDATE
             )
             UPDATE assessments a SET state='complete',error=NULL,retry_at=NULL,budget_deferred=false,
@@ -329,7 +329,9 @@ def settle_run(conn, run_id, *, collected=False):
     ).fetchone())
     state = "screening" if pending else ("partial" if failures else "complete")
     conn.execute(
-        "UPDATE runs SET state=%s,finished_at=CASE WHEN %s THEN NULL ELSE now() END,error=%s WHERE id=%s",
+        """UPDATE runs SET state=%s,
+            finished_at=CASE WHEN %s THEN NULL WHEN state='partial' THEN COALESCE(finished_at,now()) ELSE now() END,
+            error=%s WHERE id=%s""",
         (state, bool(pending), "Some sources or assessments failed." if failures else None, run_id),
     )
     return state
