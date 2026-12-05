@@ -42,19 +42,22 @@ def test_run_history_keeps_latest_full_search_after_newer_live_updates(api_clien
     assert history[-1]["id"] == str(search_id)
 
 
-def test_active_run_reads_skip_finished_history_but_keep_pending_manual_reviews(api_client, conn, profile):
+def test_active_run_reads_include_pending_assessments_after_failed_collection(api_client, conn, profile):
     finished = enqueue_run(conn, "live")
-    manual_review = enqueue_run(conn, "search")
-    collecting = enqueue_run(conn, "rescreen")
-    conn.execute("UPDATE runs SET state='complete' WHERE id IN (%s,%s)", (finished, manual_review))
-    assert version_posting(conn, POSTING, profile, manual_review)
-    conn.execute("""UPDATE assessments SET review='{"decision":"accept"}' WHERE run_id=%s""", (manual_review,))
+    conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (finished,))
+    run_id = enqueue_run(conn, "search")
+    assert screening_runs.claim_run(conn)["id"] == run_id
+    assert version_posting(conn, POSTING, profile, run_id)
+    screening_runs.mark_run_failed(conn, run_id)
 
-    active = api_client.get("/api/runs?active_only=true").json()
-    assert {run["id"] for run in active} == {str(manual_review), str(collecting)}
-    assert {run["id"] for run in api_client.get("/api/runs").json()} == {
-        str(finished), str(manual_review), str(collecting),
-    }
+    active, = api_client.get("/api/runs?active_only=true").json()
+    assert (active["id"], active["phase"], active["pending_assessments"]) == (str(run_id), "error", 1)
+    task, = screening_runs.claim_assessments(conn)
+    screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
+    assert api_client.get("/api/runs?active_only=true").json() == []
+    history = {item["id"]: item for item in api_client.get("/api/runs").json()}
+    assert set(history) == {str(run_id), str(finished)}
+    assert (history[str(run_id)]["phase"], history[str(run_id)]["matches"]) == ("error", 1)
 
 
 def test_run_summary_backs_off_during_screening_wait_and_signals_new_results(api_client, conn, profile):
@@ -72,7 +75,7 @@ def test_run_summary_backs_off_during_screening_wait_and_signals_new_results(api
     conn.execute("UPDATE assessments SET retry_at=now() WHERE run_id=%s", (run_id,))
     assert api_client.get("/api/runs/latest").json()["polling"]
     task, = screening_runs.claim_assessments(conn)
-    screening_runs.record_assessment_result(conn, task, {"outcome": "strong"}, paused=False)
+    screening_runs.record_assessment_result(conn, task, {"outcome": "strong"})
     complete = api_client.get("/api/runs/latest").json()
     assert complete["inbox_revision"] != waiting["inbox_revision"]
     assert not complete["watching"] and not complete["polling"]
@@ -220,8 +223,7 @@ def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
     store.initialize()
     run, = TestClient(api.app).get("/api/runs").json()
     assert run["screening_budget_deferred"] == 1 + bool(used_today)
-    with store.CheckpointPool(1, hosted=False) as checkpoints:
-        worker.prepare_workspace(checkpoints)
+    worker.prepare_workspace()
     with store.db() as conn:
         assert conn.execute(
             "SELECT job_id,retry_at FROM assessments WHERE error LIKE 'Rolewatch%%' OR error LIKE 'TimeoutError%%' ORDER BY job_id"
@@ -300,6 +302,43 @@ def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_clie
     assert version_posting(conn, POSTING, profile_data(conn), enqueue_run(conn, "search"))
 
 
+@pytest.mark.parametrize(("note", "restored"), [
+    pytest.param("", False, id="default-reason"),
+    pytest.param("I led that work.", True, id="restored-with-note"),
+])
+def test_accepting_a_waiting_review_records_the_user_result(api_client, conn, profile, note, restored):
+    run_id = enqueue_run(conn, "rescreen")
+    assert version_posting(conn, POSTING, profile, run_id)
+    screening_runs.settle_run(conn, run_id, collected=True)
+    job_id = digest(POSTING["key"])[:24]
+    record_presence(conn, "review-source", [job_id])
+    prior = {"outcome": "needs_review", "review_question": "Did you lead this work?",
+             "evidence": [{"quote": "Lead this work."}]}
+    version = conn.execute("UPDATE assessments SET state='review',result=%s RETURNING version",
+                           (Jsonb(prior),)).fetchone()["version"]
+    path = f"/api/jobs/{job_id}"
+    if restored:
+        assert api_client.post(f"{path}/skip", json={"version": version}).status_code == 200
+        assert store.record_absences(conn, "review-source", []) == 1
+        assert api_client.post(f"{path}/restore", json={"version": version}).status_code == 200
+        job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+        assert job["id"] == job_id and job["review_pending"]
+    before = api_client.get("/api/runs/latest").json()["inbox_revision"]
+    answer = {"decision": "accept", "version": version, "note": note}
+
+    assert api_client.post(f"{path}/review", json=answer).json() == {"accepted": True}
+    expected = {"outcome": "plausible", "reason": note or "User chose to accept this assessment.",
+                "evidence": prior["evidence"], "reviewed_by_user": True}
+    assert conn.execute("SELECT state,review,result FROM assessments").fetchone() == {
+        "state": "complete", "review": {"decision": "accept", "note": note}, "result": expected,
+    }
+    accepted = api_client.get(path).json()
+    assert not accepted["review_pending"] and accepted["review_question"] is None
+    assert api_client.get("/api/runs/latest").json()["inbox_revision"] != before
+    assert api_client.get("/api/runs").json()[0]["phase"] == "ready"
+    assert api_client.post(f"{path}/review", json=answer).status_code == 409
+
+
 @pytest.mark.parametrize("answered", [False, True])
 def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(api_client, conn, profile, answered, monkeypatch):
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
@@ -320,9 +359,11 @@ def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(a
     }).status_code == 200
     assert worker.work_once(None)
     job, = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
-    assert (job["id"], job["outcome"], job["previous_assessment"]) == (job_id, "needs_review", True)
+    assert (job["id"], job["outcome"], job["previous_assessment"]) == (
+        job_id, "plausible" if answered else "needs_review", True,
+    )
     detail = api_client.get(f"/api/jobs/{job_id}").json()
-    assert detail["review_question"] == question and not detail["review_pending"]
+    assert detail["review_question"] == (None if answered else question) and not detail["review_pending"]
     assert api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": detail["version"]}).status_code == 409
     new_question = "Which part of the work did you lead?"
     conn.execute("UPDATE assessments SET state='review',result=%s WHERE version=%s",
@@ -330,7 +371,12 @@ def test_rescreen_keeps_a_previous_review_visible_without_accepting_its_answer(a
     detail = api_client.get(f"/api/jobs/{job_id}").json()
     assert detail["review_pending"] and detail["previous_assessment"]
     assert detail["review_question"] == new_question
-    assert api_client.post(f"/api/jobs/{job_id}/review", json={"decision": "accept", "version": detail["version"]}).status_code == 200
+    path = f"/api/jobs/{job_id}/review"
+    answer = {"decision": "accept", "version": detail["version"]}
+    store.record_absences(conn, "review-source")
+    assert api_client.post(path, json=answer).status_code == 409
+    record_presence(conn, "review-source", [job_id])
+    assert api_client.post(path, json=answer).status_code == 200
 
 
 @pytest.fixture
@@ -423,7 +469,7 @@ def test_cancelling_during_screening_discards_the_late_result_or_retry(api_clien
             raise TimeoutError("The in-flight provider request failed")
         return {"result": {"outcome": "strong"}}
 
-    graph = SimpleNamespace(invoke=invoke, get_state=lambda _: SimpleNamespace(tasks=[], next=[], values={}))
+    graph = SimpleNamespace(invoke=invoke)
     worker.assess(task, graph)
     saved = conn.execute("SELECT state,result,retry_at FROM assessments WHERE version=%s", (task["version"],)).fetchone()
     assert saved == {"state": "cancelled", "result": None, "retry_at": None}

@@ -261,8 +261,7 @@ def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
     task, = screening_runs.claim_assessments(conn)
     assert task["input"]["posting"]["url"] == opening
     assert client.get("/api/companies").json()["watched"] == []
-    graph = SimpleNamespace(get_state=lambda _: SimpleNamespace(
-        tasks=[], next=(), values={"result": {"outcome": "plausible"}}))
+    graph = SimpleNamespace(invoke=lambda _: {"result": {"outcome": "plausible"}})
     worker.process_assessment(task, graph)
     assert client.get("/api/companies").json()["watched"] == []
     assert client.post(f"/api/jobs/{task['job_id']}/watch-company").json() == {"mode": "board"}

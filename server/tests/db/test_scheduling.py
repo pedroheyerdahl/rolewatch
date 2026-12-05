@@ -98,12 +98,11 @@ def test_worker_heartbeat_reports_search_and_storage_maintenance_progress(monkey
         (gen_random_uuid(),'search','partial','2026-11-19 11:00:00+00'),
         (gen_random_uuid(),'live','complete','2026-11-19 12:00:00+00')""")
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr(worker, "maintain_screening_storage", lambda _: (2, 3))
+    monkeypatch.setattr(worker, "retire_assessment_inputs", lambda _: 3)
     worker.maintain_workspace(worker.WorkerState(), 0)
     heartbeat, = [row for row in map(json.loads, capsys.readouterr().out.splitlines())
                   if row["message"] == "worker_heartbeat"]
     assert heartbeat["last_successful_search_at"] == "2026-11-19T10:00:00+00:00"
-    assert heartbeat["checkpoint_threads_pruned"] == 2
     assert heartbeat["assessment_inputs_retired"] == 3
 
 

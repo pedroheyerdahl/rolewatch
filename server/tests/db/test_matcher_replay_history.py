@@ -65,7 +65,7 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
         if len(seen) > 1:
             raise TimeoutError("private provider detail")
         print("synthetic telemetry")
-        return {"assessment": {"outcome": "needs_review", "review_question": "Can you attend onsite meetings?"},
+        return {"assessment": graph.result("needs_review", "Relevant experience is unclear."),
                 "model_calls": 1}
 
     monkeypatch.setenv("OPENAI_API_KEY", "stub")

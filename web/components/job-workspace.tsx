@@ -318,22 +318,20 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
       target: job.id,
       jobAction: decision,
       perform: async () => {
+        const jobKey = ['job', job.id];
         try {
           await send(`jobs/${job.id}/review`, 'POST', {
             decision,
             version: job.version,
           });
           const answered = decision !== 'accept';
-          const jobKey = ['job', job.id];
-          await queryClient.cancelQueries({ queryKey: jobKey });
-          queryClient.setQueryData<JobDetail>(
-            jobKey,
-            (current) =>
-              current &&
-              (answered
-                ? { ...current, profile_question: null }
-                : { ...current, review_pending: false, outcome: 'queued' }),
-          );
+          if (answered) {
+            await queryClient.cancelQueries({ queryKey: jobKey });
+            queryClient.setQueryData<JobDetail>(
+              jobKey,
+              (current) => current && { ...current, profile_question: null },
+            );
+          }
           setNotice({
             text: answered ? 'Profile updated' : 'Job kept',
             jobId: job.id,
@@ -341,7 +339,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
           });
           if (answered) await queryClient.invalidateQueries({ queryKey: ['profile'] });
         } finally {
-          refreshJobs(['job', job.id], ['run-latest']);
+          refreshJobs(['run-latest']);
+          await refreshQueries(queryClient, jobKey);
         }
       },
     });
