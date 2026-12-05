@@ -371,16 +371,10 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
     assert client.put(f"/api/jobs/{job_id}/application", json={"status": "Nonsense"}).status_code == 422
     application = client.put(f"/api/jobs/{job_id}/application", json={"status": "Submitted"}).json()
     assert application["status"] == "Submitted"
-    skipped, version = _feedback_job(conn, run["id"], "skipped", "US-only ML Engineer")
-    skip = client.post(f"{skipped}/skip", json={"version": version, "reason": "country-restriction"}).json()
-    employer_skip, employer_version = _feedback_job(conn, run["id"], "employer-skip", "ML Engineer")
-    employer_decision = client.post(f"{employer_skip}/skip", json={
-        "version": employer_version, "reason": "employer-location-mismatch",
+    skipped, version = _feedback_job(conn, run["id"], "skipped", "ML Engineer at a German employer")
+    skip = client.post(f"{skipped}/skip", json={
+        "version": version, "reason": "employer-location-mismatch",
     }).json()
-    legacy_skip, legacy_version = _feedback_job(conn, run["id"], "legacy-employer-skip", "ML Developer")
-    assert client.post(f"{legacy_skip}/skip", json={
-        "version": legacy_version, "reason": "local-employer",
-    }).status_code == 200
     conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s", (run["id"],))
     screening_runs.settle_run(conn, run["id"])
 
@@ -402,8 +396,7 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
             raise InterruptedError("Stop after the first query checkpoint")
         if feedback_outcome == "timeout":
             raise APITimeoutError(request=httpx.Request("POST", "https://model.example.test"))
-        ids = [f"application:{application['event_id']}", f"skip:{skip['decision_id']}",
-               f"skip:{employer_decision['decision_id']}"]
+        ids = [f"application:{application['event_id']}", f"skip:{skip['decision_id']}"]
         queries = [discovery.DiscoveryQuery(scope="web", query=guided_query, feedback_ids=ids)] if adapt else []
         return discovery.DiscoveryStep(queries=queries, inspect=[])
 
@@ -433,10 +426,9 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
     assert client.post(f"{skipped}/restore", json={"version": version}).status_code == 200
     worker.process_run(repeat)
     assert len(feedback_steps) == 2 and feedback_steps[0] == feedback_steps[1]
-    assert {row["title"]: row["reason"] for row in feedback_steps[0]} == {
-        POSTING["title"]: None, "US-only ML Engineer": "country-restriction",
-        "ML Engineer": "employer-location-mismatch", "ML Developer": "local-employer",
-    }
+    assert [(row["title"], row["reason"]) for row in feedback_steps[0]] == [
+        (POSTING["title"], None), ("ML Engineer at a German employer", "employer-location-mismatch"),
+    ]
     assert (guided_query in calls["searches"]) == adapt
     assert len(calls["searches"]) == 4 + adapt
     if adapt:
@@ -462,37 +454,27 @@ def _feedback_job(conn, run_id, requisition, title):
     return f"/api/jobs/{job_id}", version
 
 
-def test_feedback_filters_private_and_duplicate_reasons_before_the_limit(api_client, conn):
-    run_id = enqueue_run(conn, "live")
-    reasons = ["country-restriction", "Hybrid role", "target-level-mismatch", "Private fixture note",
-               *(["possible-duplicate"] * 4)]
-    for i, reason in enumerate(reasons):
-        path, version = _feedback_job(conn, run_id, f"reason-{i}", f"Role {i}")
-        assert api_client.post(f"{path}/skip", json={"version": version, "reason": reason}).status_code == 200
-    imported, _ = _feedback_job(conn, run_id, "imported", "Imported tracker role")
-    conn.execute("""UPDATE jobs SET posting=posting || '{"tracker_import":true}' WHERE title='Imported tracker role'""")
-    assert api_client.put(f"{imported}/application", json={"status": "Submitted"}).status_code == 200
-
-    feedback = discovery.search_feedback(conn, has_employer_locations=False)
-    assert {item["title"]: item["reason"] for item in feedback} == {
-        "Role 0": "country-restriction", "Role 1": "not-remote", "Role 2": "target-level-mismatch",
-    }
-    assert conn.execute("SELECT reason FROM decision_feedback WHERE reason=%s",
-                        ("Private fixture note",)).fetchone() == {"reason": "Private fixture note"}
-
-
-def test_employer_location_skips_leave_room_for_other_feedback_without_preferences(search_stack, conn):
+def test_search_filters_inapplicable_feedback_before_the_limit(search_stack, conn):
     client, calls = search_stack
     run = start_search(client, conn)
-    reasons = ["country-restriction", *(["employer-location-mismatch"] * 4)]
+    reasons = ["country-restriction", "Hybrid role", "target-level-mismatch", "local-employer",
+               "Private fixture note", "possible-duplicate", *(["employer-location-mismatch"] * 2)]
     for i, reason in enumerate(reasons):
         path, version = _feedback_job(conn, run["id"], f"reason-{i}", f"Role {i}")
         assert client.post(f"{path}/skip", json={"version": version, "reason": reason}).status_code == 200
+    imported, _ = _feedback_job(conn, run["id"], "imported", "Imported tracker role")
+    conn.execute("""UPDATE jobs SET posting=posting || '{"tracker_import":true}' WHERE title='Imported tracker role'""")
+    assert client.put(f"{imported}/application", json={"status": "Submitted"}).status_code == 200
 
     worker.process_run(run)
 
     feedback = next(step["feedback_examples"] for step in calls["steps"] if "feedback_examples" in step)
-    assert [item["reason"] for item in feedback] == ["country-restriction"]
+    assert {item["title"]: item["reason"] for item in feedback} == {
+        "Role 0": "country-restriction", "Role 1": "not-remote", "Role 2": "target-level-mismatch",
+        "Role 3": "local-employer",
+    }
+    assert conn.execute("SELECT reason FROM decision_feedback WHERE reason=%s",
+                        ("Private fixture note",)).fetchone() == {"reason": "Private fixture note"}
 
 
 def test_feedback_restores_the_effective_decision_after_undo(api_client, conn):
