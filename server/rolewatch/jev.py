@@ -8,7 +8,6 @@ from decimal import Decimal
 from http.client import HTTPException
 from itertools import batched
 from time import monotonic
-from urllib.error import HTTPError
 from uuid import UUID
 
 from .collector import PartialBoardRead, collect
@@ -24,7 +23,7 @@ from .paid_usage import PaidUsageLimit, record_usage, reserve_call
 from .screening_facts import quoted_pay_terms
 from .source_http import build_request, read_response
 from .store import bind_workspace, db
-from .telemetry import JEV_QUOTA_ERROR, event, failure_reason
+from .telemetry import event, failure_reason
 
 TITLE_CONFLICT = "different_work"
 TITLE_CONFIDENCE_CUTOFF = 0.80
@@ -408,19 +407,13 @@ def assess_posting(posting, profile, key):
     issues = []
     try:
         checks = evaluate(confirmation_state, confirmation_questions, key)
-    except (PaidUsageLimit, HTTPError) as error:
-        if isinstance(error, PaidUsageLimit):
-            reason = error.reason
-        else:
-            reason = failure_reason(error)
-            if reason != JEV_QUOTA_ERROR:
-                raise
+        rejected = {name for name in blocked
+                    if read_probability(checks[name].get("probability")) >= EVIDENCE_CONFIDENCE_CUTOFF}
+    except (PaidUsageLimit, OSError, HTTPException, ValueError) as error:
+        reason = error.reason if isinstance(error, PaidUsageLimit) else failure_reason(error)
         issues.append(reason)
         event("location_confirmation_unavailable", level="info", reason=reason)
         rejected = set(blocked)
-    else:
-        rejected = {name for name in blocked
-                    if read_probability(checks[name].get("probability")) >= EVIDENCE_CONFIDENCE_CUTOFF}
     if rejected:
         eligibility.work_options = [option for index, option in enumerate(eligibility.work_options)
                                     if f"option_{index}" not in rejected]

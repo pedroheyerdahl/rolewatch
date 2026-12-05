@@ -55,6 +55,8 @@ def test_jev_settles_the_lifetime_budget_reservation(monkeypatch, usage):
     ("Everyone must work from the office three days a week.", "unavailable", True, None),
     ("Remote applicants must reside in the United States.", "excluded", False, "account_lifetime"),
     ("Remote applicants must reside in the United States.", "excluded", False, "jev_billing"),
+    ("Remote applicants must reside in the United States.", "excluded", False, "timeout"),
+    ("Remote applicants must reside in the United States.", "excluded", False, "validation_error"),
 ])
 def test_jev_checks_the_evidence_before_excluding_for_location(monkeypatch, quote, status, confirmed, issue):
     posting = {"title": "Data Engineer", "company": "Fixture", "url": "https://example.test/job",
@@ -67,6 +69,10 @@ def test_jev_checks_the_evidence_before_excluding_for_location(monkeypatch, quot
             reviewed.append(state["restrictions"])
             if issue == "jev_billing":
                 raise HTTPError("https://ai-gateway.vercel.sh/v1/evaluate", 402, "quota_for_entity_exceeded", {}, None)
+            if issue == "timeout":
+                raise TimeoutError("Location confirmation timed out")
+            if issue == "validation_error":
+                return {name: {"probability": None} for name in questions}
             if issue:
                 raise paid_usage.PaidUsageLimit("Workspace lifetime provider budget reached", None, reason=issue)
             return {name: {"probability": float(not confirmed)} for name in questions}
