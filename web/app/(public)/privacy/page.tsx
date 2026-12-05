@@ -16,6 +16,14 @@ export default function Privacy() {
         applications.
       </p>
 
+      <section aria-labelledby="privacy-analytics">
+        <h2 id="privacy-analytics">Landing page analytics</h2>
+        <p>
+          Rolewatch uses Umami to measure landing page visits, referring sites, campaign links,
+          invite button clicks, and successful invite requests.
+        </p>
+      </section>
+
       <section aria-labelledby="privacy-account">
         <h2 id="privacy-account">Your account and workspace</h2>
         <p>
