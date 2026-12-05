@@ -143,6 +143,39 @@ for (const [view, path, eligibility] of [
   });
 }
 
+test('mark applied saves the selected posting from a grouped inbox card', async ({ page }) => {
+  const first = { ...pollingJob, posting_url: 'https://example.test/jobs/first' };
+  const alternate = {
+    ...first,
+    id: 'alternate',
+    posting_url: 'https://example.test/jobs/alternate',
+  };
+  await mockLatestRun(page, () => runSummary(false));
+  await mockBrowse(page, () => [first]);
+  await page.route(`**/api/jobs/${first.id}`, (route) =>
+    route.fulfill({
+      json: {
+        ...first,
+        alternate_postings: [{ id: alternate.id, title: alternate.title, location: 'Managua' }],
+      },
+    }),
+  );
+  await page.route(`**/api/jobs/${alternate.id}`, (route) => route.fulfill({ json: alternate }));
+  await page.route('**/api/jobs/*/application', (route) =>
+    route.fulfill({ json: { event_id: 1 } }),
+  );
+  await page.goto('/inbox');
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await detail.getByRole('combobox', { name: 'Job posting' }).selectOption(alternate.id);
+  await expect(detail.getByRole('link', { name: /View job post/ })).toHaveAttribute(
+    'href',
+    alternate.posting_url,
+  );
+  const saved = page.waitForRequest((request) => request.method() === 'PATCH');
+  await detail.getByRole('button', { name: 'Mark applied' }).click();
+  expect(new URL((await saved).url()).pathname).toBe('/api/jobs/alternate/application');
+});
+
 test('the phone inbox opens and closes details with screening verdicts @mobile', async ({
   page,
 }) => {

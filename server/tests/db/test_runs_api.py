@@ -7,6 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from openai import RateLimitError
+from psycopg.types.json import Jsonb
 
 from rolewatch import api, collector, discovery_leads, screening_runs, store, worker
 from rolewatch.boards import workday
@@ -153,7 +154,14 @@ def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
             run_id = enqueue_run(conn, "live")
             conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
             for kind in ("workspace", "provider", "timeout"):
-                assert version_posting(conn, {**POSTING, "key": f"fixture:{kind}"}, profile, run_id)
+                posting = {**POSTING, "key": f"fixture:{kind}"}
+                job_id = store.posting_id(posting)
+                version = store.assessment_version(posting, profile, store.POLICY)
+                conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                                VALUES (%s,%s,%s,%s,%s,%s)""",
+                             (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)))
+                assert store.queue_assessment(conn, version, job_id, run_id,
+                                              {"posting": posting, "profile": profile, "policy": store.POLICY})
             conn.execute("""
                 INSERT INTO screening_usage(day,used) VALUES ((now() AT TIME ZONE 'UTC')::date-%s,%s)
             """, (0 if used_today else 1, used_today or 2000))
@@ -627,6 +635,9 @@ def test_a_timed_out_requisition_keeps_other_results_and_existing_presence(
     monkeypatch.setattr(workday, "fetch_json", fetch)
     initial = verify_discovery_leads(conn, second)
     job_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (initial,)).fetchone()["job_id"]
+    exact = verify_discovery_leads(conn, first)
+    other_id = conn.execute("SELECT job_id FROM discovery_leads WHERE run_id=%s", (exact,)).fetchone()["job_id"]
+    assert other_id != job_id
     timeout = True
     run_id = verify_discovery_leads(conn, first, second)
     rows = conn.execute("SELECT url,state,failure_category FROM discovery_leads WHERE run_id=%s", (run_id,)).fetchall()

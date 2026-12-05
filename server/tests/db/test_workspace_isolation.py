@@ -1109,7 +1109,12 @@ def test_v19_locks_writers_before_checking_pending_pay_and_migrates_on_retry(dis
     with store.db() as conn:
         store.save_profile(conn, profile)
         legacy_screening_profile = {"criteria": {**profile["criteria"], "pay_currency": "USD"}}
-        store.version_posting(conn, posting, legacy_screening_profile, store.enqueue_run(conn, "search"))
+        version = store.assessment_version(posting, legacy_screening_profile, store.POLICY)
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                        VALUES (%s,%s,%s,%s,%s,%s)""",
+                     (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)))
+        store.queue_assessment(conn, version, job_id, store.enqueue_run(conn, "search"),
+                               {"posting": posting, "profile": legacy_screening_profile, "policy": store.POLICY})
         assessment = conn.execute("SELECT version,input FROM assessments WHERE job_id=%s", (job_id,)).fetchone()
         conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES (%s,'test-board')", (job_id,))
         conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting,status)

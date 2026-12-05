@@ -91,3 +91,47 @@ def test_recommended_uses_current_target_level_for_saved_assessments(api_client,
             {**level, "matches_target": staff_matches} if staff_matches is not None else None
         )
     assert conn.execute("SELECT count(*) AS count FROM runs").fetchone()["count"] == 0
+
+
+def test_grouped_live_ads_keep_links_and_record_the_selected_application(api_client, conn, profile):
+    from rolewatch.graph import BoilerplateBlock, review_content
+    from rolewatch.store import enqueue_run, ingest_posting, record_presence
+    from tests.search_fixtures import POSTING
+
+    duties = ("Own the production pipelines that ingest varied source feeds and serve analytical models. "
+              "Experience administering production databases, diagnosing failures, and communicating tradeoffs "
+              "to technical stakeholders is required for every candidate.")
+    generic = "A learning budget is available."
+    posts = [
+        {**POSTING, "key": f"review:{i}", "title": "Data Engineer", "company": "Review fixture",
+         "url": f"https://jobs.ashbyhq.com/reviewfixture/post-{i}",
+         "description": duties if i != 1 else f"{duties}\n{generic}",
+         "location": "Canada" if i == 2 else "Latin America",
+         "raw": {"workplaceType": "Remote" if i else None}}
+        for i in range(3)
+    ]
+    urls = {post["url"] for post in posts}
+    run = enqueue_run(conn, "search")
+    ids = [ingest_posting(conn, post, profile, run, listed_urls=urls)[0] for post in posts]
+    record_presence(conn, "review-board", ids)
+    for i, job_id in enumerate(ids):
+        result = {"outcome": "plausible", "location_scope": "eligible",
+                  "work_location": {"arrangement": "remote", "places": [posts[i]["location"]]}}
+        if i == 1:
+            result.update(review_content=review_content(posts[i]["description"], [BoilerplateBlock(first=generic, last=generic)]),
+                          compared_posting=conn.execute("SELECT review_fingerprint FROM jobs WHERE id=%s", (job_id,)
+                                                       ).fetchone()["review_fingerprint"])
+        conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(result), job_id))
+
+    params = {"queue": "review", "limit": 1}
+    first = api_client.get("/api/jobs/browse", params=params).json()
+    page_two = api_client.get("/api/jobs/browse", params={**params, "offset": 1}).json()
+    assert first["total"] == 2
+    primary, = [card["id"] for card in first["jobs"] + page_two["jobs"] if card["id"] != ids[2]]
+    detail = api_client.get(f"/api/jobs/{primary}").json()
+    alternate, = detail["alternate_postings"]
+    assert {alternate["id"], primary} == set(ids[:2])
+    assert api_client.get("/api/jobs/metadata", params={**params, "scope": "filtered"}).json()["total"] == 2
+    assert api_client.patch(f"/api/jobs/{alternate['id']}/application", json={"status": "Submitted"}).status_code == 200
+    assert api_client.get("/api/jobs/browse", params=params).json()["total"] == 1
+    assert conn.execute("SELECT status FROM jobs WHERE id=%s", (primary,)).fetchone()["status"] == "Not applied yet"

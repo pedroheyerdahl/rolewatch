@@ -121,7 +121,11 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const viewKey = `jobs:${jobsQuery}`;
   const [pagination, setPagination] = useState({ viewKey, index: 0 });
   const page = pagination.viewKey === viewKey ? pagination.index : 0;
-  const [selection, setSelection] = useState<{ viewKey: string; id: string } | null>(null);
+  const [selection, setSelection] = useState<{
+    viewKey: string;
+    id: string;
+    cardId?: string;
+  } | null>(null);
   const activeSelection = selection?.viewKey === viewKey ? selection : null;
   const selectedId = activeSelection?.id;
   const jobList = useRef<HTMLElement>(null);
@@ -348,7 +352,9 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
         if (inInbox) {
           setSelection((current) =>
             current?.viewKey === viewKey &&
-            jobs?.some((row) => row.id === current.id && row.company === job.company)
+            jobs?.some(
+              (row) => row.id === (current.cardId ?? current.id) && row.company === job.company,
+            )
               ? null
               : current,
           );
@@ -808,7 +814,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                     key={job.id}
                     job={job}
                     applicationView={applicationView}
-                    selected={selectedId === job.id}
+                    selected={(activeSelection?.cardId ?? selectedId) === job.id}
                     onOpen={() => {
                       clearError();
                       setSelection({ viewKey, id: job.id });
@@ -893,6 +899,14 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 }
                 actionError={action?.target === activeSelection.id ? error : ''}
                 onClose={closeDetails}
+                onSelectPosting={(id) => {
+                  clearError();
+                  setSelection({
+                    viewKey,
+                    id,
+                    cardId: activeSelection.cardId ?? activeSelection.id,
+                  });
+                }}
                 actionFeedback={showFeedbackInDetails ? actionFeedback : null}
                 onKeep={keep}
                 onApplication={application}

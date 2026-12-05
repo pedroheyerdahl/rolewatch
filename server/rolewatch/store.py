@@ -25,12 +25,12 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import DAILY_SCREENING_CALLS, SEARCH_MODEL, admin_screening_call_limit, admin_subject, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
-from .migrations import schema_v5, schema_v7, schema_v17
+from .migrations import schema_v5, schema_v7, schema_v17, schema_v21
 from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-primary-work-ownership"
+POLICY = "2026-12-explicit-screening-conflicts"
 WORKSPACE_BASELINE_VERSION = 4
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 CONTROL_MIGRATIONS = (
@@ -56,6 +56,7 @@ WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema_v18.sql",
     MIGRATIONS_DIR / "schema_v19.sql",
     MIGRATIONS_DIR / "schema_v20.sql",
+    schema_v21.migrate,
 )
 WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
@@ -467,40 +468,62 @@ def identity_keys(posting):
 
 
 
-def copy_identity(posting):
-    """Identify exact same-board ads with the same advertised employment terms."""
+def review_fingerprint(posting):
+    """Find equivalent ads for review while retaining each requisition."""
     lead = ats_lead(posting.get("url"))
-    description = posting.get("description", "")
-    if not lead or len(description) < 250 or len(set(description.split())) < 25:
+    if not lead:
         return None
     board, _ = lead
-    raw = posting.get("raw") or {}
-    _, workplace, evidence = posting_location(board["kind"], raw)
-    if evidence == "Not disclosed":
-        evidence = posting.get("location") or evidence
-    places = tuple(sorted({place.strip() for place in evidence.split("|")}))
-    employment = posting_employment(raw)
-    employment_types = tuple(employment["types"]) if employment else ()
-    return (board["url"], description, workplace, places, posting.get("salary"), employment_types)
-
-
-def matching_copy(conn, posting):
-    fingerprint = copy_identity(posting)
-    if not fingerprint:
+    raw = posting["raw"] if isinstance(posting.get("raw"), dict) else {}
+    description = " ".join((posting.get("description") or "").split())
+    if len(description) < 180 or len(set(description.split())) < 25:
         return None
-    rows = conn.execute("""SELECT id,status,posting->>'key' AS key,posting,url FROM jobs
+    body_key = digest(description.casefold())
+    title = re.findall(r"[\w+#]+", (posting.get("title") or "").casefold())
+    company = " ".join((posting.get("company") or "").casefold().split())
+    if not company or not title:
+        return None
+    categories = raw["categories"] if isinstance(raw.get("categories"), dict) else {}
+    facts = posting.get("source_facts") or structured_source_facts(board["kind"], raw)
+    applicant_locations = sorted({digest(record["value"]) for record in facts.get("applicant_locations", [])})
+    terms_key = digest([
+        board["url"], company, title,
+        raw.get("department") or categories.get("department"), raw.get("team") or categories.get("team"),
+        (posting_employment(raw) or {}).get("types"), posting.get("salary"), posting.get("salary_cap"),
+        applicant_locations,
+    ])
+    return f"{terms_key}:{body_key}"
+
+
+def matching_repost(conn, posting, listed_urls):
+    """Replace a missing exact ad only after a complete read of its board."""
+    if listed_urls is None or not (fingerprint := review_fingerprint(posting)):
+        return None
+    board, _ = ats_lead(posting["url"])
+
+    def location_terms(ad):
+        _, workplace, evidence = posting_location(board["kind"], ad.get("raw") or {})
+        location = ad.get("location") if evidence == "Not disclosed" else evidence
+        return workplace, {place.strip() for place in (location or "").split("|")}
+
+    location = location_terms(posting)
+    rows = conn.execute("""SELECT id,status,url,posting->>'key' AS key,posting FROM jobs
         WHERE duplicate_of IS NULL AND lower(company)=lower(%s) AND lower(title)=lower(%s)
           AND md5(posting->>'description')=md5(%s)
         ORDER BY (status='Not applied yet'), (status <> ALL(%s)), id""",
         (posting["company"], posting["title"], posting["description"], list(APPLIED_STATUSES)))
-    cap = posting.get("salary_cap")
+    replacement = None
     for row in rows:
-        other_cap = row["posting"].get("salary_cap")
-        if cap and other_cap and cap != other_cap:
+        ad = row["posting"]
+        if (ad["description"] != posting["description"] or review_fingerprint(ad) != fingerprint
+                or location_terms(ad) != location):
             continue
-        if copy_identity({**row["posting"], "url": row["url"]}) == fingerprint:
-            return row
-    return None
+        if row["url"] in listed_urls:
+            return None
+        if replacement is None:
+            replacement = row
+    return replacement
+
 
 def _publisher_domain(publisher, url):
     return registrable_domain(public_url((publisher or {}).get("homepage")) or public_url(url))
@@ -945,7 +968,8 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     current = conn.execute("""SELECT current_version,status,url,posting->>'application_url' AS application_url,
                                      posting->'raw'->'pay_input_ranges' AS pay_input_ranges, posting->>'salary' AS salary,
                                      posting#>>'{raw,updated_at}' AS revision,
-                                     (posting->'raw') ? 'pay_input_ranges' AS pay_checked
+                                     (posting->'raw') ? 'pay_input_ranges' AS pay_checked,
+                                     review_fingerprint,previous_assessment_version
                               FROM jobs WHERE id=%s FOR UPDATE""", (job_id,)).fetchone()
     previous_lead = ats_lead(current["url"]) if current and lead else None
     if (kind == "greenhouse" and lead and previous_lead == lead
@@ -961,10 +985,13 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
         posting["source_facts"] = facts
     else:
         posting.pop("source_facts", None)
+    fingerprint = review_fingerprint(posting)
     if current and current["status"] != "Not applied yet":
-        conn.execute("""UPDATE jobs SET title=%s,company=%s,url=%s,posting=%s
-                      WHERE id=%s AND posting IS DISTINCT FROM %s AND NOT (posting @> '{"tracker_import":true}')""",
-                     (posting["title"], posting["company"], posting["url"], Jsonb(posting), job_id, Jsonb(posting)))
+        conn.execute("""UPDATE jobs SET title=%s,company=%s,url=%s,posting=%s,review_fingerprint=%s
+                      WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)
+                        AND NOT (posting @> '{"tracker_import":true}')""",
+                     (posting["title"], posting["company"], posting["url"], Jsonb(posting), fingerprint,
+                      job_id, Jsonb(posting), fingerprint))
         return False
     # Raw ATS representations include display markup and volatile fetch metadata.
     material = {key: value for key, value in posting.items() if key != "raw"}
@@ -973,44 +1000,60 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     profile = screening_profile(profile)
     version = assessment_version(material, profile, POLICY)
     envelope = {"posting": material, "profile": profile, "policy": POLICY}
+    if fingerprint:
+        envelope["review_fingerprint"] = fingerprint
     if current and current["current_version"] == version:
         links = {"url": posting["url"], "application_url": posting.get("application_url")}
         updates = {key: value for key, value in links.items() if current[key] != value}
         if (kind == "greenhouse" and "pay_input_ranges" in raw
                 and (not current["pay_checked"] or current["revision"] != raw.get("updated_at"))):
             updates["raw"] = raw
-        if updates:
-            conn.execute("UPDATE jobs SET url=%s,posting=posting || %s WHERE id=%s",
-                         (posting["url"], Jsonb(updates), job_id))
+        if current["review_fingerprint"] != fingerprint and "raw" in posting:
+            updates["raw"] = raw
+        if updates or current["review_fingerprint"] != fingerprint:
+            conn.execute("UPDATE jobs SET url=%s,posting=posting || %s,review_fingerprint=%s WHERE id=%s",
+                         (posting["url"], Jsonb(updates), fingerprint, job_id))
         existing = conn.execute("SELECT state FROM assessments WHERE version=%s", (version,)).fetchone()
         if existing:
             retry = existing["state"] in RETRYABLE_ASSESSMENT_STATES and queue_assessment(conn, version, job_id, run_id, envelope)
             record_run_posting(conn, run_id, job_id, "updated" if retry else "reused")
             return retry
     if current:
-        previous = conn.execute("""SELECT input,state,result FROM assessments
-                                WHERE version=%s AND (input->>'policy'=%s OR review IS NOT NULL)
-                                AND state IN ('queued','running','complete','review')""",
-                                (current["current_version"], POLICY)).fetchone()
+        previous = conn.execute("""SELECT version,input,state,result FROM assessments
+                                WHERE version IN (%s,%s) AND (input->>'policy'=%s OR review IS NOT NULL)
+                                AND state IN ('queued','running','complete','review')
+                                ORDER BY (version=%s) DESC LIMIT 1""",
+                                (current["current_version"], current["previous_assessment_version"],
+                                 POLICY, current["current_version"])).fetchone()
         if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
             previous_policy = previous["input"].get("policy")
-            same_context = assessment_version(old_posting, old_profile, previous_policy) == current["current_version"]
+            same_context = assessment_version(old_posting, old_profile, previous_policy) == previous["version"]
+            previous_result = previous["result"] or {}
+            conflict = previous_result.get("preference_conflict")
+            if previous["state"] in ("queued", "running"):
+                conflict = previous["input"].get("preference_conflict")
+            if (conflict and same_context and previous_policy == POLICY and not previous_result.get("reviewed_by_user")
+                    and old_posting.get("description") == material.get("description")):
+                envelope["preference_conflict"] = conflict
             reusable = old_profile == profile or (
                 previous_policy == POLICY and old_profile.get("criteria") == profile["criteria"]
                 and previous["state"] == "complete"
                 and profile_independent_exclusion(previous["result"])
             )
-            if same_context and reusable and screening_content(old_posting) == screening_content(material):
-                conn.execute("UPDATE jobs SET url=%s,posting=%s WHERE id=%s AND posting IS DISTINCT FROM %s",
-                             (posting["url"], Jsonb(posting), job_id, Jsonb(posting)))
+            if (previous["version"] == current["current_version"] and same_context and reusable
+                    and screening_content(old_posting) == screening_content(material)):
+                conn.execute("""UPDATE jobs SET url=%s,posting=%s,review_fingerprint=%s
+                                WHERE id=%s AND (posting IS DISTINCT FROM %s OR review_fingerprint IS DISTINCT FROM %s)""",
+                             (posting["url"], Jsonb(posting), fingerprint, job_id, Jsonb(posting), fingerprint))
                 record_run_posting(conn, run_id, job_id, "reused")
                 return False
     conn.execute(
-        """INSERT INTO jobs(id,title,company,url,current_version,posting)
-           VALUES (%s,%s,%s,%s,%s,%s)
+        """INSERT INTO jobs(id,title,company,url,current_version,posting,review_fingerprint)
+           VALUES (%s,%s,%s,%s,%s,%s,%s)
            ON CONFLICT (id) DO UPDATE SET title=excluded.title,company=excluded.company,
            url=excluded.url,current_version=excluded.current_version,posting=excluded.posting,
+           review_fingerprint=excluded.review_fingerprint,
            previous_assessment_version=COALESCE((
                SELECT version FROM assessments WHERE version=jobs.current_version
                  AND result IS NOT NULL AND (
@@ -1018,7 +1061,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
                          AND (state='review' OR result->>'review_question' IS NOT NULL))
                  )
            ), jobs.previous_assessment_version)""",
-        (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)),
+        (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting), fingerprint),
     )
     inserted = queue_assessment(conn, version, job_id, run_id, envelope)
     disposition = ("updated" if current else "new") if inserted else "reused"
@@ -1047,18 +1090,14 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
         raw = posting.get("raw") or {}
         if _publisher_domain(raw.get("publisher"), posting["url"]) != _publisher_domain(match["publisher"], match["url"]):
             posting = {**posting, "raw": {**raw, "publisher": match["publisher"]}}
-    copy = matching_copy(conn, posting) if not match else None
-    if copy and copy["id"] != native:
-        if copy["status"] != "Not applied yet":
-            if copy["status"] in APPLICATION_STAGES:
-                remember_identities(conn, copy["id"], keys)
-            return copy["id"], False, "tracked"
-        if listed_urls is not None and copy["url"] not in listed_urls:
-            queued = version_posting(conn, {**posting, "key": copy["key"]}, profile, run_id)
-        else:
-            record_run_posting(conn, run_id, copy["id"], "reused")
-            queued = False
-        return copy["id"], queued, "verified"
+    repost = matching_repost(conn, posting, listed_urls) if not match else None
+    if repost and repost["id"] != native:
+        if repost["status"] != "Not applied yet":
+            if repost["status"] in APPLICATION_STAGES:
+                remember_identities(conn, repost["id"], keys)
+            return repost["id"], False, "tracked"
+        queued = version_posting(conn, {**posting, "key": repost["key"]}, profile, run_id)
+        return repost["id"], queued, "verified"
     # A web sighting must not replace a still-active native board representation,
     # including when the canonical ID was originally created from the web page.
     active_board = match and web_id and conn.execute(

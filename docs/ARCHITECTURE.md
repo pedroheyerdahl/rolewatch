@@ -42,7 +42,7 @@ For custom web leads, the page reader checks the cited job text and follows obse
 
 Adapters retain provider payloads and map advertised worksites, applicant locations, workplace mode, employment and pay into source fields. The assessment considers these fields alongside the posting description. Greenhouse refreshes check exact pay details for up to five shortlisted jobs across the run and reuse the result while the listing revision matches. Interrupted reads count against the same run budget.
 
-Postings from different sources can resolve to the same opening through the ATS requisition or exact application URL. Employer-site postings on distinct URLs also need the same publisher domain or an observed redirect from the saved posting. Successful board reads update presence. Failed reads and drops in search ranking preserve the last known state.
+Postings from different sources can resolve to the same opening through the ATS requisition or exact application URL. Employer-site postings on distinct URLs also need the same publisher domain or an observed redirect from the saved posting. A complete board read can replace a missing posting with an exact repost under the same hiring terms. Ads that remain live keep their requisition IDs. The inbox groups ads with equivalent evidence and lets the user choose which posting to act on. Failed reads and drops in search ranking preserve the last known state.
 
 ### Evidence-based screening
 

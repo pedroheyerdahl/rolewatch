@@ -262,8 +262,9 @@ def _record_removed_board(conn, run_id, leads):
 
 def _record_board_results(run_id, board, leads, postings, *, failure, ats_redirects):
     posted = {}
-    # Replacing a posting requires the complete listing.
-    listed_urls = {posting["url"] for posting in postings} if failure is None else None
+    # Successful per-requisition reads say nothing about other openings on the board.
+    listed_urls = ({posting["url"] for posting in postings}
+                   if failure is None and board["kind"] not in DETAIL_BOARDS else None)
     for posting in postings:
         # Use both the documented raw requisition ID and its public ATS URL.
         raw_id = posting["raw"].get("id") or posting["raw"].get("shortcode")
