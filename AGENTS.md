@@ -17,10 +17,11 @@ them. For changes to the web interface, read [Frontend design](DESIGN.md).
 - Collection, discovery, and assessment start in `collector.py`, `discovery.py`,
   and `graph.py` under `server/rolewatch/`.
 - Persistence and recovery start in `server/rolewatch/store.py` and
-  `server/rolewatch/worker.py`. The API and dispatcher use workspace schemas
-  for local and WorkOS accounts. Prepare databases with
-  `python -m rolewatch.pilot migrate`. `CONTROL_MIGRATIONS` and
-  `WORKSPACE_MIGRATIONS` in `store.py` list the files in upgrade order.
+  `server/rolewatch/worker.py`. Workspace data shares one set of tables with
+  composite keys and PostgreSQL row-level security. Use `store.db()` inside
+  the bound workspace and `store.db(control=True)` for authorized database-wide
+  work. Prepare databases with `python -m rolewatch.pilot migrate`.
+  `MIGRATIONS` in `store.py` lists the upgrades in order.
 
 ## Design and Implementation
 

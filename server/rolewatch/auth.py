@@ -10,7 +10,7 @@ from psycopg import Error as DatabaseError
 
 from .config import LOCAL_WORKSPACE_ID, admin_subject, pilot_enabled
 from .store import (
-    SignupCapacityReached, WorkspaceBlocked, WorkspaceNotFound, WorkspaceSchemaPending, bind_workspace, provision_workspace,
+    SignupCapacityReached, WorkspaceBlocked, WorkspaceNotFound, bind_workspace, provision_workspace,
     record_workspace_activity, workspace_id_for_subject,
 )
 from .telemetry import context, event
@@ -101,8 +101,6 @@ async def authenticated_workspace(request: Request):
         raise HTTPException(423, str(exc)) from None
     except SignupCapacityReached:
         raise HTTPException(409, "The Rolewatch pilot is full") from None
-    except WorkspaceSchemaPending:
-        raise HTTPException(503, "Rolewatch is updating. Try signing in again shortly.") from None
     request.state.auth_subject = subject
     request.state.workspace_created = workspace_created
     with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):

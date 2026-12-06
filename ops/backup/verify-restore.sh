@@ -44,28 +44,48 @@ until docker_local exec "$container" pg_isready -q -h 127.0.0.1 -U postgres; do
     sleep 1
 done
 
-if ! docker_local exec -i "$container" pg_restore -U postgres -d postgres \
-    --exit-on-error --no-owner --no-privileges < "$1" 2>/dev/null; then
+# Database dumps contain object grants. Set up the cluster roles and membership first.
+docker_local exec "$container" psql -X -q -U postgres -v ON_ERROR_STOP=1 \
+    -c 'CREATE ROLE rolewatch_workspace NOLOGIN' \
+    -c 'CREATE ROLE rolewatch_restore LOGIN' \
+    -c 'GRANT rolewatch_workspace TO rolewatch_restore WITH INHERIT FALSE, SET TRUE' \
+    -c 'CREATE DATABASE rolewatch_restore OWNER rolewatch_restore'
+
+if ! docker_local exec -i "$container" pg_restore -U rolewatch_restore -d rolewatch_restore \
+    --exit-on-error --no-owner < "$1"; then
     printf 'Restoring the backup into disposable PostgreSQL failed\n' >&2
     exit 1
 fi
 printf 'Restored backup into disposable PostgreSQL\n'
 
-verified=$(docker_local exec -i "$container" psql -X -qAt -U postgres -v ON_ERROR_STOP=1 <<'SQL'
-CREATE TEMP TABLE restore_checks (has_posting boolean, has_history boolean);
-SELECT format(
-    'INSERT INTO restore_checks
-     SELECT EXISTS (SELECT FROM %1$I.jobs),
-            EXISTS (SELECT FROM %1$I.jobs j JOIN %1$I.application_events e ON e.job_id=j.id)',
-    'rw_' || replace(id::text, '-', ''))
-FROM rolewatch_control.workspaces
-\gexec
+verified=$(docker_local exec -i "$container" psql -X -qAt -U rolewatch_restore -d rolewatch_restore -v ON_ERROR_STOP=1 <<'SQL'
 SELECT CASE
-    WHEN bool_or(has_history) THEN 'history'
-    WHEN bool_or(has_posting) THEN 'posting'
-    WHEN count(*) > 0 THEN 'workspace'
+    WHEN EXISTS (
+        SELECT FROM public.jobs j
+        JOIN public.application_events e ON e.workspace_id=j.workspace_id AND e.job_id=j.id
+    ) THEN 'history'
+    WHEN EXISTS (SELECT FROM public.jobs) THEN 'posting'
+    WHEN EXISTS (SELECT FROM rolewatch_control.workspaces) THEN 'workspace'
     ELSE 'empty'
-END FROM restore_checks;
+END AS history
+\gset
+
+BEGIN;
+INSERT INTO rolewatch_control.workspaces (id, auth_subject)
+VALUES (gen_random_uuid(), 'restore-check:' || gen_random_uuid()::text)
+RETURNING id AS workspace_id
+\gset
+SET LOCAL ROLE rolewatch_workspace;
+SELECT set_config('rolewatch.workspace_id', :'workspace_id', true) AS scope
+\gset
+INSERT INTO public.jobs (id, title, company, url, current_version, posting)
+VALUES ('restore-check', 'Fixture', 'Fixture', 'https://example.test', 'fixture', '{}');
+INSERT INTO public.application_events (job_id, status) VALUES ('restore-check', 'Submitted');
+SELECT jobs.id FROM public.jobs
+JOIN public.application_events e ON e.workspace_id=jobs.workspace_id AND e.job_id=jobs.id
+\gset
+ROLLBACK;
+\echo :history
 SQL
 )
 case "$verified" in
@@ -78,3 +98,5 @@ if [ "$require_history" = true ] && [ "$verified" != history ]; then
     printf 'Expected to verify application history in this backup\n' >&2
     exit 1
 fi
+
+printf 'Verified a workspace read and write under the restored database grants\n'

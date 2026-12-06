@@ -13,7 +13,6 @@ from langchain_core.messages import AIMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.runnables import ConfigurableField
 from openai import ContentFilterFinishReasonError
-from psycopg import sql
 
 from .config import LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit
 from .store import WorkspaceBlocked, check_worker_stopping, current_workspace_id, db
@@ -26,14 +25,6 @@ LIFETIME_PROVIDER_BUDGET = Decimal("2.50")
 LIFETIME_RESERVATION_PENDING = "account_lifetime_pending"
 OPENAI_OUTPUT_TOKEN_LIMIT = 16_384
 OPENAI_SCHEMA_BYTE_LIMIT = 16_384
-
-# Older workers stored display messages on queued assessments.
-LEGACY_SCREENING_LIMITS = {
-    SCREENING_LIMIT_MESSAGE: ACCOUNT_SCREENING,
-    "This workspace reached its daily openai call limit. Try again after midnight UTC.": "account_openai",
-    "Rolewatch reached its daily openai call limit. Try again after midnight UTC.": "shared_openai",
-}
-
 
 # Standard USD per million tokens (input, cache read, 30-minute cache write, output).
 # https://developers.openai.com/api/docs/pricing
@@ -92,8 +83,7 @@ def reserve_call(provider, maximum_cost: Decimal):
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
         if reserved:
             totals = conn.execute("""SELECT
-                    COALESCE(sum(COALESCE(estimated_dollars,0) +
-                        COALESCE(openai_estimated_dollars,0) + unreported_dollars),0) AS spent,
+                    COALESCE(sum(COALESCE(estimated_dollars,0) + unreported_dollars),0) AS spent,
                     COALESCE(sum(reserved_dollars),0) AS held
                 FROM rolewatch_control.provider_usage WHERE workspace_id=%s""", (workspace,)).fetchone()
             if totals["spent"] + reserved > LIFETIME_PROVIDER_BUDGET:
@@ -135,15 +125,13 @@ def record_usage(call, *, input_tokens=0, output_tokens=0, estimated_dollars=Non
         return
     # A completed attempt without usage can still be billed at up to its reservation.
     unreported = reserved if cost is None else Decimal(0)
-    # Older APIs sum estimated_dollars across providers to report Exa spend.
-    cost_column = sql.Identifier("openai_estimated_dollars" if provider == "openai" else "estimated_dollars")
     with db() as conn:
-        conn.execute(sql.SQL("""UPDATE rolewatch_control.provider_usage SET
+        conn.execute("""UPDATE rolewatch_control.provider_usage SET
             input_tokens=input_tokens+%s, output_tokens=output_tokens+%s,
             reserved_dollars=reserved_dollars-%s,
             unreported_dollars=unreported_dollars+%s,
-            {cost}=COALESCE({cost}+%s, {cost}, %s)
-            WHERE workspace_id=%s AND day=%s AND provider=%s""").format(cost=cost_column),
+            estimated_dollars=COALESCE(estimated_dollars+%s, estimated_dollars, %s)
+            WHERE workspace_id=%s AND day=%s AND provider=%s""",
             (input_tokens, output_tokens, reserved, unreported, cost, cost, workspace, day, provider))
     if reserved and cost is not None and cost > reserved:
         event("provider_reservation_exceeded", level="warn", provider=provider,

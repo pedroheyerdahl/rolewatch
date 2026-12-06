@@ -192,7 +192,7 @@ def screening_call_limit(conn) -> int:
 def reserve_screening_usage(conn):
     return conn.execute(f"""
         INSERT INTO screening_usage(day,used) VALUES ({SCREENING_DAY},1)
-        ON CONFLICT (day) DO UPDATE SET used=screening_usage.used+1
+        ON CONFLICT (workspace_id,day) DO UPDATE SET used=screening_usage.used+1
         WHERE screening_usage.used < %s RETURNING used
     """, (screening_call_limit(conn),)).fetchone() is not None
 
@@ -241,9 +241,9 @@ def recover_work(conn):
     assessments = conn.execute("UPDATE assessments SET state='queued' WHERE state='running'").rowcount
     # A new worker can have a higher allowance than the one that deferred this work.
     conn.execute(f"""UPDATE assessments SET retry_at=NULL,budget_deferred=false,error=NULL
-                     WHERE state='queued' AND budget_deferred AND retry_at>now() AND error IN (%s,%s)
+                     WHERE state='queued' AND budget_deferred AND retry_at>now() AND error=%s
                        AND COALESCE((SELECT used FROM screening_usage WHERE day={SCREENING_DAY}), 0)<%s""",
-                 (ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, screening_call_limit(conn)))
+                 (ACCOUNT_SCREENING, screening_call_limit(conn)))
     for run in affected_runs:
         settle_run(conn, run["id"])
     if failed:
