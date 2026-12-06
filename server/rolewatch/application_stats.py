@@ -146,7 +146,7 @@ def role_title(title):
 
 @contextmanager
 def skill_analysis_lock():
-    key = f"rolewatch:application-skills:{current_workspace_id() or 'local'}"
+    key = f"rolewatch:application-skills:{current_workspace_id()}"
     # Closing this session releases the lock without a transaction or pooled connection held during the model call.
     with connect(database_url(), autocommit=True) as conn:
         yield conn.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", (key,)).fetchone()[0]

@@ -4,14 +4,12 @@ import json
 import os
 import re
 from collections import defaultdict
-from contextlib import nullcontext
 from http.client import HTTPException
 from itertools import batched
 from time import monotonic
 from uuid import UUID
 
 from .collector import PartialBoardRead, collect
-from .config import pilot_enabled
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, TITLE_REVIEW_RULES
 from .graph import (WORK_OPTIONS_RULES, Eligibility, EmployerFinding, PayFinding, PreferenceConflict,
@@ -20,7 +18,7 @@ from .graph import (WORK_OPTIONS_RULES, Eligibility, EmployerFinding, PayFinding
                     posting_sources, result, screening_call_guard, screening_context)
 from .screening_facts import quoted_pay_terms
 from .source_http import build_request, read_response
-from .store import bind_workspace, db
+from .store import bind_workspace, db, replay_workspace_id
 from .telemetry import failure_reason
 
 MODEL = "typesafe-ai/jev-1.14.0"
@@ -412,54 +410,56 @@ def compare_postings(sample, key):
 def main():
     parser = argparse.ArgumentParser(description=f"{__doc__} Provider calls can incur charges.")
     parser.add_argument("run_id", type=UUID)
-    parser.add_argument("--workspace", type=UUID, help="Workspace UUID for hosted runs")
+    parser.add_argument("--workspace", type=UUID, help="Workspace UUID (defaults to the only workspace).")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--postings", action="store_true", help="Compare full screening using saved posting evidence")
     mode.add_argument("--title-details", action="store_true", help="Review descriptions for disputed or uncertain titles")
     args = parser.parse_args()
-    if pilot_enabled() and args.workspace is None:
-        parser.error("Hosted replay requires --workspace")
     if not (key := os.getenv("AI_GATEWAY_API_KEY", "").strip()):
         parser.error("Set AI_GATEWAY_API_KEY for the replay command")
-    workspace = bind_workspace(args.workspace) if args.workspace is not None else nullcontext()
-    with workspace, db() as conn:
-        run = conn.execute("SELECT sources FROM runs WHERE id=%s AND state NOT IN ('queued','running')",
-                           (args.run_id,)).fetchone()
-        if run is None:
-            parser.error("Run not found or still collecting")
-        if args.postings:
-            sample = conn.execute("""SELECT job_id,input,result FROM assessments
-                                     WHERE run_id=%s AND state IN ('complete','review')
-                                     AND result ? 'outcome' AND input ? 'posting' AND input ? 'profile'
-                                     ORDER BY version LIMIT %s""", (args.run_id, POSTING_SAMPLE_SIZE)).fetchall()
+    try:
+        workspace_id = replay_workspace_id(args.workspace)
+    except ValueError as exc:
+        parser.error(str(exc))
+    with bind_workspace(workspace_id):
+        with db() as conn:
+            run = conn.execute("SELECT sources FROM runs WHERE id=%s AND state NOT IN ('queued','running')",
+                               (args.run_id,)).fetchone()
+            if run is None:
+                parser.error("Run not found or still collecting")
+            if args.postings:
+                sample = conn.execute("""SELECT job_id,input,result FROM assessments
+                                         WHERE run_id=%s AND state IN ('complete','review')
+                                         AND result ? 'outcome' AND input ? 'posting' AND input ? 'profile'
+                                         ORDER BY version LIMIT %s""", (args.run_id, POSTING_SAMPLE_SIZE)).fetchall()
 
-        boards_by_id = {}
-        saved_by_id = defaultdict(list)
-        if args.title_details:
-            samples = {source["id"]: source["title_triage_sample"] for source in run["sources"]
-                       if "title_triage_sample" in source}
-            boards_by_id = {row["id"]: row for row in conn.execute(
-                "SELECT id, name, kind, url FROM sources WHERE id=ANY(%s)", (list(samples),))}
-            titles = {title for sample in samples.values() for title in sample["decisions"]}
-            for posting in conn.execute("""SELECT source_id, input#>>'{posting,title}' AS title,
-                                                  input#>>'{posting,description}' AS description
-                                           FROM assessments JOIN job_sources USING (job_id)
-                                           WHERE run_id=%s AND source_id=ANY(%s)
-                                           AND input#>>'{posting,title}'=ANY(%s)""",
-                                        (args.run_id, list(samples), sorted(titles))):
-                saved_by_id[posting["source_id"]].append(posting)
-    if args.postings:
-        if not sample:
-            parser.error("This run has no completed assessments with saved posting evidence")
-        report = {"postings": compare_postings(sample, key)}
-    else:
-        boards = [dict(id=source["id"], name=source["name"], **compare_title_triage(
-            source["title_triage_sample"], key, board=boards_by_id.get(source["id"]),
-            saved_postings=saved_by_id.get(source["id"], ())))
-                  for source in run["sources"] if "title_triage_sample" in source]
-        if not boards:
-            parser.error("This run has no saved title samples")
-        report = {"boards": boards}
+            boards_by_id = {}
+            saved_by_id = defaultdict(list)
+            if args.title_details:
+                samples = {source["id"]: source["title_triage_sample"] for source in run["sources"]
+                           if "title_triage_sample" in source}
+                boards_by_id = {row["id"]: row for row in conn.execute(
+                    "SELECT id, name, kind, url FROM sources WHERE id=ANY(%s)", (list(samples),))}
+                titles = {title for sample in samples.values() for title in sample["decisions"]}
+                for posting in conn.execute("""SELECT source_id, input#>>'{posting,title}' AS title,
+                                                      input#>>'{posting,description}' AS description
+                                               FROM assessments JOIN job_sources USING (job_id)
+                                               WHERE run_id=%s AND source_id=ANY(%s)
+                                               AND input#>>'{posting,title}'=ANY(%s)""",
+                                            (args.run_id, list(samples), sorted(titles))):
+                    saved_by_id[posting["source_id"]].append(posting)
+        if args.postings:
+            if not sample:
+                parser.error("This run has no completed assessments with saved posting evidence")
+            report = {"postings": compare_postings(sample, key)}
+        else:
+            boards = [dict(id=source["id"], name=source["name"], **compare_title_triage(
+                source["title_triage_sample"], key, board=boards_by_id.get(source["id"]),
+                saved_postings=saved_by_id.get(source["id"], ())))
+                      for source in run["sources"] if "title_triage_sample" in source]
+            if not boards:
+                parser.error("This run has no saved title samples")
+            report = {"boards": boards}
     print(json.dumps({"run_id": str(args.run_id), **report}, indent=2))
 
 

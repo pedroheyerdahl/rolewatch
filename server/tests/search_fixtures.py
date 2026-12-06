@@ -34,7 +34,7 @@ def configure_preferred(search_stack, monkeypatch):
         }).status_code == 200
 
     monkeypatch.setattr(preferred, "structured_model", lambda *_: SimpleNamespace(
-        invoke=lambda _: preferred.CompanySelection(ids=[1])))
+        invoke=lambda _, **_config: preferred.CompanySelection(ids=[1])))
     return configure
 
 
@@ -66,7 +66,7 @@ def search_stack(api_client, monkeypatch, search_connections):
         calls["searches"].append(query)
         return LEADS
 
-    def decide(messages):
+    def decide(messages, **_config):
         data = json.loads(messages[-1][1])
         calls["steps"].append(data)
         if offers := data.get("jobgether_offers"):
@@ -81,7 +81,7 @@ def search_stack(api_client, monkeypatch, search_connections):
         return DiscoveryStep(queries=[DiscoveryQuery(scope="web", query=q) for q in remaining[:1]],
                              inspect=[r["id"] for r in data["leads"] if r["state"] == "candidate"][:4])
 
-    def read_pages(messages):
+    def read_pages(messages, **_config):
         pages = json.loads(messages[-1][1])["pages"]
         homes = {urlsplit(p["url"]).hostname: i for i, p in enumerate(pages) if urlsplit(p["url"]).path == "/"}
         links = {target: web_postings.PageLink(page=i, link=j)
@@ -108,13 +108,13 @@ def search_stack(api_client, monkeypatch, search_connections):
     def review(_model, schema, _prompt, **_options):
         reply = lambda parsed: {"raw": SimpleNamespace(usage_metadata={}), "parsed": parsed}
         if schema is graph.TitleTriage:
-            return SimpleNamespace(invoke=lambda _: reply({"excluded": []}))
+            return SimpleNamespace(invoke=lambda _, **_config: reply({"excluded": []}))
         eligibility = {"remote": {"status": "unknown", "quote": None, "source": None},
                        "employer": {"country": None, "quote": None, "source": None}}
         if schema is graph.Eligibility:
-            return SimpleNamespace(invoke=lambda _: reply(eligibility))
+            return SimpleNamespace(invoke=lambda _, **_config: reply(eligibility))
         assert schema is graph.ModelAssessment
-        return SimpleNamespace(invoke=lambda _: reply({
+        return SimpleNamespace(invoke=lambda _, **_config: reply({
             "outcome": "needs_review", "reason": "Check the work against your experience.",
             "evidence": [], "uncertainties": [], "primary_work": "unclear", "requirements_fit": "unknown",
             "central_duty": None, "eligibility": eligibility,

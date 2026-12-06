@@ -9,9 +9,9 @@ experience and search preferences.
 Full searches combine watched-board refreshes with agent-led discovery. Both
 paths feed the same verification and screening workflow.
 
-An explicit search request or a due schedule slot creates a run. In hosted
-workspaces, the scheduler checks slots independently of collection and gives due
-work priority when capacity opens. A scheduled run must start collection during
+An explicit search request or a due schedule slot creates a run. The scheduler
+checks slots independently of collection and gives due work priority when
+capacity opens. A scheduled run must start collection during
 its configured local minute. The Search runs page shows when a queued run misses
 that deadline. Collection that already started can resume after interruption.
 
@@ -146,13 +146,28 @@ flowchart LR
 ## Recovery and isolation
 
 A Postgres advisory lock gives one worker process ownership of each database.
-At startup the worker requeues interrupted collection and continues from
+The dispatcher checks schedules and processes queues across registered workspaces.
+An unexpected worker pass failure exits the process for the supervisor to restart.
+When the worker first enters a workspace, it requeues interrupted collection and continues from
 saved source receipts. An interrupted assessment starts again from its saved
 input. Provider calls from that attempt can repeat. After the final attempt,
 an interruption marks the assessment failed and settles its run. The database
 test suite replays these paths with synthetic postings in a disposable database.
 
-Local Compose exposes web, API, and database ports on loopback. The web container rejects résumé uploads larger than 5 MB before forwarding requests to Next.js. In hosted mode, the Next.js proxy handles WorkOS sessions and same-origin writes. The API independently verifies the access token and selects a Postgres schema from the authenticated account. The worker processes each workspace within its own schema, including schedules, jobs, and assessments. New accounts need a verified email. Invite-only mode also requires approval for that address. An optional workspace cap limits both modes. The API and worker reserve paid calls against the same Postgres ledger. A workspace block denies new API requests and paid-call reservations.
+Each workspace has its own Postgres schema for schedules, jobs, and assessments.
+The API selects that schema for workspace requests. Local requests use the fixed
+local workspace. With WorkOS, the Next.js proxy handles sessions and same-origin
+writes, and the API independently verifies the access token before selecting the
+workspace. New WorkOS accounts need a verified email and can be subject to
+invitation and workspace limits. A workspace block denies new authenticated
+requests and paid-call reservations.
+
+The API and worker write paid calls to the same Postgres ledger. Daily provider
+limits are optional for local use. The local workspace shares the admin
+workspace's lifetime-budget exemption.
+
+Local Compose exposes web, API, and database ports on loopback. The web container
+rejects résumé uploads larger than 5 MB before forwarding requests to Next.js.
 
 ## Hosted deployment
 
@@ -160,8 +175,8 @@ The web service is the public HTTPS entry point. The API, worker, and Postgres
 run on Railway's private network. The API and worker share a dedicated PostgreSQL
 database. Hosted web requests return 503 when WorkOS mode is disabled.
 
-The API service owns schema upgrades through its pre-deploy command. The API
-checks workspace versions at startup, and the worker waits for each workspace
-to be ready. A separate service backs up Postgres daily.
+The API pre-deploy command and the Compose migration service run the same
+migration command before application startup. The API and worker check schema
+versions at startup. A separate service backs up hosted Postgres daily.
 
 See the [operations guide](OPERATIONS.md) for hosted setup and maintenance.

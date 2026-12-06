@@ -9,7 +9,7 @@ from openai import APITimeoutError, ContentFilterFinishReasonError, RateLimitErr
 from psycopg import OperationalError
 import pytest
 
-from rolewatch import api, discovery, telemetry
+from rolewatch import api, discovery, paid_usage, telemetry
 from rolewatch.store import WorkspaceBlocked
 
 REQUEST_ID = "f7e62e72-3141-4f17-9fb8-fc2581331244"
@@ -43,6 +43,7 @@ def test_search_suggestions_logs_one_failed_stage(monkeypatch, capsys, failure, 
     else:
         model.invoke.return_value = {"parsed": None}
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: None)
     monkeypatch.setattr(api, "db", nullcontext)
     monkeypatch.setattr(api, "profile_data", lambda _: {"facts": [{"id": "skill-python", "text": "Skill: Python"}]})
     monkeypatch.setattr(discovery, "structured_model", lambda *_args, **_kwargs: model)
@@ -67,6 +68,7 @@ def test_resume_preview_logs_rejected_suggestion_without_document_text(monkeypat
         {"source": source, "rewrite": "Developed a scheduled Python reporting pipeline."},
         {"source": "Led a Kubernetes migration.", "rewrite": "Migrated workloads to Kubernetes."},
     ]}], "skills": ["Python"]}
+    monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: None)
     monkeypatch.setattr(api, "db", nullcontext)
     monkeypatch.setattr(api, "profile_data", lambda _: {"facts": [], "languages": []})
     monkeypatch.setattr(api.resume, "structured_model", lambda *_a, **_kw: reader)

@@ -5,13 +5,12 @@ from datetime import datetime, timezone
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from .config import DAILY_RUN_RECHECK_CALLS
+from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, NOT_BLOCKED, OPEN, QUESTION_FACT_ID
 from .source_http import retry_after_seconds
-from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, db,
-                    enqueue_run, profile_data, reserve_screening_usage, save_profile, screening_call_limit,
-                    screening_profile, version_posting)
+from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
+                    db, enqueue_run, profile_data, save_profile, screening_profile, version_posting)
 from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
@@ -179,7 +178,27 @@ def claim_work(conn):
     return run, [] if run else claim_assessments(conn)
 
 
+def screening_call_limit(conn) -> int:
+    workspace = current_workspace_id()
+    subject = admin_subject()
+    override = admin_screening_call_limit()
+    if not subject or override is None or override <= DAILY_SCREENING_CALLS:
+        return DAILY_SCREENING_CALLS
+    admin = conn.execute("SELECT 1 FROM rolewatch_control.workspaces WHERE id=%s AND auth_subject=%s",
+                         (workspace, subject)).fetchone()
+    return override if admin else DAILY_SCREENING_CALLS
+
+
+def reserve_screening_usage(conn):
+    return conn.execute(f"""
+        INSERT INTO screening_usage(day,used) VALUES ({SCREENING_DAY},1)
+        ON CONFLICT (day) DO UPDATE SET used=screening_usage.used+1
+        WHERE screening_usage.used < %s RETURNING used
+    """, (screening_call_limit(conn),)).fetchone() is not None
+
+
 def reserve_screening_call(assessment_version=None, *, recheck_run_id=None):
+    check_worker_stopping()
     # Reserve both allowances before calling the provider. A failed reservation rolls back both.
     with db() as conn:
         if recheck_run_id and not conn.execute(f"""

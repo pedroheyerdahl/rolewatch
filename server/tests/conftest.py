@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from rolewatch import api, store
+from rolewatch import api, paid_usage, store
+from rolewatch.config import LOCAL_WORKSPACE_ID
 
 pytest_plugins = ("tests.search_fixtures",)
 
@@ -45,11 +46,28 @@ def database_environment(monkeypatch):
 
 
 @pytest.fixture
-def disposable_database(database_environment, monkeypatch):
-    """Isolate tests that exercise real commits or multiple connections."""
+def unmigrated_database(database_environment, monkeypatch):
+    """Provide an empty database for tests that construct a migration baseline."""
     with temporary_database() as url:
         monkeypatch.setenv("DATABASE_URL", url)
         yield
+
+
+@pytest.fixture
+def disposable_database(unmigrated_database):
+    """Isolate tests that exercise real commits or multiple connections."""
+    store.migrate()
+
+
+@pytest.fixture
+def local_workspace():
+    with store.bind_workspace(LOCAL_WORKSPACE_ID):
+        yield
+
+
+@pytest.fixture
+def workspace_database(unmigrated_database, local_workspace):
+    store.migrate(provision_local=True)
 
 
 @pytest.fixture(scope="session")
@@ -57,14 +75,15 @@ def rollback_database():
     with temporary_database() as url:
         with pytest.MonkeyPatch.context() as env:
             env.setenv("DATABASE_URL", url)
-            store.initialize()
+            store.migrate(provision_local=True)
         yield url
 
 
 @pytest.fixture
-def conn(rollback_database, database_environment, monkeypatch):
+def conn(rollback_database, database_environment, local_workspace, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", rollback_database)
     with store.db() as connection, connection.transaction(force_rollback=True):
+        monkeypatch.setattr(paid_usage, "db", lambda: nullcontext(connection))
         yield connection
 
 
@@ -137,6 +156,5 @@ def token(monkeypatch, workos_signing_key):
 
 @pytest.fixture
 def pilot_client(disposable_database, token):
-    store.migrate_hosted()
     with TestClient(api.app) as client:
         yield client

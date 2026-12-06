@@ -15,8 +15,8 @@ from langchain_core.runnables import ConfigurableField
 from openai import ContentFilterFinishReasonError
 from psycopg import sql
 
-from .config import admin_subject, open_signup_cap, provider_call_limit
-from .store import WorkspaceBlocked, current_workspace_id, db
+from .config import LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit
+from .store import WorkspaceBlocked, check_worker_stopping, current_workspace_id, db
 from .telemetry import LIFETIME_BUDGET_ERROR, event
 
 SCREENING_LIMIT_MESSAGE = "Daily screening limit reached. Screening resumes at 00:00 UTC."
@@ -72,7 +72,9 @@ class PaidUsageLimit(Exception):
 
 
 def reserve_call(provider, maximum_cost: Decimal):
+    check_worker_stopping()
     workspace = current_workspace_id()
+    # Fixture replay, model-regression, and tests/model can call providers without a database.
     if workspace is None:
         return None
     if not maximum_cost.is_finite() or maximum_cost <= 0:
@@ -85,7 +87,7 @@ def reserve_call(provider, maximum_cost: Decimal):
             WHERE id=%s FOR SHARE""", (workspace,)).fetchone()
         if access["blocked_at"] is not None:
             raise WorkspaceBlocked
-        reserved = maximum_cost if access["auth_subject"] != admin_subject() else Decimal(0)
+        reserved = Decimal(0) if access["auth_subject"] in (LOCAL_SUBJECT, admin_subject()) else maximum_cost
         if limit is not None or reserved:
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
         if reserved:

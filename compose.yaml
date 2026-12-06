@@ -1,3 +1,5 @@
+x-database-url: &database-url postgresql://rolewatch:rolewatch@db:5432/rolewatch
+
 services:
   db:
     image: postgres:16-bookworm
@@ -15,12 +17,22 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+  migrate:
+    image: rolewatch-server:local
+    pull_policy: never
+    command: ["python", "-m", "rolewatch.pilot", "migrate"]
+    environment:
+      DATABASE_URL: *database-url
+      ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
+    depends_on:
+      db:
+        condition: service_healthy
   api:
     image: rolewatch-server:local
     restart: unless-stopped
     build: ./server
     environment:
-      DATABASE_URL: postgresql://rolewatch:rolewatch@db:5432/rolewatch
+      DATABASE_URL: *database-url
       ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
       ROLEWATCH_INVITE_ONLY: ${ROLEWATCH_INVITE_ONLY:-false}
       ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES: ${ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES:-}
@@ -38,8 +50,8 @@ services:
     ports:
       - "127.0.0.1:${ROLEWATCH_API_PORT:-8039}:8000"
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
       interval: 3s
@@ -51,7 +63,7 @@ services:
     pull_policy: never
     command: ["python", "-m", "rolewatch.worker"]
     environment:
-      DATABASE_URL: postgresql://rolewatch:rolewatch@db:5432/rolewatch
+      DATABASE_URL: *database-url
       ROLEWATCH_AUTH_MODE: ${ROLEWATCH_AUTH_MODE:-}
       ROLEWATCH_INVITE_ONLY: ${ROLEWATCH_INVITE_ONLY:-false}
       ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES: ${ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES:-}

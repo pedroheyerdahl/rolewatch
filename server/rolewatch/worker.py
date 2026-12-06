@@ -1,4 +1,4 @@
-"""The single local worker: collects runs and assesses queued posting versions."""
+"""Dispatch scheduled searches, collection, and assessment across workspaces."""
 import logging
 import os
 import time
@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from heapq import nsmallest
 from uuid import UUID
+from zoneinfo import ZoneInfoNotFoundError
 
 from openai import APIError
 from psycopg import Error as DatabaseError
@@ -30,10 +31,10 @@ from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
 from .store import (PENDING_INVITE_REQUEST, POLICY, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
-                    check_run_cancelled, connection_pool, db, digest, enqueue_run,
-                    ingest_posting, initialize, lock_board_for_write, pilot_control_schema_ready, profile_data,
-                    record_absences, record_presence, record_requisition_absences, require_workspace_schema,
-                    saved_criteria, screening_profile, search_rule, version_posting, worker_ownership)
+                    check_run_cancelled, check_worker_stopping, connection_pool, db, digest, enqueue_run,
+                    ingest_posting, lock_board_for_write, profile_data,
+                    record_absences, record_presence, record_requisition_absences, require_database_schema,
+                    saved_criteria, screening_profile, search_rule, stop_worker_work_on_exit, version_posting, worker_ownership)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_WORKSPACES = 2
@@ -370,7 +371,6 @@ def assess_batch(pool, tasks):
 @dataclass
 class WorkerState:
     next_maintenance: float = 0
-    retry_at: float = 0
     ready: bool = False
 
 
@@ -412,12 +412,10 @@ def schedule_check_period() -> int:
     return int(datetime.now(timezone.utc).timestamp()) // SCHEDULE_CHECK_SECONDS
 
 
-def check_schedule(*, hosted=False, now=None) -> bool:
+def check_schedule(*, now=None) -> bool:
     with db() as conn:
-        if hosted:
-            # One locked workspace must not delay schedule checks for the others.
-            conn.execute("SET LOCAL lock_timeout = '100ms'")
-            require_workspace_schema(conn)
+        # One locked workspace must not delay schedule checks for the others.
+        conn.execute("SET LOCAL lock_timeout = '100ms'")
         if screening_runs.refresh_scheduled_queue(conn):
             return True
 
@@ -455,16 +453,13 @@ def check_schedule(*, hosted=False, now=None) -> bool:
         return True
 
 
-def prepare_workspace(*, hosted=False):
-    if not hosted:
-        initialize()
+def prepare_workspace():
     with db() as conn:
-        if hosted:
-            require_workspace_schema(conn)
         screening_runs.recover_work(conn)
 
 
 def work_once(pool):
+    check_worker_stopping()
     with db() as conn:
         run, tasks = screening_runs.claim_work(conn)
     token = screening_call_guard.set(screening_runs.reserve_screening_call)
@@ -489,18 +484,12 @@ def work_once(pool):
 
 
 def workspace_turn(workspace_id: UUID, state: WorkerState, pool, tick: float) -> bool:
-    try:
-        with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
-            if not state.ready:
-                prepare_workspace(hosted=True)
-                state.ready = True
-            maintain_workspace(state, tick)
-            return work_once(pool)
-    except Exception:
-        event("worker_pass_failed", level="error", workspace_id=str(workspace_id), reason="workspace_pass_failed")
-        state.ready = False
-        state.retry_at = tick + 30
-        return False
+    with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
+        if not state.ready:
+            prepare_workspace()
+            state.ready = True
+        maintain_workspace(state, tick)
+        return work_once(pool)
 
 
 def deliver_invite_request_email(admin: str):
@@ -528,14 +517,13 @@ def deliver_invite_request_email(admin: str):
         event("invite_request_email_failed", level="warn", reason="database_error")
 
 
-class PilotDispatcher:
+class WorkspaceDispatcher:
     def __init__(self, assessments: ThreadPoolExecutor, workspaces: ThreadPoolExecutor):
         self.assessments = assessments
         self.workspaces = workspaces
         self.states: dict[UUID, WorkerState] = {}
         self.active: dict[UUID, Future[bool]] = {}
         self.last: UUID | None = None
-        self.control_ready = False
         self.last_schedule_check: int | None = None
         self.scheduled: set[UUID] = set()
         self.invite_email_admin = admin_subject() if os.getenv("RESEND_API_KEY", "").strip() else None
@@ -547,11 +535,6 @@ class PilotDispatcher:
                 continue
             future.result()
             self.active.pop(workspace_id)
-        if not self.control_ready:
-            with db() as conn:
-                if not pilot_control_schema_ready(conn):
-                    return tuple(self.active.values())
-            self.control_ready = True
         if self.invite_email_admin and (self.invite_delivery is None or self.invite_delivery.done()):
             if self.invite_delivery is not None:
                 self.invite_delivery.result()
@@ -575,15 +558,13 @@ class PilotDispatcher:
             for workspace_id in workspace_ids:
                 try:
                     with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
-                        if check_schedule(hosted=True):
+                        if check_schedule():
                             self.scheduled.add(workspace_id)
                         else:
                             self.scheduled.discard(workspace_id)
                 except LockNotAvailable:
                     continue
-                except WorkerOwnershipLost:
-                    raise
-                except Exception:
+                except ZoneInfoNotFoundError:
                     event("worker_pass_failed", level="error", workspace_id=str(workspace_id),
                           reason="schedule_check_failed")
             self.last_schedule_check = period
@@ -598,53 +579,37 @@ class PilotDispatcher:
             if workspace_id in self.active:
                 continue
             state = self.states.setdefault(workspace_id, WorkerState())
-            if tick >= state.retry_at:
-                self.active[workspace_id] = self.workspaces.submit(
-                    copy_context().run, workspace_turn, workspace_id, state, self.assessments, tick,
-                )
-                self.scheduled.discard(workspace_id)
-                self.last = workspace_id
+            self.active[workspace_id] = self.workspaces.submit(
+                copy_context().run, workspace_turn, workspace_id, state, self.assessments, tick,
+            )
+            self.scheduled.discard(workspace_id)
+            self.last = workspace_id
         return tuple(self.active.values())
 
 
 def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
-    hosted = pilot_enabled()
-    if hosted:
+    local = not pilot_enabled()
+    if not local:
         validate_pilot_limits()
     logging.basicConfig(level=logging.WARNING)
-    with ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as pool:
-        while True:
-            try:
-                with (worker_ownership() as ownership,
-                      connection_pool() as connections, bind_connection_pool(connections)):
-                    if hosted:
-                        with ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES + 1) as workspaces:
-                            dispatcher = PilotDispatcher(pool, workspaces)
-                            while True:
-                                ownership.execute("SELECT 1")
-                                dispatcher.dispatch(time.monotonic())
-                                time.sleep(1)
-                    else:
-                        prepare_workspace()
-                        state = WorkerState()
-                        last_schedule_check = None
-                        while True:
-                            tick = time.monotonic()
-                            period = schedule_check_period()
-                            if period != last_schedule_check:
-                                check_schedule()
-                                last_schedule_check = period
-                            maintain_workspace(state, tick)
-                            if not work_once(pool):
-                                time.sleep(1)
-            except Exception as exc:
-                if hosted:
-                    raise
-                reason = "worker_ownership_lost" if isinstance(exc, WorkerOwnershipLost) else failure_reason(exc)
-                event("worker_pass_failed", level="error", reason=reason)
-                time.sleep(5)
+    require_database_schema(local=local)
+    try:
+        with (worker_ownership() as ownership,
+              connection_pool() as connections, bind_connection_pool(connections),
+              ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
+              ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES + 1) as workspaces,
+              stop_worker_work_on_exit()):
+            dispatcher = WorkspaceDispatcher(assessments, workspaces)
+            while True:
+                ownership.execute("SELECT 1")
+                dispatcher.dispatch(time.monotonic())
+                time.sleep(1)
+    except Exception as exc:
+        reason = "worker_ownership_lost" if isinstance(exc, WorkerOwnershipLost) else failure_reason(exc)
+        event("worker_pass_failed", level="error", reason=reason)
+        raise
 
 
 if __name__ == "__main__":

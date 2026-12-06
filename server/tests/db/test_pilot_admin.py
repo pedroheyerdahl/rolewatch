@@ -16,6 +16,7 @@ from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
 from rolewatch import api, discovery, exa, exa_client, source_http, store, worker
+from rolewatch.config import LOCAL_WORKSPACE_ID
 from rolewatch.paid_usage import PaidUsageLimit, invoke_openai, record_usage, reserve_call
 from tests.search_fixtures import POSTING
 
@@ -216,7 +217,7 @@ def test_worker_retries_one_email_for_a_new_invite_request(pilot_client, token, 
     assert attempts == []
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        dispatcher = worker.PilotDispatcher(pool, pool)
+        dispatcher = worker.WorkspaceDispatcher(pool, pool)
         dispatcher.dispatch(tick=0)
     worker.deliver_invite_request_email("user_alice")
     [(key, message)] = attempts
@@ -408,6 +409,48 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     assert next(item for item in after if item["auth_subject"] == "user_bob") == row
 
 
+def test_provider_usage_shares_the_rollback_transaction(conn):
+    call = reserve_call("openai", Decimal("0.05"))
+    record_usage(call, input_tokens=12)
+    usage = conn.execute("""SELECT calls,input_tokens FROM rolewatch_control.provider_usage
+        WHERE workspace_id=%s AND provider='openai'""", (LOCAL_WORKSPACE_ID,)).fetchone()
+    assert usage == {"calls": 1, "input_tokens": 12}
+    with store.db() as observer:
+        assert observer.execute("SELECT 1 FROM rolewatch_control.provider_usage").fetchone() is None
+
+
+def test_local_provider_usage_is_metered_without_lifetime_cap(workspace_database, monkeypatch, exa_transport, capsys):
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    monkeypatch.delenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", raising=False)
+    monkeypatch.delenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", raising=False)
+    model = FakeMessagesListChatModel(responses=[
+        AIMessage(content="Example", response_metadata={"model_name": "gpt-6-luna"},
+                  usage_metadata={"input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200}),
+    ])
+    exa_transport.body = b'{"results":[],"costDollars":{"total":3.00}}'
+    assert exa.search("private job search") == []
+    assert exa.search("private job search") == []
+    invoke_openai(model, "Test prompt", "test")
+    with store.db() as conn:
+        usage = conn.execute("""
+            SELECT provider, calls, estimated_dollars, input_tokens, output_tokens, reserved_dollars
+            FROM rolewatch_control.provider_usage WHERE workspace_id=%s ORDER BY provider
+        """, (LOCAL_WORKSPACE_ID,)).fetchall()
+        assert usage == [
+            {"provider": "exa", "calls": 2, "estimated_dollars": Decimal("6"), "input_tokens": 0,
+             "output_tokens": 0, "reserved_dollars": 0},
+            {"provider": "openai", "calls": 1, "estimated_dollars": None, "input_tokens": 1000,
+             "output_tokens": 200, "reserved_dollars": 0},
+        ]
+    assert "private job search" not in capsys.readouterr().out
+
+    monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "2")
+    with pytest.raises(exa_client.ExaError) as limited:
+        exa.search("A third search")
+    assert limited.value.__cause__.reason == "shared_exa"
+    assert len(exa_transport.requests) == 2
+
+
 @pytest.mark.parametrize(("model_name", "expected_cost"), [("gpt-6.1-terra", 0.0249), ("gpt-6-luna", 0.00253)])
 def test_provider_limits_are_shared_and_admin_shows_reported_usage(
     pilot_client, token, monkeypatch, exa_transport, capsys, model_name, expected_cost,
@@ -520,7 +563,7 @@ def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, toke
 
 
 def test_job_identity_matching_does_not_block_paid_reservations(disposable_database, monkeypatch, profile):
-    store.migrate_hosted()
+    store.migrate()
     store.allow_workspace_email("alice@example.test")
     workspace, _ = store.provision_workspace("user_alice", "alice@example.test")
     monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "1")
@@ -585,7 +628,7 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
 
     monkeypatch.setattr(worker, "workspace_turn", lambda workspace_id, *_: workspace_id)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        assert [turn.result() for turn in worker.PilotDispatcher(pool, pool).dispatch(0)] == [alice_id]
+        assert [turn.result() for turn in worker.WorkspaceDispatcher(pool, pool).dispatch(0)] == [alice_id]
 
     rows = pilot_client.get("/api/admin/workspaces", headers=alice).json()["workspaces"]
     blocked = next(row for row in rows if row["auth_subject"] == "user_bob")

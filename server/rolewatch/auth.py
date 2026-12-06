@@ -1,4 +1,4 @@
-"""Authenticate pilot requests before selecting their database schema."""
+"""Select a workspace for each authenticated or local request."""
 import os
 from functools import lru_cache
 from urllib.parse import urlsplit
@@ -8,7 +8,7 @@ from fastapi import HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from psycopg import Error as DatabaseError
 
-from .config import admin_subject, pilot_enabled
+from .config import LOCAL_WORKSPACE_ID, admin_subject, pilot_enabled
 from .store import (
     SignupCapacityReached, WorkspaceBlocked, WorkspaceNotFound, WorkspaceSchemaPending, bind_workspace, provision_workspace,
     record_workspace_activity, workspace_id_for_subject,
@@ -16,6 +16,10 @@ from .store import (
 from .telemetry import context, event
 
 EXISTING_SESSION_PATH = "/api/session/existing"
+
+
+def local_workspace_id():
+    return None if pilot_enabled() else LOCAL_WORKSPACE_ID
 
 
 def is_admin(request: Request) -> bool:
@@ -76,7 +80,12 @@ def _resolve_token(header: str, *, existing_only: bool = False):
 
 
 async def authenticated_workspace(request: Request):
-    if not pilot_enabled() or (request.method, request.url.path) in {
+    local_workspace = local_workspace_id()
+    if local_workspace is not None:
+        with bind_workspace(local_workspace), context(workspace_id=str(local_workspace)):
+            yield
+        return
+    if (request.method, request.url.path) in {
         ("GET", "/api/health"), ("POST", "/internal/invite-requests"),
     }:
         yield
