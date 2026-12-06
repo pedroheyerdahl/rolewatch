@@ -202,11 +202,12 @@ upgrades with saved data. [Migration order](../server/rolewatch/store.py)
    tables and be able to create and grant the `rolewatch_workspace` role. Compose logs in as a
    superuser. The API and worker assume the restricted role inside workspace
    transactions even when the login can bypass row-level security.
-2. Before scheduling downtime, rehearse the consolidation on a restored copy
-   with the target PostgreSQL major version and lock settings. Count all
-   registered workspaces, including blocked ones. The transaction holds locks
-   on every old schema until commit, so an otherwise empty workspace still
-   uses lock entries.
+2. Before scheduling downtime, check the live workspace count and lock settings.
+   Count blocked workspaces too. Budget roughly 280 PostgreSQL lock entries per
+   workspace when sizing the rehearsal, even for empty workspaces. The migration
+   holds locks until commit so the entire upgrade can roll back together.
+   `max_locks_per_transaction` sizes a shared pool that also depends on
+   connection and prepared transaction limits.
 
    ```sql
    SHOW max_locks_per_transaction;
@@ -215,7 +216,8 @@ upgrades with saved data. [Migration order](../server/rolewatch/store.py)
    SELECT count(*) AS registered_workspaces FROM rolewatch_control.workspaces;
    ```
 
-   If the rehearsal exhausts shared lock memory, increase
+   Rehearse on a restored copy with the target PostgreSQL major version and
+   lock settings. If the rehearsal exhausts shared lock memory, increase
    `max_locks_per_transaction` on the rehearsal instance and restart that
    instance. Repeat the rehearsal before taking the app offline. Apply the
    validated settings to the target database and confirm the active values

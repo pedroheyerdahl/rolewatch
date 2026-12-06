@@ -285,10 +285,8 @@ CREATE INDEX assessments_run ON assessments (workspace_id, run_id);
 CREATE INDEX decision_feedback_job ON decision_feedback (workspace_id, job_id, id);
 CREATE INDEX discovery_leads_url ON discovery_leads (workspace_id, url_key);
 CREATE INDEX job_sources_board ON job_sources (workspace_id, source_id);
-CREATE INDEX jobs_copy_content ON jobs (workspace_id, lower(company), lower(title), md5((posting ->> 'description')))
-    WHERE duplicate_of IS NULL;
-CREATE INDEX jobs_review_fingerprint ON jobs (workspace_id, split_part(review_fingerprint, ':', 1))
-    WHERE review_fingerprint IS NOT NULL;
+CREATE INDEX jobs_with_review_fingerprint ON jobs (workspace_id)
+    WHERE duplicate_of IS NULL AND review_fingerprint IS NOT NULL;
 CREATE INDEX jobs_status ON jobs (workspace_id, status)
     WHERE duplicate_of IS NULL;
 CREATE INDEX jobs_url ON jobs (workspace_id, url_key)
@@ -343,13 +341,13 @@ BEGIN
 END
 $$;
 
--- Reservation decisions need shared totals and must lock their workspace against blocking.
-GRANT SELECT (id, auth_subject, blocked_at, email), UPDATE (last_activity_at, email)
+-- Reservation checks need shared totals and UPDATE privilege for FOR SHARE on their workspace row.
+GRANT SELECT (id, auth_subject, blocked_at), UPDATE (last_activity_at)
     ON rolewatch_control.workspaces TO rolewatch_workspace;
 ALTER TABLE rolewatch_control.workspaces ENABLE ROW LEVEL SECURITY;
 CREATE POLICY workspace_registry_read ON rolewatch_control.workspaces
     FOR SELECT TO rolewatch_workspace USING (true);
-CREATE POLICY workspace_activity ON rolewatch_control.workspaces
+CREATE POLICY workspace_reservation_lock ON rolewatch_control.workspaces
     FOR UPDATE TO rolewatch_workspace USING (id = current_setting('rolewatch.workspace_id')::uuid);
 
 GRANT SELECT, INSERT, UPDATE ON rolewatch_control.provider_usage TO rolewatch_workspace;

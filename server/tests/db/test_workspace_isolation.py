@@ -167,7 +167,7 @@ def test_api_pool_reuses_connections_without_leaking_workspace(disposable_databa
         pytest.fail("A missing workspace opened a database transaction")
 
 
-def test_foreign_keys_and_row_policies_reject_cross_workspace_writes(disposable_database):
+def test_workspace_role_blocks_private_registry_reads_and_cross_workspace_writes(disposable_database):
     alice = new_workspace('user_alice')
     bob = new_workspace('user_bob')
     with store.bind_workspace(alice):
@@ -177,6 +177,8 @@ def test_foreign_keys_and_row_policies_reject_cross_workspace_writes(disposable_
     with store.bind_workspace(bob):
         insert_job('bob-job')
         with store.db() as conn:
+            with pytest.raises(InsufficientPrivilege), conn.transaction():
+                conn.execute("SELECT email FROM rolewatch_control.workspaces WHERE id=%s", (alice,))
             with pytest.raises(InsufficientPrivilege), conn.transaction():
                 conn.execute("INSERT INTO employer_exclusions(workspace_id,name) VALUES (%s,'blocked')", (alice,))
             with pytest.raises(ForeignKeyViolation), conn.transaction():
@@ -695,7 +697,7 @@ def old_workspaces(disposable_database):
         conn.execute("""
             DROP FUNCTION url_digest(text);
             DROP POLICY workspace_registry_read ON rolewatch_control.workspaces;
-            DROP POLICY workspace_activity ON rolewatch_control.workspaces;
+            DROP POLICY workspace_reservation_lock ON rolewatch_control.workspaces;
             DROP POLICY shared_provider_usage ON rolewatch_control.provider_usage;
             DROP POLICY workspace_reserve ON rolewatch_control.provider_usage;
             DROP POLICY workspace_settle ON rolewatch_control.provider_usage;

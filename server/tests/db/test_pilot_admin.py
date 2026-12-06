@@ -394,6 +394,8 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     assert pilot_client.get(path, headers=alice).status_code == 403
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     assert pilot_client.get(path, headers=token("user_bob")).status_code == 403
+    bob = token("user_bob", "bob-updated@example.test")
+    assert pilot_client.get("/api/session", headers=bob).status_code == 200
 
     workspace_id = store.workspace_id_for_subject("user_bob")
     with store.bind_workspace(workspace_id), store.db() as conn:
@@ -412,7 +414,7 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     assert rows["user_alice"]["applications"] == 0
     assert (rows["user_alice"]["searches"], rows["user_alice"]["matches"]) == (0, 0)
     row = rows["user_bob"]
-    assert row["email"] == "bob@example.test"
+    assert row["email"] == "bob-updated@example.test"
     assert row["joined_at"] < row["last_activity_at"]
     assert row["applications"] == 2
     assert (row["searches"], row["matches"]) == (2, 1)

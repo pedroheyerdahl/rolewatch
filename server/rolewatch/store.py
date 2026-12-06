@@ -344,7 +344,7 @@ def replay_workspace_id(workspace_id: UUID | None) -> UUID:
 
 
 def record_workspace_activity(workspace_id: UUID, email: str | None):
-    with db() as conn:
+    with db(control=True) as conn:
         conn.execute("""UPDATE rolewatch_control.workspaces
             SET last_activity_at=now(),email=COALESCE(%s,email) WHERE id=%s""", (email, workspace_id))
 
