@@ -334,6 +334,48 @@ def test_interrupted_followup_restarts_the_assessment(disposable_database, monke
         assert {key: saved["result"][key] for key in totals} == totals
 
 
+@pytest.mark.parametrize(("engine", "proof"), [("openai", "label"), ("jev", "label"),
+                                              ("openai", "restriction"), ("jev", "budget")])
+def test_research_needs_confirmed_hiring_terms_to_screen_out(disposable_database, monkeypatch, engine, proof):
+    posting = {**screening_postings()[0], "location": "United States",
+               "description": "Build production agent systems. U.S. citizenship is required for this role."}
+    quote = ("Applicants for this opening must reside in the United States." if proof == "restriction" else
+             f"{posting['title']}Data EngineeringUnited StatesFull timeRemoteApply")
+    source = {"url": "https://example.test/careers", "text": quote}
+    monkeypatch.setattr(graph, "research", lambda *_a, **_kw: ((source,), None))
+
+    def screen(schema, _prompt, payload):
+        if schema is graph.Eligibility:
+            parsed = {"work_options": [{"arrangement": "remote", "status": "excluded", "quote": quote, "source": 1}],
+                      "employer": {"country": None, "quote": None, "source": None}}
+        else:
+            assert schema is graph.LocationConfirmation
+            assert payload["restrictions"] == [{"arrangement": "remote", "quote": quote}]
+            if proof == "budget":
+                raise PaidUsageLimit("Lifetime budget reached", None, reason="account_lifetime")
+            parsed = {"confirmed": [0] if proof == "restriction" else []}
+        return {"parsed": parsed}, {"model_calls": 1}
+
+    monkeypatch.setattr(graph, "invoke_screening", screen)
+    with screening_replay(monkeypatch, [posting], engine=engine) as (client, pool):
+        criteria = {**DEMO_PROFILE["criteria"], "work_arrangements": ["remote"]}
+        assert client.put("/api/criteria", json=criteria).status_code == 200
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert worker.work_once(pool)
+        monkeypatch.setenv("EXA_API_KEY", "fixture")
+        assert worker.work_once(pool)
+
+        excluded = proof == "restriction"
+        queue = "screened_out" if excluded else "review"
+        opening, = client.get("/api/jobs/browse", params={"queue": queue}).json()["jobs"]
+        assert opening["id"] == store.posting_id(posting)
+        with store.db() as conn:
+            saved = conn.execute("SELECT state,result FROM assessments").fetchone()
+        assert saved["state"] == "complete"
+        assert saved["result"]["location_scope"] == ("excluded" if excluded else "unknown")
+        assert saved["result"]["model_calls"] == (1 if proof == "budget" else 2)
+
+
 @pytest.mark.parametrize(("engine", "category"), [("openai", "exa_billing"), ("openai", "account_lifetime"),
                                                   ("jev", "exa_billing")])
 def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
