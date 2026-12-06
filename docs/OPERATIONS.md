@@ -230,8 +230,9 @@ upgrades with saved data. [Migration order](../server/rolewatch/store.py)
    and any operator commands that can write to the database. On Compose, stop
    `web`, then `api` and `worker`, and leave the database volume in place. Take
    a pre-upgrade backup and verify it with the restore script from the tagged
-   release. Review the rehearsal's per-workspace counts before running against
-   the live database.
+   release. Keep the verified backup outside daily rotation. It also retains
+   any retired evaluation samples removed by consolidation. Review the
+   rehearsal's per-workspace counts before running against the live database.
 4. Run the new image's `python -m rolewatch.pilot migrate` with the target
    database environment and retain its output. On Compose, run
    `docker compose build api` and then `docker compose run --rm migrate`.

@@ -97,6 +97,9 @@ def migrate(conn, version: int):
     conn.execute(sql.SQL("ANALYZE {}").format(
         sql.SQL(", ").join(sql.Identifier("public", name) for name in TABLES)))
     for _, schema, tables in old_workspaces:
+        # Old evaluation samples have no runtime readers. The v26 backup retains them.
+        conn.execute(sql.SQL("DROP TABLE IF EXISTS {}, {}").format(
+            sql.Identifier(schema, "baseline_items"), sql.Identifier(schema, "baseline_samples")))
         conn.execute(sql.SQL("DROP TABLE {}").format(tables))
         conn.execute(sql.SQL("DROP SCHEMA {}").format(sql.Identifier(schema)))
     conn.execute("DROP TABLE rolewatch_control.migration_targets")

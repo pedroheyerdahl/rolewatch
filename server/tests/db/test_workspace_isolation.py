@@ -732,6 +732,13 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
     for index, (workspace, message) in enumerate(zip(old_workspaces.values(), messages, strict=True), start=1):
         with store.db(control=True) as conn:
             conn.execute(sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(f'rw_{workspace.hex}')))
+            if index == 1:
+                conn.execute("""
+                    CREATE TABLE baseline_samples (id int PRIMARY KEY);
+                    CREATE TABLE baseline_items (sample_id int REFERENCES baseline_samples(id));
+                    INSERT INTO baseline_samples VALUES (1);
+                    INSERT INTO baseline_items VALUES (1);
+                """)
             conn.execute("ALTER TABLE assessments DROP COLUMN error, ADD COLUMN error text")
             conn.execute("INSERT INTO profile(data) VALUES ('{\"facts\":[],\"languages\":[]}')")
             conn.execute("INSERT INTO inbox_revision(revision) VALUES (%s)", (index,))
