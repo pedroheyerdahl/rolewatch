@@ -1,17 +1,18 @@
 import base64
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from io import BytesIO
-from time import monotonic, sleep
+from threading import Event
 from types import SimpleNamespace
 from urllib.error import HTTPError
 
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
-from psycopg import OperationalError, sql
+from psycopg import OperationalError
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
@@ -28,7 +29,7 @@ def test_only_admin_can_invite_an_email(pilot_client, token, monkeypatch):
     for email, headers in (("alice@example.test", alice), ("bob@example.test", bob)):
         store.allow_workspace_email(email)
         assert pilot_client.get("/api/session", headers=headers).status_code == 200
-    with store.db() as conn:
+    with store.db(control=True) as conn:
         conn.execute("INSERT INTO rolewatch_control.invitations(email) VALUES ('legacy@example.test')")
 
     path = "/api/admin/invitations/approve"
@@ -104,7 +105,7 @@ def test_tagged_request_cannot_attribute_an_existing_workspace(pilot_client, tok
     overview = pilot_client.get("/api/admin/workspaces", headers=admin).json()
     assert overview["workspaces"][0]["email"] == current_email
     assert overview["workspaces"][0]["invite_source"] is None
-    with store.db() as conn:
+    with store.db(control=True) as conn:
         rows = conn.execute("SELECT email, source FROM rolewatch_control.invite_requests").fetchall()
     assert rows == ([{"email": email, "source": None}] if had_untagged_request else [])
 
@@ -226,7 +227,7 @@ def test_worker_retries_one_email_for_a_new_invite_request(pilot_client, token, 
     [saved] = pilot_client.get("/api/admin/workspaces", headers=admin).json()["invite_requests"]
     assert (saved["email"], saved["source"]) == (email, "reddit")
 
-    with store.db() as conn:
+    with store.db(control=True) as conn:
         conn.execute("UPDATE rolewatch_control.invite_requests SET notification_due_at=now() WHERE email=%s", (email,))
     worker.deliver_invite_request_email("user_alice")
     worker.deliver_invite_request_email("user_alice")
@@ -265,7 +266,7 @@ def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkey
         assert logo["content_id"] == "rolewatch-logo"
         assert base64.b64decode(logo["content"]).startswith(b"\x89PNG\r\n\x1a\n")
         attempts.append(request.get_header("Idempotency-key"))
-        with store.db() as conn:
+        with store.db(control=True) as conn:
             assert conn.execute("SELECT 1 FROM rolewatch_control.invitations WHERE email=%s", (email,)).fetchone()
         if len(attempts) in (1, 3):
             raise HTTPError(request.full_url, 503, "Unavailable", {}, None)
@@ -350,18 +351,33 @@ def test_admin_lists_a_recipient_once_during_first_sign_in(pilot_client, token, 
     store.allow_workspace_email("alice@example.test")
     store.allow_workspace_email("bob@example.test")
     assert pilot_client.get("/api/session", headers=alice).status_code == 200
-    schema = store._workspace_schema(store.workspace_id_for_subject("user_alice"))
 
-    with ThreadPoolExecutor(max_workers=1) as pool, store.db() as conn:
-        # Hold the report after it has read the workspace list.
-        conn.execute(sql.SQL("LOCK TABLE {}.jobs IN ACCESS EXCLUSIVE MODE").format(sql.Identifier(schema)))
+    snapshot, signed_in = Event(), Event()
+
+    @contextmanager
+    def observe_db(**kwargs):
+        with store.db(**kwargs) as conn:
+            if not kwargs.get("read_snapshot"):
+                yield conn
+                return
+
+            def execute(*args, **params):
+                cursor = conn.execute(*args, **params)
+                if not snapshot.is_set():
+                    snapshot.set()
+                    assert signed_in.wait(5)
+                return cursor
+
+            yield SimpleNamespace(execute=execute)
+
+    monkeypatch.setattr(api, "db", observe_db)
+    with ThreadPoolExecutor(max_workers=1) as pool:
         report = pool.submit(pilot_client.get, "/api/admin/workspaces", headers=alice)
-        deadline = monotonic() + 5
-        while not conn.execute("SELECT 1 FROM pg_locks WHERE relation=%s::regclass AND NOT granted",
-                               (f"{schema}.jobs",)).fetchone():
-            assert monotonic() < deadline, "the admin report did not reach the workspace details"
-            sleep(0.02)
-        assert pilot_client.get("/api/session", headers=bob).status_code == 200
+        try:
+            assert snapshot.wait(5)
+            assert pilot_client.get("/api/session", headers=bob).status_code == 200
+        finally:
+            signed_in.set()
 
     data = report.result().json()
     assert [row["email"] for row in data["invitations"]] == ["bob@example.test"]
@@ -378,6 +394,8 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     assert pilot_client.get(path, headers=alice).status_code == 403
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     assert pilot_client.get(path, headers=token("user_bob")).status_code == 403
+    bob = token("user_bob", "bob-updated@example.test")
+    assert pilot_client.get("/api/session", headers=bob).status_code == 200
 
     workspace_id = store.workspace_id_for_subject("user_bob")
     with store.bind_workspace(workspace_id), store.db() as conn:
@@ -396,7 +414,7 @@ def test_admin_shows_workspace_outcomes_and_ignores_polling(pilot_client, token,
     assert rows["user_alice"]["applications"] == 0
     assert (rows["user_alice"]["searches"], rows["user_alice"]["matches"]) == (0, 0)
     row = rows["user_bob"]
-    assert row["email"] == "bob@example.test"
+    assert row["email"] == "bob-updated@example.test"
     assert row["joined_at"] < row["last_activity_at"]
     assert row["applications"] == 2
     assert (row["searches"], row["matches"]) == (2, 1)
@@ -439,7 +457,7 @@ def test_local_provider_usage_is_metered_without_lifetime_cap(workspace_database
         assert usage == [
             {"provider": "exa", "calls": 2, "estimated_dollars": Decimal("6"), "input_tokens": 0,
              "output_tokens": 0, "reserved_dollars": 0},
-            {"provider": "openai", "calls": 1, "estimated_dollars": None, "input_tokens": 1000,
+            {"provider": "openai", "calls": 1, "estimated_dollars": Decimal("0.0002"), "input_tokens": 1000,
              "output_tokens": 200, "reserved_dollars": 0},
         ]
     assert "private job search" not in capsys.readouterr().out
@@ -472,11 +490,11 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
 
     alice_id = store.workspace_id_for_subject("user_alice")
     bob_id = store.workspace_id_for_subject("user_bob")
-    with store.db() as conn:
+    with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_control.provider_usage (workspace_id,day,provider,calls,input_tokens)
             VALUES (%s, '2026-01-01', 'openai', 1, 1000)""", (bob_id,))
         conn.execute("""INSERT INTO rolewatch_control.provider_usage
-            (workspace_id,day,provider,calls,openai_estimated_dollars)
+            (workspace_id,day,provider,calls,estimated_dollars)
             VALUES (%s, '2026-01-01', 'openai', 1, 3.00)""", (alice_id,))
     with store.bind_workspace(alice_id):
         invoke_openai(model, "Test prompt", "test")
@@ -513,10 +531,6 @@ def test_provider_limits_are_shared_and_admin_shows_reported_usage(
     for workspace_id, row in zip((alice_id, bob_id), (rows["user_alice"], rows["user_bob"])):
         assert row["exa_calls"] == int(allowed[workspace_id])
         assert row["exa_estimated_dollars"] == (0.005 if allowed[workspace_id] else None)
-    with store.db() as conn:
-        # The previous API sums this column without filtering by provider.
-        legacy = conn.execute("SELECT sum(estimated_dollars) AS exa FROM rolewatch_control.provider_usage").fetchone()
-    assert legacy["exa"] == Decimal("0.005")
 
 
 def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, token, monkeypatch, exa_transport):
@@ -524,10 +538,10 @@ def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, toke
     store.allow_workspace_email("alice@example.test")
     assert pilot_client.get("/api/session", headers=headers).status_code == 200
     workspace = store.workspace_id_for_subject("user_alice")
-    with store.db() as conn:
+    with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_control.provider_usage
-            (workspace_id,day,provider,calls,openai_estimated_dollars,estimated_dollars)
-            VALUES (%s,'2026-01-01','openai',1,2.25,NULL), (%s,'2026-01-01','exa',1,NULL,0.20)""",
+            (workspace_id,day,provider,calls,estimated_dollars)
+            VALUES (%s,'2026-01-01','openai',1,2.25), (%s,'2026-01-01','exa',1,0.20)""",
                      (workspace, workspace))
 
     def attempt(provider):
@@ -540,7 +554,8 @@ def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, toke
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         accepted, = [call for call in pool.map(attempt, ("openai", "exa")) if call]
-    record_usage(accepted, estimated_dollars=Decimal("0.028"))
+    with store.bind_workspace(workspace):
+        record_usage(accepted, estimated_dollars=Decimal("0.028"))
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.body = b'{"results":[]}'
     with store.bind_workspace(workspace):
@@ -638,7 +653,7 @@ def test_admin_block_stops_api_and_worker_access_until_unblocked(pilot_client, t
     assert pilot_client.get("/api/profile", headers=bob).status_code == 200
     with store.bind_workspace(bob_id):
         assert reserve_call("openai", Decimal("0.01"))
-    with store.db() as conn:
+    with store.db(control=True) as conn:
         assert conn.execute("SELECT 1 FROM rolewatch_control.invitations WHERE email='bob@example.test'").fetchone() is None
         actions = conn.execute("""SELECT blocked,reason,admin_subject FROM rolewatch_control.workspace_admin_actions
             WHERE workspace_id=%s ORDER BY id""", (bob_id,)).fetchall()

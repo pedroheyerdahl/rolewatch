@@ -33,19 +33,24 @@ def _save_leads(conn, run_id, query, leads, *, from_agent=False):
             state = "candidate"
         if from_agent and not suppressed:
             native = ats_identity_key(posting_key(board["kind"], board["url"], requisition)) if board else None
-            known = conn.execute("""SELECT 1 FROM jobs j
-                LEFT JOIN assessments a ON a.version=j.current_version
-                WHERE j.duplicate_of IS NULL
-                AND j.id IN (
-                    SELECT id FROM jobs WHERE duplicate_of IS NULL AND url=%(url)s
-                    UNION ALL
-                    SELECT id FROM jobs WHERE duplicate_of IS NULL AND %(native)s::text IS NOT NULL
-                        AND identity_keys @> ARRAY[%(native)s]::text[]
-                    UNION ALL
-                    SELECT job_id FROM discovery_leads WHERE url=%(url)s
-                )
-                AND (j.status<>'Not applied yet' OR (a.state<>ALL(%(retryable)s) AND EXISTS (
-                    SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board))) LIMIT 1""",
+            # Stop at a qualifying URL match before scanning jobs for a native alias.
+            known = conn.execute("""SELECT 1 FROM (
+                SELECT id FROM jobs WHERE duplicate_of IS NULL
+                    AND url_key=url_digest(%(url)s) AND url=%(url)s
+                UNION ALL
+                SELECT job_id FROM discovery_leads
+                    WHERE url_key=url_digest(%(url)s) AND url=%(url)s
+                UNION ALL
+                SELECT id FROM jobs WHERE duplicate_of IS NULL AND %(native)s::text IS NOT NULL
+                    AND identity_keys @> ARRAY[%(native)s]::text[]
+            ) candidate
+            JOIN LATERAL (
+                SELECT 1 FROM jobs j LEFT JOIN assessments a ON a.version=j.current_version
+                WHERE j.id=candidate.id AND j.duplicate_of IS NULL
+                  AND (j.status<>'Not applied yet' OR (a.state<>ALL(%(retryable)s) AND EXISTS (
+                    SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board)))
+                LIMIT 1
+            ) known ON true LIMIT 1""",
                 {"url": lead["url"], "native": native, "retryable": list(RETRYABLE_ASSESSMENT_STATES)}).fetchone()
             if known:
                 state = "known"
@@ -53,7 +58,7 @@ def _save_leads(conn, run_id, query, leads, *, from_agent=False):
                 state = "candidate"
         conn.execute(
             """INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state,hn_id)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (run_id,url) DO UPDATE
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (workspace_id,run_id,url_key) DO UPDATE
                SET state='pending', error=NULL, failure_category=NULL
                WHERE excluded.state='pending' AND (discovery_leads.state='candidate'
                  OR (%s AND discovery_leads.state IN ('unverified','board_unavailable')))""",
@@ -81,7 +86,7 @@ def _queue_board_rechecks(conn, run_id, query, leads):
     if leads:
         with conn.cursor() as cursor:
             cursor.executemany("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,board,requisition,state)
-                VALUES (%s,%s,%s,'',%s,%s,%s,'pending') ON CONFLICT (run_id,url) DO NOTHING""",
+                VALUES (%s,%s,%s,'',%s,%s,%s,'pending') ON CONFLICT (workspace_id,run_id,url_key) DO NOTHING""",
                 [(run_id, url, title, query, Jsonb(board), req) for url, (title, board, req) in leads.items()])
         screening_runs.refresh_discovery_seen(conn, run_id)
 
@@ -138,7 +143,7 @@ def prepare_tracked_board_rechecks(run_id):
             # Attach the exact saved listing before either collection path can confirm its absence.
             conn.execute("""INSERT INTO job_sources(job_id,source_id,on_board)
                             SELECT job_id,source_id,false FROM unnest(%s::text[],%s::text[]) AS links(job_id,source_id)
-                            ON CONFLICT (job_id,source_id) DO NOTHING""", (job_ids, source_ids))
+                            ON CONFLICT (workspace_id,job_id,source_id) DO NOTHING""", (job_ids, source_ids))
         _queue_board_rechecks(conn, run_id, TRACKED_BOARD_RECHECK, leads)
         return watched_keys
 

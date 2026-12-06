@@ -12,9 +12,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse
 from langchain_core.exceptions import ModelRefusalError
-from psycopg import sql
 from openai import OpenAIError
 from psycopg import Error as DatabaseError
+from psycopg import sql
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
@@ -29,7 +29,7 @@ from .criteria import (
 )
 from .discovery import suggest_search_targets
 from .invitation_email import send_invitation_email
-from .paid_usage import LEGACY_SCREENING_LIMITS, RUN_RECHECKS, PaidUsageLimit
+from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, QUESTION_FACT_ID, REVIEW_PENDING, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
@@ -40,7 +40,7 @@ from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INV
                     db, decline_invite_request, digest, enqueue_run, inbox_onboarding, lead_suppression, profile_data,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
                     saved_criteria, search_rule,
-                    _normalize_invite_email, _pilot_at_capacity, _workspace_schema)
+                    _normalize_invite_email, _pilot_at_capacity)
 
 
 @asynccontextmanager
@@ -213,7 +213,7 @@ def set_schedule(schedule: SearchSchedule):
 
 @app.get("/api/health")
 def health():
-    with db() as conn:
+    with db(control=True) as conn:
         conn.execute("SELECT 1")
     return {"ok": True}
 
@@ -886,7 +886,7 @@ PENDING_INVITATION_MISSING = "This invitation is no longer pending."
 
 
 def _email_workspace_invitation(email, approved_at, resend_if_sent_at=None):
-    with db() as conn:
+    with db(control=True) as conn:
         pending = conn.execute("""
             SELECT i.email_sent_at FROM rolewatch_control.invitations i
             WHERE i.email=%s AND i.accepted_by IS NULL AND i.approved_at IS NOT DISTINCT FROM %s
@@ -953,43 +953,61 @@ def decline_workspace_invitation_request(invitation: WorkspaceInvitationRequest)
 
 @app.get("/api/admin/workspaces", dependencies=[Depends(require_admin)])
 def admin_workspaces(request: Request):
-    with db(read_snapshot=True) as conn:
-        workspaces = conn.execute("""
+    with db(control=True, read_snapshot=True) as conn:
+        workspaces = conn.execute(f"""
+            WITH usage AS (
+                SELECT workspace_id,
+                       sum(calls) FILTER (WHERE provider='openai')::bigint AS openai_calls,
+                       sum(input_tokens)::bigint AS input_tokens,
+                       sum(output_tokens)::bigint AS output_tokens,
+                       sum(estimated_dollars) FILTER (WHERE provider='openai') AS openai_estimated_dollars,
+                       sum(calls) FILTER (WHERE provider='exa')::bigint AS exa_calls,
+                       sum(estimated_dollars) FILTER (WHERE provider='exa') AS exa_estimated_dollars
+                FROM rolewatch_control.provider_usage
+                GROUP BY workspace_id
+            ), searches AS (
+                SELECT DISTINCT ON (r.workspace_id) r.workspace_id,
+                       count(*) OVER (PARTITION BY r.workspace_id) AS total,
+                       jsonb_build_object('phase', {RUN_PHASE}, 'created_at', r.created_at) AS latest
+                FROM runs r WHERE r.kind='search'
+                ORDER BY r.workspace_id, r.created_at DESC, r.id DESC
+            ), matches AS (
+                SELECT a.workspace_id, count(*) AS total
+                FROM assessments a JOIN runs r ON r.workspace_id=a.workspace_id AND r.id=a.run_id
+                WHERE r.kind='search' AND {MATCH}
+                GROUP BY a.workspace_id
+            ), applications AS (
+                SELECT j.workspace_id, count(*) AS total FROM jobs j
+                WHERE {CANONICAL_JOB} AND {APPLICATIONS}
+                GROUP BY j.workspace_id
+            ), actions AS (
+                SELECT DISTINCT ON (workspace_id) workspace_id,
+                       jsonb_build_object('admin_subject', admin_subject, 'reason', reason,
+                                          'recorded_at', recorded_at, 'blocked', blocked) AS latest
+                FROM rolewatch_control.workspace_admin_actions
+                ORDER BY workspace_id, id DESC
+            )
             SELECT w.id, w.auth_subject, w.email, w.joined_at, w.last_activity_at, w.blocked_at, w.invite_source,
-                COALESCE(sum(u.calls) FILTER (WHERE u.provider='openai'),0)::bigint AS openai_calls,
-                COALESCE(sum(u.input_tokens),0)::bigint AS input_tokens,
-                COALESCE(sum(u.output_tokens),0)::bigint AS output_tokens,
-                sum(u.openai_estimated_dollars) AS openai_estimated_dollars,
-                COALESCE(sum(u.calls) FILTER (WHERE u.provider='exa'),0)::bigint AS exa_calls,
-                sum(u.estimated_dollars) FILTER (WHERE u.provider='exa') AS exa_estimated_dollars
+                   w.auth_subject=%s AS is_self,
+                   COALESCE(u.openai_calls,0) AS openai_calls,
+                   COALESCE(u.input_tokens,0) AS input_tokens,
+                   COALESCE(u.output_tokens,0) AS output_tokens,
+                   u.openai_estimated_dollars, COALESCE(u.exa_calls,0) AS exa_calls, u.exa_estimated_dollars,
+                   COALESCE(s.total,0) AS searches, s.latest AS latest_search,
+                   COALESCE(m.total,0) AS matches, COALESCE(a.total,0) AS applications,
+                   actions.latest AS last_admin_action
             FROM rolewatch_control.workspaces w
-            LEFT JOIN rolewatch_control.provider_usage u ON u.workspace_id=w.id
-            GROUP BY w.id ORDER BY w.joined_at DESC NULLS LAST, w.auth_subject
-        """).fetchall()
+            LEFT JOIN usage u ON u.workspace_id=w.id
+            LEFT JOIN searches s ON s.workspace_id=w.id
+            LEFT JOIN matches m ON m.workspace_id=w.id
+            LEFT JOIN applications a ON a.workspace_id=w.id
+            LEFT JOIN actions ON actions.workspace_id=w.id
+            ORDER BY w.joined_at DESC NULLS LAST, w.auth_subject
+        """, (request.state.auth_subject,)).fetchall()
         usage_today = {row["provider"]: row["calls"] for row in conn.execute("""
             SELECT provider,sum(calls)::bigint AS calls FROM rolewatch_control.provider_usage
             WHERE day=(now() AT TIME ZONE 'UTC')::date GROUP BY provider
         """)}
-        for workspace in workspaces:
-            schema = sql.Identifier(_workspace_schema(workspace["id"]))
-            workspace["is_self"] = workspace["auth_subject"] == request.state.auth_subject
-            workspace["last_admin_action"] = conn.execute("""
-                SELECT admin_subject,reason,recorded_at,blocked FROM rolewatch_control.workspace_admin_actions
-                WHERE workspace_id=%s ORDER BY id DESC LIMIT 1
-            """, (workspace["id"],)).fetchone()
-            workspace["applications"] = conn.execute(
-                sql.SQL(f"""SELECT count(*) AS total FROM {{}}.jobs j
-                    WHERE {CANONICAL_JOB} AND {APPLICATIONS}""").format(schema),
-            ).fetchone()["total"]
-            workspace.update(conn.execute(sql.SQL(f"""
-                SELECT (SELECT count(*) FROM {{0}}.runs WHERE kind='search') AS searches,
-                    (SELECT count(*) FROM {{0}}.assessments a
-                     JOIN {{0}}.runs r ON r.id=a.run_id WHERE r.kind='search' AND {MATCH}) AS matches,
-                    (SELECT row_to_json(latest) FROM (
-                         SELECT {RUN_PHASE} AS phase, r.created_at FROM {{0}}.runs r
-                         WHERE r.kind='search' ORDER BY r.created_at DESC,r.id DESC LIMIT 1
-                     ) latest) AS latest_search
-            """).format(schema)).fetchone())
         pending_invitations = conn.execute("""
             SELECT i.email, i.approved_at, i.email_sent_at, r.source
             FROM rolewatch_control.invitations i
@@ -1021,7 +1039,7 @@ class WorkspaceBlockRequest(BaseModel):
 
 @app.patch("/api/admin/workspaces/{workspace_id}", dependencies=[Depends(require_admin)])
 def update_workspace_access(workspace_id: UUID, change: WorkspaceBlockRequest, request: Request):
-    with db() as conn:
+    with db(control=True) as conn:
         row = conn.execute("""SELECT auth_subject,blocked_at FROM rolewatch_control.workspaces
             WHERE id=%s FOR UPDATE""", (workspace_id,)).fetchone()
         if row is None:
@@ -1115,7 +1133,7 @@ def runs(active_only: bool = False):
         UNION {active_runs}
     """
     budget_wait = "r.state='screening' AND a.state='queued' AND a.budget_deferred AND a.retry_at>now()"
-    budget_reasons = LEGACY_SCREENING_LIMITS | {reason: reason for reason in (*LEGACY_SCREENING_LIMITS.values(), RUN_RECHECKS)}
+    budget_reasons = [ACCOUNT_SCREENING, "account_openai", "shared_openai", RUN_RECHECKS]
     with db() as conn:
         return conn.execute(f"""
             SELECT r.id,r.kind,r.created_at,r.finished_at,r.seen,r.new_versions,r.error,
@@ -1140,7 +1158,7 @@ def runs(active_only: bool = False):
               SELECT count(*) FILTER (WHERE state IN ('queued','running')) AS pending,
                      count(*) FILTER (WHERE {budget_wait}) AS budget_deferred,
                      min(a.retry_at) FILTER (WHERE {budget_wait}) AS resumes_at,
-                     COALESCE(array_agg(DISTINCT COALESCE(%s::jsonb ->> a.error, 'unknown'))
+                     COALESCE(array_agg(DISTINCT CASE WHEN a.error=ANY(%s) THEN a.error ELSE 'unknown' END)
                          FILTER (WHERE {budget_wait}), ARRAY[]::text[]) AS budget_reasons,
                      count(*) FILTER (WHERE state='review') AS review,
                      count(*) FILTER (WHERE {MATCH}) AS matches
@@ -1148,7 +1166,7 @@ def runs(active_only: bool = False):
               WHERE a.run_id=r.id
             ) m
             ORDER BY r.created_at DESC, r.id DESC
-        """, (screening_runs.screening_call_limit(conn), Jsonb(budget_reasons))).fetchall()
+        """, (screening_runs.screening_call_limit(conn), budget_reasons)).fetchall()
 
 
 @app.get("/api/companies")

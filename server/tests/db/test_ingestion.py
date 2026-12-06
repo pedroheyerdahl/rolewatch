@@ -11,10 +11,10 @@ from psycopg.types.json import Jsonb
 from rolewatch import screening_runs
 from rolewatch import discovery_leads, worker
 from rolewatch.boards import ats_lead, posting_key, workday
-from rolewatch.migrations import schema_v17
 from rolewatch.store import (
     MAX_POSTING_DESCRIPTION_CHARS,
-    digest, enqueue_run, ingest_posting, posting_id, record_absences, record_presence, record_status, review_fingerprint, version_posting,
+    digest, enqueue_run, identity_keys, ingest_posting, posting_id, record_absences, record_presence,
+    record_status, review_fingerprint, version_posting,
 )
 
 from tests.search_fixtures import POSTING, verify_discovery_leads
@@ -165,7 +165,7 @@ def test_cross_source_opening_preserves_existing_application(conn, api_client, p
 
 
 @pytest.mark.parametrize("saved_source", ["historical-board", "web"])
-def test_shortlink_upgrade_preserves_the_saved_application(conn, profile, saved_source):
+def test_shortlink_refresh_preserves_the_saved_application(conn, profile, saved_source):
     shortlink = "https://apply.workable.com/j/27254F1D50"
     url = "https://acme.com/jobs/engineer"
     web = {"key": "web:" + url, "url": url, "company": "Acme", "title": "Engineer",
@@ -182,10 +182,9 @@ def test_shortlink_upgrade_preserves_the_saved_application(conn, profile, saved_
     run = enqueue_run(conn, "live")
     assert version_posting(conn, saved, profile, run)
     job_id = posting_id(saved)
-    conn.execute("UPDATE jobs SET identity_keys=%s WHERE id=%s", ([old_key], job_id))
+    conn.execute("UPDATE jobs SET identity_keys=%s WHERE id=%s", ([old_key, *identity_keys(saved)], job_id))
     event_id = record_status(conn, job_id, "Submitted")
 
-    schema_v17.migrate(conn)
     assert ingest_posting(conn, incoming, profile, run) == (job_id, False, "tracked")
     assert old_key in conn.execute("SELECT identity_keys FROM jobs WHERE id=%s", (job_id,)).fetchone()["identity_keys"]
     assert conn.execute("SELECT job_id,status FROM application_events WHERE id=%s", (event_id,)).fetchone() == {

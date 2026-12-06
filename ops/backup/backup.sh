@@ -14,7 +14,7 @@ aws configure set default.s3.addressing_style virtual
 
 archive="$scratch/rolewatch.dump"
 pg_dump --dbname="$DATABASE_URL" --format=custom --compress=zstd:3 \
-    --no-owner --no-privileges --file="$archive"
+    --no-owner --file="$archive"
 pg_restore --list "$archive" >/dev/null
 
 weekday=$(date -u +%u)

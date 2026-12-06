@@ -179,49 +179,95 @@ quotes. Replay leaves application queues untouched.
 
 ## Schema upgrades and backfills
 
-On the Railway API service, set **Pre-deploy Command** to
-`python -m rolewatch.pilot migrate` and **Pre-deploy Timeout** to 120 seconds.
-Compose runs the same command before starting the API. Both the API and the
-worker require current control and workspace schemas.
+For ordinary upgrades, Railway runs `python -m rolewatch.pilot migrate` as the
+API pre-deploy command with a 120-second timeout. Compose runs it through the
+`migrate` service. The API and worker check the shared schema version at startup.
+Append migrations to `MIGRATIONS` and keep applied migrations intact. Test
+upgrades with saved data. [Migration order](../server/rolewatch/store.py)
 
-Append new entries to `CONTROL_MIGRATIONS` or `WORKSPACE_MIGRATIONS` and keep
-applied migrations intact. Test upgrades with saved data. Coordinate reader and
-writer upgrades before removing tables, columns, or values. [Migration order](../server/rolewatch/store.py)
+### Deploying shared workspace storage
 
-### Deploying the workspace runtime
+1. Confirm the database is on `rolewatch-workspace-schema-v26` (control version
+   7, workspace version 26). For an older database, run that tagged release's
+   migration first. With the configured Railway database login, check its
+   privileges in the actual target database.
 
-1. Pause Railway autodeploys and take the web service out of service. Let
-   active API requests, collections, and assessments finish so pending provider
-   calls can report their usage. Stop all replicas of the old API and the old
-   worker. Stop any operator commands that use the provider ledger, then take
-   a verified backup. On Compose, stop `web` first, then stop `api` and
-   `worker` after active work drains. Keep the database volume.
-2. Deploy the new Railway API with its pre-deploy migration enabled, or run
-   `python -m rolewatch.pilot migrate` using the new image in the Railway
-   environment. On Compose, run `docker compose up --build -d --wait` with the
-   updated checkout. The migration moves an existing local database from
-   `public` into the registered local workspace, including its daily screening
-   usage and unanswered reviews. Current hosted workspace data stays in its
-   existing schemas and only the control schema version advances.
-3. Before starting the hosted API and worker, inspect the provider ledger for
-   holds and reconcile any abandoned reservations as described below.
-4. On Railway, start the new API and worker before bringing the new web service
-   online. Check API health, open a workspace, and verify the recovery event and
-   the next worker heartbeat. Restore the normal deploy schedule after the
-   checks pass.
+   ```sql
+   SHOW server_version;
+   SELECT current_user AS login, rolsuper, rolcreaterole, rolbypassrls
+   FROM pg_roles WHERE rolname=current_user;
+   ```
 
-Queued work keeps its place under the existing schedule rules. A queued
-scheduled run that missed its start minute expires. Collection already in
-progress resumes from saved source receipts. An interrupted assessment starts
-again if it has attempts left and may repeat provider calls from its last
-attempt. An assessment interrupted on its final attempt is marked failed.
+   Use PostgreSQL 16 or later. The migration login must own the existing Rolewatch
+   tables and be able to create and grant the `rolewatch_workspace` role. Compose logs in as a
+   superuser. The API and worker assume the restricted role inside workspace
+   transactions even when the login can bypass row-level security.
+2. Before scheduling downtime, check the live workspace count and lock settings.
+   Count blocked workspaces too. Budget roughly 280 PostgreSQL lock entries per
+   workspace when sizing the rehearsal, even for empty workspaces. The migration
+   holds locks until commit so the entire upgrade can roll back together.
+   `max_locks_per_transaction` sizes a shared pool that also depends on
+   connection and prepared transaction limits.
 
-Keep the old API and worker stopped after migration. Their startup schema
-checks prevent old code from serving or dispatching work against the migrated
-database. If a hosted upgrade stops after migrating some workspaces, rerun the
-migration with the new release before starting services. To roll back after
-schema changes have committed, restore the pre-upgrade backup before restarting
-the previous release.
+   ```sql
+   SHOW max_locks_per_transaction;
+   SHOW max_connections;
+   SHOW max_prepared_transactions;
+   SELECT count(*) AS registered_workspaces FROM rolewatch_control.workspaces;
+   ```
+
+   Rehearse on a restored copy with the target PostgreSQL major version and
+   lock settings. If the rehearsal exhausts shared lock memory, increase
+   `max_locks_per_transaction` on the rehearsal instance and restart that
+   instance. Repeat the rehearsal before taking the app offline. Apply the
+   validated settings to the target database and confirm the active values
+   with `SHOW` before starting consolidation.
+   Record how long the migration takes and the peak space needed for both sets
+   of tables, indexes, and WAL.
+   [PostgreSQL lock settings](https://www.postgresql.org/docs/16/runtime-config-locks.html)
+3. Pause Railway autodeploys and take the web service out of service. Let active
+   requests and provider calls settle. Stop every replica of the API and worker
+   and any operator commands that can write to the database. On Compose, stop
+   `web`, then `api` and `worker`, and leave the database volume in place. Take
+   a pre-upgrade backup and verify it with the restore script from the tagged
+   release. Keep the verified backup outside daily rotation. It also retains
+   any retired evaluation samples removed by consolidation. Review the
+   rehearsal's per-workspace counts before running against the live database.
+4. Run the new image's `python -m rolewatch.pilot migrate` with the target
+   database environment and retain its output. On Compose, run
+   `docker compose build api` and then `docker compose run --rm migrate`.
+   On Railway, run a temporary service from the same server build in the
+   target environment. Give it the API's database and auth mode settings,
+   set the migration as its start command, and set the restart policy to
+   **Never**. Leave its pre-deploy command and health check empty. This gives
+   the migration the maintenance window outside the API's 120-second limit.
+   Consolidation disables the 60-second statement timeout for its transaction.
+   The lock timeout still surfaces a database session holding a conflicting lock.
+   [Start command](https://docs.railway.com/deployments/start-command)
+   [Restart policy](https://docs.railway.com/deployments/restart-policy)
+5. Confirm the migration log has a `Verified row counts` line for each
+   registered workspace. The migration locks the source tables and compares
+   exact counts for every source and destination table in each workspace
+   before it drops any old schema. A mismatch aborts the transaction. Confirm
+   `Applied 1 database migrations` and shared ledger version 8 after commit.
+   On an interrupted attempt, rerun the same command with services still
+   stopped. A committed migration is a no-op on rerun.
+6. Reconcile abandoned provider reservations if any remain. Start the new API
+   and worker, check API health, and confirm the worker's recovery and heartbeat.
+   Check a workspace's inbox, applications, and searches before bringing the web
+   service back online. Deploy the updated backup service before the next
+   scheduled dump and verify its first shared-schema archive. Restore the
+   ordinary Railway pre-deploy command and autodeploys after the rollout.
+
+Queued scheduled runs that missed their start minute expire under the usual
+schedule rules. Interrupted collection resumes from saved source receipts.
+Interrupted assessments retry if they have attempts left and may repeat provider
+calls from their last attempt. An assessment interrupted on its final attempt
+is marked failed. Paused screening and unanswered reviews keep their state.
+
+Keep the old API and worker stopped. Their existing schema-version checks
+reject the shared schema. If rolling back after commit, restore the verified
+pre-upgrade backup before starting the previous release.
 
 #### Recover provider reservations after a forced stop
 
@@ -269,13 +315,26 @@ backups older than 26 hours. Each month and before changing or removing importan
 data, download the latest verified dump to a private temporary directory and run
 `sh ops/backup/verify-restore.sh --require-history /path/to/rolewatch.dump`.
 The command requires a local Docker Unix socket and restores into an isolated,
-disposable PostgreSQL 16 container. Use `--require-history` for production
+disposable PostgreSQL 16 container. It checks a read and write under the
+restored workspace role. Use `--require-history` for production
 backups with known application history. For a new workspace, omit it to
 report what the backup contains even if nobody has applied yet. Record the
 archive date and result, then remove the downloaded dump.
 
-Fix schema errors with a forward migration. When restoring production, account
-for writes made after the backup.
+For a production restore onto a new PostgreSQL cluster, create the
+`rolewatch_workspace` role and grant membership to the application login as
+the database administrator. Substitute the actual login for `rolewatch_app`.
+
+```sql
+CREATE ROLE rolewatch_workspace NOLOGIN;
+GRANT rolewatch_workspace TO rolewatch_app WITH INHERIT FALSE, SET TRUE;
+```
+
+Load the archive with `pg_restore --no-owner` as the application login so it
+owns the restored objects. Keep the archived object grants enabled. Before
+starting the API and worker, verify an application transaction can switch to
+`rolewatch_workspace` and read and write in a workspace. Account for writes
+made after the backup.
 
 ## Database maintenance
 

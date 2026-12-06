@@ -13,7 +13,7 @@ from rolewatch import api, collector, discovery_leads, screening_runs, store, wo
 from rolewatch.boards import workday
 from rolewatch.store import add_source, digest, enqueue_run, profile_data, record_presence, record_status, version_posting
 
-from tests.search_fixtures import POSTING, insert_legacy_run, queue_discovery_leads, verify_discovery_leads
+from tests.search_fixtures import POSTING, queue_discovery_leads, verify_discovery_leads
 
 
 def test_search_requires_model_credentials_and_rejects_retired_run_types(api_client, conn, monkeypatch):
@@ -209,55 +209,43 @@ def test_hosted_pause_persists_without_a_worker_and_billing_status_stays_in_its_
 
 
 @pytest.mark.parametrize("used_today", [2500, 2000, 0], ids=["current-cap", "old-cap", "past-day"])
-def test_workspace_upgrade_and_worker_recovery_preserve_applicable_budget_waits(
-    unmigrated_database, local_workspace, monkeypatch, profile, used_today,
-):
-    with monkeypatch.context() as old_version:
-        old_version.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:12])  # Through v15.
-        store.migrate(provision_local=True)
-        with store.db() as conn:
-            run_id = insert_legacy_run(conn, "live", state="screening")
-            for kind in ("workspace", "provider", "timeout"):
-                posting = {**POSTING, "key": f"fixture:{kind}"}
-                job_id = store.posting_id(posting)
-                version = store.assessment_version(posting, profile, store.POLICY)
-                conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
-                                VALUES (%s,%s,%s,%s,%s,%s)""",
-                             (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting)))
-                assert store.queue_assessment(conn, version, job_id, run_id,
-                                              {"posting": posting, "profile": profile, "policy": store.POLICY})
-            conn.execute("""
-                INSERT INTO screening_usage(day,used) VALUES ((now() AT TIME ZONE 'UTC')::date-%s,%s)
-            """, (0 if used_today else 1, used_today or 2000))
-            conn.execute("UPDATE assessments SET error=%s WHERE job_id=%s", (
-                "Daily screening limit reached. Screening resumes at 00:00 UTC.",
-                store.posting_id({**POSTING, "key": "fixture:workspace"}),
-            ))
-            for kind, error in (
-                ("provider", "Rolewatch reached its daily openai call limit. Try again after midnight UTC."),
-                ("timeout", "TimeoutError: Request timed out"),
-            ):
-                conn.execute("""UPDATE assessments SET error=%s,retry_at=now()+interval '1 hour'
-                                WHERE job_id=%s""",
-                             (error, store.posting_id({**POSTING, "key": f"fixture:{kind}"})))
-            existing_retries = conn.execute(
-                "SELECT job_id,retry_at FROM assessments WHERE retry_at IS NOT NULL ORDER BY job_id"
-            ).fetchall()
+def test_worker_recovery_preserves_applicable_budget_waits(workspace_database, profile, used_today):
+    with store.db() as conn:
+        run_id = enqueue_run(conn, "live")
+        conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (run_id,))
+        for kind, error, deferred in (
+            ("workspace", "account_screening", bool(used_today)),
+            ("provider", "shared_openai", True),
+            ("timeout", "TimeoutError: Request timed out", False),
+        ):
+            posting = {**POSTING, "key": f"fixture:{kind}"}
+            assert store.version_posting(conn, posting, profile, run_id)
+            retry = kind != "workspace" or used_today
+            conn.execute("""UPDATE assessments SET error=%s,budget_deferred=%s,
+                retry_at=CASE WHEN %s THEN now()+interval '1 hour' END WHERE job_id=%s""",
+                (error, deferred, bool(retry), store.posting_id(posting)))
+        conn.execute("""
+            INSERT INTO screening_usage(day,used) VALUES ((now() AT TIME ZONE 'UTC')::date-%s,%s)
+        """, (0 if used_today else 1, used_today or 2000))
+        existing_retries = conn.execute(
+            "SELECT job_id,retry_at FROM assessments WHERE error IN ('shared_openai','TimeoutError: Request timed out')"
+            " ORDER BY job_id"
+        ).fetchall()
 
-    store.migrate(provision_local=True)
     run, = TestClient(api.app).get("/api/runs").json()
     assert run["screening_budget_deferred"] == 1 + bool(used_today)
     worker.prepare_workspace()
     with store.db() as conn:
         assert conn.execute(
-            "SELECT job_id,retry_at FROM assessments WHERE error LIKE 'Rolewatch%%' OR error LIKE 'TimeoutError%%' ORDER BY job_id"
+            "SELECT job_id,retry_at FROM assessments WHERE error IN ('shared_openai','TimeoutError: Request timed out')"
+            " ORDER BY job_id"
         ).fetchall() == existing_retries
-        workspace_id = store.posting_id({**POSTING, "key": "fixture:workspace"})
+        job_id = store.posting_id({**POSTING, "key": "fixture:workspace"})
         if used_today == screening_runs.DAILY_SCREENING_CALLS:
             assert not screening_runs.claim_assessments(conn)
-            conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (workspace_id,))
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (job_id,))
         resumed, = screening_runs.claim_assessments(conn)
-        assert resumed["job_id"] == workspace_id
+        assert resumed["job_id"] == job_id
 
 
 def test_failed_inbox_update_can_be_retried_without_saving_preferences(api_client, conn, monkeypatch):

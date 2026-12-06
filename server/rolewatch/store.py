@@ -7,14 +7,12 @@ from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
-from pathlib import Path
 from secrets import randbits
 from threading import Event
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID, uuid4
 
 import psycopg
-from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -26,49 +24,14 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
-from .migrations import control_v7, schema_v5, schema_v7, schema_v17, schema_v21, schema_v25
+from .migrations import consolidate
 from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
 POLICY = "2026-12-scoped-screening-evidence"
-WORKSPACE_BASELINE_VERSION = 4
-MIGRATIONS_DIR = Path(__file__).with_name("migrations")
-CONTROL_MIGRATIONS = (
-    MIGRATIONS_DIR / "control_v1.sql",
-    MIGRATIONS_DIR / "control_v2.sql",
-    MIGRATIONS_DIR / "control_v3.sql",
-    MIGRATIONS_DIR / "control_v4.sql",
-    MIGRATIONS_DIR / "control_v5.sql",
-    MIGRATIONS_DIR / "control_v6.sql",
-    control_v7.migrate,
-)
-WORKSPACE_MIGRATIONS = (
-    MIGRATIONS_DIR / "schema.sql",
-    schema_v5.migrate,
-    MIGRATIONS_DIR / "schema_v6.sql",
-    schema_v7.migrate,
-    MIGRATIONS_DIR / "schema_v8.sql",
-    MIGRATIONS_DIR / "schema_v9.sql",
-    MIGRATIONS_DIR / "schema_v10.sql",
-    MIGRATIONS_DIR / "schema_v11.sql",
-    MIGRATIONS_DIR / "schema_v12.sql",
-    MIGRATIONS_DIR / "schema_v13.sql",
-    MIGRATIONS_DIR / "schema_v14.sql",
-    MIGRATIONS_DIR / "schema_v15.sql",
-    MIGRATIONS_DIR / "schema_v16.sql",
-    schema_v17.migrate,
-    MIGRATIONS_DIR / "schema_v18.sql",
-    MIGRATIONS_DIR / "schema_v19.sql",
-    MIGRATIONS_DIR / "schema_v20.sql",
-    schema_v21.migrate,
-    MIGRATIONS_DIR / "schema_v22.sql",
-    MIGRATIONS_DIR / "schema_v23.sql",
-    MIGRATIONS_DIR / "schema_v24.sql",
-    schema_v25.migrate,
-    MIGRATIONS_DIR / "schema_v26.sql",
-)
-WORKSPACE_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
+MIGRATIONS = ((8, consolidate.migrate),)
+SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
 JOB_IDENTITY_LOCK = 111921
 WORKER_HANDOFF_LOCK = 111922
@@ -132,37 +95,21 @@ class SignupCapacityReached(RuntimeError):
     """The open pilot has reached its workspace cap."""
 
 
-class WorkspaceSchemaPending(RuntimeError):
-    """This API cannot provision a workspace at the target database version."""
-
-
-def _workspace_schema(workspace_id: UUID) -> str:
-    return f"rw_{workspace_id.hex}"
-
-
-def _configured_database_url(*, workspace_id: UUID | None = None) -> str:
+def database_url() -> str:
     url = os.environ.get("DATABASE_URL", DEFAULT_DB_URL)
     options = conninfo_to_dict(url).get("options", os.environ.get("PGOPTIONS", ""))
     # Compilation can dominate execution time for short queries with high estimated costs.
-    options += " -c jit=off"
-    if workspace_id is not None:
-        options += f" -csearch_path={_workspace_schema(workspace_id)}"
-    return make_conninfo(url, options=options.strip())
-
-
-def database_url() -> str:
-    return _configured_database_url(workspace_id=_workspace.get())
+    return make_conninfo(url, options=f"{options} -c jit=off".strip())
 
 
 def connection_pool():
-    # Reused connections can switch to workspace schemas with different physical column layouts.
-    return ConnectionPool(_configured_database_url(), kwargs={"row_factory": dict_row, "prepare_threshold": None},
+    return ConnectionPool(database_url(), kwargs={"row_factory": dict_row},
                           min_size=1, max_size=8, timeout=5, open=False)
 
 
 @contextmanager
 def worker_ownership():
-    with db() as ownership:
+    with db(control=True) as ownership:
         ownership.autocommit = True
         acquired = ownership.execute("SELECT pg_try_advisory_lock(%s) AS acquired",
                                      (WORKER_OWNERSHIP_LOCK,)).fetchone()["acquired"]
@@ -224,32 +171,31 @@ def check_worker_stopping():
 
 
 @contextmanager
-def db(*, read_snapshot: bool = False):
+def db(*, control: bool = False, read_snapshot: bool = False):
+    workspace_id = None if control else _workspace.get()
+    if not control and workspace_id is None:
+        raise WorkspaceNotFound("A workspace is required for this database transaction.")
     pool = _pool.get()
     connection = pool.connection() if pool is not None else psycopg.connect(database_url(), row_factory=dict_row)
     with connection as conn:
         if read_snapshot:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        if pool is not None and (workspace_id := _workspace.get()) is not None:
-            # A transaction-local path is discarded before another request can check out this connection.
-            conn.execute("SELECT set_config('search_path', %s, true)", (_workspace_schema(workspace_id),))
+        if workspace_id is not None:
+            conn.execute("SET LOCAL ROLE rolewatch_workspace")
+            conn.execute("SELECT set_config('rolewatch.workspace_id', %s, true)", (str(workspace_id),))
         with _guard_worker_connection(conn):
             yield conn
 
 
 def workspace_id_for_subject(auth_subject: str) -> UUID | None:
-    with db() as conn:
+    with db(control=True) as conn:
         row = conn.execute("SELECT id,blocked_at FROM rolewatch_control.workspaces WHERE auth_subject=%s",
                            (auth_subject,)).fetchone()
         if row is None:
             return None
         if row["blocked_at"] is not None:
             raise WorkspaceBlocked
-        workspace_id = row["id"]
-        schema = conn.execute("SELECT to_regnamespace(%s) AS name", (_workspace_schema(workspace_id),)).fetchone()
-        if schema["name"] is None:
-            raise WorkspaceNotFound("No workspace is registered for this account")
-        return workspace_id
+        return row["id"]
 
 
 @contextmanager
@@ -259,23 +205,6 @@ def bind_workspace(workspace_id: UUID):
         yield
     finally:
         _workspace.reset(token)
-
-
-def _migrate_control(conn):
-    version = _control_schema_version(conn)
-    if version > len(CONTROL_MIGRATIONS):
-        raise RuntimeError("Rolewatch database schema requires a newer Rolewatch release.")
-    if version == len(CONTROL_MIGRATIONS):
-        return
-    if version == 0:
-        conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_control")
-        conn.execute("CREATE TABLE IF NOT EXISTS rolewatch_control.schema_migrations (version integer PRIMARY KEY)")
-    for number, migration in enumerate(CONTROL_MIGRATIONS[version:], start=version + 1):
-        if callable(migration):
-            migration(conn)
-        else:
-            conn.execute(migration.read_text())
-        conn.execute("INSERT INTO rolewatch_control.schema_migrations (version) VALUES (%s)", (number,))
 
 
 def _pilot_at_capacity(conn, cap: int | None) -> bool:
@@ -306,7 +235,7 @@ def record_invite_request(email: str, source: str | None = None):
         "bing", "chatgpt.com", "community", "google", "google_ads", "guide", "linkedin", "newsletter", "reddit",
     }:
         source = None
-    with db() as conn:
+    with db(control=True) as conn:
         conn.execute("""
             INSERT INTO rolewatch_control.invite_requests AS saved (email, source, notification_due_at)
             SELECT %(email)s, %(source)s, CASE WHEN invitation.email IS NULL THEN now() END
@@ -322,8 +251,8 @@ def record_invite_request(email: str, source: str | None = None):
 
 def decline_invite_request(email: str) -> bool:
     email = _normalize_invite_email(email)
-    with db() as conn:
-        conn.execute(WORKSPACE_SCHEMA_LOCK)
+    with db(control=True) as conn:
+        conn.execute(SCHEMA_LOCK)
         return bool(conn.execute("""
             UPDATE rolewatch_control.invite_requests r SET declined_at=COALESCE(r.declined_at, now())
             WHERE r.email=%s
@@ -334,7 +263,7 @@ def decline_invite_request(email: str) -> bool:
 
 def cancel_workspace_invitation(email: str, approved_at: datetime | None) -> bool:
     email = _normalize_invite_email(email)
-    with db() as conn:
+    with db(control=True) as conn:
         return bool(conn.execute("""
             DELETE FROM rolewatch_control.invitations
             WHERE email=%s AND accepted_by IS NULL AND approved_at IS NOT DISTINCT FROM %s
@@ -343,9 +272,9 @@ def cancel_workspace_invitation(email: str, approved_at: datetime | None) -> boo
 
 def allow_workspace_email(email: str) -> dict[str, str | UUID | datetime | None]:
     email = _normalize_invite_email(email)
-    with db() as conn:
-        conn.execute(WORKSPACE_SCHEMA_LOCK)
-        if not control_schema_ready(conn):
+    with db(control=True) as conn:
+        conn.execute(SCHEMA_LOCK)
+        if _schema_version(conn) != MIGRATIONS[-1][0]:
             raise RuntimeError("Rolewatch database needs an upgrade. Run python -m rolewatch.pilot migrate.")
         workspace = conn.execute("""SELECT id, blocked_at FROM rolewatch_control.workspaces
             WHERE email=%s ORDER BY joined_at DESC NULLS LAST, id LIMIT 1""", (email,)).fetchone()
@@ -370,8 +299,8 @@ def provision_workspace(auth_subject: str, email: str) -> tuple[UUID, bool]:
     """Create a pilot workspace for a verified account if admission is available."""
     if not auth_subject.strip():
         raise ValueError("An authenticated subject is required")
-    with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
-        conn.execute(WORKSPACE_SCHEMA_LOCK)
+    with db(control=True) as conn:
+        conn.execute(SCHEMA_LOCK)
         existing = conn.execute("SELECT id,blocked_at FROM rolewatch_control.workspaces WHERE auth_subject=%s",
                                 (auth_subject,)).fetchone()
         if existing:
@@ -392,11 +321,6 @@ def provision_workspace(auth_subject: str, email: str) -> tuple[UUID, bool]:
             WHERE email=%s AND accepted_by IS NULL RETURNING email""", (auth_subject, email)).fetchone()
         if invite_only_enabled() and not invite:
             raise WorkspaceNotFound("No invitation is available for this account")
-        target = conn.execute(
-            "SELECT COALESCE(max(version), 0) AS version FROM rolewatch_control.migration_targets"
-        ).fetchone()["version"]
-        if target > workspace_schema_version():
-            raise WorkspaceSchemaPending
         _initialize_workspace(conn, workspace_id)
         return workspace_id, True
 
@@ -406,7 +330,7 @@ def current_workspace_id() -> UUID | None:
 
 
 def replay_workspace_id(workspace_id: UUID | None) -> UUID:
-    with db() as conn:
+    with db(control=True) as conn:
         if workspace_id is not None:
             if conn.execute("SELECT 1 FROM rolewatch_control.workspaces WHERE id=%s", (workspace_id,)).fetchone():
                 return workspace_id
@@ -420,7 +344,7 @@ def replay_workspace_id(workspace_id: UUID | None) -> UUID:
 
 
 def record_workspace_activity(workspace_id: UUID, email: str | None):
-    with db() as conn:
+    with db(control=True) as conn:
         conn.execute("""UPDATE rolewatch_control.workspaces
             SET last_activity_at=now(),email=COALESCE(%s,email) WHERE id=%s""", (email, workspace_id))
 
@@ -605,7 +529,7 @@ def reconcile_inbox_copies(conn, applied_id, copy_ids):
     conn.execute("""INSERT INTO job_sources (job_id,source_id,last_seen_at,on_board,last_check_present)
         SELECT %s, source_id, max(last_seen_at), bool_or(on_board), bool_or(last_check_present)
         FROM job_sources WHERE job_id=ANY(%s) GROUP BY source_id
-        ON CONFLICT (job_id,source_id) DO UPDATE SET
+        ON CONFLICT (workspace_id,job_id,source_id) DO UPDATE SET
             last_seen_at=GREATEST(job_sources.last_seen_at, excluded.last_seen_at),
             on_board=job_sources.on_board OR excluded.on_board,
             last_check_present=job_sources.last_check_present OR excluded.last_check_present""", (applied_id, ids))
@@ -678,7 +602,7 @@ def add_source(conn, name: str, kind: str, url: str) -> dict:
     url = validate_source(kind, url)
     return conn.execute(
         """INSERT INTO sources(id,name,kind,url) VALUES (%s,%s,%s,%s)
-           ON CONFLICT (url) DO UPDATE SET name=excluded.name,watched=true RETURNING id,name,kind,url""",
+           ON CONFLICT (workspace_id,url) DO UPDATE SET name=excluded.name,watched=true RETURNING id,name,kind,url""",
         (digest(url)[:20], name, kind, url),
     ).fetchone()
 
@@ -714,37 +638,7 @@ def lead_suppression(conn, url: str, employer: str = "") -> str | None:
     return None
 
 
-def workspace_schema_version() -> int:
-    return WORKSPACE_BASELINE_VERSION + len(WORKSPACE_MIGRATIONS) - 1
-
-
-def _workspace_schema_version(conn) -> int:
-    if not conn.execute("SELECT to_regclass('schema_migrations') AS ledger").fetchone()["ledger"]:
-        return 0
-    return conn.execute("SELECT COALESCE(max(version), 0) AS version FROM schema_migrations").fetchone()["version"]
-
-
-def require_workspace_schema(conn):
-    required = workspace_schema_version()
-    version = _workspace_schema_version(conn)
-    if version > required:
-        raise RuntimeError("Workspace schema requires a newer Rolewatch release.")
-    if version == required:
-        return
-    raise RuntimeError("Workspace schema needs an upgrade. Run python -m rolewatch.pilot migrate.")
-
-
-def _registered_workspaces(conn) -> list[UUID]:
-    return [row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces ORDER BY id")]
-
-
-def _select_workspace(conn, workspace_id: UUID):
-    conn.execute("SELECT set_config('search_path', %s, true)", (_workspace_schema(workspace_id),))
-    if conn.execute("SELECT current_schema() AS schema").fetchone()["schema"] != _workspace_schema(workspace_id):
-        raise WorkspaceNotFound(f"No database schema for workspace {workspace_id}")
-
-
-def _control_schema_version(conn) -> int:
+def _schema_version(conn) -> int:
     if not conn.execute(
         "SELECT to_regclass('rolewatch_control.schema_migrations') AS ledger"
     ).fetchone()["ledger"]:
@@ -754,102 +648,60 @@ def _control_schema_version(conn) -> int:
     ).fetchone()["version"]
 
 
-def control_schema_ready(conn) -> bool:
-    return _control_schema_version(conn) == len(CONTROL_MIGRATIONS)
-
-
-def _check_workspace_layout(workspaces, *, local: bool):
-    if local and any(workspace_id != LOCAL_WORKSPACE_ID for workspace_id in workspaces):
+def _check_workspace_mode(conn, *, local: bool) -> bool:
+    row = conn.execute("""
+        SELECT EXISTS (SELECT FROM rolewatch_control.workspaces WHERE id=%(local_id)s) AS has_local,
+               EXISTS (SELECT FROM rolewatch_control.workspaces WHERE id<>%(local_id)s) AS has_hosted
+    """, {"local_id": LOCAL_WORKSPACE_ID}).fetchone()
+    if local and row["has_hosted"]:
         raise RuntimeError("Use a separate database for local Rolewatch. This database contains WorkOS workspaces.")
-    if not local and LOCAL_WORKSPACE_ID in workspaces:
+    if not local and row["has_local"]:
         raise RuntimeError("Use a separate database for WorkOS. This database contains the local workspace.")
+    return row["has_local"]
 
 
 def require_database_schema(*, local: bool):
-    with db() as conn:
-        if not control_schema_ready(conn):
+    with db(control=True) as conn:
+        if _schema_version(conn) != MIGRATIONS[-1][0]:
             raise RuntimeError("Rolewatch database needs an upgrade. Run python -m rolewatch.pilot migrate.")
-        workspaces = _registered_workspaces(conn)
-        _check_workspace_layout(workspaces, local=local)
-        if local and not workspaces:
+        has_local = _check_workspace_mode(conn, local=local)
+        if local and not has_local:
             raise RuntimeError("Local workspace is missing. Run python -m rolewatch.pilot migrate.")
-        for workspace_id in workspaces:
-            _select_workspace(conn, workspace_id)
-            require_workspace_schema(conn)
 
 
 def migrate(*, provision_local: bool = False) -> int:
-    """Commit control changes with the first workspace, then upgrade each remaining workspace separately."""
-    with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
-        conn.execute("SET lock_timeout = '5s'")
-        conn.execute("SET statement_timeout = '60s'")
-        conn.execute(WORKSPACE_SCHEMA_LOCK)
-        registry = conn.execute("SELECT to_regclass('rolewatch_control.workspaces') AS registry").fetchone()
-        workspaces = _registered_workspaces(conn) if registry["registry"] else []
-        _check_workspace_layout(workspaces, local=provision_local)
-        upgraded = 0
-        # Avoid holding control-table DDL locks while upgrading the first workspace.
-        if workspaces:
-            _select_workspace(conn, workspaces[0])
-            upgraded += _migrate_workspace(conn)
-            conn.execute("SET LOCAL search_path TO DEFAULT")
-        _migrate_control(conn)
-        registered = _registered_workspaces(conn)
-        _check_workspace_layout(registered, local=provision_local)
-        if provision_local and not workspaces:
-            if registered:
-                _select_workspace(conn, LOCAL_WORKSPACE_ID)
-                _migrate_workspace(conn)
-            else:
-                conn.execute("INSERT INTO rolewatch_control.workspaces (id, auth_subject) VALUES (%s, %s)",
-                             (LOCAL_WORKSPACE_ID, LOCAL_SUBJECT))
-                _initialize_workspace(conn, LOCAL_WORKSPACE_ID)
-            upgraded += 1
-        conn.execute("INSERT INTO rolewatch_control.migration_targets (version) VALUES (%s) ON CONFLICT DO NOTHING",
-                     (workspace_schema_version(),))
-        conn.commit()
-        for workspace_id in workspaces[1:]:
-            conn.execute(WORKSPACE_SCHEMA_LOCK)
-            _select_workspace(conn, workspace_id)
-            upgraded += _migrate_workspace(conn)
-            conn.commit()
-        return upgraded
-
-
-def _migrate_workspace(conn) -> bool:
-    version = _workspace_schema_version(conn)
-    if version > workspace_schema_version():
-        raise RuntimeError("Workspace schema requires a newer Rolewatch release.")
-    if version == workspace_schema_version():
-        return False
-    if version < WORKSPACE_BASELINE_VERSION:
-        if version or conn.execute("SELECT to_regclass('profile') AS relation").fetchone()["relation"]:
-            raise RuntimeError("Workspace schema is older than the supported baseline (version 4).")
-        conn.execute("CREATE TABLE schema_migrations (version integer PRIMARY KEY)")
-        conn.execute(WORKSPACE_MIGRATIONS[0].read_text())
-        conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (WORKSPACE_BASELINE_VERSION,))
-        version = WORKSPACE_BASELINE_VERSION
-    for number, migration in enumerate(WORKSPACE_MIGRATIONS[1:], start=WORKSPACE_BASELINE_VERSION + 1):
-        if number > version:
-            if callable(migration):
-                migration(conn)
-            else:
-                conn.execute(migration.read_text())
-            conn.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (number,))
-    return True
+    with db(control=True) as conn:
+        conn.execute("SET LOCAL lock_timeout = '5s'")
+        conn.execute("SET LOCAL statement_timeout = '60s'")
+        conn.execute(SCHEMA_LOCK)
+        version = _schema_version(conn)
+        if version > MIGRATIONS[-1][0]:
+            raise RuntimeError("Rolewatch database schema requires a newer Rolewatch release.")
+        applied = 0
+        for number, migration in MIGRATIONS:
+            if number > version:
+                migration(conn, version)
+                conn.execute("INSERT INTO rolewatch_control.schema_migrations (version) VALUES (%s)", (number,))
+                applied += 1
+                version = number
+        has_local = _check_workspace_mode(conn, local=provision_local)
+        if provision_local and not has_local:
+            conn.execute("INSERT INTO rolewatch_control.workspaces (id, auth_subject) VALUES (%s, %s)",
+                         (LOCAL_WORKSPACE_ID, LOCAL_SUBJECT))
+            _initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+        return applied
 
 
 def _initialize_workspace(conn, workspace_id: UUID):
-    conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(_workspace_schema(workspace_id))))
-    _select_workspace(conn, workspace_id)
-    _migrate_workspace(conn)
-    conn.execute("INSERT INTO profile(data) VALUES (%s)", (Jsonb({"facts": [], "languages": []}),))
+    conn.execute("INSERT INTO profile(workspace_id,data) VALUES (%s,%s)",
+                 (workspace_id, Jsonb({"facts": [], "languages": []})))
+    conn.execute("INSERT INTO inbox_revision(workspace_id) VALUES (%s)", (workspace_id,))
 
 
 def reserve_preferred_discovery(conn, limit):
     return conn.execute(f"""
         INSERT INTO screening_usage(day,used,preferred_attempts) VALUES ({SCREENING_DAY},0,1)
-        ON CONFLICT (day) DO UPDATE SET preferred_attempts=screening_usage.preferred_attempts+1
+        ON CONFLICT (workspace_id,day) DO UPDATE SET preferred_attempts=screening_usage.preferred_attempts+1
         WHERE screening_usage.preferred_attempts < %s RETURNING preferred_attempts
     """, (limit,)).fetchone() is not None
 
@@ -935,7 +787,7 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
                JOIN assessments a ON a.version = j.current_version
                WHERE j.id = %(job_id)s AND a.state IN ('complete', 'review')
            )
-           ON CONFLICT (run_id, job_id) DO UPDATE SET disposition = excluded.disposition
+           ON CONFLICT (workspace_id,run_id, job_id) DO UPDATE SET disposition = excluded.disposition
            WHERE run_postings.disposition = 'reused' AND excluded.disposition <> 'reused'""",
         {"run_id": run_id, "job_id": job_id, "disposition": disposition},
     )
@@ -948,7 +800,7 @@ def assessment_version(posting, profile, policy):
 def queue_assessment(conn, version, job_id, run_id, envelope):
     return conn.execute(
         """INSERT INTO assessments(version,job_id,run_id,input) VALUES (%s,%s,%s,%s)
-           ON CONFLICT (version) DO UPDATE SET state='queued',attempts=0,error=NULL,retry_at=NULL,run_id=excluded.run_id,
+           ON CONFLICT (workspace_id,version) DO UPDATE SET state='queued',attempts=0,error=NULL,retry_at=NULL,run_id=excluded.run_id,
                input=COALESCE(assessments.input,excluded.input)
            WHERE assessments.state=ANY(%s) RETURNING version""",
         (version, job_id, run_id, Jsonb(envelope), list(RETRYABLE_ASSESSMENT_STATES)),
@@ -1069,7 +921,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     conn.execute(
         """INSERT INTO jobs(id,title,company,url,current_version,posting,review_fingerprint)
            VALUES (%s,%s,%s,%s,%s,%s,%s)
-           ON CONFLICT (id) DO UPDATE SET title=excluded.title,company=excluded.company,
+           ON CONFLICT (workspace_id,id) DO UPDATE SET title=excluded.title,company=excluded.company,
            url=excluded.url,current_version=excluded.current_version,posting=excluded.posting,
            review_fingerprint=excluded.review_fingerprint,
            previous_assessment_version=COALESCE((
@@ -1096,8 +948,8 @@ def ingest_posting(conn, posting, profile, run_id, *, listed_urls=None, allow_ne
     keys = identity_keys(posting)
     web_id = native if posting["key"].startswith("web:") else None
     if keys or redirect_sources or web_id:
-        # Use the schema OID to serialize identity resolution only within this workspace.
-        conn.execute("SELECT pg_advisory_xact_lock(%s, current_schema()::regnamespace::oid::integer)",
+        # Serialize identity resolution within the bound workspace.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(current_setting('rolewatch.workspace_id'), %s))",
                      (JOB_IDENTITY_LOCK,))
     match, blocked_web_id = resolve_job_identity(conn, keys, posting=posting, web_id=web_id,
                                                  redirect_sources=redirect_sources)
@@ -1181,7 +1033,7 @@ def record_presence(conn, source_id: str, job_ids: list[str]):
     with conn.cursor() as cursor:
         cursor.executemany(
             """INSERT INTO job_sources(job_id,source_id,last_check_present) VALUES (%s,%s,true)
-               ON CONFLICT (job_id,source_id) DO UPDATE SET on_board=true,last_seen_at=now(),last_check_present=true""",
+               ON CONFLICT (workspace_id,job_id,source_id) DO UPDATE SET on_board=true,last_seen_at=now(),last_check_present=true""",
             [(job_id, source_id) for job_id in job_ids],
         )
 

@@ -14,7 +14,7 @@ WITH largest_tables AS (
            min(last_autovacuum) AS oldest_recorded_autovacuum,
            count(*) FILTER (WHERE last_autovacuum IS NULL) AS tables_without_recorded_autovacuum
     FROM pg_stat_user_tables
-    WHERE schemaname IN ('public', 'rolewatch_control') OR schemaname ~ '^rw_[0-9a-f]{32}$'
+    WHERE schemaname IN ('public', 'rolewatch_control')
     GROUP BY relname
     ORDER BY total_bytes DESC, relname
     LIMIT 10

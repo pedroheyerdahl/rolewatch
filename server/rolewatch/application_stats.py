@@ -260,7 +260,7 @@ def save_skill_results(conn, jobs, fingerprint, findings):
         saved += conn.execute("""INSERT INTO application_skill_analysis (job_id, fingerprint, skills)
             SELECT id, %s, %s FROM jobs WHERE id=%s AND md5(posting->>'description')=%s
             FOR SHARE
-            ON CONFLICT (job_id) DO UPDATE SET fingerprint=excluded.fingerprint, skills=excluded.skills
+            ON CONFLICT (workspace_id,job_id) DO UPDATE SET fingerprint=excluded.fingerprint, skills=excluded.skills
             WHERE application_skill_analysis.fingerprint IS DISTINCT FROM excluded.fingerprint""",
             (fingerprint + job["revision"], Jsonb(findings[job["id"]]), job["id"], job["revision"])).rowcount
     return saved

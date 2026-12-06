@@ -495,7 +495,7 @@ def workspace_turn(workspace_id: UUID, state: WorkerState, pool, tick: float) ->
 def deliver_invite_request_email(admin: str):
     try:
         # Keep worker ownership fenced until the provider result is committed.
-        with db() as conn:
+        with db(control=True) as conn:
             request = conn.execute(f"""
                 SELECT r.email, a.email AS admin_email
                 FROM rolewatch_control.invite_requests r
@@ -546,7 +546,7 @@ class WorkspaceDispatcher:
         if not check_schedules and len(self.active) >= CONCURRENT_WORKSPACES:
             return tuple(self.active.values())
 
-        with db() as conn:
+        with db(control=True) as conn:
             workspace_ids = {row["id"] for row in conn.execute("""
                 SELECT id
                 FROM rolewatch_control.workspaces

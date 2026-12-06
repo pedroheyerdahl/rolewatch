@@ -154,17 +154,19 @@ input. Provider calls from that attempt can repeat. After the final attempt,
 an interruption marks the assessment failed and settles its run. The database
 test suite replays these paths with synthetic postings in a disposable database.
 
-Each workspace has its own Postgres schema for schedules, jobs, and assessments.
-The API selects that schema for workspace requests. Local requests use the fixed
-local workspace. With WorkOS, the Next.js proxy handles sessions and same-origin
-writes, and the API independently verifies the access token before selecting the
-workspace. New WorkOS accounts need a verified email and can be subject to
-invitation and workspace limits. A workspace block denies new authenticated
-requests and paid-call reservations.
+All workspaces share one set of PostgreSQL tables. Composite keys keep posting,
+run, assessment, and decision IDs scoped to their workspace. For each workspace
+transaction, `store.db()` sets the workspace ID and assumes the
+`rolewatch_workspace` role. Row-level security scopes reads and writes, and
+inserts default to that workspace ID. Both settings expire at the transaction
+boundary so pooled connections can serve another workspace.
 
-The API and worker write paid calls to the same Postgres ledger. Daily provider
-limits are optional for local use. The local workspace shares the admin
-workspace's lifetime-budget exemption.
+The local workspace has a fixed ID. Hosted requests resolve the verified WorkOS
+subject to a workspace in `rolewatch_control.workspaces`. Admission, the admin
+page, invitation alerts, and worker dispatch use explicit control transactions.
+The worker binds a workspace before it handles any workspace data. Provider
+reservations read shared usage totals and active workspace counts while still
+writing usage for the bound workspace.
 
 Local Compose exposes web, API, and database ports on loopback. The web container
 rejects résumé uploads larger than 5 MB before forwarding requests to Next.js.
@@ -176,7 +178,7 @@ run on Railway's private network. The API and worker share a dedicated PostgreSQ
 database. Hosted web requests return 503 when WorkOS mode is disabled.
 
 The API pre-deploy command and the Compose migration service run the same
-migration command before application startup. The API and worker check schema
-versions at startup. A separate service backs up hosted Postgres daily.
+migration command before application startup. The API and worker check the shared schema
+version at startup. A separate service backs up hosted Postgres daily.
 
 See the [operations guide](OPERATIONS.md) for hosted setup and maintenance.

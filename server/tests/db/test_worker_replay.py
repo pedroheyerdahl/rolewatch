@@ -20,7 +20,7 @@ from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
 def disconnect_worker_ownership():
-    with store.db() as observer:
+    with store.db(control=True) as observer:
         stopped, = observer.execute("""SELECT pg_terminate_backend(pid, 5000) AS terminated FROM pg_locks
             WHERE locktype='advisory' AND granted AND classid=0 AND objid=%s
             AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
@@ -97,7 +97,10 @@ def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monk
             return process_run(run)
         for _ in range(10):
             with store.db() as conn:
-                reads.append(conn.execute("SELECT current_schema() AS schema, pg_backend_pid() AS pid").fetchone())
+                reads.append(conn.execute("""
+                    SELECT current_setting('rolewatch.workspace_id') AS workspace,
+                           current_user AS role, pg_backend_pid() AS pid
+                """).fetchone())
         collecting.set()
         assert finish_collection.wait(10)
         raise RuntimeError("Synthetic provider failure")
@@ -112,7 +115,7 @@ def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monk
                 replacement = worker.WorkspaceDispatcher(launcher, launcher)
                 turn, = replacement.dispatch(monotonic())
                 assert turn.result(timeout=10)
-                with store.db() as probe:
+                with store.db(control=True) as probe:
                     # Another probe of the old key is still open when the stale turn tries to write.
                     probe.execute("SELECT pg_advisory_xact_lock_shared(%s)", (old_lock,))
                     finish_collection.set()
@@ -125,7 +128,8 @@ def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monk
         assert run == {"state": "complete", "sources": receipts}
     assert turns.call_count == 2
     collect.assert_not_called()
-    assert {row["schema"] for row in reads} == {f"rw_{workspace.hex}"}
+    assert {row["workspace"] for row in reads} == {str(workspace)}
+    assert {row["role"] for row in reads} == {"rolewatch_workspace"}
     assert len({row["pid"] for row in reads}) < len(reads)
 
 
@@ -133,7 +137,7 @@ def test_worker_handoff_waits_for_open_database_work(disposable_database):
     connected, finish_operation = Event(), Event()
 
     def run_original():
-        with store.worker_ownership(), store.db():
+        with store.worker_ownership(), store.db(control=True):
             connected.set()
             assert finish_operation.wait(10)
 
@@ -147,7 +151,7 @@ def test_worker_handoff_waits_for_open_database_work(disposable_database):
             assert connected.wait(10)
             disconnect_worker_ownership()
             replacement = pool.submit(acquire_replacement)
-            with store.db() as observer:
+            with store.db(control=True) as observer:
                 deadline = monotonic() + 5
                 while not observer.execute("""SELECT 1 FROM pg_locks
                     WHERE locktype='advisory' AND NOT granted AND classid=0 AND objid=%s
