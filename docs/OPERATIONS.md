@@ -185,7 +185,96 @@ API pre-deploy command with a 120-second timeout. Compose runs it through the
 Append migrations to `MIGRATIONS` and keep applied migrations intact. Test
 upgrades with saved data. [Migration order](../server/rolewatch/store.py)
 
+### Deploying shared workspace storage
+
+1. Confirm the database is on `rolewatch-workspace-schema-v26` (control version
+   7, workspace version 26). For an older database, run that tagged release's
+   migration first. With the configured Railway database login, check its
+   privileges in the actual target database.
+
+   ```sql
+   SHOW server_version;
+   SELECT current_user AS login, rolsuper, rolcreaterole, rolbypassrls
+   FROM pg_roles WHERE rolname=current_user;
+   ```
+
+   Use PostgreSQL 16 or later. The migration login must own the existing Rolewatch
+   tables and be able to create and grant the `rolewatch_workspace` role. Compose logs in as a
+   superuser. The API and worker assume the restricted role inside workspace
+   transactions even when the login can bypass row-level security.
+2. Before scheduling downtime, check the live workspace count and lock settings.
+   Count blocked workspaces too. Budget roughly 280 PostgreSQL lock entries per
+   workspace when sizing the rehearsal, even for empty workspaces. The migration
+   holds locks until commit so the entire upgrade can roll back together.
+   `max_locks_per_transaction` sizes a shared pool that also depends on
+   connection and prepared transaction limits.
+
+   ```sql
+   SHOW max_locks_per_transaction;
+   SHOW max_connections;
+   SHOW max_prepared_transactions;
+   SELECT count(*) AS registered_workspaces FROM rolewatch_control.workspaces;
+   ```
+
+   Rehearse on a restored copy with the target PostgreSQL major version and
+   lock settings. If the rehearsal exhausts shared lock memory, increase
+   `max_locks_per_transaction` on the rehearsal instance and restart that
+   instance. Repeat the rehearsal before taking the app offline. Apply the
+   validated settings to the target database and confirm the active values
+   with `SHOW` before starting consolidation.
+   Record how long the migration takes and the peak space needed for both sets
+   of tables, indexes, and WAL.
+   [PostgreSQL lock settings](https://www.postgresql.org/docs/16/runtime-config-locks.html)
+3. Pause Railway autodeploys and take the web service out of service. Let active
+   requests and provider calls settle. Stop every replica of the API and worker
+   and any operator commands that can write to the database. On Compose, stop
+   `web`, then `api` and `worker`, and leave the database volume in place. Take
+   a pre-upgrade backup and verify it with the restore script from the tagged
+   release. Keep the verified backup outside daily rotation. It also retains
+   any retired evaluation samples removed by consolidation. Review the
+   rehearsal's per-workspace counts before running against the live database.
+4. Run the shared-storage release image's `python -m rolewatch.pilot migrate` with the target
+   database environment and retain its output. On Compose, run
+   `docker compose build api` and then `docker compose run --rm migrate`.
+   On Railway, run a temporary service from the same server build in the
+   target environment. Give it the API's database and auth mode settings,
+   set the migration as its start command, and set the restart policy to
+   **Never**. Leave its pre-deploy command and health check empty. This gives
+   the migration the maintenance window outside the API's 120-second limit.
+   Consolidation disables the 60-second statement timeout for its transaction.
+   The lock timeout still surfaces a database session holding a conflicting lock.
+   [Start command](https://docs.railway.com/deployments/start-command)
+   [Restart policy](https://docs.railway.com/deployments/restart-policy)
+5. Confirm the migration log has a `Verified row counts` line for each
+   registered workspace. The migration locks the source tables and compares
+   exact counts for every source and destination table in each workspace
+   before it drops any old schema. A mismatch aborts the transaction. Confirm
+   `Applied 1 database migrations` and shared ledger version 8 after commit.
+   On an interrupted attempt, rerun the same command with services still
+   stopped. A committed migration is a no-op on rerun.
+6. Reconcile abandoned provider reservations if any remain. Start the new API
+   and worker, check API health, and confirm the worker's recovery and heartbeat.
+   Check a workspace's inbox, applications, and searches before bringing the web
+   service back online. Deploy the updated backup service before the next
+   scheduled dump and verify its first shared-schema archive. Restore the
+   ordinary Railway pre-deploy command and autodeploys after the rollout.
+
+Queued scheduled runs that missed their start minute expire under the usual
+schedule rules. Interrupted collection resumes from saved source receipts.
+Interrupted assessments retry if they have attempts left and may repeat provider
+calls from their last attempt. An assessment interrupted on its final attempt
+is marked failed. Paused screening and unanswered reviews keep their state.
+
+Keep the old API and worker stopped. Their existing schema-version checks
+reject the shared schema. If rolling back after commit, restore the verified
+pre-upgrade backup before starting the previous release.
+
 ### Deploying run steps (schema version 9)
+
+Confirm the shared schema ledger is at version 8 before starting. For a
+database on the schema-per-workspace release, follow the
+[shared storage procedure](#deploying-shared-workspace-storage) with the
+build from [PR #277](https://github.com/pedroheyerdahl/rolewatch/pull/277) first.
 
 1. Rehearse the upgrade on a restored version 8 backup. Confirm the migration
    finishes within the maintenance window and that completed and interrupted
@@ -209,8 +298,9 @@ upgrades with saved data. [Migration order](../server/rolewatch/store.py)
 
 The worker requeues interrupted collection and uses the backfilled steps to
 skip finished boards and discovery steps. A board with committed posting
-batches and no saved step is read again. Queued scheduled runs that missed
-their start minute expire under the usual rules. Interrupted assessments retry
+batches and no saved step is read again. An Exa search interrupted during its
+provider call keeps its debit and appears as a failed check on the resumed run.
+Queued scheduled runs that missed their start minute expire under the usual rules. Interrupted assessments retry
 from their saved input if attempts remain and may repeat provider calls.
 Interruption on the final attempt marks the assessment failed. Paused screening
 and unanswered reviews keep their state.

@@ -337,15 +337,24 @@ def test_interrupted_followup_restarts_the_assessment(workspace_database, monkey
         assert {key: saved["result"][key] for key in totals} == totals
 
 
-@pytest.mark.parametrize("category", ["exa_billing", "account_lifetime"])
+@pytest.mark.parametrize(("kind", "category"), [
+    ("search", "exa_billing"), ("search", "account_lifetime"), ("rescreen", "exa_billing"),
+])
 def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
-    workspace_database, monkeypatch, exa_transport, category,
+    workspace_database, monkeypatch, exa_transport, kind, category,
 ):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     posting = {**posting, "url": "https://jobs.ashbyhq.com/northstar/fixture"}
     with screening_replay(monkeypatch, [posting]) as (client, pool):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         assert worker.work_once(pool)
+        if kind == "rescreen":
+            assert worker.work_once(pool)
+            criteria = client.get("/api/criteria").json()
+            assert client.put("/api/criteria", json={
+                **criteria, "salary_minimum": (criteria["salary_minimum"] or 0) + 5000,
+            }).status_code == 200
+            assert worker.work_once(pool)
         monkeypatch.setenv("EXA_API_KEY", "fixture")
         if category == "account_lifetime":
             reserve = Mock(side_effect=PaidUsageLimit("Lifetime budget reached", None, reason=category))
@@ -357,9 +366,10 @@ def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
             reserve.assert_called_once()
             assert not exa_transport.requests
 
-        run, = client.get("/api/runs").json()
+        run, = [run for run in client.get("/api/runs").json() if run["kind"] == kind]
         assert (run["phase"], run["matches"]) == ("partial", 1)
-        assert run["source_checks"] == 1
+        assert run["error"] == "Some sources or assessments failed."
+        assert run["source_checks"] == int(kind == "search")
         assert run["source_failures"] == [{"name": "Screening follow-up", "stage": "screening",
                                            "category": category, "error": None}]
 

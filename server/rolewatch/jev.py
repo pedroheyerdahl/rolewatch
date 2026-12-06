@@ -433,11 +433,13 @@ def main():
                                          AND result ? 'outcome' AND input ? 'posting' AND input ? 'profile'
                                          ORDER BY version LIMIT %s""", (args.run_id, POSTING_SAMPLE_SIZE)).fetchall()
 
+            else:
+                boards = conn.execute("""SELECT step_id,name,payload->'title_triage_sample' AS sample FROM run_steps
+                    WHERE run_id=%s AND payload ? 'title_triage_sample' ORDER BY position""", (args.run_id,)).fetchall()
+
             boards_by_id = {}
             saved_by_id = defaultdict(list)
             if args.title_details:
-                boards = conn.execute("""SELECT step_id,name,payload->'title_triage_sample' AS sample FROM run_steps
-                    WHERE run_id=%s AND payload ? 'title_triage_sample' ORDER BY position""", (args.run_id,)).fetchall()
                 samples = {board["step_id"]: board["sample"] for board in boards}
                 boards_by_id = {row["id"]: row for row in conn.execute(
                     "SELECT id, name, kind, url FROM sources WHERE id=ANY(%s)", (list(samples),))}

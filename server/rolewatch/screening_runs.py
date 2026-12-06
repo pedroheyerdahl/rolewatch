@@ -380,12 +380,11 @@ def settle_run(conn, run_id, *, collected=False):
     ).fetchone()
     if pending and row["state"] == "paused":
         return
-    failures = False
+    steps = conn.execute("""SELECT count(*) AS total,
+        count(*) FILTER (WHERE state IN ('error','partial')) AS failures
+        FROM run_steps WHERE run_id=%s""", (run_id,)).fetchone()
+    failures = bool(steps["failures"])
     if row["kind"] != "rescreen":
-        steps = conn.execute("""SELECT count(*) AS total,
-            count(*) FILTER (WHERE state IN ('error','partial')) AS failures
-            FROM run_steps WHERE run_id=%s""", (run_id,)).fetchone()
-        failures = bool(steps["failures"])
         if not steps["total"]:
             failures = not conn.execute(
                 """SELECT 1 FROM discovery_leads WHERE run_id=%s AND query=%s
@@ -418,7 +417,7 @@ def _lock_assessment_run(conn, task):
 
 def _record_screening_issue(conn, run_id, category):
     step_id = f"screening:{category}"
-    if conn.execute("""SELECT 1 FROM runs r WHERE r.id=%s AND r.kind<>'rescreen'
+    if conn.execute("""SELECT 1 FROM runs r WHERE r.id=%s
         AND r.state IN ('screening','paused')
         AND NOT EXISTS (SELECT FROM run_steps WHERE run_id=r.id AND step_id=%s)""",
         (run_id, step_id)).fetchone():

@@ -401,21 +401,23 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, inspection_limit, d
     if preferred:
         brief["preferred_employer"] = payload["company"]
 
-    # Commit each batch atomically so a restarted run only revisits pending leads.
+    # Hold slots for the whole initial selection. Debit them as each batch is sent so unsent pages can resume.
+    initial = [lead["url"] for lead in leads if preferred or lead["query"] != OPEN_WEB_RECHECK]
+    planned = set(initial[:max(0, inspection_limit - payload.get("inspected", 0))])
     handled = set()
     for start in range(0, len(leads), 10):
         batch = [lead for lead in leads[start:start + 10] if lead["url"] not in handled]
         remaining = leads[start + 10:]
         crawl_failure = None
 
-        def reserve_inspections(targets, recheck_urls=()):
+        def reserve_inspections(targets, recheck_urls=(), *, hold=0):
             if not (targets or recheck_urls) or crawl_failure or (deadline is not None and monotonic() >= deadline):
                 return []
             allowed = []
             with db() as conn:
                 check_run_cancelled(conn, run_id, lock=True)
                 # Scheduled initial reads use their own allocation. Linked pages use the normal budget.
-                for step, urls, limit in [(page_step, targets, inspection_limit),
+                for step, urls, limit in [(page_step, targets, inspection_limit - hold),
                                           (rechecks, recheck_urls, rechecks["seen"] if rechecks else 0)]:
                     if not urls or step is None:
                         continue
@@ -429,7 +431,8 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, inspection_limit, d
 
         if not stop_failure:
             periodic = [] if preferred else [lead["url"] for lead in batch if lead["query"] == OPEN_WEB_RECHECK]
-            targets = [lead["url"] for lead in batch if lead["url"] not in periodic]
+            targets = [lead["url"] for lead in batch if lead["url"] in planned]
+            planned.difference_update(targets)
             allowed = set(reserve_inspections(targets, periodic))
             remaining = [lead for lead in batch if lead["url"] not in allowed] + remaining
             batch = [lead for lead in batch if lead["url"] in allowed]
@@ -438,7 +441,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, inspection_limit, d
 
         def fetch_links(targets):
             nonlocal crawl_failure
-            targets = reserve_inspections(targets)
+            targets = reserve_inspections(targets, hold=len(planned))
             if not targets:
                 return {}
             recovered, crawl_failure = _read_web_pages(run_id, targets, deadline)
@@ -477,6 +480,7 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, inspection_limit, d
         handled.update(_record_web_findings(
             run_id, [lead["url"] for lead in batch], pages, findings, page_step, crawl_failure,
         ))
+        planned.difference_update(handled)
         if crawl_failure:
             failure = _record_web_failure(run_id, crawl_failure, batch, remaining, page_step,
                                           preferred=preferred)

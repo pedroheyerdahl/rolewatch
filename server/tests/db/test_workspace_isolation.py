@@ -74,9 +74,9 @@ def test_jev_replays_the_selected_workspace(unmigrated_database, monkeypatch, ca
             screening_runs.save_run_step(conn, run_id, "board", name, payload={"title_triage_sample": sample})
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
     monkeypatch.setattr(jev, "compare_title_triage", lambda sample, _key, *, board, saved_postings: {
-        "decisions": sample["decisions"], "url": board["url"],
+        "decisions": sample["decisions"], "url": board["url"] if board else None,
     })
-    args = ["jev", str(run_id), "--title-details"]
+    args = ["jev", str(run_id)]
     monkeypatch.setattr("sys.argv", args)
     if multiple:
         with pytest.raises(SystemExit) as error:
@@ -84,11 +84,13 @@ def test_jev_replays_the_selected_workspace(unmigrated_database, monkeypatch, ca
         assert error.value.code == 2
         assert "Select one with --workspace" in capsys.readouterr().err
         args.extend(["--workspace", str(workspaces["selected"])])
-    jev.main()
-    assert json.loads(capsys.readouterr().out)["boards"] == [
-        {"id": "board", "name": "selected", "decisions": {"selected": False},
-         "url": "https://api.ashbyhq.com/posting-api/job-board/selected"},
-    ]
+    for title_details in (False, True):
+        monkeypatch.setattr("sys.argv", [*args, "--title-details"] if title_details else args)
+        jev.main()
+        assert json.loads(capsys.readouterr().out)["boards"] == [
+            {"id": "board", "name": "selected", "decisions": {"selected": False},
+             "url": "https://api.ashbyhq.com/posting-api/job-board/selected" if title_details else None},
+        ]
 
 
 @pytest.mark.parametrize("workos", [True, False], ids=["workos-on-local", "local-on-workos"])

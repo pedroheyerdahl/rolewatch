@@ -1086,6 +1086,29 @@ def test_failed_follow_up_records_partial_crawl_and_keeps_verified_opening(searc
     assert (crawl["state"], crawl["error"]) == ("partial", error)
 
 
+def test_selected_pages_take_priority_over_follow_up_links(search_stack, monkeypatch, conn):
+    urls = [f"https://example.test/jobs/{i}" for i in range(30)]
+    read = []
+
+    def get_pages(targets):
+        read.extend(targets)
+        return {url: web_postings.LivePage(url, "Fixture", "Fixture") for url in targets}
+
+    def follow_links(pages, *, fetch, **_):
+        fetch([f"{url}/details/{index}" for url in pages for index in (1, 2)])
+        return web_postings.WebFindings()
+
+    monkeypatch.setattr(discovery_leads, "get_live_pages", get_pages)
+    monkeypatch.setattr(discovery_leads, "verify_pages", follow_links)
+    run_id = queue_discovery_leads(conn, *urls)
+
+    discovery_leads.verify_web_leads(run_id, urls=urls, inspection_limit=len(urls))
+
+    assert sorted(read) == sorted(urls)
+    assert discovery_leads.remaining_inspections(conn, run_id, len(urls)) == 0
+    assert not conn.execute("SELECT 1 FROM discovery_leads WHERE run_id=%s AND state='pending'", (run_id,)).fetchone()
+
+
 def test_search_queries_an_employer_site_discovered_in_the_broad_pass(search_stack, monkeypatch, conn):
     client, _ = search_stack
     home = "https://northshoredata.com/"
