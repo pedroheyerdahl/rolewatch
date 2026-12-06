@@ -10,7 +10,6 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from heapq import nsmallest
 from http.client import HTTPException
-from itertools import batched
 from uuid import UUID
 from zoneinfo import ZoneInfoNotFoundError
 
@@ -38,8 +37,7 @@ from .store import (PENDING_INVITE_REQUEST, WorkerOwnershipLost, bind_connection
                     record_absences, record_presence, record_requisition_absences, require_database_schema,
                     saved_criteria, screening_policy, screening_profile, search_rule, stop_worker_work_on_exit,
                     version_posting, worker_ownership)
-from .telemetry import (ERROR_DETAIL_LIMIT, JEV_QUOTA_ERROR, OPENAI_QUOTA_ERROR,
-                        context, event, failure_reason, source_failure_category, stage)
+from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_WORKSPACES = 2
 SCHEDULE_CHECK_SECONDS = 5
@@ -51,8 +49,7 @@ SCREENING_GRAPH = build_graph()
 
 
 def board_title_filter(source, brief):
-    use_jev = screening_engine() == "jev"
-    context_key = digest([jev.MODEL, jev.TITLE_INSTRUCTIONS, brief] if use_jev else [SEARCH_MODEL, TITLE_TRIAGE_PROMPT, brief])
+    context_key = digest([SEARCH_MODEL, TITLE_TRIAGE_PROMPT, brief])
     saved = source["title_triage"] or {}
     decisions = dict(saved["titles"]) if saved.get("context") == context_key else {}
     attempted = False
@@ -64,23 +61,17 @@ def board_title_filter(source, brief):
         if pending and not attempted:
             attempted = True
             try:
-                if use_jev:
-                    key = jev_api_key()
-                    for batch in batched(pending, 32):
-                        excluded = jev.excluded_titles(jev.title_choices(batch, brief, key))
-                        decisions.update({title: title in excluded for title in batch})
-                else:
-                    excluded = triage_titles(pending, brief)
-                    decisions.update({title: title in excluded for title in pending})
+                excluded = triage_titles(pending, brief)
             except PaidUsageLimit as error:
                 source["triage_deferred"] = error.reason
-            except (APIError, ValueError, OSError, HTTPException) as error:
+            except (APIError, ValueError, TimeoutError) as error:
                 reason = failure_reason(error)
-                if reason in (OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR):
-                    source["triage_billing_blocked"] = reason
+                if reason == OPENAI_QUOTA_ERROR:
+                    source["triage_billing_blocked"] = True
                 event("title_triage_unavailable", level="warn", reason=reason)
             else:
-                if not use_jev and os.getenv("ROLEWATCH_JEV_SHADOW") == "1":
+                decisions.update({title: title in excluded for title in pending})
+                if os.getenv("ROLEWATCH_JEV_SHADOW") == "1":
                     # Hash order samples across the batch instead of taking an alphabetical prefix.
                     sample = nsmallest(JEV_SAMPLE_SIZE, pending, key=digest)
                     source["title_triage_sample"] = {
@@ -191,7 +182,7 @@ def source_run(run, *, tracked_board_keys=None):
                 postings = enrich_board_pay(run["id"], source, postings, skipped)
             if "title_triage_sample" in source:
                 receipt["title_triage_sample"] = source["title_triage_sample"]
-            triage_issue = source.get("triage_billing_blocked") or source.get("triage_deferred")
+            triage_issue = OPENAI_QUOTA_ERROR if source.get("triage_billing_blocked") else source.get("triage_deferred")
             if triage_issue:
                 if failure is None:
                     receipt.update(state="partial", category=triage_issue)

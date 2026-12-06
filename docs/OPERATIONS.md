@@ -156,8 +156,9 @@ outside this ledger.
 
 ### Switch screening engines
 
-Set `ROLEWATCH_AI_ENGINE=jev` on the API and worker to use Jev for title triage
-and to screen full postings for evidenced exclusions. For openings Jev keeps,
+Set `ROLEWATCH_AI_ENGINE=jev` on the API and worker to use Jev to screen full
+postings for evidenced exclusions. Luna handles watched-board title triage in
+both modes. For openings Jev keeps,
 the existing OpenAI screening flow handles recommendations, profile questions,
 and Exa eligibility research. Kept openings can use calls from both providers.
 If a provider limit prevents completion, the worker saves the available Jev

@@ -665,13 +665,13 @@ def test_worker_screens_queued_work_under_the_active_engine(api_client, conn, mo
 
     def respond(state, questions, key):
         assert key == "fixture"
+        assert "passages" in state, "Jev should only screen full postings"
+        assert state["residence_country"] == "Brazil"
+        checked_postings.append(state["sources"][0]["url"])
         choices = {}
-        if "passages" in state:
-            assert state["residence_country"] == "Brazil"
-            checked_postings.append(state["sources"][0]["url"])
-            if expected == "excluded":
-                quote = next(name for name, text in state["passages"].items() if text == POSTING["description"])
-                choices = {"work": jev.TITLE_CONFLICT, "work_quote": quote}
+        if expected == "excluded":
+            quote = next(name for name, text in state["passages"].items() if text == POSTING["description"])
+            choices = {"work": jev.TITLE_CONFLICT, "work_quote": quote}
         return {
             name: {"probability": 0} if question["type"] == "boolean" else {
                 "choice": choice, "probabilities": {option: float(option == choice) for option in question["criteria"]},

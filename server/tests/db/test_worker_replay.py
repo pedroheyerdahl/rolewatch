@@ -174,7 +174,6 @@ def screening_replay(monkeypatch, postings, *, headers=None, engine="openai"):
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     monkeypatch.setenv("ROLEWATCH_AI_ENGINE", engine)
     if engine == "jev":
-        monkeypatch.setattr(jev, "title_choices", lambda *_: {})
         monkeypatch.setattr(jev, "assess_posting", lambda *_: {"result": graph.result("needs_review", "Fixture")})
     monkeypatch.setattr(graph, "evaluate", evaluate)
     monkeypatch.setattr(worker, "collect", lambda _: postings)

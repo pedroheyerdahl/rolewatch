@@ -1,40 +1,10 @@
 import json
-from datetime import date
 from unittest.mock import Mock
 from urllib.error import HTTPError
 
 import pytest
 
 from rolewatch import jev, paid_usage, worker
-
-
-@pytest.mark.parametrize("hit_limit", [False, True])
-def test_jev_mode_uses_jev_for_watched_titles(monkeypatch, hit_limit):
-    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
-    monkeypatch.setenv("ROLEWATCH_JEV_SHADOW", "1")
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "benchmark-key")
-    monkeypatch.setattr(worker, "triage_titles", lambda *_: pytest.fail("Direct OpenAI title triage"))
-
-    titles = ["Account Executive", *(f"Data Engineer {i:02}" for i in range(32))] if hit_limit else [
-        "Account Executive", "Data Engineer"
-    ]
-    batches = []
-
-    def choose(batch, brief, key):
-        batches.append(list(batch))
-        assert key == "benchmark-key"
-        if len(batches) == 2:
-            raise paid_usage.PaidUsageLimit("Daily limit", date(2026, 12, 5), reason="shared_jev")
-        return {"Account Executive": ("different_work", {"different_work": 1})}
-
-    monkeypatch.setattr(jev, "title_choices", choose)
-    source = {"title_triage": None}
-    filter_titles = worker.board_title_filter(source, {"titles": ["Data Engineer"]})
-    expected_skips = {titles[0], titles[-1]} if hit_limit else {titles[0]}
-    assert filter_titles(titles) == expected_skips
-    assert source["title_triage"]["titles"] == {title: title == titles[0] for title in titles[:32]}
-    assert batches == ([titles[:32], titles[32:]] if hit_limit else [titles])
-    assert "title_triage_sample" not in source
 
 
 @pytest.mark.parametrize("usage", [{}, {"inputTokens": 100}])
@@ -96,7 +66,9 @@ def test_jev_checks_the_evidence_before_excluding_for_location(monkeypatch, quot
 
 
 def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
     monkeypatch.setenv("ROLEWATCH_JEV_SHADOW", "1")
+    monkeypatch.setattr(jev, "title_choices", lambda *_: pytest.fail("Title triage should use Luna"))
     titles = [f"Title {index:03d}" for index in range(128)]
     excluded = set(titles[::2])
     monkeypatch.setattr(worker, "triage_titles", lambda *_: excluded)
