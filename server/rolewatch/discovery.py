@@ -283,7 +283,8 @@ def discovery_run(run):
         with db() as conn:
             discovery_leads.save_discovery(conn, run["id"], receipts, receipt, leads)
     use_exa = exa_configured()
-    if use_exa and "jobgether:jobs" not in finished:
+    run_agent = use_exa and model_configured() and "agent:done" not in finished
+    if run_agent and "jobgether:jobs" not in finished:
         _jobgether_discovery(run["id"], receipts)
     if use_exa:
         with db() as conn:
@@ -311,7 +312,6 @@ def discovery_run(run):
     discovery_leads.queue_board_rechecks(run["id"])
     # Resume interrupted inspections and process independent source refreshes.
     stop_failure = next((r for r in receipts if r.get("stop")), None)
-    run_agent = use_exa and "agent:done" not in finished
     verification = {"receipts": receipts, "inspection_limit": DISCOVERY_MAX_INSPECTIONS}
     stopped = discovery_leads.verify_web_leads(run["id"], stop_failure, **verification)
     try:

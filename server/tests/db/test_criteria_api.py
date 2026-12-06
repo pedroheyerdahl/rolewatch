@@ -187,9 +187,10 @@ def test_api_keeps_criteria_and_experience_separate(conn, api_client, resume_mod
     assert api_client.put("/api/profile", json={**qualified, "certifications": []}).json()["facts"] == saved["facts"]
 
 
-def test_resume_txt_and_docx_preview_uploads(api_client, resume_model):
+def test_resume_txt_and_docx_preview_uploads(api_client, resume_model, monkeypatch):
     from io import BytesIO
     from zipfile import ZipFile
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", "jev")
     data = BytesIO()
     with ZipFile(data, 'w') as doc:
         doc.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Python and SQL</w:t></w:r></w:p></w:body></w:document>')

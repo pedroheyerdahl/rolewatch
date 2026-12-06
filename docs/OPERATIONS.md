@@ -8,7 +8,9 @@ Run hosted application commands inside the Railway environment.
 | --- | --- |
 | Web, API, worker | `ROLEWATCH_AUTH_MODE=workos` |
 | API, worker, backup | `DATABASE_URL` pointing to the same dedicated PostgreSQL database |
-| API, worker | `OPENAI_API_KEY` required for the worker and model-backed API features |
+| API, worker | `ROLEWATCH_AI_ENGINE` selects `openai` (default) or `jev` for screening |
+| API, worker | `OPENAI_API_KEY` for OpenAI-backed features in either screening mode |
+| Worker | `AI_GATEWAY_API_KEY` for Jev mode and operator replays |
 | Worker | `EXA_API_KEY` for broader discovery and employer page verification |
 | Worker | Optional [Jev shadow sampling](#review-jev-shadow-comparisons) |
 | Web | `API_ORIGIN` pointing to FastAPI, a random `WORKOS_COOKIE_PASSWORD` of at least 32 characters, and `WORKOS_API_KEY` for email signup and verification |
@@ -103,13 +105,14 @@ unblocking a workspace requires a reason and records the admin and timestamp.
 A block denies workspace access and stops new paid requests. Requests already
 reserved may finish. Unblocking restores access and allows queued work to resume.
 
-Before opening signup, set matching positive values for
-`ROLEWATCH_OPENAI_DAILY_CALL_LIMIT` and `ROLEWATCH_EXA_DAILY_CALL_LIMIT` on the
-API and worker. Both services check these limits at startup. To cap total
+Before opening signup, set matching positive values on the API and worker for
+`ROLEWATCH_EXA_DAILY_CALL_LIMIT` and `ROLEWATCH_OPENAI_DAILY_CALL_LIMIT`. When
+using Jev screening, also set `ROLEWATCH_JEV_DAILY_CALL_LIMIT` on both services.
+Both services check these limits at startup. To cap total
 workspaces in either mode, set
 `ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES` to the same positive value on the API and
-worker. The cap includes existing workspaces and also requires both provider
-limits.
+worker. The cap includes existing workspaces and also requires the provider
+limits above.
 
 The standard screening allowance is 2,500 model calls per workspace per UTC
 day. A job can use more than one call. To give the admin workspace a higher
@@ -122,10 +125,10 @@ Each run can make up to 250 screening calls per UTC day for jobs with an earlier
 screening result, including follow-ups and retries. Pending rechecks resume
 automatically after midnight UTC, and new searches can continue while a run is waiting.
 
-Each workspace has a **$2.50 lifetime provider budget** across OpenAI and Exa.
-The workspace with the configured `ROLEWATCH_ADMIN_SUBJECT` and the local
-workspace are exempt. Rolewatch counts historical recorded estimates and uses
-conservative standard pricing to estimate older OpenAI costs from token totals
+Each workspace has a **$2.50 lifetime provider budget** across OpenAI, Jev,
+and Exa. The workspace with the configured `ROLEWATCH_ADMIN_SUBJECT` and the
+local workspace are exempt. Rolewatch counts historical recorded estimates
+and uses conservative standard pricing to estimate older OpenAI costs from token totals
 where a cost is missing. It reserves budget before each request using the
 selected model's rates and settles against reported usage. Finished requests
 without a usage report count at their reserved cost. Screening retries a limited
@@ -134,12 +137,12 @@ that would exceed the budget stop before the provider call. Saved jobs and
 account data remain available.
 
 Each provider limit counts request attempts across all workspaces on that UTC
-day. The per-workspace share divides the limit by the greater of registered
+day. The per-workspace share divides the limit by the greater of unblocked
 workspaces or the open signup cap, rounds down, and allows at least one call
-while global capacity remains. Size both limits for a usable share per workspace.
-An Exa Contents request may include multiple pages. These limits cap calls,
-not the provider bill. At the OpenAI limit, queued screening waits until the
-next UTC day. Provider limits can leave discovery results partial.
+while global capacity remains. Size each limit for a usable share per workspace.
+An Exa Contents request may include multiple pages. At the screening provider's
+daily call limit, queued screening waits until the next UTC day. Provider limits
+can leave discovery results partial.
 
 Admin counts current applications and searches. Workspace details show the
 latest search’s status and creation time. Last active updates on sign-in or
@@ -150,6 +153,26 @@ since metering began. Worker usage events include input tokens, output tokens,
 and estimated OpenAI cost by run when rate and usage metadata are available.
 Jev replays use the operator's Gateway key and run
 outside this ledger.
+
+### Switch screening engines
+
+Set `ROLEWATCH_AI_ENGINE=jev` on the API and worker to use Jev to screen full
+postings for evidenced exclusions. Luna handles watched-board title triage in
+both modes. For openings Jev keeps,
+the existing OpenAI screening flow handles recommendations, profile questions,
+and Exa eligibility research. Kept openings can use calls from both providers.
+If a provider limit prevents completion, the worker saves the available Jev
+result for review.
+
+Set `AI_GATEWAY_API_KEY` on the worker and configure the Jev call limit for
+hosted open signup. Keep `OPENAI_API_KEY` and the OpenAI call limit for screening
+completion, adaptive discovery, Jobgether, preferred-employer search, custom
+page verification, résumé autofill, work suggestions, and application skill
+analysis.
+
+Set `ROLEWATCH_AI_ENGINE=openai` on both services to switch screening back.
+Worker startup releases screening holds from the previous provider and
+preserves manual pauses and workspace-wide budgets.
 
 ### Review Jev shadow comparisons
 

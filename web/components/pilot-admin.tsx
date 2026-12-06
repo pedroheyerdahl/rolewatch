@@ -39,7 +39,7 @@ type AdminOverview = {
   workspace_limit: number | null;
   invitations?: (PendingInvitation & { email_sent_at: string | null; source?: string | null })[];
   invite_requests?: { email: string; requested_at: string; source?: string | null }[];
-  providers: { openai: Usage; exa: Usage };
+  providers: { openai: Usage; exa: Usage; jev?: Usage };
 };
 type AdminData = AdminOverview & { at_capacity: boolean };
 
@@ -363,6 +363,12 @@ export function PilotAdmin() {
               <dt>OpenAI calls today</dt>
               <dd>{limit(data.providers.openai.calls, data.providers.openai.limit)}</dd>
             </div>
+            {data.providers.jev && (
+              <div>
+                <dt>Jev calls today</dt>
+                <dd>{limit(data.providers.jev.calls, data.providers.jev.limit)}</dd>
+              </div>
+            )}
             <div>
               <dt>Exa calls today</dt>
               <dd>{limit(data.providers.exa.calls, data.providers.exa.limit)}</dd>

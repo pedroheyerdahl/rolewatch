@@ -15,7 +15,7 @@ from psycopg import OperationalError, sql
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from rolewatch import api, discovery, exa, exa_client, source_http, store, worker
+from rolewatch import api, discovery, exa, exa_client, jev, source_http, store, worker
 from rolewatch.config import LOCAL_WORKSPACE_ID
 from rolewatch.paid_usage import PaidUsageLimit, invoke_openai, record_usage, reserve_call
 from tests.search_fixtures import POSTING
@@ -543,11 +543,14 @@ def test_lifetime_budget_counts_reported_and_unreported_calls(pilot_client, toke
     record_usage(accepted, estimated_dollars=Decimal("0.028"))
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.body = b'{"results":[]}'
+    monkeypatch.setattr(jev, "read_response", lambda *_: pytest.fail("Over-budget requests must stop before reaching Jev"))
     with store.bind_workspace(workspace):
         exa.search("Data roles")  # Uses the remaining $0.022, with no reported cost.
         with pytest.raises(PaidUsageLimit) as error:
             reserve_call("openai", Decimal("0.001"))
         assert error.value.reason == "account_lifetime"
+        with pytest.raises(PaidUsageLimit, match="lifetime provider budget"):
+            jev.evaluate({}, {"accepted": {"type": "boolean", "instructions": "Is this true?"}}, "fixture")
 
     profile = {"facts": [{"id": "known", "text": "Built data pipelines"}], "languages": []}
     assert pilot_client.put("/api/profile", headers=headers, json=profile).status_code == 200

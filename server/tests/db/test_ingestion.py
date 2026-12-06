@@ -638,6 +638,81 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
+@pytest.mark.parametrize(("queued_engine", "active_engine", "expected"), [
+    ("jev", "openai", "strong"),
+    ("openai", "jev", "strong"),
+    ("openai", "jev", "excluded"),
+    ("openai", "jev", "needs_review"),
+])
+def test_worker_screens_queued_work_under_the_active_engine(api_client, conn, monkeypatch, search_connections,
+                                                          queued_engine, active_engine, expected):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from rolewatch import discovery, graph, jev, store
+    from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
+
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", queued_engine)
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    monkeypatch.setattr(discovery, "hacker_news", lambda _: ([], 0, []))
+    monkeypatch.setattr(worker, "collect", lambda _: [POSTING])
+    monkeypatch.setattr(worker, "triage_titles", lambda *_: set())
+    monkeypatch.setattr(graph, "invoke_openai", lambda *_: pytest.fail("Direct OpenAI screening"))
+    store.add_source(conn, "Fixture", "ashby", "https://api.ashbyhq.com/posting-api/job-board/fixture")
+    assert api_client.put("/api/criteria", json={"residence": "BR", "skills": ["Build data systems"]}).status_code == 200
+    job_id = posting_id(POSTING)
+    checked_postings = []
+
+    def respond(state, questions, key):
+        assert key == "fixture"
+        assert "passages" in state, "Jev should only screen full postings"
+        assert state["residence_country"] == "Brazil"
+        checked_postings.append(state["sources"][0]["url"])
+        choices = {}
+        if expected == "excluded":
+            quote = next(name for name, text in state["passages"].items() if text == POSTING["description"])
+            choices = {"work": jev.TITLE_CONFLICT, "work_quote": quote}
+        return {
+            name: {"probability": 0} if question["type"] == "boolean" else {
+                "choice": choice, "probabilities": {option: float(option == choice) for option in question["criteria"]},
+            }
+            for name, question in questions.items()
+            for choice in [choices.get(name, "no_evidence" if "no_evidence" in question.get("criteria", {}) else "ambiguous")]
+        }
+
+    monkeypatch.setattr(jev, "evaluate", respond)
+
+    def screen(payload):
+        assert expected != "excluded"
+        assert payload["input"]["policy"] == store.screening_policy()
+        if expected == "needs_review":
+            raise PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
+        return {"result": {**graph.result("strong", "Fixture"),
+                           "primary_work": "target", "requirements_fit": "met"}}
+
+    monkeypatch.setattr(worker.SCREENING_GRAPH, "invoke", screen)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert api_client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert worker.work_once(pool)
+        queued_version = conn.execute("SELECT current_version FROM jobs WHERE id=%s", (job_id,)).fetchone()["current_version"]
+        monkeypatch.setenv("ROLEWATCH_AI_ENGINE", active_engine)
+        assert worker.work_once(pool)
+        obsolete = conn.execute("SELECT state,result FROM assessments WHERE version=%s", (queued_version,)).fetchone()
+        assert obsolete == {"state": "superseded", "result": None}
+        assert worker.work_once(pool)
+
+    assert checked_postings == ([POSTING["url"]] if active_engine == "jev" else [])
+    review = api_client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
+    assert [opening["id"] for opening in review] == ([] if expected == "excluded" else [job_id])
+    recommended = api_client.get("/api/jobs/browse", params={"queue": "review", "shortlist": True}).json()["jobs"]
+    assert [opening["id"] for opening in recommended] == ([job_id] if expected == "strong" else [])
+    saved = conn.execute("""SELECT a.input,a.result FROM jobs j JOIN assessments a ON a.version=j.current_version
+                            WHERE j.id=%s""", (job_id,)).fetchone()
+    assert saved["input"]["policy"] == store.screening_policy()
+    assert saved["result"]["outcome"] == expected
+    assert saved["result"].get("screening_model") == (None if expected == "strong" else jev.MODEL)
+
+
 def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(monkeypatch, conn, profile):
     from rolewatch import graph
     from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
@@ -1473,6 +1548,10 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     def respond(request, _timeout):
         payload = json.loads(request.data)
         state = json.loads(payload["state"])
+        if "restrictions" in state:
+            assert all(finding["quote"] in (remote, hybrid_canada, onsite_unavailable)
+                       for finding in state["restrictions"].values())
+            return json.dumps({"answers": {name: {"probability": 0} for name in payload["questions"]}})
         saved = state["search_criteria"]
         assert {k: saved[k] for k in ("authorized", "employment_types", "avoid_required_duties")} == {
             "authorized": ["CA"], "employment_types": ["contract"], "avoid_required_duties": ["on-call"],

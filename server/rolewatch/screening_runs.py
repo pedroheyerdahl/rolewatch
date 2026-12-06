@@ -5,13 +5,15 @@ from datetime import datetime, timezone
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject
-from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
+from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject, screening_engine
+from .paid_usage import (ACCOUNT_SCREENING, LEGACY_SCREENING_LIMITS, LIFETIME_RESERVATION_PENDING,
+                         RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit)
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, NOT_BLOCKED, OPEN, QUESTION_FACT_ID
 from .source_http import retry_after_seconds
-from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
-                    db, enqueue_run, profile_data, save_profile, screening_profile, version_posting)
-from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
+from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, check_worker_stopping,
+                    current_workspace_id, db, enqueue_run, profile_data, save_profile, screening_profile, version_posting)
+from .telemetry import (ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR,
+                        OPENAI_QUOTA_ERROR, event, failure_reason)
 
 MAX_ATTEMPTS = 3
 RUN_CAN_START = "(collection_started_at IS NOT NULL OR start_deadline IS NULL OR start_deadline>clock_timestamp())"
@@ -40,7 +42,7 @@ def _lock_search_run_state(conn, run_id):
 def set_screening_paused(conn, run_id, paused):
     if _lock_search_run_state(conn, run_id) not in ("screening", "paused"):
         raise RunControlError("conflict", "This run has no screening to pause or resume.")
-    conn.execute("UPDATE runs SET state=%s WHERE id=%s", ("paused" if paused else "screening", run_id))
+    conn.execute("UPDATE runs SET state=%s,error=NULL WHERE id=%s", ("paused" if paused else "screening", run_id))
     if paused:
         return "paused"
     return settle_run(conn, run_id)
@@ -230,6 +232,10 @@ def start_final_attempt(conn, task):
 
 def recover_work(conn):
     runs = conn.execute("UPDATE runs SET state='queued' WHERE state='running'").rowcount
+    inactive_provider = "openai" if screening_engine() == "jev" else "jev"
+    inactive_billing = OPENAI_QUOTA_ERROR if inactive_provider == "openai" else JEV_QUOTA_ERROR
+    resumed_runs = conn.execute("""UPDATE runs SET state='screening',error=NULL
+                                   WHERE state='paused' AND error=%s RETURNING id""", (inactive_billing,))
     exhausted = "a.attempts >= %s AND a.state IN ('queued','running')"
     # Lock collected runs before changing their assessments, as cancellation and completion do.
     affected_runs = conn.execute(f"""SELECT id FROM runs WHERE state IN ('screening','paused') AND id IN (
@@ -239,13 +245,16 @@ def recover_work(conn):
                               error='Worker stopped repeatedly on this assessment'
                               WHERE {exhausted}""", (MAX_ATTEMPTS,)).rowcount
     assessments = conn.execute("UPDATE assessments SET state='queued' WHERE state='running'").rowcount
-    # A new worker can have a higher allowance than the one that deferred this work.
+    inactive_limits = {f"account_{inactive_provider}", f"shared_{inactive_provider}"}
+    inactive_limits.update(message for message, reason in LEGACY_SCREENING_LIMITS.items() if reason in inactive_limits)
+    # Recover holds belonging to the old provider, or workspace holds when the allowance increased.
     conn.execute(f"""UPDATE assessments SET retry_at=NULL,budget_deferred=false,error=NULL
-                     WHERE state='queued' AND budget_deferred AND retry_at>now() AND error IN (%s,%s)
-                       AND COALESCE((SELECT used FROM screening_usage WHERE day={SCREENING_DAY}), 0)<%s""",
-                 (ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, screening_call_limit(conn)))
-    for run in affected_runs:
-        settle_run(conn, run["id"])
+                     WHERE state='queued' AND budget_deferred AND retry_at>now()
+                       AND (error=ANY(%s) OR (error IN (%s,%s)
+                           AND COALESCE((SELECT used FROM screening_usage WHERE day={SCREENING_DAY}), 0)<%s))""",
+                 (sorted(inactive_limits), ACCOUNT_SCREENING, SCREENING_LIMIT_MESSAGE, screening_call_limit(conn)))
+    for run_id in {row["id"] for row in affected_runs} | {row["id"] for row in resumed_runs}:
+        settle_run(conn, run_id)
     if failed:
         mark_inbox_changed(conn)
     event("worker_recovered", recovered_runs=runs, recovered_assessments=assessments)
@@ -406,15 +415,22 @@ def record_assessment_result(conn, task, data, *, issues=()):
     if changed and question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
         _rescreen_question_jobs(conn, profile, question["fact_id"])
     if changed and task["run_id"]:
-        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, LIFETIME_BUDGET_ERROR}.intersection(issues)):
+        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR}.intersection(issues)):
             _record_screening_issue(conn, task["run_id"], category)
         settle_run(conn, task["run_id"])
     if changed:
         mark_inbox_changed(conn)
 
 
-def supersede_assessment(conn, task):
+def supersede_assessment(conn, task, *, requeue=False):
     _lock_assessment_run(conn, task)
+    if requeue:
+        job = conn.execute(f"""SELECT j.posting FROM jobs j JOIN assessments a ON a.job_id=j.id
+            WHERE a.version=%s AND a.state='running' AND {ACTIONABLE_ASSESSMENT} AND {NOT_BLOCKED}
+            FOR UPDATE OF j""", (task["version"],)).fetchone()
+        if job:
+            version_posting(conn, job["posting"], task["input"]["profile"], task["run_id"])
+            mark_inbox_changed(conn)
     conn.execute("UPDATE assessments SET state='superseded',error=NULL WHERE version=%s AND state='running'",
                  (task["version"],))
     if task["run_id"]:
@@ -424,11 +440,12 @@ def supersede_assessment(conn, task):
 def record_assessment_failure(conn, task, exc):
     _lock_assessment_run(conn, task)
     reason = failure_reason(exc)
-    if task['run_id'] and reason == OPENAI_QUOTA_ERROR:
-        paused = conn.execute("""UPDATE runs SET state='paused',error=%s
+    if task['run_id'] and reason in (OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR):
+        paused = conn.execute("""UPDATE runs SET state='paused',
+                error=CASE WHEN state='screening' THEN %s ELSE error END
             WHERE id=%s AND state IN ('screening','paused')
               AND EXISTS (SELECT FROM assessments WHERE version=%s AND state='running')""",
-                              (OPENAI_QUOTA_ERROR, task['run_id'], task['version'])).rowcount
+                              (reason, task['run_id'], task['version'])).rowcount
         if paused:
             conn.execute("""UPDATE assessments SET state='queued',attempts=attempts-1,error=NULL
                             WHERE version=%s""", (task['version'],))

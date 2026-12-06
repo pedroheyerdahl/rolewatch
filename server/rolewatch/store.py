@@ -24,7 +24,7 @@ from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key
                      structured_source_facts, validate_source, with_greenhouse_pay)
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
-from .config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
+from .config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, JEV_MODEL, SEARCH_MODEL, invite_only_enabled, open_signup_cap, screening_engine
 from .criteria import criteria_from, screening_criteria, search_setup_error
 from .migrations import control_v7, schema_v5, schema_v7, schema_v17, schema_v21, schema_v25
 from .queues import COMPANY_NAME_KEY_SQL
@@ -925,6 +925,8 @@ def screening_profile(profile: dict) -> dict:
 
 
 def record_run_posting(conn, run_id, job_id: str, disposition: str):
+    if run_id is None:
+        return
     # A second sighting on another source must not overwrite an assessment queued by this run.
     # Rediscovering an assessment still queued in an earlier run is not a reused result.
     conn.execute(
@@ -943,6 +945,10 @@ def record_run_posting(conn, run_id, job_id: str, disposition: str):
 
 def assessment_version(posting, profile, policy):
     return digest([posting, profile, policy, "model", SEARCH_MODEL])
+
+
+def screening_policy():
+    return f"{POLICY}:{JEV_MODEL}" if screening_engine() == "jev" else POLICY
 
 
 def queue_assessment(conn, version, job_id, run_id, envelope):
@@ -1016,8 +1022,9 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
     if employment := posting_employment(raw):
         material["board_employment"] = employment
     profile = screening_profile(profile)
-    version = assessment_version(material, profile, POLICY)
-    envelope = {"posting": material, "profile": profile, "policy": POLICY}
+    policy = screening_policy()
+    version = assessment_version(material, profile, policy)
+    envelope = {"posting": material, "profile": profile, "policy": policy}
     if fingerprint:
         envelope["review_fingerprint"] = fingerprint
     if current and current["current_version"] == version:
@@ -1042,7 +1049,7 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
                                 AND state IN ('queued','running','complete','review')
                                 ORDER BY (version=%s) DESC LIMIT 1""",
                                 (current["current_version"], current["previous_assessment_version"],
-                                 POLICY, current["current_version"])).fetchone()
+                                 policy, current["current_version"])).fetchone()
         if previous:
             old_posting, old_profile = previous["input"]["posting"], previous["input"]["profile"]
             previous_policy = previous["input"].get("policy")
@@ -1051,11 +1058,11 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
             conflict = previous_result.get("preference_conflict")
             if previous["state"] in ("queued", "running"):
                 conflict = previous["input"].get("preference_conflict")
-            if (conflict and same_context and previous_policy == POLICY and not previous_result.get("reviewed_by_user")
+            if (conflict and same_context and previous_policy == policy and not previous_result.get("reviewed_by_user")
                     and old_posting.get("description") == material.get("description")):
                 envelope["preference_conflict"] = conflict
             reusable = old_profile == profile or (
-                previous_policy == POLICY and old_profile.get("criteria") == profile["criteria"]
+                previous_policy == policy and old_profile.get("criteria") == profile["criteria"]
                 and previous["state"] == "complete"
                 and profile_independent_exclusion(previous["result"])
             )

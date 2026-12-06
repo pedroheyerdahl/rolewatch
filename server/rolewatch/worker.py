@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from heapq import nsmallest
+from http.client import HTTPException
 from uuid import UUID
 from zoneinfo import ZoneInfoNotFoundError
 
@@ -17,10 +18,10 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import screening_runs
+from . import jev, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import SEARCH_MODEL, admin_subject, model_configured, pilot_enabled, validate_pilot_limits
+from .config import SEARCH_MODEL, admin_subject, screening_engine, jev_api_key, model_configured, pilot_enabled, validate_pilot_limits
 from .criteria import WORK_BRIEF_FIELDS, search_setup_error
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
@@ -30,11 +31,12 @@ from .paid_usage import PaidUsageLimit
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
-from .store import (PENDING_INVITE_REQUEST, POLICY, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
+from .store import (PENDING_INVITE_REQUEST, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
                     check_run_cancelled, check_worker_stopping, connection_pool, db, digest, enqueue_run,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_database_schema,
-                    saved_criteria, screening_profile, search_rule, stop_worker_work_on_exit, version_posting, worker_ownership)
+                    saved_criteria, screening_policy, screening_profile, search_rule, stop_worker_work_on_exit,
+                    version_posting, worker_ownership)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
 CONCURRENT_WORKSPACES = 2
@@ -288,6 +290,7 @@ def process_run(run):
         verify_board_leads(run["id"])
     with stage("settle_run"):
         run_id = run["id"]
+        policy = screening_policy()
         open_assessments = f"""
             FROM jobs j JOIN assessments a ON a.job_id=j.id AND a.version=j.current_version
             WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}
@@ -303,7 +306,7 @@ def process_run(run):
                 jobs.extend(conn.execute(f"""
                     SELECT j.id {open_assessments} AND {old_policy_match}
                     ORDER BY j.id LIMIT 100
-                """, (POLICY,)).fetchall())
+                """, (policy,)).fetchall())
         job_ids = [job["id"] for job in jobs]
         for offset in range(0, len(job_ids), BOARD_WRITE_BATCH_SIZE):
             with db() as conn:
@@ -312,7 +315,7 @@ def process_run(run):
                 batch = conn.execute(f"""
                     SELECT j.posting {open_assessments} AND j.id=ANY(%s)
                       AND (a.state='cancelled' OR (%s AND {old_policy_match}))
-                """, (job_ids[offset:offset + BOARD_WRITE_BATCH_SIZE], run["kind"] == "search", POLICY)).fetchall()
+                """, (job_ids[offset:offset + BOARD_WRITE_BATCH_SIZE], run["kind"] == "search", policy)).fetchall()
                 queued = sum(version_posting(conn, job["posting"], profile, run_id) for job in batch)
                 if queued:
                     screening_runs.record_run_progress(conn, run_id, new_versions=queued)
@@ -322,15 +325,32 @@ def process_run(run):
 
 
 def process_assessment(task, graph):
-    output = graph.invoke({"input": task["input"]})
-    data = screening_result(output)
-    for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
-        if key in output:
-            data[key] = output[key]
+    saved = task["input"]
+    data = None
+    issues = []
+    if screening_engine() == "jev":
+        prefilter = jev.assess_posting(saved["posting"], saved["profile"], jev_api_key())
+        data = prefilter["result"]
+        issues.extend(prefilter.get("screening_issues", ()))
+        data.setdefault("screening_stage", "assessment")
+        data["screening_model"] = jev.MODEL
+    # Complete retained openings through the same graph that owns recommendations,
+    # profile questions, and first-party eligibility research.
+    if data is None or data["outcome"] != "excluded":
+        try:
+            output = graph.invoke({"input": saved})
+        except (PaidUsageLimit, APIError, OSError, HTTPException, ValueError) as error:
+            if data is None:
+                raise
+            reason = error.reason if isinstance(error, PaidUsageLimit) else failure_reason(error)
+            issues.append(reason)
+            event("screening_completion_unavailable", level="warn", reason=reason)
+        else:
+            data = screening_result(output)
+            data.update({key: output[key] for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens") if key in output})
+            issues.extend(output.get("screening_issues", ()))
     with db() as conn:
-        screening_runs.record_assessment_result(
-            conn, task, data, issues=output.get("screening_issues", ()),
-        )
+        screening_runs.record_assessment_result(conn, task, data, issues=issues)
 
 
 def assess(task, graph):
@@ -349,6 +369,10 @@ def assess(task, graph):
     try:
         with context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]):
             with stage("assessment", attempt=task["attempt"]):
+                if task["input"].get("policy") != screening_policy():
+                    with db() as conn:
+                        screening_runs.supersede_assessment(conn, task, requeue=True)
+                    return
                 process_assessment(task, graph)
     except CancelledError:
         return
@@ -590,6 +614,8 @@ class WorkspaceDispatcher:
 def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
+    if screening_engine() == "jev" and not jev_api_key():
+        raise SystemExit("Set AI_GATEWAY_API_KEY to start the Rolewatch worker in Jev mode.")
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()

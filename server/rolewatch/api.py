@@ -18,11 +18,12 @@ from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
-from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
+from .telemetry import EXA_QUOTA_ERROR, JEV_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
-from .config import invite_only_enabled, model_configured, open_signup_cap, pilot_enabled, provider_call_limit, validate_pilot_limits
+from .config import (invite_only_enabled, model_configured, open_signup_cap, paid_providers,
+                     pilot_enabled, provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
@@ -829,9 +830,9 @@ RUN_WAITING_FOR_RECHECKS = f"""(r.state='screening' AND COALESCE((
 ),false))"""
 RUN_BLOCKS_START = f"""r.state IN ('running','queued','screening')
     AND {screening_runs.RUN_CAN_START} AND NOT {RUN_WAITING_FOR_RECHECKS}"""
-SCREENING_BILLING_BLOCKED = f"state='paused' AND error='{OPENAI_QUOTA_ERROR}'"
+SCREENING_BILLING_BLOCKED = f"state='paused' AND error IN ('{OPENAI_QUOTA_ERROR}','{JEV_QUOTA_ERROR}')"
 RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
-    'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}') THEN error END,
+    'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}','{JEV_QUOTA_ERROR}') THEN error END,
     'category', COALESCE(category, 'failed')) ||
     CASE WHEN stage IS NOT NULL THEN jsonb_build_object('stage', stage) ELSE '{{}}'::jsonb END), '[]') FROM (
     SELECT x->>'name' AS name,issue.error,issue.category,x->>'stage' AS stage
@@ -1010,7 +1011,7 @@ def admin_workspaces(request: Request):
         "workspace_limit": open_signup_cap(),
         "invitations": pending_invitations,
         "providers": {provider: {"calls": usage_today.get(provider, 0), "limit": provider_call_limit(provider)}
-                      for provider in ("openai", "exa")},
+                      for provider in paid_providers()},
     }
 
 
@@ -1063,8 +1064,8 @@ def latest_run(include_onboarding: bool = False):
                    (EXISTS (SELECT FROM runs WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running'))
                     OR EXISTS (SELECT {eligible_assessments} AND (a.retry_at IS NULL OR a.retry_at<=now())))
                         AS polling,
-                   EXISTS (SELECT FROM runs WHERE %s AND kind IN ('search','live','rescreen')
-                       AND {SCREENING_BILLING_BLOCKED}) AS screening_billing_blocked
+                   (SELECT error FROM runs WHERE %s AND kind IN ('search','live','rescreen')
+                       AND {SCREENING_BILLING_BLOCKED} ORDER BY created_at DESC LIMIT 1) AS screening_billing_issue
             FROM inbox_revision i
             LEFT JOIN (SELECT id,created_at,finished_at,state,sources {RECENT_RUNS} LIMIT 1) r ON true
             LEFT JOIN cancel_target ON true
@@ -1072,7 +1073,7 @@ def latest_run(include_onboarding: bool = False):
         active_run_id = row.pop("active_run_id")
         multiple_cancel_targets = row.pop("multiple_cancel_targets")
         pending_assessments = row.pop("pending_assessments")
-        billing_blocked = row.pop("screening_billing_blocked")
+        billing_issue = row.pop("screening_billing_issue")
         summary = {"active_run_id": active_run_id,
                    "watching": bool(active_run_id or multiple_cancel_targets or pending_assessments),
                    "polling": row.pop("polling"), "inbox_revision": row.pop("inbox_revision"),
@@ -1087,7 +1088,8 @@ def latest_run(include_onboarding: bool = False):
             """).fetchone()
             summary["latest_search"] = latest_search
             summary["search_running"] = latest_search.pop("search_running") if latest_search else False
-            summary["screening_billing_blocked"] = billing_blocked
+            summary["screening_billing_blocked"] = bool(billing_issue)
+            summary["screening_billing_issue"] = billing_issue
             summary["onboarding"] = inbox_onboarding(conn)
         return summary
 
@@ -1115,7 +1117,9 @@ def runs(active_only: bool = False):
         UNION {active_runs}
     """
     budget_wait = "r.state='screening' AND a.state='queued' AND a.budget_deferred AND a.retry_at>now()"
-    budget_reasons = LEGACY_SCREENING_LIMITS | {reason: reason for reason in (*LEGACY_SCREENING_LIMITS.values(), RUN_RECHECKS)}
+    budget_reasons = LEGACY_SCREENING_LIMITS | {
+        reason: reason for reason in (*LEGACY_SCREENING_LIMITS.values(), RUN_RECHECKS, "account_jev", "shared_jev")
+    }
     with db() as conn:
         return conn.execute(f"""
             SELECT r.id,r.kind,r.created_at,r.finished_at,r.seen,r.new_versions,r.error,

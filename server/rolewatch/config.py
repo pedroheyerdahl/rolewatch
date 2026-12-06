@@ -9,6 +9,7 @@ LOCAL_WORKSPACE_ID = UUID("00000000-0000-0000-0000-000000000001")
 OPENAI_MODEL = "openai:gpt-6-luna"
 # Historical namespace for saved assessment and title decisions, including migration v5.
 SEARCH_MODEL = "openai:gpt-6.1-terra"
+JEV_MODEL = "typesafe-ai/jev-1.14.0"
 DAILY_SCREENING_CALLS = 2_500  # Per workspace, per UTC day.
 DAILY_RUN_RECHECK_CALLS = 250  # Per run and UTC day, for jobs already assessed.
 
@@ -36,8 +37,19 @@ def invite_only_enabled() -> bool:
     return value == "true"
 
 
+def screening_engine():
+    engine = os.getenv("ROLEWATCH_AI_ENGINE", "openai")
+    if engine not in ("openai", "jev"):
+        raise RuntimeError("ROLEWATCH_AI_ENGINE must be openai or jev")
+    return engine
+
+
 def model_configured():
     return bool(os.getenv("OPENAI_API_KEY", "").strip())
+
+
+def jev_api_key():
+    return os.getenv("AI_GATEWAY_API_KEY", "").strip()
 
 
 def exa_configured():
@@ -77,9 +89,14 @@ def provider_call_limit(provider):
     return positive_limit(f"ROLEWATCH_{provider.upper()}_DAILY_CALL_LIMIT")
 
 
+def paid_providers():
+    return ("openai", "exa", "jev") if screening_engine() == "jev" else ("openai", "exa")
+
+
 def validate_pilot_limits():
     admin_screening_call_limit()
-    limits = [provider_call_limit(provider) for provider in ("openai", "exa")]
+    missing = [f"ROLEWATCH_{provider.upper()}_DAILY_CALL_LIMIT"
+               for provider in paid_providers() if provider_call_limit(provider) is None]
     cap = open_signup_cap()
-    if (not invite_only_enabled() or cap is not None) and None in limits:
-        raise RuntimeError("Open signup and workspace caps require both OpenAI and Exa daily call limits")
+    if (not invite_only_enabled() or cap is not None) and missing:
+        raise RuntimeError(f"Open signup and workspace caps require {', '.join(missing)}")

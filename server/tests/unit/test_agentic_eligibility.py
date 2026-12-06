@@ -132,7 +132,7 @@ def test_structured_job_facts_keep_worksites_and_applicant_locations_separate():
     assert graph.citation(assessment(remote_quote="Published applicant locations: Brazil").work_options[0], [source]) is None
     card = result("strong", "Owns the production data platform.")
     criteria = {"residence": "US"}
-    for quote, expected in (("Buenos Aires", "strong"), ("BR", "excluded")):
+    for quote, expected in (("Buenos Aires\nAR", "strong"), ("BR", "excluded"), ("Buenos Aires\nAR\nBR", "excluded")):
         finding = assessment(remote="excluded", remote_quote=quote)
         assert eligibility_result(card, finding, criteria, [source], posting["description"])["outcome"] == expected
     assert "provider payload" not in str(source)
@@ -276,8 +276,11 @@ def test_work_arrangement_conflict_requires_evidence_for_every_allowed_option(ch
                                            for mode in ("onsite", "remote"))
     if hybrid_blocked:
         eligibility["work_options"].append({"arrangement": "hybrid", "status": "excluded", "quote": hybrid, "source": 0})
+        eligibility["work_options"].append({"arrangement": None, "status": "excluded", "quote": hybrid, "source": 0})
     card = result("strong", "Owns the production data platform.")
     decision = eligibility_result(card, Eligibility.model_validate(eligibility),
                                   {"residence": "GB", "work_arrangements": choices}, sources, sources[0]["text"])
     assert decision["outcome"] == expected
     assert decision["location_scope"] == ("excluded" if expected == "excluded" else "unknown")
+    if hybrid_blocked:
+        assert {item["quote"] for item in decision["evidence"]} == {quote, hybrid}

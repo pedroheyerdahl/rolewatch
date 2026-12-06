@@ -14,7 +14,7 @@ from psycopg import OperationalError
 from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs
-from rolewatch import api, discovery, discovery_leads, exa_client, graph, store, worker
+from rolewatch import api, discovery, discovery_leads, exa_client, graph, jev, store, worker
 from rolewatch.paid_usage import PaidUsageLimit
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
@@ -163,7 +163,7 @@ def test_worker_handoff_waits_for_open_database_work(disposable_database):
 
 
 @contextmanager
-def screening_replay(monkeypatch, postings, *, headers=None):
+def screening_replay(monkeypatch, postings, *, headers=None, engine="openai"):
     def evaluate(state):
         card = graph.result("strong", "The role matches the search brief.")
         return {"assessment": card, "eligibility": {
@@ -172,6 +172,9 @@ def screening_replay(monkeypatch, postings, *, headers=None):
         }}
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
+    monkeypatch.setenv("ROLEWATCH_AI_ENGINE", engine)
+    if engine == "jev":
+        monkeypatch.setattr(jev, "assess_posting", lambda *_: {"result": graph.result("needs_review", "Fixture")})
     monkeypatch.setattr(graph, "evaluate", evaluate)
     monkeypatch.setattr(worker, "collect", lambda _: postings)
     monkeypatch.setattr(worker, "discovery_run", lambda _: None)
@@ -332,13 +335,56 @@ def test_interrupted_followup_restarts_the_assessment(workspace_database, monkey
         assert {key: saved["result"][key] for key in totals} == totals
 
 
-@pytest.mark.parametrize("category", ["exa_billing", "account_lifetime"])
+@pytest.mark.parametrize(("engine", "proof"), [("openai", "label"), ("jev", "label"),
+                                              ("openai", "restriction"), ("jev", "budget")])
+def test_research_needs_confirmed_hiring_terms_to_screen_out(workspace_database, monkeypatch, engine, proof):
+    posting = {**screening_postings()[0], "location": "United States",
+               "description": "Build production agent systems. U.S. citizenship is required for this role."}
+    quote = ("Applicants for this opening must reside in the United States." if proof == "restriction" else
+             f"{posting['title']}Data EngineeringUnited StatesFull timeRemoteApply")
+    source = {"url": "https://example.test/careers", "text": quote}
+    monkeypatch.setattr(graph, "research", lambda *_a, **_kw: ((source,), None))
+
+    def screen(schema, _prompt, payload):
+        if schema is graph.Eligibility:
+            parsed = {"work_options": [{"arrangement": "remote", "status": "excluded", "quote": quote, "source": 1}],
+                      "employer": {"country": None, "quote": None, "source": None}}
+        else:
+            assert schema is graph.LocationConfirmation
+            assert payload["restrictions"] == [{"arrangement": "remote", "quote": quote}]
+            if proof == "budget":
+                raise PaidUsageLimit("Lifetime budget reached", None, reason="account_lifetime")
+            parsed = {"confirmed": [0] if proof == "restriction" else []}
+        return {"parsed": parsed}, {"model_calls": 1}
+
+    monkeypatch.setattr(graph, "invoke_screening", screen)
+    with screening_replay(monkeypatch, [posting], engine=engine) as (client, pool):
+        criteria = {**DEMO_PROFILE["criteria"], "work_arrangements": ["remote"]}
+        assert client.put("/api/criteria", json=criteria).status_code == 200
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert worker.work_once(pool)
+        monkeypatch.setenv("EXA_API_KEY", "fixture")
+        assert worker.work_once(pool)
+
+        excluded = proof == "restriction"
+        queue = "screened_out" if excluded else "review"
+        opening, = client.get("/api/jobs/browse", params={"queue": queue}).json()["jobs"]
+        assert opening["id"] == store.posting_id(posting)
+        with store.db() as conn:
+            saved = conn.execute("SELECT state,result FROM assessments").fetchone()
+        assert saved["state"] == "complete"
+        assert saved["result"]["location_scope"] == ("excluded" if excluded else "unknown")
+        assert saved["result"]["model_calls"] == (1 if proof == "budget" else 2)
+
+
+@pytest.mark.parametrize(("engine", "category"), [("openai", "exa_billing"), ("openai", "account_lifetime"),
+                                                  ("jev", "exa_billing")])
 def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
-    workspace_database, monkeypatch, exa_transport, category,
+    workspace_database, monkeypatch, exa_transport, engine, category,
 ):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     posting = {**posting, "url": "https://jobs.ashbyhq.com/northstar/fixture"}
-    with screening_replay(monkeypatch, [posting]) as (client, pool):
+    with screening_replay(monkeypatch, [posting], engine=engine) as (client, pool):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         assert worker.work_once(pool)
         monkeypatch.setenv("EXA_API_KEY", "fixture")
@@ -452,8 +498,8 @@ def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspa
                                 (old["version"],)).fetchone() == {"state": "queued", "input": old["input"]}
 
 
-@pytest.mark.parametrize("late", [False, True])
-def test_experience_answer_can_move_multiple_openings_into_recommended(workspace_database, monkeypatch, late):
+@pytest.mark.parametrize(("engine", "late"), [("openai", False), ("openai", True), ("jev", True)])
+def test_experience_answer_can_move_multiple_openings_into_recommended(workspace_database, monkeypatch, engine, late):
     posting = next(job for job in screening_postings() if job["key"] == "data")
     other = {**posting, "key": "another-data", "company": "Another employer",
              "url": "https://example.test/jobs/another-data"}
@@ -477,7 +523,7 @@ def test_experience_answer_can_move_multiple_openings_into_recommended(workspace
                                "profile_question": question if state["input"]["posting"]["key"] == posting["key"]
                                else other_question}}
 
-    with screening_replay(monkeypatch, [posting, other]) as (client, pool):
+    with screening_replay(monkeypatch, [posting, other], engine=engine) as (client, pool):
         monkeypatch.setattr(graph, "evaluate", evaluate)
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
         assert worker.work_once(pool)
@@ -521,7 +567,6 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
 
         with monkeypatch.context() as old:
             old.setattr(store, "POLICY", "previous-policy")
-            old.setattr(worker, "POLICY", store.POLICY)
             search = client.post("/api/runs", json={"kind": "search"})
             assert search.status_code == 202
             run_id = search.json()["id"]
