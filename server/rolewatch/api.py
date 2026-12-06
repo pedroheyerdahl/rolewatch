@@ -20,7 +20,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from .telemetry import EXA_QUOTA_ERROR, JEV_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
 from . import application_stats, resume, screening_runs
-from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, workos_config
+from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
 from .config import (invite_only_enabled, model_configured, open_signup_cap, paid_providers,
                      pilot_enabled, provider_call_limit, validate_pilot_limits)
@@ -38,19 +38,19 @@ from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
-                    db, decline_invite_request, digest, enqueue_run, inbox_onboarding, initialize, lead_suppression, profile_data,
-                    record_invite_request, record_status, remove_watched_board, require_hosted_schema, save_profile,
-                    saved_criteria, screening_call_limit, search_rule, _normalize_invite_email, _pilot_at_capacity, _workspace_schema)
+                    db, decline_invite_request, digest, enqueue_run, inbox_onboarding, lead_suppression, profile_data,
+                    record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
+                    saved_criteria, search_rule,
+                    _normalize_invite_email, _pilot_at_capacity, _workspace_schema)
 
 
 @asynccontextmanager
 async def lifespan(app):
-    if pilot_enabled():
+    local = local_workspace_id()
+    if local is None:
         validate_pilot_limits()
         workos_config()
-        require_hosted_schema()
-    else:
-        initialize()
+    require_database_schema(local=local is not None)
     with connection_pool() as pool:
         app.state.connection_pool = pool
         try:
@@ -912,7 +912,7 @@ def _email_workspace_invitation(email, approved_at, resend_if_sent_at=None):
 @app.post("/api/admin/invitations/approve", dependencies=[Depends(require_admin)])
 def invite_workspace_user(invitation: WorkspaceInvitationApproval):
     try:
-        result = allow_workspace_email(invitation.email, initialize_pilot=False)
+        result = allow_workspace_email(invitation.email)
     except ValueError:
         raise HTTPException(422, "Enter a valid email address.") from None
     approved_at = result.pop("approved_at", None)
@@ -1152,7 +1152,7 @@ def runs(active_only: bool = False):
               WHERE a.run_id=r.id
             ) m
             ORDER BY r.created_at DESC, r.id DESC
-        """, (screening_call_limit(conn), Jsonb(budget_reasons))).fetchall()
+        """, (screening_runs.screening_call_limit(conn), Jsonb(budget_reasons))).fetchall()
 
 
 @app.get("/api/companies")

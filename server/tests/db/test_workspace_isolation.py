@@ -1,5 +1,4 @@
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from decimal import Decimal
 from random import Random
 
@@ -11,8 +10,9 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from rolewatch import screening_runs
-from rolewatch import api, store, worker
-from rolewatch.paid_usage import reserve_call
+from rolewatch import api, pilot, store, worker
+from rolewatch.config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID
+from rolewatch.paid_usage import record_usage, reserve_call
 from tests.search_fixtures import insert_legacy_run
 
 def new_workspace(subject):
@@ -59,37 +59,38 @@ def test_company_block_matches_existing_jobs_and_new_leads(disposable_database):
             assert store.lead_suppression(conn, 'https://example.test/job', company) == 'excluded'
 
 
-def test_jev_replays_only_the_selected_workspace(disposable_database, monkeypatch, capsys):
+@pytest.mark.parametrize("multiple", [False, True], ids=["local-default", "workos-selection"])
+def test_jev_replays_the_selected_workspace(unmigrated_database, monkeypatch, capsys, multiple):
     import json
     from uuid import uuid4
 
     from rolewatch import jev
 
+    store.migrate(provision_local=not multiple)
+    workspaces = {"selected": LOCAL_WORKSPACE_ID}
+    if multiple:
+        workspaces = {name: new_workspace(f"user_{name}") for name in ("selected", "other")}
+        monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     run_id = uuid4()
-    for name in ("selected", "other"):
-        workspace_id = new_workspace(f"user_{name}")
-        sample = {"brief": {}, "total": 1, "decisions": {name: False}}
-        receipt = {"id": "board", "name": name, "title_triage_sample": sample}
+    for name, workspace_id in workspaces.items():
+        receipt = {"id": "board", "name": name, "title_triage_sample": {"decisions": {name: False}}}
+        url = f"https://api.ashbyhq.com/posting-api/job-board/{name}"
         with store.bind_workspace(workspace_id), store.db() as conn:
-            conn.execute("INSERT INTO sources(id,name,kind,url) VALUES ('board',%s,'ashby',%s)",
-                         (name, f"https://api.ashbyhq.com/posting-api/job-board/{name}"))
+            conn.execute("INSERT INTO sources(id,name,kind,url) VALUES ('board',%s,'ashby',%s)", (name, url))
             conn.execute("INSERT INTO runs(id,kind,state,sources) VALUES (%s,'live','complete',%s)",
                          (run_id, Jsonb([receipt])))
-
-    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
     monkeypatch.setattr(jev, "compare_title_triage", lambda sample, _key, *, board, saved_postings: {
         "decisions": sample["decisions"], "url": board["url"],
     })
     args = ["jev", str(run_id), "--title-details"]
     monkeypatch.setattr("sys.argv", args)
-    with pytest.raises(SystemExit) as error:
-        jev.main()
-    assert error.value.code == 2
-    assert "requires --workspace" in capsys.readouterr().err
-
-    selected = store.workspace_id_for_subject("user_selected")
-    monkeypatch.setattr("sys.argv", [*args, "--workspace", str(selected)])
+    if multiple:
+        with pytest.raises(SystemExit) as error:
+            jev.main()
+        assert error.value.code == 2
+        assert "Select one with --workspace" in capsys.readouterr().err
+        args.extend(["--workspace", str(workspaces["selected"])])
     jev.main()
     assert json.loads(capsys.readouterr().out)["boards"] == [
         {"id": "board", "name": "selected", "decisions": {"selected": False},
@@ -106,8 +107,118 @@ def test_workspace_search_path_has_no_public_fallback(disposable_database):
         assert conn.execute("SELECT to_regclass('legacy_private_data') AS relation").fetchone() == {'relation': None}
         assert conn.execute("SELECT 1 FROM pg_extension WHERE extname='vector'").fetchone() is None
     assert store.database_url() == outer_url
-    with pytest.raises(RuntimeError, match='requires a workspace'):
-        store.initialize()
+
+
+def test_local_migration_moves_public_workspace_data_in_place(unmigrated_database, monkeypatch, tmp_path):
+    def snapshot(conn, schema, tables):
+        return {
+            table: conn.execute(sql.SQL("""
+                SELECT %s::regclass::oid AS oid, jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)) AS rows
+                FROM {} AS t
+            """).format(sql.Identifier(schema, table)), (f"{schema}.{table}",)).fetchone()
+            for table in tables
+        }
+
+    with store.db() as conn:
+        store._migrate_workspace(conn)
+        conn.execute("""INSERT INTO profile(data) VALUES ('{"facts":[],"languages":["pt"]}')""")
+        run_id = store.enqueue_run(conn, "search")
+        conn.execute("UPDATE runs SET state='running', collection_started_at=now() WHERE id=%s", (run_id,))
+        for job in ("pending-review", "tracked"):
+            conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                VALUES (%s,'Engineer','Example','https://example.test/job',%s,'{}')""", (job, job))
+        version = "pending-review"
+        conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
+            VALUES (%s,%s,%s,'review','{}','{"outcome":"needs_review","review_question":"Did you lead it?"}')""",
+                     (version, version, run_id))
+        store.record_status(conn, "tracked", "Submitted")
+        event_id = store.record_status(conn, "tracked", "Interviewing")
+        api.record_decision(conn, "tracked", "tracked", "apply", "review", "", {})
+        conn.execute("INSERT INTO screening_usage(day,used,preferred_attempts) VALUES (CURRENT_DATE,123,2)")
+        tables = [row["tablename"] for row in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname='public'")]
+        before = snapshot(conn, "public", tables)
+        conn.execute("CREATE TABLE public.unrelated (id int)")
+
+    monkeypatch.setattr("sys.argv", ["rolewatch.pilot", "migrate"])
+    with monkeypatch.context() as wrong_auth:
+        wrong_auth.setenv("ROLEWATCH_AUTH_MODE", "workos")
+        with pytest.raises(RuntimeError, match="Use a separate database for WorkOS"):
+            pilot.main()
+    failed_sql = tmp_path / "fail_after_move.sql"
+    failed_sql.write_text("SELECT 1 / 0")
+    with monkeypatch.context() as failed:
+        failed.setattr(store, "WORKSPACE_MIGRATIONS", (*store.WORKSPACE_MIGRATIONS, failed_sql))
+        with pytest.raises(DivisionByZero):
+            store.migrate(provision_local=True)
+    with store.db() as conn:
+        assert snapshot(conn, "public", tables) == before
+        assert conn.execute("SELECT to_regnamespace('rolewatch_control') AS control").fetchone()["control"] is None
+
+    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "true")
+    monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", "1")
+    monkeypatch.delenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", raising=False)
+    monkeypatch.delenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", raising=False)
+    pilot.main()
+    assert store.migrate(provision_local=True) == 0
+    assert store.workspace_id_for_subject(LOCAL_SUBJECT) == LOCAL_WORKSPACE_ID
+    with store.db() as conn:
+        assert snapshot(conn, store._workspace_schema(LOCAL_WORKSPACE_ID), tables) == before
+        assert conn.execute("SELECT tablename FROM pg_tables WHERE schemaname='public'").fetchall() == [
+            {"tablename": "unrelated"},
+        ]
+        assert conn.execute("SELECT count(*) FROM rolewatch_control.invitations").fetchone()["count"] == 0
+    with TestClient(api.app) as client:
+        assert client.get("/api/profile").json()["languages"] == ["pt"]
+        assert client.get("/api/jobs/pending-review").json()["review_question"] == "Did you lead it?"
+        assert client.get("/api/session/access").status_code == 404
+        assert client.get("/api/admin/workspaces").status_code == 403
+    with store.bind_workspace(LOCAL_WORKSPACE_ID), store.db() as conn:
+        assert store.record_status(conn, "tracked", "Offer") > event_id
+
+
+@pytest.mark.parametrize("workos", [True, False], ids=["workos-on-local", "local-on-workos"])
+def test_entry_points_reject_a_database_for_the_other_auth_mode(unmigrated_database, token, monkeypatch, workos):
+    store.migrate(provision_local=workos)
+    if not workos:
+        new_workspace("user_existing")
+        monkeypatch.delenv("ROLEWATCH_AUTH_MODE")
+    match = "Use a separate database for WorkOS" if workos else "Use a separate database for local Rolewatch"
+    monkeypatch.setattr(worker.WorkspaceDispatcher, "dispatch", lambda *_: pytest.fail("Worker started"))
+    monkeypatch.setattr("sys.argv", ["rolewatch.pilot", "migrate"])
+    for start in (pilot.main, worker.main):
+        with pytest.raises(RuntimeError, match=match):
+            start()
+    with pytest.raises(RuntimeError, match=match), TestClient(api.app):
+        pytest.fail("API started")
+    store.require_database_schema(local=workos)
+
+
+def test_current_hosted_data_is_unchanged_by_workspace_runtime_migration(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as old:
+        old.setattr(store, "CONTROL_MIGRATIONS", store.CONTROL_MIGRATIONS[:6])
+        store.migrate()
+        workspace_id = new_workspace("user_existing")
+    with store.bind_workspace(workspace_id):
+        insert_job("existing")
+        with store.db() as conn:
+            store.record_status(conn, "existing", "Submitted")
+            conn.execute("""INSERT INTO rolewatch_control.provider_usage
+                (workspace_id, day, provider, calls, estimated_dollars)
+                VALUES (%s,CURRENT_DATE,'exa',3,0.75)""", (workspace_id,))
+            jobs = conn.execute("SELECT * FROM jobs").fetchall()
+            history = conn.execute("SELECT * FROM application_events").fetchall()
+            workspaces = conn.execute("SELECT * FROM rolewatch_control.workspaces").fetchall()
+            usage = conn.execute("SELECT * FROM rolewatch_control.provider_usage").fetchall()
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_ID", "ci")
+    monkeypatch.setattr("sys.argv", ["rolewatch.pilot", "migrate"])
+    pilot.main()
+    store.require_database_schema(local=False)
+    with store.bind_workspace(workspace_id), store.db() as conn:
+        assert conn.execute("SELECT * FROM jobs").fetchall() == jobs
+        assert conn.execute("SELECT * FROM application_events").fetchall() == history
+        assert conn.execute("SELECT * FROM rolewatch_control.workspaces").fetchall() == workspaces
+        assert conn.execute("SELECT * FROM rolewatch_control.provider_usage").fetchall() == usage
 
 
 def test_posting_identity_lock_is_scoped_to_its_workspace(disposable_database, monkeypatch, profile):
@@ -204,7 +315,7 @@ def test_workspace_before_current_baseline_is_rejected_without_modification(disp
         else:
             conn.execute('DROP TABLE schema_migrations')
     with pytest.raises(RuntimeError, match='older than the supported baseline'):
-        store.migrate_hosted()
+        store.migrate()
     with store.bind_workspace(workspace), store.db() as conn:
         assert store.profile_data(conn)['languages'] == ['pt']
 
@@ -225,17 +336,18 @@ def test_workspace_before_current_baseline_is_rejected_without_modification(disp
     ({}, {'mode': 'weekly', 'times': ['09:30'], 'weekdays': [0]}, {},
      {'mode': 'weekly', 'times': ['09:30'], 'weekdays': [0], 'timezone': 'America/Sao_Paulo'}),
 ])
-def test_current_workspace_upgrade_cleans_obsolete_settings(disposable_database, monkeypatch,
+def test_current_workspace_upgrade_cleans_obsolete_settings(unmigrated_database, monkeypatch,
                                                            criteria, schedule, expected_criteria, expected_schedule):
     with monkeypatch.context() as previous:
         previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:1])
+        store.migrate()
         workspace = new_workspace('user_settings')
         with store.bind_workspace(workspace), store.db() as conn:
             conn.execute('ALTER TABLE profile ADD COLUMN search_times text[]')
             conn.execute('UPDATE profile SET data=%s, search_times=%s',
                          (Jsonb({'facts': [], 'languages': ['pt'], 'criteria': criteria, 'search_schedule': schedule}),
                           ['08:00']))
-    assert store.migrate_hosted() == 1
+    assert store.migrate() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         saved = conn.execute('SELECT data FROM profile').fetchone()['data']
         assert saved['criteria'] == expected_criteria
@@ -245,9 +357,10 @@ def test_current_workspace_upgrade_cleans_obsolete_settings(disposable_database,
         assert conn.execute("SELECT search_times FROM profile").fetchone()['search_times'] == ['08:00']
 
 
-def test_workspace_upgrade_preserves_preference_update_history(disposable_database, monkeypatch):
+def test_workspace_upgrade_preserves_preference_update_history(unmigrated_database, monkeypatch):
     with monkeypatch.context() as previous:
         previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:20])  # Through v23.
+        store.migrate()
         workspace = new_workspace("user_rescreen_migration")
         with store.bind_workspace(workspace), store.db() as conn:
             update_id = store.enqueue_run(conn, "live")
@@ -255,15 +368,14 @@ def test_workspace_upgrade_preserves_preference_update_history(disposable_databa
             receipt = {"id": "screening:openai_quota", "stage": "screening", "state": "partial"}
             conn.execute("UPDATE runs SET state='partial',sources=%s WHERE id=%s",
                          (Jsonb([{"id": "criteria", "state": "ok"}, receipt]), update_id))
-    assert store.migrate_hosted() == 1
+    assert store.migrate() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         runs = {row["id"]: row for row in conn.execute("SELECT id,kind,state,sources FROM runs")}
         assert runs[update_id] == {"id": update_id, "kind": "rescreen", "state": "partial", "sources": [receipt]}
         assert runs[refresh_id]["kind"] == "live"
 
 
-@pytest.mark.parametrize("hosted", [False, True], ids=["local", "hosted"])
-def test_workspace_upgrade_applies_saved_review_answers(disposable_database, monkeypatch, hosted):
+def test_workspace_upgrade_applies_saved_review_answers(unmigrated_database, monkeypatch):
     v24 = store.WORKSPACE_MIGRATIONS[:21]
     old_control = store.CONTROL_MIGRATIONS[:4]
     tables = ("checkpoint_writes", "checkpoint_blobs", "checkpoints", "checkpoint_migrations")
@@ -273,14 +385,10 @@ def test_workspace_upgrade_applies_saved_review_answers(disposable_database, mon
     answers = {"queued": "I led it.", "running": "", "error": "I answered before the retry failed."}
     with monkeypatch.context() as old:
         old.setattr(store, "WORKSPACE_MIGRATIONS", v24)
-        if hosted:
-            old.setattr(store, "CONTROL_MIGRATIONS", old_control)
-            workspace = new_workspace("user_review_upgrade")
-            scope = store.bind_workspace(workspace)
-        else:
-            store.initialize()
-            scope = nullcontext()
-        with scope:
+        old.setattr(store, "CONTROL_MIGRATIONS", old_control)
+        store.migrate()
+        workspace = new_workspace("user_review_upgrade")
+        with store.bind_workspace(workspace):
             insert_job("opening")
             with store.db() as conn:
                 for table in tables:
@@ -297,15 +405,10 @@ def test_workspace_upgrade_applies_saved_review_answers(disposable_database, mon
                 finished_at = conn.execute("SELECT finished_at FROM runs WHERE id=%s", (runs["error"],)).fetchone()["finished_at"]
                 conn.execute("UPDATE jobs SET current_version='review',previous_assessment_version='running'")
 
-    scope = store.bind_workspace(workspace) if hosted else nullcontext()
-    if hosted:
-        assert store.migrate_hosted() == 1
-        assert store.migrate_hosted() == 0
-    else:
-        store.initialize()
-        store.initialize()
+    assert store.migrate() == 1
+    assert store.migrate() == 0
 
-    with scope, store.db() as conn:
+    with store.bind_workspace(workspace), store.db() as conn:
         assert all(conn.execute("SELECT to_regclass(%s) AS name", (table,)).fetchone()["name"] is None
                    for table in tables)
         rows = {row["version"]: row for row in conn.execute("SELECT version,state,result,review FROM assessments")}
@@ -331,12 +434,11 @@ def test_workspace_upgrade_applies_saved_review_answers(disposable_database, mon
             old.setattr(store, "WORKSPACE_MIGRATIONS", v24)
             with pytest.raises(RuntimeError, match="newer Rolewatch release"):
                 store.require_workspace_schema(conn)
-            if hosted:
-                old.setattr(store, "CONTROL_MIGRATIONS", old_control)
-                assert not store.pilot_control_schema_ready(conn)
+            old.setattr(store, "CONTROL_MIGRATIONS", old_control)
+            assert not store.control_schema_ready(conn)
 
 
-def test_workspace_upgrade_applies_v4_declines_without_overwriting_application_history(disposable_database, monkeypatch):
+def test_workspace_upgrade_applies_v4_declines_without_overwriting_application_history(unmigrated_database, monkeypatch):
     variants = {
         "current": ("v1", "Not applied yet", "queued", ""),
         "previous": ("v2", "Not applied yet", "queued", "Different work."),
@@ -345,6 +447,7 @@ def test_workspace_upgrade_applies_v4_declines_without_overwriting_application_h
     with monkeypatch.context() as old:
         old.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:1])
         old.setattr(store, "CONTROL_MIGRATIONS", store.CONTROL_MIGRATIONS[:4])
+        store.migrate()
         workspace = new_workspace("user_legacy_declines")
         with store.bind_workspace(workspace), store.db() as conn:
             run_id = insert_legacy_run(conn, "links", state="running")
@@ -360,7 +463,7 @@ def test_workspace_upgrade_applies_v4_declines_without_overwriting_application_h
                               Jsonb({"outcome": "needs_review", "review_question": "Interested?"}),
                               Jsonb({"decision": "decline", "note": note})))
 
-    assert store.migrate_hosted() == 1
+    assert store.migrate() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         assert conn.execute("SELECT state,error FROM runs WHERE id=%s", (run_id,)).fetchone() == {
             "state": "partial", "error": "Posting-link import was retired.",
@@ -384,11 +487,12 @@ def test_workspace_upgrade_applies_v4_declines_without_overwriting_application_h
         ]
 
 
-def test_current_workspace_upgrade_preserves_screening_history_and_search_checkpoints(disposable_database, monkeypatch):
+def test_current_workspace_upgrade_preserves_screening_history_and_search_checkpoints(unmigrated_database, monkeypatch):
     version = 'a' * 64
     override = {'outcome': 'deferred', 'version': version}
     with monkeypatch.context() as previous:
         previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:1])
+        store.migrate()
         workspace = new_workspace('user_history')
         with store.bind_workspace(workspace):
             insert_job('opening')
@@ -414,7 +518,7 @@ def test_current_workspace_upgrade_preserves_screening_history_and_search_checkp
                     VALUES ('opening',%s,'restore','screened',%s) RETURNING id""",
                                                 (version, Jsonb(override))).fetchone()['id']
 
-    assert store.migrate_hosted() == 1
+    assert store.migrate() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         result = conn.execute("SELECT result FROM assessments WHERE version=%s", (version,)).fetchone()['result']
         assert result == {
@@ -437,13 +541,14 @@ def test_current_workspace_upgrade_preserves_screening_history_and_search_checkp
         assert api.undo('opening', api.UndoRequest(version=version, decision_id=screened_restore)) == {'undone': True}
 
 
-def test_workspace_upgrade_blocks_retired_region_writes_during_rollout(disposable_database, monkeypatch):
+def test_workspace_upgrade_blocks_retired_region_writes_during_rollout(unmigrated_database, monkeypatch):
     from psycopg.errors import CheckViolation
 
     with monkeypatch.context() as previous:
         previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:1])
+        store.migrate()
         workspace = new_workspace("user_old_client")
-    assert store.migrate_hosted() == 1
+    assert store.migrate() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         profile = store.profile_data(conn)
         with pytest.raises(CheckViolation), conn.transaction():
@@ -457,7 +562,7 @@ def test_workspace_upgrade_blocks_retired_region_writes_during_rollout(disposabl
                          (Jsonb({"profile": {"criteria": {"employer_locations": ["LATAM"]}}}),))
 
 
-def test_workspace_upgrade_restarts_affected_screening_and_keeps_history_usable(disposable_database, monkeypatch):
+def test_workspace_upgrade_restarts_affected_screening_and_keeps_history_usable(unmigrated_database, monkeypatch):
     from rolewatch import graph, matcher_replay
 
     posting = {"key": "test:screening-upgrade", "url": "https://example.test/job", "title": "Engineer",
@@ -465,6 +570,7 @@ def test_workspace_upgrade_restarts_affected_screening_and_keeps_history_usable(
     brief = {"facts": [], "languages": [], "criteria": {"residence": "BR", "employer_locations": ["LATAM"]}}
     with monkeypatch.context() as previous:
         previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:1])
+        store.migrate()
         workspace = new_workspace("user_old_assessment")
         with store.bind_workspace(workspace), store.db() as conn:
             run = insert_legacy_run(conn, "search")
@@ -477,7 +583,7 @@ def test_workspace_upgrade_restarts_affected_screening_and_keeps_history_usable(
             record_legacy_status(conn, "history", "Submitted")
             conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES ('interrupted','source')")
 
-    assert store.migrate_hosted() == 1
+    assert store.migrate() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         historical, = conn.execute(matcher_replay.REPLAY_ROWS).fetchall()
         assert graph.facts_gate(historical["input"]["posting"], historical["input"]["profile"]) is None
@@ -488,7 +594,7 @@ def test_workspace_upgrade_restarts_affected_screening_and_keeps_history_usable(
 
 
 @pytest.mark.parametrize("has_evidence", [False, True])
-def test_workspace_upgrade_keeps_legacy_resume_fact_on_reimport(disposable_database, monkeypatch, has_evidence):
+def test_workspace_upgrade_keeps_legacy_resume_fact_on_reimport(unmigrated_database, monkeypatch, has_evidence):
     from rolewatch import resume
 
     source = "Built production retrieval services and shipped a hybrid search API."
@@ -496,11 +602,12 @@ def test_workspace_upgrade_keeps_legacy_resume_fact_on_reimport(disposable_datab
     evidence = [{"id": "cv-example", "source": source, "owned": False}] if has_evidence else []
     with monkeypatch.context() as previous:
         previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:1])
+        store.migrate()
         workspace = new_workspace("user_old_resume")
         with store.bind_workspace(workspace), store.db() as conn:
             store.save_profile(conn, {"facts": [{"id": "cv-example", "text": text}], "languages": [],
                 "resume_evidence": evidence})
-    assert store.migrate_hosted() == 1
+    assert store.migrate() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         profile = store.profile_data(conn)
         fact_id = resume.fact_id(source)
@@ -513,13 +620,14 @@ def test_workspace_upgrade_keeps_legacy_resume_fact_on_reimport(disposable_datab
         assert updated["resume_evidence"] == profile["resume_evidence"]
 
 
-def test_current_workspace_upgrade_keeps_tracked_posting_identity(disposable_database, monkeypatch):
+def test_current_workspace_upgrade_keeps_tracked_posting_identity(unmigrated_database, monkeypatch):
     requisition = '990a102e-3596-49ac-b527-9addc25771c4'
     native = {'company': 'Straße Labs', 'title': 'Data Engineer', 'key': 'ashby:test:' + requisition,
               'url': 'https://jobs.ashbyhq.com/example/' + requisition}
     web = {**native, 'key': 'web:example', 'url': 'https://example.test/careers/' + requisition}
     with monkeypatch.context() as previous:
         previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:1])
+        store.migrate()
         workspace = new_workspace('user_tracked')
         with store.bind_workspace(workspace), store.db() as conn:
             job_id = store.posting_id(native)
@@ -527,7 +635,7 @@ def test_current_workspace_upgrade_keeps_tracked_posting_identity(disposable_dat
                 VALUES (%s,%s,%s,%s,'legacy',%s,%s)""", (job_id, native['title'], native['company'], native['url'],
                 Jsonb(native), [key for key in store.identity_keys(native) if not key.startswith('uuid:')]))
             record_legacy_status(conn, job_id, 'Submitted')
-    assert store.migrate_hosted() == 1
+    assert store.migrate() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         discovery = store.enqueue_run(conn, 'search')
         assert store.ingest_posting(conn, web, store.profile_data(conn), discovery) == (job_id, False, 'tracked')
@@ -553,11 +661,12 @@ def test_removing_a_watched_board_only_changes_the_callers_workspace(pilot_clien
     assert pilot_client.get('/api/jobs/shared-job', headers=bob).json()['has_live_source']
 
 
-def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_history(disposable_database, monkeypatch):
+def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_history(unmigrated_database, monkeypatch):
     from rolewatch import pilot
 
     with monkeypatch.context() as previous:
         previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:8])  # Through v11.
+        store.migrate()
         workspaces = {new_workspace(subject): subject for subject in ('user_alice', 'user_bob')}
     first, other = sorted(workspaces)
     # A board's tracking parameter can exceed PostgreSQL's B-tree key limit.
@@ -588,8 +697,8 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
             ALTER TABLE rolewatch_control.workspaces DROP COLUMN invite_source;
             DROP TABLE rolewatch_control.schema_migrations;
         """)
-    with pytest.raises(RuntimeError, match='Pilot database needs an upgrade'):
-        store.require_hosted_schema()
+    with pytest.raises(RuntimeError, match='Rolewatch database needs an upgrade'):
+        store.require_database_schema(local=False)
 
     monkeypatch.setenv('DATABASE_URL', make_conninfo(store.database_url(), options='-c lock_timeout=500ms'))
     migrate = store._migrate_workspace
@@ -603,8 +712,8 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
     monkeypatch.setenv('ROLEWATCH_AUTH_MODE', 'workos')
     monkeypatch.setattr('sys.argv', ['rolewatch.pilot', 'migrate'])
     pilot.main()
-    store.require_hosted_schema()
-    assert store.migrate_hosted() == 0
+    store.require_database_schema(local=False)
+    assert store.migrate() == 0
     with store.db() as conn:
         assert conn.execute("""SELECT provider, calls, estimated_dollars, openai_estimated_dollars, reserved_dollars
             FROM rolewatch_control.provider_usage WHERE workspace_id=%s ORDER BY provider""", (first,)).fetchall() == [
@@ -646,9 +755,10 @@ def test_hosted_migration_backfills_inbox_fields_and_preserves_access_and_histor
     ('complete', {'outcome': 'plausible'}),
     ('queued', {'outcome': 'needs_review', 'review_question': 'Did you lead this work?'}),
 ])
-def test_workspace_upgrade_keeps_the_available_result_for_a_pending_assessment(disposable_database, monkeypatch, state, result):
+def test_workspace_upgrade_keeps_the_available_result_for_a_pending_assessment(unmigrated_database, monkeypatch, state, result):
     with monkeypatch.context() as previous:
         previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:5])  # Through v8.
+        store.migrate()
         workspace = new_workspace('user_previous_assessment')
         with store.bind_workspace(workspace):
             insert_job('recheck')
@@ -657,14 +767,14 @@ def test_workspace_upgrade_keeps_the_available_result_for_a_pending_assessment(d
                     ('older','recheck',%s,'{}',%s), ('v1','recheck','queued','{}',NULL)""", (state, Jsonb(result)))
                 conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES ('recheck','migration-source')")
 
-    assert store.migrate_hosted() == 1
+    assert store.migrate() == 1
     with store.bind_workspace(workspace):
         detail = api.detail('recheck')
         assert (detail['version'], detail['outcome'], detail['previous_assessment']) == ('v1', result['outcome'], True)
         assert detail['review_question'] == result.get('review_question') and not detail['review_pending']
 
 
-def test_workspace_upgrade_corrects_saved_work_arrangement_stages(disposable_database, monkeypatch):
+def test_workspace_upgrade_corrects_saved_work_arrangement_stages(unmigrated_database, monkeypatch):
     url = "https://example.test/job"
     legacy = {
         "outcome": "excluded", "location_scope": "excluded", "screening_stage": "assessment",
@@ -674,6 +784,7 @@ def test_workspace_upgrade_corrects_saved_work_arrangement_stages(disposable_dat
     qualification = {**legacy, "evidence": [{"quote": "Build data pipelines.", "fact_ids": ["work-1"]}]}
     with monkeypatch.context() as previous:
         previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:7])  # Through v10.
+        store.migrate()
         workspace = new_workspace("user_work_arrangement")
         with store.bind_workspace(workspace):
             insert_job("opening")
@@ -683,17 +794,18 @@ def test_workspace_upgrade_corrects_saved_work_arrangement_stages(disposable_dat
                                     VALUES (%s,'opening','complete',%s,%s)""",
                                  (version, Jsonb({"posting": {"url": url}}), Jsonb(result)))
 
-    assert store.migrate_hosted() == 1
+    assert store.migrate() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         saved = {row["version"]: row["result"] for row in conn.execute("SELECT version,result FROM assessments")}
         assert saved == {"v1": {**legacy, "screening_stage": "eligibility"}, "older": qualification}
 
 
 @pytest.mark.parametrize("legacy_undos", [0, 2])
-def test_workspace_upgrade_uses_recorded_stage_for_legacy_rejections(disposable_database, monkeypatch, legacy_undos):
+def test_workspace_upgrade_uses_recorded_stage_for_legacy_rejections(unmigrated_database, monkeypatch, legacy_undos):
     version = 'a' * 64
     with monkeypatch.context() as previous:
         previous.setattr(store, 'WORKSPACE_MIGRATIONS', store.WORKSPACE_MIGRATIONS[:4])  # Through v7.
+        store.migrate()
         workspace = new_workspace('user_application_history')
         with store.bind_workspace(workspace):
             insert_job('recorded-stage')
@@ -713,7 +825,7 @@ def test_workspace_upgrade_uses_recorded_stage_for_legacy_rejections(disposable_
                                               {'previous_status': 'Rejected'})
                 record_legacy_status(conn, 'unknown-stage', 'Rejected')
 
-    assert store.migrate_hosted() == 1
+    assert store.migrate() == 1
     with store.bind_workspace(workspace), store.db() as conn:
         assert conn.execute("""SELECT job_id, closed_at_stage FROM application_events
             WHERE status='Rejected' ORDER BY job_id, id""").fetchall() == [
@@ -737,11 +849,11 @@ def test_older_api_leaves_pending_invite_for_the_new_schema_release(disposable_d
     with TestClient(api.app) as old_api:
         with monkeypatch.context() as release:
             release.setattr(store, 'WORKSPACE_MIGRATIONS', next_version)
-            assert store.migrate_hosted() == 1
+            assert store.migrate() == 1
         with pytest.raises(RuntimeError, match="newer Rolewatch release"):
-            store.migrate_hosted()
+            store.migrate()
         with pytest.raises(RuntimeError, match="newer Rolewatch release"):
-            store.require_hosted_schema()
+            store.require_database_schema(local=False)
         assert old_api.get('/api/profile', headers=invitation).status_code == 503
         assert store.workspace_id_for_subject('user_late') is None
 
@@ -766,13 +878,13 @@ def test_hosted_migration_commits_each_workspace_before_the_next(disposable_data
         return migrate(conn)
 
     monkeypatch.setattr(store, '_migrate_workspace', check_before_next_upgrade)
-    assert store.migrate_hosted() == 2
+    assert store.migrate() == 2
 
 
 def test_failed_first_workspace_migration_keeps_previous_release_usable(disposable_database, token, monkeypatch, tmp_path):
     workspace = new_workspace('user_failed_migration')
     store.allow_workspace_email('pending@example.test')
-    assert store.migrate_hosted() == 0
+    assert store.migrate() == 0
     change = tmp_path / 'failed.sql'
     change.write_text('ALTER TABLE jobs ADD COLUMN migration_column int; SELECT 1 / 0')
 
@@ -782,12 +894,12 @@ def test_failed_first_workspace_migration_keeps_previous_release_usable(disposab
     with monkeypatch.context() as candidate:
         candidate.setattr(store, 'CONTROL_MIGRATIONS', (*store.CONTROL_MIGRATIONS, control_change))
         candidate.setattr(store, 'WORKSPACE_MIGRATIONS', (*store.WORKSPACE_MIGRATIONS, change))
-        with pytest.raises(RuntimeError, match="Pilot database needs an upgrade"):
+        with pytest.raises(RuntimeError, match="Rolewatch database needs an upgrade"):
             store.allow_workspace_email('during_upgrade@example.test')
         with pytest.raises(DivisionByZero):
-            store.migrate_hosted()
+            store.migrate()
     with store.bind_workspace(workspace), store.db() as conn:
-        assert store.pilot_control_schema_ready(conn)
+        assert store.control_schema_ready(conn)
         assert conn.execute("""SELECT 1 FROM pg_attribute WHERE
             attrelid='rolewatch_control.workspaces'::regclass AND attname='migration_column'""").fetchone() is None
         assert store._workspace_schema_version(conn) == store.workspace_schema_version()
@@ -795,7 +907,7 @@ def test_failed_first_workspace_migration_keeps_previous_release_usable(disposab
             "SELECT 1 FROM pg_attribute WHERE attrelid='jobs'::regclass AND attname='migration_column'"
         ).fetchone() is None
 
-    assert store.migrate_hosted() == 0
+    assert store.migrate() == 0
     with TestClient(api.app) as previous_api:
         invitation = token('user_pending', 'pending@example.test')
         assert previous_api.get('/api/session', headers=invitation).status_code == 200
@@ -1014,18 +1126,12 @@ def test_onboarding_uses_saved_profile_and_discovery_history(disposable_database
         assert overview()['onboarding']['hidden']
 
 
-def test_pilot_worker_waits_for_control_schema_upgrade(disposable_database, monkeypatch):
+def test_worker_requires_migration_before_dispatching(unmigrated_database):
     with store.db() as conn:
         conn.execute("""CREATE SCHEMA rolewatch_control;
             CREATE TABLE rolewatch_control.workspaces (id uuid PRIMARY KEY, auth_subject text NOT NULL UNIQUE)""")
-    monkeypatch.setattr(worker, 'workspace_turn', lambda workspace_id, *_: workspace_id)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        dispatcher = worker.PilotDispatcher(pool, pool)
-        assert dispatcher.dispatch(tick=0) == ()
-        store.migrate_hosted()
-        workspace = new_workspace('user_after_control_upgrade')
-        (turn,) = dispatcher.dispatch(tick=1)
-        assert turn.result(timeout=8) == workspace
+    with pytest.raises(RuntimeError, match="Run python -m rolewatch.pilot migrate"):
+        worker.main()
 
 
 def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(disposable_database, monkeypatch):
@@ -1047,7 +1153,7 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
     monkeypatch.setattr(worker, "schedule_check_period", lambda: period)
     with (ThreadPoolExecutor(max_workers=2) as pool,
           ThreadPoolExecutor(max_workers=2) as workspaces):
-        dispatcher = worker.PilotDispatcher(pool, workspaces)
+        dispatcher = worker.WorkspaceDispatcher(pool, workspaces)
         for turn in dispatcher.dispatch(tick=0):
             turn.result(timeout=8)
         with workspace_scope('user_bob'), store.db() as conn:
@@ -1061,6 +1167,81 @@ def test_pilot_worker_schedules_each_workspace_and_continues_after_a_bad_one(dis
             turn.result(timeout=8)
         with workspace_scope('user_alice'), store.db() as conn:
             assert conn.execute('SELECT kind FROM runs').fetchall() == [{'kind': 'search'}]
+
+
+def test_worker_exits_on_unexpected_schedule_failure(disposable_database, token, monkeypatch):
+    new_workspace("user_scheduler")
+
+    def fail_schedule():
+        raise RuntimeError("Schedule database read failed")
+
+    monkeypatch.setattr(worker, "check_schedule", fail_schedule)
+    monkeypatch.setattr(worker, "work_once", lambda _: pytest.fail("Worker continued after a failed schedule pass"))
+    with pytest.raises(RuntimeError, match="Schedule database read failed"):
+        worker.main()
+
+
+def test_worker_recovers_both_turns_after_settling_in_flight_calls(disposable_database, token, monkeypatch):
+    from threading import Event
+
+    active = new_workspace("user_active")
+    failing = new_workspace("user_failed")
+    runs = {}
+    for workspace_id in (active, failing):
+        with store.bind_workspace(workspace_id), store.db() as conn:
+            runs[workspace_id] = store.enqueue_run(conn, "live")
+            conn.execute("UPDATE runs SET start_deadline=now()+interval '1 minute'")
+
+    calling, release, settled = Event(), Event(), Event()
+    work_once = worker.work_once
+
+    def fail_one_turn(pool):
+        if store.current_workspace_id() == active:
+            return work_once(pool)
+        assert calling.wait(5)
+        with store.db() as conn:
+            claimed, _ = screening_runs.claim_work(conn)
+            assert claimed["id"] == runs[failing]
+            conn.execute("UPDATE runs SET start_deadline=now()-interval '1 minute'")
+        raise RuntimeError("Workspace turn failed")
+
+    def process_run(run):
+        call = reserve_call("openai", Decimal("0.05"))
+        calling.set()
+        while not release.wait(0.02):
+            try:
+                with store.db() as conn:
+                    store.check_run_cancelled(conn, run["id"])
+            except CancelledError:
+                record_usage(call, estimated_dollars=Decimal("0.03"))
+                with pytest.raises(CancelledError):
+                    reserve_call("openai", Decimal("0.05"))
+                settled.set()
+                raise
+
+    monkeypatch.setattr(worker, "work_once", fail_one_turn)
+    monkeypatch.setattr(worker, "process_run", process_run)
+    with ThreadPoolExecutor(max_workers=1) as launcher:
+        failed = launcher.submit(worker.main)
+        try:
+            with pytest.raises(RuntimeError, match="Workspace turn failed"):
+                failed.result(timeout=5)
+        finally:
+            release.set()
+
+    assert settled.is_set()
+    with store.bind_workspace(active), store.db() as conn:
+        usage = conn.execute("""SELECT calls, reserved_dollars, openai_estimated_dollars
+            FROM rolewatch_control.provider_usage WHERE workspace_id=%s""", (active,)).fetchone()
+        assert usage == {"calls": 1, "reserved_dollars": 0, "openai_estimated_dollars": Decimal("0.03")}
+
+    resumed = []
+    monkeypatch.setattr(worker, "work_once", work_once)
+    monkeypatch.setattr(worker, "process_run", lambda run: resumed.append(run["id"]))
+    with store.worker_ownership(), ThreadPoolExecutor(max_workers=2) as pool:
+        for turn in worker.WorkspaceDispatcher(pool, pool).dispatch(0):
+            assert turn.result(timeout=5)
+    assert set(resumed) == set(runs.values())
 
 
 def test_due_workspace_enters_the_queue_while_both_worker_slots_are_busy(disposable_database, monkeypatch):
@@ -1080,7 +1261,7 @@ def test_due_workspace_enters_the_queue_while_both_worker_slots_are_busy(disposa
     monkeypatch.setattr(worker, "schedule_check_period", lambda: int(now.timestamp()) // 5)
     monkeypatch.setattr(worker, "workspace_turn", lambda workspace_id, *_: workspace_id)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        dispatcher = worker.PilotDispatcher(pool, pool)
+        dispatcher = worker.WorkspaceDispatcher(pool, pool)
         first, second = Future(), Future()
         dispatcher.active.update({busy_a: first, busy_b: second})
         dispatcher.last = busy_b
@@ -1098,35 +1279,6 @@ def test_due_workspace_enters_the_queue_while_both_worker_slots_are_busy(disposa
         assert still_busy is second
         assert next_turn.result(timeout=4) == scheduled
         assert ordinary not in dispatcher.active
-
-
-def test_pilot_worker_requeues_claims_after_an_unexpected_failure(disposable_database, monkeypatch):
-    new_workspace('user_alice')
-    with workspace_scope('user_alice'), store.db() as conn:
-        run_id = store.enqueue_run(conn, 'live')
-        conn.execute("UPDATE runs SET start_deadline=now()+interval '1 minute' WHERE id=%s", (run_id,))
-
-    def fail_after_claim(_pool):
-        with store.db() as conn:
-            claimed, _ = screening_runs.claim_work(conn)
-            assert claimed['id'] == run_id
-            conn.execute("UPDATE runs SET start_deadline=now()-interval '1 minute' WHERE id=%s", (run_id,))
-        raise RuntimeError('Temporary workspace failure')
-
-    real_work = worker.work_once
-    with (ThreadPoolExecutor(max_workers=2) as pool,
-          ThreadPoolExecutor(max_workers=2) as workspaces):
-        dispatcher = worker.PilotDispatcher(pool, workspaces)
-        monkeypatch.setattr(worker, 'work_once', fail_after_claim)
-        (turn,) = dispatcher.dispatch(tick=0)
-        assert not turn.result(timeout=8)
-        assert not dispatcher.dispatch(tick=29)
-        monkeypatch.setattr(worker, 'work_once', real_work)
-        monkeypatch.setattr(worker, 'process_run', lambda run: finished.append(run['id']))
-        finished = []
-        (turn,) = dispatcher.dispatch(tick=31)
-        assert turn.result(timeout=8)
-        assert finished == [run_id]
 
 
 def test_final_attempt_does_not_block_other_workspaces(disposable_database, monkeypatch):
@@ -1159,7 +1311,7 @@ def test_final_attempt_does_not_block_other_workspaces(disposable_database, monk
     monkeypatch.setattr(worker, "process_assessment", lambda *_: None)
     with (ThreadPoolExecutor(max_workers=4) as assessments,
           ThreadPoolExecutor(max_workers=2) as workspaces):
-        dispatcher = worker.PilotDispatcher(assessments, workspaces)
+        dispatcher = worker.WorkspaceDispatcher(assessments, workspaces)
         slow_turn, final_turn = dispatcher.dispatch(tick=0)
         try:
             assert started.wait(4)
@@ -1176,14 +1328,14 @@ def test_final_attempt_does_not_block_other_workspaces(disposable_database, monk
             slow_turn.result(timeout=4)
 
 
-def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, monkeypatch):
+def test_v7_removes_demo_data_and_keeps_imported_history(unmigrated_database, local_workspace, monkeypatch):
     from tests.search_fixtures import POSTING
 
     pending_id = store.posting_id(POSTING)
 
     with monkeypatch.context() as previous:
         previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:3])  # Through v6.
-        store.initialize()
+        store.migrate(provision_local=True)
     with store.db() as conn:
         for table in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"):
             conn.execute(sql.SQL("CREATE TABLE {} (thread_id text)").format(sql.Identifier(table)))
@@ -1231,11 +1383,11 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
 
     with monkeypatch.context() as previous:
         previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:4])  # Through v7.
-        store.initialize()
+        store.migrate(provision_local=True)
         with store.db() as conn:
             assert conn.execute("SELECT thread_id FROM checkpoint_blobs").fetchall() == [{"thread_id": history_version}]
 
-    store.initialize()
+    store.migrate(provision_local=True)
     with store.db() as conn:
         assert conn.execute("SELECT used,preferred_attempts FROM screening_usage").fetchone() == {
             "used": 3, "preferred_attempts": 0,
@@ -1270,13 +1422,13 @@ def test_v7_removes_demo_data_and_keeps_imported_history(disposable_database, mo
                           json={"status": "Submitted", "expected_status": "Stage unknown"}).status_code == 200
 
 
-def test_v19_locks_writers_before_checking_pending_pay_and_migrates_on_retry(disposable_database, monkeypatch):
+def test_v19_locks_writers_before_checking_pending_pay_and_migrates_on_retry(unmigrated_database, local_workspace, monkeypatch):
     from rolewatch.graph import facts_gate
     from tests.search_fixtures import POSTING
 
     with monkeypatch.context() as previous:
         previous.setattr(store, "WORKSPACE_MIGRATIONS", store.WORKSPACE_MIGRATIONS[:15])  # Through v18.
-        store.initialize()
+        store.migrate(provision_local=True)
     profile = {"criteria": {"salary_minimum": 90_000}}
     posting = {**POSTING, "salary": "USD 85,000 a year", "salary_usd_max": 85_000}
     del posting["salary_cap"]
@@ -1305,11 +1457,11 @@ def test_v19_locks_writers_before_checking_pending_pay_and_migrates_on_retry(dis
                 migration.execute("SET LOCAL lock_timeout='100ms'")
                 store._migrate_workspace(migration)
     with pytest.raises(RaiseException, match="Finish legacy pay assessments"):
-        store.initialize()
+        store.migrate(provision_local=True)
     with store.db() as conn:
         assert conn.execute("SELECT max(version) AS version FROM schema_migrations").fetchone()["version"] == 18
         conn.execute("UPDATE assessments SET state='complete' WHERE version=%s", (assessment["version"],))
-    store.initialize()
+    store.migrate(provision_local=True)
 
     with store.db() as conn:
         jobs = {row["id"]: row["posting"] for row in conn.execute("SELECT id,posting FROM jobs")}

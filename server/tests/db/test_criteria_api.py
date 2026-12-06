@@ -1,3 +1,4 @@
+from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from threading import Event
@@ -32,7 +33,7 @@ def resume_model(monkeypatch):
 
     from rolewatch import resume
 
-    def suggest(messages):
+    def suggest(messages, **_config):
         if messages[-1][1] != TEXT:
             return {"skills": ["Python", "SQL"]}
         return {
@@ -322,11 +323,10 @@ def test_criteria_change_reversions_existing_location_for_new_residence(conn, ap
     assert queued['input']['posting']['board_employment']['quote'] == 'PART_TIME'
 
 
-def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(disposable_database, monkeypatch):
+def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(workspace_database, monkeypatch):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
-    store.initialize()
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     with store.db() as conn:
@@ -361,7 +361,7 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(d
                 assert screening_runs.claim_run(conn)["kind"] == "rescreen"
             with store.db() as conn:
                 screening_runs.recover_work(conn)
-            processing = pool.submit(worker.work_once, None)
+            processing = pool.submit(copy_context().run, worker.work_once, None)
             assert preparing.wait(3)
             for minimum in (85000, 90000):
                 save = pool.submit(client.put, "/api/criteria", json={**criteria, "salary_minimum": minimum})
@@ -471,18 +471,18 @@ def test_returning_posting_reuses_its_saved_assessment_after_model_and_pay_displ
     assert conn.execute("SELECT current_version FROM jobs").fetchone()["current_version"] == first_version
 
 
-def test_workspace_startup_preserves_saved_search_preferences(disposable_database, profile):
+def test_workspace_startup_preserves_saved_search_preferences(workspace_database, profile):
     from rolewatch import store
 
-    store.initialize()
     criteria = {"titles": ["Senior Data Scientist"], "avoid": [],
                 "skills": ["Senior hands-on data product engineering, including production pipelines and predictive models",
                            "Custom data contracts"]}
     with store.db() as conn:
         store.save_profile(conn, {**profile, "criteria": criteria})
 
-    store.initialize()
 
+    with TestClient(api.app) as client:
+        assert client.get("/api/profile").status_code == 200
     with store.db() as conn:
         assert store.profile_data(conn)["criteria"] == criteria
 

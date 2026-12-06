@@ -39,7 +39,7 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
     from types import SimpleNamespace
 
     from fastapi.testclient import TestClient
-    from rolewatch import api, config, discovery
+    from rolewatch import api, config, discovery, paid_usage
 
     profile = {
         "facts": [{"id": "skill-manual-1", "text": "Skill: Python"}],
@@ -50,6 +50,7 @@ def test_search_target_suggestions_use_profile_and_prompt_without_saving(monkeyp
     wanted = {"titles": ["Applied AI Engineer"], "work": ["Own production retrieval systems."]}
     calls = []
     monkeypatch.setattr(api, "db", nullcontext)
+    monkeypatch.setattr(paid_usage, "reserve_call", lambda *_: None)
     monkeypatch.setattr(api, "profile_data", lambda _: profile)
     monkeypatch.setattr(api, "saved_criteria", lambda _: {"titles": []})
 

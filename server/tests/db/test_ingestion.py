@@ -563,7 +563,7 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         research = Mock(return_value=(({"url": "https://example.test/careers", "text": "We hire in Brazil."},), None))
         monkeypatch.setattr(graph, "research", research)
         if quota == "workspace":
-            monkeypatch.setattr(store, "DAILY_SCREENING_CALLS", 1)
+            monkeypatch.setattr(screening_runs, "DAILY_SCREENING_CALLS", 1)
         else:
             limit = paid_usage.PaidUsageLimit("Daily OpenAI limit reached.", date(2026, 1, 1))
             monkeypatch.setattr(paid_usage, "reserve_call", Mock(side_effect=[None, limit]))
@@ -838,7 +838,7 @@ def test_screening_allowances_are_atomic_and_scoped_to_the_workspace(disposable_
     from concurrent.futures import ThreadPoolExecutor
     from rolewatch import store
 
-    monkeypatch.setattr(store, "DAILY_SCREENING_CALLS", 2)
+    monkeypatch.setattr(screening_runs, "DAILY_SCREENING_CALLS", 2)
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     monkeypatch.setenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", "3")
     store.allow_workspace_email("alice@example.test")
@@ -1417,7 +1417,7 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
         return {"jobPostingInfo": {"jobReqId": path.split("_")[-1], "title": listing[path],
                                    "canApply": True, "jobDescription": "Build systems."}}
 
-    def triage(messages):
+    def triage(messages, **_config):
         titles = json.loads(messages[-1][1])["titles"]
         triage_calls.append(titles)
         excluded = [int(title_id) for title_id, title in titles.items() if title == "Compliance Lead"]
@@ -1464,7 +1464,7 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
     postings = [known, new]
     monkeypatch.setattr(worker, "collect", lambda source: postings)
     reply = {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": [0, 1]}}
-    monkeypatch.setattr(graph, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=lambda _: reply))
+    monkeypatch.setattr(graph, "structured_model", lambda *_a, **_kw: SimpleNamespace(invoke=lambda _, **_config: reply))
     def refresh():
         run = enqueue_run(conn, "live")
         assert worker.work_once(None)
@@ -1475,7 +1475,7 @@ def test_watched_board_triage_leaves_existing_openings_on_the_board(search_stack
             budget.setattr(paid_usage, "reserve_call", Mock(side_effect=paid_usage.PaidUsageLimit(
                 "Shared OpenAI allowance used", date(2026, 1, 1), reason="shared_openai")))
         else:
-            budget.setattr(store, "DAILY_SCREENING_CALLS", 1)
+            budget.setattr(screening_runs, "DAILY_SCREENING_CALLS", 1)
             screening_runs.reserve_screening_call()
         if quota == "shared-and-partial-read":
             from rolewatch.collector import PartialBoardRead

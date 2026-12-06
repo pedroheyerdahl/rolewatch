@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
 from secrets import randbits
+from threading import Event
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID, uuid4
 
@@ -23,10 +24,9 @@ from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key
                      structured_source_facts, validate_source, with_greenhouse_pay)
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
-from .config import (DAILY_SCREENING_CALLS, JEV_MODEL, SEARCH_MODEL, admin_screening_call_limit, admin_subject, screening_engine,
-                     invite_only_enabled, open_signup_cap)
+from .config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, JEV_MODEL, SEARCH_MODEL, invite_only_enabled, open_signup_cap, screening_engine
 from .criteria import criteria_from, screening_criteria, search_setup_error
-from .migrations import schema_v5, schema_v7, schema_v17, schema_v21, schema_v25
+from .migrations import control_v7, schema_v5, schema_v7, schema_v17, schema_v21, schema_v25
 from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
@@ -41,6 +41,7 @@ CONTROL_MIGRATIONS = (
     MIGRATIONS_DIR / "control_v4.sql",
     MIGRATIONS_DIR / "control_v5.sql",
     MIGRATIONS_DIR / "control_v6.sql",
+    control_v7.migrate,
 )
 WORKSPACE_MIGRATIONS = (
     MIGRATIONS_DIR / "schema.sql",
@@ -103,6 +104,7 @@ UNDONE_DECISION_EVENTS = """
 _workspace = ContextVar[UUID | None]("rolewatch_workspace", default=None)
 _pool = ContextVar[ConnectionPool | None]("rolewatch_pool", default=None)
 _worker_lock = ContextVar[int | None]("rolewatch_worker_lock", default=None)
+_worker_stopping = ContextVar[Event | None]("rolewatch_worker_stopping", default=None)
 
 
 class ProfileTooLarge(ValueError):
@@ -206,6 +208,22 @@ def bind_connection_pool(pool: ConnectionPool | None):
 
 
 @contextmanager
+def stop_worker_work_on_exit():
+    stopping = Event()
+    token = _worker_stopping.set(stopping)
+    try:
+        yield
+    finally:
+        stopping.set()
+        _worker_stopping.reset(token)
+
+
+def check_worker_stopping():
+    if (stopping := _worker_stopping.get()) is not None and stopping.is_set():
+        raise CancelledError
+
+
+@contextmanager
 def db(*, read_snapshot: bool = False):
     pool = _pool.get()
     connection = pool.connection() if pool is not None else psycopg.connect(database_url(), row_factory=dict_row)
@@ -243,20 +261,20 @@ def bind_workspace(workspace_id: UUID):
         _workspace.reset(token)
 
 
-def _initialize_pilot(conn):
-    conn.execute(WORKSPACE_SCHEMA_LOCK)
-    if conn.execute("SELECT to_regclass('public.profile') AS relation").fetchone()["relation"]:
-        raise RuntimeError("Use a dedicated database for pilot workspaces")
-    version = _pilot_control_schema_version(conn)
+def _migrate_control(conn):
+    version = _control_schema_version(conn)
     if version > len(CONTROL_MIGRATIONS):
-        raise RuntimeError("Pilot database schema requires a newer Rolewatch release.")
+        raise RuntimeError("Rolewatch database schema requires a newer Rolewatch release.")
     if version == len(CONTROL_MIGRATIONS):
         return
     if version == 0:
         conn.execute("CREATE SCHEMA IF NOT EXISTS rolewatch_control")
         conn.execute("CREATE TABLE IF NOT EXISTS rolewatch_control.schema_migrations (version integer PRIMARY KEY)")
     for number, migration in enumerate(CONTROL_MIGRATIONS[version:], start=version + 1):
-        conn.execute(migration.read_text())
+        if callable(migration):
+            migration(conn)
+        else:
+            conn.execute(migration.read_text())
         conn.execute("INSERT INTO rolewatch_control.schema_migrations (version) VALUES (%s)", (number,))
 
 
@@ -323,21 +341,12 @@ def cancel_workspace_invitation(email: str, approved_at: datetime | None) -> boo
         """, (email, approved_at)).rowcount)
 
 
-def allow_workspace_email(
-    email: str, *, initialize_pilot: bool = True,
-) -> dict[str, str | UUID | datetime | None]:
+def allow_workspace_email(email: str) -> dict[str, str | UUID | datetime | None]:
     email = _normalize_invite_email(email)
     with db() as conn:
         conn.execute(WORKSPACE_SCHEMA_LOCK)
-        if initialize_pilot:
-            version = _pilot_control_schema_version(conn)
-            if version > len(CONTROL_MIGRATIONS):
-                raise RuntimeError("Pilot database schema requires a newer Rolewatch release.")
-            if version < len(CONTROL_MIGRATIONS):
-                registry = conn.execute("SELECT to_regclass('rolewatch_control.workspaces') AS registry").fetchone()
-                if version or registry["registry"]:
-                    raise RuntimeError("Pilot database needs an upgrade. Run python -m rolewatch.pilot migrate.")
-                _initialize_pilot(conn)
+        if not control_schema_ready(conn):
+            raise RuntimeError("Rolewatch database needs an upgrade. Run python -m rolewatch.pilot migrate.")
         workspace = conn.execute("""SELECT id, blocked_at FROM rolewatch_control.workspaces
             WHERE email=%s ORDER BY joined_at DESC NULLS LAST, id LIMIT 1""", (email,)).fetchone()
         if workspace:
@@ -388,15 +397,26 @@ def provision_workspace(auth_subject: str, email: str) -> tuple[UUID, bool]:
         ).fetchone()["version"]
         if target > workspace_schema_version():
             raise WorkspaceSchemaPending
-        schema = _workspace_schema(workspace_id)
-        conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
-        conn.execute("SELECT set_config('search_path', %s, true)", (schema,))
-        _initialize_workspace(conn)
+        _initialize_workspace(conn, workspace_id)
         return workspace_id, True
 
 
 def current_workspace_id() -> UUID | None:
     return _workspace.get()
+
+
+def replay_workspace_id(workspace_id: UUID | None) -> UUID:
+    with db() as conn:
+        if workspace_id is not None:
+            if conn.execute("SELECT 1 FROM rolewatch_control.workspaces WHERE id=%s", (workspace_id,)).fetchone():
+                return workspace_id
+            raise ValueError("Workspace not found")
+        rows = conn.execute("SELECT id FROM rolewatch_control.workspaces LIMIT 2").fetchall()
+    if not rows:
+        raise ValueError("No workspace exists")
+    if len(rows) > 1:
+        raise ValueError("Multiple workspaces exist. Select one with --workspace.")
+    return rows[0]["id"]
 
 
 def record_workspace_activity(workspace_id: UUID, email: str | None):
@@ -694,18 +714,6 @@ def lead_suppression(conn, url: str, employer: str = "") -> str | None:
     return None
 
 
-def initialize():
-    with db() as conn:
-        conn.execute(WORKSPACE_SCHEMA_LOCK)
-        workspace_id = _workspace.get()
-        if workspace_id is None:
-            if conn.execute("SELECT to_regnamespace('rolewatch_control') AS namespace").fetchone()["namespace"]:
-                raise RuntimeError("Pilot database initialization requires a workspace")
-        elif conn.execute("SELECT current_schema() AS schema").fetchone()["schema"] != _workspace_schema(workspace_id):
-            raise WorkspaceNotFound("No workspace is registered for this account")
-        _initialize_workspace(conn)
-
-
 def workspace_schema_version() -> int:
     return WORKSPACE_BASELINE_VERSION + len(WORKSPACE_MIGRATIONS) - 1
 
@@ -726,7 +734,7 @@ def require_workspace_schema(conn):
     raise RuntimeError("Workspace schema needs an upgrade. Run python -m rolewatch.pilot migrate.")
 
 
-def _hosted_workspaces(conn) -> list[UUID]:
+def _registered_workspaces(conn) -> list[UUID]:
     return [row["id"] for row in conn.execute("SELECT id FROM rolewatch_control.workspaces ORDER BY id")]
 
 
@@ -736,7 +744,7 @@ def _select_workspace(conn, workspace_id: UUID):
         raise WorkspaceNotFound(f"No database schema for workspace {workspace_id}")
 
 
-def _pilot_control_schema_version(conn) -> int:
+def _control_schema_version(conn) -> int:
     if not conn.execute(
         "SELECT to_regclass('rolewatch_control.schema_migrations') AS ledger"
     ).fetchone()["ledger"]:
@@ -746,34 +754,57 @@ def _pilot_control_schema_version(conn) -> int:
     ).fetchone()["version"]
 
 
-def pilot_control_schema_ready(conn) -> bool:
-    return _pilot_control_schema_version(conn) == len(CONTROL_MIGRATIONS)
+def control_schema_ready(conn) -> bool:
+    return _control_schema_version(conn) == len(CONTROL_MIGRATIONS)
 
 
-def require_hosted_schema():
+def _check_workspace_layout(workspaces, *, local: bool):
+    if local and any(workspace_id != LOCAL_WORKSPACE_ID for workspace_id in workspaces):
+        raise RuntimeError("Use a separate database for local Rolewatch. This database contains WorkOS workspaces.")
+    if not local and LOCAL_WORKSPACE_ID in workspaces:
+        raise RuntimeError("Use a separate database for WorkOS. This database contains the local workspace.")
+
+
+def require_database_schema(*, local: bool):
     with db() as conn:
-        if not pilot_control_schema_ready(conn):
-            raise RuntimeError("Pilot database needs an upgrade. Run python -m rolewatch.pilot migrate.")
-        for workspace_id in _hosted_workspaces(conn):
+        if not control_schema_ready(conn):
+            raise RuntimeError("Rolewatch database needs an upgrade. Run python -m rolewatch.pilot migrate.")
+        workspaces = _registered_workspaces(conn)
+        _check_workspace_layout(workspaces, local=local)
+        if local and not workspaces:
+            raise RuntimeError("Local workspace is missing. Run python -m rolewatch.pilot migrate.")
+        for workspace_id in workspaces:
             _select_workspace(conn, workspace_id)
             require_workspace_schema(conn)
 
 
-def migrate_hosted() -> int:
+def migrate(*, provision_local: bool = False) -> int:
     """Commit control changes with the first workspace, then upgrade each remaining workspace separately."""
     with psycopg.connect(_configured_database_url(), row_factory=dict_row) as conn:
         conn.execute("SET lock_timeout = '5s'")
         conn.execute("SET statement_timeout = '60s'")
         conn.execute(WORKSPACE_SCHEMA_LOCK)
         registry = conn.execute("SELECT to_regclass('rolewatch_control.workspaces') AS registry").fetchone()
-        workspaces = _hosted_workspaces(conn) if registry["registry"] else []
+        workspaces = _registered_workspaces(conn) if registry["registry"] else []
+        _check_workspace_layout(workspaces, local=provision_local)
         upgraded = 0
         # Avoid holding control-table DDL locks while upgrading the first workspace.
         if workspaces:
             _select_workspace(conn, workspaces[0])
             upgraded += _migrate_workspace(conn)
             conn.execute("SET LOCAL search_path TO DEFAULT")
-        _initialize_pilot(conn)
+        _migrate_control(conn)
+        registered = _registered_workspaces(conn)
+        _check_workspace_layout(registered, local=provision_local)
+        if provision_local and not workspaces:
+            if registered:
+                _select_workspace(conn, LOCAL_WORKSPACE_ID)
+                _migrate_workspace(conn)
+            else:
+                conn.execute("INSERT INTO rolewatch_control.workspaces (id, auth_subject) VALUES (%s, %s)",
+                             (LOCAL_WORKSPACE_ID, LOCAL_SUBJECT))
+                _initialize_workspace(conn, LOCAL_WORKSPACE_ID)
+            upgraded += 1
         conn.execute("INSERT INTO rolewatch_control.migration_targets (version) VALUES (%s) ON CONFLICT DO NOTHING",
                      (workspace_schema_version(),))
         conn.commit()
@@ -808,31 +839,11 @@ def _migrate_workspace(conn) -> bool:
     return True
 
 
-def _initialize_workspace(conn):
+def _initialize_workspace(conn, workspace_id: UUID):
+    conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(_workspace_schema(workspace_id))))
+    _select_workspace(conn, workspace_id)
     _migrate_workspace(conn)
-    conn.execute("INSERT INTO profile(data) VALUES (%s) ON CONFLICT DO NOTHING",
-                 (Jsonb({"facts": [], "languages": []}),))
-
-
-def screening_call_limit(conn) -> int:
-    workspace = current_workspace_id()
-    if workspace is None:
-        return DAILY_SCREENING_CALLS
-    subject = admin_subject()
-    override = admin_screening_call_limit()
-    if not subject or override is None or override <= DAILY_SCREENING_CALLS:
-        return DAILY_SCREENING_CALLS
-    admin = conn.execute("SELECT 1 FROM rolewatch_control.workspaces WHERE id=%s AND auth_subject=%s",
-                         (workspace, subject)).fetchone()
-    return override if admin else DAILY_SCREENING_CALLS
-
-
-def reserve_screening_usage(conn):
-    return conn.execute(f"""
-        INSERT INTO screening_usage(day,used) VALUES ({SCREENING_DAY},1)
-        ON CONFLICT (day) DO UPDATE SET used=screening_usage.used+1
-        WHERE screening_usage.used < %s RETURNING used
-    """, (screening_call_limit(conn),)).fetchone() is not None
+    conn.execute("INSERT INTO profile(data) VALUES (%s)", (Jsonb({"facts": [], "languages": []}),))
 
 
 def reserve_preferred_discovery(conn, limit):
@@ -852,6 +863,7 @@ def enqueue_run(conn, kind: str, *, created_at: datetime | None = None, start_de
 
 
 def check_run_cancelled(conn, run_id, *, lock=False):
+    check_worker_stopping()
     run = conn.execute("SELECT state FROM runs WHERE id=%s" + (" FOR UPDATE" if lock else ""),
                        (run_id,)).fetchone()
     if run and run["state"] == "cancelled":

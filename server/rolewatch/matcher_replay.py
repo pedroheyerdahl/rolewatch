@@ -10,12 +10,13 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from statistics import median
 from time import perf_counter
+from uuid import UUID
 
 from psycopg import sql
 
 from .config import OPENAI_MODEL, model_configured
 from .queues import CANONICAL_JOB
-from .store import APPLIED_STATUSES, POLICY, db, digest, profile_data
+from .store import APPLIED_STATUSES, POLICY, bind_workspace, db, digest, profile_data, replay_workspace_id
 from .telemetry import failure_reason
 
 VISIBLE_OUTCOMES = ("strong", "plausible", "needs_review")
@@ -372,12 +373,15 @@ def main():
                         help="Replay using the current profile and Search Brief rather than the historical version.")
     parser.add_argument("--baseline", help="Compare with a saved JSON report. Use - to read from stdin.")
     parser.add_argument("--fixtures", type=Path, help="Read a versioned fixture panel instead of workspace history.")
+    parser.add_argument("--workspace", type=UUID, help="Workspace UUID (defaults to the only workspace).")
     parser.add_argument("--engine", choices=("live", "jev"), default="live", help="Model path for fixture replay.")
     parser.add_argument("--max-calls", type=int, help=f"Fixture provider attempt cap (default {DEFAULT_CALL_LIMIT}).")
     parser.add_argument("--markdown", type=Path, help="Write the fixture scorecard as Markdown.")
     args = parser.parse_args()
     if args.fixtures and args.current_brief:
         parser.error("Fixture replay uses the supplied profiles. Omit --current-brief.")
+    if args.fixtures and args.workspace is not None:
+        parser.error("Fixture replay does not use a workspace. Omit --workspace.")
     if not args.fixtures and (args.engine != "live" or args.max_calls is not None or args.markdown):
         parser.error("--engine jev, --max-calls and --markdown require --fixtures.")
     if args.max_calls is not None and args.max_calls < 1:
@@ -413,7 +417,7 @@ def main():
         return 2 if report["evaluation"]["verdict"] == "inconclusive" else 0
     try:
         # Keep graph telemetry out of stdout so the report can be saved as JSON.
-        with redirect_stdout(sys.stderr):
+        with bind_workspace(replay_workspace_id(args.workspace)), redirect_stdout(sys.stderr):
             with db() as conn:
                 profile = profile_data(conn) if args.current_brief else None
                 rows = conn.execute(REPLAY_ROWS).fetchall()

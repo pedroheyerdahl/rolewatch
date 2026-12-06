@@ -1,6 +1,10 @@
 """Checked-in Rolewatch runtime settings."""
 
 import os
+from uuid import UUID
+
+LOCAL_SUBJECT = "rolewatch:local"
+LOCAL_WORKSPACE_ID = UUID("00000000-0000-0000-0000-000000000001")
 
 OPENAI_MODEL = "openai:gpt-6-luna"
 # Historical namespace for saved assessment and title decisions, including migration v5.

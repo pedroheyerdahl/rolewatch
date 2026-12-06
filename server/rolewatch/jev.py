@@ -3,7 +3,6 @@ import argparse
 import json
 import re
 from collections import defaultdict
-from contextlib import nullcontext
 from decimal import Decimal
 from http.client import HTTPException
 from itertools import batched
@@ -12,7 +11,7 @@ from uuid import UUID
 
 from .collector import PartialBoardRead, collect
 from .config import JEV_MODEL as MODEL
-from .config import jev_api_key, pilot_enabled
+from .config import jev_api_key
 from .countries import COUNTRIES
 from .criteria import PRIMARY_WORK_RULES, TITLE_REVIEW_RULES
 from .graph import (LOCAL_PAYROLL_RULE, WORK_OPTIONS_RULES, Eligibility, EmployerFinding, PayFinding, PreferenceConflict,
@@ -22,7 +21,7 @@ from .graph import (LOCAL_PAYROLL_RULE, WORK_OPTIONS_RULES, Eligibility, Employe
 from .paid_usage import PaidUsageLimit, record_usage, reserve_call
 from .screening_facts import quoted_pay_terms
 from .source_http import build_request, read_response
-from .store import bind_workspace, db
+from .store import bind_workspace, db, replay_workspace_id
 from .telemetry import event, failure_reason
 
 TITLE_CONFLICT = "different_work"
@@ -465,17 +464,18 @@ def compare_postings(sample, key):
 def main():
     parser = argparse.ArgumentParser(description=f"{__doc__} Provider calls can incur charges.")
     parser.add_argument("run_id", type=UUID)
-    parser.add_argument("--workspace", type=UUID, help="Workspace UUID for hosted runs")
+    parser.add_argument("--workspace", type=UUID, help="Workspace UUID (defaults to the only workspace).")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--postings", action="store_true", help="Compare full screening using saved posting evidence")
     mode.add_argument("--title-details", action="store_true", help="Review descriptions for disputed or uncertain titles")
     args = parser.parse_args()
-    if pilot_enabled() and args.workspace is None:
-        parser.error("Hosted replay requires --workspace")
     if not (key := jev_api_key()):
         parser.error("Set AI_GATEWAY_API_KEY for the replay command")
-    workspace = bind_workspace(args.workspace) if args.workspace is not None else nullcontext()
-    with workspace, db() as conn:
+    try:
+        workspace_id = replay_workspace_id(args.workspace)
+    except ValueError as exc:
+        parser.error(str(exc))
+    with bind_workspace(workspace_id), db() as conn:
         run = conn.execute("SELECT sources FROM runs WHERE id=%s AND state NOT IN ('queued','running')",
                            (args.run_id,)).fetchone()
         if run is None:

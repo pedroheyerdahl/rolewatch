@@ -159,8 +159,7 @@ def test_reopened_application_keeps_the_recorded_closing_stage(conn, api_client,
     assert report["flow"] == [{"stage": furthest, "counts": [1, 0, 0, 0]}]
 
 
-def test_overlapping_skill_reports_only_call_the_model_once(disposable_database, monkeypatch):
-    store.initialize()
+def test_overlapping_skill_reports_only_call_the_model_once(workspace_database, monkeypatch):
     with store.db() as conn:
         store.save_profile(conn, {"facts": [{"id": "python", "text": "Built Python pipelines."}], "languages": []})
         add_job(conn, "pending")

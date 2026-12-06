@@ -10,7 +10,7 @@ For Jev screening, also set `ROLEWATCH_AI_ENGINE=jev` and `AI_GATEWAY_API_KEY`. 
 docker compose up --build -d --wait
 ```
 
-Open the [Rolewatch workspace](http://localhost:3039/inbox) or [public landing page](http://localhost:3039). Docker Compose v2 runs the web app, API, worker, and Postgres on your machine. `docker compose down` stops the app and keeps the database volume.
+Open the [Rolewatch workspace](http://localhost:3039/inbox) or [public landing page](http://localhost:3039). Docker Compose v2 runs `python -m rolewatch.pilot migrate` before starting the API and worker. The migration prepares the local workspace, which opens without sign-in. `docker compose down` stops the app and keeps the database volume.
 
 For hosted WorkOS setup and pilot invites, see [the operations guide](OPERATIONS.md).
 
@@ -62,6 +62,9 @@ changed, and unavailable cases under `comparison.summary.by_status`. Each row
 in `comparison.items` gives both outcomes. Use its `version` to find the
 decision evidence in each run's `items`. Incomplete screenings show their
 fallback decision and the failed or deferred steps.
+
+Saved-history replay and Jev use the only workspace when exactly one exists.
+Pass `--workspace WORKSPACE_ID` when the database has multiple workspaces.
 
 The report includes decision evidence, elapsed time, and available usage.
 Zero means no provider usage or cost. JSON `null` means a value is unavailable,

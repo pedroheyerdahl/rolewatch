@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from rolewatch import auth
+from rolewatch import auth, worker
 from rolewatch.config import validate_pilot_limits
 
 
@@ -15,7 +15,9 @@ def test_railway_requires_workos_mode(monkeypatch):
     monkeypatch.delenv("ROLEWATCH_AUTH_MODE", raising=False)
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_ID", "ci")
     with pytest.raises(RuntimeError, match="ROLEWATCH_AUTH_MODE=workos"):
-        auth.pilot_enabled()
+        auth.local_workspace_id()
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    assert auth.local_workspace_id() is None
 
 
 @pytest.mark.parametrize(("engine", "invite_only", "cap", "missing_limit"), [
@@ -25,18 +27,22 @@ def test_railway_requires_workos_mode(monkeypatch):
     ("jev", "false", "", "JEV"),
     ("jev", "false", "", "OPENAI"),
 ])
-def test_open_signup_and_capped_pilots_require_shared_provider_limits(monkeypatch, engine, invite_only, cap, missing_limit):
+def test_workos_worker_checks_signup_limits_at_startup(monkeypatch, engine, invite_only, cap, missing_limit):
     monkeypatch.setenv("ROLEWATCH_AI_ENGINE", engine)
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
     monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", invite_only)
     monkeypatch.setenv("ROLEWATCH_OPEN_SIGNUP_MAX_WORKSPACES", cap)
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setenv("ROLEWATCH_OPENAI_DAILY_CALL_LIMIT", "100")
     monkeypatch.setenv("ROLEWATCH_JEV_DAILY_CALL_LIMIT", "100")
     monkeypatch.setenv("ROLEWATCH_EXA_DAILY_CALL_LIMIT", "100")
     variable = f"ROLEWATCH_{missing_limit}_DAILY_CALL_LIMIT"
     monkeypatch.delenv(variable)
+    monkeypatch.setattr(worker, "require_database_schema", lambda **_: pytest.fail("Worker opened the database"))
 
     with pytest.raises(RuntimeError, match=variable):
-        validate_pilot_limits()
+        worker.main()
 
     monkeypatch.setenv(variable, "100")
     validate_pilot_limits()

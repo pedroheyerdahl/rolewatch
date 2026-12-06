@@ -1,6 +1,6 @@
-import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
 from threading import Event
 from time import monotonic, sleep
@@ -28,27 +28,25 @@ def disconnect_worker_ownership():
         assert stopped["terminated"]
 
 
-def test_local_worker_rejects_stale_claim_and_reacquires_ownership(disposable_database, monkeypatch, capsys):
-    def check_queued(_delay):
-        run, = client.get("/api/runs").json()
-        assert (run["id"], run["phase"]) == (run_id, "queued")
-
-    backoff = Mock(side_effect=check_queued)
+def test_worker_rejects_stale_claim_until_supervisor_restarts(workspace_database, monkeypatch):
+    rejected = Event()
     work_once = worker.work_once
 
     def disconnect_before_claim(pool):
         with store.db() as observer:
             assert not observer.execute("SELECT pg_try_advisory_lock(%s) AS acquired",
                                         (store.WORKER_OWNERSHIP_LOCK,)).fetchone()["acquired"]
-        if not backoff.called:
-            disconnect_worker_ownership()
-        assert work_once(pool)
-        raise KeyboardInterrupt
+        disconnect_worker_ownership()
+        with pytest.raises(store.WorkerOwnershipLost):
+            work_once(pool)
+        rejected.set()
+
+    def wait_for_stale_claim(delay):
+        assert delay == 1
+        assert rejected.wait(10)
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     monkeypatch.setattr(discovery, "hacker_news", lambda _: ([], 0, []))
-    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=monotonic, sleep=backoff))
-    monkeypatch.setattr(worker, "work_once", disconnect_before_claim)
     with TestClient(api.app) as client:
         with store.db() as conn:
             store.save_profile(conn, DEMO_PROFILE)
@@ -56,13 +54,17 @@ def test_local_worker_rejects_stale_claim_and_reacquires_ownership(disposable_da
         assert response.status_code == 202
         run_id = response.json()["id"]
 
-        with pytest.raises(KeyboardInterrupt):
-            worker.main()
+        with monkeypatch.context() as lost:
+            lost.setattr(worker, "time", SimpleNamespace(monotonic=monotonic, sleep=wait_for_stale_claim))
+            lost.setattr(worker, "work_once", disconnect_before_claim)
+            with pytest.raises(OperationalError):
+                worker.main()
 
-        backoff.assert_called_once_with(5)
-        failure, = [entry for entry in map(json.loads, capsys.readouterr().out.splitlines())
-                    if entry["message"] == "worker_pass_failed"]
-        assert (failure["level"], failure["reason"]) == ("error", "worker_ownership_lost")
+        run, = client.get("/api/runs").json()
+        assert (run["id"], run["phase"]) == (run_id, "queued")
+        with store.worker_ownership(), ThreadPoolExecutor(max_workers=1) as pool:
+            (turn,) = worker.WorkspaceDispatcher(pool, pool).dispatch(monotonic())
+            assert turn.result(timeout=10)
         run, = client.get("/api/runs").json()
         assert (run["id"], run["phase"]) == (run_id, "ready")
 
@@ -107,7 +109,7 @@ def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monk
             assert collecting.wait(10)
             disconnect_worker_ownership()
             with store.worker_ownership():
-                replacement = worker.PilotDispatcher(launcher, launcher)
+                replacement = worker.WorkspaceDispatcher(launcher, launcher)
                 turn, = replacement.dispatch(monotonic())
                 assert turn.result(timeout=10)
                 with store.db() as probe:
@@ -182,7 +184,7 @@ def screening_replay(monkeypatch, postings, *, headers=None, engine="openai"):
         with store.db() as conn:
             store.save_profile(conn, DEMO_PROFILE)
             store.add_source(conn, "Example", "lever", "https://api.lever.co/v0/postings/example")
-        worker.prepare_workspace(hosted=headers is not None)
+        worker.prepare_workspace()
         yield client, pool
 
 
@@ -227,7 +229,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
             ]
 
         monkeypatch.setenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", "10000")
-        worker.prepare_workspace(hosted=True)
+        worker.prepare_workspace()
         assert worker.work_once(pool)
         run, = client.get("/api/runs").json()
         assert run["screening_daily_call_limit"] == 10_000
@@ -248,7 +250,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
         assert invoke.call_count == 3
 
 
-def test_search_limits_rechecks_without_delaying_new_postings(disposable_database, monkeypatch):
+def test_search_limits_rechecks_without_delaying_new_postings(workspace_database, monkeypatch):
     sample = next(job for job in screening_postings() if job["key"] == "agent")
     postings = [{**sample, "key": str(i), "url": f"{sample['url']}/{i}"} for i in range(6)]
     with screening_replay(monkeypatch, postings) as (client, pool):
@@ -296,7 +298,7 @@ def test_search_limits_rechecks_without_delaying_new_postings(disposable_databas
         assert len(screened) == 3
 
 
-def test_interrupted_followup_restarts_the_assessment(disposable_database, monkeypatch):
+def test_interrupted_followup_restarts_the_assessment(workspace_database, monkeypatch):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
@@ -336,7 +338,7 @@ def test_interrupted_followup_restarts_the_assessment(disposable_database, monke
 
 @pytest.mark.parametrize(("engine", "proof"), [("openai", "label"), ("jev", "label"),
                                               ("openai", "restriction"), ("jev", "budget")])
-def test_research_needs_confirmed_hiring_terms_to_screen_out(disposable_database, monkeypatch, engine, proof):
+def test_research_needs_confirmed_hiring_terms_to_screen_out(workspace_database, monkeypatch, engine, proof):
     posting = {**screening_postings()[0], "location": "United States",
                "description": "Build production agent systems. U.S. citizenship is required for this role."}
     quote = ("Applicants for this opening must reside in the United States." if proof == "restriction" else
@@ -379,7 +381,7 @@ def test_research_needs_confirmed_hiring_terms_to_screen_out(disposable_database
 @pytest.mark.parametrize(("engine", "category"), [("openai", "exa_billing"), ("openai", "account_lifetime"),
                                                   ("jev", "exa_billing")])
 def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
-    disposable_database, monkeypatch, exa_transport, engine, category,
+    workspace_database, monkeypatch, exa_transport, engine, category,
 ):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     posting = {**posting, "url": "https://jobs.ashbyhq.com/northstar/fixture"}
@@ -404,7 +406,7 @@ def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
                                            "category": category, "error": None}]
 
 
-def test_cancelled_budget_deferred_screening_can_be_requeued(disposable_database, monkeypatch):
+def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database, monkeypatch):
     def defer(_):
         screening_runs.reserve_screening_call()
 
@@ -414,7 +416,7 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(disposable_database
         assert run.status_code == 202
         assert worker.work_once(pool)
         with monkeypatch.context() as limited:
-            limited.setattr(store, "DAILY_SCREENING_CALLS", 1)
+            limited.setattr(screening_runs, "DAILY_SCREENING_CALLS", 1)
             screening_runs.reserve_screening_call()
             limited.setattr(graph, "evaluate", defer)
             assert worker.work_once(pool)
@@ -434,7 +436,7 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(disposable_database
 
 
 @pytest.mark.parametrize("settles", [True, False])
-def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(disposable_database, monkeypatch, settles):
+def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(workspace_database, monkeypatch, settles):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
@@ -465,7 +467,7 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(dispos
         assert saved["state"] == ("complete" if settles else "error")
 
 
-def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(disposable_database, monkeypatch):
+def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspace_database, monkeypatch):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
         run = client.post("/api/runs", json={"kind": "search"})
@@ -498,7 +500,7 @@ def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(disposa
 
 
 @pytest.mark.parametrize(("engine", "late"), [("openai", False), ("openai", True), ("jev", True)])
-def test_experience_answer_can_move_multiple_openings_into_recommended(disposable_database, monkeypatch, engine, late):
+def test_experience_answer_can_move_multiple_openings_into_recommended(workspace_database, monkeypatch, engine, late):
     posting = next(job for job in screening_postings() if job["key"] == "data")
     other = {**posting, "key": "another-data", "company": "Another employer",
              "url": "https://example.test/jobs/another-data"}
@@ -552,7 +554,7 @@ def test_experience_answer_can_move_multiple_openings_into_recommended(disposabl
         assert {job["id"]: job["outcome"] for job in recommended} == {job_id: "strong", other_id: "strong"}
 
 
-def test_search_preserves_review_acceptance_and_application_history(disposable_database, monkeypatch):
+def test_search_preserves_review_acceptance_and_application_history(workspace_database, monkeypatch):
     postings = [job for job in screening_postings() if job["key"] in ("agent", "ambiguous")]
     ids = {job["key"]: store.posting_id(job) for job in postings}
 
@@ -614,11 +616,10 @@ def test_search_preserves_review_acceptance_and_application_history(disposable_d
 
 
 @pytest.mark.parametrize("verify_leads", [False, True], ids=["watched-board", "verified-leads"])
-def test_preferences_save_between_board_batches_queues_earlier_jobs(disposable_database, monkeypatch, verify_leads):
+def test_preferences_save_between_board_batches_queues_earlier_jobs(workspace_database, monkeypatch, verify_leads):
     from rolewatch.criteria import SearchCriteria
     from tests.search_fixtures import POSTING
 
-    store.initialize()
     criteria = SearchCriteria(residence="BR", skills=["Build systems"]).model_dump()
     postings = [
         {**POSTING, "key": f"fixture:batch-{index}", "url": f"https://jobs.lever.co/batch-fixture/{index}",
@@ -676,7 +677,7 @@ def test_preferences_save_between_board_batches_queues_earlier_jobs(disposable_d
     monkeypatch.setattr(screening_runs, "record_run_progress", note_progress)
     monkeypatch.setattr(module, "db", pause_after_commit)
     with TestClient(api.app) as client, ThreadPoolExecutor(max_workers=1) as pool:
-        processing = pool.submit(process)
+        processing = pool.submit(copy_context().run, process)
         try:
             assert first_batch.wait(3), "The first batch did not commit independently"
             assert client.put("/api/criteria", json={**criteria, "salary_minimum": 90000}).status_code == 200
@@ -696,11 +697,10 @@ def test_preferences_save_between_board_batches_queues_earlier_jobs(disposable_d
         assert conn.execute("SELECT count(*) AS count FROM job_sources WHERE on_board").fetchone()["count"] == 2
 
 
-def test_board_batch_replay_keeps_committed_progress_and_closes_only_after_full_read(disposable_database, monkeypatch):
+def test_board_batch_replay_keeps_committed_progress_and_closes_only_after_full_read(workspace_database, monkeypatch):
     from rolewatch.criteria import SearchCriteria
     from tests.search_fixtures import POSTING
 
-    store.initialize()
     criteria = SearchCriteria(residence="BR", skills=["Build systems"]).model_dump()
     postings = [
         {**POSTING, "key": f"fixture:replay-{index}", "url": f"https://example.test/replay/{index}"}

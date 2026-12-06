@@ -58,8 +58,6 @@ def post(endpoint, payload, error_type=ExaError):
         amount = cost.get("total") if isinstance(cost, dict) else None
         if type(amount) in (float, int) and math.isfinite(amount) and amount >= 0:
             total = amount
-            if call is None:
-                event("exa_cost", provider="exa", kind=endpoint, cost_usd=total)
         return result
     finally:
         if call is not None:

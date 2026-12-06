@@ -64,7 +64,7 @@ def test_preferred_employer_opening_reaches_screening(configure_preferred, monke
 
     url = 'https://alpha.com/jobs/data-engineer'
     leads = [{'url': url, 'title': 'Data Engineer at Alpha', 'highlight': 'Build data pipelines.'}]
-    def select_from_brief(messages):
+    def select_from_brief(messages, **_config):
         payload = json.loads(messages[-1][1])
         assert payload["company"] == "Alpha" and payload["search_brief"] == brief
         return preferred.CompanySelection(ids=[1])
@@ -119,7 +119,7 @@ def test_company_budget_rotates_to_unsearched_employers(configure_preferred, mon
 
 
 def test_daily_preferred_budget_counts_interrupted_attempts_across_runs(configure_preferred, monkeypatch, conn):
-    from rolewatch.store import reserve_screening_usage
+    from rolewatch.screening_runs import reserve_screening_usage
 
     configure_preferred(["Alpha"])
     monkeypatch.setattr(preferred, "MAX_ATTEMPTS_PER_DAY", 2)
@@ -246,7 +246,7 @@ def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
     monkeypatch.setattr(exa, "search", lambda *a, **kw: [{"url": home, "title": "Alpha", "highlight": ""}])
     monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: {u: pages[u] for u in urls if u in pages})
 
-    def read(messages):
+    def read(messages, **_config):
         data = json.loads(messages[-1][1])
         assert data["brief"]["preferred_employer"] == "Alpha"
         return web_postings.Openings(openings=[], follow=[

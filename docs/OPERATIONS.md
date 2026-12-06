@@ -20,6 +20,9 @@ Run hosted application commands inside the Railway environment.
 | Backup | `BACKUP_BUCKET` and `BACKUP_ENDPOINT` for the S3-compatible bucket name and endpoint URL. Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for a credential that can upload and read objects under `rolewatch/` in that bucket. |
 
 On Railway, the API and worker refuse to start without `ROLEWATCH_AUTH_MODE=workos`.
+Use separate database volumes for WorkOS and local Compose. If you are setting
+up WorkOS after using Rolewatch locally, keep the local volume and point WorkOS
+at a separate database.
 
 To enable landing page analytics, add `rolewatch.app` in Umami Cloud and set
 `UMAMI_WEBSITE_ID` to the tracking code’s website ID on the Railway web service.
@@ -122,9 +125,9 @@ Each run can make up to 250 screening calls per UTC day for jobs with an earlier
 screening result, including follow-ups and retries. Pending rechecks resume
 automatically after midnight UTC, and new searches can continue while a run is waiting.
 
-Each hosted workspace has a **$2.50 lifetime provider budget** across OpenAI,
-Jev, and Exa. The workspace with the configured `ROLEWATCH_ADMIN_SUBJECT` is
-exempt from this lifetime limit. Rolewatch counts historical recorded estimates
+Each workspace has a **$2.50 lifetime provider budget** across OpenAI, Jev,
+and Exa. The workspace with the configured `ROLEWATCH_ADMIN_SUBJECT` and the
+local workspace are exempt. Rolewatch counts historical recorded estimates
 and uses conservative standard pricing to estimate older OpenAI costs from token totals
 where a cost is missing. It reserves budget before each request using the
 selected model's rates and settles against reported usage. Finished requests
@@ -136,7 +139,7 @@ account data remain available.
 Each provider limit counts request attempts across all workspaces on that UTC
 day. The per-workspace share divides the limit by the greater of unblocked
 workspaces or the open signup cap, rounds down, and allows at least one call
-while global capacity remains. Size both limits for a usable share per workspace.
+while global capacity remains. Size each limit for a usable share per workspace.
 An Exa Contents request may include multiple pages. At the screening provider's
 daily call limit, queued screening waits until the next UTC day. Provider limits
 can leave discovery results partial.
@@ -182,7 +185,7 @@ declared languages, and declared missing skills. The live workflow also uses
 résumé facts and can research unresolved eligibility.
 
 Run the first command locally with Compose or the second in the hosted worker
-environment.
+environment. When the database has exactly one workspace, Jev selects it automatically.
 
 ```sh
 docker compose run --rm --no-deps -e AI_GATEWAY_API_KEY worker python -m rolewatch.jev RUN_ID
@@ -200,69 +203,71 @@ quotes. Replay leaves application queues untouched.
 
 On the Railway API service, set **Pre-deploy Command** to
 `python -m rolewatch.pilot migrate` and **Pre-deploy Timeout** to 120 seconds.
-If the first deployment ran without the command, redeploy with it enabled.
-Check the migration log, API health, a signed-in workspace, and the worker.
-The hosted worker waits for the pilot control schema before dispatching work.
-Run the same command before starting a local WorkOS API. Plain Compose
-initializes its own database.
+Compose runs the same command before starting the API. Both the API and the
+worker require current control and workspace schemas.
 
-The hosted API starts only when every workspace is at the current schema version.
-Append new files to `CONTROL_MIGRATIONS` or `WORKSPACE_MIGRATIONS` and keep
+Append new entries to `CONTROL_MIGRATIONS` or `WORKSPACE_MIGRATIONS` and keep
 applied migrations intact. Test upgrades with saved data. Coordinate reader and
 writer upgrades before removing tables, columns, or values. [Migration order](../server/rolewatch/store.py)
 
-Version 23 records when new scheduled runs must start collection. Existing runs
-retain their history and recovery behavior.
+### Deploying the workspace runtime
 
-For version 24, stop the previous worker before migrating and start the
-updated worker after the upgrade. The new worker processes preference-driven
-inbox updates as their own run type. The migration converts existing
-preference-driven runs and preserves their assessments and history. It also
-adds the workspace revision used to refresh the inbox when results change.
-Deploy the updated API and worker before the web service so the inbox can read
-the new status and result fields.
+1. Pause Railway autodeploys and take the web service out of service. Let
+   active API requests, collections, and assessments finish so pending provider
+   calls can report their usage. Stop all replicas of the old API and the old
+   worker. Stop any operator commands that use the provider ledger, then take
+   a verified backup. On Compose, stop `web` first, then stop `api` and
+   `worker` after active work drains. Keep the database volume.
+2. Deploy the new Railway API with its pre-deploy migration enabled, or run
+   `python -m rolewatch.pilot migrate` using the new image in the Railway
+   environment. On Compose, run `docker compose up --build -d --wait` with the
+   updated checkout. The migration moves an existing local database from
+   `public` into the registered local workspace, including its daily screening
+   usage and unanswered reviews. Current hosted workspace data stays in its
+   existing schemas and only the control schema version advances.
+3. Before starting the hosted API and worker, inspect the provider ledger for
+   holds and reconcile any abandoned reservations as described below.
+4. On Railway, start the new API and worker before bringing the new web service
+   online. Check API health, open a workspace, and verify the recovery event and
+   the next worker heartbeat. Restore the normal deploy schedule after the
+   checks pass.
 
-### Deploying workspace schema v25
+Queued work keeps its place under the existing schedule rules. A queued
+scheduled run that missed its start minute expires. Collection already in
+progress resumes from saved source receipts. An interrupted assessment starts
+again if it has attempts left and may repeat provider calls from its last
+attempt. An assessment interrupted on its final attempt is marked failed.
 
-Before merging, disable GitHub autodeploys for the Railway API, worker, web,
-and backup services. Deploy the merged commit to each service in the order
-below. Apply database variable changes one service at a time so the worker
-starts after the API migration. [Railway autodeploy settings](https://docs.railway.com/deployments/github-autodeploys)
+Keep the old API and worker stopped after migration. Their startup schema
+checks prevent old code from serving or dispatching work against the migrated
+database. If a hosted upgrade stops after migrating some workspaces, rerun the
+migration with the new release before starting services. To roll back after
+schema changes have committed, restore the pre-upgrade backup before restarting
+the previous release.
 
-1. Stop the worker and take the old API out of service. Stop its replicas and
-   let active database transactions finish. Suspend the old backup job and
-   take a verified backup. For plain Compose, use `docker compose stop api worker`.
-2. From a separate operator connection, rotate the PostgreSQL login password
-   used by the old services and terminate any remaining sessions for that login
-   in the Rolewatch database. Verify that the old connection string fails to
-   authenticate. Give the replacement `DATABASE_URL` only to the updated
-   migration, API, worker, and backup services. With plain Compose, use a
-   local override to set `DATABASE_URL` for both `api` and `worker` and use that
-   override for subsequent starts. Changing `POSTGRES_PASSWORD` in Compose
-   only sets the password when the database volume is first initialized.
-3. On Railway, run `python -m rolewatch.pilot migrate` with the new release.
-   With plain Compose, start the updated API with
-   `docker compose up --build -d --wait api` and the database URL override.
-   The API applies the local upgrade at startup. Version 25 applies saved
-   review answers that the worker had yet to finish, including earlier
-   Decline answers and answers left in error. It then drops the four assessment
-   checkpoint tables where present. Unanswered reviews keep their question
-   and previous result.
-4. Start the updated API if it is stopped, then start the updated worker and
-   deploy the web service. Resume backups with the updated image. Check API
-   health, open a workspace, and verify the worker recovery event and the next
-   heartbeat. Runs interrupted during collection continue from saved receipts.
-   Interrupted assessments start from the beginning if attempts remain.
-   An assessment interrupted on its final attempt is marked failed.
+#### Recover provider reservations after a forced stop
 
-Credential rotation blocks any old API or worker that was already running.
-The schema version checks reject a v24 API at startup. The local v24 worker
-fails before recovery, and the hosted v24 worker waits at the control schema
-check before dispatching any work. On Railway, failure in the first workspace
-upgrade rolls back the control version too, so the previous release can be
-restarted with the replacement credential if no workspace was upgraded.
-Once a workspace has upgraded, finish the remaining upgrades by rerunning
-the migration with the new release.
+With all API replicas, workers, and operator commands that use the database
+stopped, inspect the remaining reservations. The database commits a reservation
+before the provider call and settles it when the call returns. An interrupted
+call may still be billed.
+
+```sql
+SELECT workspace_id, day, provider, reserved_dollars
+FROM rolewatch_control.provider_usage
+WHERE reserved_dollars > 0;
+```
+
+After confirming every returned reservation is abandoned, move those amounts
+to unreported cost in one transaction. This keeps the lifetime budget
+conservative and releases the holds. Daily call counts stay recorded.
+
+```sql
+UPDATE rolewatch_control.provider_usage
+SET unreported_dollars = unreported_dollars + reserved_dollars,
+    reserved_dollars = 0
+WHERE reserved_dollars > 0;
+```
 
 ## Backfills
 
