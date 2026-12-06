@@ -134,8 +134,8 @@ def start_search(client, conn):
 
 def queue_discovery_leads(conn, *urls):
     run_id = store.enqueue_run(conn, "live")
-    receipt = {"id": "exa:test", "name": "Fixture search", "state": "ok", "seen": len(urls)}
-    discovery_leads.save_discovery(conn, run_id, [], receipt,
+    step = {"step_id": "exa:test", "name": "Fixture search", "state": "ok", "seen": len(urls)}
+    discovery_leads.save_discovery(conn, run_id, step,
                                    [{"url": url, "title": url, "highlight": ""} for url in urls])
     return run_id
 

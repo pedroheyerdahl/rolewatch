@@ -5,7 +5,6 @@ from unittest.mock import Mock
 
 import httpx
 from openai import APIConnectionError, APITimeoutError, InternalServerError
-from psycopg.types.json import Jsonb
 
 import pytest
 
@@ -36,13 +35,13 @@ def test_hacker_news_lead_retries_after_a_transient_board_failure(search_connect
         return conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
 
     first = fresh_run()
-    discovery.discovery_run(first)
+    discovery.discovery_run(first["id"])
     assert lead_state(first["id"])["state"] == "board_unavailable"
 
     # The failed story is re-checked next run instead of being skipped as already seen.
     monkeypatch.setattr(discovery_leads, "collect", lambda board, **_: boards.append(board["url"]) or [posting])
     second = fresh_run()
-    discovery.discovery_run(second)
+    discovery.discovery_run(second["id"])
     assert lead_state(second["id"])["state"] == "verified"
     assert len(boards) == 2
 
@@ -190,19 +189,20 @@ def test_jobgether_search_verifies_original_requisition(search_stack, jobgether_
             "exclude_local_payroll"} <= calls["steps"][0]["brief"].keys()
     assert calls["boards"] == ["https://api.ashbyhq.com/posting-api/job-board/discovery-fixture"]
     assert sum(q.startswith("Engineer, Applied AI") for q in calls["searches"]) == 2
-    saved = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
+    steps = conn.execute("""SELECT step_id,state,seen,error,category FROM run_steps
+        WHERE run_id=%s ORDER BY position""", (run["id"],)).fetchall()
     leads = conn.execute("SELECT url,state FROM discovery_leads WHERE run_id=%s", (run["id"],)).fetchall()
     assert {lead["url"]: lead["state"] for lead in leads if lead["url"] in (direct, repost)} == {
         direct: "verified", repost: "excluded",
     }
-    receipt = next(r for r in saved["sources"] if r["id"] == "jobgether:jobs")
-    assert (receipt["state"], receipt["seen"], receipt["error"]) == (
+    step = next(s for s in steps if s["step_id"] == "jobgether:jobs")
+    assert (step["state"], step["seen"], step["error"]) == (
         "error", 2, "Senior Applied AI Engineer / brazil: timed out")
-    assert receipt["category"] == "temporarily_unavailable"
-    assert [r["id"] for r in saved["sources"] if r["state"] == "error"] == ["jobgether:jobs"]
+    assert step["category"] == "temporarily_unavailable"
+    assert [s["step_id"] for s in steps if s["state"] == "error"] == ["jobgether:jobs"]
     assert conn.execute("UPDATE assessments SET state='complete' WHERE run_id=%s AND state='queued'",
                         (run["id"],)).rowcount == 1
-    worker.process_run(saved)
+    worker.process_run(run)
     assert sum(q.startswith("Engineer, Applied AI") for q in calls["searches"]) == 2
 
 
@@ -234,7 +234,8 @@ def test_jobgether_lookup_failure_keeps_its_category_after_resume(search_stack, 
             worker.process_run(run)
 
     saved = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
-    checkpoint = next(receipt["jobgether_lookups"] for receipt in saved["sources"] if receipt.get("jobgether_lookups"))
+    checkpoint = conn.execute("""SELECT payload->'jobgether_lookups' AS lookups FROM run_steps
+        WHERE run_id=%s AND payload ? 'jobgether_lookups'""", (run["id"],)).fetchone()["lookups"]
     assert list(checkpoint.values()) == [{"error": "Exa search timed out", "category": "temporarily_unavailable"}]
     worker.process_run(saved)
     assert attempts == [offer["title"], offer["title"]]
@@ -281,8 +282,9 @@ def test_discovery_stops_when_model_repeats_a_query(search_stack, monkeypatch, c
     worker.process_run(run)
 
     assert decide.call_count == 2
-    sources = conn.execute("SELECT sources FROM runs WHERE id=%s", (run["id"],)).fetchone()["sources"]
-    assert [r["id"] for r in sources if r["id"].startswith("agent:")] == ["agent:step:00", "agent:done"]
+    steps = conn.execute("""SELECT step_id FROM run_steps
+        WHERE run_id=%s AND step_id LIKE 'agent:%%' ORDER BY position""", (run["id"],))
+    assert [step["step_id"] for step in steps] == ["agent:step:00", "agent:done"]
 
 
 def test_discovery_does_not_start_searches_after_the_planning_deadline(search_stack, monkeypatch, conn):
@@ -297,21 +299,23 @@ def test_discovery_does_not_start_searches_after_the_planning_deadline(search_st
     assert calls["searches"] == []
 
 
-def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypatch, conn):
+@pytest.mark.parametrize("provider_stops", [False, True], ids=["budget-exhausted", "provider-stops"])
+def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypatch, conn, provider_stops):
     client, _ = search_stack
     run = start_search(client, conn)
-    run["sources"] = [
-        {"id": "hn:jobs", "state": "ok", "items": [], "seen": 0},
-        {"id": "jobgether:jobs", "state": "ok", "seen": 0, "offers": [{"title": f"Role {i}"} for i in range(1, 5)]},
-        {"id": "agent:step:00", "seen": 0, "inspected": 1, "jobgether_lookups": {"1": None, "2": None}},
-        {"id": "agent:pages", "seen": 0, "inspected": 1},
-    ]
-    conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(run["sources"]), run["id"]))
     pending = "https://northshoredata.com/careers/1"
+    for step_id, payload in [
+        ("hn:jobs", {"items": []}),
+        ("jobgether:jobs", {"offers": [{"title": f"Role {i}"} for i in range(1, 5)]}),
+        ("agent:step:00", {"jobgether_lookups": {"1": None, "2": None}}),
+        ("agent:pages", {"inspected": 1}),
+    ]:
+        screening_runs.save_run_step(conn, run["id"], step_id, step_id, payload=payload)
     conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state) VALUES
                   (%s,%s,'Engineer','','agent:step:00','pending'),
-                  (%s,'https://northshoredata.com/careers/2','Engineer','','agent:step:00','candidate')""",
-                 (run["id"], pending, run["id"]))
+                  (%s,'https://northshoredata.com/careers/2','Engineer','','agent:step:00','candidate'),
+                  (%s,'https://northshoredata.com/careers/3','Engineer','','Open web recheck','pending')""",
+                 (run["id"], pending, run["id"], run["id"]))
     model = Mock()
     decide = model.invoke
     decide.return_value = discovery.DiscoveryStep(queries=[], inspect=[1, 2], resolve_jobgether=[3, 4])
@@ -320,13 +324,60 @@ def test_resumed_discovery_stops_work_already_over_budget(search_stack, monkeypa
     monkeypatch.setattr(discovery, "DISCOVERY_MAX_JOBGETHER_LOOKUPS", 1)
     calls = []
     page = web_postings.LivePage(pending, "Northshore Data", "Careers")
+
+    def inspect(urls):
+        calls.extend(urls)
+        if provider_stops:
+            raise exa_client.ContentsError("Rate limit", stop=True)
+        return {pending: page} if pending in urls else {}
+
     monkeypatch.setattr(jobgether, "employer_leads", lambda offer: calls.append(offer["title"]) or [])
-    monkeypatch.setattr(discovery_leads, "get_live_pages", lambda urls: calls.extend(urls) or ({pending: page} if pending in urls else {}))
+    monkeypatch.setattr(discovery_leads, "get_live_pages", inspect)
 
     worker.process_run(run)
 
     assert calls == [pending]
-    decide.assert_called_once()
+    assert decide.call_count == int(not provider_stops)
+    state = conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND query='Open web recheck'",
+                         (run["id"],)).fetchone()["state"]
+    assert state == ("board_unavailable" if provider_stops else "pending")
+
+
+@pytest.mark.parametrize(("limit", "recheck", "attempts"), [(1, False, 1), (2, False, 2), (2, True, 1)],
+                         ids=["exhausted", "budget-for-retry", "scheduled-recheck"])
+def test_resumed_inspection_consumes_a_new_slot(workspace_database, monkeypatch, limit, recheck, attempts):
+    from rolewatch.store import db
+
+    url = "https://example.test/careers/interrupted"
+    query = "Open web recheck" if recheck else "agent:step:00"
+    with db() as conn:
+        run_id = enqueue_run(conn, "search")
+        screening_runs.claim_run(conn)
+        if recheck:
+            screening_runs.save_run_step(conn, run_id, "agent:rechecks", query, seen=1)
+        conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
+            VALUES (%s,%s,'Engineer','',%s,'pending')""", (run_id, url, query))
+
+    fetched = []
+
+    def inspect(urls):
+        fetched.extend(urls)
+        if len(fetched) == 1:
+            raise KeyboardInterrupt
+        return dict.fromkeys(urls)
+
+    monkeypatch.setattr(discovery_leads, "get_live_pages", inspect)
+    with pytest.raises(KeyboardInterrupt):
+        discovery_leads.verify_web_leads(run_id, inspection_limit=limit)
+    with db() as conn:
+        screening_runs.recover_work(conn)
+        assert screening_runs.claim_run(conn)["id"] == run_id
+
+    discovery_leads.verify_web_leads(run_id, inspection_limit=limit)
+
+    assert fetched == [url] * attempts
+    with db() as conn:
+        assert discovery_leads.remaining_inspections(conn, run_id, limit) == (limit if recheck else limit - attempts)
 
 
 def test_missing_employer_page_updates_inbox_revision_once(api_client, conn, profile, monkeypatch):
@@ -386,7 +437,7 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
     stored = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
     assert client.get("/api/runs").json()[0]["current_assessment"] == {"title": "AI Engineer", "company": "Fixture"}
 
-    # A reclaimed run uses stored receipts and never repeats searches or board verification.
+    # A reclaimed run uses saved steps and never repeats searches or board verification.
     worker.process_run(stored)
     assert len(calls["searches"]) == 2 and len(calls["boards"]) == 1
 
@@ -403,6 +454,7 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
 
     original_decide = discovery.structured_model(config.OPENAI_MODEL, discovery.DiscoveryStep, discovery.PROMPT).invoke
     feedback_steps = []
+    resumed_without_feedback = []
     alternatives = {**POSTING, "key": POSTING["key"].replace(":exact", ":platform"),
                     "url": POSTING["url"].replace("/exact", "/platform"),
                     "title": "ML Platform Engineer", "raw": {"id": "platform"}}
@@ -410,6 +462,11 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
 
     def decide(messages, **_config):
         data = json.loads(messages[-1][1])
+        if len(feedback_steps) == 2 and len(resumed_without_feedback) < 2:
+            assert "feedback_examples" not in data
+            resumed_without_feedback.append(data)
+            if len(resumed_without_feedback) == 1:
+                raise InterruptedError("Stop after saving the feedback step")
         if "feedback_examples" not in data:
             return original_decide(messages)
         assert data["brief"]["target_levels"] == targets
@@ -447,7 +504,16 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
     with pytest.raises(InterruptedError):
         worker.process_run(repeat)
     assert client.post(f"{skipped}/restore", json={"version": version}).status_code == 200
+    with pytest.raises(InterruptedError, match="Stop after saving the feedback step"):
+        worker.process_run(repeat)
+    steps = [row["payload"] for row in conn.execute("""SELECT payload FROM run_steps
+        WHERE run_id=%s AND step_id LIKE 'agent:step:%%' ORDER BY position""", (repeat["id"],))]
+    assert steps[0]["decision_examples"] == feedback_steps[0]
+    assert any(step.get("feedback_exhausted") for step in steps) is (not adapt)
     worker.process_run(repeat)
+    assert len(resumed_without_feedback) == 2
+    for data in resumed_without_feedback:
+        assert data["searches_left"] == config.DISCOVERY_MAX_SEARCHES - 1 - int(adapt)
     assert len(feedback_steps) == 2 and feedback_steps[0] == feedback_steps[1]
     assert [(row["title"], row["reason"]) for row in feedback_steps[0]] == [
         (POSTING["title"], None), ("ML Engineer at a German employer", "employer-location-mismatch"),
@@ -465,6 +531,43 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
     assert client.get("/api/jobs/" + job_id).json()["status"] == "Submitted"
     listed = client.get("/api/jobs/browse", params={"status": "Submitted"}).json()
     assert job_id in {job["id"] for job in listed["jobs"]}
+
+
+def test_interrupted_search_spends_its_reservation_before_resume(search_stack, conn, monkeypatch):
+    client, _ = search_stack
+    run = start_search(client, conn)
+    query = "Data engineering work hiring in Brazil"
+    decisions = []
+
+    def decide(messages, **_config):
+        decisions.append(json.loads(messages[-1][1]))
+        return discovery.DiscoveryStep(queries=[discovery.DiscoveryQuery(scope="web", query=query)], inspect=[])
+
+    def interrupt_search(*_args, **_kwargs):
+        assert client.get("/api/runs").json()[0]["source_failures"] == []
+        assert client.get("/api/runs/latest").json()["latest"]["source_failure_count"] == 0
+        raise InterruptedError("Worker stopped during search")
+
+    search = Mock(side_effect=interrupt_search)
+    monkeypatch.setattr(discovery, "structured_model", lambda *_: SimpleNamespace(invoke=decide))
+    monkeypatch.setattr(exa, "search", search)
+    with pytest.raises(InterruptedError, match="Worker stopped during search"):
+        worker.process_run(run)
+    search.side_effect = None
+    search.return_value = []
+    assert client.get("/api/runs").json()[0]["source_failures"] == []
+
+    screening_runs.recover_work(conn)
+    resumed = screening_runs.claim_run(conn)
+    assert resumed["id"] == run["id"]
+    worker.process_run(resumed)
+
+    search.assert_called_once()
+    assert decisions[-1]["searches_left"] == decisions[0]["searches_left"] - 1
+    assert decisions[-1]["previous_searches"][0]["query"] == query
+    result = client.get("/api/runs").json()[0]
+    assert result["phase"] == "partial"
+    assert result["source_failures"][0]["category"] == "temporarily_unavailable"
 
 
 def _feedback_job(conn, run_id, requisition, title):
@@ -555,7 +658,7 @@ def test_discovery_agent_prioritizes_actionable_leads_under_backlog(
         VALUES (%s,%s,'Actionable opening','','agent:step:' || %s,%s)""",
         (run["id"], POSTING["url"], opening_step, opening))
 
-    discovery.run_search_agent(run["id"], [])
+    discovery.run_search_agent(run["id"])
     leads = calls["steps"][0]["leads"]
     assert len(leads) == 64
     assert any(lead["title"] == "Actionable opening" and lead["state"] == opening for lead in leads)
@@ -564,9 +667,9 @@ def test_discovery_agent_prioritizes_actionable_leads_under_backlog(
 def test_preferred_inspection_debits_initial_pages_and_keeps_general_budget(search_stack, monkeypatch, conn):
     urls = [f"https://example.com/jobs/{number}" for number in range(4)]
     run_id = enqueue_run(conn, "search")
-    receipt = {"id": "preferred:company", "company": "Example", "name": "Exa", "state": "ok", "seen": len(urls)}
-    receipts = []
-    discovery_leads.save_discovery(conn, run_id, receipts, receipt, [
+    step = {"step_id": "preferred:company", "name": "Exa", "seen": len(urls),
+            "payload": {"company": "Example", "urls": urls}}
+    discovery_leads.save_discovery(conn, run_id, step, [
         {"url": url, "title": "Opening", "highlight": ""} for url in urls
     ])
     assert conn.execute("SELECT seen FROM runs WHERE id=%s", (run_id,)).fetchone()["seen"] == len(urls)
@@ -577,12 +680,12 @@ def test_preferred_inspection_debits_initial_pages_and_keeps_general_budget(sear
         return {}
 
     monkeypatch.setattr(discovery_leads, "get_live_pages", get_pages)
-    discovery_leads.verify_web_leads(run_id, urls=urls, inspection_limit=3, company_receipt=receipt, receipts=receipts)
+    discovery_leads.verify_web_leads(run_id, inspection_limit=3, company_step_id=step["step_id"])
 
-    saved = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
+    saved, = conn.execute("SELECT step_id,name,seen,payload FROM run_steps WHERE run_id=%s", (run_id,)).fetchall()
     assert len(fetched) == 3
-    assert saved == [{**receipt, "inspected": 3}]
-    assert discovery_leads.remaining_inspections(saved, 32) == 32
+    assert saved == {**step, "payload": {**step["payload"], "inspected": 3}}
+    assert discovery_leads.remaining_inspections(conn, run_id, 32) == 32
     discovery_leads.verify_web_leads(run_id)
     assert len(fetched) == 3
     assert conn.execute("SELECT count(*) AS n FROM discovery_leads WHERE run_id=%s AND state='pending'",
@@ -728,7 +831,7 @@ def test_automatic_board_verification_resumes_from_pending_leads(search_stack, m
         worker.process_run(run)
 
     saved = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
-    assert any(receipt["id"] == "agent:done" for receipt in saved["sources"])
+    assert conn.execute("SELECT 1 FROM run_steps WHERE run_id=%s AND step_id='agent:done'", (run["id"],)).fetchone()
     assert conn.execute("SELECT count(*) AS count FROM discovery_leads WHERE run_id=%s AND state='pending'",
                         (run["id"],)).fetchone()["count"] == len(LEADS)
     monkeypatch.setattr(discovery_leads, "collect", collect)
@@ -746,11 +849,9 @@ def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(sea
     run = start_search(client, conn)
     barrier = Barrier(2, timeout=5)
     calls = []
-    previous = [
-        {"id": f"agent:step:{index:02}", "state": "ok",
-         "searches": [{"query": f"Previous search {index}", "domains": [], "seen": 0}]}
-        for index in range(8)
-    ]
+    for index in range(8):
+        screening_runs.save_run_step(conn, run["id"], f"agent:step:{index:02}", "Discovery agent",
+                                       payload={"searches": [{"query": f"Previous search {index}", "domains": [], "seen": 0}]})
 
     def search(query, *, open_web, **_):
         calls.append((query, open_web))
@@ -771,7 +872,6 @@ def test_discovery_checkpoints_concurrent_searches_and_keeps_partial_results(sea
     ]
     monkeypatch.setattr(discovery, "structured_model", lambda *_a, **_k: model)
     monkeypatch.setattr(exa, "search", search)
-    run = conn.execute("UPDATE runs SET sources=%s WHERE id=%s RETURNING *", (Jsonb(previous), run["id"])).fetchone()
     with pytest.raises(RuntimeError, match="Worker interrupted"):
         worker.process_run(run)
 
@@ -980,8 +1080,8 @@ def test_failed_follow_up_records_partial_crawl_and_keeps_verified_opening(searc
     states = {row["url"]: row["state"] for row in conn.execute(
         "SELECT url,state FROM discovery_leads WHERE run_id=%s", (run_id,))}
     assert states == {url: "verified", POSTING["url"]: "verified"}
-    sources = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
-    crawl = next(receipt for receipt in sources if receipt["id"] == "agent:pages")
+    crawl = conn.execute("SELECT state,error FROM run_steps WHERE run_id=%s AND step_id='agent:pages'",
+                         (run_id,)).fetchone()
     error = "Exa returned HTTP 429." if failure == "fetch" else "Request timed out."
     assert (crawl["state"], crawl["error"]) == ("partial", error)
 

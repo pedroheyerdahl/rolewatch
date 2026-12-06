@@ -92,7 +92,7 @@ def test_run_summary_backs_off_during_screening_wait_and_signals_new_results(api
 
     waiting = api_client.get("/api/runs/latest").json()
     assert waiting["watching"] and not waiting["polling"]
-    screening_runs.record_run_progress(conn, run_id, receipts=[])
+    screening_runs.record_run_progress(conn, run_id)
     assert api_client.get("/api/runs/latest").json()["inbox_revision"] == waiting["inbox_revision"]
 
     conn.execute("UPDATE assessments SET retry_at=now() WHERE run_id=%s", (run_id,))
@@ -148,8 +148,8 @@ def test_paused_screening_stays_in_history_and_can_resume_or_cancel(api_client, 
 
 def test_resuming_a_paused_run_with_no_remaining_assessments_closes_it(api_client, conn):
     run_id = enqueue_run(conn, "search")
-    conn.execute("""UPDATE runs SET state='paused', sources='[{"id":"board","state":"ok"}]'
-                    WHERE id=%s""", (run_id,))
+    conn.execute("UPDATE runs SET state='paused' WHERE id=%s", (run_id,))
+    screening_runs.save_run_step(conn, run_id, "board", "Board")
 
     response = api_client.put(f"/api/runs/{run_id}/screening", json={"paused": False})
     assert response.status_code == 200

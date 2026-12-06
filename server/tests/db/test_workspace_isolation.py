@@ -63,14 +63,15 @@ def test_jev_replays_the_selected_workspace(unmigrated_database, monkeypatch, ca
     if multiple:
         workspaces = {name: new_workspace(f"user_{name}") for name in ("selected", "other")}
         monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    capsys.readouterr()
     run_id = uuid4()
     for name, workspace_id in workspaces.items():
-        receipt = {"id": "board", "name": name, "title_triage_sample": {"decisions": {name: False}}}
+        sample = {"decisions": {name: False}}
         url = f"https://api.ashbyhq.com/posting-api/job-board/{name}"
         with store.bind_workspace(workspace_id), store.db() as conn:
             conn.execute("INSERT INTO sources(id,name,kind,url) VALUES ('board',%s,'ashby',%s)", (name, url))
-            conn.execute("INSERT INTO runs(id,kind,state,sources) VALUES (%s,'live','complete',%s)",
-                         (run_id, Jsonb([receipt])))
+            conn.execute("INSERT INTO runs(id,kind,state) VALUES (%s,'live','complete')", (run_id,))
+            screening_runs.save_run_step(conn, run_id, "board", name, payload={"title_triage_sample": sample})
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
     monkeypatch.setattr(jev, "compare_title_triage", lambda sample, _key, *, board, saved_postings: {
         "decisions": sample["decisions"], "url": board["url"],
@@ -429,24 +430,26 @@ def test_onboarding_uses_saved_profile_and_discovery_history(disposable_database
     def overview():
         return api.latest_run(include_onboarding=True)
 
-    def add_run(kind, state, sources=()):
+    def add_run(kind, state, steps=()):
         with store.db() as conn:
             run_id = store.enqueue_run(conn, kind)
             conn.execute("""
-                UPDATE runs SET state=%s,sources=%s,
+                UPDATE runs SET state=%s,
                     finished_at=CASE WHEN %s IN ('complete','partial','error') THEN now() END
                 WHERE id=%s
-            """, (state, Jsonb(list(sources)), state, run_id))
+            """, (state, state, run_id))
+            for step in steps:
+                screening_runs.save_run_step(conn, run_id, name=step["step_id"], **step)
 
     with store.bind_workspace(workspace_id):
         defaults = api.get_criteria()
         api.update_criteria(api.SearchCriteria(**{**defaults, 'residence': 'PT', 'salary_minimum': 60000, 'skills': ['Build production pipelines']}))
         api.update_profile(api.Profile(facts=[{'id': 'manual-python', 'text': 'Built production pipelines.'}], languages=[]))
-        checked = {'id': 'hn:jobs', 'state': 'ok', 'seen': 0}
-        failed = {'id': 'hn:jobs', 'state': 'error'}
-        bookkeeping = [{'id': 'agent:done', 'state': 'ok'}, {'id': 'agent:step:02', 'state': 'ok', 'inspected': 1}]
-        for state, sources in [('queued', []), ('error', [checked]), ('partial', [failed, *bookkeeping])]:
-            add_run('search', state, sources)
+        checked = {'step_id': 'hn:jobs'}
+        failed = {'step_id': 'hn:jobs', 'state': 'error'}
+        bookkeeping = [{'step_id': 'agent:done'}, {'step_id': 'agent:step:02', 'payload': {'inspected': 1}}]
+        for state, steps in [('queued', []), ('error', [checked]), ('partial', [failed, *bookkeeping])]:
+            add_run('search', state, steps)
             assert not overview()['onboarding']['search_completed']
         add_run('live', 'complete', [checked])
         assert not overview()['onboarding']['search_completed']
@@ -665,12 +668,95 @@ def test_final_attempt_does_not_block_other_workspaces(disposable_database, monk
             slow_turn.result(timeout=4)
 
 
+def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, monkeypatch, token):
+    from uuid import uuid4
+
+    from rolewatch import discovery, discovery_leads, exa, jobgether
+
+    run_id = uuid4()
+    pending = {"agent:step:00": "https://fixture.test/selected", "Open web recheck": "https://fixture.test/recheck"}
+    with monkeypatch.context() as v8:
+        v8.setattr(store, 'MIGRATIONS', store.MIGRATIONS[:1])
+        store.migrate()
+        alice, bob = (new_workspace(f'user_{name}') for name in ('alice', 'bob'))
+        steps = [
+            {'id': 'board', 'name': 'Board', 'state': 'partial', 'seen': 3,
+             'error': 'Read failed', 'category': 'temporarily_unavailable', 'triage_issue': 'account_lifetime',
+             'title_triage_sample': {'decisions': {'Engineer': False}}},
+            {'id': 'hn:jobs', 'name': 'Hacker News Jobs', 'state': 'ok', 'items': [42]},
+            {'id': 'jobgether:jobs', 'name': 'Jobgether', 'state': 'ok', 'offers': [{'title': 'Engineer'}]},
+            {'id': 'agent:step:00', 'name': 'Discovery agent', 'state': 'ok', 'inspected': 2,
+             'searches': [{'query': 'Engineer', 'domains': [], 'seen': 0}],
+             'decision_examples': [{'id': 'application:1', 'reason': None}], 'feedback_exhausted': True},
+            {'id': 'agent:pages', 'name': 'Employer verification', 'state': 'ok', 'inspected': 1,
+             'ats_redirects': {'https://jobs.lever.co/example/123': ['https://example.test/careers/123']}},
+            {'id': 'agent:done', 'name': 'Discovery agent', 'state': 'ok'},
+        ]
+        for workspace in (alice, bob):
+            with store.bind_workspace(workspace), store.db() as conn:
+                conn.execute("""INSERT INTO runs(id,kind,state,sources,seen,greenhouse_pay_reads)
+                    VALUES (%s,'search','running',%s,5,5)""", (run_id, Jsonb(steps if workspace == alice else [])))
+                if workspace == alice:
+                    conn.execute("""INSERT INTO sources(id,name,kind,url,watched)
+                        VALUES ('board','Board','lever','https://api.lever.co/v0/postings/example',true)""")
+                    for query, url in pending.items():
+                        conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
+                            VALUES (%s,%s,'Engineer','',%s,'pending')""", (run_id, url, query))
+
+    assert store.migrate() == 1
+    assert store.migrate() == 0
+
+    def already_checked(*_args, **_kwargs):
+        pytest.fail('Collection repeated a step saved before the upgrade')
+
+    monkeypatch.setenv('EXA_API_KEY', 'fixture')
+    monkeypatch.setattr(worker, 'collect', already_checked)
+    monkeypatch.setattr(discovery, 'hacker_news', already_checked)
+    monkeypatch.setattr(exa, 'search', already_checked)
+    monkeypatch.setattr(jobgether, 'candidates', already_checked)
+    monkeypatch.setattr(discovery, 'DISCOVERY_MAX_INSPECTIONS', 3)
+    inspected = []
+    monkeypatch.setattr(discovery_leads, 'get_live_pages', lambda urls: inspected.extend(urls) or dict.fromkeys(urls))
+    with store.bind_workspace(alice):
+        with store.db() as conn:
+            saved = conn.execute("""SELECT step_id,position,payload FROM run_steps
+                WHERE run_id=%s ORDER BY position""", (run_id,)).fetchall()
+            assert [row['step_id'] for row in saved] == [step['id'] for step in steps] + ['agent:rechecks']
+            assert [row['position'] for row in saved] == list(range(1, 8))
+            assert saved[0]['payload'] == {'title_triage_sample': steps[0]['title_triage_sample']}
+            assert saved[1]['payload'] == {'items': [42]}
+            assert saved[2]['payload'] == {'offers': steps[2]['offers']}
+            assert saved[3]['payload'] == {key: steps[3][key] for key in (
+                'inspected', 'searches', 'decision_examples', 'feedback_exhausted')}
+            assert saved[4]['payload'] == {'inspected': 3, 'ats_redirects': steps[4]['ats_redirects']}
+            screening_runs.recover_work(conn)
+        assert worker.work_once(None)
+        assert inspected == [pending['Open web recheck']]
+        with store.db() as conn:
+            assert conn.execute("SELECT greenhouse_pay_reads FROM runs WHERE id=%s", (run_id,)).fetchone() == {
+                'greenhouse_pay_reads': 5,
+            }
+            with pytest.raises(InsufficientPrivilege), conn.transaction():
+                conn.execute("""INSERT INTO run_steps(workspace_id,run_id,step_id,position,name,state)
+                    VALUES (%s,%s,'forged',1,'Forged','ok')""", (bob, run_id))
+    with TestClient(api.app) as client:
+        result, = client.get('/api/runs', headers=token()).json()
+        assert (result['phase'], result['seen'], result['source_checks']) == ('partial', 5, 7)
+        assert {issue['category'] for issue in result['source_failures']} == {'temporarily_unavailable', 'account_lifetime'}
+        assert client.get('/api/runs/latest', headers=token()).json()['latest']['source_failure_count'] == 2
+        other, = client.get('/api/runs', headers=token('user_bob', 'bob@example.test')).json()
+        assert other['id'] == result['id'] and other['source_checks'] == 0 and not other['source_failures']
+
+
 @pytest.fixture
-def old_workspaces(disposable_database):
+def old_workspaces(unmigrated_database, monkeypatch):
     """Build final-version source tables with the same columns in a different order."""
     from psycopg import sql
 
-    workspaces = {subject: new_workspace(subject) for subject in ('user_alice', 'user_bob', 'user_carol')}
+    with monkeypatch.context() as v8:
+        v8.setattr(store, 'MIGRATIONS', store.MIGRATIONS[:1])
+        store.migrate()
+        workspaces = {subject: new_workspace(subject) for subject in ('user_alice', 'user_bob', 'user_carol')}
     with store.db(control=True) as conn:
         tables = conn.execute("""
             SELECT table_name FROM information_schema.columns
@@ -769,10 +855,12 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
                 (workspace_id,day,provider,estimated_dollars,openai_estimated_dollars,reserved_dollars)
                 VALUES (%s,current_date,'openai',0.5,0.25,0.1)""", (workspace,))
 
-    assert store.migrate() == 1
+    assert store.migrate() == 2
     assert store.migrate() == 0
     with store.db(control=True) as conn:
-        assert conn.execute("SELECT version FROM rolewatch_control.schema_migrations").fetchall() == [{'version': 8}]
+        assert conn.execute("SELECT version FROM rolewatch_control.schema_migrations ORDER BY version").fetchall() == [
+            {'version': 8}, {'version': 9},
+        ]
         assert not conn.execute("SELECT nspname FROM pg_namespace WHERE nspname LIKE 'rw_%'").fetchall()
         assert conn.execute("SELECT count(*) AS n FROM decision_feedback WHERE id=7").fetchone()['n'] == 3
         assert conn.execute("SELECT count(*) AS n FROM application_events WHERE id=9").fetchone()['n'] == 3
@@ -833,5 +921,5 @@ def test_consolidation_requires_final_version_and_rolls_back_on_copy_failure(old
         for original in old_workspaces.values():
             assert conn.execute("SELECT to_regnamespace(%s) AS name", (f'rw_{original.hex}',)).fetchone()['name']
         conn.execute(sql.SQL("DELETE FROM {}").format(events))
-    assert store.migrate() == 1
+    assert store.migrate() == 2
     assert store.migrate() == 0

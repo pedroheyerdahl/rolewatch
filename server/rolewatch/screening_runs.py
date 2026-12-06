@@ -54,6 +54,7 @@ def cancel_run(conn, run_id):
         raise RunControlError("conflict", "This run has already finished.")
     conn.execute("""UPDATE runs SET cancelled_after_collection=(state IN ('screening','paused')),
                     state='cancelled',finished_at=now(),error=NULL WHERE id=%s""", (run_id,))
+    conn.execute("UPDATE run_steps SET state='cancelled' WHERE run_id=%s AND state='running'", (run_id,))
     cancelled = conn.execute("""UPDATE assessments SET state='cancelled',retry_at=NULL,budget_deferred=false,error=NULL
                                 WHERE run_id=%s AND state IN ('queued','running')""", (run_id,))
     if cancelled.rowcount:
@@ -229,7 +230,14 @@ def start_final_attempt(conn, task):
 
 
 def recover_work(conn):
-    runs = conn.execute("UPDATE runs SET state='queued' WHERE state='running'").rowcount
+    runs = conn.execute("""
+        WITH interrupted AS (
+            UPDATE runs SET state='queued' WHERE state='running' RETURNING id
+        ), failed_steps AS (
+            UPDATE run_steps s SET state='error' FROM interrupted r WHERE s.run_id=r.id AND s.state='running'
+        )
+        SELECT count(*) AS total FROM interrupted
+    """).fetchone()["total"]
     exhausted = "a.attempts >= %s AND a.state IN ('queued','running')"
     # Lock collected runs before changing their assessments, as cancellation and completion do.
     affected_runs = conn.execute(f"""SELECT id FROM runs WHERE state IN ('screening','paused') AND id IN (
@@ -255,17 +263,30 @@ def mark_inbox_changed(conn):
     conn.execute("UPDATE inbox_revision SET revision=revision+1")
 
 
-def record_run_progress(conn, run_id, *, receipts=None, seen=0, new_versions=0, inbox_changed=False):
-    """Save the latest source receipts and increment the run counters."""
-    conn.execute("""UPDATE runs SET sources=COALESCE(%s,sources), seen=seen+%s, new_versions=new_versions+%s
-                    WHERE id=%s""", (Jsonb(receipts) if receipts is not None else None, seen, new_versions, run_id))
+def save_run_step(conn, run_id, step_id, name, *, state="ok", stage=None, seen=0, error=None,
+                  category=None, triage_issue=None, stop=False, payload=None):
+    """Write a step while holding the run lock. Updates keep the original position."""
+    conn.execute("""INSERT INTO run_steps (run_id,step_id,name,state,stage,seen,error,category,triage_issue,stop,
+                                            payload,position)
+        SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,COALESCE(max(position),0)+1
+        FROM run_steps WHERE run_id=%s
+        ON CONFLICT (workspace_id,run_id,step_id) DO UPDATE
+        SET name=EXCLUDED.name, state=EXCLUDED.state, stage=EXCLUDED.stage, seen=EXCLUDED.seen,
+            error=EXCLUDED.error, category=EXCLUDED.category, triage_issue=EXCLUDED.triage_issue,
+            stop=EXCLUDED.stop, payload=EXCLUDED.payload""",
+        (run_id, step_id, name, state, stage, seen, error, category, triage_issue, stop, Jsonb(payload or {}), run_id))
+
+
+def record_run_progress(conn, run_id, *, seen=0, new_versions=0, inbox_changed=False):
+    conn.execute("UPDATE runs SET seen=seen+%s, new_versions=new_versions+%s WHERE id=%s",
+                 (seen, new_versions, run_id))
     if new_versions or inbox_changed:
         mark_inbox_changed(conn)
 
 
 def reserve_greenhouse_pay_read(conn, run_id, limit):
     check_run_cancelled(conn, run_id, lock=True)
-    # Count reads attempted before a restart even if the board receipt was not saved.
+    # Count attempted reads even if the board step was not saved.
     return conn.execute("""UPDATE runs SET greenhouse_pay_reads=greenhouse_pay_reads+1
         WHERE id=%s AND greenhouse_pay_reads < %s RETURNING id""", (run_id, limit)).fetchone() is not None
 
@@ -273,17 +294,20 @@ def reserve_greenhouse_pay_read(conn, run_id, limit):
 def refresh_discovery_seen(conn, run_id):
     conn.execute(
         """UPDATE runs SET
-           seen=(SELECT COALESCE(sum((x->>'seen')::int),0) FROM jsonb_array_elements(sources) x
-                 WHERE x->>'id' NOT LIKE 'agent:%%' AND x->>'id' NOT LIKE 'exa:%%' AND x->>'id' NOT LIKE 'preferred:%%'
-                   AND x->>'id' NOT IN ('hn:jobs','jobgether:jobs'))+
+           seen=(SELECT COALESCE(sum(s.seen),0) FROM run_steps s WHERE s.run_id=runs.id
+                   AND s.stage IS DISTINCT FROM 'screening'
+                   AND s.step_id NOT LIKE 'agent:%%' AND s.step_id NOT LIKE 'exa:%%'
+                   AND s.step_id NOT LIKE 'preferred:%%' AND s.step_id NOT IN ('hn:jobs','jobgether:jobs'))+
                 (SELECT count(*) FROM discovery_leads WHERE run_id=%s)
            WHERE id=%s""", (run_id, run_id),
     )
 
 
 def mark_run_failed(conn, run_id):
-    conn.execute("UPDATE runs SET state='error', error='Run could not finish', finished_at=now() "
-                 "WHERE id=%s AND state<>'cancelled'", (run_id,))
+    failed = conn.execute("""UPDATE runs SET state='error',error='Run could not finish',finished_at=now()
+        WHERE id=%s AND state<>'cancelled'""", (run_id,)).rowcount
+    if failed:
+        conn.execute("UPDATE run_steps SET state='error' WHERE run_id=%s AND state='running'", (run_id,))
 
 
 RESCREEN_JOBS = f"FROM jobs j WHERE {CANONICAL_JOB} AND {OPEN} AND {NOT_BLOCKED}"
@@ -347,7 +371,7 @@ def _rescreen_question_jobs(conn, profile, fact_id):
 
 def settle_run(conn, run_id, *, collected=False):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
-    row = conn.execute("SELECT kind,sources,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
+    row = conn.execute("SELECT kind,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     # A run interrupted during collection is queued again. Its assessments must not close it.
     if not row or row["state"] == "cancelled" or not (collected or row["state"] in ("screening", "paused")):
         return
@@ -356,14 +380,18 @@ def settle_run(conn, run_id, *, collected=False):
     ).fetchone()
     if pending and row["state"] == "paused":
         return
-    failures = any(x.get("state") in ("error", "partial") for x in row["sources"])
-    if row["kind"] != "rescreen" and not row["sources"]:
-        failures = not conn.execute(
-            """SELECT 1 FROM discovery_leads WHERE run_id=%s AND query=%s
-               AND state IN ('verified','known','not_listed') LIMIT 1""",
-            (run_id, TRACKED_BOARD_RECHECK),
-        ).fetchone()
+    failures = False
     if row["kind"] != "rescreen":
+        steps = conn.execute("""SELECT count(*) AS total,
+            count(*) FILTER (WHERE state IN ('error','partial')) AS failures
+            FROM run_steps WHERE run_id=%s""", (run_id,)).fetchone()
+        failures = bool(steps["failures"])
+        if not steps["total"]:
+            failures = not conn.execute(
+                """SELECT 1 FROM discovery_leads WHERE run_id=%s AND query=%s
+                   AND state IN ('verified','known','not_listed') LIMIT 1""",
+                (run_id, TRACKED_BOARD_RECHECK),
+            ).fetchone()
         failures |= bool(conn.execute(
             """SELECT 1 FROM discovery_leads WHERE run_id=%s
                AND state='board_unavailable' LIMIT 1""",
@@ -389,11 +417,13 @@ def _lock_assessment_run(conn, task):
 
 
 def _record_screening_issue(conn, run_id, category):
-    receipt = {"id": f"screening:{category}", "name": "Screening follow-up", "stage": "screening",
-               "state": "partial", "category": category}
-    conn.execute("""UPDATE runs SET sources=sources || %s
-                    WHERE id=%s AND state IN ('screening','paused') AND NOT sources @> %s""",
-                 (Jsonb([receipt]), run_id, Jsonb([{"id": receipt["id"]}])))
+    step_id = f"screening:{category}"
+    if conn.execute("""SELECT 1 FROM runs r WHERE r.id=%s AND r.kind<>'rescreen'
+        AND r.state IN ('screening','paused')
+        AND NOT EXISTS (SELECT FROM run_steps WHERE run_id=r.id AND step_id=%s)""",
+        (run_id, step_id)).fetchone():
+        save_run_step(conn, run_id, step_id, "Screening follow-up", state="partial",
+                      stage="screening", category=category)
 
 
 def record_assessment_result(conn, task, data, *, issues=()):

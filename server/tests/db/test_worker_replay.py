@@ -84,9 +84,8 @@ def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monk
     workspace, _ = store.provision_workspace("user_worker_replay", "worker-replay@example.test")
     with store.bind_workspace(workspace), store.db() as conn:
         source = store.add_source(conn, "Example", "lever", "https://api.lever.co/v0/postings/example")
-        receipts = [{"id": source["id"], "state": "ok", "seen": 0, "error": None}]
         run_id = store.enqueue_run(conn, "search")
-        conn.execute("UPDATE runs SET sources=%s WHERE id=%s", (Jsonb(receipts), run_id))
+        screening_runs.save_run_step(conn, run_id, source["id"], source["name"])
     collecting, finish_collection = Event(), Event()
     process_run = worker.process_run
     reads = []
@@ -124,8 +123,10 @@ def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monk
         finally:
             finish_collection.set()
     with store.bind_workspace(workspace), store.db() as conn:
-        run = conn.execute("SELECT state,sources FROM runs WHERE id=%s", (run_id,)).fetchone()
-        assert run == {"state": "complete", "sources": receipts}
+        assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone() == {"state": "complete"}
+        assert conn.execute("SELECT step_id,state,seen,error FROM run_steps WHERE run_id=%s", (run_id,)).fetchall() == [
+            {"step_id": source["id"], "state": "ok", "seen": 0, "error": None},
+        ]
     assert turns.call_count == 2
     collect.assert_not_called()
     assert {row["workspace"] for row in reads} == {str(workspace)}
@@ -701,9 +702,10 @@ def test_board_batch_replay_keeps_committed_progress_and_closes_only_after_full_
         assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (store.posting_id(old),)).fetchone() == {
             "on_board": True,
         }
-        assert conn.execute("SELECT sources,seen,new_versions FROM runs WHERE id=%s", (run_id,)).fetchone() == {
-            "sources": [], "seen": 0, "new_versions": 1,
+        assert conn.execute("SELECT seen,new_versions FROM runs WHERE id=%s", (run_id,)).fetchone() == {
+            "seen": 0, "new_versions": 1,
         }
+        assert not conn.execute("SELECT 1 FROM run_steps WHERE run_id=%s", (run_id,)).fetchone()
         screening_runs.recover_work(conn)
         run = screening_runs.claim_run(conn)
     worker.source_run(run)
@@ -711,6 +713,6 @@ def test_board_batch_replay_keeps_committed_progress_and_closes_only_after_full_
         assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (store.posting_id(old),)).fetchone() == {
             "on_board": False,
         }
-        progress = conn.execute("SELECT sources,seen,new_versions FROM runs WHERE id=%s", (run_id,)).fetchone()
+        progress = conn.execute("SELECT seen,new_versions FROM runs WHERE id=%s", (run_id,)).fetchone()
         assert (progress["seen"], progress["new_versions"]) == (2, 2)
-        assert progress["sources"][0]["state"] == "ok"
+        assert conn.execute("SELECT state FROM run_steps WHERE run_id=%s", (run_id,)).fetchall() == [{"state": "ok"}]

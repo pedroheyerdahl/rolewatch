@@ -106,8 +106,9 @@ def test_recovery_fails_only_the_exhausted_assessment(conn, profile, legacy_queu
     for index in range(screening_runs.CONCURRENT_ASSESSMENTS):
         posting = {**POSTING, "key": f"fixture:{index}", "url": f"https://example.test/jobs/{index}"}
         assert version_posting(conn, posting, profile, other_run if index else failed_run)
-    conn.execute("""UPDATE runs SET sources='[{"state":"ok"}]',created_at=now()-interval '1 minute' WHERE id=%s""",
+    conn.execute("UPDATE runs SET created_at=now()-interval '1 minute' WHERE id=%s",
                  (failed_run,))
+    screening_runs.save_run_step(conn, failed_run, "board", "Board")
     screening_runs.settle_run(conn, failed_run, collected=True)
 
     for attempt in range(1, screening_runs.MAX_ATTEMPTS):
@@ -1028,11 +1029,10 @@ def test_status_events_are_recorded_only_for_a_change_to_a_known_job(conn):
 def test_settle_run_waits_for_assessments_and_reports_collection_failures(
     conn, profile, state, source_states, pending, expected,
 ):
-    from psycopg.types.json import Jsonb
-
     run_id = enqueue_run(conn, "search")
-    conn.execute("UPDATE runs SET state=%s,sources=%s WHERE id=%s",
-                 (state, Jsonb([{"state": state} for state in source_states]), run_id))
+    conn.execute("UPDATE runs SET state=%s WHERE id=%s", (state, run_id))
+    for index, source_state in enumerate(source_states):
+        screening_runs.save_run_step(conn, run_id, f"board:{index}", "Board", state=source_state)
     if pending:
         assert version_posting(conn, POSTING, profile, run_id)
     screening_runs.settle_run(conn, run_id)
@@ -1227,7 +1227,8 @@ def test_failed_board_read_preserves_unseen_postings(search_stack, monkeypatch, 
     run_id = run["id"]
     run = conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone()
     assert run["seen"] == int(rate_limited)
-    assert run["sources"][0]["state"] == ("error" if failed_read == "listing" else "partial")
+    step, = conn.execute("SELECT state FROM run_steps WHERE run_id=%s", (run_id,)).fetchall()
+    assert step["state"] == ("error" if failed_read == "listing" else "partial")
     assert listing_checks == (2 if rate_limited else 1)
     assert client.get(f"/api/jobs/{posting_id(old)}").json()["has_live_source"]
     assert client.get(f"/api/jobs/{posting_id(closed)}").json()["has_live_source"] is (failed_read == "listing")
@@ -1361,11 +1362,11 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     client, _ = search_stack
     assert not client.get(f"/api/jobs/{posting_id(old)}").json()["posting_status"]
     assert triage_calls == [{"0": "Compliance Lead", "1": "Senior Specialist", "2": "Staff AI Engineer"}]
-    receipts = [conn.execute("SELECT sources FROM runs WHERE id=%s", (run,)).fetchone()["sources"][0] for run in runs]
-    assert receipts[0]["title_triage_sample"]["decisions"] == {
+    payloads = [conn.execute("SELECT payload FROM run_steps WHERE run_id=%s", (run,)).fetchone()["payload"] for run in runs]
+    assert payloads[0]["title_triage_sample"]["decisions"] == {
         "Compliance Lead": True, "Senior Specialist": False, "Staff AI Engineer": False,
     }
-    assert "title_triage_sample" not in receipts[1]
+    assert "title_triage_sample" not in payloads[1]
     assert {row["title"] for row in conn.execute("SELECT title FROM jobs")} == set(listing.values())
     assert conn.execute("SELECT used FROM screening_usage").fetchone() == {"used": 1}
 

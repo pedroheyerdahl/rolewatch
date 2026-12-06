@@ -85,8 +85,9 @@ def test_expired_schedule_does_not_intercept_a_manual_search_after_restart(conn,
 def test_cancelled_search_only_counts_as_the_days_search_after_collection(conn, api_client, scheduled, slot, state, next_kind):
     run_id = store.enqueue_run(conn, "search", created_at=slot - timedelta(minutes=5))
     if state != "queued":
-        conn.execute("""UPDATE runs SET state=%s,collection_started_at=created_at,
-                        sources='[{"id":"hn:jobs"},{"id":"agent:done"}]' WHERE id=%s""", (state, run_id))
+        conn.execute("UPDATE runs SET state=%s,collection_started_at=created_at WHERE id=%s", (state, run_id))
+        screening_runs.save_run_step(conn, run_id, "hn:jobs", "Hacker News Jobs")
+        screening_runs.save_run_step(conn, run_id, "agent:done", "Discovery agent")
     assert api_client.post(f"/api/runs/{run_id}/cancel").status_code == 200
     assert scheduled(now=slot)
     assert conn.execute("SELECT kind FROM runs WHERE state='queued'").fetchall() == [{"kind": next_kind}]
