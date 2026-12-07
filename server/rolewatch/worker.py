@@ -19,11 +19,11 @@ from psycopg.types.json import Jsonb
 from . import graph, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
-from .config import SEARCH_MODEL, admin_subject, model_configured, pilot_enabled, validate_pilot_limits
+from .config import SEARCH_MODEL, admin_subject, jev_api_key, model_configured, pilot_enabled, screening_engine, validate_pilot_limits
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
-from .graph import build_graph, screening_call_guard, screening_result, triage_titles
+from .graph import ScreeningAttempt, build_graph, screening_call_guard, screening_result, triage_titles
 from .invitation_email import send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .preferred import search_companies as search_preferred_companies
@@ -313,14 +313,21 @@ def process_run(run):
 
 
 def process_assessment(task, graph):
-    output = graph.invoke({"input": task["input"]})
+    state = {"input": task["input"]}
+    if (saved := task.get("result")) and saved.get("screening_completion_pending"):
+        state["early_card"] = saved
+    attempt = ScreeningAttempt(
+        jev_checkpoint=task["input"].get("jev_checkpoint"),
+        save_jev_checkpoint=partial(screening_runs.save_jev_checkpoint, task),
+    )
+    output = graph.invoke(state, context=attempt)
     data = screening_result(output)
     for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
         if key in output:
             data[key] = output[key]
     with db() as conn:
         screening_runs.record_assessment_result(
-            conn, task, data, issues=output.get("screening_issues", ()),
+            conn, task, data, issues=output.get("screening_issues", ()), deferral=output.get("screening_deferral"),
         )
 
 
@@ -453,7 +460,7 @@ def maintenance_tick():
                 event("worker_recovered", recovered_assessments=count)
 
     with db(control=True) as conn:
-        screening_runs.release_screening_allowance(conn)
+        screening_runs.release_screening_deferrals(conn)
         heartbeats = conn.execute("""
             WITH due AS (
                 SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL
@@ -581,6 +588,8 @@ def worker_loop(worker_id, runs, assessments, invite_admin):
 def main():
     if not model_configured():
         raise SystemExit("Set OPENAI_API_KEY to start the Rolewatch worker.")
+    if screening_engine() == "jev" and not jev_api_key():
+        raise SystemExit("Set AI_GATEWAY_API_KEY to start the Rolewatch worker in Jev mode.")
     local = not pilot_enabled()
     if not local:
         validate_pilot_limits()

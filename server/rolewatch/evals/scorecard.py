@@ -63,8 +63,9 @@ def compare_replays(baseline, candidate, *, summarize=None):
         changed = []
         if status == "comparable":
             paired.append(case_id)
-            fields = (before.keys() | after.keys()) - MEASUREMENT_FIELDS - {"path", "failed_checks"}
-            fields |= (before.keys() & after.keys()) & {"path", "failed_checks"}
+            optional = {"path", "failed_checks", "screening_features"}
+            fields = (before.keys() | after.keys()) - MEASUREMENT_FIELDS - optional
+            fields |= (before.keys() & after.keys()) & optional
             changed = sorted(field for field in fields if before.get(field) != after.get(field))
         items.append({"version": case_id, "status": status, "changed_fields": changed,
                       "baseline_outcome": before.get("current") if before else None,
@@ -211,9 +212,13 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
     same_cost = saved.get("cost", {}).get("usd_per_item") == report.get("cost", {}).get("usd_per_item")
     same_latency = (saved.get("latency", {}).get("item", {}).get("p95_ms")
                     == report.get("latency", {}).get("item", {}).get("p95_ms"))
+    routes = [arm.get("route") for arm in (previous_header, header)]
+    if header["target"] == "screening":
+        routes = ["luna" if route == "screening" else route for route in routes]
     neutral = (not comparison["changed_cases"] and same_cost and same_latency
+               and routes[0] == routes[1]
                and all(header.get(field) == previous_header.get(field)
-                       for field in ("route", "policy", "step_digests", "models")))
+                       for field in ("policy", "step_digests", "models")))
     if neutral and evidence is None:
         return {"verdict": "neutral", "component_verdict": "neutral"}
 
@@ -237,7 +242,7 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
         before, after, thresholds, case_count=len(pairs), new_challenge_failure=challenge_failure,
     )
     verdict = component
-    if header["target"] in ("screening", "screening_jev"):
+    if header["target"] == "screening":
         verdict = "inconclusive"
         if evidence is not None:
             # The adjudicated cohort is a separate denominator from the fixture panel.

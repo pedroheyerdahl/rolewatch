@@ -382,8 +382,7 @@ This table lists the decisions above that `main` does not implement yet. A row i
 
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
-| Each step can change engine through its own setting | 4 | Jev is reachable only through separate comparison commands, and generative steps accept OpenAI models only | [3a](ai-workflow-rollout/3a-screening-route.md) for screening, then each experiment for its step |
-| The graph is the whole screening route, and the route stays out of the version key | 5.5 | Open in PR #275 with the composition in the worker | [3a](ai-workflow-rollout/3a-screening-route.md) |
+| Each step can change engine through its own setting | 4 | Posting screening has an engine setting. Other generative steps accept OpenAI models only. | Each experiment for its step |
 | Fresh screening sample and challenge set | 7.4 | Not built | [3b](ai-workflow-rollout/3b-screening-sample.md) |
 | Title triage target, batch cap, usage recorded | 5.1 | One uncapped call per board, usage discarded | [3c](ai-workflow-rollout/3c-title-triage.md) |
 | Planner targets, empty step on a bad reply | 5.2 | A refusal can fail the run | [3d](ai-workflow-rollout/3d-discovery.md) |

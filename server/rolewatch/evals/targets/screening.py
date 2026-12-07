@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from psycopg import sql
 
 from ... import graph
-from ...config import exa_configured
+from ...config import exa_configured, screening_engine
 from ...queues import CANONICAL_JOB
 from ...store import APPLIED_STATUSES, POLICY, bind_workspace, db, digest, profile_data, replay_workspace_id
 from ..scorecard import VISIBLE_OUTCOMES
@@ -143,9 +143,16 @@ def fixture_score(item):
 GRAPH_STEPS = ("screening_assessment", "pay_confirmation", "preference_confirmation",
                "requirement_confirmation", "qualification_confirmation")
 RESEARCH_STEPS = ("eligibility_research", "eligibility_followup")
+JEV_STEPS = ("early_exclusion", "early_exclusion_location_confirmation")
 
 
-def screening_cases(args, *, engine="live"):
+def cases(args):
+    if args.baseline_report is not None and not args.dataset:
+        if not any(item.get("input_digest") and item.get("current") in OUTCOMES
+                   for item in args.baseline_report["items"]):
+            raise ValueError("No usable baseline cases. Generate a fresh baseline report with at least one complete result.")
+    recorded_route = getattr(args, "recorded_route", None)
+    route = screening_engine(default="luna" if recorded_route in (None, "screening") else recorded_route)
     workspace = None
     if args.dataset:
         if args.current_brief or args.workspace is not None:
@@ -153,8 +160,6 @@ def screening_cases(args, *, engine="live"):
         panel, rows = fixture_panel(args.dataset)
         profile = None
     else:
-        if engine == "jev":
-            raise ValueError("screening_jev requires --dataset.")
         workspace = replay_workspace_id(args.workspace)
         with bind_workspace(workspace), db() as conn:
             rows = conn.execute(REPLAY_ROWS).fetchall()
@@ -163,14 +168,13 @@ def screening_cases(args, *, engine="live"):
             raise ValueError("No labeled decisions have a comparable screening.")
         panel = None
 
-    if engine == "jev":
-        steps, providers, compiled = ("early_exclusion",), ("jev",), None
-    else:
-        allow_research = panel is None
-        research = allow_research and exa_configured()
-        steps = (*GRAPH_STEPS, *RESEARCH_STEPS) if allow_research else GRAPH_STEPS
-        providers = ("openai", "exa") if research else ("openai",)
-        compiled = graph.build_graph(allow_research=allow_research)
+    allow_research = panel is None
+    steps = (*GRAPH_STEPS, *RESEARCH_STEPS) if allow_research else GRAPH_STEPS
+    providers = ("openai", "exa") if allow_research and exa_configured() else ("openai",)
+    if route == "jev":
+        steps = (*JEV_STEPS, *steps)
+        providers = ("jev", *providers)
+    compiled = graph.build_graph(allow_research=allow_research)
     for row in rows:
         envelope = row["input"]
         posting = envelope["posting"]
@@ -180,22 +184,15 @@ def screening_cases(args, *, engine="live"):
                "group": row.get("group") or posting.get("company") or row["version"],
                "split": row.get("split") or ("development" if panel else "history"),
                "expected": row.get("expected"), "panel": panel, "steps": steps, "providers": providers,
-               "compiled": compiled, "workspace": workspace, "policy": POLICY, "report_fields": report_fields(row)}
-
-
-def cases(args):
-    if args.baseline_report is not None and not args.dataset:
-        if not any(item.get("input_digest") and item.get("current") in OUTCOMES
-                   for item in args.baseline_report["items"]):
-            raise ValueError("No usable baseline cases. Generate a fresh baseline report with at least one complete result.")
-    return screening_cases(args)
+               "compiled": compiled, "workspace": workspace, "policy": POLICY, "route": route,
+               "report_fields": report_fields(row)}
 
 
 def run(case):
     envelope = _restore_archived_pay(case["input"], saved_profile=case.get("profile_is_historical", True))
     workspace = case.get("workspace")
     with bind_workspace(workspace) if workspace is not None else nullcontext():
-        return case["compiled"].invoke({"input": envelope})
+        return case["compiled"].invoke({"input": envelope, "screening_route": case.get("route") or screening_engine()})
 
 
 def report_fields(case):
@@ -213,6 +210,13 @@ def score(case, output):
     elif not decision or decision.get("outcome") not in OUTCOMES:
         status = "unavailable"
     item.update(status=status, current=decision["outcome"] if status == "ok" else "unavailable")
+    if status == "ok":
+        card = output["result"]
+        item["screening_features"] = {
+            "recommended": (card["outcome"] in ("strong", "plausible") and card.get("location_scope") != "excluded"
+                            and card.get("primary_work") == "target" and card.get("requirements_fit") in ("met", "gaps")),
+            "profile_question": card.get("profile_question"),
+        }
     if case.get("expected") is not None:
         item["failed_checks"] = fixture_score({**item, "expected": case["expected"]}) or {}
     return item

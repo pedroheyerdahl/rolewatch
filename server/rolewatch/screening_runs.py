@@ -1,24 +1,26 @@
 """Persist search-run and screening transitions for the request and worker paths."""
 from concurrent.futures import CancelledError
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject
+from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject, screening_engine
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, NOT_BLOCKED, OPEN, QUESTION_FACT_ID
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
                     db, enqueue_run, profile_data, save_profile, screening_profile, version_posting, workspace_blocked)
-from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
+from .telemetry import ERROR_DETAIL_LIMIT, EXA_QUOTA_ERROR, JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason
 
 MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=30)
 # Assessments wait on the model, so a few run at once.
 CONCURRENT_ASSESSMENTS = 4
 RECHECK = """EXISTS (SELECT FROM assessments prior
-    WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version AND prior.result IS NOT NULL)"""
+    WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version
+      AND prior.result IS NOT NULL AND prior.result->>'screening_completion_pending' IS DISTINCT FROM 'true')"""
 ACTIONABLE_ASSESSMENT = f"""{CANONICAL_JOB} AND j.current_version=a.version AND j.status='Not applied yet'
     AND EXISTS (SELECT FROM job_sources s WHERE s.workspace_id=j.workspace_id AND s.job_id=j.id AND s.on_board)"""
 
@@ -244,20 +246,24 @@ def _screening_limits():
             "admin_limit": max(DAILY_SCREENING_CALLS, admin_screening_call_limit() or 0)}
 
 
-def release_screening_allowance(conn):
+def release_screening_deferrals(conn):
+    inactive_provider_reasons = ["account_jev", "shared_jev"] if screening_engine() == "luna" else []
     conn.execute(f"""
         WITH ready AS (
             SELECT a.workspace_id,a.version FROM assessments a
             JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
             WHERE w.blocked_at IS NULL AND a.state='queued' AND a.budget_deferred
-              AND a.retry_at>now() AND a.error=%(deferred_reason)s
-              AND COALESCE((SELECT used FROM screening_usage s WHERE s.workspace_id=w.id AND s.day={SCREENING_DAY}),0)
-                  < {SCREENING_CALL_LIMIT}
+              AND a.retry_at>now()
+              AND (a.error=ANY(%(inactive_provider_reasons)s) OR (
+                  a.error=%(deferred_reason)s
+                  AND COALESCE((SELECT used FROM screening_usage s WHERE s.workspace_id=w.id AND s.day={SCREENING_DAY}),0)
+                      < {SCREENING_CALL_LIMIT}
+              ))
             FOR UPDATE OF a SKIP LOCKED
         )
         UPDATE assessments a SET retry_at=NULL,budget_deferred=false,error=NULL
         FROM ready r WHERE (a.workspace_id,a.version)=(r.workspace_id,r.version)
-    """, _screening_limits() | {"deferred_reason": ACCOUNT_SCREENING})
+    """, _screening_limits() | {"deferred_reason": ACCOUNT_SCREENING, "inactive_provider_reasons": inactive_provider_reasons})
 
 
 def screening_call_limit(conn) -> int:
@@ -277,10 +283,10 @@ def reserve_screening_usage(conn):
     """, (screening_call_limit(conn),)).fetchone() is not None
 
 
-def reserve_screening_call(task=None, *, run_id=None):
+def reserve_screening_call(task=None, *, run_id=None, conn=None):
     check_worker_stopping()
     # Reserve both allowances before calling the provider. A failed reservation rolls back both.
-    with db() as conn:
+    with (db() if conn is None else nullcontext(conn)) as conn:
         if run_id is not None:
             check_run_cancelled(conn, run_id, lock=True)
         recheck_run_id = task["run_id"] if task and task["recheck"] else None
@@ -319,6 +325,14 @@ def _assessment_claim_valid(conn, task):
 def check_assessment_claim(conn, task):
     if not _assessment_claim_valid(conn, task):
         raise CancelledError
+
+
+def save_jev_checkpoint(task, checkpoint):
+    # Commit retained Jev progress before Luna begins, without publishing a result.
+    with db() as conn:
+        check_assessment_claim(conn, task)
+        conn.execute("UPDATE assessments SET input=jsonb_set(input,'{jev_checkpoint}',%s) WHERE version=%s",
+                     (Jsonb(checkpoint), task["version"]))
 
 
 def start_final_attempt(conn, task):
@@ -497,7 +511,25 @@ def _record_screening_issue(conn, run_id, category):
                       stage="screening", category=category)
 
 
-def record_assessment_result(conn, task, data, *, issues=()):
+def _defer_assessment(conn, task, reason, *, retry_at=None, data=None):
+    changed = conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
+                              attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s,result=COALESCE(%s,result)
+                              WHERE version=%s AND state='running'""",
+                           (reason, retry_at, retry_at is not None, Jsonb(data) if data is not None else None,
+                            task["version"])).rowcount
+    if changed and reason == RUN_RECHECKS:
+        # Obsolete assessments can be discarded immediately without spending a call.
+        conn.execute(f"""UPDATE assessments a SET error=%s,retry_at=%s,budget_deferred=true
+                        FROM jobs j
+                        WHERE a.job_id=j.id AND a.run_id=%s AND a.state='queued'
+                          AND {RECHECK} AND {ACTIONABLE_ASSESSMENT}
+                          AND (a.retry_at IS NULL OR a.retry_at<=now()
+                               OR (NOT a.budget_deferred AND a.retry_at<%s))""",
+                     (reason, retry_at, task["run_id"], retry_at))
+    return changed
+
+
+def record_assessment_result(conn, task, data, *, issues=(), deferral=None):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
     question = data.get("profile_question") if data["outcome"] == "needs_review" else None
@@ -507,14 +539,19 @@ def record_assessment_result(conn, task, data, *, issues=()):
         return
     if blocked:
         raise WorkspaceBlocked
-    changed = conn.execute("""UPDATE assessments SET state='complete',worker_id=NULL,claim_id=NULL,
-                              lease_expires_at=NULL,error=NULL,result=%s
-                              WHERE version=%s AND state='running'""", (Jsonb(data), task["version"])).rowcount
+    if deferral:
+        changed = _defer_assessment(conn, task, deferral.reason, retry_at=deferral.retry_at, data=data)
+    else:
+        changed = conn.execute("""UPDATE assessments SET state='complete',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,
+                                  result=%s,error=NULL,retry_at=NULL,budget_deferred=false
+                                  WHERE version=%s AND state='running'""", (Jsonb(data), task["version"])).rowcount
     if changed and question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
         _rescreen_question_jobs(conn, profile, question["fact_id"])
     if changed and task["run_id"]:
-        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, LIFETIME_BUDGET_ERROR}.intersection(issues)):
+        for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR}.intersection(issues)):
             _record_screening_issue(conn, task["run_id"], category)
+        if JEV_QUOTA_ERROR in issues:
+            _pause_for_billing(conn, task["run_id"], JEV_QUOTA_ERROR)
         settle_run(conn, task["run_id"])
     if changed:
         mark_inbox_changed(conn)
@@ -539,6 +576,13 @@ def prepare_assessment(conn, task):
     return False
 
 
+def _pause_for_billing(conn, run_id, reason):
+    return conn.execute("""UPDATE runs SET state='paused',error=%s
+        WHERE id=%s AND state IN ('screening','paused')
+          AND EXISTS (SELECT FROM assessments WHERE run_id=%s AND state IN ('queued','running'))
+        """, (reason, run_id, run_id)).rowcount
+
+
 def record_assessment_failure(conn, task, exc):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
@@ -547,30 +591,14 @@ def record_assessment_failure(conn, task, exc):
     if blocked:
         exc = WorkspaceBlocked()
     reason = failure_reason(exc)
-    if task['run_id'] and reason == OPENAI_QUOTA_ERROR:
-        paused = conn.execute("""UPDATE runs SET state='paused',error=%s
-            WHERE id=%s AND state IN ('screening','paused')
-              AND EXISTS (SELECT FROM assessments WHERE version=%s AND state='running')""",
-                              (OPENAI_QUOTA_ERROR, task['run_id'], task['version'])).rowcount
-        if paused:
-            conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,attempts=attempts-1,error=NULL
-                            WHERE version=%s""", (task['version'],))
-            return
+    if (task["run_id"] and reason in (OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR)
+            and _pause_for_billing(conn, task["run_id"], reason)):
+        _defer_assessment(conn, task, None)
+        return
     budget_deferred = isinstance(exc, PaidUsageLimit) and exc.work_deferred
     if budget_deferred or isinstance(exc, WorkspaceBlocked):
-        retry_at = exc.retry_at if budget_deferred else None
-        conn.execute("""UPDATE assessments SET state='queued',worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,attempts=attempts-1,error=%s,retry_at=%s,budget_deferred=%s
-                        WHERE version=%s AND state='running'""",
-                     (exc.reason if budget_deferred else str(exc), retry_at, budget_deferred, task["version"]))
-        if budget_deferred and exc.reason == RUN_RECHECKS:
-            # Obsolete assessments can be discarded immediately without spending a call.
-            conn.execute(f"""UPDATE assessments a SET error=%s,retry_at=%s,budget_deferred=true
-                            FROM jobs j
-                            WHERE a.job_id=j.id AND a.run_id=%s AND a.state='queued'
-                              AND {RECHECK} AND {ACTIONABLE_ASSESSMENT}
-                              AND (a.retry_at IS NULL OR a.retry_at<=now()
-                                   OR (NOT a.budget_deferred AND a.retry_at<%s))""",
-                         (RUN_RECHECKS, retry_at, task["run_id"], retry_at))
+        _defer_assessment(conn, task, exc.reason if budget_deferred else str(exc),
+                          retry_at=exc.retry_at if budget_deferred else None)
         return
     pending_reservation = isinstance(exc, PaidUsageLimit) and exc.reason == LIFETIME_RESERVATION_PENDING
     retry = task["attempt"] < MAX_ATTEMPTS and (pending_reservation or not isinstance(exc, PaidUsageLimit))

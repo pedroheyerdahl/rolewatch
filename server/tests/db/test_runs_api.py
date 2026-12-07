@@ -277,7 +277,8 @@ def test_failed_inbox_update_can_be_retried_without_saving_preferences(api_clien
     assert (run["phase"], run["pending_assessments"], run["error"]) == ("screening", 1, None)
 
 
-def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_client, conn, monkeypatch):
+@pytest.mark.parametrize("preliminary", [False, True], ids=["complete", "jev-pending"])
+def test_cancelling_an_older_rescreen_keeps_the_previous_result(api_client, conn, monkeypatch, preliminary):
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
     criteria = {"residence": "BR", "salary_minimum": 90000, "skills": ["Build data platforms"]}
     assert api_client.put("/api/criteria", json=criteria).status_code == 200
@@ -285,8 +286,12 @@ def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_clie
     assert version_posting(conn, POSTING, profile_data(conn), initial_run)
     job_id = digest(POSTING["key"])[:24]
     record_presence(conn, "cancel-fixture", [job_id])
-    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
-                    WHERE run_id=%s""", (initial_run,))
+    outcome = "needs_review" if preliminary else "strong"
+    conn.execute("""UPDATE assessments SET state=%s,result=%s,
+                    retry_at=CASE WHEN %s THEN now()+interval '1 day' END
+                    WHERE run_id=%s""",
+                 ("queued" if preliminary else "complete",
+                  Jsonb({"outcome": outcome, "screening_completion_pending": preliminary}), preliminary, initial_run))
     conn.execute("UPDATE runs SET state='complete',created_at=now()-interval '1 day' WHERE id=%s", (initial_run,))
 
     # A search with the restored preferences reuses the older match.
@@ -297,11 +302,15 @@ def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_clie
     screening_runs.settle_run(conn, exclusion_run)
     assert api_client.put("/api/criteria", json=criteria).status_code == 200
     assert process_next(None)
-    assert api_client.get(f"/api/jobs/{job_id}").json()["outcome"] == "strong"
+    assert api_client.get(f"/api/jobs/{job_id}").json()["outcome"] == outcome
     assert api_client.put("/api/criteria", json={**criteria, "skills": ["Design data platforms"]}).status_code == 200
     assert process_next(None)
     rescreen, = [run for run in api_client.get("/api/runs").json() if run["phase"] == "screening"]
     rescreen_id = rescreen["id"]
+    if preliminary:
+        conn.execute("UPDATE assessments SET state='superseded' WHERE run_id=%s", (initial_run,))
+        jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+        assert [(job["outcome"], job["previous_assessment"]) for job in jobs] == [(outcome, True)]
     newer_search = enqueue_run(conn, "search")
     conn.execute("UPDATE runs SET state='complete', created_at=now()+interval '1 second' WHERE id=%s", (newer_search,))
     latest = api_client.get("/api/runs/latest?include_onboarding=true").json()
@@ -311,10 +320,30 @@ def test_cancelling_an_older_rescreen_keeps_the_previously_active_match(api_clie
     screening_runs.settle_run(conn, rescreen_id, collected=True)
     assert not claim_test_assessments(conn)
     jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
-    assert [(job["id"], job["outcome"], job["previous_assessment"]) for job in jobs] == [(job_id, "strong", True)]
+    assert [(job["id"], job["outcome"], job["previous_assessment"]) for job in jobs] == [(job_id, outcome, True)]
     assert latest["active_run_id"] == rescreen_id
     assert api_client.get("/api/runs/latest").json()["active_run_id"] is None
     assert version_posting(conn, POSTING, profile_data(conn), enqueue_run(conn, "search"))
+
+
+def test_cancel_keeps_a_first_preliminary_screening_card_visible(api_client, conn, profile):
+    run_id = enqueue_run(conn, "search")
+    assert version_posting(conn, POSTING, profile, run_id)
+    job_id = store.posting_id(POSTING)
+    record_presence(conn, "fixture", [job_id])
+    conn.execute("""UPDATE assessments SET result='{"outcome":"needs_review","screening_completion_pending":true}'
+                    WHERE run_id=%s""", (run_id,))
+    screening_runs.settle_run(conn, run_id, collected=True)
+
+    assert api_client.post(f"/api/runs/{run_id}/cancel").status_code == 200
+    jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
+    assert [(job["id"], job["outcome"]) for job in jobs] == [(job_id, "needs_review")]
+    assert not claim_test_assessments(conn)
+    resumed = enqueue_run(conn, "search")
+    assert version_posting(conn, {**POSTING, "description": "The role has changed."}, profile, resumed)
+    screening_runs.settle_run(conn, resumed, collected=True)
+    (task,) = claim_test_assessments(conn)
+    assert not task["recheck"]
 
 
 @pytest.mark.parametrize(("note", "restored"), [

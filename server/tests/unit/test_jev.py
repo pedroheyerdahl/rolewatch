@@ -1,10 +1,27 @@
 import json
+from datetime import date
 from decimal import Decimal
+from unittest.mock import Mock
 from urllib.error import HTTPError
 
 import pytest
 
 from rolewatch import jev, paid_usage, worker
+
+
+def test_shadow_postings_keep_completed_rows_when_budget_runs_out(monkeypatch):
+    limit = paid_usage.PaidUsageLimit("Jev allowance used", date(2026, 12, 7), reason="shared_jev")
+    assess = Mock(side_effect=[{"outcome": "needs_review"}, limit])
+    monkeypatch.setattr(jev, "assess_posting", assess)
+    posting = {"title": "Engineer", "url": "https://example.test/job", "description": "Build data services."}
+    sample = [{"job_id": name, "input": {"posting": posting, "profile": {}}, "result": {"outcome": "plausible"}}
+              for name in ("first", "second", "third")]
+
+    report = jev.compare_postings(sample, "fixture")
+
+    assert [row["job_id"] for row in report["decisions"]] == ["first"]
+    assert report["failures"] == [{"job_id": "second", "reason": "shared_jev"}]
+    assert assess.call_count == 2
 
 
 def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):
@@ -24,11 +41,17 @@ def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):
     assert decisions == {title: title in excluded for title in decisions}
     assert sample["brief"] == brief
 
-@pytest.mark.parametrize("failure", [None, "http", "invalid_probability"])
+@pytest.mark.parametrize("failure", [None, "http", "invalid_probability", "allowance"])
 def test_jev_compares_the_saved_sample_in_one_request(monkeypatch, failure, record_provider_replies):
     brief = {"titles": ["AI Engineer"], "skills": ["LLM agents"], "avoid": ["Sales"]}
     titles = ["Account Executive", "Applied AI Engineer", "Senior Specialist"]
     sample = {"brief": brief, "decisions": dict(zip(titles, [True, False, False])), "total": 128}
+    if failure == "allowance":
+        limit = paid_usage.PaidUsageLimit("Jev allowance used", date(2026, 12, 7), reason="shared_jev")
+        monkeypatch.setattr(jev, "reserve_call", Mock(side_effect=limit))
+        report = jev.compare_title_triage(sample, "fixture")
+        assert (report["scored"], report["reason"]) == (0, "shared_jev")
+        return
     requests = []
 
     def respond(request, timeout):

@@ -1,17 +1,21 @@
 """Grounded job assessment and conditional evidence research."""
 import re
+from collections.abc import Callable
 from contextvars import ContextVar
+from dataclasses import dataclass
+from http.client import HTTPException
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.exceptions import ModelRefusalError
 from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
 from langgraph.types import Command
 from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
 from .boards import ats_lead
 from .boards.feeds import UNPLACED_LOCATION
-from .config import OPENAI_MODEL, exa_configured
+from .config import OPENAI_MODEL, exa_configured, jev_api_key, screening_engine
 from .countries import COUNTRIES
 from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, WORK_ARRANGEMENTS, RoleLevel, Term,
                        WorkArrangement, allowed_work_arrangements, criteria_from, employer_countries,
@@ -21,7 +25,7 @@ from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
 from .resume import experience_fact_id, profile_facts
 from .screening_facts import posting_language, published_cap, quoted_annual_maximum
 from .store import digest
-from .telemetry import LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason, stage
+from .telemetry import JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR, OPENAI_QUOTA_ERROR, event, failure_reason, stage
 
 TITLE_TRIAGE_MODEL = OPENAI_MODEL
 ASSESSMENT_MODEL = OPENAI_MODEL
@@ -149,6 +153,12 @@ class ModelAssessment(ScreeningFindings):
     posting_boilerplate: list[BoilerplateBlock] = Field(default_factory=list, max_length=8)
 
 
+@dataclass
+class ScreeningAttempt:
+    jev_checkpoint: dict | None
+    save_jev_checkpoint: Callable[[dict], None]
+
+
 class State(TypedDict, total=False):
     input: dict
     profile_facts: list[dict]
@@ -156,6 +166,9 @@ class State(TypedDict, total=False):
     eligibility: dict
     employer_name: str | None
     result: dict
+    early_card: dict
+    screening_route: Literal["luna", "jev"]
+    screening_deferral: PaidUsageLimit
     screening_issues: list[str]
     model_calls: int
     input_tokens: int
@@ -164,7 +177,13 @@ class State(TypedDict, total=False):
 
 def screening_result(output: State) -> dict:
     data = output["result"].copy()
-    data.setdefault("screening_stage", "assessment" if "assessment" in output else "eligibility")
+    data.setdefault("screening_stage", "assessment" if "assessment" in output or "screening_model" in data else "eligibility")
+    if "screening_route" in output:
+        data["screening_route"] = output["screening_route"]
+    if "assessment" in output:
+        data["screening_model"] = ASSESSMENT_MODEL
+    if output.get("screening_route") == "jev" and (issues := output.get("screening_issues")):
+        data["screening_issues"] = issues
     return data
 
 
@@ -732,11 +751,39 @@ def evaluate(state: State):
             "screening_issues": screening_issues, **usage}
 
 
-def gate(state: State) -> Command[Literal["assess", "__end__"]]:
+def gate(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["early_exclusion", "assess", "__end__"]]:
     envelope = state["input"]
+    route = state.get("screening_route") or screening_engine()
+    update = {"screening_route": route}
     if exclusion := facts_gate(envelope["posting"], envelope["profile"]):
-        return Command(update={"result": exclusion}, goto=END)
-    return Command(goto="assess")
+        return Command(update={**update, "result": exclusion}, goto=END)
+    if route == "jev" and "early_card" not in state:
+        if runtime.context and runtime.context.jev_checkpoint:
+            return Command(update={**update, **runtime.context.jev_checkpoint}, goto="assess")
+        return Command(update=update, goto="early_exclusion")
+    return Command(update=update, goto="assess")
+
+
+def early_exclusion(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["assess", "__end__"]]:
+    from . import jev
+
+    envelope = state["input"]
+    try:
+        card = jev.assess_posting(envelope["posting"], envelope["profile"], jev_api_key())
+    except (OSError, HTTPException, ValueError) as error:
+        reason = failure_reason(error)
+        event("early_exclusion_unavailable", level="warn", provider="jev", reason=reason)
+        issues = ["early_exclusion_unavailable"]
+        if reason == JEV_QUOTA_ERROR:
+            issues.append(reason)
+        return Command(update={"screening_issues": issues}, goto="assess")
+    card = {**card, "screening_model": jev.MODEL}
+    if card["outcome"] == "excluded":
+        return Command(update={"result": card}, goto=END)
+    update = {"early_card": card, "screening_issues": card.pop("screening_issues", [])}
+    if runtime.context is not None:
+        runtime.context.save_jev_checkpoint(update)
+    return Command(update=update, goto="assess")
 
 
 def assess(state: State):
@@ -746,7 +793,23 @@ def assess(state: State):
     if not facts and not profile.get("languages") and not criteria["skills"]:
         return {"result": result("needs_review", "There is no saved profile experience to assess.",
                                  uncertainties=["Compare the opening’s requirements with your experience."])}
-    update = evaluate({**state, "profile_facts": facts})
+    issues = state.get("screening_issues", [])
+    try:
+        update = evaluate({**state, "profile_facts": facts})
+    except PaidUsageLimit as error:
+        card = state.get("early_card")
+        if card is None or not (error.work_deferred or error.reason == LIFETIME_BUDGET_ERROR):
+            raise
+        fallback = {**card, "screening_completion_pending": error.work_deferred}
+        notice = "Full screening could not finish within the provider allowance."
+        fallback["uncertainties"] = list(dict.fromkeys([*card["uncertainties"], notice]))
+        update = {"result": fallback, "screening_route": "jev",
+                  "screening_issues": list(dict.fromkeys([*issues, error.reason]))}
+        if error.work_deferred:
+            update["screening_deferral"] = error
+        return update
+    if issues:
+        update["screening_issues"] = [*issues, *update.get("screening_issues", [])]
     card = update["assessment"]
     if "eligibility" not in update:
         return {**update, "result": card}
@@ -816,8 +879,8 @@ def check_eligibility(state: State):
 
 
 def build_graph(*, allow_research=True):
-    graph = StateGraph(State)
-    for fn in (gate, assess, check_eligibility):
+    graph = StateGraph(State, context_schema=ScreeningAttempt)
+    for fn in (gate, early_exclusion, assess, check_eligibility):
         graph.add_node(fn.__name__, fn)
     graph.add_edge(START, "gate")
     graph.add_conditional_edges("assess", lambda state: allow_research and needs_research(state),

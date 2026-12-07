@@ -812,6 +812,22 @@ def test_screening_allowances_are_atomic_and_scoped_to_the_workspace(disposable_
         assert sum(threads.map(try_reserving, [bob] * 6)) == 2
 
 
+def test_jev_provider_limit_does_not_spend_screening_allowance(workspace_database, monkeypatch):
+    from rolewatch import graph, jev, paid_usage, store
+
+    monkeypatch.setenv("ROLEWATCH_JEV_DAILY_CALL_LIMIT", "1")
+    assert paid_usage.reserve_call("jev", Decimal("0.01"))
+    monkeypatch.setattr(jev, "read_response", lambda *_: pytest.fail("Jev request passed the provider limit"))
+    token = graph.screening_call_guard.set(screening_runs.reserve_screening_call)
+    try:
+        with pytest.raises(paid_usage.PaidUsageLimit, match="daily jev call limit"):
+            jev.evaluate({}, {"match": {"type": "boolean"}}, "fixture", step="early_exclusion")
+    finally:
+        graph.screening_call_guard.reset(token)
+    with store.db() as conn:
+        assert conn.execute("SELECT used FROM screening_usage").fetchone() is None
+
+
 @pytest.mark.parametrize("transition", ["stays_obsolete", "becomes_obsolete", "becomes_current"])
 def test_assessment_start_rechecks_versions_during_collection(monkeypatch, conn, profile, transition):
     from types import SimpleNamespace
@@ -834,7 +850,7 @@ def test_assessment_start_rechecks_versions_during_collection(monkeypatch, conn,
     if transition == "becomes_current":
         assert not version_posting(conn, old, profile, evening)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    model = SimpleNamespace(invoke=lambda _: {"result": {"outcome": "strong"}})
+    model = SimpleNamespace(invoke=lambda _, **_config: {"result": {"outcome": "strong"}})
     worker.assess(task, model)
     expected = "complete" if transition == "becomes_current" else "superseded"
     assert conn.execute("SELECT state FROM assessments WHERE version=%s", (task["version"],)).fetchone()["state"] == expected
@@ -1487,6 +1503,7 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     hybrid = "Hybrid work is available in São Paulo, Brazil."
     hybrid_canada = "Hybrid work is limited to Canada."
     onsite_unavailable = "This opening does not offer on-site work."
+    travel = "Attend quarterly team weeks in the United States."
     on_call = "Participate in the on-call rotation."
     azure = "Proficiency in using Azure Synapse Analytics is required."
     pay = "Analytics Engineer Level 2: USD 7,500 to USD 8,500 per month. Equity is available."
@@ -1501,7 +1518,8 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
                             "avoid": ["Platform operations"], "avoid_required_duties": ["on-call"]}}
     for name, evidence in {"remote-scope": f"{remote} {hybrid}", "mandatory-duty": on_call,
                            "all-arrangements": f"{remote}\n{hybrid_canada}\n{onsite_unavailable}",
-                           "missing-skill": azure, "below-pay": f"{pay}\n{mixed_pay}\n{reversed_pay}", "unclear-hq": unclear_hq}.items():
+                           "missing-skill": azure, "below-pay": f"{pay}\n{mixed_pay}\n{reversed_pay}",
+                           "travel": travel, "unclear-hq": unclear_hq}.items():
         posting = {**POSTING, "key": f"fixture:jev:{name}", "url": f"https://jobs.example.com/{name}",
                    "company": name, "description": f"{duty}\n{evidence}"}
         assert version_posting(conn, posting, profile, run_id)
@@ -1518,6 +1536,11 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     def respond(request, _timeout):
         payload = json.loads(request.data)
         state = json.loads(payload["state"])
+        if "restrictions" in state:
+            assert state["residence_country"] == "Brazil"
+            return json.dumps({"answers": {key: {"probability": int(restriction["quote"] == travel)}
+                                           for key, restriction in state["restrictions"].items()},
+                               "usage": {"inputTokens": 100}})
         saved = state["search_criteria"]
         assert {k: saved[k] for k in ("authorized", "employment_types", "avoid_required_duties")} == {
             "authorized": ["CA"], "employment_types": ["contract"], "avoid_required_duties": ["on-call"],
@@ -1532,6 +1555,8 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
         choices = {"work": "target_work", "work_quote": passages[duty]}
         if name == "remote-scope":
             choices.update(option_remote="excluded", option_remote_quote=passages[remote])
+        elif name == "travel":
+            choices.update(option_remote="excluded", option_remote_quote=passages[travel])
         elif name == "all-arrangements":
             assert {"option_remote", "option_hybrid", "option_onsite"} <= questions.keys()
             choices.update(option_remote="excluded", option_remote_quote=passages[remote],
@@ -1559,7 +1584,7 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
                 if name == "unclear-hq" and key == "employer":
                     scores.update(US=0.51, no_evidence=0.49)
                 answers[key] = {"choice": selected, "probabilities": scores}
-        return json.dumps({"answers": answers})
+        return json.dumps({"answers": answers, "usage": {"inputTokens": 100}})
 
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
     monkeypatch.setattr(jev, "db", lambda: nullcontext(conn))
@@ -1570,12 +1595,17 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
     output = capsys.readouterr().out
     assert "private candidate evidence" not in output
     report = json.loads(output)["postings"]
-    assert (report["sampled"], report["scored"], report["failures"]) == (6, 6, [])
-    assert report["disagreements"]["screened_out"] == 5
+    assert (report["sampled"], report["scored"], report["failures"]) == (7, 7, [])
+    assert report["disagreements"]["screened_out"] == 4
+    below_pay, = [row["jev"] for row in report["decisions"]
+                  if row["job_id"] == posting_id({"key": "fixture:jev:below-pay"})]
+    assert below_pay["outcome"] == "needs_review"
     assert {item["quote"] for row in report["decisions"] for item in row["jev"]["evidence"]} == {
-        remote, hybrid_canada, onsite_unavailable, on_call, azure, pay,
+        remote, hybrid_canada, onsite_unavailable, on_call, azure,
     }
     assert all([evidence["quote"] for evidence in row["current"]["evidence"]] == [duty] for row in report["decisions"])
+    usage = conn.execute("SELECT calls,input_tokens FROM rolewatch_control.provider_usage WHERE provider='jev'").fetchone()
+    assert usage == {"calls": 10, "input_tokens": 1000}
 
 
 def test_separate_listed_reposts_stay_separate_across_board_batches(search_stack, monkeypatch, conn):

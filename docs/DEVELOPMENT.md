@@ -60,22 +60,23 @@ repository root. Run both arms with the same dataset and a shared cache so that
 identical provider requests get identical replies.
 
 ```sh
-uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
+ROLEWATCH_SCREENING_ENGINE=luna uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
   --dataset tests/fixtures/screening_eval.json --max-usd 1 \
   --cache "$PWD/data/evals/cache/screening" --out "$PWD/baseline.json"
 
-uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
+ROLEWATCH_SCREENING_ENGINE=jev uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
   --dataset tests/fixtures/screening_eval.json --max-usd 1 \
   --cache "$PWD/data/evals/cache/screening" --baseline "$PWD/baseline.json" \
   --out "$PWD/candidate.json" --markdown "$PWD/screening-eval.md"
 ```
 
-Use the evaluation `OPENAI_API_KEY` for live screening and the evaluation
-`AI_GATEWAY_API_KEY` for the standalone `screening_jev` target. The panel never
+Use the evaluation `OPENAI_API_KEY` for live screening. The Jev route also
+uses the evaluation `AI_GATEWAY_API_KEY`. The panel never
 queries the workspace or Exa. The attempt cap defaults to 120 and can be set
 with `--max-calls`. `--max-usd` reserves worst-case cost before dispatch.
 `--set module.CONSTANT=value` overrides a parameter from the target's steps.
-`--repeat N` reruns every case.
+`--repeat N` reruns every case. Replay defaults to the route saved with the
+recording.
 
 Review false drops, missed confirmed conflicts, and expected evidence. Every
 exclusion evidence group needs a match, with any one of its alternatives
@@ -100,8 +101,7 @@ relative to `server/` that matches `^tests/fixtures/[A-Za-z0-9_/-]+\.json$`.
 An empty dataset uses `tests/fixtures/<target>_eval.json`. Set `overrides` to
 space-separated `module.CONSTANT=value` pairs to pass each one as `--set`, for
 example to record a panel on an engine that is not the default. For screening,
-`engine=jev` selects `screening_jev`, which also defaults to
-`tests/fixtures/screening_eval.json`. Use the `model-regression` environment secrets
+select `luna` or `jev` for `engine`. Use the `model-regression` environment secrets
 `ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY` and
 `ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY`. Choose `prompt-tests` for the
 targeted paid prompt tests.

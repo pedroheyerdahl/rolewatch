@@ -24,7 +24,7 @@ from .boards.feeds import workable_shortlink_path
 from .config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import criteria_from, search_setup_error
 from .migrations import consolidate, run_steps, work_leases
-from .queues import COMPANY_NAME_KEY_SQL
+from .queues import COMPANY_NAME_KEY_SQL, PRELIMINARY_SCREENING
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
@@ -892,16 +892,16 @@ def version_posting(conn, posting: dict, profile: dict, run_id) -> bool:
                 record_run_posting(conn, run_id, job_id, "reused")
                 return False
     conn.execute(
-        """INSERT INTO jobs(id,title,company,url,current_version,posting,review_fingerprint)
+        f"""INSERT INTO jobs(id,title,company,url,current_version,posting,review_fingerprint)
            VALUES (%s,%s,%s,%s,%s,%s,%s)
            ON CONFLICT (workspace_id,id) DO UPDATE SET title=excluded.title,company=excluded.company,
            url=excluded.url,current_version=excluded.current_version,posting=excluded.posting,
            review_fingerprint=excluded.review_fingerprint,
            previous_assessment_version=COALESCE((
-               SELECT version FROM assessments WHERE version=jobs.current_version
-                 AND result IS NOT NULL AND (
-                     state='complete' OR (jobs.previous_assessment_version IS NULL
-                         AND (state='review' OR result->>'review_question' IS NOT NULL))
+               SELECT a.version FROM assessments a WHERE a.version=jobs.current_version
+                 AND a.result IS NOT NULL AND (
+                     a.state='complete' OR {PRELIMINARY_SCREENING} OR (jobs.previous_assessment_version IS NULL
+                         AND (a.state='review' OR a.result->>'review_question' IS NOT NULL))
                  )
            ), jobs.previous_assessment_version)""",
         (job_id, posting["title"], posting["company"], posting["url"], version, Jsonb(posting), fingerprint),

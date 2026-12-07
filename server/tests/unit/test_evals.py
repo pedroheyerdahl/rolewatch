@@ -264,12 +264,13 @@ def test_fixture_exclusions_require_the_right_evidence(monkeypatch, tmp_path, su
         assert "evidence" in report["quality"]["failures"][case["id"]]
 
 
-def test_fixture_cli_reuses_the_gateway_key_until_the_call_cap(monkeypatch, capsys):
+def test_jev_fixture_records_both_providers_with_a_call_cap_and_replays_without_keys(tmp_path, monkeypatch, capsys):
     from rolewatch import jev
 
-    panel = Path(__file__).parents[1] / "fixtures/screening_eval.json"
-    monkeypatch.setattr("sys.argv", ["evals", "screening_jev", "--dataset", str(panel), "--max-calls", "2"])
+    panel = write_panel(tmp_path / "panel.json", {"id": "first"}, {"id": "second"})
     monkeypatch.setattr(cli, "WORKERS", 1)
+    monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture-key")
     monkeypatch.setattr(screening, "db", lambda: pytest.fail("Fixture replay opened the database"))
 
@@ -284,11 +285,35 @@ def test_fixture_cli_reuses_the_gateway_key_until_the_call_cap(monkeypatch, caps
         }})
 
     monkeypatch.setattr(jev, "read_response", respond)
-    assert cli.main() == 2
+    monkeypatch.setattr(graph, "invoke_openai", observed_reply(lambda *_, **__: {
+        "raw": None, "parsing_error": None,
+        "parsed": {"outcome": "plausible", "reason": "The role owns data pipelines.",
+                   "evidence": [{"quote": DUTY, "fact_ids": []}], "uncertainties": [],
+                   "primary_work": "target", "requirements_fit": "gaps", "central_duty": DUTY,
+                   "eligibility": {"employer": {"country": None, "quote": None, "source": None}, "work_options": []}},
+    }))
+    directory = tmp_path / "recording"
+    args = ["screening", "--dataset", str(panel), "--max-calls", "2"]
+    assert cli.main([*args, "--record", str(directory)]) == 2
     report = json.loads(capsys.readouterr().out)
-    assert [item["status"] for item in report["items"][:2]] == ["ok", "ok"]
-    assert report["items"][2]["error"] == "call_budget_exhausted"
+    first, second = report["items"]
+    assert first["status"] == "ok" and [call["provider"] for call in first["calls"]] == ["jev", "openai"]
+    assert second["error"] == "call_budget_exhausted"
+    assert report["header"]["route"] == "jev"
     assert report["cost"]["live_calls"] == 2
+    manifest = directory / cli.RECORDING_METADATA
+    settings = json.loads(manifest.read_text())
+    assert settings["route"] == "jev"
+    for key in ("ROLEWATCH_SCREENING_ENGINE", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"):
+        monkeypatch.delenv(key)
+    for route in ("jev", None):  # Earlier recordings only stored the providers.
+        manifest.write_text(json.dumps({**settings, "route": route}))
+        assert cli.main([*args, "--replay", str(directory)]) == 2
+        replayed = json.loads(capsys.readouterr().out)
+        assert replayed["header"]["route"] == "jev"
+        assert replayed["coverage"]["by_status"] == {"ok": 1, "needs_recording": 1}
+        assert replayed["items"][0]["calls"] == first["calls"]
+        assert replayed["cost"]["live_calls"] == 0
 
 
 def test_budget_counts_spent_and_concurrent_holds():
