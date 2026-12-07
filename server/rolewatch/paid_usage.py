@@ -1,5 +1,7 @@
 """Reserve provider capacity and record reported usage per workspace."""
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 import re
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -62,6 +64,18 @@ class PaidUsageLimit(Exception):
         self.retry_at = datetime.combine(day + timedelta(days=1), time(), timezone.utc) if day is not None else None
 
 
+_provider_claim_check = ContextVar("provider_claim_check", default=None)
+
+
+@contextmanager
+def bind_provider_claim_check(check):
+    token = _provider_claim_check.set(check)
+    try:
+        yield
+    finally:
+        _provider_claim_check.reset(token)
+
+
 def reserve_call(provider, maximum_cost: Decimal):
     check_worker_stopping()
     workspace = current_workspace_id()
@@ -81,6 +95,8 @@ def reserve_call(provider, maximum_cost: Decimal):
         reserved = Decimal(0) if access["auth_subject"] in (LOCAL_SUBJECT, admin_subject()) else maximum_cost
         if limit is not None or reserved:
             conn.execute("SELECT pg_advisory_xact_lock(111919)")
+        if check_claim := _provider_claim_check.get():
+            check_claim(conn)
         if reserved:
             totals = conn.execute("""SELECT
                     COALESCE(sum(COALESCE(estimated_dollars,0) + unreported_dollars),0) AS spent,

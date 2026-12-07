@@ -1,170 +1,317 @@
-from concurrent.futures import ThreadPoolExecutor
+import json
+import sys
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
+from subprocess import STDOUT, Popen
 from threading import Event
 from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.error import HTTPError
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from psycopg import OperationalError
 from psycopg.types.json import Jsonb
 
+from tests.search_fixtures import expire_claims, process_next
+
 from rolewatch import screening_runs
-from rolewatch import api, discovery, discovery_leads, exa_client, graph, store, worker
+from rolewatch import api, discovery_leads, exa_client, graph, store, worker
 from rolewatch.paid_usage import PaidUsageLimit
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
 
-def disconnect_worker_ownership():
-    with store.db(control=True) as observer:
-        stopped, = observer.execute("""SELECT pg_terminate_backend(pid, 5000) AS terminated FROM pg_locks
-            WHERE locktype='advisory' AND granted AND classid=0 AND objid=%s
-            AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
-            """, (store.WORKER_OWNERSHIP_LOCK,)).fetchall()
-        assert stopped["terminated"]
+def test_run_recovery_waits_for_the_claimed_row_and_rejects_late_writes(workspace_database):
+    with store.db() as conn:
+        run_id = store.enqueue_run(conn, "live")
+    owner = uuid4()
+    with store.db(control=True) as conn:
+        claim = screening_runs.claim_run(conn, owner)
+        conn.execute("UPDATE runs SET lease_expires_at=now()+interval '1 second'")
+    with store.bind_run_claim(claim["claim_id"]), store.db() as writing:
+        store.check_run_cancelled(writing, run_id, lock=True)
+        screening_runs.save_run_step(writing, run_id, "committing", "Board")
+        writing.execute("SELECT pg_sleep(1)")
+        worker.maintenance_tick()
+        with store.db(control=True) as conn:
+            assert screening_runs.claim_run(conn, uuid4()) is None
+
+    with store.db(control=True) as conn:
+        screening_runs.renew_leases(conn, owner)
+    with store.bind_run_claim(claim["claim_id"]), store.db() as conn, pytest.raises(CancelledError):
+        store.check_run_cancelled(conn, run_id, lock=True)
+    worker.maintenance_tick()
+    with store.db(control=True) as conn:
+        resumed = screening_runs.claim_run(conn, uuid4())
+    assert resumed["id"] == run_id and resumed["claim_id"] != claim["claim_id"]
+    assert resumed["collection_started_at"] == claim["collection_started_at"]
+    with store.bind_run_claim(claim["claim_id"]), store.db() as conn, pytest.raises(CancelledError):
+        screening_runs.mark_run_failed(conn, run_id)
 
 
-def test_worker_rejects_stale_claim_until_supervisor_restarts(workspace_database, monkeypatch):
-    rejected = Event()
-    work_once = worker.work_once
-
-    def disconnect_before_claim(pool):
-        with store.db() as observer:
-            assert not observer.execute("SELECT pg_try_advisory_lock(%s) AS acquired",
-                                        (store.WORKER_OWNERSHIP_LOCK,)).fetchone()["acquired"]
-        disconnect_worker_ownership()
-        with pytest.raises(store.WorkerOwnershipLost):
-            work_once(pool)
-        rejected.set()
-
-    def wait_for_stale_claim(delay):
-        assert delay == 1
-        assert rejected.wait(10)
-
-    monkeypatch.delenv("EXA_API_KEY", raising=False)
-    monkeypatch.setattr(discovery, "hacker_news", lambda _: ([], 0, []))
-    with TestClient(api.app) as client:
-        with store.db() as conn:
-            store.save_profile(conn, DEMO_PROFILE)
-        response = client.post("/api/runs", json={"kind": "search"})
-        assert response.status_code == 202
-        run_id = response.json()["id"]
-
-        with monkeypatch.context() as lost:
-            lost.setattr(worker, "time", SimpleNamespace(monotonic=monotonic, sleep=wait_for_stale_claim))
-            lost.setattr(worker, "work_once", disconnect_before_claim)
-            with pytest.raises(OperationalError):
-                worker.main()
-
-        run, = client.get("/api/runs").json()
-        assert (run["id"], run["phase"]) == (run_id, "queued")
-        with store.worker_ownership(), ThreadPoolExecutor(max_workers=1) as pool:
-            (turn,) = worker.WorkspaceDispatcher(pool, pool).dispatch(monotonic())
-            assert turn.result(timeout=10)
-        run, = client.get("/api/runs").json()
-        assert (run["id"], run["phase"]) == (run_id, "ready")
+@contextmanager
+def worker_process(code, log_path):
+    with log_path.open("w") as out:
+        process = Popen([sys.executable, "-c", code], stdout=out, stderr=STDOUT)
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=5)
 
 
-def test_hosted_worker_handoff_preserves_completed_run(disposable_database, monkeypatch):
+def wait_for_database(predicate, *logs):
+    deadline = monotonic() + 15
+    while monotonic() < deadline:
+        with store.db(control=True) as conn:
+            if predicate(conn):
+                return
+        sleep(0.05)
+    pytest.fail("\n".join(log.read_text()[-4000:] for log in logs))
+
+
+def test_two_worker_processes_claim_runs_assessments_and_invite_once(disposable_database, monkeypatch, tmp_path):
+    from tests.db.test_workspace_isolation import new_workspace
+    from tests.search_fixtures import POSTING
+
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "true")
+    monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_queue_0")
+    monkeypatch.setenv("RESEND_API_KEY", "fixture")
     monkeypatch.delenv("EXA_API_KEY", raising=False)
-    monkeypatch.setattr(worker, "discovery_run", lambda _: None)
-    collect = Mock(side_effect=AssertionError("A completed board should not be fetched again"))
-    turns = Mock(wraps=worker.workspace_turn)
-    monkeypatch.setattr(worker, "collect", collect)
-    monkeypatch.setattr(worker, "workspace_turn", turns)
-    old_lock = -43
-    monkeypatch.setattr(store, "randbits", Mock(side_effect=[-1 - old_lock, 43]))
-    store.allow_workspace_email("worker-replay@example.test")
-    workspace, _ = store.provision_workspace("user_worker_replay", "worker-replay@example.test")
-    with store.bind_workspace(workspace), store.db() as conn:
-        source = store.add_source(conn, "Example", "lever", "https://api.lever.co/v0/postings/example")
-        run_id = store.enqueue_run(conn, "search")
-        screening_runs.save_run_step(conn, run_id, source["id"], source["name"])
-    collecting, finish_collection = Event(), Event()
-    process_run = worker.process_run
-    reads = []
+    workspaces = [new_workspace(f"user_queue_{index}") for index in range(10)]
+    store.record_invite_request("visitor@example.test")
+    with store.db(control=True) as conn:
+        conn.execute("""CREATE TABLE deliveries(email text NOT NULL);
+            CREATE TABLE worker_ready(pid integer PRIMARY KEY);
+            CREATE TABLE worker_gate(open boolean NOT NULL);
+            INSERT INTO worker_gate VALUES (false)""")
+    for workspace in workspaces:
+        with store.bind_workspace(workspace), store.db() as conn:
+            store.add_source(conn, "Fixture", "lever", "https://api.lever.co/v0/postings/fixture")
+            run_id = store.enqueue_run(conn, "live")
+            assert store.version_posting(conn, POSTING, {"facts": [], "languages": []}, run_id)
+            store.record_presence(conn, "fixture", [store.posting_id(POSTING)])
 
-    def interrupt_first_collection(run):
-        assert run["id"] == run_id
-        if collecting.is_set():
-            return process_run(run)
-        for _ in range(10):
-            with store.db() as conn:
-                reads.append(conn.execute("""
-                    SELECT current_setting('rolewatch.workspace_id') AS workspace,
-                           current_user AS role, pg_backend_pid() AS pid
-                """).fetchone())
-        collecting.set()
-        assert finish_collection.wait(10)
-        raise RuntimeError("Synthetic provider failure")
+    code = """
+import os
+from time import sleep
+from rolewatch import store, worker
 
-    monkeypatch.setattr(worker, "process_run", interrupt_first_collection)
-    with ThreadPoolExecutor(max_workers=2) as launcher:
-        original = launcher.submit(worker.main)
-        try:
-            assert collecting.wait(10)
-            disconnect_worker_ownership()
-            with store.worker_ownership():
-                replacement = worker.WorkspaceDispatcher(launcher, launcher)
-                turn, = replacement.dispatch(monotonic())
-                assert turn.result(timeout=10)
-                with store.db(control=True) as probe:
-                    # Another probe of the old key is still open when the stale turn tries to write.
-                    probe.execute("SELECT pg_advisory_xact_lock_shared(%s)", (old_lock,))
-                    finish_collection.set()
-                    with pytest.raises(OperationalError):
-                        original.result(timeout=10)
-        finally:
-            finish_collection.set()
-    with store.bind_workspace(workspace), store.db() as conn:
-        assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone() == {"state": "complete"}
-        assert conn.execute("SELECT step_id,state,seen,error FROM run_steps WHERE run_id=%s", (run_id,)).fetchall() == [
-            {"step_id": source["id"], "state": "ok", "seen": 0, "error": None},
+def collect(_source):
+    sleep(0.25)
+    return []
+
+def send(_admin, email):
+    # A separate connection can lock the invite row while the provider call is in flight.
+    with store.db(control=True) as conn:
+        conn.execute('SELECT email FROM rolewatch_control.invite_requests WHERE email=%s FOR UPDATE NOWAIT',(email,))
+        conn.execute('INSERT INTO deliveries VALUES (%s)', (email,))
+    sleep(0.3)
+    return True
+
+worker.collect = collect
+worker.send_invite_request_email = send
+with store.db(control=True) as conn:
+    conn.execute('INSERT INTO worker_ready VALUES (%s)', (os.getpid(),))
+while True:
+    with store.db(control=True) as conn:
+        if conn.execute('SELECT open FROM worker_gate').fetchone()['open']:
+            break
+    sleep(0.05)
+worker.main()
+"""
+    first_log, second_log = (tmp_path / name for name in ("first.log", "second.log"))
+    with worker_process(code, first_log), worker_process(code, second_log):
+        wait_for_database(lambda conn: conn.execute("SELECT count(*) AS n FROM worker_ready").fetchone()["n"] == 2,
+                          first_log, second_log)
+        with store.db(control=True) as conn:
+            conn.execute("UPDATE worker_gate SET open=true")
+        wait_for_database(lambda conn: conn.execute("SELECT count(*) AS n FROM runs WHERE state='complete'")
+                          .fetchone()["n"] == len(workspaces), first_log, second_log)
+        claimed = []
+        for log in (first_log, second_log):
+            events = (json.loads(line) for line in log.read_text().splitlines() if line.startswith("{"))
+            run_ids = [event["run_id"] for event in events if event["message"] == "run_claimed"]
+            assert run_ids
+            claimed.extend(run_ids)
+        assert len(claimed) == len(set(claimed)) == len(workspaces)
+        with store.db(control=True) as conn:
+            assert conn.execute("SELECT DISTINCT attempts,state FROM assessments").fetchall() == [
+                {"attempts": 1, "state": "complete"},
+            ]
+            assert conn.execute("SELECT email FROM deliveries").fetchall() == [{"email": "visitor@example.test"}]
+            assert conn.execute("SELECT notification_due_at FROM rolewatch_control.invite_requests").fetchone() == {
+                "notification_due_at": None,
+            }
+
+
+def test_worker_process_death_resumes_from_committed_run_steps(workspace_database, tmp_path):
+    with store.db() as conn:
+        run_id = store.enqueue_run(conn, "live")
+        for name in ("finished", "interrupted"):
+            store.add_source(conn, name, "lever", f"https://api.lever.co/v0/postings/{name}")
+    first_log = tmp_path / "original.log"
+    with worker_process("""
+from datetime import timedelta
+from time import sleep
+from rolewatch import screening_runs, worker
+
+def collect(source):
+    if source["name"] == "interrupted":
+        sleep(60)
+    return []
+
+screening_runs.LEASE_DURATION = timedelta(seconds=3)
+worker.SCHEDULE_CHECK_SECONDS = 1
+worker.collect = collect
+worker.main()
+""", first_log) as original:
+        wait_for_database(lambda conn: conn.execute("SELECT 1 FROM run_steps WHERE name='finished'").fetchone(), first_log)
+        original.kill()
+        original.wait(timeout=5)
+    second_log = tmp_path / "replacement.log"
+    with worker_process("""
+from rolewatch import worker
+
+def collect(source):
+    assert source["name"] == "interrupted", "Completed board was fetched again"
+    return []
+
+worker.SCHEDULE_CHECK_SECONDS = 1
+worker.collect = collect
+worker.main()
+""", second_log):
+        wait_for_database(lambda conn: conn.execute("SELECT 1 FROM runs WHERE state='complete'").fetchone(), second_log)
+    with store.db() as conn:
+        assert conn.execute("SELECT id,state FROM runs").fetchone() == {"id": run_id, "state": "complete"}
+        assert conn.execute("SELECT name,state FROM run_steps ORDER BY position").fetchall() == [
+            {"name": "finished", "state": "ok"}, {"name": "interrupted", "state": "ok"},
         ]
-    assert turns.call_count == 2
-    collect.assert_not_called()
-    assert {row["workspace"] for row in reads} == {str(workspace)}
-    assert {row["role"] for row in reads} == {"rolewatch_workspace"}
-    assert len({row["pid"] for row in reads}) < len(reads)
 
 
-def test_worker_handoff_waits_for_open_database_work(disposable_database):
-    connected, finish_operation = Event(), Event()
+def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database, monkeypatch, token, profile):
+    from tests.db.test_workspace_isolation import new_workspace
+    from tests.search_fixtures import POSTING
 
-    def run_original():
-        with store.worker_ownership(), store.db(control=True):
-            connected.set()
-            assert finish_operation.wait(10)
+    slow, next_workspace = (new_workspace(f"user_{name}") for name in ("slow", "next"))
 
-    def acquire_replacement():
-        with store.worker_ownership():
-            pass
+    def queue(workspace):
+        with store.bind_workspace(workspace), store.db() as conn:
+            run_id = store.enqueue_run(conn, "live")
+            assert store.version_posting(conn, POSTING, profile, run_id)
+            store.record_presence(conn, "fixture", [store.posting_id(POSTING)])
+            screening_runs.settle_run(conn, run_id, collected=True)
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        original = pool.submit(run_original)
+    queue(slow)
+    started, release, next_started, stop = Event(), Event(), Event(), Event()
+
+    def assess(task, _):
+        if task["workspace_id"] == slow:
+            started.set()
+            assert release.wait(8)
+        else:
+            assert not release.is_set()
+            next_started.set()
+
+    def tick(_):
+        if stop.wait(0.05):
+            raise StopIteration
+
+    monkeypatch.setattr(worker, "process_assessment", assess)
+    monkeypatch.setattr(worker, "time", SimpleNamespace(sleep=tick))
+    with ThreadPoolExecutor(max_workers=1) as process:
+        running = process.submit(worker.main)
         try:
-            assert connected.wait(10)
-            disconnect_worker_ownership()
-            replacement = pool.submit(acquire_replacement)
-            with store.db(control=True) as observer:
-                deadline = monotonic() + 5
-                while not observer.execute("""SELECT 1 FROM pg_locks
-                    WHERE locktype='advisory' AND NOT granted AND classid=0 AND objid=%s
-                    AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
-                    """, (store.WORKER_HANDOFF_LOCK,)).fetchone():
-                    assert not replacement.done(), "Replacement started while the previous operation was open"
-                    assert monotonic() < deadline, "Replacement did not reach the handoff lock"
-                    sleep(0.01)
+            assert started.wait(4)
+            queue(next_workspace)
+            assert next_started.wait(3)
         finally:
-            finish_operation.set()
-        original.result(timeout=10)
-        replacement.result(timeout=10)
+            stop.set()
+            release.set()
+        with pytest.raises(StopIteration):
+            running.result(timeout=5)
+
+
+def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile):
+    from rolewatch import employer
+    from tests.search_fixtures import POSTING
+
+    posting = {**POSTING, "url": "https://jobs.lever.co/lease-fixture/engineer"}
+    with store.db() as conn:
+        run = store.enqueue_run(conn, "live")
+        assert store.version_posting(conn, posting, profile, run)
+        store.record_presence(conn, "fixture", [store.posting_id(posting)])
+        screening_runs.settle_run(conn, run, collected=True)
+    owner = uuid4()
+    with store.db(control=True) as conn:
+        original, = screening_runs.claim_assessments(conn, owner)
+        conn.execute("UPDATE assessments SET lease_expires_at=now()+interval '1 second'")
+        screening_runs.renew_leases(conn, owner)
+        assert conn.execute("SELECT lease_expires_at>now()+interval '25 seconds' AS renewed "
+                            "FROM assessments").fetchone()["renewed"]
+
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    transport = Mock(return_value={"results": [], "costDollars": {"total": 0.007}})
+    monkeypatch.setattr(exa_client, "_read_result", transport)
+    replacements = []
+
+    def resume_model(_):
+        with store.db() as conn:
+            conn.execute("UPDATE assessments SET lease_expires_at=now()-interval '1 second'")
+        worker.maintenance_tick()
+        with store.db(control=True) as conn:
+            replacements.extend(screening_runs.claim_assessments(conn, owner))
+        employer.research(posting, "Brazil", need_remote=False, need_employer=True)
+        pytest.fail("The expired assessment reached Exa research")
+
+    worker.assess(original, SimpleNamespace(invoke=resume_model))
+    (replacement,) = replacements
+    assert replacement["claim_id"] != original["claim_id"]
+    transport.assert_not_called()
+    with store.db() as conn:
+        assert not conn.execute("SELECT 1 FROM rolewatch_control.provider_usage").fetchone()
+        screening_runs.record_assessment_result(conn, original, {"outcome": "excluded"})
+        screening_runs.record_assessment_failure(conn, original, TimeoutError("stale"))
+        assert conn.execute("SELECT state,attempts,result,error FROM assessments").fetchone() == {
+            "state": "running", "attempts": 2, "result": None, "error": None,
+        }
+        screening_runs.record_assessment_result(conn, replacement, {"outcome": "strong"})
+        assert conn.execute("SELECT state,result FROM assessments").fetchone() == {
+            "state": "complete", "result": {"outcome": "strong"},
+        }
+
+
+def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace_database, profile):
+    from tests.search_fixtures import POSTING
+
+    with store.db() as conn:
+        run_id = store.enqueue_run(conn, "live")
+        assert store.version_posting(conn, POSTING, profile, run_id)
+        store.record_presence(conn, "fixture", [store.posting_id(POSTING)])
+        screening_runs.settle_run(conn, run_id, collected=True)
+    owner = uuid4()
+    with store.db(control=True) as conn:
+        task, = screening_runs.claim_assessments(conn, owner)
+
+    def block(_):
+        with store.db(control=True) as conn:
+            conn.execute("UPDATE rolewatch_control.workspaces SET blocked_at=now()")
+        return {"result": {"outcome": "strong"}}
+
+    worker.assess(task, SimpleNamespace(invoke=block))
+    with store.db(control=True) as conn:
+        assert conn.execute("SELECT state,attempts,result FROM assessments").fetchone() == {
+            "state": "queued", "attempts": 0, "result": None,
+        }
+        assert not screening_runs.claim_assessments(conn, owner)
+        conn.execute("UPDATE rolewatch_control.workspaces SET blocked_at=NULL")
+        restarted, = screening_runs.claim_assessments(conn, owner)
+        assert restarted["attempt"] == 1
 
 
 @contextmanager
@@ -185,7 +332,7 @@ def screening_replay(monkeypatch, postings, *, headers=None):
         with store.db() as conn:
             store.save_profile(conn, DEMO_PROFILE)
             store.add_source(conn, "Example", "lever", "https://api.lever.co/v0/postings/example")
-        worker.prepare_workspace()
+        worker.maintenance_tick()
         yield client, pool
 
 
@@ -198,7 +345,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
     with (store.bind_workspace(workspace),
           screening_replay(monkeypatch, postings, headers=token()) as (client, pool)):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
-        assert worker.work_once(pool)
+        assert process_next(pool)
         with store.db() as conn:
             day = conn.execute(f"SELECT {store.SCREENING_DAY} AS day").fetchone()["day"]
             conn.execute("INSERT INTO screening_usage(day,used) VALUES (%s,2499)", (day,))
@@ -216,8 +363,8 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
         monkeypatch.setattr(graph, "invoke_openai", invoke)
         monkeypatch.setattr(graph, "evaluate", screen)
 
-        assert worker.work_once(pool)
-        assert not worker.work_once(pool)
+        assert process_next(pool)
+        assert not process_next(pool)
         run, = client.get("/api/runs").json()
         assert (run["phase"], run["screening_budget_deferred"]) == ("screening", 2)
         assert run["screening_daily_call_limit"] == 2500
@@ -230,8 +377,8 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
             ]
 
         monkeypatch.setenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", "10000")
-        worker.prepare_workspace()
-        assert worker.work_once(pool)
+        worker.maintenance_tick()
+        assert process_next(pool)
         run, = client.get("/api/runs").json()
         assert run["screening_daily_call_limit"] == 10_000
         assert run["screening_budget_deferred"] == 1
@@ -242,7 +389,7 @@ def test_admin_allowance_releases_saved_screening_without_releasing_provider_hol
             assert conn.execute("SELECT used FROM screening_usage WHERE day=%s", (day,)).fetchone()["used"] == 2501
             conn.execute("UPDATE screening_usage SET day=day-1")
             conn.execute("UPDATE assessments SET retry_at=now() WHERE retry_at=%s", (provider_limit.retry_at,))
-        assert worker.work_once(pool)
+        assert process_next(pool)
         run, = client.get("/api/runs").json()
         assert (run["screening_budget_deferred"], run["screening_budget_reasons"], run["screening_resumes_at"]) == (0, [], None)
         assert run["phase"] == "ready"
@@ -256,7 +403,7 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
     postings = [{**sample, "key": str(i), "url": f"{sample['url']}/{i}"} for i in range(6)]
     with screening_replay(monkeypatch, postings) as (client, pool):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
-        while worker.work_once(pool):
+        while process_next(pool):
             pass
         postings[:] = [{**job, "description": job["description"] + " Duties have changed."} for job in postings]
         postings.append(sample)
@@ -271,8 +418,8 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
         monkeypatch.setattr(graph, "evaluate", screen)
         monkeypatch.setattr(screening_runs, "DAILY_RUN_RECHECK_CALLS", 1)
         run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
-        assert worker.work_once(pool)
-        assert worker.work_once(pool)
+        assert process_next(pool)
+        assert process_next(pool)
         assert screened == [sample["key"]]
 
         with store.db() as conn:
@@ -280,9 +427,9 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
                                    ORDER BY version DESC LIMIT 1""", (run_id,)).fetchone()["job_id"]
         assert client.patch(f"/api/jobs/{last}/application", json={"status": "Submitted"}).status_code == 200
 
-        assert worker.work_once(pool)
-        assert worker.work_once(pool)  # Discard the now-submitted job's obsolete recheck.
-        assert not worker.work_once(pool)  # Even the rechecks outside the claimed batch were deferred.
+        assert process_next(pool)
+        assert process_next(pool)  # Discard the now-submitted job's obsolete recheck.
+        assert not process_next(pool)  # Even the rechecks outside the claimed batch were deferred.
         assert len(screened) == 2
         run = next(row for row in client.get("/api/runs").json() if row["id"] == run_id)
         assert run["screening_budget_deferred"] == 4 and run["screening_budget_reasons"] == ["run_rechecks"]
@@ -290,12 +437,12 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
 
         next_run = client.post("/api/runs", json={"kind": "search"}).json()
         assert next_run["id"] != run_id
-        assert worker.work_once(pool)
+        assert process_next(pool)
         with store.db() as conn:
             conn.execute("UPDATE runs SET recheck_usage_day=recheck_usage_day-1 WHERE id=%s", (run_id,))
             conn.execute("UPDATE assessments SET retry_at=now() WHERE run_id=%s AND state='queued'", (run_id,))
         assert client.post("/api/runs", json={"kind": "search"}).json()["id"] == run_id
-        assert worker.work_once(pool)
+        assert process_next(pool)
         assert len(screened) == 3
 
 
@@ -303,7 +450,7 @@ def test_interrupted_followup_restarts_the_assessment(workspace_database, monkey
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
-        assert worker.work_once(pool)
+        assert process_next(pool)
         monkeypatch.setenv("EXA_API_KEY", "fixture")
         evaluate = graph.evaluate
         primary = Mock(side_effect=lambda state: evaluate(state) | {
@@ -320,14 +467,16 @@ def test_interrupted_followup_restarts_the_assessment(workspace_database, monkey
         }}, {"model_calls": 1, "input_tokens": 400, "output_tokens": 20}))
 
         with pytest.raises(KeyboardInterrupt):
-            worker.work_once(pool)
+            process_next(pool)
         primary.assert_called_once()
         with store.db() as conn:
             assert conn.execute("SELECT state,attempts,result FROM assessments").fetchone() == {
                 "state": "running", "attempts": 1, "result": None,
             }
-        worker.prepare_workspace()
-        assert worker.work_once(pool)
+        with store.db() as conn:
+            conn.execute("UPDATE assessments SET lease_expires_at=now() WHERE state='running'")
+        worker.maintenance_tick()
+        assert process_next(pool)
         assert primary.call_count == research.call_count == 2
         totals = {"model_calls": 2, "input_tokens": 1600, "output_tokens": 100}
         with store.db() as conn:
@@ -347,21 +496,21 @@ def test_exa_billing_limit_in_eligibility_keeps_match_and_marks_run_partial(
     posting = {**posting, "url": "https://jobs.ashbyhq.com/northstar/fixture"}
     with screening_replay(monkeypatch, [posting]) as (client, pool):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
-        assert worker.work_once(pool)
+        assert process_next(pool)
         if kind == "rescreen":
-            assert worker.work_once(pool)
+            assert process_next(pool)
             criteria = client.get("/api/criteria").json()
             assert client.put("/api/criteria", json={
                 **criteria, "salary_minimum": (criteria["salary_minimum"] or 0) + 5000,
             }).status_code == 200
-            assert worker.work_once(pool)
+            assert process_next(pool)
         monkeypatch.setenv("EXA_API_KEY", "fixture")
         if category == "account_lifetime":
             reserve = Mock(side_effect=PaidUsageLimit("Lifetime budget reached", None, reason=category))
             monkeypatch.setattr(exa_client, "reserve_call", reserve)
         else:
             exa_transport.error = HTTPError("https://api.exa.ai/search", 402, "Billing details", {}, None)
-        assert worker.work_once(pool)
+        assert process_next(pool)
         if category == "account_lifetime":
             reserve.assert_called_once()
             assert not exa_transport.requests
@@ -382,12 +531,12 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database,
     with screening_replay(monkeypatch, [posting]) as (client, pool):
         run = client.post("/api/runs", json={"kind": "search"})
         assert run.status_code == 202
-        assert worker.work_once(pool)
+        assert process_next(pool)
         with monkeypatch.context() as limited:
             limited.setattr(screening_runs, "DAILY_SCREENING_CALLS", 1)
             screening_runs.reserve_screening_call()
             limited.setattr(graph, "evaluate", defer)
-            assert worker.work_once(pool)
+            assert process_next(pool)
         with store.db() as conn:
             saved = conn.execute("SELECT version,state,budget_deferred,retry_at FROM assessments").fetchone()
             assert saved["state"] == "queued" and saved["budget_deferred"]
@@ -395,7 +544,7 @@ def test_cancelled_budget_deferred_screening_can_be_requeued(workspace_database,
         assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
 
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
-        while worker.work_once(pool):
+        while process_next(pool):
             pass
         with store.db() as conn:
             assert conn.execute("SELECT version,state FROM assessments").fetchall() == [
@@ -408,11 +557,11 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(worksp
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
-        assert worker.work_once(pool)
+        assert process_next(pool)
         temporary_limit = PaidUsageLimit("Budget is reserved", None, reason="account_lifetime_pending")
         with monkeypatch.context() as pending:
             pending.setattr(graph, "evaluate", Mock(side_effect=temporary_limit))
-            assert worker.work_once(pool)
+            assert process_next(pool)
             with store.db() as conn:
                 assessment = conn.execute("SELECT state,attempts,retry_at,budget_deferred FROM assessments").fetchone()
                 assert assessment["state"] == "queued"
@@ -421,13 +570,13 @@ def test_screening_bounds_retries_when_another_paid_call_holds_the_budget(worksp
                 conn.execute("UPDATE assessments SET retry_at=now()")
             if not settles:
                 for _ in range(1, screening_runs.MAX_ATTEMPTS):
-                    assert worker.work_once(pool)
+                    assert process_next(pool)
                     with store.db() as conn:
                         conn.execute("UPDATE assessments SET retry_at=now() WHERE state='queued'")
-                assert not worker.work_once(pool)
+                assert not process_next(pool)
 
         if settles:
-            assert worker.work_once(pool)
+            assert process_next(pool)
         run, = client.get("/api/runs").json()
         assert (run["phase"], run["matches"]) == (("ready", 1) if settles else ("partial", 0))
         with store.db() as conn:
@@ -440,7 +589,7 @@ def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspa
     with screening_replay(monkeypatch, [posting]) as (client, pool):
         run = client.post("/api/runs", json={"kind": "search"})
         assert run.status_code == 202
-        assert worker.work_once(pool)
+        assert process_next(pool)
         assert client.post(f"/api/runs/{run.json()['id']}/cancel").status_code == 200
         with store.db() as conn:
             old = conn.execute("SELECT version,job_id,run_id,input FROM assessments").fetchone()
@@ -450,13 +599,13 @@ def test_worker_retires_obsolete_inputs_and_restores_input_when_requeued(workspa
             changed = {**posting, "description": f"{posting['description']} Revised requirements."}
             assert store.version_posting(conn, changed, store.profile_data(conn), new_run)
 
-        worker.maintain_workspace(worker.WorkerState(), 0)
+        worker.maintain_workspace()
         with store.db() as conn:
             assert conn.execute("SELECT input FROM assessments WHERE version=%s",
                                 (old["version"],)).fetchone()["input"] == old["input"]
             conn.execute("UPDATE jobs SET previous_assessment_version=NULL WHERE id=%s", (old["job_id"],))
 
-        worker.maintain_workspace(worker.WorkerState(), 0)
+        worker.maintain_workspace()
         with store.db() as conn:
             assert conn.execute("SELECT run_id,state,input FROM assessments WHERE version=%s",
                                 (old["version"],)).fetchone() == {
@@ -495,11 +644,11 @@ def test_experience_answer_can_move_multiple_openings_into_recommended(workspace
     with screening_replay(monkeypatch, [posting, other]) as (client, pool):
         monkeypatch.setattr(graph, "evaluate", evaluate)
         assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
-        assert worker.work_once(pool)
+        assert process_next(pool)
         if late:
             with store.db() as conn:
                 conn.execute("UPDATE assessments SET retry_at=now()+interval '1 hour' WHERE job_id=%s", (other_id,))
-        while worker.work_once(pool):
+        while process_next(pool):
             pass
 
         browse_path = "/api/jobs/browse?queue=review&shortlist=true"
@@ -515,7 +664,7 @@ def test_experience_answer_can_move_multiple_openings_into_recommended(workspace
         if late:
             with store.db() as conn:
                 conn.execute("UPDATE assessments SET retry_at=NULL WHERE job_id=%s", (other_id,))
-        while worker.work_once(pool):
+        while process_next(pool):
             pass
 
         recommended = client.get(browse_path).json()["jobs"]
@@ -528,7 +677,7 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
 
     with screening_replay(monkeypatch, postings) as (client, pool):
         def drain():
-            while worker.work_once(pool):
+            while process_next(pool):
                 pass
 
         def detail(key):
@@ -557,7 +706,7 @@ def test_search_preserves_review_acceptance_and_application_history(workspace_da
         })
         assert response.status_code == 200
         assert not client.get("/api/runs/latest").json()["watching"]
-        assert not worker.work_once(pool)
+        assert not process_next(pool)
         assert client.post(f"/api/runs/{run_id}/cancel").status_code == 200
         accepted = detail("ambiguous")
         assert accepted["outcome"] == "plausible" and not accepted["review_question"]
@@ -716,8 +865,8 @@ def test_board_batch_replay_keeps_committed_progress_and_closes_only_after_full_
             "seen": 0, "new_versions": 1,
         }
         assert not conn.execute("SELECT 1 FROM run_steps WHERE run_id=%s", (run_id,)).fetchone()
-        screening_runs.recover_work(conn)
-        run = screening_runs.claim_run(conn)
+        expire_claims(conn)
+        run = screening_runs.claim_run(conn, uuid4())
     worker.source_run(run)
     with store.db() as conn:
         assert conn.execute("SELECT on_board FROM job_sources WHERE job_id=%s", (store.posting_id(old),)).fetchone() == {

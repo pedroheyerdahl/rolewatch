@@ -3,13 +3,12 @@ import logging
 import os
 import time
 from collections import defaultdict
-from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextvars import copy_context
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from heapq import nsmallest
-from uuid import UUID
+from uuid import uuid4
 from zoneinfo import ZoneInfoNotFoundError
 
 from openai import APIError
@@ -26,18 +25,19 @@ from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import TITLE_TRIAGE_PROMPT, build_graph, screening_call_guard, screening_result, triage_titles
 from .invitation_email import send_invite_request_email
-from .paid_usage import PaidUsageLimit
+from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
 from .schedule import due_slot, schedule_zone
-from .store import (PENDING_INVITE_REQUEST, POLICY, WorkerOwnershipLost, bind_connection_pool, bind_workspace,
-                    check_run_cancelled, check_worker_stopping, connection_pool, db, digest, enqueue_run,
+from .store import (PENDING_INVITE_REQUEST, POLICY, WorkspaceBlocked, bind_connection_pool, bind_run_claim, bind_workspace,
+                    check_run_cancelled, connection_pool, db, digest, enqueue_run,
                     ingest_posting, lock_board_for_write, profile_data,
                     record_absences, record_presence, record_requisition_absences, require_database_schema,
-                    saved_criteria, screening_profile, search_rule, stop_worker_work_on_exit, version_posting, worker_ownership)
+                    saved_criteria, screening_profile, search_rule, stop_worker_work_on_exit, version_posting, workspace_blocked)
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, context, event, failure_reason, source_failure_category, stage
 
-CONCURRENT_WORKSPACES = 2
+CONCURRENT_RUNS = 6
+WORKER_POOL_SIZE = 12
 SCHEDULE_CHECK_SECONDS = 5
 ASSESSMENT_INPUT_RETIRE_BATCH_SIZE = 250
 JEV_SAMPLE_SIZE = 32
@@ -242,14 +242,14 @@ def source_run(run, *, tracked_board_keys=None):
 RESCREEN_BATCH_SIZE = 25
 
 
-def process_rescreen(run_id):
+def process_rescreen(run):
+    run_id = run["id"]
     # A save may have seen this run as queued just before it was claimed.
     # Take its committed settings, then release the profile lock before touching jobs.
     with db() as conn:
         profile = profile_data(conn, lock=True)
     after = ""
     seen = 0
-    last_schedule_check = schedule_check_period()
     while True:
         with db() as conn:
             after, count = screening_runs.prepare_rescreen_batch(conn, run_id, profile, after, RESCREEN_BATCH_SIZE)
@@ -257,19 +257,16 @@ def process_rescreen(run_id):
             if count < RESCREEN_BATCH_SIZE:
                 screening_runs.finish_rescreen(conn, run_id, seen)
                 return
-        period = schedule_check_period()
-        if period != last_schedule_check:
-            if check_schedule():
-                # Release the worker for a due slot. On resume, existing versions are reused.
-                with db() as conn:
-                    screening_runs.requeue_rescreen(conn, run_id)
+            if conn.execute("""SELECT 1 FROM runs WHERE state='queued'
+                AND collection_started_at IS NULL AND start_deadline>clock_timestamp() LIMIT 1""").fetchone():
+                # On resume, reuse the versions already written by this rescreen.
+                screening_runs.requeue_claimed_run(conn, run)
                 return
-            last_schedule_check = period
 
 
 def process_run(run):
     if run["kind"] == "rescreen":
-        process_rescreen(run["id"])
+        process_rescreen(run)
         return
     with stage("collection"):
         source_run(run, tracked_board_keys=prepare_tracked_board_rechecks(run["id"]))
@@ -328,22 +325,21 @@ def process_assessment(task, graph):
 
 
 def assess(task, graph):
-    if not task["actionable"]:
-        with db() as conn:
-            screening_runs.supersede_assessment(conn, task)
-        return
     if task["attempts"] < task["attempt"]:
         with db() as conn:
             if not screening_runs.start_final_attempt(conn, task):
                 return
-    recheck_run_id = task["run_id"] if task["recheck"] else None
     token = screening_call_guard.set(
-        partial(screening_runs.reserve_screening_call, task["version"], recheck_run_id=recheck_run_id),
+        partial(screening_runs.reserve_screening_call, task),
     )
     try:
-        with context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]):
-            with stage("assessment", attempt=task["attempt"]):
-                process_assessment(task, graph)
+        with db() as conn:
+            if not screening_runs.prepare_assessment(conn, task):
+                return
+        with (bind_provider_claim_check(partial(screening_runs.check_assessment_claim, task=task)),
+              context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
+              stage("assessment", attempt=task["attempt"])):
+            process_assessment(task, graph)
     except CancelledError:
         return
     except Exception as exc:
@@ -351,21 +347,6 @@ def assess(task, graph):
             screening_runs.record_assessment_failure(conn, task, exc)
     finally:
         screening_call_guard.reset(token)
-
-
-def assess_batch(pool, tasks):
-    # Assessment threads need their own copy of the selected workspace context.
-    pending = [pool.submit(copy_context().run, assess, task, SCREENING_GRAPH) for task in tasks]
-    # Recovery must wait for outstanding tasks in this batch to stop writing.
-    wait(pending)
-    for future in pending:
-        future.result()
-
-
-@dataclass
-class WorkerState:
-    next_maintenance: float = 0
-    ready: bool = False
 
 
 def retire_assessment_inputs(conn):
@@ -382,9 +363,7 @@ def retire_assessment_inputs(conn):
     """, (ASSESSMENT_INPUT_RETIRE_BATCH_SIZE,)).rowcount
 
 
-def maintain_workspace(state: WorkerState, tick: float):
-    if tick < state.next_maintenance:
-        return
+def maintain_workspace():
     with db() as conn:
         assessment_inputs_retired = retire_assessment_inputs(conn)
         backlog = conn.execute("""SELECT count(*) AS queued_runs,
@@ -398,7 +377,6 @@ def maintain_workspace(state: WorkerState, tick: float):
           last_successful_search_at=last_success.isoformat() if last_success else None,
           queue_age_ms=round(backlog["oldest_run_ms"]) if backlog["oldest_run_ms"] is not None else None,
           assessment_inputs_retired=assessment_inputs_retired)
-    state.next_maintenance = tick + 30
 
 
 def schedule_check_period() -> int:
@@ -406,22 +384,13 @@ def schedule_check_period() -> int:
     return int(datetime.now(timezone.utc).timestamp()) // SCHEDULE_CHECK_SECONDS
 
 
-def check_schedule(*, now=None) -> bool:
+def queue_scheduled_run(slot, *, now=None) -> bool:
     with db() as conn:
         # One locked workspace must not delay schedule checks for the others.
         conn.execute("SET LOCAL lock_timeout = '100ms'")
-        if screening_runs.refresh_scheduled_queue(conn):
-            return True
-
-        rule = search_rule(conn)
-        checked_at = now if now is not None else datetime.now(timezone.utc)
-        slot = due_slot(checked_at, rule) if rule else None
-        if slot is None:
-            return False
-
-        # Re-read under the same lock used by saves. Ordinary polls leave settings unlocked.
+        # Re-read a due rule under the same lock used by saves.
         rule = search_rule(conn, lock=True)
-        if rule is None or search_setup_error(saved_criteria(conn)):
+        if rule is None or workspace_blocked(conn) or search_setup_error(saved_criteria(conn)):
             return False
         conn.execute("SELECT pg_advisory_xact_lock(111917)")
         queued_at = now if now is not None else datetime.now(timezone.utc)
@@ -447,138 +416,165 @@ def check_schedule(*, now=None) -> bool:
         return True
 
 
-def prepare_workspace():
-    with db() as conn:
-        screening_runs.recover_work(conn)
+def maintenance_tick():
+    with db(control=True) as conn:
+        expired = screening_runs.expire_scheduled_runs(conn)
+        recovered = screening_runs.requeue_expired_runs(conn)
+        interrupted = conn.execute("""
+            SELECT DISTINCT workspace_id FROM assessments
+            WHERE state='running' AND lease_expires_at<=statement_timestamp()
+        """).fetchall()
+        schedules = conn.execute("""
+            SELECT p.workspace_id,p.data->'search_schedule' AS rule FROM profile p
+            JOIN rolewatch_control.workspaces w ON w.id=p.workspace_id
+            WHERE w.blocked_at IS NULL AND p.data ? 'search_schedule'
+        """).fetchall()
+
+    for run in expired:
+        event("scheduled_run_missed", level="warn", workspace_id=str(run["workspace_id"]), run_id=str(run["id"]))
+    for run in recovered:
+        event("worker_recovered", workspace_id=str(run["workspace_id"]), run_id=str(run["id"]), recovered_runs=1)
+
+    now = datetime.now(timezone.utc)
+    for schedule in schedules:
+        workspace_id = schedule["workspace_id"]
+        try:
+            rule = schedule["rule"]
+            if rule and (slot := due_slot(now, rule)) is not None:
+                with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
+                    queue_scheduled_run(slot)
+        except LockNotAvailable:
+            continue
+        except ZoneInfoNotFoundError:
+            event("worker_pass_failed", level="error", workspace_id=str(workspace_id), reason="schedule_check_failed")
+
+    for row in interrupted:
+        workspace_id = row["workspace_id"]
+        with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
+            with db() as conn:
+                count = screening_runs.requeue_expired_assessments(conn)
+            if count:
+                event("worker_recovered", recovered_assessments=count)
+
+    with db(control=True) as conn:
+        screening_runs.release_screening_allowance(conn)
+        heartbeats = conn.execute("""
+            WITH due AS (
+                SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL
+                AND (last_worker_heartbeat_at IS NULL OR last_worker_heartbeat_at<=now()-interval '30 seconds')
+                FOR NO KEY UPDATE SKIP LOCKED
+            )
+            UPDATE rolewatch_control.workspaces w SET last_worker_heartbeat_at=clock_timestamp()
+            FROM due WHERE w.id=due.id RETURNING w.id
+        """).fetchall()
+    for row in heartbeats:
+        with bind_workspace(row["id"]), context(workspace_id=str(row["id"])):
+            maintain_workspace()
 
 
-def work_once(pool):
-    check_worker_stopping()
-    with db() as conn:
-        run, tasks = screening_runs.claim_work(conn)
-    token = screening_call_guard.set(screening_runs.reserve_screening_call)
-    try:
-        if tasks:
-            assess_batch(pool, tasks)
-        elif run:
-            with context(run_id=str(run["id"])):
-                event("run_claimed", kind=run["kind"],
-                      queue_age_ms=max(0, round((datetime.now(run["created_at"].tzinfo) - run["created_at"]).total_seconds() * 1000)))
-                try:
-                    with stage("run", kind=run["kind"]):
-                        process_run(run)
-                except CancelledError:
-                    pass
-                except Exception:
-                    with db() as conn:
-                        screening_runs.mark_run_failed(conn, run["id"])
-    finally:
-        screening_call_guard.reset(token)
-    return bool(run or tasks)
-
-
-def workspace_turn(workspace_id: UUID, state: WorkerState, pool, tick: float) -> bool:
-    with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
-        if not state.ready:
-            prepare_workspace()
-            state.ready = True
-        maintain_workspace(state, tick)
-        return work_once(pool)
+def run_claimed(run):
+    with (bind_workspace(run["workspace_id"]), bind_run_claim(run["claim_id"]),
+          bind_provider_claim_check(partial(check_run_cancelled, run_id=run["id"], lock=True)),
+          context(workspace_id=str(run["workspace_id"]), run_id=str(run["id"]))):
+        event("run_claimed", kind=run["kind"],
+              queue_age_ms=max(0, round((datetime.now(timezone.utc) - run["created_at"]).total_seconds() * 1000)))
+        token = screening_call_guard.set(partial(screening_runs.reserve_screening_call, run_id=run["id"]))
+        try:
+            with db() as conn:
+                check_run_cancelled(conn, run["id"])
+            with stage("run", kind=run["kind"]):
+                process_run(run)
+        except CancelledError:
+            pass
+        except WorkspaceBlocked:
+            with db() as conn:
+                screening_runs.requeue_claimed_run(conn, run)
+        except Exception:
+            try:
+                with db() as conn:
+                    screening_runs.mark_run_failed(conn, run["id"])
+            except CancelledError:
+                pass
+            except WorkspaceBlocked:
+                with db() as conn:
+                    screening_runs.requeue_claimed_run(conn, run)
+        finally:
+            screening_call_guard.reset(token)
 
 
 def deliver_invite_request_email(admin: str):
     try:
-        # Keep worker ownership fenced until the provider result is committed.
         with db(control=True) as conn:
             request = conn.execute(f"""
-                SELECT r.email, a.email AS admin_email
-                FROM rolewatch_control.invite_requests r
-                JOIN rolewatch_control.workspaces a
-                  ON a.auth_subject=%s AND a.blocked_at IS NULL AND a.email IS NOT NULL
-                WHERE r.notification_due_at <= now() AND {PENDING_INVITE_REQUEST}
-                ORDER BY r.notification_due_at, r.email
-                LIMIT 1
+                WITH due AS (
+                    SELECT r.email,a.email AS admin_email FROM rolewatch_control.invite_requests r
+                    JOIN rolewatch_control.workspaces a
+                      ON a.auth_subject=%s AND a.blocked_at IS NULL AND a.email IS NOT NULL
+                    WHERE r.notification_due_at<=now() AND {PENDING_INVITE_REQUEST}
+                    ORDER BY r.notification_due_at,r.email LIMIT 1 FOR UPDATE OF r SKIP LOCKED
+                )
+                UPDATE rolewatch_control.invite_requests r
+                SET notification_due_at=clock_timestamp()+interval '5 minutes'
+                FROM due WHERE r.email=due.email
+                RETURNING r.email,due.admin_email,r.notification_due_at
             """, (admin,)).fetchone()
-            if request is None:
-                return
-            sent = send_invite_request_email(request["admin_email"], request["email"])
-            conn.execute("""
-                UPDATE rolewatch_control.invite_requests
-                SET notification_due_at=CASE WHEN %s THEN NULL ELSE clock_timestamp() + interval '5 minutes' END
-                WHERE email=%s
-            """, (sent, request["email"]))
+        # On a retry Resend receives the same idempotency key, including after a worker interruption.
+        if request and send_invite_request_email(request["admin_email"], request["email"]):
+            with db(control=True) as conn:
+                conn.execute("""
+                    UPDATE rolewatch_control.invite_requests SET notification_due_at=NULL
+                    WHERE email=%s AND notification_due_at=%s
+                """, (request["email"], request["notification_due_at"]))
     except DatabaseError:
         event("invite_request_email_failed", level="warn", reason="database_error")
 
 
-class WorkspaceDispatcher:
-    def __init__(self, assessments: ThreadPoolExecutor, workspaces: ThreadPoolExecutor):
-        self.assessments = assessments
-        self.workspaces = workspaces
-        self.states: dict[UUID, WorkerState] = {}
-        self.active: dict[UUID, Future[bool]] = {}
-        self.last: UUID | None = None
-        self.last_schedule_check: int | None = None
-        self.scheduled: set[UUID] = set()
-        self.invite_email_admin = admin_subject() if os.getenv("RESEND_API_KEY", "").strip() else None
-        self.invite_delivery: Future[None] | None = None
+def worker_loop(worker_id, runs, assessments, invite_admin):
+    active_runs = set()
+    active_assessments = set()
+    maintenance = invite_delivery = final_attempt = None
+    last_tick = None
+    while True:
+        for active in (active_runs, active_assessments):
+            for future in tuple(active):
+                if future.done():
+                    future.result()
+                    active.remove(future)
 
-    def dispatch(self, tick: float) -> tuple[Future[bool], ...]:
-        for workspace_id, future in list(self.active.items()):
-            if not future.done():
-                continue
-            future.result()
-            self.active.pop(workspace_id)
-        if self.invite_email_admin and (self.invite_delivery is None or self.invite_delivery.done()):
-            if self.invite_delivery is not None:
-                self.invite_delivery.result()
-            self.invite_delivery = self.workspaces.submit(
-                copy_context().run, deliver_invite_request_email, self.invite_email_admin,
-            )
+        if maintenance is not None and maintenance.done():
+            maintenance.result()
+            maintenance = None
         period = schedule_check_period()
-        check_schedules = period != self.last_schedule_check
-        if not check_schedules and len(self.active) >= CONCURRENT_WORKSPACES:
-            return tuple(self.active.values())
+        if period != last_tick:
+            with db(control=True) as conn:
+                screening_runs.renew_leases(conn, worker_id)
+            if maintenance is None:
+                maintenance = runs.submit(copy_context().run, maintenance_tick)
+            last_tick = period
+        if invite_admin and (invite_delivery is None or invite_delivery.done()):
+            if invite_delivery is not None:
+                invite_delivery.result()
+            invite_delivery = runs.submit(copy_context().run, deliver_invite_request_email, invite_admin)
 
-        with db(control=True) as conn:
-            workspace_ids = {row["id"] for row in conn.execute("""
-                SELECT id
-                FROM rolewatch_control.workspaces
-                WHERE blocked_at IS NULL
-            """)}
-
-        if check_schedules:
-            self.scheduled.intersection_update(workspace_ids)
-            for workspace_id in workspace_ids:
-                try:
-                    with bind_workspace(workspace_id), context(workspace_id=str(workspace_id)):
-                        if check_schedule():
-                            self.scheduled.add(workspace_id)
-                        else:
-                            self.scheduled.discard(workspace_id)
-                except LockNotAvailable:
-                    continue
-                except ZoneInfoNotFoundError:
-                    event("worker_pass_failed", level="error", workspace_id=str(workspace_id),
-                          reason="schedule_check_failed")
-            self.last_schedule_check = period
-
-        # Give a due search first use of free capacity, then rotate through workspaces.
-        ordered = sorted(workspace_ids, key=lambda item: (
-            item not in self.scheduled, self.last is not None and item <= self.last, item,
-        ))
-        for workspace_id in ordered:
-            if len(self.active) >= CONCURRENT_WORKSPACES:
+        for _ in range(CONCURRENT_RUNS - len(active_runs)):
+            with db(control=True) as conn:
+                run = screening_runs.claim_run(conn, worker_id)
+            if not run:
                 break
-            if workspace_id in self.active:
-                continue
-            state = self.states.setdefault(workspace_id, WorkerState())
-            self.active[workspace_id] = self.workspaces.submit(
-                copy_context().run, workspace_turn, workspace_id, state, self.assessments, tick,
-            )
-            self.scheduled.discard(workspace_id)
-            self.last = workspace_id
-        return tuple(self.active.values())
+            active_runs.add(runs.submit(copy_context().run, run_claimed, run))
+
+        # Refill free slots as calls finish, except while isolating a final attempt.
+        slots = screening_runs.CONCURRENT_ASSESSMENTS - len(active_assessments)
+        if slots and final_attempt not in active_assessments:
+            with db(control=True) as conn:
+                tasks = screening_runs.claim_assessments(conn, worker_id, slots)
+            for task in tasks:
+                with bind_workspace(task["workspace_id"]), context(workspace_id=str(task["workspace_id"])):
+                    future = assessments.submit(copy_context().run, assess, task, SCREENING_GRAPH)
+                active_assessments.add(future)
+                if task["attempt"] == screening_runs.MAX_ATTEMPTS:
+                    final_attempt = future
+        time.sleep(1)
 
 
 def main():
@@ -589,20 +585,15 @@ def main():
         validate_pilot_limits()
     logging.basicConfig(level=logging.WARNING)
     require_database_schema(local=local)
+    invite_admin = admin_subject() if os.getenv("RESEND_API_KEY", "").strip() else None
     try:
-        with (worker_ownership() as ownership,
-              connection_pool() as connections, bind_connection_pool(connections),
+        with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
               ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
-              ThreadPoolExecutor(max_workers=CONCURRENT_WORKSPACES + 1) as workspaces,
+              ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 2) as runs,
               stop_worker_work_on_exit()):
-            dispatcher = WorkspaceDispatcher(assessments, workspaces)
-            while True:
-                ownership.execute("SELECT 1")
-                dispatcher.dispatch(time.monotonic())
-                time.sleep(1)
+            worker_loop(uuid4(), runs, assessments, invite_admin)
     except Exception as exc:
-        reason = "worker_ownership_lost" if isinstance(exc, WorkerOwnershipLost) else failure_reason(exc)
-        event("worker_pass_failed", level="error", reason=reason)
+        event("worker_pass_failed", level="error", reason=failure_reason(exc))
         raise
 
 
