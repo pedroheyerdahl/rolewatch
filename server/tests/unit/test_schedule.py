@@ -29,9 +29,12 @@ def test_default_schedule_repeats_the_first_search_next_week(zone_name, expected
     local = started.astimezone(ZoneInfo(expected))
     assert public_schedule(rule) == {"mode": "weekly", "times": [local.strftime("%H:%M")],
                                      "weekdays": [local.weekday()], "timezone": expected}
+    assert rule["source"] == "default"
     slot = local.replace(second=0)
     assert due_slot(started, rule) is None
     assert due_slot(slot + timedelta(days=7), rule) == slot + timedelta(days=7)
+    confirmed = SearchSchedule(**public_schedule(rule)).stored(started + timedelta(days=1), previous=rule)
+    assert confirmed == {key: value for key, value in rule.items() if key != "source"}
 
 
 def test_daily_slots_only_match_during_the_configured_minute():
