@@ -42,7 +42,7 @@ def pairing_issue(before, after):
     if before["input_digest"] != after["input_digest"]:
         return "input_changed"
     for field, issue in (("label", "label_changed"), ("expected", "expectation_changed"),
-                         ("split", "split_changed"), ("group", "group_changed")):
+                         ("split", "split_changed"), ("group", "group_changed"), ("quality", "quality_membership_changed")):
         if field in before and before.get(field) != after.get(field):
             return issue
     return None
@@ -238,9 +238,14 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
     baseline_quality = comparison["summary"].get("baseline") or summarize(list(baseline.values()))
     before = measures(saved, [pair[0] for pair in retained_pairs], baseline_quality)
     after = measures(report, [pair[1] for pair in retained_pairs], report["quality"])
-    component = "neutral" if neutral else impact_verdict(
-        before, after, thresholds, case_count=len(pairs), new_challenge_failure=challenge_failure,
-    )
+    has_reference = all("primary_errors" in item and "secondary_errors" in item for item in (before, after))
+    component = "inconclusive"
+    if neutral:
+        component = "neutral"
+    elif has_reference:
+        component = impact_verdict(
+            before, after, thresholds, case_count=len(pairs), new_challenge_failure=challenge_failure,
+        )
     verdict = component
     if header["target"] == "screening":
         verdict = "inconclusive"
@@ -257,7 +262,7 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
                     new_challenge_failure=challenge_failure or bool(evidence.get("new_challenge_failures")),
                     promotion=evidence,
                 )
-                if verdict != "inconclusive" and exceeds_quality_allowance(before, after, len(pairs)):
+                if verdict != "inconclusive" and has_reference and exceeds_quality_allowance(before, after, len(pairs)):
                     verdict = "reject"
     return {"verdict": verdict, "component_verdict": component}
 
@@ -305,6 +310,13 @@ def markdown(report):
     def elapsed(value):
         return f"{value:,.0f}" if value is not None else "—"
 
+    if "quality_cases" in quality:
+        quality_line = (f"Quality subset {quality['quality_completed']}/{quality['quality_cases']} completed "
+                        f"across {quality['quality_employers']} employers · missing inputs {quality['missing_inputs']}")
+    else:
+        quality_line = (f"Primary errors {quality['primary_errors']}/{quality.get('primary_denominator', coverage['comparable'])} · "
+                        f"secondary errors {quality['secondary_errors']}/{quality.get('secondary_denominator', coverage['comparable'])}")
+
     lines = [
         f"## Evaluation for {header['target']}", "",
         f"Revision `{header['revision']}` · {header['mode']} · {header['route']} · "
@@ -315,8 +327,7 @@ def markdown(report):
         "", f"Attempted {coverage['attempted']}/{coverage['total']} · "
         f"completed {coverage['completed']} · comparable {coverage['comparable']}",
         "", f"Coverage statuses `{coverage['by_status']}`",
-        "", f"Primary errors {quality['primary_errors']}/{quality.get('primary_denominator', coverage['comparable'])} · "
-        f"secondary errors {quality['secondary_errors']}/{quality.get('secondary_denominator', coverage['comparable'])}",
+        "", quality_line,
         f"Independent groups {quality['groups']}",
         "", f"Production cost {amount(cost['usd'])} · {amount(cost['usd_per_item'])} per item · "
         f"{amount(cost['usd_per_1000_items'])} per 1,000 items",

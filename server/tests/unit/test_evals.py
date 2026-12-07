@@ -536,3 +536,40 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     assert cli.main([*args, "--replay", str(directory)]) == 2
     assert json.loads(report.read_text())["coverage"]["by_status"] == {"needs_recording": 1}
     assert dispatched == [True]
+
+
+def test_frozen_sample_pairs_both_cohorts_without_treating_decisions_as_labels(tmp_path, monkeypatch):
+    sample = tmp_path / "sample"
+    sample.mkdir()
+    cases = [
+        {"id": f"job-{n}", "employer": "example", "result": {"outcome": "plausible"},
+         "input": {"posting": {"title": "Engineer", "description": DUTY}, "profile": DEMO_PROFILE,
+                   "review_fingerprint": "saved"},
+         "traffic": True, "quality": n == 0, "replayable": True,
+         "user_decision": {"action": "skip", "reason": "schedule"}}
+        for n in range(2)
+    ]
+    (sample / "sample.json").write_text(json.dumps({
+        "version": "screening-sample-v1", "workspace": "00000000-0000-0000-0000-000000000001", "cases": cases,
+    }))
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    outcome = "strong"
+
+    def run(case):
+        assert case["input"]["review_fingerprint"] == "saved"
+        return {"result": graph.result(outcome, "Test verdict.")}
+
+    monkeypatch.setattr(screening, "run", run)
+    baseline, candidate, markdown = (tmp_path / name for name in ("baseline.json", "candidate.json", "candidate.md"))
+    args = ["screening", "--dataset", str(sample), "--max-usd", "0"]
+    assert cli.main([*args, "--out", str(baseline)]) == 0
+    outcome = "excluded"
+    assert cli.main([*args, "--baseline", str(baseline), "--out", str(candidate), "--markdown", str(markdown)]) == 0
+
+    report = json.loads(candidate.read_text())
+    assert report["header"]["budget"]["max_calls"] is None
+    assert report["comparison"]["summary"]["comparable"] == 2
+    assert report["gate"]["verdict"] == "inconclusive"
+    assert [row["quality"] for row in report["items"]] == [True, False]
+    assert all(row["traffic"] and row["expected"] is None and "label" not in row for row in report["items"])
+    assert "Quality subset 1/1 completed" in markdown.read_text()

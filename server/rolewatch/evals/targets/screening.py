@@ -2,6 +2,7 @@
 import json
 import re
 from contextlib import nullcontext
+from uuid import UUID
 
 from psycopg import sql
 
@@ -10,6 +11,7 @@ from ...config import exa_configured, screening_engine
 from ...queues import CANONICAL_JOB
 from ...store import APPLIED_STATUSES, POLICY, bind_workspace, db, digest, profile_data, replay_workspace_id
 from ..scorecard import VISIBLE_OUTCOMES
+from ..screening_sample import sample_rows, write_sample
 
 OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
 DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_duty", "location_scope", "work_location",
@@ -114,7 +116,8 @@ def fixture_panel(path):
                 or not all(isinstance(group, list) and group and all(isinstance(text, str) and text.strip() for text in group)
                            for group in evidence)):
             raise ValueError(f"Case {case_id} needs nonempty evidence groups for an exclusion, with at least one excerpt per group.")
-        posting = {"company": "Example employer", **posting, "key": case_id, "url": f"https://example.test/jobs/{case_id}"}
+        posting = {"company": "Example employer", "url": f"https://example.test/jobs/{case_id}",
+                   **posting, "key": case_id}
         rows.append({"version": case_id, "label": "consider" if expected["outcome"] == "visible" else "skip",
                      "expected": expected, "stratum": None, "input": {"posting": posting, "profile": profile},
                      "group": case.get("group"), "split": case.get("split")})
@@ -146,6 +149,12 @@ RESEARCH_STEPS = ("eligibility_research", "eligibility_followup")
 JEV_STEPS = ("early_exclusion", "early_exclusion_location_confirmation")
 
 
+def build(args):
+    workspace = replay_workspace_id(args.workspace)
+    with bind_workspace(workspace), db(read_snapshot=True) as conn:
+        write_sample(args.build, conn, workspace, args)
+
+
 def cases(args):
     if args.baseline_report is not None and not args.dataset:
         if not any(item.get("input_digest") and item.get("current") in OUTCOMES
@@ -154,7 +163,14 @@ def cases(args):
     recorded_route = getattr(args, "recorded_route", None)
     route = screening_engine(default="luna" if recorded_route in (None, "screening") else recorded_route)
     workspace = None
-    if args.dataset:
+    sample = bool(args.dataset and args.dataset.is_dir())
+    if sample:
+        if args.current_brief or args.workspace is not None:
+            raise ValueError("The frozen sample uses its saved workspace and profiles.")
+        saved_workspace, rows = sample_rows(args.dataset)
+        workspace = UUID(saved_workspace)
+        panel, profile = None, None
+    elif args.dataset:
         if args.current_brief or args.workspace is not None:
             raise ValueError("The fixture panel uses its own profiles. Omit --workspace and --current-brief.")
         panel, rows = fixture_panel(args.dataset)
@@ -176,6 +192,14 @@ def cases(args):
         providers = ("jev", *providers)
     compiled = graph.build_graph(allow_research=allow_research)
     for row in rows:
+        if sample:
+            yield {**row, "id": row["version"], "profile_is_historical": True, "expected": None,
+                   "panel": None, "steps": steps, "providers": providers, "compiled": compiled,
+                   "workspace": workspace, "policy": POLICY, "route": route, "report_fields": {
+                       "version": row["version"], "current": "unavailable", "traffic": True,
+                       "replayable": row["replayable"], "original_result": decision_evidence(row["original_result"]),
+                   }}
+            continue
         envelope = row["input"]
         posting = envelope["posting"]
         yield {**row, "id": row["version"], "input": {
@@ -189,7 +213,10 @@ def cases(args):
 
 
 def run(case):
-    envelope = _restore_archived_pay(case["input"], saved_profile=case.get("profile_is_historical", True))
+    if case.get("replayable") is False:
+        return {}
+    saved = case["input"]
+    envelope = {**saved, **_restore_archived_pay(saved, saved_profile=case.get("profile_is_historical", True))}
     workspace = case.get("workspace")
     with bind_workspace(workspace) if workspace is not None else nullcontext():
         return case["compiled"].invoke({"input": envelope, "screening_route": case.get("route") or screening_engine()})
@@ -208,7 +235,7 @@ def score(case, output):
         status = "incomplete"
         item["screening_issues"] = issues
     elif not decision or decision.get("outcome") not in OUTCOMES:
-        status = "unavailable"
+        status = "unavailable" if case.get("replayable", True) else "input_unavailable"
     item.update(status=status, current=decision["outcome"] if status == "ok" else "unavailable")
     if status == "ok":
         card = output["result"]
@@ -223,6 +250,11 @@ def score(case, output):
 
 
 def summary(rows):
+    if rows and rows[0].get("traffic"):
+        quality = [row for row in rows if row["quality"]]
+        return {"quality_cases": len(quality), "quality_employers": len({row["group"] for row in quality}),
+                "quality_completed": sum(row["current"] != "unavailable" for row in quality),
+                "missing_inputs": sum(not row["replayable"] for row in rows)}
     if not rows or rows[0].get("expected") is None:
         quality = replay_summary(rows)
         return {**quality, "primary_errors": quality["current_screened_out"],

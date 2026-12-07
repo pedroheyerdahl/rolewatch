@@ -73,7 +73,7 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
 
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     monkeypatch.setattr(graph, "evaluate", evaluate)
-    monkeypatch.setattr(screening, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(screening, "db", lambda **kwargs: nullcontext(conn))
     monkeypatch.setattr("sys.argv", ["evals", "screening"])
     Context().run(cli.main)
     baseline = capsys.readouterr()
@@ -101,3 +101,73 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     assert failed["elapsed_ms"] >= 0
     skipped, = [row for row in candidate["items"] if row["version"] != item["version"]]
     assert skipped["status"] == "not_run"
+
+
+def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monkeypatch, tmp_path, capsys):
+    import json
+    from contextlib import nullcontext
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from psycopg.types.json import Jsonb
+    from rolewatch import store
+    from rolewatch.evals import __main__ as cli
+    from rolewatch.evals.targets import screening
+
+    window_end = datetime(2025, 3, 1, tzinfo=timezone.utc)
+    old, first, later, rescreen = [uuid4() for _ in range(4)]
+    conn.execute("""INSERT INTO runs(id,kind,created_at)
+                 VALUES (%s,'search','2025-01-01'),(%s,'search','2025-02-01'),
+                        (%s,'live','2025-02-02'),(%s,'rescreen','2025-02-02')""",
+                 (old, first, later, rescreen))
+
+    def event(job, version, run, *, employer="Busy", description=None, retired=False):
+        envelope = {"posting": {"company": employer, "description": description or job},
+                    "profile": {"facts": []}, "policy": "historical"}
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                        VALUES (%s,'Engineer',%s,%s,%s,'{}') ON CONFLICT DO NOTHING""",
+                     (job, employer, f"https://example.test/{job}", version))
+        conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
+                        VALUES (%s,%s,%s,%s,%s,'{"outcome":"excluded"}')""",
+                     (version, job, run, 'superseded' if retired else 'complete', None if retired else Jsonb(envelope)))
+        return envelope
+
+    shared_description = "Shared job description"
+    inputs = {f"busy-{i}": event(f"busy-{i}", f"busy-{i}", first) for i in range(8)}
+    event("busy-0", "busy-repeat", later)
+    event("old", "old-first", old)
+    event("old", "outside-window-repeat", first)
+    event("rescreen-only", "rescreen-only", rescreen)
+    event("retired", "retired", first, retired=True)
+    event("shared-a", "shared-a", first, employer="A", description=shared_description)
+    event("shared-b", "shared-b", first, employer="B", description=shared_description)
+    event("reviewed", "reviewed", first)
+    reviewed_file = tmp_path / "reviewed.json"
+    reviewed_file.write_text(json.dumps([{"version": "reviewed"}]))
+    store.record_status(conn, "busy-0", "Decided not to apply")
+    conn.execute("UPDATE application_events SET recorded_at='2025-02-03' WHERE job_id='busy-0'")
+    conn.execute("""INSERT INTO decision_feedback(job_id,version,action,source,reason,evidence,created_at)
+                    VALUES ('busy-0','busy-0','skip','user','schedule','[]','2025-02-03')""")
+
+    monkeypatch.setattr(screening, "replay_workspace_id", lambda workspace: workspace or store.current_workspace_id())
+    monkeypatch.setattr(screening, "db", lambda **kwargs: nullcontext(conn))
+    outputs = [tmp_path / "one", tmp_path / "two"]
+    for output in outputs:
+        assert cli.main(["screening", "--build", str(output), "--size", "20", "--seed", "1",
+                         "--window-end", window_end.isoformat(), "--reviewed", str(reviewed_file)]) == 0
+    files = [output / "sample.json" for output in outputs]
+    assert files[0].read_bytes() == files[1].read_bytes()
+    assert json.JSONDecoder().raw_decode(capsys.readouterr().out)[0]["quality"]["cases"] == 4
+    data = json.loads(files[0].read_text())
+    traffic = {case["id"]: case for case in data["cases"]}
+    assert set(traffic) == inputs.keys() | {"retired", "shared-a", "shared-b"}
+    assert sum(c["quality"] for c in traffic.values() if c["employer"] == "busy") == 3
+    assert traffic["busy-0"]["input"] == inputs["busy-0"]
+    assert traffic["busy-0"]["user_decision"]["reason"] == "schedule"
+    assert traffic["retired"]["input"] is None and not traffic["retired"]["quality"]
+    assert data["counts"]["traffic"]["missing_inputs"] == 1
+    assert data["counts"]["reviewed_families"]["cases"] == 1
+    assert data["counts"]["rechecks"]["cases"] == 3
+    sampled_cases = screening.sample_rows(outputs[0])[1]
+    assert len(sampled_cases) == len(traffic)
+    assert sum(case["quality"] for case in sampled_cases) == 4
