@@ -76,8 +76,11 @@ def classify_failure(exc):
     ):
         return OPENAI_QUOTA_ERROR
     if status == 402 and isinstance(exc, HTTPError):
-        if billing := {'api.exa.ai': EXA_QUOTA_ERROR, 'ai-gateway.vercel.sh': JEV_QUOTA_ERROR}.get(urlsplit(exc.url).hostname):
-            return billing
+        hostname = urlsplit(exc.url).hostname
+        if hostname == 'api.exa.ai':
+            return EXA_QUOTA_ERROR
+        if hostname == 'ai-gateway.vercel.sh':
+            return JEV_QUOTA_ERROR
     if status == 429:
         return 'rate_limited'
     if status in (401, 403):
