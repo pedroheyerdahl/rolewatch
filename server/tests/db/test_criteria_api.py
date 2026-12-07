@@ -116,11 +116,14 @@ def test_board_watch_is_independent_of_the_preferred_employer_limit(api_client):
     assert api_client.get("/api/criteria").json()["preferred_employers"] == preferred
 
 
-def test_pay_settings_accept_large_local_currency_amounts(api_client):
+def test_pay_settings_accept_large_local_currency_amounts_and_ignore_old_targets(api_client):
     payload = {"residence": "VN", "skills": ["Build software"], "pay_currency": "VND",
-               "pay_period": "monthly", "salary_minimum": 180_000_000, "salary_target": 240_000_000}
-    assert api_client.put("/api/criteria", json=payload).status_code == 200
+               "pay_period": "monthly", "salary_minimum": 180_000_000}
+    response = api_client.put("/api/criteria", json={**payload, "salary_target": 100_000_000})
+    assert response.status_code == 200
     saved = api_client.get("/api/criteria").json()
+    assert "salary_target" not in response.json()
+    assert "salary_target" not in saved
     assert {key: saved[key] for key in payload} == payload
 
 
@@ -391,7 +394,7 @@ def test_saves_and_inbox_decisions_continue_while_a_rescreen_is_preparing_jobs(w
 @pytest.mark.parametrize("state", ["queued", "complete"])
 @pytest.mark.parametrize(("preference", "rescreen"), [
     ({"pay_period": "monthly"}, False),
-    ({"salary_target": 180000}, True),
+    ({"salary_minimum": 180000}, True),
     ({"work_arrangements": ["remote", "hybrid"]}, True),
     ({"pay_currency": None, "salary_minimum": None}, True),
 ])
@@ -447,30 +450,37 @@ def test_screening_settings_change_preserves_submitted_job(conn, api_client):
     assert conn.execute("SELECT version,state,input FROM assessments WHERE job_id=%s", (job_id,)).fetchall() == assessments
 
 
-def test_returning_posting_reuses_its_saved_assessment_after_model_and_pay_display_change(conn, api_client, monkeypatch):
-    from rolewatch.config import SEARCH_MODEL
+def test_returning_posting_keeps_an_accepted_assessment_after_the_pay_target_is_retired(conn, api_client, monkeypatch):
     from rolewatch import store
     from tests.search_fixtures import POSTING
 
     criteria = SearchCriteria(residence="BR", salary_minimum=75000, skills=["Build systems"]).model_dump()
     profile = {"facts": [], "languages": [], "criteria": criteria}
     store.save_profile(conn, profile)
+    snapshot = store.screening_profile(profile)
+    snapshot["criteria"]["salary_target"] = 185000
     with monkeypatch.context() as previous_release:
-        previous_release.setattr(store, "assessment_version", lambda posting, profile, policy:
-                                 store.digest([posting, profile, policy, "model", SEARCH_MODEL]))
+        previous_release.setattr(store, "screening_profile", lambda _: snapshot)
         assert store.version_posting(conn, POSTING, profile, store.enqueue_run(conn, "live"))
-    first_version = conn.execute("SELECT version FROM assessments").fetchone()["version"]
-    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'""")
+    job_id = store.posting_id(POSTING)
+    store.record_presence(conn, "criteria-fixture", [job_id])
+    version = conn.execute("UPDATE assessments SET state='review' RETURNING version").fetchone()["version"]
+    path = f"/api/jobs/{job_id}"
+    assert api_client.post(f"{path}/review", json={"decision": "accept", "version": version}).status_code == 200
+
     refresh = store.enqueue_run(conn, "search")
     assert not store.version_posting(conn, POSTING, profile, refresh)
     assert conn.execute("SELECT disposition FROM run_postings WHERE run_id=%s", (refresh,)).fetchone()["disposition"] == "reused"
-    changed = {**POSTING, "description": "Build a new data platform."}
-    assert store.version_posting(conn, changed, profile, store.enqueue_run(conn, "live"))
-    conn.execute("UPDATE assessments SET state='complete'")
 
+    for description in ("Build a new data platform.", "Lead the analytics team."):
+        changed = {**POSTING, "description": description}
+        assert store.version_posting(conn, changed, profile, store.enqueue_run(conn, "live"))
+        conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"strong"}'
+                        WHERE state='queued'""")
     assert api_client.put("/api/criteria", json={**criteria, "pay_period": "monthly"}).status_code == 200
     assert not store.version_posting(conn, POSTING, store.profile_data(conn), store.enqueue_run(conn, "live"))
-    assert conn.execute("SELECT current_version FROM jobs").fetchone()["current_version"] == first_version
+    detail = api_client.get(path).json()
+    assert (detail["version"], detail["outcome"], detail["previous_assessment"]) == (version, "plausible", False)
 
 
 def test_workspace_startup_preserves_saved_search_preferences(workspace_database, profile):
@@ -493,7 +503,6 @@ def test_first_search_requires_residence_and_work_but_accepts_optional_pay(api_c
     criteria = api_client.get("/api/criteria").json()
     assert criteria["residence"] is None
     assert criteria["salary_minimum"] is None
-    assert criteria["salary_target"] is None
     assert api_client.post("/api/runs", json={"kind": "search"}).status_code == 422
     assert api_client.post("/api/runs", json={"kind": "live"}).status_code == 422
     ready = {**criteria, "residence": "PT", "work_arrangements": ["hybrid", "onsite"], "skills": ["Build data platforms"]}

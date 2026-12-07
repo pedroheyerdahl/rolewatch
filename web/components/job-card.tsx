@@ -59,7 +59,8 @@ export function StatusBadge({ job }: { job: JobRow }) {
   else if (job.status !== NOT_APPLIED)
     label = jobStatusLabel(job.posting_status === 'Closed' ? job.posting_status : job.status);
   else if (job.restored) label = 'Restored';
-  else if (job.review_pending) label = 'Needs review';
+  else if (job.review_pending || job.outcome === 'needs_review' || job.fit?.location === 'unknown')
+    label = 'Needs review';
   if (!label) return null;
   const style = (closed ? job.status : label).toLowerCase().replaceAll(' ', '-');
   return (

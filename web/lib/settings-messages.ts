@@ -409,24 +409,19 @@ export const settingsMessages: Record<string, readonly [string, string]> = {
   'Per year': ['Por ano', 'Por año'],
   'Per month': ['Por mês', 'Por mes'],
   'Minimum pay': ['Remuneração mínima', 'Remuneración mínima'],
-  'Maximum pay': ['Remuneração máxima', 'Remuneración máxima'],
-  'Adjust minimum pay': ['Ajustar remuneração mínima', 'Ajustar remuneración mínima'],
-  'Adjust maximum pay': ['Ajustar remuneração máxima', 'Ajustar remuneración máxima'],
-  'Pay preferences are optional. Choose a currency to compare published pay. Rolewatch screens out jobs when the highest comparable base pay falls below your minimum. Adjust the maximum to set a ranking target. Higher-paying jobs and jobs with missing or unclear pay can still appear.':
-    [
-      'As preferências de remuneração são opcionais. Escolha uma moeda para comparar valores publicados. O Rolewatch descarta vagas quando a maior remuneração base comparável fica abaixo do seu mínimo. Ajuste o máximo para definir uma meta de classificação. Vagas com remuneração maior, ausente ou pouco clara ainda podem aparecer.',
-      'Las preferencias de remuneración son opcionales. Elige una moneda para comparar los salarios publicados. Rolewatch descarta vacantes cuando la remuneración base comparable más alta queda por debajo de tu mínimo. Ajusta el máximo para definir una meta de clasificación. También pueden aparecer vacantes con remuneración mayor, ausente o poco clara.',
-    ],
-  'Reset pay range': ['Redefinir faixa de remuneração', 'Restablecer rango de remuneración'],
-  'About {amount}': ['Cerca de {amount}', 'Aproximadamente {amount}'],
-  'not set': ['não definida', 'sin definir'],
-  'Saved minimum pay is {minimum}. Saved maximum pay is {maximum}.': [
-    'A remuneração mínima salva é {minimum}. A remuneração máxima salva é {maximum}.',
-    'La remuneración mínima guardada es {minimum}. La remuneración máxima guardada es {maximum}.',
+  'No minimum': ['Sem mínimo', 'Sin mínimo'],
+  'Enter a whole amount such as 185000 or 185,000.': [
+    'Digite um valor inteiro, como 185000 ou 185,000.',
+    'Escribe un importe entero, como 185000 o 185,000.',
   ],
-  'This range exceeds the {limit} slider limit. Reset the pay range to edit it.': [
-    'Esta faixa excede o limite de {limit} do controle. Redefina a faixa para editá-la.',
-    'Este rango supera el límite de {limit} del control. Restablece el rango para editarlo.',
+  'Choose a currency to compare published base pay. Jobs are screened out when the highest comparable pay falls below your minimum. Jobs with unclear pay can still appear.':
+    [
+      'Escolha uma moeda para comparar a remuneração base publicada. Vagas são descartadas quando a maior remuneração comparável fica abaixo do seu mínimo. Vagas com remuneração pouco clara ainda podem aparecer.',
+      'Elige una moneda para comparar la remuneración base publicada. Las vacantes se descartan cuando la remuneración comparable más alta queda por debajo de tu mínimo. Las vacantes con remuneración poco clara pueden seguir apareciendo.',
+    ],
+  ' The monthly amount is rounded for display.': [
+    ' O valor mensal é arredondado na exibição.',
+    ' El importe mensual se redondea al mostrarse.',
   ],
   complete: ['concluído', 'completado'],
   'Add your own targets or get suggestions. Rolewatch sends relevant parts of your saved profile to its AI service for suggestions.':

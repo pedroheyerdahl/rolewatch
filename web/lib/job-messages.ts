@@ -153,7 +153,6 @@ export const jobMessages: Record<string, readonly [string, string]> = {
   Eligible: ['Elegível', 'Elegible'],
   Ineligible: ['Inelegível', 'No elegible'],
   'Cap meets minimum': ['Teto atende ao mínimo', 'El máximo alcanza el mínimo'],
-  'Cap meets target': ['Teto atende à meta', 'El máximo alcanza el objetivo'],
   'In preferred currency': ['Na moeda preferida', 'En la moneda preferida'],
   'Below minimum': ['Abaixo do mínimo', 'Por debajo del mínimo'],
   Requirements: ['Requisitos', 'Requisitos'],

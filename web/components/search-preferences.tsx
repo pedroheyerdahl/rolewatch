@@ -9,7 +9,7 @@ import type { FormEvent } from 'react';
 import { ROLE_LEVEL_LABELS, type RoleLevel, type SearchPreferencesData } from '../lib/types';
 import { apiQuery, send } from '../lib/api-client';
 import { CompanySettings } from './company-settings';
-import { PayRange } from './pay-range';
+import { PayPreferences } from './pay-preferences';
 import { Popup } from './popup';
 import { WorkspaceIcon } from './workspace-icon';
 import { Chip, TagInput, toggleValue } from './input-controls';
@@ -721,7 +721,7 @@ export function SearchPreferences({
             </section>
           )}
         </fieldset>
-        <PayRange criteria={criteria} onChange={onChange} saving={busy} />
+        <PayPreferences criteria={criteria} onChange={onChange} saving={busy} />
       </form>
       {active && !guidedSetup && (
         <CompanySettings>
