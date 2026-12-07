@@ -197,10 +197,11 @@ Each step has a contract, the structure that implements it, its benchmark target
 **Structure.** One LangGraph graph is the whole route. The worker and the benchmark invoke the same object.
 
 ```text
-gate ──► early_exclusion ──► assess ──► confirm ──► research ──► decide
- │        (when enabled) │              (only if a conflict   (only if eligibility
- │                       └─ conflict ─►  needs confirming)     is still unknown)
- └─ decisive structured fact ─► END
+Luna       gate ──► assess ──► confirm ──► research ──► decide
+Jev        gate ──► early_exclusion ──► confirm
+                                      ├─ upheld ──► decide
+                                      └─ keep reviewing ──► assess
+Either     gate ── decisive structured fact ──► END
 ```
 
 - `gate` applies structured facts and explicit rules without a model.
@@ -208,7 +209,7 @@ gate ──► early_exclusion ──► assess ──► confirm ──► rese
 - `assess` is one Luna call that returns findings, the fit narrative, and the profile question.
 - `confirm` checks each proposed exclusion against its cited passage for both engines. It also checks whether a passage establishes a fully remote option when the posting otherwise indicates office attendance.
 - `research` fetches first-party evidence for unresolved eligibility, re-reads it, and uses the same remote-option confirmation for any new claim that requires it.
-- `decide` is the pure policy. It takes findings and confirmations and returns the inbox outcome.
+- The pure `decide` function applies the confirmed findings. The graph's final `decide` node publishes the resulting card after any eligibility research.
 
 The policy never calls a model. The route is a setting named for posting screening and stays out of the assessment version key, so switching it re-screens nothing. It is an environment setting, because it is the one switch hosted may need to change without a deploy. Each result records the route and models that produced it.
 

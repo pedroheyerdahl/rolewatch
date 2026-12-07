@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 from decimal import Decimal
 from http.client import HTTPException
-from itertools import batched
+from itertools import batched, islice
 from math import isfinite
 from time import monotonic
 from uuid import UUID
@@ -321,12 +321,6 @@ def posting_passages(posting, source):
     return passages
 
 
-def posting_profile_facts(profile):
-    # Archived assessment inputs can contain unstructured fact strings without citation IDs.
-    facts = [fact for fact in profile.get("facts", ()) if isinstance(fact, dict)]
-    return profile_facts({**profile, "facts": facts})
-
-
 def assess_posting(posting, profile, key):
     state = screening_context(posting, profile)
     criteria = state["search_criteria"]
@@ -404,8 +398,10 @@ def assess_posting(posting, profile, key):
                {str(index): duty for index, duty in enumerate(duties)} | {NO_EVIDENCE: "No explicit conflict"})
         evidence("required_duty_quote", rule)
     evidence("advertised_pay", SCREENING_QUESTION_TEMPLATES["pay_quote"].format(rule=graph.SCREENING_RULES["pay"]))
-    # Choice accepts at most 255 options, including abstention.
-    facts = {fact["id"]: fact["text"] for fact in posting_profile_facts(profile)[:254]}
+    # Archived inputs can contain strings without citation IDs. Choice allows 254 facts plus abstention.
+    saved_facts = profile_facts({**profile, "facts": [fact for fact in profile.get("facts", ()) if isinstance(fact, dict)]})
+    selectable = (fact for fact in saved_facts if fact["id"] != NO_EVIDENCE)
+    facts = {fact["id"]: fact["text"] for fact in islice(selectable, 254)}
     if facts:
         state["profile_facts"] = facts
         rule = graph.SCREENING_RULES["qualification"]
@@ -481,7 +477,7 @@ def assess_posting(posting, profile, key):
                                               preference=questions["required_duty"]["criteria"][term], quote=quote))
     if (quote := proof("qualification")) and (fact := selected("qualification_fact", confident=True)) in facts:
         findings.qualification_conflict = Evidence(quote=quote, fact_ids=[fact])
-    return AssessmentDraft(card, findings, from_jev=True)
+    return AssessmentDraft(card, findings, from_jev=True, facts=saved_facts)
 
 
 def replay_decision(card, posting, source):
@@ -506,7 +502,7 @@ def compare_postings(sample, key):
             shadow = facts_gate(posting, profile)
             if shadow is None:
                 draft = assess_posting(posting, profile, key)
-                state = {"input": row["input"], "draft": draft, "profile_facts": posting_profile_facts(profile)}
+                state = {"input": row["input"], "draft": draft}
                 shadow = graph.confirm(state, jev_key=key)["decision"]
         except PaidUsageLimit as exc:
             failures.append({"job_id": row["job_id"], "reason": exc.reason})

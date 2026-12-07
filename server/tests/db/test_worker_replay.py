@@ -331,6 +331,7 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
      "needs_review", "complete"),
     ("text_pay", ["early_exclusion", "pay_confirmation", "screening_assessment", "pay_confirmation"], "plausible", "complete"),
     ("qualification", ["early_exclusion", "qualification_confirmation"], "excluded", "complete"),
+    ("qualification_abstention", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
     ("jev_malformed", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
     ("jev_billing", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
     ("luna_error", ["early_exclusion", "screening_assessment"], None, "queued"),
@@ -348,7 +349,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
     restriction = "All hires must live in the United States."
     pay = "US base salary is USD 7500 to USD 8500 per month."
     qualification = "Operating production agent workflows is a mandatory qualification."
-    qualification_fact = {"id": "no-agent-operations", "text": "I have never operated production agent workflows."}
+    qualification_fact = {"id": jev.NO_EVIDENCE if path == "qualification_abstention" else "no-agent-operations", "text": "I have never operated production agent workflows."}
     location_limit = path in ("location_limit", "location_lifetime")
     posting = {**POSTING, "description": duty, "location_scope": "unknown"}
     if path == "facts":
@@ -356,7 +357,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
     if location_limit or path == "text_pay":
         posting["description"] += "\n" + (restriction if location_limit else pay)
     profile = DEMO_PROFILE
-    if path == "qualification":
+    if path.startswith("qualification"):
         posting["description"] += "\n" + qualification
         profile = {**DEMO_PROFILE, "facts": [*DEMO_PROFILE["facts"], qualification_fact]}
     with store.db() as conn:
@@ -385,7 +386,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
             passages = json.loads(request["state"])["passages"]
             for name, question in request["questions"].items():
                 if question["type"] == "boolean":
-                    parsed[name] = {"probability": int(path == "qualification" and name == "qualification")}
+                    parsed[name] = {"probability": int(path.startswith("qualification") and name == "qualification")}
                     continue
                 choices = question["criteria"]
                 choice = jev.NO_EVIDENCE
@@ -398,9 +399,9 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
                 if (location_limit and name == "option_all_quote") or (path == "text_pay" and name == "applicable_pay"):
                     quote = restriction if location_limit else pay
                     choice = next(key for key, value in passages.items() if value == quote)
-                if path == "qualification" and name == "qualification_quote":
+                if path.startswith("qualification") and name == "qualification_quote":
                     choice = next(key for key, value in passages.items() if value == qualification)
-                if path == "qualification" and name == "qualification_fact":
+                if path.startswith("qualification") and name == "qualification_fact":
                     choice = qualification_fact["id"]
                 parsed[name] = {"choice": choice, "probabilities": {key: int(key == choice) for key in choices}}
         elif step == "screening_assessment":
@@ -524,7 +525,7 @@ def screening_replay(monkeypatch, postings, *, headers=None):
         findings = graph.ScreeningFindings(eligibility=graph.Eligibility(
             work_options=[], employer=graph.EmployerFinding(country=None, quote=None, source=None),
         ))
-        return {"draft": graph.AssessmentDraft(card, findings), "profile_facts": []}
+        return {"draft": graph.AssessmentDraft(card, findings)}
 
     monkeypatch.delenv("EXA_API_KEY", raising=False)
     monkeypatch.setattr(graph, "assess", assess)

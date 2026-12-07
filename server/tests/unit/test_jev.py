@@ -37,7 +37,7 @@ def test_jev_defers_a_remote_country_conflict_but_preserves_hq_filter(monkeypatc
 
     monkeypatch.setattr(jev, "evaluate", evaluate)
     draft = jev.assess_posting(posting, profile, "fixture")
-    state = {"input": {"posting": posting, "profile": profile}, "draft": draft, "profile_facts": []}
+    state = {"input": {"posting": posting, "profile": profile}, "draft": draft}
     decision = graph.confirm(state, jev_key="fixture")["decision"]
     assert (decision["location_scope"], decision["outcome"]) == ("unknown", expected)
 

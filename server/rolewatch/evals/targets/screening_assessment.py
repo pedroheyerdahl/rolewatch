@@ -31,8 +31,8 @@ def score(case, draft):
     policy_case = {**case, "expected": {key: value for key, value in case["expected"].items()
                                        if key in screening.EXPECTED_FIELDS}}
     scored = screening.score_node(policy_case, card, recommended=recommended)
-    posting, profile = (case["input"][name] for name in ("posting", "profile"))
-    fact_ids = {fact["id"] for fact in graph.profile_facts(profile)}
+    posting = case["input"]["posting"]
+    fact_ids = {fact["id"] for fact in draft.facts}
     evidence = draft.findings.evidence if isinstance(draft.findings, graph.ModelAssessment) else ()
     invalid = [item.quote for item in evidence if not graph.matching_posting_quote(item.quote, posting["description"])
                or not fact_ids.issuperset(item.fact_ids)]

@@ -777,9 +777,10 @@ def test_confirmation_score_does_not_credit_rejecting_an_invalid_profile_citatio
         graph.ScreeningFindings(eligibility=eligibility, qualification_conflict=graph.Evidence(
             quote=quote, fact_ids=["unknown-profile-id"],
         )),
+        facts=graph.profile_facts(DEMO_PROFILE),
     )
     monkeypatch.setattr(graph, "invoke_screening", lambda *a, **kw: pytest.fail("Invalid citations need no call"))
-    output = graph.confirm({"input": envelope, "draft": draft, "profile_facts": graph.profile_facts(DEMO_PROFILE)})
+    output = graph.confirm({"input": envelope, "draft": draft})
     score = screening_confirm.score({"input": envelope, "expected": {"outcome": "visible"}}, (draft, output))
     assert not score["proposed_exclusion"]
     assert not score["unsupported_exclusion_stopped"]

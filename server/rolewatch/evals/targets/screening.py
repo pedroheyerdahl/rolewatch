@@ -8,7 +8,7 @@ from uuid import UUID
 
 from psycopg import sql
 
-from ... import graph, jev
+from ... import graph
 from ...config import exa_configured, screening_engine
 from ...queues import CANONICAL_JOB
 from ...store import APPLIED_STATUSES, POLICY, bind_workspace, db, digest, profile_data, replay_workspace_id
@@ -371,21 +371,20 @@ def node_cases(args, fixture, steps, providers, *, after_gate=False):
                "report_fields": {"current": "unavailable"}}
 
 
-def proposed_card(envelope, draft, *, early=False):
+def proposed_card(envelope, draft):
     """Score what a model proposed before confirmation, using the production grounding rules."""
     if draft.findings is None:
         return draft.card
     posting, profile = envelope["posting"], envelope["profile"]
     criteria = graph.screening_context(posting, profile)["search_criteria"]
-    facts = jev.posting_profile_facts(profile) if early else graph.profile_facts(profile)
-    proposals, maximum = graph.exclusion_proposals(draft.card, draft.findings, posting, profile, criteria, facts)
+    proposals, maximum = graph.exclusion_proposals(draft.card, draft.findings, posting, profile, criteria, draft.facts)
     answers = dict.fromkeys(range(len(proposals)), True)
     card = graph.decide(draft.card, draft.findings, posting["description"], criteria["salary_minimum"],
                         proposals, answers, maximum)
     sources = graph.posting_sources(posting)
-    remote_only = (None, False) if early else graph.remote_only_arrangement(criteria, sources[0])
+    remote_only = (None, False) if draft.from_jev else graph.remote_only_arrangement(criteria, sources[0])
     return graph.eligibility_result(card, draft.findings.eligibility, criteria, sources, posting["description"],
-                                    remote_only=remote_only, early_screening=early)
+                                    remote_only=remote_only, early_screening=draft.from_jev)
 
 
 def score_node(case, card, **outcome):

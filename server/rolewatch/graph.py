@@ -214,6 +214,7 @@ class AssessmentDraft:
     findings: ScreeningFindings | None = None
     employer_name: str | None = None
     from_jev: bool = False
+    facts: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -238,7 +239,6 @@ class State(TypedDict, total=False):
     eligibility: dict
     employer_name: str | None
     decision: dict
-    research_sources: list[dict]
     result: dict
     early_card: dict
     screening_route: Literal["luna", "jev"]
@@ -848,7 +848,7 @@ def assess(state: State):
     if not facts and not profile.get("languages") and not criteria["skills"]:
         card = result("needs_review", "There is no saved profile experience to assess.",
                       uncertainties=["Compare the opening’s requirements with your experience."])
-        return {"draft": AssessmentDraft(card), "profile_facts": []}
+        return {"draft": AssessmentDraft(card)}
     context = screening_context(posting, profile)
     criteria = context["search_criteria"]
     fact_ids = {}
@@ -876,7 +876,7 @@ def assess(state: State):
     employer_name = assessment.employer_name
     if employer_name and employer_name not in posting["description"] and employer_name != posting["company"]:
         employer_name = None
-    return {"draft": AssessmentDraft(work_card, assessment, employer_name), "profile_facts": facts,
+    return {"draft": AssessmentDraft(work_card, assessment, employer_name, facts=facts),
             **{key: state.get(key, 0) + count for key, count in usage.items()}}
 
 
@@ -962,7 +962,7 @@ def early_exclusion(state: State, runtime: Runtime[ScreeningAttempt] = None) -> 
         if runtime is not None and runtime.context is not None:
             runtime.context.issues.extend(issues)
         return Command(update={"screening_issues": issues}, goto="assess")
-    return Command(update={"draft": draft, "profile_facts": jev.posting_profile_facts(profile)}, goto="confirm")
+    return Command(update={"draft": draft}, goto="confirm")
 
 
 def confirm_jev_location(eligibility, sources, context, key, issues):
@@ -1082,7 +1082,7 @@ def confirm(state: State, *, jev_key=None, issues=None):
     description = posting["description"]
     context = screening_context(posting, profile)
     criteria = context["search_criteria"]
-    facts = state["profile_facts"]
+    facts = draft.facts
     if issues is None:
         issues = list(state.get("screening_issues", ()))
     usage = {key: state[key] for key in ("model_calls", "input_tokens", "output_tokens") if key in state}
@@ -1108,7 +1108,7 @@ def confirm(state: State, *, jev_key=None, issues=None):
 
     eligibility = findings.eligibility.model_copy()
     sources = posting_sources(posting)
-    early_screening = jev_key is not None
+    early_screening = draft.from_jev
     decision_criteria = criteria if early_screening else criteria_from(profile)
     remote_only = (None, False) if early_screening else remote_only_arrangement(decision_criteria, sources[0])
     if not early_screening and card["outcome"] != "excluded":
@@ -1204,7 +1204,12 @@ def research(state: State, *, saved_sources=None):
         if (need_remote or not previous) and (location := grounded_work_location(followup.work_location, sources)):
             if location["places"] or not previous:
                 eligibility.work_location = followup.work_location
-        updates.update(eligibility=eligibility.model_dump(), research_sources=sources)
+        initial_decision = state["decision"]
+        updates["decision"] = eligibility_result(
+            state["assessment"], eligibility, criteria, sources, posting["description"],
+            confirmed_location=initial_decision if initial_decision["location_scope"] == "eligible" else None,
+            remote_only=remote_only,
+        )
     except PaidUsageLimit as error:
         screening_issues.append("eligibility_followup_deferred")
         if error.reason == LIFETIME_BUDGET_ERROR:
@@ -1218,19 +1223,6 @@ def research(state: State, *, saved_sources=None):
     return {**updates, **{key: state.get(key, 0) + count for key, count in usage.items()}}
 
 
-def finish(state: State):
-    initial = state["decision"]
-    if not (sources := state.get("research_sources")):
-        return {"result": initial}
-    posting, profile = (state["input"][name] for name in ("posting", "profile"))
-    criteria = criteria_from(profile)
-    final = eligibility_result(state["assessment"], Eligibility.model_validate(state["eligibility"]), criteria,
-                               sources, posting["description"],
-                               confirmed_location=initial if initial["location_scope"] == "eligible" else None,
-                               remote_only=remote_only_arrangement(criteria, sources[0]))
-    return {"result": final}
-
-
 def build_graph(*, allow_research=True):
     graph = StateGraph(State, context_schema=ScreeningAttempt)
     graph.add_node("gate", gate)
@@ -1238,7 +1230,7 @@ def build_graph(*, allow_research=True):
     graph.add_node("assess", assess_node)
     graph.add_node("confirm", confirm_node)
     graph.add_node("research", lambda state: research(state) if allow_research and needs_research(state) else {})
-    graph.add_node("decide", finish)
+    graph.add_node("decide", lambda state: {"result": state["decision"]})
     graph.add_edge(START, "gate")
     graph.add_edge("research", "decide")
     graph.add_edge("decide", END)

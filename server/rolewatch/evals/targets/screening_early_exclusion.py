@@ -18,7 +18,7 @@ def run(case):
 def score(case, output):
     if "draft" not in output:
         return {"status": "incomplete", "current": "unavailable", "screening_issues": output["screening_issues"]}
-    card = screening.proposed_card(case["input"], output["draft"], early=True)
+    card = screening.proposed_card(case["input"], output["draft"])
     return screening.score_node(case, card, abstained=card["outcome"] != "excluded")
 
 

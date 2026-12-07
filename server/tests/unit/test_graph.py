@@ -79,7 +79,7 @@ def test_model_selects_the_applicable_ashby_pay_tier(monkeypatch, postings):
         eligibility=UNKNOWN_ELIGIBILITY, pay={"quote": title, "maximum": "160000", "period": "year", "period_quote": "per year"}))
     monkeypatch.setattr(graph, "structured_model", create_model)
     profile = {**DEMO_PROFILE, "criteria": {"pay_currency": "USD", "salary_minimum": 144000}}
-    assert assess_and_confirm({"input": {"posting": posting, "profile": profile}, "profile_facts": profile["facts"]})["assessment"]["outcome"] == "strong"
+    assert assess_and_confirm({"input": {"posting": posting, "profile": profile}})["assessment"]["outcome"] == "strong"
 
 
 def test_posting_language_filter_is_opt_in(postings):
@@ -186,7 +186,7 @@ def assess_and_confirm(state):
 
 def test_missing_model_output_raises_so_the_worker_retries(monkeypatch, postings):
     monkeypatch.setattr(graph, "structured_model", model_reply(None)[1])
-    state = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}, "profile_facts": []}
+    state = {"input": {"mode": "model", "posting": postings["agent"], "profile": DEMO_PROFILE}}
     with pytest.raises(ValueError):
         assess_and_confirm(state)
 
@@ -222,7 +222,6 @@ def test_local_payroll_requires_opt_in_and_a_posting_quote(monkeypatch, postings
     def assess(exclude):
         return assess_and_confirm({
             "input": {"posting": posting, "profile": {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "exclude_local_payroll": exclude}}},
-            "profile_facts": DEMO_PROFILE["facts"],
         })["assessment"]
 
     assert assess(False)["outcome"] == "strong"
@@ -413,8 +412,7 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
 
         monkeypatch.setattr(graph, "screening_call_guard", ContextVar("screening_call_guard", default=reserve))
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "salary_target": 130000}}
-    state = {"input": {"mode": "model", "posting": posting, "profile": profile},
-             "profile_facts": DEMO_PROFILE["facts"]}
+    state = {"input": {"mode": "model", "posting": posting, "profile": profile}}
     output = assess_and_confirm(state)
     if budget_error:
         assert len(seen) == 1
@@ -511,7 +509,7 @@ def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, posti
     profile = {**DEMO_PROFILE, "missing_skills": ["Cloud Platform"],
                "criteria": {**DEMO_PROFILE["criteria"], "avoid": ["incident operations"], "avoid_required_duties": ["on-call"]}}
     posting = {**postings["agent"], "description": "\n".join(dict.fromkeys([duty, required, quote]))}
-    state = {"input": {"posting": posting, "profile": profile}, "profile_facts": DEMO_PROFILE["facts"]}
+    state = {"input": {"posting": posting, "profile": profile}}
     if expected == "excluded":
         pay = "Base salary is USD 96,000 p.a."
         posting.update(description=f"{posting['description']}\n{pay}", salary="Not disclosed", salary_cap=None)

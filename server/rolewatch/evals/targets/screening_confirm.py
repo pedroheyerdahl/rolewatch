@@ -35,8 +35,8 @@ def run(case):
     findings = graph.ModelAssessment.model_validate(envelope["saved_assessment"])
     facts = graph.profile_facts(envelope["profile"])
     grounded = graph.grounded_model_result(findings, envelope["posting"]["description"], facts)
-    draft = graph.AssessmentDraft(grounded, findings)
-    return draft, graph.confirm({"input": envelope, "draft": draft, "profile_facts": facts})
+    draft = graph.AssessmentDraft(grounded, findings, facts=facts)
+    return draft, graph.confirm({"input": envelope, "draft": draft})
 
 
 def score(case, output):

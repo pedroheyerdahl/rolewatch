@@ -35,4 +35,4 @@ def assessment_draft(card, eligibility, **usage):
     from rolewatch.graph import AssessmentDraft, Eligibility, ScreeningFindings
 
     findings = None if eligibility is None else ScreeningFindings(eligibility=Eligibility.model_validate(eligibility))
-    return {"draft": AssessmentDraft(card, findings), "profile_facts": [], **usage}
+    return {"draft": AssessmentDraft(card, findings), **usage}
