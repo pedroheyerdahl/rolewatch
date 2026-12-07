@@ -184,7 +184,7 @@ include job descriptions with `--title-details`. Full screening replay with
 `--postings` requires `OPENAI_API_KEY` as well. It sends up to eight saved
 postings to Vercel AI Gateway with screening criteria, declared languages and
 missing skills, and negative answers to Rolewatch experience questions that
-match text in the posting. Opt-in Jev screening uses the same data and sends
+match the posting passages sent to Jev. Opt-in Jev screening uses the same data and sends
 conflict evidence to OpenAI for confirmation. Luna can also research unresolved
 eligibility in live screening.
 

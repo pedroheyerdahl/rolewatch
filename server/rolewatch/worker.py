@@ -348,7 +348,7 @@ def process_assessment(task, graph, *, issues=None):
         state["early_card"] = saved
         state["screening_issues"] = saved.get("screening_issues", [])
     attempt = ScreeningAttempt(
-        checkpoint=task["input"].get("jev_checkpoint"),
+        checkpoint=task["input"].get("screening_confirmation_checkpoint") or task["input"].get("jev_checkpoint"),
         save_screening_checkpoint=partial(screening_runs.save_screening_checkpoint, task),
         issues=issues if issues is not None else [],
     )

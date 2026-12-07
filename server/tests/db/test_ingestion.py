@@ -687,8 +687,12 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
     duty = POSTING["description"]
     restriction = "U.S. citizenship is required for this role."
     alternative = "Applicants must already hold a Canadian work permit."
-    posting = {**POSTING, "description": f"{duty}\n{alternative}\n{restriction}"}
+    remote = "Hiring remotely from Brazil."
+    posting = {**POSTING, "description": f"{duty}\n{alternative}\n{restriction}\n{remote}"}
+    fact = {"id": "context", "text": "Built production agent systems."}
+    uncertainty = "The exact work remains unclear."
     profile = {**profile, "criteria": {"residence": "BR", "skills": ["Build production systems"], "authorized": ["BR"]}}
+    profile["facts"] = [fact]
     run = enqueue_run(conn, "live")
     assert version_posting(conn, posting, profile, run)
     record_presence(conn, "requirements-board", [posting_id(posting)])
@@ -700,10 +704,13 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
     def invoke(schema, _prompt, payload, *, step):
         if schema is graph.ModelAssessment:
             checks.append("assess")
-            parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[], evidence=[],
+            parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[uncertainty],
+                          evidence=[{"quote": duty, "fact_ids": [fact["id"]]}],
                           primary_work="target", requirements_fit="unknown", central_duty=duty,
                           eligibility={
-                                       "employer": {"country": None, "source": None, "quote": None}},
+                              "employer": {"country": None, "source": None, "quote": None},
+                              "work_options": [{"arrangement": "remote", "status": "eligible", "source": 0, "quote": remote}],
+                          },
                           requirement_conflicts=[
                               {"kind": "work_authorization", "country": "CA", "quote": alternative},
                               {"kind": "work_authorization", "country": "US", "quote": restriction},
@@ -735,13 +742,21 @@ def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn
     if failure != "daily":
         saved = conn.execute(read, params).fetchone()
         assert saved["state"] == "complete"
-        assert saved["result"]["outcome"] == "needs_review"
+        result = saved["result"]
+        assert result["evidence"] == [{"quote": duty, "fact_ids": [fact["id"]]}]
+        assert uncertainty in result["uncertainties"]
+        assert result["profile_facts"] == [fact]
         if failure == "missing_answer":
-            assert saved["result"]["screening_issues"] == ["screening_confirmation_unavailable"]
+            assert result["outcome"] == "needs_review"
+            assert result["screening_issues"] == ["screening_confirmation_unavailable"]
+        else:
+            assert (result["outcome"], result["location_scope"], result["requirements_fit"]) == ("strong", "eligible", "unknown")
         return
     assert conn.execute(read, params).fetchone() == {
         "state": "queued", "budget_deferred": True, "retry_at": limit.retry_at, "result": None,
     }
+    checkpoint = conn.execute("SELECT input FROM assessments WHERE version=%s", params).fetchone()["input"]
+    assert "screening_confirmation_checkpoint" in checkpoint and "jev_checkpoint" not in checkpoint
     conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", params)
     task, = claim_test_assessments(conn)
     worker.assess(task, matcher)

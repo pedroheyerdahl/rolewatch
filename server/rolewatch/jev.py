@@ -404,7 +404,7 @@ def assess_posting(posting, profile, key):
                   and fact["text"].startswith(prefix) and fact["text"].endswith(".")
                   and (experience := fact["text"][len(prefix):-1])
                   and fact["id"] == experience_fact_id(experience)
-                  and mentions_skill(posting["description"], experience))
+                  and any(mentions_skill(passage, experience) for passage in passages.values()))
     saved_facts = list(islice(selectable, 254))
     facts = {fact["id"]: fact["text"] for fact in saved_facts}
     if facts:

@@ -1008,7 +1008,7 @@ def confirm_jev_location(eligibility, sources, context, key, issues):
     return True
 
 
-def confirm_remote_options(eligibility, sources, description, usage, criteria, remote_only, *, prior_options=()):
+def confirm_remote_options(eligibility, sources, description, usage, criteria, remote_only, *, prior_options=(), allow_paid=True):
     arrangement_evidence, remote_advertised = remote_only
     arrangements = allowed_work_arrangements(criteria)
     country_conflict = ("remote" in arrangements and applicant_country_conflict(sources[0], criteria.get("residence")))
@@ -1054,6 +1054,8 @@ def confirm_remote_options(eligibility, sources, description, usage, criteria, r
                 continue
             if not matching_posting_quote(option.quote, description):
                 continue
+        if not allow_paid:
+            continue
         quote = option.quote
         if (check_country and work_location and work_location["arrangement"] == "remote"
                 and eligibility.work_location.source == option.source):
@@ -1115,19 +1117,30 @@ def confirm(state: State, *, jev_key=None, issues=None, answers=None, usage=None
                                              saved_preference=saved_preference_exclusion(envelope, criteria))
     if answers is None:
         answers = {}
+    allowance_exhausted = False
     for index, proposal in enumerate(proposals):
         if proposal.finding is None:
             break
         if proposal.is_pay and draft.card["outcome"] == "excluded":
             break
         if index not in answers:
-            if checkpoint is not None and not proposal.is_pay:
+            if checkpoint is not None and (draft.from_jev or not proposal.is_pay):
                 checkpoint()
                 checkpoint = None
-            answers[index] = confirm_conflict(proposal, posting, context, facts, usage, issues)
+            try:
+                answers[index] = confirm_conflict(proposal, posting, context, facts, usage, issues)
+            except PaidUsageLimit as error:
+                if error.reason != LIFETIME_BUDGET_ERROR or draft.from_jev or state.get("early_card"):
+                    raise
+                allowance_exhausted = True
+                issues.append(error.reason)
+                break
         if answers[index]:
             break
     card = decide(draft.card, findings, description, criteria["salary_minimum"], proposals, answers, maximum)
+    if allowance_exhausted and card["outcome"] != "excluded":
+        card["requirements_fit"] = "unknown"
+        card["uncertainties"] = [*card["uncertainties"], "A mandatory screening check could not finish within the lifetime provider allowance."]
     if (isinstance(findings, ModelAssessment) and envelope.get("review_fingerprint")
             and (content := review_content(description, findings.posting_boilerplate))):
         card["review_content"] = content
@@ -1139,10 +1152,13 @@ def confirm(state: State, *, jev_key=None, issues=None, answers=None, usage=None
     decision_criteria = criteria if early_screening else criteria_from(profile)
     remote_only = (None, False) if early_screening else remote_only_arrangement(decision_criteria, sources[0])
     if not early_screening and card["outcome"] != "excluded":
-        confirm_remote_options(eligibility, sources, description, usage, decision_criteria, remote_only)
+        confirm_remote_options(eligibility, sources, description, usage, decision_criteria, remote_only,
+                               allow_paid=not allowance_exhausted)
     decision = eligibility_result(card, eligibility, decision_criteria, sources, description,
                                   remote_only=remote_only, early_screening=early_screening)
     if early_screening and card["outcome"] != "excluded" and decision["location_scope"] == "excluded":
+        if checkpoint is not None:
+            checkpoint()
         if confirm_jev_location(eligibility, sources, context, jev_key, issues):
             decision = eligibility_result(card, eligibility, decision_criteria, sources, description,
                                           remote_only=remote_only, early_screening=True)
@@ -1182,6 +1198,9 @@ def confirm_node(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Li
                           checkpoint=save_confirmation_progress if runtime.context is not None else None)
     except PaidUsageLimit as error:
         if error.reason == LIFETIME_BUDGET_ERROR:
+            if state.get("early_card"):
+                fallback = jev_fallback({**state, "screening_issues": issues}, error)
+                return Command(update={**fallback, **usage}, goto="decide")
             notice = "A screening check could not finish within the lifetime provider allowance."
             card = {**draft.card, "outcome": "needs_review", "location_scope": "unknown", "screening_stage": "assessment",
                     "uncertainties": [*draft.card["uncertainties"], notice]}
@@ -1214,6 +1233,7 @@ def confirm_node(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Li
 
 def needs_research(state):
     if ("eligibility" not in state or state["decision"]["outcome"] not in ("strong", "plausible", "needs_review")
+            or LIFETIME_BUDGET_ERROR in state.get("screening_issues", ())
             or not exa_configured()):
         return False
     return any(eligibility_gaps(state["decision"], criteria_from(state["input"]["profile"])))

@@ -11,7 +11,7 @@ from . import store
 from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject, screening_engine
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, TO_REVIEW
-from .resume import NO_EXPERIENCE_PREFIX
+from .resume import NO_EXPERIENCE_PREFIX, profile_facts
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
                     db, enqueue_run, profile_data, save_profile, screening_profile, version_posting, workspace_blocked)
@@ -331,12 +331,13 @@ def check_assessment_claim(conn, task):
 
 
 def save_screening_checkpoint(task, checkpoint):
-    # Keep the original input key for existing checkpoints. This write does not publish a result.
+    # Old workers understand only the retained Jev card. Drafts use a separate key.
+    key = "screening_confirmation_checkpoint" if "draft" in checkpoint else "jev_checkpoint"
     with db() as conn:
         check_assessment_claim(conn, task)
-        changed = conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{jev_checkpoint}',%s)
+        changed = conn.execute("""UPDATE assessments SET input=jsonb_set(input - 'screening_confirmation_checkpoint',%s,%s)
                                   WHERE version=%s AND state='running' AND claim_id=%s""",
-                               (Jsonb(checkpoint), task["version"], task["claim_id"])).rowcount
+                               ([key], Jsonb(checkpoint), task["version"], task["claim_id"])).rowcount
         if not changed:
             raise CancelledError
 
@@ -642,6 +643,14 @@ def record_assessment_failure(conn, task, exc, *, issues=()):
         if reason == LIFETIME_BUDGET_ERROR:
             categories.add(LIFETIME_BUDGET_ERROR)
         previous = task.get("result") or {}
+        if "screening_confirmation_unavailable" in categories:
+            saved = conn.execute("""SELECT input#>'{screening_confirmation_checkpoint,draft,card}' AS card
+                                    FROM assessments WHERE version=%s""", (task["version"],)).fetchone()
+            if saved["card"]:
+                previous = {**previous, **saved["card"]}
+                cited = {fact_id for item in previous["evidence"] for fact_id in item["fact_ids"]}
+                if cited:
+                    previous["profile_facts"] = [fact for fact in profile_facts(task["input"]["profile"]) if fact["id"] in cited]
         notice = {LIFETIME_BUDGET_ERROR: "Full screening could not finish within the lifetime provider allowance."}.get(reason)
         if notice is None:
             notice = detail if refusal else "A mandatory screening check could not finish."
