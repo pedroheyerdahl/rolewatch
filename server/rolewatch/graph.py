@@ -367,21 +367,39 @@ def remote_only_arrangement(criteria, source):
     return {"quote": quote, "fact_ids": [], "source_url": source["url"]}, bool(labels & REMOTE_LOCATION_LABELS)
 
 
+COUNTRY_CODES_BY_NAME = {name.casefold(): code for code, name in COUNTRIES["names"].items()}
+REMOTE_COUNTRY_LABEL = re.compile(r"remote[\s,:()-]+(.+?)\)?|(.+?)[\s,:()-]+remote\)?", re.I)
+
+
+def applicant_country_code(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if value in COUNTRIES["names"]:
+        return value
+    return {"us": "US", "usa": "US", "uk": "GB"}.get(
+        value.casefold().replace(".", ""), COUNTRY_CODES_BY_NAME.get(value.casefold()),
+    )
+
+
 def applicant_country_conflict(source, residence):
-    """Cite the structured applicant countries when every one is known and none is the residence."""
+    """Cite applicant countries when every advertised remote option names a country."""
     facts = source.get("source_facts", {})
     if source.get("workplace") in ("hybrid", "onsite") or any(
             row["value"] in ("hybrid", "onsite") for row in facts.get("workplace", ())):
         return None  # Applicant locations govern remote work; office roles are judged by their worksite.
     rows = facts.get("applicant_locations", [])
-    codes = {name: code for code, name in COUNTRIES["names"].items()}
-    countries = [isinstance(row["value"], dict) and codes.get(row["value"].get("country"), row["value"].get("country"))
-                 for row in rows]
-    if not residence or not rows or not all(country in COUNTRIES["names"] for country in countries) \
-            or residence in countries:
+    if rows:
+        values = [row["value"] if isinstance(row["value"], dict) else {} for row in rows]
+        countries = [applicant_country_code(value.get("country")) for value in values]
+        quote = values[0].get("label") or values[0].get("country")
+    else:
+        quote = source.get("advertised_location") or ""
+        labels = [REMOTE_COUNTRY_LABEL.fullmatch(label.strip()) for label in quote.split("|")]
+        countries = [applicant_country_code(match[1] or match[2]) if match else None for match in labels]
+    if not residence or not all(countries) or residence in countries:
         return None
-    value = rows[0]["value"]
-    return {"quote": value.get("label") or value["country"], "fact_ids": [], "source_url": source["url"]}
+    return {"quote": quote, "fact_ids": [], "source_url": source["url"]}
 
 
 def eligibility_result(card, eligibility, criteria, sources, description, *,
@@ -398,6 +416,7 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     arrangement_closed = False
     conflict_proofs = []
     alternative_offered = any(option.arrangement in ("hybrid", "onsite") and option.status != "unavailable"
+                              and option.arrangement in arrangements
                               for option, _ in options)
     universal_exclusion = next((proof for option, proof in options if option.status == "excluded"
                                 and (not alternative_offered if cites_remote_posting_locations(option, sources[0])
