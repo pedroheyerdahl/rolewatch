@@ -19,7 +19,8 @@ LEASE_DURATION = timedelta(seconds=30)
 # Assessments wait on the model, so a few run at once.
 CONCURRENT_ASSESSMENTS = 4
 RECHECK = """EXISTS (SELECT FROM assessments prior
-    WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version AND prior.result IS NOT NULL)"""
+    WHERE prior.workspace_id=a.workspace_id AND prior.job_id=a.job_id AND prior.version<>a.version
+      AND prior.result IS NOT NULL AND prior.result->>'screening_completion_pending' IS DISTINCT FROM 'true')"""
 ACTIONABLE_ASSESSMENT = f"""{CANONICAL_JOB} AND j.current_version=a.version AND j.status='Not applied yet'
     AND EXISTS (SELECT FROM job_sources s WHERE s.workspace_id=j.workspace_id AND s.job_id=j.id AND s.on_board)"""
 

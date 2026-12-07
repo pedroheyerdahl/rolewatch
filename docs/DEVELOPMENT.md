@@ -60,7 +60,7 @@ repository root. Run both arms with the same dataset and a shared cache so that
 identical provider requests get identical replies.
 
 ```sh
-uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
+ROLEWATCH_SCREENING_ENGINE=luna uv run --locked --python 3.12 --directory server python -m rolewatch.evals screening \
   --dataset tests/fixtures/screening_eval.json --max-usd 1 \
   --cache "$PWD/data/evals/cache/screening" --out "$PWD/baseline.json"
 

@@ -325,6 +325,8 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
     ("lifetime_limit", ["early_exclusion", "screening_assessment"], "needs_review", "complete"),
     ("location_limit", ["early_exclusion", "early_exclusion_location_confirmation", "screening_assessment"],
      "plausible", "complete"),
+    ("location_lifetime", ["early_exclusion", "early_exclusion_location_confirmation", "screening_assessment"],
+     "needs_review", "complete"),
     ("text_pay", ["early_exclusion", "screening_assessment", "pay_confirmation"], "plausible", "complete"),
     ("jev_malformed", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
     ("jev_billing", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
@@ -340,11 +342,12 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
     duty = "Own production agent workflows." if path != "exclusion" else "Manage staff payroll."
     restriction = "All hires must live in the United States."
     pay = "US base salary is USD 7500 to USD 8500 per month."
+    location_limit = path in ("location_limit", "location_lifetime")
     posting = {**POSTING, "description": duty, "location_scope": "unknown"}
     if path == "facts":
         posting.update(salary="USD 60,000 per year", salary_cap={"currency": "USD", "annual_maximum": 60000})
-    if path in ("location_limit", "text_pay"):
-        posting["description"] += "\n" + (restriction if path == "location_limit" else pay)
+    if location_limit or path == "text_pay":
+        posting["description"] += "\n" + (restriction if location_limit else pay)
     with store.db() as conn:
         run_id = store.enqueue_run(conn, "rescreen")
         assert store.version_posting(conn, posting, DEMO_PROFILE, run_id)
@@ -360,6 +363,8 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
         seen.append(step)
         if provider == "jev":
             if step == "early_exclusion_location_confirmation":
+                if path == "location_lifetime":
+                    raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
                 raise PaidUsageLimit("Jev daily allowance used", datetime.now(timezone.utc).date(), reason="shared_jev")
             if path == "jev_malformed":
                 return {"parsed": None, "parsing_error": {"message": "Missing Jev answers"}}
@@ -377,16 +382,16 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
                     choice = "different_work" if path == "exclusion" else "target_work"
                 if name == "work_quote":
                     choice = next(key for key, value in passages.items() if value == duty)
-                if path == "location_limit" and name == "option_all":
+                if location_limit and name == "option_all":
                     choice = "excluded"
-                if (path, name) in (("location_limit", "option_all_quote"), ("text_pay", "applicable_pay")):
-                    quote = restriction if path == "location_limit" else pay
+                if (location_limit and name == "option_all_quote") or (path == "text_pay" and name == "applicable_pay"):
+                    quote = restriction if location_limit else pay
                     choice = next(key for key, value in passages.items() if value == quote)
                 parsed[name] = {"choice": choice, "probabilities": {key: int(key == choice) for key in choices}}
         elif step == "screening_assessment":
             if path in ("daily_limit", "switch_after_limit") and seen.count(step) == 1:
                 raise limit
-            if path in ("lifetime_limit", "switch_after_limit"):
+            if path in ("lifetime_limit", "location_lifetime", "switch_after_limit"):
                 raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
             if path == "luna_error":
                 raise OSError("Luna connection lost")
@@ -431,7 +436,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
         return
     assert saved["result"]["outcome"] == outcome and saved["result"]["screening_route"] == "jev"
     expected_model = None if path == "facts" else jev.MODEL if path in (
-        "exclusion", "daily_limit", "switch_after_limit", "lifetime_limit",
+        "exclusion", "daily_limit", "switch_after_limit", "lifetime_limit", "location_lifetime",
     ) else OPENAI_MODEL
     assert saved["result"].get("screening_model") == expected_model
     if path in ("daily_limit", "switch_after_limit"):
@@ -454,10 +459,11 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
         assert completed["result"]["screening_route"] == "jev"
     if path == "lifetime_limit":
         assert saved["retry_at"] is None and saved["result"]["screening_issues"] == ["account_lifetime"]
-    if path in ("jev_malformed", "location_limit"):
-        assert saved["result"]["screening_issues"] == [
-            "early_exclusion_unavailable", *(["shared_jev"] if path == "location_limit" else []),
-        ]
+    if path == "jev_malformed":
+        assert saved["result"]["screening_issues"] == ["early_exclusion_unavailable"]
+    if location_limit:
+        reason = "shared_jev" if path == "location_limit" else "account_lifetime"
+        assert saved["result"]["screening_issues"] == ["early_exclusion_unavailable", reason]
     if path == "jev_billing":
         assert saved["result"]["screening_issues"] == ["early_exclusion_unavailable", "jev_billing"]
         with TestClient(api.app) as client:

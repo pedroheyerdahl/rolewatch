@@ -339,6 +339,11 @@ def test_cancel_keeps_a_first_preliminary_screening_card_visible(api_client, con
     jobs = api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
     assert [(job["id"], job["outcome"]) for job in jobs] == [(job_id, "needs_review")]
     assert not claim_test_assessments(conn)
+    resumed = enqueue_run(conn, "search")
+    assert version_posting(conn, {**POSTING, "description": "The role has changed."}, profile, resumed)
+    screening_runs.settle_run(conn, resumed, collected=True)
+    (task,) = claim_test_assessments(conn)
+    assert not task["recheck"]
 
 
 @pytest.mark.parametrize(("note", "restored"), [

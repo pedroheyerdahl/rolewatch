@@ -24,7 +24,7 @@ from .paid_usage import PaidUsageLimit, observe_provider_call, provider_observer
 from .screening_facts import quoted_pay_terms
 from .source_http import build_request, read_response
 from .store import bind_workspace, db, replay_workspace_id
-from .telemetry import failure_reason
+from .telemetry import LIFETIME_BUDGET_ERROR, failure_reason
 
 # Standard text context and USD per million input tokens. Output tokens are free.
 # https://vercel.com/ai-gateway/models/typesafe-ai/jev-1.14.0
@@ -482,7 +482,7 @@ def assess_posting(posting, profile, key):
         rejected = {name for name in blocked
                     if read_probability(checks[name].get("probability")) >= EVIDENCE_CONFIDENCE_CUTOFF}
     except PaidUsageLimit as error:
-        if not error.work_deferred:
+        if not error.work_deferred and error.reason != LIFETIME_BUDGET_ERROR:
             raise
         rejected = set(blocked)
         card["screening_issues"] = ["early_exclusion_unavailable", error.reason]
