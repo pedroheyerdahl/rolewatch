@@ -19,13 +19,11 @@ const config = readFileSync(join(__dirname, 'nginx.conf'), 'utf8')
 writeFileSync(configPath, config);
 
 const options = { cwd: __dirname, stdio: 'inherit' };
-const nextCommand = require.resolve('next/dist/bin/next');
 const children = [
-  spawn(
-    process.execPath,
-    [nextCommand, 'start', '-H', '127.0.0.1', '-p', String(nextPort)],
-    options,
-  ),
+  spawn(process.execPath, [join(__dirname, 'server.js')], {
+    ...options,
+    env: { ...process.env, HOSTNAME: '127.0.0.1', PORT: String(nextPort) },
+  }),
   spawn('nginx', ['-c', configPath, '-g', 'daemon off;'], options),
 ];
 
