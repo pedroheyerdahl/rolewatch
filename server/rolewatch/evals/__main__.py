@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, nullcontext, redirect_stdout
 from contextvars import copy_context
 from decimal import Decimal, InvalidOperation
 from functools import partial
@@ -17,7 +17,7 @@ from uuid import UUID
 
 from .. import ai_steps, config
 from ..paid_usage import provider_observer, replay_provider_calls
-from ..store import digest
+from ..store import bind_workspace, digest
 from ..telemetry import failure_reason
 from . import scorecard
 from .recordings import CaseCalls, CaseStopped, Recorder
@@ -99,7 +99,9 @@ def evaluate_case(target, case, item_id, repeat, baseline, recorder):
     else:
         token = provider_observer.set(partial(recorder.observe, calls))
         try:
-            item.update(target.score(case, target.run(case)))
+            workspace = case.get("workspace")
+            with bind_workspace(workspace) if workspace is not None else nullcontext():
+                item.update(target.score(case, target.run(case)))
         except CaseStopped:
             pass
         except Exception as exc:

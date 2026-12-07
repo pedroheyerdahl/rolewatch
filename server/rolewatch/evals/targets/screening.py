@@ -2,7 +2,6 @@
 import argparse
 import json
 import re
-from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
@@ -169,10 +168,14 @@ def cases(args):
     workspace = None
     sample = bool(args.dataset and args.dataset.is_dir())
     if sample:
-        if args.current_brief or args.workspace is not None:
-            raise ValueError("The frozen sample uses its saved workspace and profiles.")
+        if args.current_brief:
+            raise ValueError("The frozen sample uses its saved profiles.")
         saved_workspace, rows = sample_rows(args.dataset)
         workspace = UUID(saved_workspace)
+        if args.workspace is None and args.mode != "replay":
+            raise ValueError("Pass --workspace for paid runs on a frozen sample.")
+        if args.workspace is not None and args.workspace != workspace:
+            raise ValueError("--workspace does not match the frozen sample.")
         panel, profile = None, None
     elif args.dataset:
         if args.current_brief or args.workspace is not None:
@@ -211,9 +214,7 @@ def cases(args):
 
 def run(case):
     envelope = _restore_archived_pay(case["input"], saved_profile=case.get("profile_is_historical", True))
-    workspace = case.get("workspace")
-    with bind_workspace(workspace) if workspace is not None else nullcontext():
-        return case["compiled"].invoke({"input": envelope, "screening_route": case.get("route") or screening_engine()})
+    return case["compiled"].invoke({"input": envelope, "screening_route": case.get("route") or screening_engine()})
 
 
 def report_fields(case):

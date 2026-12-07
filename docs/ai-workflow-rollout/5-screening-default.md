@@ -21,12 +21,12 @@ Decide with fresh evidence whether Jev early exclusion becomes the default scree
 
 ## Run
 
-Run both arms on the full traffic sample from `server/`. Identical requests reuse the same cached reply. Score quality on the tagged employer-balanced subset and economics on every comparable traffic event. Before unsealing the sample, record the agreed gain and p95 ceilings from the impact gate. For this screening decision, propose at least one fewer false drop per 100 quality cases, 10% lower all-in cost per traffic event, or 10% lower overall p95. Propose a ceiling of 110% of Luna p95 for each of overall and retained-posting latency. The owner confirms these thresholds before the run.
+Run both arms on the full traffic sample from `server/`. Pass the sample's workspace UUID to both arms. Identical requests reuse the same cached reply. Score quality on the tagged employer-balanced subset and economics on every comparable traffic event. Before unsealing the sample, record the agreed gain and p95 ceilings from the impact gate. For this screening decision, propose at least one fewer false drop per 100 quality cases, 10% lower all-in cost per traffic event, or 10% lower overall p95. Propose a ceiling of 110% of Luna p95 for each of overall and retained-posting latency. The owner confirms these thresholds before the run.
 
 1. **Luna arm.**
 
    ```sh
-   python -m rolewatch.evals screening --dataset ../data/evals/screening-sample \
+   python -m rolewatch.evals screening --dataset ../data/evals/screening-sample --workspace <uuid> \
      --cache ../data/evals/cache/screening-sample --max-usd 4 --out ../data/evals/5-luna.json
    ```
 
@@ -34,7 +34,7 @@ Run both arms on the full traffic sample from `server/`. Identical requests reus
 
    ```sh
    ROLEWATCH_SCREENING_ENGINE=jev python -m rolewatch.evals screening \
-     --dataset ../data/evals/screening-sample --cache ../data/evals/cache/screening-sample \
+     --dataset ../data/evals/screening-sample --workspace <uuid> --cache ../data/evals/cache/screening-sample \
      --baseline ../data/evals/5-luna.json --max-usd 2 --out ../data/evals/5-jev.json
    ```
 
@@ -93,4 +93,4 @@ Publish both cohort sizes, the quality and feature verdicts, the challenge resul
 ## Stop and report if
 
 - The arms disagree on more than 40 cases. Report the pattern before asking for adjudication.
-- More than a tenth of the sample is `budget_exhausted` or failed. The run is inconclusive.
+- More than a tenth of the sample is `budget_exhausted` or failed. The run is inconclusive. A budget stop or provider outage also rules out promotion below this threshold. The completed pairs remain available for diagnosis.

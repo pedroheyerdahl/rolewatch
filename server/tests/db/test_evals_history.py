@@ -112,6 +112,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     import pytest
     from psycopg.types.json import Jsonb
     from rolewatch import store
+    from rolewatch.evals import screening_sample
     from rolewatch.evals.targets import screening
 
     window_end = datetime(2025, 3, 1, tzinfo=timezone.utc)
@@ -150,6 +151,13 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     event("shared-b", "shared-b", first, employer="B", description=shared_description)
     event("failed", "failed", first, employer="Failed", failed=True)
     event("failed", "successful-retry", later, employer="Failed")
+    retried = event("requeued", "requeued", old, failed=True)
+    store.record_run_posting(conn, old, "requeued", "new")
+    assert store.queue_assessment(conn, "requeued", "requeued", later, retried)
+    store.record_run_posting(conn, later, "requeued", "updated")
+    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}'
+                    WHERE version='requeued'""")
+    store.record_run_posting(conn, first, "shared-a", "new")
     reviewed = event("reviewed", "reviewed", first, url="https://example.com/jobs?gh_jid=101")
     event("unreviewed", "unreviewed", first, url="https://example.com/jobs?gh_jid=102")
     reviewed_file = tmp_path / "reviewed.json"
@@ -161,13 +169,25 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
 
     monkeypatch.setattr(screening, "replay_workspace_id", lambda workspace: workspace or store.current_workspace_id())
     monkeypatch.setattr(screening, "db", lambda **kwargs: nullcontext(conn))
-    missing_archive_output = tmp_path / "missing-archive"
+    private = tmp_path / "data/evals"
+    private.mkdir(parents=True)
+    monkeypatch.setattr(screening_sample, "PRIVATE_EVALS", private, raising=False)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    linked = private / "linked"
+    linked.symlink_to(shared, target_is_directory=True)
+    for blocked_path in (shared, linked):
+        with pytest.raises(SystemExit, match="2"):
+            screening.main(["--build", str(blocked_path), "--reviewed", str(reviewed_file)])
+        assert "data/evals/" in capsys.readouterr().err
+        assert not (shared / "sample.json").exists()
+    missing_archive_output = private / "missing-archive"
     with pytest.raises(SystemExit) as exc:
         screening.main(["--build", str(missing_archive_output)])
     assert exc.value.code == 2
     assert "locked_cases.json" in capsys.readouterr().err
     assert not missing_archive_output.exists()
-    outputs = [tmp_path / "one", tmp_path / "two"]
+    outputs = [private / "one", private / "two"]
     for output in outputs:
         assert screening.main(["--build", str(output), "--size", "20", "--seed", "1",
                          "--window-end", window_end.isoformat(), "--reviewed", str(reviewed_file)]) == 0
@@ -183,7 +203,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     assert traffic["retired"]["input"] is None and not traffic["retired"]["quality"]
     assert data["counts"]["traffic"]["missing_inputs"] == 1
     assert data["counts"]["reviewed_families"]["cases"] == 1
-    assert data["counts"]["rechecks"]["cases"] == 4
+    assert data["counts"]["rechecks"]["cases"] == 5
     assert data["counts"]["traffic"]["by_outcome"]["failed"] == 1
     assert data["counts"]["traffic"]["by_route"] == {"unknown": 2, "no_model_call": len(traffic) - 2}
     assert traffic["failed"]["result"] is None and traffic["failed"]["replayable"]

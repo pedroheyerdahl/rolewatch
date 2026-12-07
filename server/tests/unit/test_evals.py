@@ -554,7 +554,12 @@ def test_traffic_coverage_allows_only_execution_failures_up_to_ten_percent(statu
     assert scorecard.insufficient_coverage(report) is insufficient
 
 
-def test_frozen_sample_pairs_both_cohorts_after_a_baseline_timeout(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("failure", "verdict"), [
+    (None, "pass"),
+    ("timeout", "inconclusive"),
+    ("budget_exhausted", "inconclusive"),
+])
+def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_path, monkeypatch, failure, verdict):
     sample = tmp_path / "sample"
     sample.mkdir()
     envelope = {"posting": {"description": DUTY}, "profile": DEMO_PROFILE, "review_fingerprint": "saved"}
@@ -562,8 +567,9 @@ def test_frozen_sample_pairs_both_cohorts_after_a_baseline_timeout(tmp_path, mon
               "traffic": True, "quality": n == 1, "replayable": True, "user_decision": {"action": "skip"}}
              for n in range(20)]
     cases[-1].update(input=None, replayable=False)
+    workspace = "00000000-0000-0000-0000-000000000001"
     (sample / "sample.json").write_text(json.dumps({
-        "version": "screening-sample-v1", "workspace": "00000000-0000-0000-0000-000000000001", "cases": cases,
+        "version": "screening-sample-v1", "workspace": workspace, "cases": cases,
     }))
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     question = {"experience": "Operating Flink", "quote": DUTY, "fact_id": "flink"}
@@ -580,16 +586,26 @@ def test_frozen_sample_pairs_both_cohorts_after_a_baseline_timeout(tmp_path, mon
 
     def run(case):
         assert case["input"] == envelope
+        assert str(paid_usage.current_workspace_id()) == workspace
         result = graph.result("needs_review", "Test verdict.")
         if not baseline.exists():
-            if case["id"] == "0":
+            if case["id"] == "0" and failure == "timeout":
                 raise TimeoutError("Synthetic outage.")
+            if case["id"] == "0" and failure == "budget_exhausted":
+                return observed_reply(lambda *a, **kw: pytest.fail("Dispatched above the budget"))(
+                    None, "", {}, step="screening_assessment")
             if case["quality"]:
                 result["profile_question"] = question
         return {"result": result}
 
     monkeypatch.setattr(screening, "run", run)
     args = ["screening", "--dataset", str(sample), "--max-usd", "0"]
+    if failure is None:
+        for invalid in ([], ["--workspace", "00000000-0000-0000-0000-000000000002"]):
+            with pytest.raises(SystemExit, match="2"):
+                cli.main([*args, *invalid, "--out", str(baseline)])
+            assert not baseline.exists()
+    args += ["--workspace", workspace]
     assert cli.main([*args, "--out", str(baseline)]) == 0
     assert cli.main([*args, "--baseline", str(baseline), "--promotion-evidence", str(evidence),
                      "--out", str(candidate), "--markdown", str(markdown)]) == 0
@@ -598,13 +614,14 @@ def test_frozen_sample_pairs_both_cohorts_after_a_baseline_timeout(tmp_path, mon
     after = json.loads(candidate.read_text())
     assert after["header"]["budget"]["max_calls"] is None
     assert after["coverage"]["completed"] == 19
-    assert after["comparison"]["summary"]["comparable"] == 18
+    assert after["comparison"]["summary"]["comparable"] == (19 if failure is None else 18)
     assert after["items"][-1]["status"] == "input_unavailable"
-    assert after["gate"]["verdict"] == "pass"
+    assert after["gate"]["verdict"] == verdict
+    if failure is not None:
+        assert before["items"][0]["status"] == ("error" if failure == "timeout" else failure)
     assert before["items"][1]["result"]["profile_question"] == question
-    assert {row["version"]: row["changed_fields"] for row in after["comparison"]["changed_cases"]} == {
-        "0": [], "1": ["result"], "19": [],
-    }
+    changed = [row for row in after["comparison"]["changed_cases"] if row["changed_fields"]]
+    assert [(row["version"], row["changed_fields"]) for row in changed] == [("1", ["result"])]
     assert after["items"][1]["quality"]
     assert all(row["traffic"] and row["expected"] is None and "label" not in row for row in after["items"])
     assert "Quality subset 1/1 completed" in markdown.read_text()

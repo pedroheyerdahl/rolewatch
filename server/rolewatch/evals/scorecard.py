@@ -219,9 +219,12 @@ def insufficient_coverage(report):
 
 def impact_gate(saved, report, baseline, candidate, evidence, summarize):
     comparison = report["comparison"]
-    if not comparison["summary"]["comparable"] or (
-        comparison["summary"]["unavailable"] and insufficient_coverage(report)
-    ):
+    summary = comparison["summary"]
+    if not summary["comparable"] or (summary["unavailable"] and (
+        insufficient_coverage(report)
+        or any(not completed(row) and row.get("status") != "input_unavailable"
+               for arm in (baseline, candidate) for row in arm.values())
+    )):
         return {"verdict": "inconclusive", "component_verdict": "inconclusive"}
     header = report["header"]
     previous_header = saved.get("header", {})
