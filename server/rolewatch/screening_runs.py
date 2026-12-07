@@ -575,13 +575,17 @@ def _pause_for_billing(conn, run_id, reason):
         """, (reason, run_id, run_id)).rowcount
 
 
-def record_assessment_failure(conn, task, exc):
+def record_assessment_failure(conn, task, exc, *, jev_checkpoint=None):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
     if not _assessment_claim_valid(conn, task):
         return
     if blocked:
         exc = WorkspaceBlocked()
+    if jev_checkpoint is not None and "jev_checkpoint" not in task["input"]:
+        # Keep failed-attempt progress on this version without publishing a result.
+        conn.execute("UPDATE assessments SET input=jsonb_set(input,'{jev_checkpoint}',%s) WHERE version=%s",
+                     (Jsonb(jev_checkpoint), task["version"]))
     reason = failure_reason(exc)
     if (task["run_id"] and reason in (OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR)
             and _pause_for_billing(conn, task["run_id"], reason)):

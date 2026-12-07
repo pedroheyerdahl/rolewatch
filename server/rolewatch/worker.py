@@ -23,7 +23,7 @@ from .config import SEARCH_MODEL, admin_subject, jev_api_key, model_configured, 
 from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
-from .graph import build_graph, screening_call_guard, screening_result, triage_titles
+from .graph import ScreeningAttempt, build_graph, screening_call_guard, screening_result, triage_titles
 from .invitation_email import send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .preferred import search_companies as search_preferred_companies
@@ -312,11 +312,11 @@ def process_run(run):
             screening_runs.settle_run(conn, run_id, collected=True)
 
 
-def process_assessment(task, graph):
+def process_assessment(task, graph, attempt=None):
     state = {"input": task["input"]}
     if (saved := task.get("result")) and saved.get("screening_completion_pending"):
         state["early_card"] = saved
-    output = graph.invoke(state)
+    output = graph.invoke(state, context=attempt)
     data = screening_result(output)
     for key in ("profile_facts", "model_calls", "input_tokens", "output_tokens"):
         if key in output:
@@ -335,6 +335,7 @@ def assess(task, graph):
     token = screening_call_guard.set(
         partial(screening_runs.reserve_screening_call, task),
     )
+    attempt = ScreeningAttempt()
     try:
         with db() as conn:
             if not screening_runs.prepare_assessment(conn, task):
@@ -342,12 +343,13 @@ def assess(task, graph):
         with (bind_provider_claim_check(partial(screening_runs.check_assessment_claim, task=task)),
               context(run_id=str(task["run_id"]) if task["run_id"] else None, assessment_id=task["version"]),
               stage("assessment", attempt=task["attempt"])):
-            process_assessment(task, graph)
+            attempt.jev_checkpoint = task["input"].get("jev_checkpoint")
+            process_assessment(task, graph, attempt)
     except CancelledError:
         return
     except Exception as exc:
         with db() as conn:
-            screening_runs.record_assessment_failure(conn, task, exc)
+            screening_runs.record_assessment_failure(conn, task, exc, jev_checkpoint=attempt.jev_checkpoint)
     finally:
         screening_call_guard.reset(token)
 

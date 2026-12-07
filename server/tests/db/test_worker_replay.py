@@ -211,7 +211,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
     queue(slow)
     started, release, next_started, stop = Event(), Event(), Event(), Event()
 
-    def assess(task, _):
+    def assess(task, _graph, _attempt):
         if task["workspace_id"] == slow:
             started.set()
             assert release.wait(8)
@@ -260,7 +260,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
     exa_transport.body = b'{"results":[],"costDollars":{"total":0.007}}'
     replacements = []
 
-    def resume_model(_):
+    def resume_model(_, *, context):
         with store.db() as conn:
             conn.execute("UPDATE assessments SET lease_expires_at=now()-interval '1 second'")
         worker.maintenance_tick()
@@ -298,7 +298,7 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
     with store.db(control=True) as conn:
         task, = screening_runs.claim_assessments(conn, owner)
 
-    def block(_):
+    def block(_, *, context):
         with store.db(control=True) as conn:
             conn.execute("UPDATE rolewatch_control.workspaces SET blocked_at=now()")
         return {"result": {"outcome": "strong"}}
@@ -393,7 +393,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
                 raise limit
             if path in ("lifetime_limit", "location_lifetime", "switch_after_limit"):
                 raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
-            if path == "luna_error":
+            if path == "luna_error" and seen.count(step) == 1:
                 raise OSError("Luna connection lost")
             parsed = {"outcome": "plausible", "reason": "The role matches the search brief.",
                       "evidence": [{"quote": duty, "fact_ids": ["agents"]}],
@@ -433,6 +433,16 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
     if path == "luna_error":
         assert saved["result"] is None and saved["retry_at"] is not None and saved["attempts"] == 1
         assert saved["error"] == "OSError: Luna connection lost"
+        with store.db() as conn:
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (task["version"],))
+        retry = assess_next()
+        assert retry["version"] == task["version"] and retry["claim_id"] != task["claim_id"]
+        assert seen == [*steps, "screening_assessment"]
+        with store.db() as conn:
+            completed = conn.execute("SELECT state,result,attempts FROM assessments").fetchone()
+        assert completed["state"] == "complete" and completed["attempts"] == 2
+        assert completed["result"]["outcome"] == "plausible"
+        assert completed["result"]["screening_model"] == OPENAI_MODEL
         return
     assert saved["result"]["outcome"] == outcome and saved["result"]["screening_route"] == "jev"
     expected_model = None if path == "facts" else jev.MODEL if path in (

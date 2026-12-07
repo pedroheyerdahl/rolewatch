@@ -1,11 +1,13 @@
 """Grounded job assessment and conditional evidence research."""
 import re
 from contextvars import ContextVar
+from dataclasses import dataclass
 from http.client import HTTPException
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.exceptions import ModelRefusalError
 from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
 from langgraph.types import Command
 from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
@@ -148,6 +150,11 @@ class ModelAssessment(ScreeningFindings):
     profile_question: ProfileQuestion | None = None
     employer_name: str | None = Field(default=None, max_length=100)
     posting_boilerplate: list[BoilerplateBlock] = Field(default_factory=list, max_length=8)
+
+
+@dataclass
+class ScreeningAttempt:
+    jev_checkpoint: dict | None = None
 
 
 class State(TypedDict, total=False):
@@ -742,16 +749,20 @@ def evaluate(state: State):
             "screening_issues": screening_issues, **usage}
 
 
-def gate(state: State) -> Command[Literal["early_exclusion", "assess", "__end__"]]:
+def gate(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["early_exclusion", "assess", "__end__"]]:
     envelope = state["input"]
     route = state.get("screening_route") or screening_engine()
     update = {"screening_route": route}
     if exclusion := facts_gate(envelope["posting"], envelope["profile"]):
         return Command(update={**update, "result": exclusion}, goto=END)
-    return Command(update=update, goto="early_exclusion" if route == "jev" and "early_card" not in state else "assess")
+    if route == "jev" and "early_card" not in state:
+        if runtime.context and runtime.context.jev_checkpoint:
+            return Command(update={**update, **runtime.context.jev_checkpoint}, goto="assess")
+        return Command(update=update, goto="early_exclusion")
+    return Command(update=update, goto="assess")
 
 
-def early_exclusion(state: State) -> Command[Literal["assess", "__end__"]]:
+def early_exclusion(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["assess", "__end__"]]:
     from . import jev
 
     envelope = state["input"]
@@ -767,8 +778,10 @@ def early_exclusion(state: State) -> Command[Literal["assess", "__end__"]]:
     card = {**card, "screening_model": jev.MODEL}
     if card["outcome"] == "excluded":
         return Command(update={"result": card}, goto=END)
-    issues = card.pop("screening_issues", [])
-    return Command(update={"early_card": card, "screening_issues": issues}, goto="assess")
+    update = {"early_card": card, "screening_issues": card.pop("screening_issues", [])}
+    if runtime.context is not None:
+        runtime.context.jev_checkpoint = update
+    return Command(update=update, goto="assess")
 
 
 def assess(state: State):
@@ -864,7 +877,7 @@ def check_eligibility(state: State):
 
 
 def build_graph(*, allow_research=True):
-    graph = StateGraph(State)
+    graph = StateGraph(State, context_schema=ScreeningAttempt)
     for fn in (gate, early_exclusion, assess, check_eligibility):
         graph.add_node(fn.__name__, fn)
     graph.add_edge(START, "gate")

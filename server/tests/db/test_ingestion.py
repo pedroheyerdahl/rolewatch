@@ -850,7 +850,7 @@ def test_assessment_start_rechecks_versions_during_collection(monkeypatch, conn,
     if transition == "becomes_current":
         assert not version_posting(conn, old, profile, evening)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
-    model = SimpleNamespace(invoke=lambda _: {"result": {"outcome": "strong"}})
+    model = SimpleNamespace(invoke=lambda _, **_config: {"result": {"outcome": "strong"}})
     worker.assess(task, model)
     expected = "complete" if transition == "becomes_current" else "superseded"
     assert conn.execute("SELECT state FROM assessments WHERE version=%s", (task["version"],)).fetchone()["state"] == expected
