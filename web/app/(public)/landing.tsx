@@ -2,9 +2,7 @@ import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { LandingAnalytics, LandingLink } from '../../components/landing-analytics';
-import { LanguageLink } from '../../components/locale-provider';
-import { Popup } from '../../components/popup';
-import { WorkspaceIcon } from '../../components/workspace-icon';
+import { LanguageMenu } from '../../components/locale-provider';
 import { openSignupEnabled, pilotEnabled, signupEntryPath } from '../../lib/auth-mode';
 import {
   campaignQuery,
@@ -103,27 +101,7 @@ export default async function Landing({
       </a>
       <header className="public-header page-width">
         <div className="header-brand">
-          <Popup className="language-switch">
-            <summary aria-label={copy.languageMenu}>
-              <WorkspaceIcon name="globe" />
-            </summary>
-            <ul className="popup-panel">
-              {(Object.keys(landingPaths) as LandingLocale[]).map((language) => (
-                <li key={language}>
-                  <LanguageLink
-                    href={`${landingPaths[language]}${campaignSuffix}`}
-                    language={language}
-                    current={language === locale}
-                  >
-                    <svg className="language-flag" aria-hidden="true" focusable="false">
-                      <use href={`/landing/language-flags.svg#${language}`} />
-                    </svg>
-                    {landingCopy[language].languageName}
-                  </LanguageLink>
-                </li>
-              ))}
-            </ul>
-          </Popup>
+          <LanguageMenu landingQuery={campaignSuffix} />
           <Link className="brand" href={landingPaths[locale]} prefetch={false}>
             <span className="brand-mark" aria-hidden="true" />
             Rolewatch

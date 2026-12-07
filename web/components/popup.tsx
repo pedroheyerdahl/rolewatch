@@ -2,9 +2,12 @@
 
 import { useEffect, useRef, type ComponentProps } from 'react';
 
-type PopupProps = Pick<ComponentProps<'details'>, 'children' | 'className' | 'name' | 'onToggle'>;
+type PopupProps = Pick<
+  ComponentProps<'details'>,
+  'children' | 'className' | 'name' | 'onKeyDown' | 'onToggle'
+>;
 
-export function Popup({ className, ...props }: PopupProps) {
+export function Popup({ className, onKeyDown, ...props }: PopupProps) {
   const popup = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
@@ -29,8 +32,9 @@ export function Popup({ className, ...props }: PopupProps) {
         }
       }}
       onKeyDown={(event) => {
+        onKeyDown?.(event);
         const details = event.currentTarget;
-        if (!details.open) return;
+        if (event.defaultPrevented || !details.open) return;
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();

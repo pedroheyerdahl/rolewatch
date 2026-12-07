@@ -65,38 +65,6 @@
     inset-block-start: calc(100% + 6px);
     inset-inline-start: 0;
     min-width: max-content;
-    margin: 0;
-    padding: 6px;
-    list-style: none;
-  }
-  .language-switch .popup-panel li + li {
-    margin-top: 2px;
-  }
-  .language-switch .popup-panel li > :is(a, span) {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    min-height: 44px;
-    padding-inline: 10px;
-    border-radius: calc(var(--radius-inset) - 4px);
-    color: var(--ink);
-    font-weight: 600;
-    text-decoration: none;
-  }
-  .language-switch .popup-panel a:hover {
-    background: var(--hover-surface);
-  }
-  .language-switch .popup-panel [aria-current] {
-    background: var(--nav-current-surface);
-    color: var(--nav-current-ink);
-    font-weight: 700;
-  }
-  .language-flag {
-    flex: none;
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    overflow: hidden;
   }
   .auth-links a:hover {
     text-decoration: underline;
