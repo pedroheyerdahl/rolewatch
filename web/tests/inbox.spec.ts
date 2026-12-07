@@ -673,8 +673,9 @@ test('focusing the inbox refreshes an application changed elsewhere', async ({ p
   await expect(detail.getByText('Submitted', { exact: true })).toBeVisible();
   await expect(status).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Data Engineer/ })).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Job inbox 0' })).toBeVisible();
-  await expect(page.getByText('0 roles', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Job inbox/ })).toHaveText('Job inbox');
+  await expect(page.getByRole('heading', { name: 'No recommended jobs yet' })).toBeVisible();
+  await expect(page.getByText('0 roles', { exact: true })).toBeHidden();
 });
 
 for (const stale of [false, true]) {
@@ -810,6 +811,7 @@ test('status choices stay visible while counts refresh and can be cleared by key
           status: [
             { value: 'Not applied yet', count: 1 },
             { value: 'Submitted', count: 1 },
+            { value: 'Closed', count: 0 },
           ],
         },
       },
@@ -823,6 +825,8 @@ test('status choices stay visible while counts refresh and can be cleared by key
   await trigger.press('Enter');
   const notApplied = page.getByRole('checkbox', { name: /Not applied yet/ });
   const submitted = page.getByRole('checkbox', { name: /Submitted/ });
+  await expect(submitted).toHaveAccessibleName('Submitted 1');
+  await expect(page.getByRole('checkbox', { name: 'Closed', exact: true })).toBeDisabled();
   try {
     await notApplied.press('Space');
     await expect(trigger).toHaveAccessibleName('Status, 1 selected');

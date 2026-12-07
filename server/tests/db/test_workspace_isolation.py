@@ -883,6 +883,9 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
     alice = token()
     bob = token('user_bob', 'bob@example.test')
     with TestClient(api.app) as client:
+        for headers, revision in ((alice, '1'), (bob, '2')):
+            assert client.get('/api/jobs/metadata?scope=queues', headers=headers).json()['inbox_revision'] == revision
+            assert client.get('/api/runs?active_only=true', headers=headers).json()[0]['inbox_revision'] == revision
         skipped, = client.get('/api/jobs/browse?queue=skipped', headers=alice).json()['jobs']
         assert skipped['skip_reason'] == 'Reason 1'
         assert client.get('/api/jobs/applied', headers=alice).json()['application_event_id'] == 9

@@ -85,9 +85,16 @@ test('desktop navigation slides in both directions and respects reduced motion',
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.route('**/api/jobs/metadata?scope=queues&*', (route) =>
+    route.fulfill({ json: { totals: { review: 123456, applications: 3, skipped: 0 } } }),
+  );
   await page.goto('/inbox');
   const sidebar = page.locator('.app-sidebar');
   const toggle = sidebar.getByRole('button', { name: /^(Collapse|Expand) navigation$/ });
+  const inboxCount = sidebar.getByRole('link', { name: 'Job inbox 123456' }).getByText('123456');
+  const applicationCount = sidebar.getByRole('link', { name: 'Applications 3' }).getByText('3');
+  await expect(inboxCount).toBeVisible();
+  await expect(sidebar.getByRole('link', { name: /^Skipped/ })).toHaveText('Skipped');
 
   const toggleNavigation = () =>
     toggle.evaluate((button: HTMLButtonElement) => {
@@ -110,6 +117,10 @@ test('desktop navigation slides in both directions and respects reduced motion',
   const collapse = await toggleNavigation();
   expect(collapse.start).toEqual(collapse.before);
   await expect(sidebar).toHaveCSS('width', '64px');
+  for (const count of [inboxCount, applicationCount]) {
+    await expect(count).toHaveCSS('clip-path', 'none');
+    await expect(count).toBeInViewport({ ratio: 1 });
+  }
 
   const expand = await toggleNavigation();
   expect(expand.before.iconX).toBe(collapse.before.iconX);

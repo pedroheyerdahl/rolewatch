@@ -30,10 +30,10 @@ const countRefreshOptions = { staleTime: 30_000, refetchOnWindowFocus: 'always' 
 
 export function jobCountsQuery() {
   return {
-    ...apiQuery<{ totals: JobCounts }>('jobs/metadata?scope=queues&queue=review', [
-      'jobs',
-      'counts',
-    ]),
+    ...apiQuery<{ totals: JobCounts; inbox_revision?: string }>(
+      'jobs/metadata?scope=queues&queue=review',
+      ['jobs', 'counts'],
+    ),
     ...countRefreshOptions,
   };
 }

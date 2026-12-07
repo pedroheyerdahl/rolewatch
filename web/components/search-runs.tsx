@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { api } from '../lib/api-client';
+import { api, jobCountsQuery, refreshQueries } from '../lib/api-client';
 import {
   ACTIVE_RUN_PHASES,
   ACTIVE_RUN_POLL_MS,
@@ -62,6 +62,22 @@ export function SearchRuns() {
         : IDLE_RUN_POLL_MS,
   });
   const runs = historyQuery.data;
+  const counts = jobCountsQuery();
+  const { data: countsRevision } = useQuery({
+    ...counts,
+    enabled: false,
+    select: (metadata) => metadata.inbox_revision,
+  });
+  useEffect(() => {
+    if (countsRevision === undefined) return;
+    const revision = BigInt(countsRevision);
+    if (
+      runs?.some((run) => run.inbox_revision !== undefined && BigInt(run.inbox_revision) > revision)
+    ) {
+      void refreshQueries(queryClient, jobCountsQuery().queryKey);
+    }
+  }, [countsRevision, queryClient, runs]);
+
   const latestSearch = runs?.find((run) => run.kind === 'search');
   const activeRuns = runs?.filter(isActiveRun) ?? [];
   const recentRuns = runs?.filter((run) => !isActiveRun(run)) ?? [];

@@ -489,7 +489,11 @@ def jobs_metadata(scope: Literal["combined", "filtered", "queues"] = "combined",
                   params: dict = Depends(job_filters)):
     with db() as conn:
         if scope == "queues":
-            return {"totals": conn.execute(JOB_QUEUE_COUNTS).fetchone()}
+            return conn.execute(f"""
+                SELECT to_jsonb(queue_counts) AS totals,
+                       (SELECT revision::text FROM inbox_revision) AS inbox_revision
+                FROM ({JOB_QUEUE_COUNTS}) queue_counts
+            """).fetchone()
 
         # Retire combined metadata with the unflagged browse response for pre-#131 tabs.
         count_column = (
@@ -1140,7 +1144,7 @@ def runs(active_only: bool = False):
                    {RUN_PHASE} AS phase, (r.kind='search' AND {RUN_BLOCKS_START}) AS blocks_search,
                    ({SCREENING_BILLING_BLOCKED}) IS TRUE AS screening_billing_blocked,
                    m.pending AS pending_assessments, m.review AS waiting_for_review,
-                   m.matches,
+                   m.matches, (SELECT revision::text FROM inbox_revision) AS inbox_revision,
                    m.budget_deferred AS screening_budget_deferred, m.resumes_at AS screening_resumes_at,
                    m.budget_reasons AS screening_budget_reasons, %s AS screening_daily_call_limit,
                    (SELECT count(*) FROM run_steps s
