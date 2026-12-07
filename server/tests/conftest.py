@@ -66,6 +66,14 @@ def temporary_database():
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(name))
 
 
+def pytest_sessionstart(session):
+    # Create the cluster-wide workspace role once, before parallel workers race to migrate.
+    if os.getenv("ROLEWATCH_TEST_DB_URL") and not hasattr(session.config, "workerinput"):
+        with temporary_database() as url, pytest.MonkeyPatch.context() as env:
+            env.setenv("DATABASE_URL", url)
+            store.migrate()
+
+
 @pytest.fixture
 def database_environment(monkeypatch):
     monkeypatch.delenv("ROLEWATCH_AUTH_MODE", raising=False)

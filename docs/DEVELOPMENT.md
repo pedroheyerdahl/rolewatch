@@ -150,7 +150,7 @@ Use Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node.js 22. The unit l
 ```sh
 uv run --locked --python 3.12 --directory server ruff check .
 uv run --locked --python 3.12 --directory server python -m pytest tests/unit
-uv run --locked --python 3.12 --directory server python -m pytest tests/db
+uv run --locked --python 3.12 --directory server python -m pytest tests/db -n auto
 npm --prefix web ci
 npm --prefix web run lint
 npm --prefix web run format:check
@@ -176,12 +176,13 @@ ROLEWATCH_BROWSER_URL=http://localhost:3039 npx playwright test
 
 Playwright writes failure traces to `web/test-results/**/trace.zip`. Open the
 failed GitHub Actions run and look under **Summary → Artifacts** for
-`playwright-failure-traces`. CI keeps the artifact for seven days.
+`playwright-failure-traces-1`, `-2` or `-3`, one per browser shard. CI keeps
+the artifacts for seven days.
 
 From `web/`, replace `RUN_ID` with the number at the end of the run URL.
 
 ```sh
-gh run download RUN_ID --name playwright-failure-traces --dir data/ci-traces/RUN_ID
+gh run download RUN_ID --pattern 'playwright-failure-traces-*' --dir data/ci-traces/RUN_ID
 find data/ci-traces/RUN_ID -name trace.zip
 npx playwright show-trace path/to/trace.zip
 ```
