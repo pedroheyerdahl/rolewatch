@@ -276,9 +276,13 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, revi
     baseline_quality = comparison["summary"].get("baseline") or summarize(list(baseline.values()))
     before = measures(saved, [pair[0] for pair in retained_pairs], baseline_quality)
     after = measures(report, [pair[1] for pair in retained_pairs], report["quality"])
-    if (header["target"] == "discovery_planner"
-            and after["inspected_known_verified"] < before["inspected_known_verified"]):
-        return {"verdict": "reject", "component_verdict": "reject"}
+    if header["target"] == "discovery_planner":
+        if after["inspected_known_verified"] < before["inspected_known_verified"]:
+            return {"verdict": "reject", "component_verdict": "reject"}
+        labeled_cases = after["verified_inspection_labeled_cases"]
+        # Synthetic panels label selected cases. Captured requests need their run's verification labels.
+        if not labeled_cases or (report["panel"] is None and labeled_cases < len(pairs)):
+            return {"verdict": "inconclusive", "component_verdict": "inconclusive"}
     has_reference = all("primary_errors" in item and "secondary_errors" in item for item in (before, after))
     component = "inconclusive"
     if neutral:

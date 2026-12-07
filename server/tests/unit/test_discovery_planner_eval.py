@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from rolewatch import criteria, discovery, paid_usage
 from rolewatch.evals import scorecard
 from rolewatch.evals.__main__ import main
@@ -35,10 +37,17 @@ def test_planner_scores_invalid_actions_against_frozen_payload():
     assert score["inspected_known_verified"] == 1
 
 
-def test_planner_gate_rejects_a_candidate_that_stops_inspecting_verified_leads():
+@pytest.mark.parametrize(("unlabeled_capture", "verdict"), [(False, "reject"), (True, "inconclusive")])
+def test_planner_gate_requires_evidence_to_promote_an_empty_candidate(unlabeled_capture, verdict):
     recording = PANEL.parent / "recordings/discovery_planner/report.json"
     baseline = json.loads(recording.read_text())
     cases = {case["id"]: case for case in discovery_planner.cases(SimpleNamespace(dataset=PANEL))}
+    if unlabeled_capture:
+        baseline["panel"] = None
+        for row in baseline["items"]:
+            row["expected"].pop("verified_leads", None)
+            row["inspected_known_verified"] = 0
+        baseline["quality"] = discovery_planner.summary(baseline["items"])
     empty_step = discovery.DiscoveryStep(queries=[], inspect=[])
     rows = [row | discovery_planner.score(cases[row["id"]], empty_step) for row in baseline["items"]]
     report = scorecard.build_report(
@@ -48,8 +57,8 @@ def test_planner_gate_rejects_a_candidate_that_stops_inspecting_verified_leads()
 
     assert report["quality"]["primary_errors"] == 0
     assert report["quality"]["inspected_known_verified"] == 0
-    assert report["gate"]["verdict"] == "reject"
-    assert report["quality"]["verified_inspection_labeled_cases"] == 3
+    assert report["gate"]["verdict"] == verdict
+    assert report["quality"]["verified_inspection_labeled_cases"] == (0 if unlabeled_capture else 3)
 
 
 def test_planner_projection_cache_misses_and_keyless_replay(monkeypatch, tmp_path):
