@@ -323,24 +323,44 @@ body:has(.workspace-drawer[open]) {
 .account-panel :focus-visible {
   outline-offset: -3px;
 }
-.account-theme > .account-item {
+:is(.account-theme, .account-language) > .account-item {
   gap: 4px;
 }
-.account-theme-value {
+:is(.account-theme, .account-language)[open] > .account-item {
+  background: var(--hover-surface);
+  color: var(--ink);
+}
+.account-setting-value {
   margin-inline-start: auto;
   color: var(--muted);
   font-size: var(--text-small);
 }
-.account-theme-chevron {
+.account-setting-chevron {
   display: flex;
   color: var(--muted);
 }
-.account-theme-chevron .workspace-icon {
+.account-setting-chevron .workspace-icon {
   width: 13px;
   height: 13px;
 }
-.account-theme[open] .account-theme-chevron {
+:is(.account-theme, .account-language)[open] .account-setting-chevron {
   rotate: 180deg;
+}
+.account-language-label {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 4px;
+}
+.account-language-label .account-setting-value {
+  margin-inline-start: 0;
+}
+.account-language .language-options {
+  margin-inline-start: 14px;
+  padding: 4px 0;
+  font-size: var(--text-meta);
 }
 .theme-options {
   min-width: 0;
@@ -870,10 +890,4 @@ body:has(.workspace-drawer[open]) {
   .app-toolbar:has(.search-activity) {
     flex-wrap: wrap;
   }
-}
-
-.account-panel .language-picker,
-.drawer-account .language-picker {
-  justify-content: space-between;
-  padding-inline: 0.75rem;
 }

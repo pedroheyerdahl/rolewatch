@@ -496,10 +496,6 @@ textarea {
   background: var(--nav-current-surface);
   color: var(--nav-current-ink);
 }
-.account-theme[open] > summary {
-  background: var(--hover-surface);
-  color: var(--ink);
-}
 .popup-panel {
   position: absolute;
   z-index: 4;
@@ -535,4 +531,48 @@ textarea {
   min-height: 2.75rem;
   font: inherit;
   color: inherit;
+}
+
+.language-options {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+
+.language-options li + li {
+  margin-top: 2px;
+}
+
+.language-options li > :is(a, button) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: calc(var(--radius-inset) - 4px);
+  background: transparent;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.language-options :where(a, button):hover {
+  background: var(--hover-surface);
+}
+
+.language-options [aria-current] {
+  background: var(--nav-current-surface);
+  color: var(--nav-current-ink);
+  font-weight: 700;
+}
+
+.language-flag {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  overflow: hidden;
 }
