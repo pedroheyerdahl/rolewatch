@@ -887,8 +887,14 @@ def test_experience_answer_can_move_multiple_openings_into_recommended(workspace
 
 
 def test_search_moves_saved_hybrid_match_to_screened_out_for_remote_only_profile(workspace_database, monkeypatch):
-    posting = {**screening_postings()[0], "location": "Singapore", "workplace": "hybrid",
-               "description": "Build production agent systems."}
+    from rolewatch.collector import _normalize
+
+    # The same structured location payload as the reported Ashby opening.
+    posting = _normalize({"kind": "ashby", "url": "https://api.ashbyhq.com/posting-api/job-board/example", "name": "Example"}, {
+        "jobUrl": "https://jobs.ashbyhq.com/example/engineer", "title": "Forward Deployed Engineer",
+        "location": "Singapore", "workplaceType": "Hybrid", "isRemote": True, "secondaryLocations": [],
+        "descriptionPlain": "Build production agent systems.",
+    })
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": ["remote"]}}
     job_id = store.posting_id(posting)
     recommended = "/api/jobs/browse?queue=review&shortlist=true"
