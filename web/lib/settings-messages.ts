@@ -61,6 +61,11 @@ export const settingsMessages = {
     'O Rolewatch buscará vagas que correspondam às suas preferências.',
     'Rolewatch buscará vacantes que coincidan con tus preferencias.',
   ],
+  'It will then search again weekly at this time.': [
+    'Depois, ele buscará novamente toda semana neste horário.',
+    'Después, volverá a buscar cada semana a esta hora.',
+  ],
+  'Change schedule': ['Alterar agendamento', 'Cambiar programación'],
   'Run search again': ['Buscar novamente', 'Buscar de nuevo'],
   'Run first search': ['Iniciar primeira busca', 'Iniciar primera búsqueda'],
   'Dismiss setup': ['Dispensar configuração', 'Cerrar configuración'],

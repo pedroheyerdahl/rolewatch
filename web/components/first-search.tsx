@@ -101,6 +101,12 @@ export function FirstSearch({
                 ? t('Run it again or open Search runs for details.')
                 : t('Rolewatch will look for openings that match your search preferences.')}
             </p>
+            {!retryMessage && (
+              <p>
+                {t('It will then search again weekly at this time.')}{' '}
+                <Link href="/settings/schedule">{t('Change schedule')}</Link>
+              </p>
+            )}
             <div className="first-search-actions">
               <button
                 type="button"

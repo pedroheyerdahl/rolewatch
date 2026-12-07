@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from rolewatch.schedule import SearchSchedule, due_slot, public_schedule
+from rolewatch.schedule import SearchSchedule, due_slot, public_schedule, weekly_from
 
 
 ZONE = ZoneInfo("America/Sao_Paulo")
@@ -20,6 +20,18 @@ def test_weekly_slot_requires_the_configured_weekday_and_minute():
     assert due_slot(monday_slot + timedelta(days=1), weekly) is None
     with pytest.raises(ValueError):
         SearchSchedule(timezone=ZONE.key, mode="weekly", weekdays=[], times=["08:00"])
+
+
+@pytest.mark.parametrize(("zone_name", "expected"), [(ZONE.key, ZONE.key), ("Not/AZone", "UTC"), (None, "UTC")])
+def test_default_schedule_repeats_the_first_search_next_week(zone_name, expected):
+    started = MONDAY.replace(minute=7, second=30)
+    rule = weekly_from(started.astimezone(timezone.utc), zone_name)
+    local = started.astimezone(ZoneInfo(expected))
+    assert public_schedule(rule) == {"mode": "weekly", "times": [local.strftime("%H:%M")],
+                                     "weekdays": [local.weekday()], "timezone": expected}
+    slot = local.replace(second=0)
+    assert due_slot(started, rule) is None
+    assert due_slot(slot + timedelta(days=7), rule) == slot + timedelta(days=7)
 
 
 def test_daily_slots_only_match_during_the_configured_minute():

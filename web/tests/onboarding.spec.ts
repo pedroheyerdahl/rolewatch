@@ -98,7 +98,10 @@ test(
     });
     const starting = Promise.withResolvers<void>();
     await page.route('**/api/runs', async (route) => {
-      expect(route.request().postDataJSON()).toEqual({ kind: 'search' });
+      expect(route.request().postDataJSON()).toEqual({
+        kind: 'search',
+        timezone: expect.any(String),
+      });
       await starting.promise;
       phase = 'queued';
       return route.fulfill({ json: { ...runSummary(true).latest, id: 'first-search', phase } });
@@ -142,6 +145,13 @@ test(
     await page.getByRole('button', { name: 'Save and continue' }).click();
     const firstSearch = checklist.getByRole('button', { name: 'Run first search' });
     await expect(checklist.locator('[aria-current="step"]')).toContainText('First search');
+    await expect(
+      checklist.getByText('It will then search again weekly at this time.'),
+    ).toBeVisible();
+    await expect(checklist.getByRole('link', { name: 'Change schedule' })).toHaveAttribute(
+      'href',
+      '/settings/schedule',
+    );
     await expect(firstSearch).toBeInViewport();
     await firstSearch.press('Enter');
     try {

@@ -34,7 +34,7 @@ from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
                      CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, LOCATION_SCOPE, MATCH, NEEDS_REVIEW,
                      NOT_BLOCKED, PRELIMINARY_SCREENING, QUESTION_FACT_ID, REVIEW_PENDING, SCREENED_OUT, SKIPPED, TO_REVIEW, VISIBLE)
-from .schedule import SearchSchedule, public_schedule
+from .schedule import SearchSchedule, public_schedule, weekly_from
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
@@ -123,6 +123,7 @@ async def observe_validation(request: Request, exc: RequestValidationError):
 
 class RunRequest(BaseModel):
     kind: Literal["search"]
+    timezone: str | None = Field(default=None, max_length=100)
 
 
 class ScreeningControl(BaseModel):
@@ -796,6 +797,9 @@ def run(request: RunRequest):
             SELECT id FROM runs r WHERE kind=%s AND {RUN_BLOCKS_START} LIMIT 1
         """, (request.kind,)).fetchone()
         run_id = existing["id"] if existing else enqueue_run(conn, request.kind)
+        if search_rule(conn, lock=True) is None:
+            rule = weekly_from(datetime.now(timezone.utc), request.timezone)
+            conn.execute("UPDATE profile SET data=jsonb_set(data, '{search_schedule}', %s)", (Jsonb(rule),))
         event("run_queued", run_id=str(run_id), kind=request.kind, outcome="existing" if existing else "queued")
         return conn.execute(f"""SELECT id,created_at,finished_at,{RUN_PHASE} AS phase
                                 FROM runs r WHERE id=%s""", (run_id,)).fetchone()
