@@ -1099,7 +1099,7 @@ def latest_run(include_onboarding: bool = False):
     with db() as conn:
         row = conn.execute(f"""
             WITH cancellable AS (
-                SELECT active.id, (active.state='running' OR EXISTS (
+                SELECT active.id, active.kind, (active.state='running' OR EXISTS (
                     SELECT FROM assessments a WHERE a.run_id=active.id AND a.state='running'
                 )) AS in_flight
                 FROM runs active
@@ -1113,6 +1113,9 @@ def latest_run(include_onboarding: bool = False):
                    i.revision::text AS inbox_revision,
                    CASE WHEN cancel_target.choices=1 THEN cancel_target.id END AS active_run_id,
                    COALESCE(cancel_target.choices>1,false) AS multiple_cancel_targets,
+                   EXISTS (SELECT FROM cancellable WHERE kind='search') AS search_in_progress,
+                   EXISTS (SELECT FROM runs WHERE kind='search' AND state='complete' AND finished_at IS NOT NULL)
+                       AS full_search_completed,
                    EXISTS (SELECT {eligible_assessments}) AS pending_assessments,
                    (EXISTS (SELECT FROM runs WHERE kind IN ('search','live','rescreen') AND state IN ('queued','running'))
                     OR EXISTS (SELECT {eligible_assessments} AND (a.retry_at IS NULL OR a.retry_at<=now())))
@@ -1125,10 +1128,13 @@ def latest_run(include_onboarding: bool = False):
         """, (include_onboarding,)).fetchone()
         active_run_id = row.pop("active_run_id")
         multiple_cancel_targets = row.pop("multiple_cancel_targets")
+        search_in_progress = row.pop("search_in_progress")
+        full_search_completed = row.pop("full_search_completed")
         pending_assessments = row.pop("pending_assessments")
         billing_issue = row.pop("screening_billing_issue")
         summary = {"active_run_id": active_run_id,
                    "watching": bool(active_run_id or multiple_cancel_targets or pending_assessments),
+                   "search_in_progress": search_in_progress, "full_search_completed": full_search_completed,
                    "polling": row.pop("polling"), "inbox_revision": row.pop("inbox_revision"),
                    "latest": row if row["created_at"] else None}
         if multiple_cancel_targets:

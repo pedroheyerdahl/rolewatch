@@ -122,6 +122,8 @@ export type OnboardingStatus = {
 export type RunSummary = {
   latest: Pick<Run, 'created_at' | 'finished_at' | 'phase'> | null;
   latest_search?: Pick<Run, 'created_at' | 'finished_at' | 'phase'> | null;
+  search_in_progress?: boolean;
+  full_search_completed?: boolean;
   search_running?: boolean;
   active_run_id: string | null;
   multiple_cancel_targets?: boolean;

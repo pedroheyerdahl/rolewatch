@@ -325,6 +325,11 @@ def test_onboarding_profile_flow(pilot_client, pilot_accounts):
     assert pilot_client.put('/api/profile', headers=alice, json=profile).json()['missing_skills'] == ['Python']
     assert not pilot_client.get('/api/profile', headers=bob).json().get('missing_skills')
     assert not pilot_client.get('/api/runs/latest?include_onboarding=true', headers=bob).json()['onboarding']['hidden']
+    with workspace_scope('user_alice'), store.db() as conn:
+        run_id = store.enqueue_run(conn, 'search')
+        conn.execute("UPDATE runs SET state='complete', finished_at=now() WHERE id=%s", (run_id,))
+    assert pilot_client.get('/api/runs/latest', headers=alice).json()['full_search_completed']
+    assert not pilot_client.get('/api/runs/latest', headers=bob).json()['full_search_completed']
 
 
 def test_company_watch_block_isolation(pilot_client, pilot_accounts):
@@ -419,7 +424,10 @@ def test_onboarding_reflects_saved_profile_and_search_preferences(disposable_dat
     with store.bind_workspace(workspace_id):
         defaults = api.get_criteria()
         assert defaults['titles'] == defaults['skills'] == []
-        assert api.latest_run(include_onboarding=True)['onboarding'] == {
+        summary = api.latest_run(include_onboarding=True)
+        assert not summary['search_in_progress']
+        assert not summary['full_search_completed']
+        assert summary['onboarding'] == {
             'brief_saved': False, 'has_evidence': False, 'search_completed': False, 'hidden': False,
         }
         api.update_criteria(api.SearchCriteria(**{**defaults, 'residence': 'PT', 'salary_minimum': 60000, 'skills': ['Build production pipelines']}))
@@ -458,6 +466,7 @@ def test_onboarding_uses_saved_profile_and_discovery_history(disposable_database
             assert not overview()['onboarding']['search_completed']
         add_run('live', 'complete', [checked])
         assert not overview()['onboarding']['search_completed']
+        assert not overview()['full_search_completed']
         add_run('search', finished_state, [checked, *bookkeeping])
         add_run('search', 'error')
         for _ in range(51):
@@ -466,6 +475,7 @@ def test_onboarding_uses_saved_profile_and_discovery_history(disposable_database
         assert summary['latest']['phase'] == 'ready'
         assert summary['latest_search']['phase'] == 'error'
         assert summary['onboarding']['search_completed']
+        assert summary['full_search_completed'] == (finished_state == 'complete')
         assert summary['onboarding']['hidden']
         api.update_profile(api.Profile(facts=[], languages=[]))
         assert overview()['onboarding']['hidden']
