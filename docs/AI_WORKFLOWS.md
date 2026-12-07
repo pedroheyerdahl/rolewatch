@@ -176,7 +176,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 **Structure.** An Exa search per employer, then one Luna call that selects which results to verify.
 
-**Benchmark.** Target `preferred_selection` compares the shortlist with verification of the entire saved result pool. The primary error is a verified opening omitted from the shortlist. The secondary error is a selected result that does not establish an opening. Unknown results are excluded from both counts. The scorecard also reports verified openings per employer and selection requests per verified opening.
+**Benchmark.** Target `preferred_selection` compares the shortlist with verification of the entire saved result pool. The primary error is a verified opening omitted from the shortlist. The secondary error is a selected result with evidence that it is not a live requisition for the preferred employer. Unreadable pages and inconclusive verification are unknown and excluded from both counts. The scorecard also reports verified openings per employer and selection requests per verified opening.
 
 **Parameters to tune first.** Companies per run, shortlist size, inspections per company, and search depth.
 
@@ -186,7 +186,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 **Structure.** Luna proposes and code grounds every field. The reader treats provider and validation errors as an unavailable page and lets code defects raise.
 
-**Benchmark.** Target `page_reader`, on saved page fetches for primary sites, ATS pages, listing indexes, reposts, closed roles, and aggregator offers, labeled with the exact requisition and publisher. The measures are false verified openings, missed originals, wrong closures, turns used, and cost per verified opening. Private scorecards use confirmed references and report how many still need review. [Verification rollout results](ai-workflow-rollout/results/3e.md)
+**Benchmark.** Target `page_reader`, on saved page fetches for primary sites, ATS pages, listing indexes, reposts, closed roles, and aggregator offers, labeled with the exact requisition and publisher. The measures are false verified openings, missed originals, wrong closures, missed ATS handoffs, turns used, and cost per verified opening. An ATS reference checks whether the reader handed off the exact requisition. The board adapter establishes whether the opening was active. Private scorecards use confirmed references and report how many still need review. [Verification rollout results](ai-workflow-rollout/results/3e.md)
 
 **Parameters to tune first.** Reader turns, characters of each page shown to the model, leads per batch, and follow depth.
 

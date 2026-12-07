@@ -4,6 +4,7 @@ import sys
 from statistics import mean
 
 from ... import web_postings
+from ...boards import ats_lead
 from ...store import digest
 from ...telemetry import failure_reason
 from ..scorecard import completed, total
@@ -91,15 +92,25 @@ def opening(posting):
 def score(case, findings):
     if findings.reader_error is not None:
         return {"status": "unavailable", "error": failure_reason(findings.reader_error)}
+
+    def resolve(url):
+        return web_postings._redirect_target(url, findings.redirects) or url
+
     postings = [opening(posting) for _, posting in sorted(findings.postings.items())]
-    closures = {findings.redirects.get(url, url) for url in findings.closures}
+    closures = {resolve(url) for url in findings.closures}
     expected = case["expected"]
     original, closed = expected.get("opening"), expected.get("closure")
-    return {"openings": postings, "closures": sorted(closures), "ats_handoffs": sorted(findings.boards),
-            "missed_originals": int(original is not None and original not in postings),
-            "wrong_closures": len(closures - {closed}),
-            "false_verified_openings": sum(posting != original for posting in postings),
-            "verified_openings": int(original is not None and original in postings)}
+    reference_url = original["url"] if original else closed
+    native = ats_lead(reference_url) if reference_url else None
+    web_original = original if not native else None
+    row = {"openings": postings, "closures": sorted(closures), "ats_handoffs": sorted(findings.boards),
+           "missed_originals": int(web_original is not None and web_original not in postings),
+           "wrong_closures": len(closures - {resolve(closed)}),
+           "false_verified_openings": sum(posting != web_original for posting in postings),
+           "verified_openings": int(web_original is not None and web_original in postings)}
+    if native:
+        row["missed_ats_handoffs"] = int(not any(ats_lead(url) == native for url in findings.boards))
+    return row
 
 
 def summary(rows):
@@ -109,8 +120,10 @@ def summary(rows):
     dollars = total(row["cost_usd"] for row in rows)
     turns = [sum(call["step"] == "page_reader" for call in row["calls"]) for row in rows]
     verified = counts["verified_openings"]
-    return {**counts, "confirmed_references": len(rows),
-            "primary_errors": counts["missed_originals"] + counts["wrong_closures"],
+    missed_handoffs = sum(row.get("missed_ats_handoffs", 0) for row in valid)
+    return {**counts, "confirmed_references": len(rows), "missed_ats_handoffs": missed_handoffs,
+            "expected_ats_handoffs": sum("missed_ats_handoffs" in row for row in valid),
+            "primary_errors": counts["missed_originals"] + counts["wrong_closures"] + missed_handoffs,
             "secondary_errors": counts["false_verified_openings"],
             "primary_denominator": len(valid), "secondary_denominator": len(valid),
             "reader_turns": sum(turns), "mean_turns": mean(turns) if turns else None,

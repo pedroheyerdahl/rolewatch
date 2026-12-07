@@ -457,6 +457,8 @@ def markdown(report):
                       f"false verified openings {quality['false_verified_openings']}",
                       f"Reader turns {quality['reader_turns']} · "
                       f"cost per verified opening {amount(quality['usd_per_verified_opening'])}"])
+        if quality.get("expected_ats_handoffs"):
+            lines.append(f"Missed ATS handoffs {quality['missed_ats_handoffs']}/{quality['expected_ats_handoffs']}")
     if header["target"] == "preferred_selection":
         lines.extend(["", f"Employers {quality['companies']} · unknown results {quality['unknown_in_pool']} · "
                       f"unknown results shortlisted {quality['unknown_selected']}",

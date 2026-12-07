@@ -3,7 +3,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from openai import APIError
+from openai import APIError, LengthFinishReasonError
+from openai.types.chat import ChatCompletion
 
 from rolewatch import config, paid_usage, web_postings
 from rolewatch.boards.common import public_url
@@ -163,7 +164,9 @@ def test_branded_careers_subdomain_can_link_to_publisher_opening(monkeypatch):
 
 @pytest.mark.parametrize("error", [KeyError("missing field"), APIError(
     "Provider unavailable", httpx.Request("POST", "https://api.openai.com"), body=None,
-)], ids=["code-defect", "provider-failure"])
+), LengthFinishReasonError(completion=ChatCompletion(
+    id="truncated", choices=[], created=0, model="gpt-6-luna", object="chat.completion",
+))], ids=["code-defect", "provider-failure", "truncated-reply"])
 def test_page_reader_only_recovers_from_expected_errors(monkeypatch, error):
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
 

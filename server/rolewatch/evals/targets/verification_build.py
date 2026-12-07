@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from psycopg.conninfo import conninfo_to_dict
 
 from ... import config, discovery_leads, preferred, store, web_postings
-from ...boards import DETAIL_BOARDS, ats_lead, is_jobgether_repost_board, posting_key
+from ...boards import DETAIL_BOARDS, ats_lead, is_jobgether_repost_board, posting_key, watchable_board
 from ...boards.common import host_of, registrable_domain
 from ...collector import PartialBoardRead, collect, collect_boards
 from ...criteria import criteria_from, stage_brief
@@ -255,10 +255,14 @@ def preferred_reference(url, company, pages, findings):
     if posting := findings.postings.get(destination):
         return ("verified" if web_postings.employer_brand(posting["company"]) == web_postings.employer_brand(company)
                 else "not an opening")
-    if (findings.reader_error is not None or not isinstance(pages.get(destination), web_postings.LivePage)
-            or destination in findings.boards):
-        return "unknown"
-    return "not an opening"
+    if isinstance(pages.get(destination), web_postings.LivePage) and not ats_lead(destination):
+        try:
+            watchable_board(destination)
+        except ValueError:
+            pass
+        else:
+            return "not an opening"
+    return "unknown"
 
 
 def preferred_ats_references(urls, company):
