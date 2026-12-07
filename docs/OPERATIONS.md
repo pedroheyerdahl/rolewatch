@@ -208,6 +208,18 @@ API pre-deploy command with a 120-second timeout. Compose runs it through the
 Append migrations to `MIGRATIONS` and keep applied migrations intact. Test
 upgrades with saved data. [Migration order](../server/rolewatch/store.py)
 
+### Deploying product feedback (schema version 11)
+
+Take a verified backup before the upgrade. Deploy the API and worker from the
+same schema-11 release and check API health and the worker heartbeat before
+deploying the web service that exposes feedback. On Railway, verify that the
+API is private and the public edge supplies `X-Real-IP` to the web service.
+
+Once migration 11 commits, schema-10 API and worker images will fail to start.
+Deploy a schema-11-compatible fix to retain feedback and workspace changes
+written since the upgrade. If a schema-10 restore is necessary, stop writes
+and preserve the post-upgrade data before restoring the older backup.
+
 ### Deploying the shared worker queue (schema version 10)
 
 Confirm the database is at schema version 9. Rehearse the migration on a
