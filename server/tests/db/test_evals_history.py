@@ -112,7 +112,6 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     import pytest
     from psycopg.types.json import Jsonb
     from rolewatch import store
-    from rolewatch.evals import __main__ as cli
     from rolewatch.evals.targets import screening
 
     window_end = datetime(2025, 3, 1, tzinfo=timezone.utc)
@@ -164,13 +163,13 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     monkeypatch.setattr(screening, "db", lambda **kwargs: nullcontext(conn))
     missing_archive_output = tmp_path / "missing-archive"
     with pytest.raises(SystemExit) as exc:
-        cli.main(["screening", "--build", str(missing_archive_output)])
+        screening.main(["--build", str(missing_archive_output)])
     assert exc.value.code == 2
     assert "locked_cases.json" in capsys.readouterr().err
     assert not missing_archive_output.exists()
     outputs = [tmp_path / "one", tmp_path / "two"]
     for output in outputs:
-        assert cli.main(["screening", "--build", str(output), "--size", "20", "--seed", "1",
+        assert screening.main(["--build", str(output), "--size", "20", "--seed", "1",
                          "--window-end", window_end.isoformat(), "--reviewed", str(reviewed_file)]) == 0
     files = [output / "sample.json" for output in outputs]
     assert files[0].read_bytes() == files[1].read_bytes()

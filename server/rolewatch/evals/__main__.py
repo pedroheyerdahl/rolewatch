@@ -8,7 +8,6 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, redirect_stdout
 from contextvars import copy_context
-from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from functools import partial
 from importlib import import_module
@@ -228,11 +227,6 @@ def main(argv=None):
     parser.add_argument("--baseline", help="Earlier JSON report, or - to read it from stdin.")
     parser.add_argument("--set", action="append", default=[], metavar="MODULE.CONSTANT=VALUE")
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--build", type=Path, metavar="DIR")
-    parser.add_argument("--size", type=positive, default=300)
-    parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--window-end", type=datetime.fromisoformat)
-    parser.add_argument("--reviewed", type=Path, help="Earlier reviewed screening cases to exclude by opening family.")
     for mode in ("record", "replay", "cache"):
         modes.add_argument(f"--{mode}", type=Path, metavar="DIR")
     parser.add_argument("--max-usd", type=dollars)
@@ -253,16 +247,6 @@ def main(argv=None):
         if exc.name != name:
             raise
         parser.error(f"Unknown target {args.target!r}.")
-    if args.build is not None:
-        if not hasattr(target, "build"):
-            parser.error(f"{args.target} does not build a dataset.")
-        if args.dataset or args.current_brief or args.baseline:
-            parser.error("--build takes a workspace and sampling settings, not a replay dataset or baseline.")
-        try:
-            target.build(args)
-        except (OSError, ValueError) as exc:
-            parser.error(str(exc))
-        return 0
     args.mode = next((mode for mode in ("record", "replay", "cache") if getattr(args, mode) is not None), "live")
     args.directory = getattr(args, args.mode) if args.mode != "live" else None
     if args.max_calls is None and args.dataset and args.dataset.is_file() and args.target == "screening":

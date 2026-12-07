@@ -1,7 +1,10 @@
 """Evaluate the screening graph on synthetic cases or saved decisions."""
+import argparse
 import json
 import re
 from contextlib import nullcontext
+from datetime import datetime
+from pathlib import Path
 from uuid import UUID
 
 from psycopg import sql
@@ -273,3 +276,25 @@ def summary(rows):
                                         for value in row["expected"].values()),
                          "preserved": sum(value == "unknown" and (row.get("result") or {}).get(field) == "unknown"
                                           for row in rows for field, value in row["expected"].items())}}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Build a private screening traffic sample.")
+    parser.add_argument("--build", type=Path, required=True, metavar="DIR")
+    parser.add_argument("--workspace", type=UUID)
+    parser.add_argument("--size", type=int, default=300)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--window-end", type=datetime.fromisoformat)
+    parser.add_argument("--reviewed", type=Path, help="Earlier reviewed screening cases to exclude by opening family.")
+    args = parser.parse_args(argv)
+    if args.size < 1:
+        parser.error("--size must be positive.")
+    try:
+        build(args)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
