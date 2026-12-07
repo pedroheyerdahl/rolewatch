@@ -57,7 +57,9 @@ def test_bad_planner_reply_saves_empty_step_and_continues(monkeypatch, bad_reply
     assert first["step_id"] == "agent:step:00" and first["state"] == "ok"
     assert first["error"] == message and first["payload"] == {}
     assert searches == [query.query]
-    assert [step["step_id"] for step in saved[1:]] == ["agent:step:01", "agent:step:01", "agent:done"]
+    assert [step["step_id"] for step in saved[1:]] == [
+        "agent:step:01", "agent:step:01", "agent:step:02", "agent:done",
+    ]
     assert "error" not in saved[-1]
 
 
@@ -88,6 +90,21 @@ def test_exhausting_planner_steps_with_no_valid_reply_records_failure_on_resume(
     assert saved[-1]["step_id"] == "agent:done"
     assert saved[-1]["state"] == "error"
     assert saved[-1]["error"] == "Discovery planner never returned a valid reply."
+
+
+def test_terminal_planner_reply_survives_interruption_before_the_done_step(monkeypatch):
+    monkeypatch.setattr(discovery, "DISCOVERY_MAX_STEPS", 3)
+    _, _, saved = run_with_planner_replies(monkeypatch, [
+        ModelRefusalError(), DiscoveryStep(queries=[], inspect=[]),
+    ])
+    previous = [{"payload": step["payload"], "error": step.get("error")}
+                for step in saved if step["step_id"] != "agent:done"]
+
+    requests, _, resumed = run_with_planner_replies(monkeypatch, [None, None], previous)
+
+    assert requests == []
+    assert [step["step_id"] for step in resumed] == ["agent:done"]
+    assert "error" not in resumed[0]
 
 
 def test_agent_can_choose_only_fresh_observed_leads():

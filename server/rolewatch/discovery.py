@@ -464,8 +464,9 @@ def run_search_agent(run_id):
     for payload in step_payloads:
         for offer_id, failure in payload.get("jobgether_lookups", {}).items():
             lookups[int(offer_id)].append(failure)
+    planner_stopped = any(payload.get("planner_stopped") for payload in step_payloads)
     for index in range(len(step_payloads), DISCOVERY_MAX_STEPS):
-        if monotonic() >= deadline:
+        if planner_stopped or monotonic() >= deadline:
             break
         searches_left = max(0, DISCOVERY_MAX_SEARCHES - len(previous_searches))
         with db() as conn:
@@ -531,7 +532,7 @@ def run_search_agent(run_id):
         if planner_issue:
             bad_replies += 1
             continue
-        if monotonic() >= deadline:
+        if monotonic() >= deadline and (step.queries or step.inspect or step.resolve_jobgether):
             break
         urls, lookup_ids = [], []
         if not use_feedback:
@@ -595,6 +596,10 @@ def run_search_agent(run_id):
                 if not saved:
                     screening_runs.save_run_step(conn, run_id, **progress)
         elif not saved:
+            payload["planner_stopped"] = True
+            with db() as conn:
+                check_run_cancelled(conn, run_id, lock=True)
+                screening_runs.save_run_step(conn, run_id, **progress)
             break
         if urls and discovery_leads.verify_web_leads(run_id, urls=urls,
                                                     inspection_limit=DISCOVERY_MAX_INSPECTIONS, deadline=deadline):

@@ -33,7 +33,8 @@ A resumed run reuses the feedback saved with its discovery progress. If a
 feedback step yields no usable query, the worker continues from the Search Brief.
 A planner refusal or invalid reply is recorded as an empty step and the worker
 continues planning within the run's limits. If the planner never returns a
-valid reply, the discovery step records a failure.
+valid reply, the discovery step records a failure. The worker saves a normal
+stop before finalizing discovery so a resumed run can finish without planning again.
 The Search Brief and posting evidence govern screening.
 
 ### Source verification

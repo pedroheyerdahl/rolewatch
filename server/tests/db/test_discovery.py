@@ -284,9 +284,10 @@ def test_discovery_stops_when_model_repeats_a_query(search_stack, monkeypatch, c
     worker.process_run(run)
 
     assert decide.call_count == 2
-    steps = conn.execute("""SELECT step_id FROM run_steps
-        WHERE run_id=%s AND step_id LIKE 'agent:%%' ORDER BY position""", (run["id"],))
-    assert [step["step_id"] for step in steps] == ["agent:step:00", "agent:done"]
+    steps = conn.execute("""SELECT step_id,payload FROM run_steps
+        WHERE run_id=%s AND step_id LIKE 'agent:%%' ORDER BY position""", (run["id"],)).fetchall()
+    assert [step["step_id"] for step in steps] == ["agent:step:00", "agent:step:01", "agent:done"]
+    assert steps[1]["payload"] == {"planner_stopped": True}
 
 
 def test_discovery_does_not_start_searches_after_the_planning_deadline(search_stack, monkeypatch, conn):
