@@ -11,6 +11,24 @@ pytestmark = pytest.mark.skipif(os.getenv("ROLEWATCH_TEST_LIVE_MODEL") != "1",
                                 reason="set ROLEWATCH_TEST_LIVE_MODEL=1 to make paid model calls")
 
 
+@pytest.mark.parametrize(("locations", "terms", "arrangements", "expected"), [
+    ("United States", "We are a globally distributed, remote-friendly company.", [], "excluded"),
+    ("Canada | Brazil", "", ["remote"], "eligible"),
+    ("Canada | Remote", "", ["remote"], "unknown"),
+    ("Canada", "For this opening, we hire remotely from anywhere in Latin America.", ["remote"], "eligible"),
+    ("Canada", "We also offer this same opening as a hybrid role in São Paulo, Brazil.", [], "eligible"),
+])
+def test_remote_board_locations_are_screened_as_a_complete_scope(locations, terms, arrangements, expected):
+    posting = {**screening_postings()[0], "key": "web:fixture-engineer", "location": locations,
+               "url": "https://jobs.ashbyhq.com/fixture/engineer",
+               "workplace": "remote", "salary_cap": None, "salary": "Not disclosed",
+               "source_facts": {"workplace": [{"source": "workplaceType", "value": "remote"}]},
+               "description": f"Build and operate production agent orchestration and tool execution. {terms}"}
+    profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": arrangements}}
+    output = build_graph(allow_research=False).invoke({"input": {"posting": posting, "profile": profile}})
+    assert output["result"]["location_scope"] == expected, output["result"]
+
+
 @pytest.mark.parametrize(("case", "title", "description", "mode", "expected"), [
     ("listed_city", "Senior Agent Systems Engineer", "", None, "excluded"),
     ("title_remote", "Senior Agent Systems Engineer (Remote)", "", None, "excluded"),

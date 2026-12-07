@@ -5,7 +5,7 @@ from urllib.parse import parse_qs
 
 from .common import Adapter, extended_description, format_description, plain
 
-_UNPLACED = re.compile(r"\W*(?:remot[eoa]|distributed)?\W*")
+UNPLACED_LOCATION = re.compile(r"\W*+(?:remot[eoa]|distributed)?\W*+", re.I)
 # Public posting hosts: kind, board API endpoint, path of one opening.
 _OPENING = r"/([^/]+)/([a-zA-Z0-9_-]+)"
 PUBLIC_FEEDS = {
@@ -85,7 +85,7 @@ def _ashby_places(raw):
             continue
         label, country = item["location"], str(ashby_address(item).get("addressCountry") or "")
         # The address resolves a bare city. Beside a bare "Remote" it may only be the employer's.
-        if country and country.casefold() not in label.casefold() and not _UNPLACED.fullmatch(label.casefold()):
+        if country and country.casefold() not in label.casefold() and not UNPLACED_LOCATION.fullmatch(label):
             label = f"{label}, {country}"
         places.append(label)
     return places
