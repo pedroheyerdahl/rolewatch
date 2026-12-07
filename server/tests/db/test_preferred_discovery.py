@@ -1,11 +1,13 @@
 import json
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
 from rolewatch import screening_runs
 from rolewatch import discovery_leads, exa, preferred, worker
 from rolewatch.store import enqueue_run
+from tests.search_fixtures import claim_test_assessments
 
 
 def test_one_failed_company_does_not_prevent_other_preferred_searches(search_stack, configure_preferred, monkeypatch, conn):
@@ -135,10 +137,10 @@ def test_daily_preferred_budget_counts_interrupted_attempts_across_runs(configur
     monkeypatch.setattr(exa, "search", search)
     first = enqueue_run(conn, "live")
     with pytest.raises(RuntimeError, match="interrupted"):
-        worker.process_run(screening_runs.claim_run(conn))
+        worker.process_run(screening_runs.claim_run(conn, uuid4()))
     worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (first,)).fetchone())
     enqueue_run(conn, "live")
-    worker.process_run(screening_runs.claim_run(conn))
+    worker.process_run(screening_runs.claim_run(conn, uuid4()))
     assert len(calls) == 2
 
     usage = conn.execute("SELECT used,preferred_attempts FROM screening_usage").fetchone()
@@ -146,7 +148,7 @@ def test_daily_preferred_budget_counts_interrupted_attempts_across_runs(configur
     assert reserve_screening_usage(conn)
     conn.execute("UPDATE screening_usage SET day=day-1")
     enqueue_run(conn, "live")
-    worker.process_run(screening_runs.claim_run(conn))
+    worker.process_run(screening_runs.claim_run(conn, uuid4()))
     assert len(calls) == 3
 
 
@@ -216,7 +218,7 @@ def test_optional_index_rate_limit_keeps_successful_ats_search(configure_preferr
         _normalize(board, {"id": "engineer", "text": "Data Engineer", "hostedUrl": opening,
                            "descriptionPlain": "Build data pipelines."})])
     run_id = enqueue_run(conn, "live")
-    worker.process_run(screening_runs.claim_run(conn))
+    worker.process_run(screening_runs.claim_run(conn, uuid4()))
 
     assert len(calls) == 1
     assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s",
@@ -256,9 +258,9 @@ def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
         _normalize(source, {"id": "engineer", "text": "Data Engineer", "hostedUrl": opening,
                             "descriptionPlain": "Build data pipelines."})])
     enqueue_run(conn, "live")
-    worker.process_run(screening_runs.claim_run(conn))
+    worker.process_run(screening_runs.claim_run(conn, uuid4()))
 
-    task, = screening_runs.claim_assessments(conn)
+    task, = claim_test_assessments(conn)
     assert task["input"]["posting"]["url"] == opening
     assert client.get("/api/companies").json()["watched"] == []
     graph = SimpleNamespace(invoke=lambda _, **_config: {"result": {"outcome": "plausible"}})
@@ -299,7 +301,7 @@ def test_preferred_discovery_reuses_only_fresh_exact_openings(configure_preferre
     run_id = enqueue_run(conn, "live")
     if not fresh:
         screening_runs.save_run_step(conn, run_id, board["id"], "Alpha")
-    worker.process_run(screening_runs.claim_run(conn))
+    worker.process_run(screening_runs.claim_run(conn, uuid4()))
 
     assert reads == [board["url"]]
     lead = conn.execute("SELECT state,job_id FROM discovery_leads WHERE run_id=%s AND url=%s",
@@ -327,11 +329,11 @@ def test_company_watches_scan_boards_without_adding_preferred_web_queries(search
     monkeypatch.setattr(exa, "search", lambda query, **kwargs: company_queries.append(query.split('"')[1]) or [])
 
     run_id = enqueue_run(conn, "live")
-    worker.process_run(screening_runs.claim_run(conn))
+    worker.process_run(screening_runs.claim_run(conn, uuid4()))
 
     assert board_urls == [watch.json()["url"]]
     assert company_queries == ["Alpha"]
-    task, = screening_runs.claim_assessments(conn)
+    task, = claim_test_assessments(conn)
     assert task["run_id"] == run_id
     assert task["input"]["posting"]["url"] == opening
     assert "preferred_employers" not in task["input"]["profile"]["criteria"]

@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 from rolewatch import onboarding, store, worker
@@ -60,17 +59,13 @@ def test_preview_ranks_alternate_titles_within_the_anonymous_call_limit(onboardi
         ]
 
 
-def test_worker_removes_abandoned_resume_drafts_without_new_searches(workspace_database, monkeypatch):
+def test_worker_removes_abandoned_resume_drafts_without_new_searches(workspace_database):
     expired, current = uuid4(), uuid4()
     with store.db(control=True) as conn:
         conn.execute("""INSERT INTO rolewatch_control.onboarding_searches
                         (id,created_at,criteria,postings,profile_draft)
                         VALUES (%s,now()-interval '2 days','{}','[]','{"facts":[]}'),
                                (%s,now()-interval '2 hours','{}','[]','{"facts":[]}')""", (expired, current))
-    monkeypatch.setattr(worker, "check_schedule", lambda: False)
-    monkeypatch.setattr(worker, "workspace_turn", lambda *_: False)
-    with ThreadPoolExecutor() as pool:
-        for turn in worker.WorkspaceDispatcher(pool, pool).dispatch(0):
-            turn.result()
+    worker.maintenance_tick()
     with store.db(control=True) as conn:
         assert conn.execute("SELECT id FROM rolewatch_control.onboarding_searches").fetchall() == [{"id": current}]

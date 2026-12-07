@@ -11,10 +11,10 @@ Full searches combine watched-board refreshes with agent-led discovery. Both
 paths feed the same verification and screening workflow.
 
 An explicit search request or a due schedule slot creates a run. The scheduler
-checks slots independently of collection and gives due work priority when
-capacity opens. A scheduled run must start collection during
-its configured local minute. The Search runs page shows when a queued run misses
-that deadline. Collection that already started can resume after interruption.
+checks slots independently of collection. A due slot creates one run, which
+stays queued until a collection slot opens for its workspace. Older scheduled
+starts have priority over other queued runs. Collection that already started
+can resume after interruption.
 
 ### Adaptive discovery
 
@@ -151,14 +151,31 @@ flowchart LR
 
 ## Recovery and isolation
 
-A Postgres advisory lock gives one worker process ownership of each database.
-The dispatcher checks schedules and processes queues across registered workspaces.
-An unexpected worker pass failure exits the process for the supervisor to restart.
-When the worker first enters a workspace, it requeues interrupted collection and continues from
-saved run steps. An interrupted assessment starts again from its saved
-input. Provider calls from that attempt can repeat. After the final attempt,
-an interruption marks the assessment failed and settles its run. The database
-test suite replays these paths with synthetic postings in a disposable database.
+The worker claims collection and assessment independently in Postgres. Each
+claim records the worker, a unique claim ID, and a 30-second lease. The worker
+renews its leases every five seconds. Any worker can recover an expired claim.
+Collection resumes from committed run steps. An assessment restarts from its
+saved input and may repeat provider calls. The last assessment attempt starts
+alone in its process. An expired lease on that attempt marks the assessment
+failed and settles the run. Writes verify the claim under a row lock so a
+replacement worker can resume while an expired worker unwinds.
+
+A worker can collect in up to six workspaces at once, with one collecting run
+per workspace, and screen up to four assessments concurrently. The collection
+limit applies to active runs. The queue holds scheduled work when all slots
+are busy. Screening
+can start after its run leaves collection, including while a newer run is
+collecting in that workspace. A claim batch takes one eligible assessment per
+workspace before taking a second. Between batches, the longest-waiting
+workspaces get the next slots. Within each workspace, first assessments precede
+rechecks.
+
+Every five seconds, maintenance reads schedule rules together and opens a
+workspace transaction for each due slot. A rescreen yields between batches when
+maintenance has queued a scheduled start. The same pass recovers expired work
+and releases deferrals when screening allowance is available. Input retirement
+and heartbeat counts run per workspace. A worker claims each invite request
+alert before calling Resend, and retries reuse the request's idempotency key.
 
 All workspaces share one set of PostgreSQL tables. Composite keys keep posting,
 run, assessment, and decision IDs scoped to their workspace. For each workspace
@@ -169,7 +186,7 @@ boundary so pooled connections can serve another workspace.
 
 The local workspace has a fixed ID. Hosted requests resolve the verified WorkOS
 subject to a workspace in `rolewatch_control.workspaces`. Admission, the admin
-page, invitation alerts, and worker dispatch use explicit control transactions.
+page, invitation alerts, and worker queue claims use explicit control transactions.
 The worker binds a workspace before it handles any workspace data. Provider
 reservations read shared usage totals and active workspace counts while still
 writing usage for the bound workspace.

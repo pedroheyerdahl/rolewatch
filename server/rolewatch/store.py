@@ -7,7 +7,6 @@ from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
-from secrets import randbits
 from threading import Event
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID, uuid4
@@ -24,17 +23,16 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
-from .migrations import consolidate, onboarding, run_steps
+from .migrations import consolidate, onboarding, run_steps, work_leases
 from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
 POLICY = "2026-12-remote-posting-locations"
-MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, onboarding.migrate))
+MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
+              (11, onboarding.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
-WORKER_OWNERSHIP_LOCK = 111918
 JOB_IDENTITY_LOCK = 111921
-WORKER_HANDOFF_LOCK = 111922
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
 APPLICATION_STAGES = ("Submitted", "Recruiter screen", "Interviewing", "Technical interview", "Final interview", "Offer")
 UNKNOWN_APPLICATION_STAGE = "Stage unknown"
@@ -66,7 +64,7 @@ UNDONE_DECISION_EVENTS = """
 
 _workspace = ContextVar[UUID | None]("rolewatch_workspace", default=None)
 _pool = ContextVar[ConnectionPool | None]("rolewatch_pool", default=None)
-_worker_lock = ContextVar[int | None]("rolewatch_worker_lock", default=None)
+_run_claim = ContextVar[UUID | None]("rolewatch_run_claim", default=None)
 _worker_stopping = ContextVar[Event | None]("rolewatch_worker_stopping", default=None)
 
 
@@ -87,10 +85,6 @@ class WorkspaceBlocked(RuntimeError):
         super().__init__("This workspace is blocked.")
 
 
-class WorkerOwnershipLost(CancelledError):
-    """The worker's database session no longer owns the lock."""
-
-
 class SignupCapacityReached(RuntimeError):
     """The open pilot has reached its workspace cap."""
 
@@ -102,47 +96,18 @@ def database_url() -> str:
     return make_conninfo(url, options=f"{options} -c jit=off".strip())
 
 
-def connection_pool():
+def connection_pool(*, max_size=8):
     return ConnectionPool(database_url(), kwargs={"row_factory": dict_row},
-                          min_size=1, max_size=8, timeout=5, open=False)
+                          min_size=1, max_size=max_size, timeout=5, open=False)
 
 
 @contextmanager
-def worker_ownership():
-    with db(control=True) as ownership:
-        ownership.autocommit = True
-        acquired = ownership.execute("SELECT pg_try_advisory_lock(%s) AS acquired",
-                                     (WORKER_OWNERSHIP_LOCK,)).fetchone()["acquired"]
-        if not acquired:
-            raise SystemExit("Another Rolewatch worker owns this database")
-        # Only this session holds this key. Keep it outside the fixed lock range.
-        worker_lock = -1 - randbits(63)
-        ownership.execute("SELECT pg_advisory_lock(%s)", (worker_lock,))
-        # Drain authorized database operations before recovering work from the previous owner.
-        with ownership.transaction():
-            ownership.execute("SELECT pg_advisory_xact_lock(%s)", (WORKER_HANDOFF_LOCK,))
-        token = _worker_lock.set(worker_lock)
-        try:
-            yield ownership
-        finally:
-            _worker_lock.reset(token)
-
-
-@contextmanager
-def _guard_worker_connection(conn):
-    worker_lock = _worker_lock.get()
-    if worker_lock is None:
+def bind_run_claim(claim_id: UUID):
+    token = _run_claim.set(claim_id)
+    try:
         yield
-        return
-    # Only the owner holds its key exclusively, so simultaneous probes cannot appear to own it.
-    guard = conn.execute("""
-        WITH handoff AS MATERIALIZED (SELECT pg_try_advisory_xact_lock_shared(%s) AS acquired)
-        SELECT CASE WHEN acquired THEN NOT pg_try_advisory_xact_lock_shared(%s) ELSE false END AS owned
-        FROM handoff
-    """, (WORKER_HANDOFF_LOCK, worker_lock)).fetchone()
-    if not guard["owned"]:
-        raise WorkerOwnershipLost("Worker ownership changed")
-    yield
+    finally:
+        _run_claim.reset(token)
 
 
 @contextmanager
@@ -183,8 +148,7 @@ def db(*, control: bool = False, read_snapshot: bool = False):
         if workspace_id is not None:
             conn.execute("SET LOCAL ROLE rolewatch_workspace")
             conn.execute("SELECT set_config('rolewatch.workspace_id', %s, true)", (str(workspace_id),))
-        with _guard_worker_connection(conn):
-            yield conn
+        yield conn
 
 
 def workspace_id_for_subject(auth_subject: str) -> UUID | None:
@@ -702,19 +666,30 @@ def reserve_preferred_discovery(conn, limit):
     """, (limit,)).fetchone() is not None
 
 
-def enqueue_run(conn, kind: str, *, created_at: datetime | None = None, start_deadline: datetime | None = None):
+def enqueue_run(conn, kind: str, *, created_at: datetime | None = None):
     run_id = uuid4()
-    conn.execute("""INSERT INTO runs(id,kind,created_at,start_deadline)
-                    VALUES (%s,%s,COALESCE(%s,now()),%s)""",
-                 (run_id, kind, created_at, start_deadline))
+    conn.execute("""INSERT INTO runs(id,kind,created_at) VALUES (%s,%s,COALESCE(%s,now()))""",
+                 (run_id, kind, created_at))
     return run_id
+
+
+def workspace_blocked(conn, *, lock=False) -> bool:
+    return conn.execute("SELECT blocked_at FROM rolewatch_control.workspaces WHERE id=%s" +
+                        (" FOR KEY SHARE" if lock else ""), (current_workspace_id(),)).fetchone()["blocked_at"] is not None
 
 
 def check_run_cancelled(conn, run_id, *, lock=False):
     check_worker_stopping()
-    run = conn.execute("SELECT state FROM runs WHERE id=%s" + (" FOR UPDATE" if lock else ""),
-                       (run_id,)).fetchone()
-    if run and run["state"] == "cancelled":
+    claim_id = _run_claim.get()
+    if claim_id is not None and workspace_blocked(conn, lock=lock):
+        raise WorkspaceBlocked
+    row = "SELECT state,claim_id,lease_expires_at FROM runs WHERE id=%s" + (" FOR UPDATE" if lock else "")
+    run = conn.execute(f"""SELECT state,claim_id,lease_expires_at>clock_timestamp() AS lease_valid
+                          FROM ({row}) r""", (run_id,)).fetchone()
+    if claim_id is not None:
+        if not run or run["state"] != "running" or run["claim_id"] != claim_id or not run["lease_valid"]:
+            raise CancelledError
+    elif run and run["state"] == "cancelled":
         raise CancelledError
 
 

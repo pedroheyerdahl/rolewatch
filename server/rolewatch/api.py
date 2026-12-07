@@ -832,7 +832,7 @@ RUN_WAITING_FOR_RECHECKS = f"""(r.state='screening' AND COALESCE((
     FROM assessments a WHERE a.run_id=r.id AND a.state IN ('queued','running')
 ),false))"""
 RUN_BLOCKS_START = f"""r.state IN ('running','queued','screening')
-    AND {screening_runs.RUN_CAN_START} AND NOT {RUN_WAITING_FOR_RECHECKS}"""
+    AND NOT {RUN_WAITING_FOR_RECHECKS}"""
 SCREENING_BILLING_BLOCKED = f"state='paused' AND error='{OPENAI_QUOTA_ERROR}'"
 RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
     'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}') THEN error END,

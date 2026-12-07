@@ -49,7 +49,8 @@ export default function Privacy() {
           the draft before saving it, or enter your experience yourself.
         </p>
         <p>
-          If you search before signing up, Rolewatch temporarily keeps your extracted profile and
+          If you search before signing up, Rolewatch sends your target titles and optional work
+          details to OpenAI to rank openings. Rolewatch temporarily keeps your extracted profile and
           search results so you can open them after signup. Unclaimed previews expire after 24
           hours.
         </p>
