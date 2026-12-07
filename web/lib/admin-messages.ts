@@ -1,6 +1,15 @@
 import type { Messages } from './locale';
 
 export const adminMessages = {
+  'Product feedback': ['Feedback sobre o Rolewatch', 'Comentarios sobre Rolewatch'],
+  'Loading feedback…': ['Carregando feedback…', 'Cargando comentarios…'],
+  'Couldn’t load product feedback.': [
+    'Não foi possível carregar o feedback.',
+    'No se pudieron cargar los comentarios.',
+  ],
+  'No messages yet.': ['Ainda não há mensagens.', 'Todavía no hay mensajes.'],
+  'Newer messages': ['Mensagens mais recentes', 'Mensajes más recientes'],
+  'Older messages': ['Mensagens mais antigas', 'Mensajes anteriores'],
   'Invite user': ['Convidar usuário', 'Invitar usuario'],
   '{name} already has access.': ['{name} já tem acesso.', '{name} ya tiene acceso.'],
   '{name} has an invitation that was already used.': [

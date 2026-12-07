@@ -8,6 +8,7 @@ export type Appearance = (typeof appearanceModes)[number]['value'];
 
 export const appearanceKey = 'rolewatch-appearance';
 export const sidebarPreferenceKey = 'rolewatch.workspace.navigation';
+export const betaNoticeCookie = 'rolewatch-beta-dismissed';
 
 export const restoreBrowserPreferences = `try {
   const appearance = localStorage.getItem(${JSON.stringify(appearanceKey)});

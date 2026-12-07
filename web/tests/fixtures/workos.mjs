@@ -34,6 +34,7 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 20
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'browser-test', alg: 'RS256' };
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const sessions = new Map();
+const productFeedback = new Map();
 const workspaceOwners = new Set([user.id]);
 const invitations = new Map();
 const requests = new Map();
@@ -265,6 +266,18 @@ createServer(async (request, response) => {
       requests.set(email, { email, source, requested_at: new Date().toISOString() });
     return response.writeHead(201).end(JSON.stringify({ ok: true }));
   }
+  if (request.method === 'POST' && request.url === '/internal/product-feedback') {
+    const { submission_id, message } = await json(request);
+    if (!submission_id) return response.writeHead(422).end('{}');
+    if (!productFeedback.has(submission_id)) {
+      productFeedback.set(submission_id, {
+        id: productFeedback.size + 1,
+        message,
+        received_at: new Date().toISOString(),
+      });
+    }
+    return response.writeHead(201).end(JSON.stringify({ ok: true }));
+  }
   const authenticated = sessions.get(request.headers.authorization);
   const existingOnly = url.pathname === '/api/session/existing';
   if (
@@ -287,6 +300,11 @@ createServer(async (request, response) => {
     return response.end(JSON.stringify({ ok: true, open_signup_completed }));
   }
   if (authenticated?.id === user.id) {
+    if (request.method === 'GET' && request.url === '/api/admin/product-feedback') {
+      return response.end(
+        JSON.stringify({ entries: [...productFeedback.values()].reverse(), next_before: null }),
+      );
+    }
     if (request.method === 'GET' && request.url === '/api/session/access') {
       return response.end(JSON.stringify({ is_admin: true }));
     }

@@ -143,6 +143,9 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
   await expect(footer.getByRole('link', { name: 'Contact' })).toHaveAttribute('href', '/contact');
   await footer.getByRole('link', { name: 'Privacy' }).click();
   await expect(page.getByRole('heading', { name: 'Privacy', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Product feedback' })).toContainText(
+    'You can send feedback without an account.',
+  );
   await page.getByRole('link', { name: 'Contact Rolewatch' }).click();
   await expect(page.getByRole('link', { name: 'support@rolewatch.app' })).toHaveAttribute(
     'href',
@@ -174,6 +177,9 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
   }
   await expect(page.getByText('or', { exact: true })).toBeVisible();
   await expect(page.getByText('Rolewatch is invite-only during beta.')).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Beta', exact: true })).toContainText(
+    'Rolewatch is in beta.',
+  );
   await expect(page.getByRole('link', { name: 'About Rolewatch' })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const centerOffset = await page.getByRole('main').evaluate((main) => {
@@ -245,10 +251,9 @@ test('desktop signup radar reveals seven jobs and respects reduced motion', asyn
       'Recruiter',
     ]);
     const radar = (await preview.locator('.sign-in-radar').boundingBox())!;
-    expect(radar.y).toBe(0);
-    expect(radar.x + radar.width).toBe(
-      await page.evaluate(() => document.documentElement.clientWidth),
-    );
+    const panel = (await preview.boundingBox())!;
+    expect(radar.y).toBe(panel.y);
+    expect(radar.x + radar.width).toBe(panel.x + panel.width);
 
     const opacitiesAt = (time: number) =>
       preview.evaluate((panel, time) => {
@@ -320,6 +325,74 @@ async function signIn(page: Page) {
   await page.getByRole('button', { name: 'Continue as Pilot Tester' }).click();
   await expect(page).toHaveURL('/inbox');
 }
+
+test('signed-out visitors can retry feedback from a guide and admins receive it once', async ({
+  page,
+}) => {
+  const message = `The remote jobs guide could explain <strong>international applicants</strong>. ${Date.now()}`;
+  await page.goto(guidePaths.en);
+  const banner = page.getByRole('complementary', { name: 'Beta', exact: true });
+  await banner.getByRole('button', { name: 'Send feedback' }).click();
+  await banner.getByRole('textbox').fill(message);
+  await page.route(
+    `**${guidePaths.en}`,
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await banner.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(banner.getByRole('alert')).toContainText('Try again.');
+  await banner.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(banner.getByRole('status')).toHaveText('Thanks, we got your feedback.');
+  await expect(page).toHaveURL(guidePaths.en);
+  expect((await page.request.get('/api/admin/product-feedback')).status()).toBe(401);
+
+  await signIn(page);
+  await page.goto('/admin');
+  await page.getByText('Product feedback', { exact: true }).click();
+  await expect(page.getByText(message, { exact: true })).toHaveCount(1);
+});
+
+test('retrying a feedback refresh loads the latest messages', async ({ page }) => {
+  await signIn(page);
+  let latestMessage = 'Previously received';
+  let failLatest = false;
+  await page.route('**/api/admin/product-feedback*', async (route) => {
+    const older = new URL(route.request().url()).searchParams.has('before');
+    if (failLatest && !older) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({
+      json: {
+        entries: [
+          {
+            id: older ? 1 : 2,
+            message: older ? 'Older feedback' : latestMessage,
+            received_at: '2026-12-07T12:00:00Z',
+          },
+        ],
+        next_before: older ? null : 2,
+      },
+    });
+  });
+  await page.goto('/admin');
+  const heading = page.getByText('Product feedback', { exact: true });
+  await heading.click();
+  await expect(page.getByText(latestMessage, { exact: true })).toBeVisible();
+  await heading.click();
+  failLatest = true;
+  await heading.click();
+  const alert = page.getByRole('alert').filter({ hasText: 'Couldn’t load product feedback.' });
+  await expect(alert).toBeVisible();
+  failLatest = false;
+  latestMessage = 'New feedback since the last refresh';
+  await alert.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByText(latestMessage, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Older messages' }).click();
+  await expect(page.getByText('Older feedback', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Newer messages' }).click();
+  await expect(page.getByText(latestMessage, { exact: true })).toBeVisible();
+});
 
 test('a direct visit to Admin can retry the workspace queue counts', async ({ page }) => {
   await signIn(page);
@@ -525,6 +598,9 @@ test.describe('open signup', () => {
     await page.setViewportSize({ width: 320, height: 720 });
     const campaign = '?utm_source=community&utm_campaign=launch';
     await page.goto(`/${campaign}&unrelated=ignored`);
+    await expect(page.getByRole('complementary', { name: 'Public beta' })).toContainText(
+      'Rolewatch is in public beta.',
+    );
     await page.locator('summary[aria-label="Language"]').press('Enter');
     await expect(page).toHaveURL(`/${campaign}&unrelated=ignored`);
     await page.getByRole('link', { name: 'Español', exact: true }).click();
