@@ -105,7 +105,7 @@ export default function Workspace({
   const inScreenedOut = pathname === JOB_VIEWS.screened_out.href;
   const [fullSearchCompleted, setFullSearchCompleted] = useState(false);
   const waitingForBanner = !betaNoticeDismissed && !fullSearchCompleted;
-  const { data: runs } = useQuery({
+  const { data: runs, refetch: refetchRuns } = useQuery({
     ...(inInbox ? inboxRunSummaryQuery : runSummaryQuery),
     enabled: inInbox || inScreenedOut || waitingForBanner,
     refetchInterval: ({ state: { data } }) => {
@@ -114,6 +114,16 @@ export default function Workspace({
       return data?.polling ? ACTIVE_RUN_POLL_MS : IDLE_RUN_POLL_MS;
     },
   });
+  const previousPathname = useRef(pathname);
+  useEffect(() => {
+    const previous = previousPathname.current;
+    previousPathname.current = pathname;
+    // The query already fetches when it mounts or switches to or from the inbox key.
+    if (previous === pathname || inInbox || previous === JOB_VIEWS.review.href) return;
+    if (waitingForBanner && !runs?.search_in_progress) {
+      void refetchRuns({ cancelRefetch: false });
+    }
+  }, [inInbox, pathname, refetchRuns, runs?.search_in_progress, waitingForBanner]);
   // Keep the banner eligible when moving between the two run summary queries.
   if (runs?.full_search_completed && !fullSearchCompleted) setFullSearchCompleted(true);
   const countsQuery = useQuery(jobCountsQuery());

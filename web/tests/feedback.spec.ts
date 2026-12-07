@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mockLatestRun, mockBrowse, emptyMetadata, pollingJob, runSummary } from './responses.mjs';
 
-test('refreshes beta eligibility on focus and while a first search is deferred', async ({
+test('refreshes beta eligibility on focus, navigation, and during a deferred search', async ({
   page,
 }) => {
   let phase: 'idle' | 'deferred' | 'ready' = 'idle';
@@ -23,10 +23,13 @@ test('refreshes beta eligibility on focus and while a first search is deferred',
   await page.clock.fastForward(31_000);
   expect(reads).toBe(1);
 
-  phase = 'deferred';
-  const refreshed = nextStatus();
+  const focused = nextStatus();
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
-  await (await refreshed).finished();
+  await (await focused).finished();
+
+  phase = 'deferred';
+  await page.getByRole('link', { name: 'Search preferences', exact: true }).click();
+  await expect.poll(() => reads).toBe(3);
   const banner = page.getByRole('complementary', { name: 'Public beta' });
   await expect(banner).toHaveCount(0);
   phase = 'ready';
