@@ -58,5 +58,5 @@ def summary(rows):
 
 
 def build(args):
-    from .verification_build import build_preferred_selection
-    return build_preferred_selection(args)
+    from .verification_build import build_dataset, preferred_selection_dataset
+    return build_dataset(args, preferred_selection_dataset)

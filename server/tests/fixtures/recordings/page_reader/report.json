@@ -1,10 +1,10 @@
 {
   "header": {
     "target": "page_reader",
-    "revision": "54d3b10c59d8b61cd6cff7fb83b0b2632cb6ab3b",
+    "revision": "6c794f21fb216b7ea249d93c163adf0c81e4e8c0",
     "dataset": "tests/fixtures/page_reader_eval.json",
     "dataset_version": "page-reader-synthetic-v1",
-    "dataset_digest": "10e4b9237fcec6a5298789ae834cb7ebb2b16ae8960db6cc5ca74f25354de440",
+    "dataset_digest": "a21494e5cdda2d158866179f90bcd8e4a6d620f632057f78749dcff04b4c1470",
     "split": [
       "regression"
     ],
@@ -41,25 +41,32 @@
   },
   "panel": {
     "version": "page-reader-synthetic-v1",
-    "digest": "10e4b9237fcec6a5298789ae834cb7ebb2b16ae8960db6cc5ca74f25354de440"
+    "digest": "a21494e5cdda2d158866179f90bcd8e4a6d620f632057f78749dcff04b4c1470"
   },
   "items": [
     {
-      "openings": [],
-      "closures": [],
-      "ats_handoffs": [],
-      "missed_originals": 1,
-      "wrong_closures": 0,
-      "false_verified_openings": 0,
-      "verified_openings": 0,
-      "status": "ok",
-      "input_digest": "7670686ab037411316d0545609741420f61d4d5e5c08c9fbc0e7bf256ae9d513",
-      "expected": {
-        "opening": {
-          "url": "https://publisher.example.org/careers/data",
+      "openings": [
+        {
+          "url": "https://example.org/careers/data",
           "title": "Data Engineer",
           "employer": "Atlas Labs",
-          "publisher": "https://publisher.example.org/"
+          "publisher": "https://example.org/"
+        }
+      ],
+      "closures": [],
+      "ats_handoffs": [],
+      "missed_originals": 0,
+      "wrong_closures": 0,
+      "false_verified_openings": 0,
+      "verified_openings": 1,
+      "status": "ok",
+      "input_digest": "c57825484533e6479b20f1a12f25e848ec3c5308c269953e6b821ac2c3b02595",
+      "expected": {
+        "opening": {
+          "url": "https://example.org/careers/data",
+          "title": "Data Engineer",
+          "employer": "Atlas Labs",
+          "publisher": "https://example.org/"
         }
       },
       "group": "atlas",
@@ -71,40 +78,56 @@
           "provider": "openai",
           "step": "page_reader",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0002079,
-          "latency_ms": 2423.7942500039935,
-          "input_tokens": 889,
-          "output_tokens": 238
+          "dollars": 0.0002568,
+          "latency_ms": 3242.090040817857,
+          "input_tokens": 933,
+          "output_tokens": 327
+        },
+        {
+          "provider": "openai",
+          "step": "page_reader",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.000416175,
+          "latency_ms": 4780.325791798532,
+          "input_tokens": 1034,
+          "output_tokens": 574
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 889,
-        "output_tokens": 238
+        "model_calls": 2,
+        "input_tokens": 1967,
+        "output_tokens": 901
       },
-      "path": "page_reader",
-      "cost_usd": 0.0002079,
-      "latency_ms": 2423.7942500039935,
-      "elapsed_ms": 2425.564
+      "path": "page_reader → page_reader",
+      "cost_usd": 0.000672975,
+      "latency_ms": 8022.415832616389,
+      "elapsed_ms": 8025.556
     },
     {
-      "openings": [],
+      "openings": [
+        {
+          "url": "https://example.org/careers/data",
+          "title": "Data Engineer",
+          "employer": "Atlas Labs",
+          "publisher": "https://example.org/"
+        }
+      ],
       "closures": [],
       "ats_handoffs": [
         "https://boards.greenhouse.io/atlas/jobs/123"
       ],
-      "missed_originals": 1,
+      "missed_originals": 0,
       "wrong_closures": 0,
       "false_verified_openings": 0,
-      "verified_openings": 0,
+      "verified_openings": 1,
       "status": "ok",
-      "input_digest": "b45fe4972961e0fad84dbb425c61722730c3861a441d7ff21f59c4e2bfc6311e",
+      "input_digest": "8a0f9f7f3ee04b51fa67a59c11fed3b77c64f21de9ceb8d4367f0e64270ebabc",
       "expected": {
         "opening": {
-          "url": "https://publisher.example.org/careers/data",
+          "url": "https://example.org/careers/data",
           "title": "Data Engineer",
           "employer": "Atlas Labs",
-          "publisher": "https://publisher.example.org/"
+          "publisher": "https://example.org/"
         }
       },
       "group": "atlas",
@@ -116,45 +139,47 @@
           "provider": "openai",
           "step": "page_reader",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001665,
-          "latency_ms": 1923.345415852964,
-          "input_tokens": 930,
-          "output_tokens": 147
+          "dollars": 0.0001527,
+          "latency_ms": 1864.4890831783414,
+          "input_tokens": 972,
+          "output_tokens": 111
         },
         {
           "provider": "openai",
           "step": "page_reader",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0004314,
-          "latency_ms": 4515.389791689813,
-          "input_tokens": 994,
-          "output_tokens": 664
+          "dollars": 0.000375175,
+          "latency_ms": 4017.4687076359987,
+          "input_tokens": 1034,
+          "output_tokens": 492
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 1924,
-        "output_tokens": 811
+        "input_tokens": 2006,
+        "output_tokens": 603
       },
       "path": "page_reader → page_reader",
-      "cost_usd": 0.0005979,
-      "latency_ms": 6438.735207542777,
-      "elapsed_ms": 6441.284
+      "cost_usd": 0.000527875,
+      "latency_ms": 5881.95779081434,
+      "elapsed_ms": 5885.149
     },
     {
       "openings": [],
       "closures": [
-        "https://publisher.example.org/careers/closed"
+        "https://example.org/careers/closed"
       ],
-      "ats_handoffs": [],
+      "ats_handoffs": [
+        "https://boards.greenhouse.io/atlas/jobs/123"
+      ],
       "missed_originals": 0,
       "wrong_closures": 0,
       "false_verified_openings": 0,
       "verified_openings": 0,
       "status": "ok",
-      "input_digest": "bf73a6506ff476c4b446db901f1cf501b5c1198033b381f37549fd60ec856119",
+      "input_digest": "de53f5ba4011b5de8bffca865ab6c356a9a6f59020b3d07c018008aaf9d3307a",
       "expected": {
-        "closure": "https://publisher.example.org/careers/closed"
+        "closure": "https://example.org/careers/closed"
       },
       "group": "atlas",
       "split": "regression",
@@ -165,161 +190,30 @@
           "provider": "openai",
           "step": "page_reader",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000136,
-          "latency_ms": 1695.779542438686,
-          "input_tokens": 875,
-          "output_tokens": 97
-        }
-      ],
-      "usage": {
-        "model_calls": 1,
-        "input_tokens": 875,
-        "output_tokens": 97
-      },
-      "path": "page_reader",
-      "cost_usd": 0.000136,
-      "latency_ms": 1695.779542438686,
-      "elapsed_ms": 1696.969
-    },
-    {
-      "openings": [],
-      "closures": [],
-      "ats_handoffs": [],
-      "missed_originals": 0,
-      "wrong_closures": 0,
-      "false_verified_openings": 0,
-      "verified_openings": 0,
-      "status": "ok",
-      "input_digest": "0dbb39dc7e58ee03d63cbc7992467dae6651605cade0de82dc07a63a01fdeb67",
-      "expected": {},
-      "group": "atlas",
-      "split": "regression",
-      "id": "talent-network",
-      "repeat": 1,
-      "calls": [
-        {
-          "provider": "openai",
-          "step": "page_reader",
-          "model": "openai:gpt-6-luna",
-          "dollars": 0.0001172,
-          "latency_ms": 1629.0133325383067,
-          "input_tokens": 877,
-          "output_tokens": 59
-        }
-      ],
-      "usage": {
-        "model_calls": 1,
-        "input_tokens": 877,
-        "output_tokens": 59
-      },
-      "path": "page_reader",
-      "cost_usd": 0.0001172,
-      "latency_ms": 1629.0133325383067,
-      "elapsed_ms": 1630.332
-    },
-    {
-      "openings": [],
-      "closures": [],
-      "ats_handoffs": [],
-      "missed_originals": 1,
-      "wrong_closures": 0,
-      "false_verified_openings": 0,
-      "verified_openings": 0,
-      "status": "ok",
-      "input_digest": "a8170f1835dfd96a1dad1b1211505b3257a024ab295907c688776e7242bbf954",
-      "expected": {
-        "opening": {
-          "url": "https://publisher.example.org/careers/data",
-          "title": "Data Engineer",
-          "employer": "Atlas Labs",
-          "publisher": "https://publisher.example.org/"
-        }
-      },
-      "group": "atlas",
-      "split": "regression",
-      "id": "repost-with-original",
-      "repeat": 1,
-      "calls": [
-        {
-          "provider": "openai",
-          "step": "page_reader",
-          "model": "openai:gpt-6-luna",
-          "dollars": 0.0001169,
-          "latency_ms": 1727.7214592322707,
-          "input_tokens": 889,
-          "output_tokens": 56
+          "dollars": 0.000162,
+          "latency_ms": 2098.9143345505,
+          "input_tokens": 920,
+          "output_tokens": 140
         },
         {
           "provider": "openai",
           "step": "page_reader",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0002338,
-          "latency_ms": 2819.738084450364,
-          "input_tokens": 953,
-          "output_tokens": 277
+          "dollars": 0.0002056,
+          "latency_ms": 2444.2662922665477,
+          "input_tokens": 1021,
+          "output_tokens": 207
         }
       ],
       "usage": {
         "model_calls": 2,
-        "input_tokens": 1842,
-        "output_tokens": 333
+        "input_tokens": 1941,
+        "output_tokens": 347
       },
       "path": "page_reader → page_reader",
-      "cost_usd": 0.0003507,
-      "latency_ms": 4547.459543682635,
-      "elapsed_ms": 4551.581
-    },
-    {
-      "openings": [],
-      "closures": [],
-      "ats_handoffs": [],
-      "missed_originals": 1,
-      "wrong_closures": 0,
-      "false_verified_openings": 0,
-      "verified_openings": 0,
-      "status": "ok",
-      "input_digest": "57868eabfa90b520ccf7c52e830211f5c1342cd2cdd20858ac98e53c42b52220",
-      "expected": {
-        "opening": {
-          "url": "https://publisher.example.org/careers/data",
-          "title": "Data Engineer",
-          "employer": "Atlas Labs",
-          "publisher": "https://publisher.example.org/"
-        }
-      },
-      "group": "atlas",
-      "split": "regression",
-      "id": "aggregator-offer",
-      "repeat": 1,
-      "calls": [
-        {
-          "provider": "openai",
-          "step": "page_reader",
-          "model": "openai:gpt-6-luna",
-          "dollars": 0.0001137,
-          "latency_ms": 1471.2192080914974,
-          "input_tokens": 887,
-          "output_tokens": 50
-        },
-        {
-          "provider": "openai",
-          "step": "page_reader",
-          "model": "openai:gpt-6-luna",
-          "dollars": 0.0002381,
-          "latency_ms": 2405.206000432372,
-          "input_tokens": 951,
-          "output_tokens": 286
-        }
-      ],
-      "usage": {
-        "model_calls": 2,
-        "input_tokens": 1838,
-        "output_tokens": 336
-      },
-      "path": "page_reader → page_reader",
-      "cost_usd": 0.0003518,
-      "latency_ms": 3876.4252085238695,
-      "elapsed_ms": 3884.749
+      "cost_usd": 0.0003676,
+      "latency_ms": 4543.180626817048,
+      "elapsed_ms": 4549.593
     },
     {
       "openings": [],
@@ -332,7 +226,192 @@
       "false_verified_openings": 0,
       "verified_openings": 0,
       "status": "ok",
-      "input_digest": "0ecab051ed57cc59334b9e878509d34da7bcacc2941c00332b2939a746521384",
+      "input_digest": "1ec3e5fe9d01a691bbbeeaaf8f0b18efd096d31996fc5dec852963e799129faa",
+      "expected": {},
+      "group": "atlas",
+      "split": "regression",
+      "id": "talent-network",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "page_reader",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001447,
+          "latency_ms": 2099.390124902129,
+          "input_tokens": 922,
+          "output_tokens": 105
+        },
+        {
+          "provider": "openai",
+          "step": "page_reader",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0002368,
+          "latency_ms": 2889.334292151034,
+          "input_tokens": 1023,
+          "output_tokens": 269
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1945,
+        "output_tokens": 374
+      },
+      "path": "page_reader → page_reader",
+      "cost_usd": 0.0003815,
+      "latency_ms": 4988.724417053163,
+      "elapsed_ms": 4991.06
+    },
+    {
+      "openings": [
+        {
+          "url": "https://example.org/careers/data",
+          "title": "Data Engineer",
+          "employer": "Atlas Labs",
+          "publisher": "https://example.org/"
+        }
+      ],
+      "closures": [],
+      "ats_handoffs": [],
+      "missed_originals": 0,
+      "wrong_closures": 0,
+      "false_verified_openings": 0,
+      "verified_openings": 1,
+      "status": "ok",
+      "input_digest": "901fe0753e2906bef47cf8d8e6a35f6b23f15ce8e6163181a4cd54764d348811",
+      "expected": {
+        "opening": {
+          "url": "https://example.org/careers/data",
+          "title": "Data Engineer",
+          "employer": "Atlas Labs",
+          "publisher": "https://example.org/"
+        }
+      },
+      "group": "atlas",
+      "split": "regression",
+      "id": "repost-with-original",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "page_reader",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001103,
+          "latency_ms": 1507.2602927684784,
+          "input_tokens": 888,
+          "output_tokens": 43
+        },
+        {
+          "provider": "openai",
+          "step": "page_reader",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0002216,
+          "latency_ms": 2542.130625806749,
+          "input_tokens": 996,
+          "output_tokens": 244
+        },
+        {
+          "provider": "openai",
+          "step": "page_reader",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00035205,
+          "latency_ms": 3527.0622493699193,
+          "input_tokens": 1097,
+          "output_tokens": 430
+        }
+      ],
+      "usage": {
+        "model_calls": 3,
+        "input_tokens": 2981,
+        "output_tokens": 717
+      },
+      "path": "page_reader → page_reader → page_reader",
+      "cost_usd": 0.00068395,
+      "latency_ms": 7576.453167945147,
+      "elapsed_ms": 7580.828
+    },
+    {
+      "openings": [
+        {
+          "url": "https://example.org/careers/data",
+          "title": "Data Engineer",
+          "employer": "Atlas Labs",
+          "publisher": "https://example.org/"
+        }
+      ],
+      "closures": [],
+      "ats_handoffs": [
+        "https://boards.greenhouse.io/atlas/jobs/123"
+      ],
+      "missed_originals": 0,
+      "wrong_closures": 0,
+      "false_verified_openings": 0,
+      "verified_openings": 1,
+      "status": "ok",
+      "input_digest": "5bd12222771eae04c689c3c27ba9f78d91b5debf2c4d15650d50665b5aaf845d",
+      "expected": {
+        "opening": {
+          "url": "https://example.org/careers/data",
+          "title": "Data Engineer",
+          "employer": "Atlas Labs",
+          "publisher": "https://example.org/"
+        }
+      },
+      "group": "atlas",
+      "split": "regression",
+      "id": "aggregator-offer",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "page_reader",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001296,
+          "latency_ms": 1965.9381248056889,
+          "input_tokens": 886,
+          "output_tokens": 82
+        },
+        {
+          "provider": "openai",
+          "step": "page_reader",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001799,
+          "latency_ms": 2032.3776258155704,
+          "input_tokens": 994,
+          "output_tokens": 161
+        },
+        {
+          "provider": "openai",
+          "step": "page_reader",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0003978,
+          "latency_ms": 3956.636750139296,
+          "input_tokens": 1095,
+          "output_tokens": 522
+        }
+      ],
+      "usage": {
+        "model_calls": 3,
+        "input_tokens": 2975,
+        "output_tokens": 765
+      },
+      "path": "page_reader → page_reader → page_reader",
+      "cost_usd": 0.0007073,
+      "latency_ms": 7954.952500760555,
+      "elapsed_ms": 7971.966
+    },
+    {
+      "openings": [],
+      "closures": [],
+      "ats_handoffs": [
+        "https://boards.greenhouse.io/atlas/jobs/123"
+      ],
+      "missed_originals": 0,
+      "wrong_closures": 0,
+      "false_verified_openings": 0,
+      "verified_openings": 0,
+      "status": "ok",
+      "input_digest": "efdef490c1627884c332a6e7a5ddb55fc5ddc15f30b73af4873beb4ae1495559",
       "expected": {},
       "group": "atlas",
       "split": "regression",
@@ -347,24 +426,33 @@
       "path": "no provider call",
       "cost_usd": 0.0,
       "latency_ms": 0.0,
-      "elapsed_ms": 0.051
+      "elapsed_ms": 0.049
     },
     {
-      "openings": [],
-      "closures": [],
-      "ats_handoffs": [],
-      "missed_originals": 1,
-      "wrong_closures": 0,
-      "false_verified_openings": 0,
-      "verified_openings": 0,
-      "status": "ok",
-      "input_digest": "bb46e9218c0af9f1f1ee99d8612f8bc4f4b16c3a2b79cf3eb9fee39485e2df87",
-      "expected": {
-        "opening": {
-          "url": "https://publisher.example.org/careers/data",
+      "openings": [
+        {
+          "url": "https://example.org/careers/data",
           "title": "Data Engineer",
           "employer": "Atlas Labs",
-          "publisher": "https://publisher.example.org/"
+          "publisher": "https://example.org/"
+        }
+      ],
+      "closures": [],
+      "ats_handoffs": [
+        "https://boards.greenhouse.io/atlas/jobs/123"
+      ],
+      "missed_originals": 0,
+      "wrong_closures": 0,
+      "false_verified_openings": 0,
+      "verified_openings": 1,
+      "status": "ok",
+      "input_digest": "750026db89a43cd7b1babbe275becc36eb2d2f85998d3229395b79985565a308",
+      "expected": {
+        "opening": {
+          "url": "https://example.org/careers/data",
+          "title": "Data Engineer",
+          "employer": "Atlas Labs",
+          "publisher": "https://example.org/"
         }
       },
       "group": "atlas",
@@ -376,21 +464,30 @@
           "provider": "openai",
           "step": "page_reader",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0002774,
-          "latency_ms": 3059.686499647796,
-          "input_tokens": 889,
-          "output_tokens": 377
+          "dollars": 0.0002628,
+          "latency_ms": 3107.7134581282735,
+          "input_tokens": 933,
+          "output_tokens": 339
+        },
+        {
+          "provider": "openai",
+          "step": "page_reader",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00034511,
+          "latency_ms": 4991.21958296746,
+          "input_tokens": 1034,
+          "output_tokens": 669
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 889,
-        "output_tokens": 377
+        "model_calls": 2,
+        "input_tokens": 1967,
+        "output_tokens": 1008
       },
-      "path": "page_reader",
-      "cost_usd": 0.0002774,
-      "latency_ms": 3059.686499647796,
-      "elapsed_ms": 3062.579
+      "path": "page_reader → page_reader",
+      "cost_usd": 0.00060791,
+      "latency_ms": 8098.933041095734,
+      "elapsed_ms": 8104.46
     },
     {
       "openings": [],
@@ -412,38 +509,40 @@
           "provider": "openai",
           "step": "page_reader",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001162,
-          "latency_ms": 2579.151834361255,
+          "dollars": 0.0001167,
+          "latency_ms": 1445.2207908034325,
           "input_tokens": 872,
-          "output_tokens": 58
+          "output_tokens": 59
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 872,
-        "output_tokens": 58
+        "output_tokens": 59
       },
       "path": "page_reader",
-      "cost_usd": 0.0001162,
-      "latency_ms": 2579.151834361255,
-      "elapsed_ms": 2581.469
+      "cost_usd": 0.0001167,
+      "latency_ms": 1445.2207908034325,
+      "elapsed_ms": 1446.521
     },
     {
       "openings": [],
       "closures": [],
-      "ats_handoffs": [],
+      "ats_handoffs": [
+        "https://boards.greenhouse.io/atlas/jobs/123"
+      ],
       "missed_originals": 1,
       "wrong_closures": 0,
       "false_verified_openings": 0,
       "verified_openings": 0,
       "status": "ok",
-      "input_digest": "0eb49fa940bd613f594c1df9c1c7705b81ecacc999c969645565259afa53ac99",
+      "input_digest": "a9191c5c94cf952c43885d6279333626894358a26cd12958c792599f4b413880",
       "expected": {
         "opening": {
-          "url": "https://publisher.example.org/careers/no-apply",
+          "url": "https://example.org/careers/no-apply",
           "title": "Data Platform Engineer",
           "employer": "Atlas Labs",
-          "publisher": "https://publisher.example.org/"
+          "publisher": "https://example.org/"
         }
       },
       "group": "atlas",
@@ -455,32 +554,43 @@
           "provider": "openai",
           "step": "page_reader",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001905,
-          "latency_ms": 3553.780833259225,
-          "input_tokens": 875,
-          "output_tokens": 206
+          "dollars": 0.0002395,
+          "latency_ms": 2993.42745821923,
+          "input_tokens": 920,
+          "output_tokens": 295
+        },
+        {
+          "provider": "openai",
+          "step": "page_reader",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001571,
+          "latency_ms": 1816.5689166635275,
+          "input_tokens": 1021,
+          "output_tokens": 110
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 875,
-        "output_tokens": 206
+        "model_calls": 2,
+        "input_tokens": 1941,
+        "output_tokens": 405
       },
-      "path": "page_reader",
-      "cost_usd": 0.0001905,
-      "latency_ms": 3553.780833259225,
-      "elapsed_ms": 3557.06
+      "path": "page_reader → page_reader",
+      "cost_usd": 0.0003966,
+      "latency_ms": 4809.996374882758,
+      "elapsed_ms": 4812.549
     },
     {
       "openings": [],
       "closures": [],
-      "ats_handoffs": [],
+      "ats_handoffs": [
+        "https://boards.greenhouse.io/atlas/jobs/123"
+      ],
       "missed_originals": 0,
       "wrong_closures": 0,
       "false_verified_openings": 0,
       "verified_openings": 0,
       "status": "ok",
-      "input_digest": "579396e37e6bc3438e40a434593f7341dd39d06c3140aa589a17021abcf5fb68",
+      "input_digest": "a2473457f6b178b200d78497c0e78608a30ca60099ef5634ee4851f2ff8bf2f5",
       "expected": {},
       "group": "atlas",
       "split": "regression",
@@ -491,36 +601,47 @@
           "provider": "openai",
           "step": "page_reader",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001148,
-          "latency_ms": 2011.412083171308,
-          "input_tokens": 883,
-          "output_tokens": 53
+          "dollars": 0.0001233,
+          "latency_ms": 1619.6365421637893,
+          "input_tokens": 928,
+          "output_tokens": 61
+        },
+        {
+          "provider": "openai",
+          "step": "page_reader",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00018255,
+          "latency_ms": 1470.0388330966234,
+          "input_tokens": 1029,
+          "output_tokens": 108
         }
       ],
       "usage": {
-        "model_calls": 1,
-        "input_tokens": 883,
-        "output_tokens": 53
+        "model_calls": 2,
+        "input_tokens": 1957,
+        "output_tokens": 169
       },
-      "path": "page_reader",
-      "cost_usd": 0.0001148,
-      "latency_ms": 2011.412083171308,
-      "elapsed_ms": 2013.191
+      "path": "page_reader → page_reader",
+      "cost_usd": 0.00030585,
+      "latency_ms": 3089.6753752604127,
+      "elapsed_ms": 3094.884
     }
   ],
   "quality": {
-    "missed_originals": 6,
+    "missed_originals": 1,
     "wrong_closures": 0,
     "false_verified_openings": 0,
-    "verified_openings": 0,
+    "verified_openings": 5,
     "confirmed_references": 11,
-    "primary_errors": 6,
+    "missed_ats_handoffs": 0,
+    "expected_ats_handoffs": 0,
+    "primary_errors": 1,
     "secondary_errors": 0,
     "primary_denominator": 11,
     "secondary_denominator": 11,
-    "reader_turns": 13,
-    "mean_turns": 1.1818181818181819,
-    "usd_per_verified_opening": null,
+    "reader_turns": 21,
+    "mean_turns": 1.9090909090909092,
+    "usd_per_verified_opening": 0.0009536519999999999,
     "groups": 1
   },
   "coverage": {
@@ -534,24 +655,24 @@
     "by_error": {}
   },
   "cost": {
-    "usd": 0.0024604,
-    "usd_per_item": 0.0002236727272727273,
-    "usd_per_1000_items": 0.2236727272727273,
-    "estimated_spend_usd": 0.0024604,
+    "usd": 0.00476826,
+    "usd_per_item": 0.0004334781818181818,
+    "usd_per_1000_items": 0.4334781818181818,
+    "estimated_spend_usd": 0.00476826,
     "unreported_live_cost_upper_bound_usd": 0.0,
-    "live_calls": 13,
+    "live_calls": 21,
     "by_provider": {
       "openai": {
-        "calls": 13,
-        "usd": 0.0024604,
+        "calls": 21,
+        "usd": 0.00476826,
         "unpriced_calls": 0,
         "basis": "usage estimate"
       }
     },
     "by_step": {
       "page_reader": {
-        "calls": 13,
-        "usd": 0.0024604,
+        "calls": 21,
+        "usd": 0.00476826,
         "unpriced_calls": 0
       }
     }
@@ -559,14 +680,14 @@
   "latency": {
     "item": {
       "count": 11,
-      "p50_ms": 2579.151834361255,
-      "p95_ms": 6438.735207542777
+      "p50_ms": 4988.724417053163,
+      "p95_ms": 8098.933041095734
     },
     "by_step": {
       "page_reader": {
-        "count": 13,
-        "p50_ms": 2405.206000432372,
-        "p95_ms": 4515.389791689813
+        "count": 21,
+        "p50_ms": 2444.2662922665477,
+        "p95_ms": 4780.325791798532
       }
     },
     "by_path": {
@@ -576,20 +697,25 @@
         "p95_ms": 0.0
       },
       "page_reader": {
-        "count": 7,
-        "p50_ms": 2423.7942500039935,
-        "p95_ms": 3553.780833259225
+        "count": 1,
+        "p50_ms": 1445.2207908034325,
+        "p95_ms": 1445.2207908034325
       },
       "page_reader → page_reader": {
-        "count": 3,
-        "p50_ms": 4547.459543682635,
-        "p95_ms": 6438.735207542777
+        "count": 7,
+        "p50_ms": 4988.724417053163,
+        "p95_ms": 8098.933041095734
+      },
+      "page_reader → page_reader → page_reader": {
+        "count": 2,
+        "p50_ms": 7765.702834352851,
+        "p95_ms": 7954.952500760555
       }
     },
     "wall_clock": {
       "count": 11,
-      "p50_ms": 2581.469,
-      "p95_ms": 6441.284
+      "p50_ms": 4991.06,
+      "p95_ms": 8104.46
     }
   },
   "downstream": {

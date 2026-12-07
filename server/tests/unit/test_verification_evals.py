@@ -1,44 +1,11 @@
 """Test the verification scorecards without paid providers."""
-import json
 from argparse import Namespace
-from pathlib import Path
 
 import pytest
 
 from rolewatch.evals.recordings import Recorder
 from rolewatch.evals.targets import page_reader, preferred_selection, verification_build
-from rolewatch.paid_usage import replay_provider_calls
 from rolewatch.web_postings import LivePage, PageRedirect, WebFindings
-
-
-def test_page_reader_panel_replays_a_grounded_opening():
-    panel = Path(__file__).parents[1] / "fixtures" / "page_reader_eval.json"
-    case = next(row for row in page_reader.cases(Namespace(dataset=panel)) if row["id"] == "direct-opening")
-    original = case["expected"]["opening"]
-    index = original["publisher"] + "careers"
-    case["input"]["pages"]["https://example.org/"] = {"url": original["publisher"]}
-    replies = iter([
-        ([original["url"]], {"openings": []}),
-        ([original["url"], original["publisher"]], {"openings": [], "follow": [{"page": 1, "link": 0}]}),
-        ([original["url"], original["publisher"], index], {"openings": [{
-            "page": 0, "title": "Data Engineer", "employer": "Atlas Labs",
-            "duty": "Build data pipelines for rainfall measurements.",
-            "apply": "Apply now", "application_link": 0, "location": "Remote in Brazil.",
-            "publisher_page": 1, "publisher_quote": "Atlas Labs develops open source environmental data tools.",
-            "career_path": [{"page": 1, "link": 0}, {"page": 2, "link": 0}],
-        }]}),
-    ])
-
-    def replay(provider, step, request, _maximum, _live_call):
-        assert (provider, step) == ("openai", "page_reader")
-        urls, parsed = next(replies)
-        assert [page["url"] for page in json.loads(request["payload"])["pages"]] == urls
-        return {"parsed": parsed, "raw": None, "parsing_error": None, "raw_parsed_model": False, "raised": False}
-
-    with replay_provider_calls(replay, providers=("openai",)):
-        result = page_reader.score(case, page_reader.run(case))
-    assert result["openings"] == [original]
-    assert result["missed_originals"] == result["false_verified_openings"] == 0
 
 
 def test_reader_scores_only_confirmed_references(tmp_path):
@@ -57,24 +24,19 @@ def test_reader_scores_only_confirmed_references(tmp_path):
     assert row["panel"]["unconfirmed_references"] == 1
 
 
-def test_page_reader_counts_a_wrong_closure_once_across_aliases():
-    original = "https://example.org/opening"
-    alias = "https://example.org/alias"
-    expected = {"opening": {"url": original, "title": "Data Engineer", "employer": "Atlas",
-                           "publisher": "https://example.org/"}}
-    result = WebFindings(closures={original: "Position filled", alias: "Position filled"}, redirects={alias: original})
-    row = page_reader.score({"expected": expected}, result)
-    assert row["missed_originals"] == 1
-    assert row["wrong_closures"] == 1
-    assert row["false_verified_openings"] == 0
-
-
-def test_page_reader_compares_closure_aliases_with_the_same_destination():
+@pytest.mark.parametrize("is_closed", [False, True], ids=["wrong-closure", "expected-closure"])
+def test_page_reader_scores_closures_once_across_redirects(is_closed):
     alias = "https://example.org/old"
     redirect = "https://example.org/redirect"
     canonical = "https://example.org/current"
-    result = WebFindings(closures={canonical: "Position filled"}, redirects={alias: redirect, redirect: canonical})
-    assert page_reader.score({"expected": {"closure": alias}}, result)["wrong_closures"] == 0
+    expected = {"closure": alias} if is_closed else {"opening": {
+        "url": canonical, "title": "Data Engineer", "employer": "Atlas", "publisher": "https://example.org/",
+    }}
+    findings = WebFindings(closures=dict.fromkeys((canonical, alias), "Position filled"),
+                          redirects={alias: redirect, redirect: canonical})
+    row = page_reader.score({"expected": expected}, findings)
+    assert row["missed_originals"] == row["wrong_closures"] == int(not is_closed)
+    assert row["false_verified_openings"] == 0
 
 
 @pytest.mark.parametrize(("observed_id", "missed"), [("123", 0), ("456", 1)])
@@ -135,14 +97,14 @@ def test_preferred_reference_leaves_readable_unverified_requisition_unknown():
 
 def test_preferred_ats_references_use_the_exact_native_requisition(monkeypatch):
     root = "https://boards.greenhouse.io/atlas/jobs/"
-    urls = [root + req for req in ("123", "456", "789")]
+    urls = [root + req for req in ("123", "456")]
 
     def collect(checks, _collector):
         (board, _options), = checks
-        key = verification_build.posting_key(board["kind"], board["url"], "123")
-        yield board, 0, [{"key": key, "company": "Atlas"}], None
+        yield board, 0, [{"key": "native-id", "raw": {"id": "different-id"},
+                          "url": urls[0], "company": "Atlas"}], None
 
     monkeypatch.setattr(verification_build, "collect_boards", collect)
     assert verification_build.preferred_ats_references(urls, "Atlas") == {
-        urls[0]: "verified", urls[1]: "not an opening", urls[2]: "not an opening",
+        urls[0]: "verified", urls[1]: "not an opening",
     }

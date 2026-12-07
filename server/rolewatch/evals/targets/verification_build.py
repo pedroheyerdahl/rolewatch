@@ -11,9 +11,9 @@ from types import SimpleNamespace
 from psycopg.conninfo import conninfo_to_dict
 
 from ... import config, discovery_leads, preferred, store, web_postings
-from ...boards import DETAIL_BOARDS, ats_lead, is_jobgether_repost_board, posting_key, watchable_board
+from ...boards import DETAIL_BOARDS, ats_lead, is_jobgether_repost_board, watchable_board
 from ...boards.common import host_of, registrable_domain
-from ...collector import PartialBoardRead, collect, collect_boards
+from ...collector import collect, collect_boards, match_board_requisitions
 from ...criteria import criteria_from, stage_brief
 from ...exa_client import ContentsResponseTooLarge, ExaError, get_live_pages
 from ...paid_usage import provider_observer
@@ -43,7 +43,7 @@ LEADS = """
 """
 
 
-def build_context(args, build):
+def build_dataset(args, build):
     if args.mode != "cache" or args.max_usd is None or args.max_usd > 4:
         raise ValueError("--build requires --cache and --max-usd no greater than 4.")
     if args.dataset or args.current_brief or args.repeat != 1 or args.set or args.baseline or args.out or args.markdown:
@@ -140,7 +140,7 @@ def saved_reference(row):
     return {}
 
 
-def _build_pages(workspace):
+def page_reader_dataset(workspace):
     with store.bind_workspace(workspace), store.db(read_snapshot=True) as conn:
         brief = stage_brief(criteria_from(store.profile_data(conn)), "page_reader")
         selected = sample_leads(conn.execute(LEADS).fetchall())
@@ -210,15 +210,16 @@ def capture_preferred_pools(workspace):
     observe = provider_observer.get()
 
     def observe_selection(provider, step, request, maximum, live_call):
-        if step == "preferred_selection":
+        reply = observe(provider, step, request, maximum, live_call)
+        if step == "preferred_selection" and not reply["raised"] and reply["parsed"] is not None:
             payload = json.loads(request["payload"])
             pools[payload["company"]] = payload
-        return observe(provider, step, request, maximum, live_call)
+        return reply
 
     token = provider_observer.set(observe_selection)
     try:
         with store.bind_workspace(workspace), store.db() as conn, conn.transaction(force_rollback=True):
-            # All search bookkeeping and normal selected-result verification stay inside this rollback.
+            # The normal search bookkeeping stays inside this rollback.
             with store.bind_connection_pool(SimpleNamespace(connection=lambda: nullcontext(conn))):
                 criteria = criteria_from(store.profile_data(conn))
                 companies = {name for name in criteria["preferred_employers"] if not store.lead_suppression(conn, "", name)}
@@ -227,7 +228,7 @@ def capture_preferred_pools(workspace):
                 while attempted != companies:
                     conn.execute("UPDATE screening_usage SET preferred_attempts=0")
                     run_id = store.enqueue_run(conn, "search")
-                    preferred.search_companies({"id": run_id})
+                    preferred.search_companies({"id": run_id}, verify_shortlist=False)
                     steps = conn.execute("SELECT payload,state,stop,error FROM run_steps WHERE run_id=%s AND starts_with(step_id,'preferred:')",
                                          (run_id,)).fetchall()
                     new = {step["payload"]["company"] for step in steps} - attempted
@@ -279,27 +280,24 @@ def preferred_ats_references(urls, company):
     checks = [(board, {"exact_urls": list(requisitions[endpoint])} if board["kind"] in DETAIL_BOARDS else {})
               for endpoint, board in boards.items()]
     for board, _, postings, failure in collect_boards(checks, collect):
-        if failure is not None and not isinstance(failure, (OSError, ValueError, PartialBoardRead)):
-            raise failure
-        by_key = {posting["key"]: posting for posting in postings}
-        closed = failure.closed_requisitions if isinstance(failure, PartialBoardRead) else ()
-        for url, requisition in requisitions[board["url"]].items():
-            key = posting_key(board["kind"], board["url"], requisition)
-            if posting := by_key.get(key):
+        targets = requisitions[board["url"]]
+        posted, closed = match_board_requisitions(board, set(targets.values()), postings, failure)
+        for url, requisition in targets.items():
+            if posting := posted.get(requisition):
                 matches = web_postings.employer_brand(posting["company"]) == web_postings.employer_brand(company)
                 references[url] = "verified" if matches else "not an opening"
             else:
-                references[url] = "not an opening" if failure is None or requisition in closed else "unknown"
+                references[url] = "not an opening" if requisition in closed else "unknown"
     return references
 
 
-def _build_preferred(workspace):
+def preferred_selection_dataset(workspace):
     pools, attempted = capture_preferred_pools(workspace)
     with store.bind_workspace(workspace), store.db(read_snapshot=True) as conn:
         brief = stage_brief(criteria_from(store.profile_data(conn)), "page_reader")
     rows = []
     for company, payload in pools.items():
-        expected = {}
+        expected, destinations = {}, {}
         for batch in batched(payload["results"], discovery_leads.LEADS_PER_BATCH):
             pages = fetch_batch([result["url"] for result in batch])
 
@@ -309,13 +307,12 @@ def _build_preferred(workspace):
                 return read
 
             findings = web_postings.verify_pages(pages.copy(), fetch=fetch, brief=brief | {"preferred_employer": company})
-            destinations = {result["url"]: web_postings._redirect_target(result["url"], findings.redirects)
-                            for result in batch}
-            native = preferred_ats_references((url for url in destinations.values() if url), company)
             for result in batch:
-                url = result["url"]
-                label = native.get(destinations[url]) or preferred_reference(url, company, pages, findings)
-                expected[str(result["id"])] = label
+                url, item_id = result["url"], str(result["id"])
+                destinations[item_id] = web_postings._redirect_target(url, findings.redirects)
+                expected[item_id] = preferred_reference(url, company, pages, findings)
+        native = preferred_ats_references(filter(None, destinations.values()), company)
+        expected = {item_id: native.get(url, expected[item_id]) for item_id, url in destinations.items()}
         company_id = store.digest(company.casefold())[:20]
         rows.append({"id": company_id, "group": company_id, "split": "development",
                      "input": payload, "expected": expected})
@@ -323,11 +320,3 @@ def _build_preferred(workspace):
         "employers_searched": len(attempted), "pools": len(rows),
         "results_labeled": sum(len(row["expected"]) for row in rows),
     }
-
-
-def build_page_reader(args):
-    return build_context(args, _build_pages)
-
-
-def build_preferred_selection(args):
-    return build_context(args, _build_preferred)

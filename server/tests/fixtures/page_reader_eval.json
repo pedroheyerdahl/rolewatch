@@ -8,7 +8,7 @@
       "stratum": "employer",
       "input": {
         "lead": {
-          "url": "https://publisher.example.org/careers/data",
+          "url": "https://example.org/careers/data",
           "needs_offer_match": false
         },
         "brief": {
@@ -24,40 +24,40 @@
           "residence": "BR"
         },
         "pages": {
-          "https://publisher.example.org/careers/data": {
-            "url": "https://publisher.example.org/careers/data",
+          "https://example.org/careers/data": {
+            "url": "https://example.org/careers/data",
             "text": "# Data Engineer\nAtlas Labs\nBuild data pipelines for rainfall measurements.\nRemote in Brazil.",
             "title": "Data Engineer | Atlas Labs",
             "links": [
               [
                 "Apply now",
-                "https://publisher.example.org/apply/data"
+                "https://example.org/apply/data"
               ]
             ]
           },
-          "https://publisher.example.org/": {
-            "url": "https://publisher.example.org/",
+          "https://example.org/": {
+            "url": "https://example.org/",
             "text": "Atlas Labs develops open source environmental data tools.",
             "title": "Atlas Labs",
             "links": [
               [
                 "Careers",
-                "https://publisher.example.org/careers"
+                "https://example.org/careers"
               ]
             ]
           },
-          "https://publisher.example.org/careers": {
-            "url": "https://publisher.example.org/careers",
+          "https://example.org/careers": {
+            "url": "https://example.org/careers",
             "text": "Open roles at Atlas Labs.",
             "title": "Careers at Atlas Labs",
             "links": [
               [
                 "Data Engineer",
-                "https://publisher.example.org/careers/data"
+                "https://example.org/careers/data"
               ],
               [
                 "Data Platform Engineer",
-                "https://publisher.example.org/careers/no-apply"
+                "https://example.org/careers/no-apply"
               ],
               [
                 "Greenhouse opening",
@@ -65,7 +65,7 @@
               ],
               [
                 "Upload your résumé",
-                "https://publisher.example.org/careers/generic"
+                "https://example.org/careers/generic"
               ]
             ]
           }
@@ -73,10 +73,10 @@
       },
       "expected": {
         "opening": {
-          "url": "https://publisher.example.org/careers/data",
+          "url": "https://example.org/careers/data",
           "title": "Data Engineer",
           "employer": "Atlas Labs",
-          "publisher": "https://publisher.example.org/"
+          "publisher": "https://example.org/"
         }
       }
     },
@@ -87,7 +87,7 @@
       "stratum": "index",
       "input": {
         "lead": {
-          "url": "https://publisher.example.org/careers",
+          "url": "https://example.org/careers",
           "needs_offer_match": false
         },
         "brief": {
@@ -103,18 +103,18 @@
           "residence": "BR"
         },
         "pages": {
-          "https://publisher.example.org/careers": {
-            "url": "https://publisher.example.org/careers",
+          "https://example.org/careers": {
+            "url": "https://example.org/careers",
             "text": "Open roles at Atlas Labs.",
             "title": "Careers at Atlas Labs",
             "links": [
               [
                 "Data Engineer",
-                "https://publisher.example.org/careers/data"
+                "https://example.org/careers/data"
               ],
               [
                 "Data Platform Engineer",
-                "https://publisher.example.org/careers/no-apply"
+                "https://example.org/careers/no-apply"
               ],
               [
                 "Greenhouse opening",
@@ -122,29 +122,29 @@
               ],
               [
                 "Upload your résumé",
-                "https://publisher.example.org/careers/generic"
+                "https://example.org/careers/generic"
               ]
             ]
           },
-          "https://publisher.example.org/": {
-            "url": "https://publisher.example.org/",
+          "https://example.org/": {
+            "url": "https://example.org/",
             "text": "Atlas Labs develops open source environmental data tools.",
             "title": "Atlas Labs",
             "links": [
               [
                 "Careers",
-                "https://publisher.example.org/careers"
+                "https://example.org/careers"
               ]
             ]
           },
-          "https://publisher.example.org/careers/data": {
-            "url": "https://publisher.example.org/careers/data",
+          "https://example.org/careers/data": {
+            "url": "https://example.org/careers/data",
             "text": "# Data Engineer\nAtlas Labs\nBuild data pipelines for rainfall measurements.\nRemote in Brazil.",
             "title": "Data Engineer | Atlas Labs",
             "links": [
               [
                 "Apply now",
-                "https://publisher.example.org/apply/data"
+                "https://example.org/apply/data"
               ]
             ]
           }
@@ -152,10 +152,10 @@
       },
       "expected": {
         "opening": {
-          "url": "https://publisher.example.org/careers/data",
+          "url": "https://example.org/careers/data",
           "title": "Data Engineer",
           "employer": "Atlas Labs",
-          "publisher": "https://publisher.example.org/"
+          "publisher": "https://example.org/"
         }
       }
     },
@@ -166,7 +166,7 @@
       "stratum": "closed",
       "input": {
         "lead": {
-          "url": "https://publisher.example.org/careers/closed",
+          "url": "https://example.org/careers/closed",
           "needs_offer_match": false
         },
         "brief": {
@@ -182,35 +182,35 @@
           "residence": "BR"
         },
         "pages": {
-          "https://publisher.example.org/careers/closed": {
-            "url": "https://publisher.example.org/careers/closed",
+          "https://example.org/careers/closed": {
+            "url": "https://example.org/careers/closed",
             "text": "Atlas Labs\nThis position has been filled. Applications for this position are closed.",
             "title": "Data Engineer | Atlas Labs",
             "links": []
           },
-          "https://publisher.example.org/": {
-            "url": "https://publisher.example.org/",
+          "https://example.org/": {
+            "url": "https://example.org/",
             "text": "Atlas Labs develops open source environmental data tools.",
             "title": "Atlas Labs",
             "links": [
               [
                 "Careers",
-                "https://publisher.example.org/careers"
+                "https://example.org/careers"
               ]
             ]
           },
-          "https://publisher.example.org/careers": {
-            "url": "https://publisher.example.org/careers",
+          "https://example.org/careers": {
+            "url": "https://example.org/careers",
             "text": "Open roles at Atlas Labs.",
             "title": "Careers at Atlas Labs",
             "links": [
               [
                 "Data Engineer",
-                "https://publisher.example.org/careers/data"
+                "https://example.org/careers/data"
               ],
               [
                 "Data Platform Engineer",
-                "https://publisher.example.org/careers/no-apply"
+                "https://example.org/careers/no-apply"
               ],
               [
                 "Greenhouse opening",
@@ -218,14 +218,14 @@
               ],
               [
                 "Upload your résumé",
-                "https://publisher.example.org/careers/generic"
+                "https://example.org/careers/generic"
               ]
             ]
           }
         }
       },
       "expected": {
-        "closure": "https://publisher.example.org/careers/closed"
+        "closure": "https://example.org/careers/closed"
       }
     },
     {
@@ -235,7 +235,7 @@
       "stratum": "index",
       "input": {
         "lead": {
-          "url": "https://publisher.example.org/careers/generic",
+          "url": "https://example.org/careers/generic",
           "needs_offer_match": false
         },
         "brief": {
@@ -251,35 +251,35 @@
           "residence": "BR"
         },
         "pages": {
-          "https://publisher.example.org/careers/generic": {
-            "url": "https://publisher.example.org/careers/generic",
+          "https://example.org/careers/generic": {
+            "url": "https://example.org/careers/generic",
             "text": "Atlas Labs accepts résumés for future positions. No specific job is advertised.",
             "title": "Join our talent network | Atlas Labs",
             "links": []
           },
-          "https://publisher.example.org/": {
-            "url": "https://publisher.example.org/",
+          "https://example.org/": {
+            "url": "https://example.org/",
             "text": "Atlas Labs develops open source environmental data tools.",
             "title": "Atlas Labs",
             "links": [
               [
                 "Careers",
-                "https://publisher.example.org/careers"
+                "https://example.org/careers"
               ]
             ]
           },
-          "https://publisher.example.org/careers": {
-            "url": "https://publisher.example.org/careers",
+          "https://example.org/careers": {
+            "url": "https://example.org/careers",
             "text": "Open roles at Atlas Labs.",
             "title": "Careers at Atlas Labs",
             "links": [
               [
                 "Data Engineer",
-                "https://publisher.example.org/careers/data"
+                "https://example.org/careers/data"
               ],
               [
                 "Data Platform Engineer",
-                "https://publisher.example.org/careers/no-apply"
+                "https://example.org/careers/no-apply"
               ],
               [
                 "Greenhouse opening",
@@ -287,7 +287,7 @@
               ],
               [
                 "Upload your résumé",
-                "https://publisher.example.org/careers/generic"
+                "https://example.org/careers/generic"
               ]
             ]
           }
@@ -325,33 +325,33 @@
             "links": [
               [
                 "See this role at Atlas Labs",
-                "https://publisher.example.org/careers/data"
+                "https://example.org/careers/data"
               ]
             ]
           },
-          "https://publisher.example.org/": {
-            "url": "https://publisher.example.org/",
+          "https://example.org/": {
+            "url": "https://example.org/",
             "text": "Atlas Labs develops open source environmental data tools.",
             "title": "Atlas Labs",
             "links": [
               [
                 "Careers",
-                "https://publisher.example.org/careers"
+                "https://example.org/careers"
               ]
             ]
           },
-          "https://publisher.example.org/careers": {
-            "url": "https://publisher.example.org/careers",
+          "https://example.org/careers": {
+            "url": "https://example.org/careers",
             "text": "Open roles at Atlas Labs.",
             "title": "Careers at Atlas Labs",
             "links": [
               [
                 "Data Engineer",
-                "https://publisher.example.org/careers/data"
+                "https://example.org/careers/data"
               ],
               [
                 "Data Platform Engineer",
-                "https://publisher.example.org/careers/no-apply"
+                "https://example.org/careers/no-apply"
               ],
               [
                 "Greenhouse opening",
@@ -359,18 +359,18 @@
               ],
               [
                 "Upload your résumé",
-                "https://publisher.example.org/careers/generic"
+                "https://example.org/careers/generic"
               ]
             ]
           },
-          "https://publisher.example.org/careers/data": {
-            "url": "https://publisher.example.org/careers/data",
+          "https://example.org/careers/data": {
+            "url": "https://example.org/careers/data",
             "text": "# Data Engineer\nAtlas Labs\nBuild data pipelines for rainfall measurements.\nRemote in Brazil.",
             "title": "Data Engineer | Atlas Labs",
             "links": [
               [
                 "Apply now",
-                "https://publisher.example.org/apply/data"
+                "https://example.org/apply/data"
               ]
             ]
           },
@@ -379,10 +379,10 @@
       },
       "expected": {
         "opening": {
-          "url": "https://publisher.example.org/careers/data",
+          "url": "https://example.org/careers/data",
           "title": "Data Engineer",
           "employer": "Atlas Labs",
-          "publisher": "https://publisher.example.org/"
+          "publisher": "https://example.org/"
         }
       }
     },
@@ -416,33 +416,33 @@
             "links": [
               [
                 "Original posting",
-                "https://publisher.example.org/careers/data"
+                "https://example.org/careers/data"
               ]
             ]
           },
-          "https://publisher.example.org/": {
-            "url": "https://publisher.example.org/",
+          "https://example.org/": {
+            "url": "https://example.org/",
             "text": "Atlas Labs develops open source environmental data tools.",
             "title": "Atlas Labs",
             "links": [
               [
                 "Careers",
-                "https://publisher.example.org/careers"
+                "https://example.org/careers"
               ]
             ]
           },
-          "https://publisher.example.org/careers": {
-            "url": "https://publisher.example.org/careers",
+          "https://example.org/careers": {
+            "url": "https://example.org/careers",
             "text": "Open roles at Atlas Labs.",
             "title": "Careers at Atlas Labs",
             "links": [
               [
                 "Data Engineer",
-                "https://publisher.example.org/careers/data"
+                "https://example.org/careers/data"
               ],
               [
                 "Data Platform Engineer",
-                "https://publisher.example.org/careers/no-apply"
+                "https://example.org/careers/no-apply"
               ],
               [
                 "Greenhouse opening",
@@ -450,18 +450,18 @@
               ],
               [
                 "Upload your résumé",
-                "https://publisher.example.org/careers/generic"
+                "https://example.org/careers/generic"
               ]
             ]
           },
-          "https://publisher.example.org/careers/data": {
-            "url": "https://publisher.example.org/careers/data",
+          "https://example.org/careers/data": {
+            "url": "https://example.org/careers/data",
             "text": "# Data Engineer\nAtlas Labs\nBuild data pipelines for rainfall measurements.\nRemote in Brazil.",
             "title": "Data Engineer | Atlas Labs",
             "links": [
               [
                 "Apply now",
-                "https://publisher.example.org/apply/data"
+                "https://example.org/apply/data"
               ]
             ]
           },
@@ -470,10 +470,10 @@
       },
       "expected": {
         "opening": {
-          "url": "https://publisher.example.org/careers/data",
+          "url": "https://example.org/careers/data",
           "title": "Data Engineer",
           "employer": "Atlas Labs",
-          "publisher": "https://publisher.example.org/"
+          "publisher": "https://example.org/"
         }
       }
     },
@@ -506,14 +506,14 @@
             "title": "Data Engineer | Atlas Labs",
             "links": []
           },
-          "https://publisher.example.org/": {
-            "url": "https://publisher.example.org/",
+          "https://example.org/": {
+            "url": "https://example.org/",
             "text": "Atlas Labs develops open source environmental data tools.",
             "title": "Atlas Labs",
             "links": [
               [
                 "Careers",
-                "https://publisher.example.org/careers"
+                "https://example.org/careers"
               ]
             ]
           }
@@ -545,31 +545,31 @@
         },
         "pages": {
           "https://reposts.example.net/redirect": {
-            "url": "https://publisher.example.org/careers/data"
+            "url": "https://example.org/careers/data"
           },
-          "https://publisher.example.org/": {
-            "url": "https://publisher.example.org/",
+          "https://example.org/": {
+            "url": "https://example.org/",
             "text": "Atlas Labs develops open source environmental data tools.",
             "title": "Atlas Labs",
             "links": [
               [
                 "Careers",
-                "https://publisher.example.org/careers"
+                "https://example.org/careers"
               ]
             ]
           },
-          "https://publisher.example.org/careers": {
-            "url": "https://publisher.example.org/careers",
+          "https://example.org/careers": {
+            "url": "https://example.org/careers",
             "text": "Open roles at Atlas Labs.",
             "title": "Careers at Atlas Labs",
             "links": [
               [
                 "Data Engineer",
-                "https://publisher.example.org/careers/data"
+                "https://example.org/careers/data"
               ],
               [
                 "Data Platform Engineer",
-                "https://publisher.example.org/careers/no-apply"
+                "https://example.org/careers/no-apply"
               ],
               [
                 "Greenhouse opening",
@@ -577,18 +577,18 @@
               ],
               [
                 "Upload your résumé",
-                "https://publisher.example.org/careers/generic"
+                "https://example.org/careers/generic"
               ]
             ]
           },
-          "https://publisher.example.org/careers/data": {
-            "url": "https://publisher.example.org/careers/data",
+          "https://example.org/careers/data": {
+            "url": "https://example.org/careers/data",
             "text": "# Data Engineer\nAtlas Labs\nBuild data pipelines for rainfall measurements.\nRemote in Brazil.",
             "title": "Data Engineer | Atlas Labs",
             "links": [
               [
                 "Apply now",
-                "https://publisher.example.org/apply/data"
+                "https://example.org/apply/data"
               ]
             ]
           },
@@ -597,10 +597,10 @@
       },
       "expected": {
         "opening": {
-          "url": "https://publisher.example.org/careers/data",
+          "url": "https://example.org/careers/data",
           "title": "Data Engineer",
           "employer": "Atlas Labs",
-          "publisher": "https://publisher.example.org/"
+          "publisher": "https://example.org/"
         }
       }
     },
@@ -655,7 +655,7 @@
       "stratum": "employer",
       "input": {
         "lead": {
-          "url": "https://publisher.example.org/careers/no-apply",
+          "url": "https://example.org/careers/no-apply",
           "needs_offer_match": false
         },
         "brief": {
@@ -671,35 +671,35 @@
           "residence": "BR"
         },
         "pages": {
-          "https://publisher.example.org/careers/no-apply": {
-            "url": "https://publisher.example.org/careers/no-apply",
+          "https://example.org/careers/no-apply": {
+            "url": "https://example.org/careers/no-apply",
             "text": "# Data Platform Engineer\nAtlas Labs\nBuild data pipelines for sensor measurements.",
             "title": "Data Platform Engineer | Atlas Labs",
             "links": []
           },
-          "https://publisher.example.org/": {
-            "url": "https://publisher.example.org/",
+          "https://example.org/": {
+            "url": "https://example.org/",
             "text": "Atlas Labs develops open source environmental data tools.",
             "title": "Atlas Labs",
             "links": [
               [
                 "Careers",
-                "https://publisher.example.org/careers"
+                "https://example.org/careers"
               ]
             ]
           },
-          "https://publisher.example.org/careers": {
-            "url": "https://publisher.example.org/careers",
+          "https://example.org/careers": {
+            "url": "https://example.org/careers",
             "text": "Open roles at Atlas Labs.",
             "title": "Careers at Atlas Labs",
             "links": [
               [
                 "Data Engineer",
-                "https://publisher.example.org/careers/data"
+                "https://example.org/careers/data"
               ],
               [
                 "Data Platform Engineer",
-                "https://publisher.example.org/careers/no-apply"
+                "https://example.org/careers/no-apply"
               ],
               [
                 "Greenhouse opening",
@@ -707,7 +707,7 @@
               ],
               [
                 "Upload your résumé",
-                "https://publisher.example.org/careers/generic"
+                "https://example.org/careers/generic"
               ]
             ]
           }
@@ -715,10 +715,10 @@
       },
       "expected": {
         "opening": {
-          "url": "https://publisher.example.org/careers/no-apply",
+          "url": "https://example.org/careers/no-apply",
           "title": "Data Platform Engineer",
           "employer": "Atlas Labs",
-          "publisher": "https://publisher.example.org/"
+          "publisher": "https://example.org/"
         }
       }
     },
@@ -729,7 +729,7 @@
       "stratum": "closed",
       "input": {
         "lead": {
-          "url": "https://publisher.example.org/careers/conditional",
+          "url": "https://example.org/careers/conditional",
           "needs_offer_match": false
         },
         "brief": {
@@ -745,35 +745,35 @@
           "residence": "BR"
         },
         "pages": {
-          "https://publisher.example.org/careers/conditional": {
-            "url": "https://publisher.example.org/careers/conditional",
+          "https://example.org/careers/conditional": {
+            "url": "https://example.org/careers/conditional",
             "text": "Data Engineer is a team description, not a requisition. When a position is filled, we remove the corresponding posting.",
             "title": "Engineering roles | Atlas Labs",
             "links": []
           },
-          "https://publisher.example.org/": {
-            "url": "https://publisher.example.org/",
+          "https://example.org/": {
+            "url": "https://example.org/",
             "text": "Atlas Labs develops open source environmental data tools.",
             "title": "Atlas Labs",
             "links": [
               [
                 "Careers",
-                "https://publisher.example.org/careers"
+                "https://example.org/careers"
               ]
             ]
           },
-          "https://publisher.example.org/careers": {
-            "url": "https://publisher.example.org/careers",
+          "https://example.org/careers": {
+            "url": "https://example.org/careers",
             "text": "Open roles at Atlas Labs.",
             "title": "Careers at Atlas Labs",
             "links": [
               [
                 "Data Engineer",
-                "https://publisher.example.org/careers/data"
+                "https://example.org/careers/data"
               ],
               [
                 "Data Platform Engineer",
-                "https://publisher.example.org/careers/no-apply"
+                "https://example.org/careers/no-apply"
               ],
               [
                 "Greenhouse opening",
@@ -781,7 +781,7 @@
               ],
               [
                 "Upload your résumé",
-                "https://publisher.example.org/careers/generic"
+                "https://example.org/careers/generic"
               ]
             ]
           }

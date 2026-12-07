@@ -131,5 +131,5 @@ def summary(rows):
 
 
 def build(args):
-    from .verification_build import build_page_reader
-    return build_page_reader(args)
+    from .verification_build import build_dataset, page_reader_dataset
+    return build_dataset(args, page_reader_dataset)

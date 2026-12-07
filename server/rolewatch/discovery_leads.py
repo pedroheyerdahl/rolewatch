@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 from . import screening_runs
 from .boards import DETAIL_BOARDS, ats_identity_key, ats_lead, canonical_ats_url, is_jobgether_repost_board, posting_key
 from .boards.common import host_of
-from .collector import PartialBoardRead, collect, collect_boards
+from .collector import collect, collect_boards, match_board_requisitions
 from .config import DISCOVERY_MAX_INSPECTIONS
 from .criteria import criteria_from, stage_brief
 from .exa_client import ContentsError, ContentsResponseTooLarge, ExaError, get_live_pages
@@ -248,8 +248,6 @@ def _verify_boards(run_id, sources, by_board, ats_redirects, refreshed):
         kwargs = {"exact_urls": [lead["url"] for lead in leads]} if board["kind"] in DETAIL_BOARDS else {}
         checks.append((board, kwargs))
     for board, _, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled):
-        if failure is not None and not isinstance(failure, (PartialBoardRead, ValueError, OSError)):
-            raise failure
         _record_board_results(run_id, board, by_board[board["url"]], postings,
                               failure=failure, ats_redirects=ats_redirects)
 
@@ -292,23 +290,12 @@ BOARD_LEAD_BATCH_SIZE = 25
 
 
 def _record_board_results(run_id, board, leads, postings, *, failure, ats_redirects):
-    posted = {}
     # Successful per-requisition reads say nothing about other openings on the board.
     listed_urls = ({posting["url"] for posting in postings}
                    if failure is None and board["kind"] not in DETAIL_BOARDS else None)
-    for posting in postings:
-        # Use both the documented raw requisition ID and its public ATS URL.
-        raw_id = posting["raw"].get("id") or posting["raw"].get("shortcode")
-        if raw_id is not None:
-            posted[str(raw_id).lower()] = posting
-        public = ats_lead(posting["url"])
-        if public and public[0]["url"] == board["url"]:
-            posted[public[1]] = posting
-    missing = {lead["requisition"] for lead in leads} - posted.keys()
-    confirmed = missing if failure is None else set()
-    if isinstance(failure, PartialBoardRead):
-        confirmed = missing & failure.closed_requisitions
-    unavailable = missing - confirmed
+    requisitions = {lead["requisition"] for lead in leads}
+    posted, confirmed = match_board_requisitions(board, requisitions, postings, failure)
+    unavailable = requisitions - posted.keys() - confirmed
     live = [lead for lead in leads if lead["requisition"] in posted]
     for offset in range(0, len(live), BOARD_LEAD_BATCH_SIZE):
         with db() as conn:
@@ -324,7 +311,7 @@ def _record_board_results(run_id, board, leads, postings, *, failure, ats_redire
             )
             screening_runs.record_run_progress(conn, run_id, new_versions=count, inbox_changed=True)
 
-    if not missing:
+    if not (confirmed or unavailable):
         return
     # Keep absent leads pending until listed replacements have been saved.
     with db() as conn:
