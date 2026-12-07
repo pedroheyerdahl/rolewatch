@@ -39,17 +39,23 @@ def harvest_domains():
     ]))
 
 
-def _cdx_get(url):
+def _ndjson(body):
+    return [json.loads(line) for line in body.splitlines()]
+
+
+def _cdx_get(url, parse=json.loads):
+    """Read and parse one index server reply. The server sometimes cuts a reply short, so a bad reply is retried."""
     for retry in (*CDX_RETRY_SECONDS, None):
         sleep(CDX_REQUEST_DELAY_SECONDS)
         try:
-            return source_http.read_response(Request(url, headers={"User-Agent": CDX_USER_AGENT}), CDX_TIMEOUT_SECONDS)
+            return parse(source_http.read_response(Request(url, headers={"User-Agent": CDX_USER_AGENT}),
+                                                   CDX_TIMEOUT_SECONDS))
         except HTTPError as error:
             if error.code == 404:
-                return b""  # No captures.
+                return parse(b"")  # No captures.
             if error.code not in (429, 500, 502, 503, 504) or retry is None:
                 raise
-        except OSError:
+        except (OSError, ValueError):
             if retry is None:
                 raise
         sleep(retry)
@@ -59,11 +65,11 @@ def cdx_urls(crawl, domain):
     """Yield every URL one crawl captured on a domain and its subdomains, as HTTPS."""
     api = f"{CDX_SERVER}/{crawl}-index?"
     query = {"url": domain, "matchType": "domain", "output": "json", "fl": "url"}
-    pages = json.loads(_cdx_get(api + urlencode({**query, "showNumPages": "true"})) or '{"pages": 0}')["pages"]
-    for page in range(pages):
+    pages = _cdx_get(api + urlencode({**query, "showNumPages": "true"}), lambda body: json.loads(body or b"{}"))
+    for page in range(pages.get("pages", 0)):
         check_worker_stopping()
-        for line in _cdx_get(api + urlencode({**query, "page": page})).splitlines():
-            yield "https://" + json.loads(line)["url"].split("://", 1)[-1]
+        for capture in _cdx_get(api + urlencode({**query, "page": page}), _ndjson):
+            yield "https://" + capture["url"].split("://", 1)[-1]
 
 
 def candidate_board(url):
@@ -147,7 +153,7 @@ def run_harvest(crawl):
 
 
 def newest_crawl():
-    return json.loads(_cdx_get(f"{CDX_SERVER}/collinfo.json"))[0]["id"]
+    return _cdx_get(f"{CDX_SERVER}/collinfo.json")[0]["id"]
 
 
 def harvest_tick():

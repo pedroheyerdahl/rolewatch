@@ -280,3 +280,14 @@ def test_harvest_finds_boards_of_a_new_adapter_with_no_edit_to_the_harvester(mon
     # Board index pages resolve too, and Workday tenants are left to tenant discovery.
     assert index_harvest.candidate_board("https://jobs.lever.co/acme")["url"] == "https://api.lever.co/v0/postings/acme"
     assert "myworkdayjobs.com" not in index_harvest.harvest_domains()
+
+
+def test_harvest_retries_an_index_page_the_server_cut_short(monkeypatch):
+    from rolewatch import index_harvest
+
+    replies = iter([b'{"pages": 1}', b'{"url": "https://jobs.lever.co/acme"}\n{"url": "https://jobs.le',
+                    b'{"url": "https://jobs.lever.co/acme"}\n{"url": "http://jobs.lever.co/globex/1a2b"}'])
+    monkeypatch.setattr(source_http, "read_response", lambda *_: next(replies))
+    monkeypatch.setattr(index_harvest, "sleep", lambda _: None)
+    assert list(index_harvest.cdx_urls("CC-MAIN-2026-47", "jobs.lever.co")) == [
+        "https://jobs.lever.co/acme", "https://jobs.lever.co/globex/1a2b"]

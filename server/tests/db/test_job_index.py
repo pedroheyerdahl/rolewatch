@@ -223,12 +223,12 @@ def test_harvest_registers_valid_boards_and_skips_rejected_ones_for_the_same_cra
     captured = [f"https://job-boards.greenhouse.io/{slug}/jobs/1" for slug in ("acme", "newco", "gone", "broken")]
     captured += ["http://job-boards.greenhouse.io/flaky", "https://job-boards.greenhouse.io/newco/jobs/2"]
 
-    def cdx(url):
+    def cdx(url, parse):
         if "job-boards.greenhouse.io" not in url:
-            return b""
+            return parse(b"")
         if "showNumPages" in url:
-            return b'{"pages": 1}'
-        return "\n".join(json.dumps({"url": url}) for url in captured).encode()
+            return parse(b'{"pages": 1}')
+        return parse("\n".join(json.dumps({"url": url}) for url in captured).encode())
 
     monkeypatch.setattr(index_harvest, "_cdx_get", cdx)
     assert index_harvest.run_harvest("CC-MAIN-2026-47") == {"greenhouse": {
