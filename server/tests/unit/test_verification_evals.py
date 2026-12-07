@@ -31,7 +31,7 @@ def test_reader_scores_only_confirmed_references(tmp_path):
 
 @pytest.fixture
 def private_build_args(tmp_path, monkeypatch):
-    monkeypatch.setattr(verification_build, "PRIVATE_EVAL_DIR", tmp_path)
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", tmp_path)
     monkeypatch.setenv("DATABASE_URL", "postgresql://127.0.0.1/fixture")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setenv("EXA_API_KEY", "fixture")

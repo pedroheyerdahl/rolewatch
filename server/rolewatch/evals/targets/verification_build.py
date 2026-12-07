@@ -19,14 +19,14 @@ from ...collector import collect, collect_boards, match_board_requisitions
 from ...criteria import criteria_from, stage_brief
 from ...exa_client import ContentsResponseTooLarge, ExaError, get_live_pages
 from ...paid_usage import provider_observer
-from ..recordings import RECORDING_METADATA, CaseCalls, CaseStopped, Recorder, locked_directory
+from .. import recordings
+from ..recordings import RECORDING_METADATA, CaseCalls, CaseStopped, Recorder, locked_directory, private_path
 from .page_reader import opening
 
 
 PAGE_SAMPLE_SIZE = 40
 MIN_READABLE_LEADS = 25
 MIN_OFFER_LEADS = 8
-PRIVATE_EVAL_DIR = Path(__file__).resolve().parents[4] / "data" / "evals"
 LEADS = """
     WITH indexes AS (
         SELECT search->>'source_url' AS url FROM run_steps, jsonb_array_elements(payload->'searches') AS search
@@ -50,7 +50,7 @@ def build_main(target, build, *, default_max_usd):
     parser = argparse.ArgumentParser(description=f"Build the private {target} dataset from a local restore.")
     parser.add_argument("--build", type=Path, required=True, metavar="DIR")
     parser.add_argument("--workspace", type=UUID)
-    parser.add_argument("--cache", type=Path, default=PRIVATE_EVAL_DIR / "3e-cache", metavar="DIR")
+    parser.add_argument("--cache", type=Path, default=recordings.PRIVATE_EVALS / "3e-cache", metavar="DIR")
     parser.add_argument("--max-usd", default=default_max_usd, help="Spend limit for this invocation.")
     parser.add_argument("--max-calls", type=int)
     args = parser.parse_args()
@@ -81,17 +81,15 @@ def build_dataset(target, args, build):
         conninfo = make_conninfo(conninfo, hostaddr=host)
     if not config.model_configured() or not config.exa_configured():
         raise ValueError("Configure the capped OpenAI and Exa evaluation keys.")
-    destination, cache = args.build.resolve(), args.cache.resolve()
-    if not all(path.is_relative_to(PRIVATE_EVAL_DIR) for path in (destination, cache)):
-        raise ValueError("Store private datasets and caches under data/evals/.")
+    destination, cache = private_path(args.build), private_path(args.cache)
     if destination.is_relative_to(cache) or cache.is_relative_to(destination):
         raise ValueError("Build into a subdirectory and put the replay cache outside the dataset destination.")
-    recorder = Recorder("cache", cache, max_usd=args.max_usd, max_calls=args.max_calls)
+    recorder = Recorder("cache", cache, max_usd=args.max_usd, max_calls=args.max_calls, private=True)
     with locked_directory(destination):
         if any(destination.iterdir()):
             raise ValueError("The destination already exists and is not empty. Use a new dataset path.")
         if any((parent / RECORDING_METADATA).is_file()
-               for parent in destination.parents if parent.is_relative_to(PRIVATE_EVAL_DIR)):
+               for parent in destination.parents if parent.is_relative_to(recordings.PRIVATE_EVALS)):
             raise ValueError("Build into a dataset directory outside any recording or replay cache.")
         with (recorder.capture(("openai", "exa")), store.connection_pool(conninfo=conninfo, max_size=1) as pool,
               store.bind_connection_pool(pool)):

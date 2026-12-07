@@ -110,10 +110,13 @@ class Recorder:
         if self.mode not in ("cache", "record"):
             yield
             return
-        directory = self.directory
+        directory = private_path(self.directory) if self.private else self.directory
         with locked_directory(directory):
             if (directory / "cases.json").is_file():
                 raise ValueError(f"{directory} is a dataset directory. Store provider replies separately.")
+            if self.private:
+                for name in (RECORDING_METADATA, "report.json"):
+                    private_path(directory / name)
             metadata = recording_metadata(directory)
             shared = metadata.get("shared_replies", metadata.get("mode") == "cache")
             if not metadata and not any(directory.glob("*/*/*.json")):
