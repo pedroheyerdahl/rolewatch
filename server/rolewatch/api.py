@@ -22,13 +22,14 @@ from .telemetry import EXA_QUOTA_ERROR, JEV_QUOTA_ERROR, OPENAI_QUOTA_ERROR, con
 from . import application_stats, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
-from .config import (invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
+from .config import (INDEX_WORKSPACE_ID, invite_only_enabled, model_configured, open_signup_cap, paid_providers, pilot_enabled,
                      provider_call_limit, validate_pilot_limits)
 from .countries import COUNTRIES
 from .criteria import (
     EMPLOYER_REGIONS, EMPLOYER_SUBREGIONS, SearchCriteria, Term, criteria_from, search_setup_error,
 )
 from .discovery import suggest_search_targets
+from .index_store import index_summary, register_workspace_board
 from .invitation_email import send_invitation_email
 from .paid_usage import ACCOUNT_SCREENING, RUN_RECHECKS, PaidUsageLimit
 from .queues import (APPLICATIONS, ASSESSED, CANONICAL_JOB, COMPANY_NAME_KEY_SQL, DECIDED,
@@ -1034,8 +1035,9 @@ def admin_workspaces(request: Request):
             LEFT JOIN matches m ON m.workspace_id=w.id
             LEFT JOIN applications a ON a.workspace_id=w.id
             LEFT JOIN actions ON actions.workspace_id=w.id
+            WHERE w.id<>%s
             ORDER BY w.joined_at DESC NULLS LAST, w.auth_subject
-        """, (request.state.auth_subject,)).fetchall()
+        """, (request.state.auth_subject, INDEX_WORKSPACE_ID)).fetchall()
         usage_today = {row["provider"]: row["calls"] for row in conn.execute("""
             SELECT provider,sum(calls)::bigint AS calls FROM rolewatch_control.provider_usage
             WHERE day=(now() AT TIME ZONE 'UTC')::date GROUP BY provider
@@ -1053,7 +1055,9 @@ def admin_workspaces(request: Request):
             WHERE {PENDING_INVITE_REQUEST}
             ORDER BY r.requested_at, r.email
         """).fetchall()
+        index = index_summary(conn)
     return {
+        "index": index,
         "workspaces": workspaces,
         "invite_requests": invite_requests,
         "invite_only": invite_only_enabled(),
@@ -1224,7 +1228,9 @@ def watch_company(company: WatchCompanyRequest):
             raise ValueError("Enter the company name.")
         with db() as conn:
             require_company_allowed_for_watch(conn, name)
-            return add_source(conn, name, kind, url)
+            board = add_source(conn, name, kind, url)
+            register_workspace_board(conn, kind, url, name)
+            return board
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -1246,6 +1252,7 @@ def watch_job_company(job_id: str):
             pass
         else:
             add_source(conn, name, kind, url)
+            register_workspace_board(conn, kind, url, name)
             return {"mode": "board"}
 
         profile = profile_data(conn, lock=True)
