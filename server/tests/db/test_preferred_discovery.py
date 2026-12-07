@@ -308,17 +308,30 @@ def test_preferred_discovery_reuses_only_fresh_exact_openings(configure_preferre
 
 
 def test_company_watches_scan_boards_without_adding_preferred_web_queries(search_stack, configure_preferred, monkeypatch, conn):
+    from rolewatch.collector import _normalize
+
     client, _ = search_stack
     configure_preferred(["Alpha"])
     watch = client.post("/api/companies/watch", json={"name": "Beta", "url": "https://jobs.lever.co/beta"})
     assert watch.status_code == 201
     board_urls = []
     company_queries = []
-    monkeypatch.setattr(worker, "collect", lambda board: board_urls.append(board["url"]) or [])
+    opening = "https://jobs.lever.co/beta/engineer"
+
+    def collect(board):
+        board_urls.append(board["url"])
+        return [_normalize(board, {"id": "engineer", "text": "AI Engineer", "hostedUrl": opening,
+                                   "descriptionPlain": "Build production AI systems."})]
+
+    monkeypatch.setattr(worker, "collect", collect)
     monkeypatch.setattr(exa, "search", lambda query, **kwargs: company_queries.append(query.split('"')[1]) or [])
 
     run_id = enqueue_run(conn, "live")
-    worker.process_run(conn.execute("SELECT * FROM runs WHERE id=%s", (run_id,)).fetchone())
+    worker.process_run(screening_runs.claim_run(conn))
 
     assert board_urls == [watch.json()["url"]]
     assert company_queries == ["Alpha"]
+    task, = screening_runs.claim_assessments(conn)
+    assert task["run_id"] == run_id
+    assert task["input"]["posting"]["url"] == opening
+    assert "preferred_employers" not in task["input"]["profile"]["criteria"]

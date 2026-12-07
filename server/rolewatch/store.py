@@ -29,7 +29,7 @@ from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
-POLICY = "2026-12-scoped-screening-evidence"
+POLICY = "2026-12-remote-posting-locations"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918

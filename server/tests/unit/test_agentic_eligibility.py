@@ -138,6 +138,43 @@ def test_structured_job_facts_keep_worksites_and_applicant_locations_separate():
     assert "provider payload" not in str(source)
 
 
+@pytest.mark.parametrize(("board", "mode", "locations", "quote", "arrangement", "expected"), [
+    ("ashby", "remote", "Canada", "Canada", "remote", "excluded"),
+    ("ashby", "remote", "Canada", "Canada\nremote", "remote", "excluded"),
+    ("lever", "remote", "Spain | Poland", "Spain | Poland", None, "excluded"),
+    ("ashby", "remote", "Canada | Brazil", "Canada", "remote", "unknown"),
+    ("ashby", "remote", "Canada | Remote", "Canada | Remote", "remote", "unknown"),
+    ("ashby", "remote", "Canada", "Canada", "hybrid", "unknown"),
+    ("ashby", "hybrid", "Canada", "Canada", "remote", "unknown"),
+    ("web", "remote", "Canada", "Canada", "remote", "unknown"),
+])
+def test_remote_board_exclusion_requires_the_full_location_list(board, mode, locations, quote, arrangement, expected):
+    host = {"ashby": "jobs.ashbyhq.com", "lever": "jobs.lever.co"}.get(board, "jobs.example.com")
+    posting = {
+        "key": "ashby:fixture:engineer", "url": f"https://{host}/fixture/engineer", "location": locations,
+        "workplace": mode, "description": "Own the production data platform.",
+        "source_facts": {"workplace": [{"source": "workplaceType", "value": mode}]},
+    }
+    finding = assessment(remote="excluded", remote_quote=quote)
+    finding.work_options[0].arrangement = arrangement
+    criteria = {"residence": "BR", "work_arrangements": ["hybrid", "remote"] if arrangement == "hybrid" else []}
+    decision = eligibility_result(result("strong", "Owns the production data platform."), finding,
+                                  criteria, graph.posting_sources(posting), posting["description"])
+    assert decision["location_scope"] == expected
+    assert decision["outcome"] == ("excluded" if expected == "excluded" else "strong")
+
+
+def test_reported_hybrid_option_keeps_a_remote_board_exclusion_from_applying_to_the_whole_role():
+    description = "We also offer hybrid work at a regional office."
+    posting = {"url": "https://jobs.ashbyhq.com/fixture/engineer", "location": "Canada", "workplace": "remote",
+               "description": description, "source_facts": {"workplace": [{"source": "workplaceType", "value": "remote"}]}}
+    finding = assessment(remote="excluded", remote_quote="Canada")
+    finding.work_options.append(graph.WorkOption(arrangement="hybrid", status="unknown", quote=description, source=0))
+    decision = eligibility_result(result("strong", "Owns the production data platform."), finding,
+                                  {"residence": "BR"}, graph.posting_sources(posting), description)
+    assert decision["location_scope"] == "unknown"
+
+
 def test_employer_countries_and_regions_filter_only_confirmed_headquarters():
     from rolewatch.criteria import SearchCriteria
 

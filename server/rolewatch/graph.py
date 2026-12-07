@@ -9,6 +9,8 @@ from langgraph.types import Command
 from openai import APIError
 from pydantic import BaseModel, Field, StringConstraints
 
+from .boards import ats_lead
+from .boards.feeds import UNPLACED_LOCATION
 from .config import OPENAI_MODEL, exa_configured
 from .countries import COUNTRIES
 from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, WORK_ARRANGEMENTS, RoleLevel, Term,
@@ -251,11 +253,11 @@ def citation(finding, sources):
         return None
     source = sources[index]
     if len(quote.strip()) < 3 and not (
-        quote in COUNTRIES["names"] and any(
+        quote in COUNTRIES["names"] and (quote == source.get("remote_posting_locations") or any(
             isinstance(record["value"], dict) and record["value"].get("country") == quote
             for field in ("worksites", "applicant_locations")
             for record in source.get("source_facts", {}).get(field, [])
-        )
+        ))
     ):
         return None
     if quote not in source["text"]:
@@ -293,6 +295,12 @@ def grounded_work_location(finding, sources):
     return {"arrangement": finding.arrangement, "places": places, "evidence": proof}
 
 
+def cites_remote_posting_locations(option, source):
+    locations = source.get("remote_posting_locations")
+    return (locations and option.source == 0 and option.arrangement in (None, "remote")
+            and (option.quote or "").removesuffix("\nremote") == locations)
+
+
 def work_option_evidence(option, sources, description):
     proof = citation(option, sources)
     if not proof or option.status in ("eligible", "unknown"):
@@ -302,8 +310,10 @@ def work_option_evidence(option, sources, description):
     if matching_posting_quote(option.quote, description):
         return proof
     if option.status == "excluded":
-        # Only structured applicant geography can rule out a country without a posting quote.
-        for row in sources[0].get("source_facts", {}).get("applicant_locations", []):
+        source = sources[0]
+        if cites_remote_posting_locations(option, source):
+            return proof
+        for row in source.get("source_facts", {}).get("applicant_locations", []):
             value = row["value"]
             if option.quote == value or isinstance(value, dict) and option.quote in value.values():
                 return proof
@@ -315,15 +325,17 @@ def eligibility_result(card, eligibility, criteria, sources, description, *, con
     arrangements = allowed_work_arrangements(criteria)
     restricts_arrangements = len(arrangements) < len(WORK_ARRANGEMENTS)
     options = [(option, proof) for option in eligibility.work_options
-               if (option.arrangement is None or option.arrangement in arrangements)
-               and (proof := work_option_evidence(option, sources, description))]
-    matching = [(option, proof) for option, proof in options if option.arrangement is not None]
+               if (proof := work_option_evidence(option, sources, description))]
+    matching = [(option, proof) for option, proof in options if option.arrangement in arrangements]
     eligible_options = matching if restricts_arrangements else options
     remote, remote_proof = "unknown", None
     arrangement_closed = False
     conflict_proofs = []
-    universal_exclusion = next((proof for option, proof in options
-                                if option.arrangement is None and option.status == "excluded"), None)
+    alternative_offered = any(option.arrangement in ("hybrid", "onsite") and option.status != "unavailable"
+                              for option, _ in options)
+    universal_exclusion = next((proof for option, proof in options if option.status == "excluded"
+                                and (not alternative_offered if cites_remote_posting_locations(option, sources[0])
+                                     else option.arrangement is None)), None)
     if confirmed_location is not None:
         remote, remote_proof = "eligible", confirmed_location.get("remote_evidence")
     elif residence and (eligible := next((proof for option, proof in eligible_options if option.status == "eligible"), None)):
@@ -392,6 +404,11 @@ def posting_sources(posting):
                 row for row in modes if (row.get("source"), row["value"]) != ("location.remote", "onsite")
             ]}
         source["source_facts"] = facts
+        if (location and location != "Not disclosed"
+                and {"source": "workplaceType", "value": "remote"} in facts.get("workplace", ())
+                and (lead := ats_lead(source["url"])) and lead[0]["kind"] in ("ashby", "lever")
+                and not any(UNPLACED_LOCATION.fullmatch(label) for label in location.split("|"))):
+            source["remote_posting_locations"] = location
         # Let the agent cite literal field values while preserving the scope in source_facts.
         for field in ("workplace", "worksites", "applicant_locations"):
             for record in facts.get(field, []):
@@ -796,10 +813,18 @@ def build_graph(*, allow_research=True):
 WORK_OPTIONS_RULES = """Treat the allowed work arrangements as alternatives. An empty preference allows any mode.
 For each arrangement, tie the quoted hiring area to that exact mode and opening. A published
 applicant location establishes hiring geography. A worksite, office, pay market, or time-zone
-window alone leaves the hiring boundary unknown. A company-wide remote perk is context.
-Use eligible when the terms cover the residence country and excluded when all variants of
-that mode explicitly rule it out. Use unavailable only when the description expressly rules out
-the mode, such as mandatory days in the office for remote. A hybrid label alone establishes
+window alone leaves the hiring boundary unknown. The remote_posting_locations field lists all
+locations the employer selected for this specific Remote Ashby or Lever posting. Treat a list
+of named countries, regions, or cities as the advertised remote hiring area. Cite the entire
+field, including secondary locations. Return each additional arrangement the opening offers
+with its own quote, even if the candidate did not select it. If that arrangement's geography
+is unclear, report it as unknown with a quote showing it is offered. Honor broader hiring
+terms for this exact opening. Company-wide remote perks, offices, and teammates' locations
+do not broaden the scope. An unplaced Remote option leaves eligibility unclear unless the
+opening states where it can be worked. Use eligible when the terms cover the residence country,
+and excluded when they rule it out for the given scope. Use unavailable only when the
+description expressly rules out a mode, such as mandatory days in the office for remote.
+A hybrid label alone establishes
 neither an exclusive arrangement nor a hiring boundary. Use unknown when scope is unclear.
 Use a null arrangement only for a hiring boundary that applies to all options, or to report a
 supported option when all arrangements are allowed. Consider every option before

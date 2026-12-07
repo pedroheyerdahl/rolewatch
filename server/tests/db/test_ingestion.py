@@ -937,18 +937,26 @@ def test_web_duplicate_keeps_active_native_and_tracked_status(conn):
 
 
 def test_web_first_then_active_board_does_not_thrash(conn, profile):
-    from rolewatch.store import enqueue_run, ingest_posting, record_presence
+    from rolewatch.collector import _normalize
+    from rolewatch.graph import posting_sources
+
     uid = '4ab47068-65ee-4f77-bf67-e930f9e29498'
     web = {'company': 'Example', 'title': 'Engineer', 'key': 'web:example-2',
            'url': 'https://example.com/careers/' + uid, 'description': 'Web content'}
-    ats = {**web, 'key': 'ashby:test:' + uid, 'url': 'https://jobs.ashbyhq.com/example/' + uid,
-           'description': 'Native content'}
+    board = {'kind': 'ashby', 'name': 'Example', 'url': 'https://api.ashbyhq.com/posting-api/job-board/example'}
+    ats = _normalize(board, {'id': uid, 'title': 'Engineer', 'jobUrl': 'https://jobs.ashbyhq.com/example/' + uid,
+                             'descriptionPlain': 'Native content', 'workplaceType': 'Remote', 'location': 'Canada'})
     run = enqueue_run(conn, 'live')
     canonical, _, _ = ingest_posting(conn, web, profile, run)
     assert ingest_posting(conn, ats, profile, run)[0] == canonical
     record_presence(conn, 'native-board', [canonical])
     assert ingest_posting(conn, web, profile, run)[:2] == (canonical, False)
-    assert conn.execute('SELECT posting FROM jobs WHERE id=%s', (canonical,)).fetchone()['posting']['description'] == 'Native content'
+    saved = conn.execute('''SELECT a.input->'posting' AS posting FROM jobs j
+                            JOIN assessments a ON a.version=j.current_version WHERE j.id=%s''',
+                         (canonical,)).fetchone()['posting']
+    assert saved['key'] == web['key']
+    assert saved['description'] == ats['description']
+    assert posting_sources(saved)[0]['remote_posting_locations'] == 'Canada'
 
 
 @pytest.fixture

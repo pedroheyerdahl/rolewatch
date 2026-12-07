@@ -190,6 +190,9 @@ def compare_title_triage(sample, key, *, board=None, saved_postings=()):
 
 def posting_passages(posting, source):
     passages = {"job_title": posting["title"]} if 3 <= len(posting["title"]) <= 800 else {}
+    locations = source.get("remote_posting_locations") or ""
+    if 2 <= len(locations) <= 800:
+        passages["remote_posting_locations"] = locations
     facts = source.get("source_facts", {})
     fields = ["workplace", "applicant_locations"]
     if any(record["value"] in ("hybrid", "onsite") for record in facts.get("workplace", [])):

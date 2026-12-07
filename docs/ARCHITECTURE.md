@@ -84,8 +84,10 @@ and the same rules for applying grounded findings. Each assesses the opening’s
 primary work once and checks explicit must-haves independently. Location
 exclusions require evidence that the candidate cannot use any allowed work
 arrangement. An empty preference allows remote, hybrid, and on-site work.
-A workplace tag or office location alone leaves hiring
-eligibility unclear. Target seniority ranks the inbox, preferred employers
+Screening considers the full set of locations advertised for an exact Ashby or
+Lever opening marked remote, along with any alternative arrangements in the
+posting. A workplace tag or office address alone leaves
+hiring eligibility unclear. Target seniority ranks the inbox, preferred employers
 guide discovery, and the pay period controls how the candidate's thresholds are
 displayed.
 
