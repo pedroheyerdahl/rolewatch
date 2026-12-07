@@ -32,33 +32,33 @@ FIRST_MATCHES = {
     "en": {
         "subject": "Your first Rolewatch matches are ready",
         "heading": "Your first matches are ready",
-        "preheader": "Your first search finished. Open your inbox to review the openings.",
-        "body": "Your first search finished and found openings for you to review. "
+        "preheader": "Your search finished. Open your inbox to review the openings.",
+        "body": "Your search finished and found openings for you to review. "
                 "See how each one fits your experience and where you can work, then decide which to apply to.",
         "action": "Review matches",
         "instruction": "Rolewatch keeps checking these openings and adds new ones as you search again.",
-        "footer": "You’re receiving this because you ran your first search on Rolewatch.",
+        "footer": "You’re receiving this because you ran a search on Rolewatch.",
     },
     "pt-BR": {
         "subject": "Suas primeiras vagas no Rolewatch estão prontas",
         "heading": "Suas primeiras vagas estão prontas",
-        "preheader": "Sua primeira busca terminou. Abra sua caixa de entrada para ver as vagas.",
-        "body": "Sua primeira busca terminou e encontrou vagas para você avaliar. "
+        "preheader": "Sua busca terminou. Abra sua caixa de entrada para ver as vagas.",
+        "body": "Sua busca terminou e encontrou vagas para você avaliar. "
                 "Veja como cada uma combina com sua experiência e com onde você pode trabalhar, "
                 "e decida para quais quer se candidatar.",
         "action": "Ver vagas",
         "instruction": "O Rolewatch continua verificando essas vagas e adiciona novas quando você busca de novo.",
-        "footer": "Você está recebendo este e-mail porque fez sua primeira busca no Rolewatch.",
+        "footer": "Você está recebendo este e-mail porque fez uma busca no Rolewatch.",
     },
     "es": {
         "subject": "Tus primeras vacantes en Rolewatch están listas",
         "heading": "Tus primeras vacantes están listas",
-        "preheader": "Tu primera búsqueda terminó. Abre tu bandeja de entrada para ver las vacantes.",
-        "body": "Tu primera búsqueda terminó y encontró vacantes para que revises. "
+        "preheader": "Tu búsqueda terminó. Abre tu bandeja de entrada para ver las vacantes.",
+        "body": "Tu búsqueda terminó y encontró vacantes para que revises. "
                 "Mira cómo encaja cada una con tu experiencia y con dónde puedes trabajar, y decide a cuáles postularte.",
         "action": "Ver vacantes",
         "instruction": "Rolewatch sigue revisando estas vacantes y agrega nuevas cuando vuelves a buscar.",
-        "footer": "Recibes este correo porque hiciste tu primera búsqueda en Rolewatch.",
+        "footer": "Recibes este correo porque hiciste una búsqueda en Rolewatch.",
     },
 }
 
@@ -146,6 +146,9 @@ def _send_email(kind: str, email: str, message: Callable[[str, str], dict], *,
             return True
         event(failure_event, level="warn", reason="invalid_response")
     except HTTPError as error:
+        # Resend returns 409 only when this key already has a sent or in-flight email, e.g. after a locale change.
+        if error.code == 409:
+            return True
         event(failure_event, level="warn", reason="http_error", status=error.code)
     except (OSError, HTTPResponseError, ValueError):
         event(failure_event, level="warn", reason="unreadable_response")

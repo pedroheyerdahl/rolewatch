@@ -455,7 +455,7 @@ def _rescreen_question_jobs(conn, profile, fact_id):
         finish_rescreen(conn, run_id, len(jobs))
 
 
-def settle_run(conn, run_id, *, collected=False):
+def settle_run(conn, run_id, *, collected=False, notify=True):
     """Close a collected run once its assessments finish: screening, then complete or partial."""
     row = conn.execute("SELECT kind,state FROM runs WHERE id=%s FOR UPDATE", (run_id,)).fetchone()
     # A run interrupted during collection is queued again. Its assessments must not close it.
@@ -492,7 +492,7 @@ def settle_run(conn, run_id, *, collected=False):
             error=%s WHERE id=%s""",
         (state, bool(pending), "Some sources or assessments failed." if failures else None, run_id),
     )
-    if row["kind"] == "search" and state != "screening":
+    if notify and row["kind"] == "search" and state != "screening":
         # The worker emails users whose first finished search leaves matches in their inbox.
         conn.execute(f"""UPDATE rolewatch_control.workspaces SET first_matches_email_due_at=now()
             WHERE id=current_setting('rolewatch.workspace_id')::uuid

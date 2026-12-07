@@ -730,7 +730,13 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
             conn.execute("""UPDATE assessments SET state=%s,attempts=%s,
                 result=CASE WHEN %s THEN '{"outcome":"strong"}'::jsonb END WHERE job_id=%s""",
                          ("queued" if status == "exhausted" else status, attempts, status == "complete", job_id))
-        conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (screening,))
+        # A search whose only assessment is exhausted finishes during the upgrade.
+        exhausted_search = store.enqueue_run(conn, "search")
+        posting = {**POSTING, "key": "fixture:exhausted-only", "url": "https://example.test/exhausted-only"}
+        assert store.version_posting(conn, posting, profile, exhausted_search)
+        conn.execute("UPDATE assessments SET attempts=%s WHERE run_id=%s",
+                     (screening_runs.MAX_ATTEMPTS, exhausted_search))
+        conn.execute("UPDATE runs SET state='screening' WHERE id IN (%s,%s)", (screening, exhausted_search))
         previous = conn.execute("SELECT version,input,result FROM assessments ORDER BY version").fetchall()
         applications = conn.execute("SELECT id,job_id,status FROM application_events").fetchall()
 
@@ -761,8 +767,9 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
             {"id": duplicate, "state": "partial", "scheduled_for": None},
         ]
         assert conn.execute("SELECT state FROM runs WHERE id=%s", (screening,)).fetchone() == {"state": "screening"}
+        assert conn.execute("SELECT state FROM runs WHERE id=%s", (exhausted_search,)).fetchone() == {"state": "partial"}
         assert conn.execute("SELECT state,attempts FROM assessments ORDER BY state").fetchall() == [
-            {"state": "complete", "attempts": 1}, {"state": "error", "attempts": screening_runs.MAX_ATTEMPTS},
+            {"state": "complete", "attempts": 1}, *[{"state": "error", "attempts": screening_runs.MAX_ATTEMPTS}] * 2,
             {"state": "queued", "attempts": 1}, {"state": "review", "attempts": 1},
         ]
 

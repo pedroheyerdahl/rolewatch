@@ -279,6 +279,8 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
         attempts.append((request.get_header("Idempotency-key"), json.loads(request.data)))
         if len(attempts) == 1:
             raise HTTPError(request.full_url, 503, "Unavailable", {}, None)
+        if len(attempts) == 3:
+            raise HTTPError(request.full_url, 409, "Conflict", {}, None)
         return BytesIO(b'{"id":"first_matches_test"}')
 
     monkeypatch.setattr(source_http.OPENER, "open", send)
@@ -312,9 +314,15 @@ def test_first_finished_search_with_matches_emails_once_in_the_user_language(pil
         assert email_state() == {"due": False, "emailed": True}
         finish_search(match=True)
         worker.deliver_first_matches_email()
+        # Resend already accepted this key, so a retry in a new language counts as sent.
+        with store.db(control=True) as conn:
+            conn.execute("""UPDATE rolewatch_control.workspaces
+                SET first_matches_email_due_at=now(),first_matches_emailed_at=NULL,locale='pt-BR'""")
+        worker.deliver_first_matches_email()
+        assert email_state() == {"due": False, "emailed": True}
 
-    (key, _), (retry_key, message) = attempts
-    assert key and retry_key == key
+    (key, _), (retry_key, message), (changed_key, _) = attempts
+    assert key and retry_key == key and changed_key == key
     assert message["to"] == ["alice@example.test"]
     assert message["subject"] == "Tus primeras vacantes en Rolewatch están listas"
     assert "https://rolewatch.example/inbox" in message["text"] and 'lang="es"' in message["html"]
