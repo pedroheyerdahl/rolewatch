@@ -40,24 +40,24 @@ def search_companies(run):
         check_run_cancelled(conn, run["id"])
         brief = criteria_from(profile_data(conn))
         companies = [name for name in brief["preferred_employers"] if not lead_suppression(conn, "", name)]
-        receipts = list(conn.execute("SELECT sources FROM runs WHERE id=%s", (run["id"],)).fetchone()["sources"])
-    if not companies:
-        return
-    completed = {receipt["id"]: receipt for receipt in receipts}
-    company_ids = {name: "preferred:" + digest(name.casefold())[:20] for name in companies}
-    with db() as conn:
-        previous = {row["id"]: row["last_attempt"] for row in conn.execute(
-            """SELECT receipt->>'id' AS id, max(r.created_at) AS last_attempt
-               FROM (SELECT created_at,sources FROM runs WHERE id<>%s
-                     ORDER BY created_at DESC LIMIT 100) r, jsonb_array_elements(r.sources) receipt
-               WHERE receipt->>'id'=ANY(%s) GROUP BY receipt->>'id'""",
-            (run["id"], list(company_ids.values())))}
+        if not companies:
+            return
+        company_ids = {name: "preferred:" + digest(name.casefold())[:20] for name in companies}
+        ids = list(company_ids.values())
+        steps = conn.execute("""SELECT step_id,stop,error,category FROM run_steps
+            WHERE run_id=%s AND step_id=ANY(%s) ORDER BY position""", (run["id"], ids)).fetchall()
+        completed = {step["step_id"] for step in steps}
+        previous = {row["step_id"]: row["last_attempt"] for row in conn.execute(
+            """SELECT s.step_id, max(r.created_at) AS last_attempt
+               FROM (SELECT id,created_at FROM runs WHERE id<>%s ORDER BY created_at DESC LIMIT 100) r
+               JOIN run_steps s ON s.run_id=r.id WHERE s.step_id=ANY(%s) GROUP BY s.step_id""",
+            (run["id"], ids))}
     resumed = [name for name in companies if company_ids[name] in completed]
     remaining = [name for name in companies if company_ids[name] not in completed]
     remaining.sort(key=lambda name: (company_ids[name] in previous, previous.get(company_ids[name])))
     companies = resumed + remaining[:max(0, MAX_COMPANIES_PER_RUN - len(resumed))]
     model = structured_model(OPENAI_MODEL, CompanySelection, _PROMPT)
-    stopped = next((receipt for receipt in receipts if receipt.get("stop") and receipt["id"] in company_ids.values()), None)
+    stopped = next((step for step in steps if step["stop"]), None)
     work_brief = {key: brief[key] for key in WORK_BRIEF_FIELDS}
     titles, responsibilities = work_brief["titles"], work_brief["skills"]
     query_terms = responsibilities[:2] + titles if titles else responsibilities
@@ -72,9 +72,8 @@ def search_companies(run):
     if modes:
         geography += f", {modes} roles"
     for company in companies:
-        receipt_id = company_ids[company]
-        receipt = completed.get(receipt_id)
-        if receipt is None:
+        step_id = company_ids[company]
+        if step_id not in completed:
             if stopped:
                 break
             with db() as conn:
@@ -92,8 +91,8 @@ def search_companies(run):
                        and (url := public_url(link.get("from"))) and urlsplit(url).path.rstrip("/")
                        and registrable_domain(url) == registrable_domain(home)]
             query = f'{work} jobs at "{company}" {geography}'
-            receipt = {"id": receipt_id, "name": "Exa preferred-employer search", "company": company,
-                       "state": "ok", "seen": 0, "urls": []}
+            step = {"step_id": step_id, "name": "Exa preferred-employer search",
+                    "payload": {"company": company, "urls": []}}
             results = []
             try:
                 results = exa.search(query, open_web=not site, site=site, include_job_boards=bool(site))
@@ -101,11 +100,11 @@ def search_companies(run):
                     from_index = exa.career_subpages(indexes[-1], terms)
                     results = list({lead["url"]: lead for lead in [*from_index, *results]}.values())
             except ExaError as error:
-                receipt.update(state="partial" if results else "error", error=str(error)[:ERROR_DETAIL_LIMIT],
+                step.update(state="partial" if results else "error", error=str(error)[:ERROR_DETAIL_LIMIT],
                                category=source_failure_category(failure_reason(error)))
                 if error.stop:
-                    receipt["stop"] = True
-                    stopped = receipt
+                    step["stop"] = True
+                    stopped = step
             leads = []
             try:
                 if results:
@@ -114,19 +113,17 @@ def search_companies(run):
                     selected = invoke_openai(model, _PROMPT, payload)
                     ids = list(dict.fromkeys(index for index in selected.ids if 0 < index <= len(results)))
                     leads = [results[index - 1] for index in ids]
-                    receipt["urls"] = [lead["url"] for lead in leads]
+                    step["payload"]["urls"] = [lead["url"] for lead in leads]
             except (APIError, PaidUsageLimit, ValueError, TimeoutError) as error:
-                receipt["state"] = "error"
+                step["state"] = "error"
                 reason = failure_reason(error)
-                if not receipt.get("stop"):
-                    receipt.update(error=str(error)[:ERROR_DETAIL_LIMIT],
+                if not step.get("stop"):
+                    step.update(error=str(error)[:ERROR_DETAIL_LIMIT],
                                    category=source_failure_category(reason))
                 if isinstance(error, PaidUsageLimit) or reason == OPENAI_QUOTA_ERROR:
-                    receipt["stop"] = True
-                    stopped = receipt
+                    step["stop"] = True
+                    stopped = step
             with db() as conn:
-                discovery_leads.save_discovery(conn, run["id"], receipts, receipt, leads)
-        if receipt["urls"]:
-            failure = discovery_leads.verify_web_leads(run["id"], stopped, urls=receipt["urls"],
-                                                      receipts=receipts, inspection_limit=8, company_receipt=receipt)
-            stopped = stopped or failure
+                discovery_leads.save_discovery(conn, run["id"], step, leads)
+        failure = discovery_leads.verify_web_leads(run["id"], stopped, inspection_limit=8, company_step_id=step_id)
+        stopped = stopped or failure

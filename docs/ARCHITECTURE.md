@@ -123,8 +123,8 @@ share that priority, users choose one in Search runs.
 Next.js serves the web app and forwards API requests to FastAPI. FastAPI reads
 and writes workspace data in Postgres, calls OpenAI for résumé import, search
 suggestions, and skill analysis, and sends invitation emails through Resend.
-A separate worker collects postings, runs assessments, and saves source
-receipts and assessment results in the same database. It also sends invite
+A separate worker collects postings, runs assessments, and saves run
+steps and assessment results in the same database. It also sends invite
 request alerts from the database through Resend.
 
 ```mermaid
@@ -149,7 +149,7 @@ A Postgres advisory lock gives one worker process ownership of each database.
 The dispatcher checks schedules and processes queues across registered workspaces.
 An unexpected worker pass failure exits the process for the supervisor to restart.
 When the worker first enters a workspace, it requeues interrupted collection and continues from
-saved source receipts. An interrupted assessment starts again from its saved
+saved run steps. An interrupted assessment starts again from its saved
 input. Provider calls from that attempt can repeat. After the final attempt,
 an interruption marks the assessment failed and settles its run. The database
 test suite replays these paths with synthetic postings in a disposable database.

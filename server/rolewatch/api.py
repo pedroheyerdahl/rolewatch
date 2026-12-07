@@ -834,13 +834,13 @@ RUN_SOURCE_FAILURES = f"""(SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object
     'name', name, 'error', CASE WHEN category IS NULL OR category NOT IN ('rate_limited','{EXA_QUOTA_ERROR}','{OPENAI_QUOTA_ERROR}') THEN error END,
     'category', COALESCE(category, 'failed')) ||
     CASE WHEN stage IS NOT NULL THEN jsonb_build_object('stage', stage) ELSE '{{}}'::jsonb END), '[]') FROM (
-    SELECT x->>'name' AS name,issue.error,issue.category,x->>'stage' AS stage
-    FROM jsonb_array_elements(r.sources) x
+    SELECT s.name,issue.error,issue.category,s.stage
+    FROM run_steps s
     CROSS JOIN LATERAL (
-        SELECT x->>'error',x->>'category'
-        UNION ALL SELECT NULL,x->>'triage_issue' WHERE x ? 'triage_issue'
+        SELECT s.error,s.category
+        UNION ALL SELECT NULL,s.triage_issue WHERE s.triage_issue IS NOT NULL
     ) issue(error,category)
-    WHERE x->>'state' IN ('error','partial')
+    WHERE s.run_id=r.id AND s.state IN ('error','partial')
     UNION ALL SELECT COALESCE(board->>'name','Exa page verification'),error,failure_category,NULL
     FROM discovery_leads WHERE run_id=r.id AND state='board_unavailable'
 ) failures)"""
@@ -1084,7 +1084,7 @@ def latest_run(include_onboarding: bool = False):
                    EXISTS (SELECT FROM runs WHERE %s AND kind IN ('search','live','rescreen')
                        AND {SCREENING_BILLING_BLOCKED}) AS screening_billing_blocked
             FROM inbox_revision i
-            LEFT JOIN (SELECT id,created_at,finished_at,state,sources {RECENT_RUNS} LIMIT 1) r ON true
+            LEFT JOIN (SELECT id,created_at,finished_at,state {RECENT_RUNS} LIMIT 1) r ON true
             LEFT JOIN cancel_target ON true
         """, (include_onboarding,)).fetchone()
         active_run_id = row.pop("active_run_id")
@@ -1143,8 +1143,8 @@ def runs(active_only: bool = False):
                    m.matches,
                    m.budget_deferred AS screening_budget_deferred, m.resumes_at AS screening_resumes_at,
                    m.budget_reasons AS screening_budget_reasons, %s AS screening_daily_call_limit,
-                   (SELECT count(*) FROM jsonb_array_elements(r.sources) source
-                    WHERE source->>'stage' IS DISTINCT FROM 'screening') AS source_checks,
+                   (SELECT count(*) FROM run_steps s
+                    WHERE s.run_id=r.id AND s.stage IS DISTINCT FROM 'screening') AS source_checks,
                    (SELECT jsonb_object_agg(disposition, n) FROM (
                         SELECT disposition, count(*) AS n FROM run_postings
                         WHERE run_id=r.id GROUP BY disposition

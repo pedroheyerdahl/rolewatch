@@ -233,7 +233,7 @@ upgrades with saved data. [Migration order](../server/rolewatch/store.py)
    release. Keep the verified backup outside daily rotation. It also retains
    any retired evaluation samples removed by consolidation. Review the
    rehearsal's per-workspace counts before running against the live database.
-4. Run the new image's `python -m rolewatch.pilot migrate` with the target
+4. Run the shared-storage release image's `python -m rolewatch.pilot migrate` with the target
    database environment and retain its output. On Compose, run
    `docker compose build api` and then `docker compose run --rm migrate`.
    On Railway, run a temporary service from the same server build in the
@@ -268,6 +268,47 @@ is marked failed. Paused screening and unanswered reviews keep their state.
 Keep the old API and worker stopped. Their existing schema-version checks
 reject the shared schema. If rolling back after commit, restore the verified
 pre-upgrade backup before starting the previous release.
+
+### Deploying run steps (schema version 9)
+
+Confirm the shared schema ledger is at version 8 before starting. For a
+database on the schema-per-workspace release, follow the
+[shared storage procedure](#deploying-shared-workspace-storage) with the
+build from [PR #277](https://github.com/pedroheyerdahl/rolewatch/pull/277) first.
+
+1. Rehearse the upgrade on a restored version 8 backup. Confirm the migration
+   finishes within the maintenance window and that completed and interrupted
+   searches show the expected counts and failures after the upgrade.
+2. Pause Railway autodeploys and take the web service out of service. Let
+   active requests and provider calls settle if possible. Stop every API and
+   worker replica and any operator commands that write to the database. On
+   Compose, stop `web`, `api`, and `worker`, keeping the database volume.
+   Take and verify a pre-upgrade backup before migrating.
+3. With both services stopped, run the new server build's
+   `python -m rolewatch.pilot migrate` against the target database. On Compose,
+   run `docker compose build api` followed by `docker compose run --rm migrate`.
+   On Railway, use a one-off service with the API's database and auth settings
+   and restart policy **Never**. Confirm the log reports the number of verified
+   backfilled run steps and that the shared migration ledger is at version 9.
+   The migration copies the steps in order and removes the old column in a
+   single transaction. Rerunning after a committed upgrade applies zero migrations.
+4. Reconcile any abandoned provider reservations as described below. Start the
+   new API and worker, check API health and the worker heartbeat, then check
+   Search runs and the inbox before restoring web traffic and autodeploys.
+
+The worker requeues interrupted collection and uses the backfilled steps to
+skip finished boards and discovery steps. A board with committed posting
+batches and no saved step is read again. An Exa search interrupted during its
+provider call keeps its debit and appears as a failed check on the resumed run.
+Queued scheduled runs that missed their start minute expire under the usual rules. Interrupted assessments retry
+from their saved input if attempts remain and may repeat provider calls.
+Interruption on the final attempt marks the assessment failed. Paused screening
+and unanswered reviews keep their state.
+
+Keep the previous API and worker stopped during migration. Their existing
+schema-version checks reject version 9 on startup. To roll back after migration
+commits, restore the verified pre-upgrade backup before starting the previous
+release.
 
 #### Recover provider reservations after a forced stop
 

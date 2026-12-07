@@ -24,13 +24,13 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
-from .migrations import consolidate
+from .migrations import consolidate, run_steps
 from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
 POLICY = "2026-12-scoped-screening-evidence"
-MIGRATIONS = ((8, consolidate.migrate),)
+MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
 JOB_IDENTITY_LOCK = 111921
@@ -553,14 +553,10 @@ def profile_data(conn, *, lock=False) -> dict:
 
 
 COMPLETED_SEARCH = """EXISTS (
-    SELECT FROM runs WHERE kind='search' AND finished_at IS NOT NULL
+    SELECT FROM runs r WHERE kind='search' AND finished_at IS NOT NULL
     AND (state='complete' OR (state='partial' AND EXISTS (
-        SELECT FROM jsonb_array_elements(sources) AS receipt
-        WHERE receipt->>'state' IN ('ok','partial') AND (
-            NOT starts_with(receipt->>'id', 'agent:') OR
-            (starts_with(receipt->>'id', 'agent:step:') AND
-                receipt->'searches'->0 IS NOT NULL)
-        )
+        SELECT FROM run_steps s WHERE s.run_id=r.id AND s.state IN ('ok','partial')
+            AND (NOT starts_with(s.step_id, 'agent:') OR (starts_with(s.step_id, 'agent:step:') AND s.search_count>0))
     )))
 )"""
 

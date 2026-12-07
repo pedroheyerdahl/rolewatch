@@ -144,9 +144,8 @@ def source_run(run, *, tracked_board_keys=None):
                 workday_keys[row["id"]].update(key.removeprefix("ats:") for key in row["identity_keys"] or ()
                                                if key.startswith("ats:workday:"))
 
-    receipts = list(run["sources"])
-    # Resume finished boards after interruption. Incomplete boards are read again.
-    finished = {receipt["id"] for receipt in receipts}
+        finished = {row["step_id"] for row in conn.execute(
+            "SELECT step_id FROM run_steps WHERE run_id=%s", (run["id"],))}
     brief = {key: criteria[key] for key in WORK_BRIEF_FIELDS}
     filters = {}
     checks = []
@@ -163,15 +162,15 @@ def source_run(run, *, tracked_board_keys=None):
         checks.append((source, options))
     for source, duration_ms, postings, failure in collect_boards(checks, collect, check_cancelled=check_cancelled):
         check_cancelled()
-        receipt = {"id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
+        step = {"step_id": source["id"], "name": source["name"], "state": "ok", "seen": 0, "error": None}
         reason = None
         try:
             if failure is not None:
                 if not postings and not isinstance(failure, PartialBoardRead):
                     raise failure
-                receipt.update(state="partial", error=str(failure)[:ERROR_DETAIL_LIMIT],
+                step.update(state="partial", error=str(failure)[:ERROR_DETAIL_LIMIT],
                                category=source_failure_category(failure_reason(failure)))
-            receipt["seen"] = len(postings)
+            step["seen"] = len(postings)
             title_filter = filters.get(source["id"])
             complete = failure is None
             skipped = (title_filter((posting["title"] for posting in postings), complete=complete)
@@ -179,13 +178,13 @@ def source_run(run, *, tracked_board_keys=None):
             if source["kind"] == "greenhouse" and postings:
                 postings = enrich_board_pay(run["id"], source, postings, skipped)
             if "title_triage_sample" in source:
-                receipt["title_triage_sample"] = source["title_triage_sample"]
+                step["payload"] = {"title_triage_sample": source["title_triage_sample"]}
             triage_issue = OPENAI_QUOTA_ERROR if source.get("triage_billing_blocked") else source.get("triage_deferred")
             if triage_issue:
                 if failure is None:
-                    receipt.update(state="partial", category=triage_issue)
+                    step.update(state="partial", category=triage_issue)
                 else:
-                    receipt["triage_issue"] = triage_issue
+                    step["triage_issue"] = triage_issue
             seen_ids = []
             listed_urls = {posting["url"] for posting in postings} if complete else None
             board_active = True
@@ -222,23 +221,22 @@ def source_run(run, *, tracked_board_keys=None):
                     closed = record_absences(conn, source["id"], seen_ids)
                 elif isinstance(failure, PartialBoardRead) and failure.closed_requisitions:
                     closed = record_requisition_absences(conn, source, failure.closed_requisitions)
-                screening_runs.record_run_progress(conn, run["id"], receipts=receipts + [receipt],
-                                                   seen=len(postings), inbox_changed=bool(closed))
+                screening_runs.record_run_progress(conn, run["id"], seen=len(postings), inbox_changed=bool(closed))
+                screening_runs.save_run_step(conn, run["id"], **step)
         except CancelledError:
             raise
         except Exception as exc:
             reason = failure_reason(exc)
-            receipt.update(state="error", seen=0, error=f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}",
+            step.update(state="error", seen=0, error=f"{type(exc).__name__}: {str(exc)[:ERROR_DETAIL_LIMIT]}",
                            category=source_failure_category(reason))
             with db() as conn:
                 check_run_cancelled(conn, run["id"], lock=True)
-                screening_runs.record_run_progress(conn, run["id"], receipts=receipts + [receipt])
+                screening_runs.save_run_step(conn, run["id"], **step)
         event("collection_completed", level="error" if reason else "info", run_id=str(run["id"]), stage="collection",
               reason=reason,
               kind=source.get("kind") if source.get("kind") in {"greenhouse", "lever", "ashby", "workable", "workday", "smartrecruiters"} else "other",
-              outcome=receipt["state"], seen=receipt["seen"],
+              outcome=step["state"], seen=step["seen"],
               duration_ms=duration_ms)
-        receipts.append(receipt)
 
 
 RESCREEN_BATCH_SIZE = 25
@@ -278,12 +276,8 @@ def process_run(run):
     with stage("preferred_discovery"):
         search_preferred_companies(run)
     if run["kind"] == "search":
-        with db() as conn:
-            run = conn.execute("SELECT * FROM runs WHERE id=%s", (run["id"],)).fetchone()
-        if run["state"] == "cancelled":
-            raise CancelledError
         with stage("discovery"):
-            discovery_run(run)
+            discovery_run(run["id"])
     else:
         verify_board_leads(run["id"])
     with stage("settle_run"):

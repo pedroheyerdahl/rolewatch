@@ -1,4 +1,4 @@
-"""An adaptive search over observed leads, with Postgres receipts as checkpoints."""
+"""An adaptive search over observed leads, with persisted run steps."""
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
@@ -188,7 +188,7 @@ def next_searches(queries, previous_searches, limit, *, rows=(), feedback_ids=fr
     return searches
 
 
-def search_batch(searches, residence, receipt):
+def search_batch(searches, residence, step):
     def run(search):
         domains = search["domains"]
         site = domains[0] if search.get("scope") == "site" else None
@@ -203,15 +203,15 @@ def search_batch(searches, residence, receipt):
             search["error"] = str(result)
             failures.append({"error": str(result), "category": source_failure_category(failure_reason(result))})
             if result.stop:
-                receipt["stop"] = True
+                step["stop"] = True
         elif isinstance(result, Exception):
             raise result
         else:
             search["seen"] = len(result)
             leads.extend(result)
-    _record_failures(receipt, failures)
+    _record_failures(step, failures)
     if 0 < len(failures) < len(searches):
-        receipt["state"] = "partial"
+        step["state"] = "partial"
     return leads
 
 
@@ -233,27 +233,29 @@ def hacker_news(previous_ids):
     return ids, len(fresh), leads
 
 
-def discovery_run(run):
+def discovery_run(run_id):
     """Collect public leads, then verify them against the exact employer requisition."""
-    receipts = list(run["sources"])
-    finished = {receipt["id"] for receipt in receipts}
+    with db() as conn:
+        check_run_cancelled(conn, run_id)
+        finished = {row["step_id"] for row in conn.execute(
+            "SELECT step_id FROM run_steps WHERE run_id=%s AND step_id IN ('hn:jobs','jobgether:jobs','agent:done')",
+            (run_id,))}
     if "hn:jobs" not in finished:
-        receipt = {"id": "hn:jobs", "name": "Hacker News Jobs", "state": "ok", "seen": 0, "error": None}
+        step = {"step_id": "hn:jobs", "name": "Hacker News Jobs"}
         with db() as conn:
-            check_run_cancelled(conn, run["id"])
+            check_run_cancelled(conn, run_id)
             previous = conn.execute(
-                """SELECT r.id, x->'items' AS items FROM runs r, jsonb_array_elements(r.sources) x
-                   WHERE r.id<>%s AND x->>'id'='hn:jobs' AND x->>'state'='ok'
-                   ORDER BY r.created_at DESC LIMIT 1""", (run["id"],),
+                """SELECT r.id, s.payload->'items' AS items FROM runs r JOIN run_steps s ON s.run_id=r.id
+                   WHERE r.id<>%s AND s.step_id='hn:jobs' AND s.state='ok'
+                   ORDER BY r.created_at DESC LIMIT 1""", (run_id,),
             ).fetchone()
             # Revisit stories whose verification or screening still needs a retry.
             unresolved = {row["hn_id"] for row in conn.execute(
                 """WITH redirects AS (
-                       SELECT origin, target FROM runs r,
-                           jsonb_array_elements(r.sources) receipt,
-                           jsonb_each(receipt->'ats_redirects') AS destinations(target, origins),
+                       SELECT origin, target FROM run_steps s,
+                           jsonb_each(s.payload->'ats_redirects') AS destinations(target, origins),
                            jsonb_array_elements_text(origins) AS origin
-                       WHERE r.id=%(run)s
+                       WHERE s.run_id=%(run)s
                        UNION ALL
                        SELECT origin, l.url FROM discovery_leads l
                            JOIN jobs j ON j.id=l.job_id,
@@ -275,22 +277,22 @@ def discovery_run(run):
         try:
             seen_ids = set(previous["items"]) - unresolved if previous else set()
             items, checked, leads = hacker_news(seen_ids)
-            receipt.update(items=items, seen=checked)
+            step.update(payload={"items": items}, seen=checked)
         except (ValueError, OSError) as exc:
-            receipt.update(state="error", error=str(exc)[:ERROR_DETAIL_LIMIT],
+            step.update(state="error", error=str(exc)[:ERROR_DETAIL_LIMIT],
                            category=source_failure_category(failure_reason(exc)))
             leads = []
         with db() as conn:
-            discovery_leads.save_discovery(conn, run["id"], receipts, receipt, leads)
+            discovery_leads.save_discovery(conn, run_id, step, leads)
     use_exa = exa_configured()
     if use_exa and "jobgether:jobs" not in finished:
-        _jobgether_discovery(run["id"], receipts)
+        _jobgether_discovery(run_id)
     if use_exa:
         with db() as conn:
-            check_run_cancelled(conn, run["id"], lock=True)
+            check_run_cancelled(conn, run_id, lock=True)
             # Retry live pages even when their search rank drops. A confirmed closure retires that URL.
             rechecks = conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
-                            SELECT %s, l.url, max(j.title), '', 'Open web recheck', 'pending'
+                            SELECT %s, l.url, max(j.title), '', %s, 'pending'
                             FROM discovery_leads l
                             JOIN runs attempt ON attempt.id=l.run_id
                             LEFT JOIN jobs j ON l.board IS NULL AND j.id=l.job_id
@@ -298,52 +300,51 @@ def discovery_run(run):
                                 (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.source_id LIKE 'web:%%' AND s.on_board)
                             WHERE (l.state IN ('verified','not_listed','unverified','board_unavailable')
                                    OR (l.state='known' AND l.board IS NULL AND l.job_id IS NOT NULL))
-                            AND NOT EXISTS (SELECT FROM discovery_leads current
-                                WHERE current.run_id=%s AND current.query='Open web recheck')
+                            AND NOT EXISTS (SELECT FROM run_steps WHERE run_id=%s AND step_id='agent:rechecks')
                             GROUP BY l.url
                             HAVING max(attempt.created_at) FILTER (WHERE j.id IS NOT NULL) > COALESCE(
                                        max(attempt.created_at) FILTER (WHERE l.state='not_listed'), '-infinity')
                                AND max(attempt.created_at)<=now()-interval '7 days'
                             ORDER BY max(attempt.created_at), l.url LIMIT 10
-                            ON CONFLICT DO NOTHING""", (run["id"], ["Not applied yet", *APPLICATION_STAGES], run["id"])).rowcount
+                            ON CONFLICT DO NOTHING""",
+                (run_id, discovery_leads.OPEN_WEB_RECHECK, ["Not applied yet", *APPLICATION_STAGES], run_id)).rowcount
             if rechecks:
-                screening_runs.record_run_progress(conn, run["id"], seen=rechecks)
-    discovery_leads.queue_board_rechecks(run["id"])
+                screening_runs.save_run_step(conn, run_id, "agent:rechecks", discovery_leads.OPEN_WEB_RECHECK,
+                                              seen=rechecks)
+                screening_runs.refresh_discovery_seen(conn, run_id)
+    discovery_leads.queue_board_rechecks(run_id)
     # Resume interrupted inspections and process independent source refreshes.
-    stop_failure = next((r for r in receipts if r.get("stop")), None)
     run_agent = use_exa and "agent:done" not in finished
-    verification = {"receipts": receipts, "inspection_limit": DISCOVERY_MAX_INSPECTIONS}
-    stopped = discovery_leads.verify_web_leads(run["id"], stop_failure, **verification)
+    stopped = discovery_leads.verify_web_leads(run_id, inspection_limit=DISCOVERY_MAX_INSPECTIONS)
     try:
-        if run_agent and not (stop_failure or stopped):
-            run_search_agent(run["id"], receipts)
+        if run_agent and not stopped:
+            run_search_agent(run_id)
     finally:
-        if run_agent:
-            discovery_leads.verify_web_leads(run["id"], stop_failure, **verification)
+        if run_agent and not stopped:
+            discovery_leads.verify_web_leads(run_id, inspection_limit=DISCOVERY_MAX_INSPECTIONS)
         # Verify exact requisitions from all discovery paths in one pass.
-        discovery_leads.verify_board_leads(run["id"], receipts=receipts)
+        discovery_leads.verify_board_leads(run_id)
 
 
-def _jobgether_discovery(run_id, receipts):
+def _jobgether_discovery(run_id):
     with db() as conn:
         check_run_cancelled(conn, run_id)
         brief = criteria_from(profile_data(conn))
     offers, errors = jobgether.candidates(brief)
-    receipt = {"id": "jobgether:jobs", "name": "Jobgether", "state": "ok",
-               "seen": len(offers), "offers": offers, "error": None}
-    _record_failures(receipt, errors)
+    step = {"step_id": "jobgether:jobs", "name": "Jobgether", "seen": len(offers), "payload": {"offers": offers}}
+    _record_failures(step, errors)
     with db() as conn:
-        discovery_leads.save_discovery(conn, run_id, receipts, receipt, ())
+        discovery_leads.save_discovery(conn, run_id, step, ())
 
 
-def _record_failures(receipt, failures):
+def _record_failures(step, failures):
     if not failures:
         return
     messages = dict.fromkeys(failure["error"] for failure in failures)
     categories = {failure["category"] for failure in failures}
     category = next((failure["category"] for failure in failures
                      if failure["category"] in (OPENAI_QUOTA_ERROR, EXA_QUOTA_ERROR)), None)
-    receipt.update(state="error", error="; ".join(messages)[:ERROR_DETAIL_LIMIT],
+    step.update(state="error", error="; ".join(messages)[:ERROR_DETAIL_LIMIT],
                    category=category or (categories.pop() if len(categories) == 1 else "failed"))
 
 
@@ -406,15 +407,18 @@ def search_feedback(conn, reasons):
           "applied": list(APPLIED_STATUSES), "reasons": Jsonb(reasons)}).fetchall()
 
 
-def run_search_agent(run_id, receipts):
+def run_search_agent(run_id):
     deadline = monotonic() + DISCOVERY_MAX_SECONDS
-    step_receipts = [r for r in receipts if r["id"].startswith("agent:step:")]
     with db() as conn:
         check_run_cancelled(conn, run_id)
+        step_payloads = [row["payload"] for row in conn.execute("""SELECT payload FROM run_steps
+            WHERE run_id=%s AND step_id LIKE 'agent:step:%%' ORDER BY position""", (run_id,))]
+        offers_step = conn.execute("SELECT payload FROM run_steps WHERE run_id=%s AND step_id='jobgether:jobs'",
+                                   (run_id,)).fetchone()
         brief = criteria_from(profile_data(conn))
         reasons = _search_feedback_reasons(brief)
-        if step_receipts:
-            feedback = [item for item in step_receipts[0].get("decision_examples", [])
+        if step_payloads:
+            feedback = [item for item in step_payloads[0].get("decision_examples", [])
                         if item["reason"] is None or item["reason"] in reasons]
         else:
             feedback = search_feedback(conn, reasons)
@@ -424,24 +428,25 @@ def run_search_agent(run_id, receipts):
     brief["employer_locations"] = [EMPLOYER_LOCATION_NAMES[item] for item in brief["employer_locations"]]
     brief["residence_country"] = COUNTRIES["names"][residence]
 
-    previous_searches = [search for r in step_receipts for search in r.get("searches", [])]
-    if any(receipt.get("feedback_exhausted") for receipt in step_receipts):
+    previous_searches = [search for payload in step_payloads for search in payload.get("searches", [])]
+    if any(payload.get("feedback_exhausted") for payload in step_payloads):
         feedback = []
-    jobgether_offers = next((r.get("offers", []) for r in receipts if r["id"] == "jobgether:jobs"), [])
+    jobgether_offers = offers_step["payload"].get("offers", []) if offers_step else []
     lookups = defaultdict(list)
     failures = []
-    for receipt in step_receipts:
-        for offer_id, failure in receipt.get("jobgether_lookups", {}).items():
+    stopped = False
+    for payload in step_payloads:
+        for offer_id, failure in payload.get("jobgether_lookups", {}).items():
             lookups[int(offer_id)].append(failure)
-    for index in range(len(step_receipts), DISCOVERY_MAX_STEPS):
-        if monotonic() >= deadline or any(r.get("stop") for r in receipts):
+    for index in range(len(step_payloads), DISCOVERY_MAX_STEPS):
+        if monotonic() >= deadline:
             break
         searches_left = max(0, DISCOVERY_MAX_SEARCHES - len(previous_searches))
-        inspections_left = discovery_leads.remaining_inspections(receipts, DISCOVERY_MAX_INSPECTIONS)
-        if not (searches_left or inspections_left):
-            break
         with db() as conn:
             check_run_cancelled(conn, run_id)
+            inspections_left = discovery_leads.remaining_inspections(conn, run_id, DISCOVERY_MAX_INSPECTIONS)
+            if not (searches_left or inspections_left):
+                break
             rows = conn.execute("""SELECT url,title,highlight,state FROM discovery_leads
                 WHERE run_id=%s AND (query LIKE 'agent:step:%%' OR (hn_id IS NOT NULL AND board IS NULL))
                 ORDER BY (state NOT IN ('candidate','pending')), (hn_id IS NOT NULL), query DESC, url LIMIT 64""",
@@ -494,49 +499,75 @@ def run_search_agent(run_id, receipts):
             lookup_ids = [i for i in dict.fromkeys(step.resolve_jobgether) if i in offers][:lookups_left]
         searches = next_searches(step.queries, previous_searches, searches_left, rows=rows,
                                  feedback_ids={item["id"] for item in data.get("feedback_examples", ())})
-        receipt = {"id": f"agent:step:{index:02}", "name": "Discovery agent", "state": "ok",
-                   "seen": 0, "inspected": len(urls)}
+        payload = {}
+        progress = {"step_id": f"agent:step:{index:02}", "name": "Discovery agent", "state": "ok", "payload": payload}
         if index == 0 and feedback:
-            receipt["decision_examples"] = feedback
-        leads = []
+            payload["decision_examples"] = feedback
         if searches:
-            receipt.update(searches=searches, name=searches[0]["query"] if len(searches) == 1 else "Discovery agent")
-            leads = search_batch(searches, residence, receipt)
-        elif lookup_ids:
-            receipt["name"] = "Jobgether employer lookup"
-        for offer_id in lookup_ids:
-            if monotonic() >= deadline or receipt.get("stop"):
-                break
+            if len(searches) == 1:
+                progress["name"] = searches[0]["query"]
+            # Count submitted queries even if the worker stops before Exa returns.
+            interruption = "Search was interrupted before results were saved."
+            reserved = {**payload, "searches": [dict(search, error=interruption) for search in searches]}
             with db() as conn:
-                check_run_cancelled(conn, run_id)
-            failure = None
+                check_run_cancelled(conn, run_id, lock=True)
+                screening_runs.save_run_step(conn, run_id, **(progress | {
+                    "state": "running", "error": interruption, "category": "temporarily_unavailable", "payload": reserved,
+                }))
+            leads = search_batch(searches, residence, progress)
+            payload["searches"] = searches
+            progress["seen"] = len(leads)
+            with db() as conn:
+                discovery_leads.save_discovery(conn, run_id, progress, leads, from_agent=True)
+            previous_searches.extend(searches)
+        elif lookup_ids:
+            progress["name"] = "Jobgether employer lookup"
+        for offer_id in lookup_ids:
+            if monotonic() >= deadline or progress.get("stop"):
+                break
+            attempts = payload.setdefault("jobgether_lookups", {})
+            attempts[str(offer_id)] = {
+                "error": "Jobgether lookup was interrupted before results were saved.",
+                "category": "temporarily_unavailable",
+            }
+            with db() as conn:
+                check_run_cancelled(conn, run_id, lock=True)
+                screening_runs.save_run_step(conn, run_id, **progress)
+            failure, hits = None, []
             try:
                 hits = jobgether.employer_leads(offers[offer_id])
-                leads.extend(hits)
             except ExaError as exc:
                 failure = {"error": str(exc), "category": source_failure_category(failure_reason(exc))}
                 if exc.stop:
-                    receipt.update(state="error", stop=True, **failure)
-            receipt.setdefault("jobgether_lookups", {})[str(offer_id)] = failure
+                    progress.update(state="error", stop=True, **failure)
+            attempts[str(offer_id)] = failure
             lookups[offer_id].append(failure)
-        if not (urls or searches or receipt.get("jobgether_lookups")):
-            if not use_feedback:
-                break
-            receipt["feedback_exhausted"] = True
-            feedback = []
-        receipt["seen"] = len(leads)
-        with db() as conn:
-            conn.execute("""UPDATE discovery_leads SET state='pending'
-                WHERE run_id=%s AND url=ANY(%s) AND state='candidate'""", (run_id, urls))
-            discovery_leads.save_discovery(conn, run_id, receipts, receipt, leads, from_agent=True)
-        previous_searches.extend(searches)
-        if urls and discovery_leads.verify_web_leads(run_id, receipt if receipt.get("stop") else None, urls=urls,
-                                                    receipts=receipts, inspection_limit=DISCOVERY_MAX_INSPECTIONS,
-                                                    deadline=deadline):
+            progress["seen"] = progress.get("seen", 0) + len(hits)
+            with db() as conn:
+                discovery_leads.save_discovery(conn, run_id, progress, hits, from_agent=True)
+        stopped = bool(progress.get("stop"))
+        saved = bool(searches or payload.get("jobgether_lookups"))
+        if urls or (use_feedback and not searches):
+            if not urls:
+                payload["feedback_exhausted"] = True
+                feedback = []
+            with db() as conn:
+                check_run_cancelled(conn, run_id, lock=True)
+                if urls:
+                    conn.execute("""UPDATE discovery_leads SET state='pending'
+                        WHERE run_id=%s AND url=ANY(%s) AND state='candidate'""", (run_id, urls))
+                if not saved:
+                    screening_runs.save_run_step(conn, run_id, **progress)
+        elif not saved:
             break
-    done = {"id": "agent:done", "name": "Discovery agent", "state": "ok", "seen": 0}
-    if not any(r.get("stop") for r in receipts):
+        if urls and discovery_leads.verify_web_leads(run_id, urls=urls,
+                                                    inspection_limit=DISCOVERY_MAX_INSPECTIONS, deadline=deadline):
+            break
+        if stopped:
+            break
+    done = {"step_id": "agent:done", "name": "Discovery agent"}
+    if not stopped:
         failures.extend(history[-1] for history in lookups.values() if history and history[-1])
     _record_failures(done, failures)
     with db() as conn:
-        discovery_leads.save_discovery(conn, run_id, receipts, done, ())
+        discovery_leads.save_discovery(conn, run_id, done, ())

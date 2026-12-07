@@ -21,6 +21,7 @@ from .store import (APPLICATION_STAGES, RETRYABLE_ASSESSMENT_STATES, TRACKED_BOA
 from .telemetry import ERROR_DETAIL_LIMIT, OPENAI_QUOTA_ERROR, failure_reason, source_failure_category
 from .web_postings import verify_pages
 
+OPEN_WEB_RECHECK = "Open web recheck"
 _PAGE_INSPECTIONS = "agent:pages"
 
 
@@ -68,18 +69,19 @@ def _save_leads(conn, run_id, query, leads, *, from_agent=False):
         )
 
 
-def save_discovery(conn, run_id, receipts, receipt, leads, *, from_agent=False):
+def save_discovery(conn, run_id, step, leads, *, from_agent=False):
     check_run_cancelled(conn, run_id, lock=True)
-    receipts.append(receipt)
-    query = receipt["id"] if from_agent or receipt["id"].startswith("preferred:") else receipt["name"]
+    step_id = step["step_id"]
+    query = step_id if from_agent or step_id.startswith("preferred:") else step["name"]
     _save_leads(conn, run_id, query, leads, from_agent=from_agent)
-    screening_runs.record_run_progress(conn, run_id, receipts=receipts)
+    screening_runs.save_run_step(conn, run_id, **step)
     screening_runs.refresh_discovery_seen(conn, run_id)
 
 
-def remaining_inspections(receipts, limit):
-    return max(0, limit - sum(receipt.get("inspected", 0) for receipt in receipts
-                              if not receipt["id"].startswith("preferred:")))
+def remaining_inspections(conn, run_id, limit):
+    step = conn.execute("SELECT payload FROM run_steps WHERE run_id=%s AND step_id=%s",
+                        (run_id, _PAGE_INSPECTIONS)).fetchone()
+    return max(0, limit - step["payload"].get("inspected", 0)) if step else limit
 
 
 def _queue_board_rechecks(conn, run_id, query, leads):
@@ -166,23 +168,35 @@ def queue_board_rechecks(run_id):
         _queue_board_rechecks(conn, run_id, UNWATCHED_BOARD_RECHECK, leads)
 
 
-def verify_web_leads(run_id, stop_failure=None, *, urls=None, receipts=None, deadline=None,
-                     inspection_limit=DISCOVERY_MAX_INSPECTIONS, company_receipt=None):
+def verify_web_leads(run_id, stop_failure=None, *, urls=None, deadline=None,
+                     inspection_limit=DISCOVERY_MAX_INSPECTIONS, company_step_id=None):
     with db() as conn:
+        if not company_step_id:
+            stop_failure = conn.execute("""SELECT error,category FROM run_steps
+                WHERE run_id=%s AND stop ORDER BY position LIMIT 1""", (run_id,)).fetchone()
+        step_id = company_step_id or _PAGE_INSPECTIONS
+        steps = {step["step_id"]: step for step in conn.execute("""SELECT step_id,name,state,seen,error,category,stop,payload
+            FROM run_steps WHERE run_id=%s AND step_id IN (%s, 'agent:rechecks')""", (run_id, step_id))}
+        if company_step_id:
+            urls = steps[step_id]["payload"]["urls"]
         web_leads = conn.execute(
             """SELECT * FROM discovery_leads WHERE run_id=%s AND state='pending' AND board IS NULL
                 AND (%s::text[] IS NULL AND query NOT LIKE 'preferred:%%' OR url=ANY(%s::text[]))""", (run_id, urls, urls),
         ).fetchall()
         if not web_leads:
-            return None
-        if receipts is None:
-            receipts = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
+            return stop_failure
         criteria = criteria_from(profile_data(conn))
-    return _verify_web_leads(run_id, criteria, web_leads, stop_failure, receipts, inspection_limit, deadline,
-                             company_receipt)
+        site_searches = [row["search"] for row in conn.execute("""SELECT search FROM run_steps,
+            jsonb_array_elements(payload->'searches') AS search
+            WHERE run_id=%s AND step_id LIKE 'agent:step:%%' AND search ? 'source_url'
+            ORDER BY position""", (run_id,))]
+    page_step = steps.get(step_id, {"step_id": _PAGE_INSPECTIONS, "name": "Employer verification", "payload": {}})
+    rechecks = steps.get("agent:rechecks") if not company_step_id else None
+    return _verify_web_leads(run_id, criteria, web_leads, stop_failure, inspection_limit, deadline,
+                             page_step, site_searches, rechecks, preferred=bool(company_step_id))
 
 
-def verify_board_leads(run_id, *, urls=None, receipts=None):
+def verify_board_leads(run_id, *, urls=None):
     with db() as conn:
         leads = conn.execute(
             """SELECT * FROM discovery_leads WHERE run_id=%s AND state='pending' AND board IS NOT NULL
@@ -191,15 +205,18 @@ def verify_board_leads(run_id, *, urls=None, receipts=None):
         if not leads:
             return
         sources = {row["url"]: row for row in conn.execute("SELECT id,name,kind,url,watched FROM sources")}
-        if receipts is None:
-            receipts = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
+        refreshed = {row["step_id"] for row in conn.execute("""SELECT step_id FROM run_steps
+            WHERE run_id=%s AND state='ok' AND step_id=ANY(%s)""",
+            (run_id, [source["id"] for source in sources.values()]))}
+        redirects = conn.execute("""SELECT target, origin FROM run_steps,
+            jsonb_each(payload->'ats_redirects') AS destinations(target, origins),
+            jsonb_array_elements_text(origins) AS origin
+            WHERE run_id=%s ORDER BY position""", (run_id,)).fetchall()
     by_board, ats_redirects = defaultdict(list), defaultdict(list)
     for lead in leads:
         by_board[lead["board"]["url"]].append(lead)
-    for receipt in receipts:
-        for target, origins in receipt.get("ats_redirects", {}).items():
-            ats_redirects[target].extend(origins)
-    refreshed = {receipt["id"] for receipt in receipts if receipt.get("state") == "ok"}
+    for redirect in redirects:
+        ats_redirects[redirect["target"]].append(redirect["origin"])
     _verify_boards(run_id, sources, by_board, ats_redirects, refreshed)
 
 
@@ -377,54 +394,57 @@ def _read_web_pages(run_id, urls, deadline):
     return pages, None if pages else overflow
 
 
-def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspection_limit, deadline, company_receipt):
-    page_receipt = (company_receipt if company_receipt is not None
-                    else next((r for r in receipts if r["id"] == _PAGE_INSPECTIONS), None))
-    site_searches = [search for receipt in receipts for search in receipt.get("searches", [])
-                     if search.get("source_url")]
+def _verify_web_leads(run_id, criteria, leads, stop_failure, inspection_limit, deadline,
+                      page_step, site_searches, rechecks, *, preferred):
     brief = {key: criteria[key] for key in (*WORK_BRIEF_FIELDS, "residence")}
-    if company_receipt is not None:
-        brief["preferred_employer"] = company_receipt["company"]
+    payload = page_step["payload"]
+    if preferred:
+        brief["preferred_employer"] = payload["company"]
 
-    def employer_receipt():
-        nonlocal page_receipt
-        if page_receipt is None:
-            page_receipt = {"id": _PAGE_INSPECTIONS, "name": "Employer verification",
-                            "state": "ok", "seen": 0, "inspected": 0}
-            receipts.append(page_receipt)
-        return page_receipt
-
-    # Commit each batch atomically so a restarted run only revisits pending leads.
+    # Hold slots for the whole initial selection. Debit them as each batch is sent so unsent pages can resume.
+    initial = [lead["url"] for lead in leads if preferred or lead["query"] != OPEN_WEB_RECHECK]
+    planned = set(initial[:max(0, inspection_limit - payload.get("inspected", 0))])
     handled = set()
     for start in range(0, len(leads), 10):
         batch = [lead for lead in leads[start:start + 10] if lead["url"] not in handled]
+        remaining = leads[start + 10:]
         crawl_failure = None
 
-        def reserve_inspections(count):
-            available = (inspection_limit - company_receipt.get("inspected", 0) if company_receipt is not None
-                         else remaining_inspections(receipts, inspection_limit))
-            count = min(count, max(0, available))
-            if not count or crawl_failure or (deadline is not None and monotonic() >= deadline):
-                return 0
-            # Debit the run before the provider call so retries share the same budget.
-            receipt = employer_receipt()
-            receipt["inspected"] = receipt.get("inspected", 0) + count
+        def reserve_inspections(targets, recheck_urls=(), *, hold=0):
+            if not (targets or recheck_urls) or crawl_failure or (deadline is not None and monotonic() >= deadline):
+                return []
+            allowed = []
             with db() as conn:
                 check_run_cancelled(conn, run_id, lock=True)
-                screening_runs.record_run_progress(conn, run_id, receipts=receipts)
-            return count
+                # Scheduled initial reads use their own allocation. Linked pages use the normal budget.
+                for step, urls, limit in [(page_step, targets, inspection_limit - hold),
+                                          (rechecks, recheck_urls, rechecks["seen"] if rechecks else 0)]:
+                    if not urls or step is None:
+                        continue
+                    count = step["payload"].get("inspected", 0)
+                    batch_urls = urls[:max(0, limit - count)]
+                    if batch_urls:
+                        step["payload"]["inspected"] = count + len(batch_urls)
+                        screening_runs.save_run_step(conn, run_id, **step)
+                        allowed.extend(batch_urls)
+            return allowed
 
-        if company_receipt is not None and not stop_failure:
-            batch = batch[:reserve_inspections(len(batch))]
+        if not stop_failure:
+            periodic = [] if preferred else [lead["url"] for lead in batch if lead["query"] == OPEN_WEB_RECHECK]
+            targets = [lead["url"] for lead in batch if lead["url"] in planned]
+            planned.difference_update(targets)
+            allowed = set(reserve_inspections(targets, periodic))
+            remaining = [lead for lead in batch if lead["url"] not in allowed] + remaining
+            batch = [lead for lead in batch if lead["url"] in allowed]
         if not batch:
             continue
 
         def fetch_links(targets):
             nonlocal crawl_failure
-            count = reserve_inspections(len(targets))
-            if not count:
+            targets = reserve_inspections(targets, hold=len(planned))
+            if not targets:
                 return {}
-            recovered, crawl_failure = _read_web_pages(run_id, targets[:count], deadline)
+            recovered, crawl_failure = _read_web_pages(run_id, targets, deadline)
             return recovered
 
         try:
@@ -451,17 +471,19 @@ def _verify_web_leads(run_id, criteria, leads, stop_failure, receipts, inspectio
         except CancelledError:
             raise
         except Exception as exc:
-            failure = _record_web_failure(run_id, exc, batch, leads[start + 10:], receipts, company_receipt,
-                                          stop_failure=stop_failure)
+            failure = _record_web_failure(run_id, exc, batch, remaining, page_step,
+                                          preferred=preferred, stop_failure=stop_failure)
             if failure:
                 return failure
             continue
 
         handled.update(_record_web_findings(
-            run_id, [lead["url"] for lead in batch], pages, findings, receipts, employer_receipt, crawl_failure,
+            run_id, [lead["url"] for lead in batch], pages, findings, page_step, crawl_failure,
         ))
+        planned.difference_update(handled)
         if crawl_failure:
-            failure = _record_web_failure(run_id, crawl_failure, batch, leads[start + 10:], receipts, company_receipt)
+            failure = _record_web_failure(run_id, crawl_failure, batch, remaining, page_step,
+                                          preferred=preferred)
             if failure:
                 return failure
 
@@ -480,7 +502,7 @@ def _record_missing_pages(run_id, urls):
             screening_runs.mark_inbox_changed(conn)
 
 
-def _record_web_findings(run_id, original_urls, pages, findings, receipts, employer_receipt, crawl_failure):
+def _record_web_findings(run_id, original_urls, pages, findings, page_step, crawl_failure):
     """Commit verified openings, presence, and any follow-up board leads together."""
     handled = set()
     # The exact ATS requisition is verified later, possibly after a worker restart.
@@ -490,15 +512,14 @@ def _record_web_findings(run_id, original_urls, pages, findings, receipts, emplo
     with db() as conn:
         check_run_cancelled(conn, run_id, lock=True)
         if board_redirects or crawl_failure:
-            receipt = employer_receipt()
             for target, origin in board_redirects:
-                urls = receipt.setdefault("ats_redirects", {}).setdefault(target, [])
+                urls = page_step["payload"].setdefault("ats_redirects", {}).setdefault(target, [])
                 if origin not in urls:
                     urls.append(origin)
-            if crawl_failure and not receipt.get("stop"):
-                receipt.update(state="partial", error=str(crawl_failure)[:ERROR_DETAIL_LIMIT],
+            if crawl_failure and not page_step.get("stop"):
+                page_step.update(state="partial", error=str(crawl_failure)[:ERROR_DETAIL_LIMIT],
                                category=source_failure_category(failure_reason(crawl_failure)))
-            screening_runs.record_run_progress(conn, run_id, receipts=receipts)
+            screening_runs.save_run_step(conn, run_id, **page_step)
         profile = profile_data(conn, lock=True)
         queued = 0
         new_urls = [url for url in findings.postings if url not in original_urls]
@@ -548,7 +569,7 @@ def _record_web_findings(run_id, original_urls, pages, findings, receipts, emplo
     return handled
 
 
-def _record_web_failure(run_id, exc, batch, remaining, receipts, company_receipt, *, stop_failure=None):
+def _record_web_failure(run_id, exc, batch, remaining, page_step, *, preferred, stop_failure=None):
     reason = failure_reason(exc)
     stop = isinstance(exc, PaidUsageLimit) or reason == OPENAI_QUOTA_ERROR or (isinstance(exc, ExaError) and exc.stop)
     failed = [*batch, *remaining] if stop else batch
@@ -560,7 +581,9 @@ def _record_web_failure(run_id, exc, batch, remaining, receipts, company_receipt
         conn.execute("""UPDATE discovery_leads SET state='board_unavailable',error=%s,failure_category=%s
                         WHERE run_id=%s AND url=ANY(%s) AND state='pending'""",
                      (error, category, run_id, [lead["url"] for lead in failed]))
-        if failure and company_receipt is not None and not company_receipt.get("stop"):
-            company_receipt.update(state="partial", **failure)
-            screening_runs.record_run_progress(conn, run_id, receipts=receipts)
+        if failure and (preferred or not stop_failure) and not page_step.get("stop"):
+            page_step.update(failure)
+            if preferred:
+                page_step["state"] = "partial"
+            screening_runs.save_run_step(conn, run_id, **page_step)
     return failure

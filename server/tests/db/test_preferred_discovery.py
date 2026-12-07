@@ -27,8 +27,8 @@ def test_one_failed_company_does_not_prevent_other_preferred_searches(search_sta
     preferred.search_companies(run)
 
     assert len(calls) == 2
-    receipts = conn.execute('SELECT sources FROM runs WHERE id=%s', (run_id,)).fetchone()['sources']
-    assert [(item['company'], item['state']) for item in receipts] == [('Alpha', 'error'), ('Beta', 'ok')]
+    steps = conn.execute("SELECT state,payload FROM run_steps WHERE run_id=%s ORDER BY position", (run_id,)).fetchall()
+    assert [(step['payload']['company'], step['state']) for step in steps] == [('Alpha', 'error'), ('Beta', 'ok')]
     assert {'name': 'Exa preferred-employer search', 'category': 'failed', 'error': 'Search timed out'} in (
         client.get('/api/runs').json()[0]['source_failures'])
 
@@ -40,7 +40,9 @@ def test_preferred_company_resumes_verification_without_repeating_search(configu
         {'url': 'https://alpha.example.com/jobs/engineer', 'title': 'Engineer at Alpha', 'highlight': 'Alpha'}])
     attempts = []
     def verify(*args, **kwargs):
-        attempts.append(kwargs['urls'])
+        urls = conn.execute("SELECT payload->'urls' AS urls FROM run_steps WHERE run_id=%s AND step_id=%s",
+                            (args[0], kwargs["company_step_id"])).fetchone()["urls"]
+        attempts.append(urls)
         if len(attempts) == 1:
             raise RuntimeError('Worker interrupted')
     monkeypatch.setattr(discovery_leads, 'verify_web_leads', verify)
@@ -99,9 +101,8 @@ def test_preferred_employer_opening_reaches_screening(configure_preferred, monke
     saved = conn.execute('SELECT j.company, a.state FROM jobs j JOIN assessments a ON a.version=j.current_version WHERE j.url=%s',
                          (url,)).fetchone()
     assert saved == {'company': 'Alpha', 'state': 'queued'}
-    sources = conn.execute('SELECT sources FROM runs WHERE id=%s', (run_id,)).fetchone()['sources']
-    receipt, = sources
-    assert receipt["company"] == "Alpha" and receipt["inspected"] >= 1
+    step, = conn.execute("SELECT payload FROM run_steps WHERE run_id=%s", (run_id,)).fetchall()
+    assert step["payload"]["company"] == "Alpha" and step["payload"]["inspected"] >= 1
 
 
 def test_company_budget_rotates_to_unsearched_employers(configure_preferred, monkeypatch, conn):
@@ -180,10 +181,9 @@ def test_provider_stop_keeps_unattempted_companies_due(configure_preferred, monk
     preferred.search_companies(run)
     preferred.search_companies(run)
 
-    receipts = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
+    alpha, = conn.execute("SELECT state,stop,payload FROM run_steps WHERE run_id=%s", (run_id,)).fetchall()
     assert len(calls) == 1
-    alpha, = receipts
-    assert alpha["company"] == "Alpha" and alpha["stop"]
+    assert alpha["payload"]["company"] == "Alpha" and alpha["stop"]
     assert alpha["state"] == ("partial" if stage == "verification" else "error")
 
 
@@ -221,8 +221,8 @@ def test_optional_index_rate_limit_keeps_successful_ats_search(configure_preferr
     assert len(calls) == 1
     assert conn.execute("SELECT state FROM discovery_leads WHERE run_id=%s AND url=%s",
                         (run_id, opening)).fetchone() == {"state": "verified"}
-    alpha, = conn.execute("SELECT sources FROM runs WHERE id=%s", (run_id,)).fetchone()["sources"]
-    assert (alpha["state"], alpha["category"], alpha["urls"]) == ("partial", "rate_limited", [opening])
+    alpha, = conn.execute("SELECT state,category,payload FROM run_steps WHERE run_id=%s", (run_id,)).fetchall()
+    assert (alpha["state"], alpha["category"], alpha["payload"]["urls"]) == ("partial", "rate_limited", [opening])
 
 
 def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
@@ -271,7 +271,6 @@ def test_preferred_discovery_verifies_an_opening_without_watching_its_board(
 
 @pytest.mark.parametrize("fresh", [True, False], ids=["current-refresh", "stale-presence"])
 def test_preferred_discovery_reuses_only_fresh_exact_openings(configure_preferred, monkeypatch, conn, fresh):
-    from psycopg.types.json import Jsonb
 
     from rolewatch.collector import _normalize
     from rolewatch.store import add_source, ingest_posting, profile_data, record_presence
@@ -299,8 +298,7 @@ def test_preferred_discovery_reuses_only_fresh_exact_openings(configure_preferre
         conn.execute("UPDATE runs SET state='complete' WHERE id=%s", (prior,))
     run_id = enqueue_run(conn, "live")
     if not fresh:
-        conn.execute("UPDATE runs SET sources=%s WHERE id=%s",
-                     (Jsonb([{"id": board["id"], "name": "Alpha", "state": "ok"}]), run_id))
+        screening_runs.save_run_step(conn, run_id, board["id"], "Alpha")
     worker.process_run(screening_runs.claim_run(conn))
 
     assert reads == [board["url"]]

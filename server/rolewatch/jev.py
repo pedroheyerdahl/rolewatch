@@ -423,7 +423,7 @@ def main():
         parser.error(str(exc))
     with bind_workspace(workspace_id):
         with db() as conn:
-            run = conn.execute("SELECT sources FROM runs WHERE id=%s AND state NOT IN ('queued','running')",
+            run = conn.execute("SELECT 1 FROM runs WHERE id=%s AND state NOT IN ('queued','running')",
                                (args.run_id,)).fetchone()
             if run is None:
                 parser.error("Run not found or still collecting")
@@ -433,11 +433,14 @@ def main():
                                          AND result ? 'outcome' AND input ? 'posting' AND input ? 'profile'
                                          ORDER BY version LIMIT %s""", (args.run_id, POSTING_SAMPLE_SIZE)).fetchall()
 
+            else:
+                boards = conn.execute("""SELECT step_id,name,payload->'title_triage_sample' AS sample FROM run_steps
+                    WHERE run_id=%s AND payload ? 'title_triage_sample' ORDER BY position""", (args.run_id,)).fetchall()
+
             boards_by_id = {}
             saved_by_id = defaultdict(list)
             if args.title_details:
-                samples = {source["id"]: source["title_triage_sample"] for source in run["sources"]
-                           if "title_triage_sample" in source}
+                samples = {board["step_id"]: board["sample"] for board in boards}
                 boards_by_id = {row["id"]: row for row in conn.execute(
                     "SELECT id, name, kind, url FROM sources WHERE id=ANY(%s)", (list(samples),))}
                 titles = {title for sample in samples.values() for title in sample["decisions"]}
@@ -453,13 +456,11 @@ def main():
                 parser.error("This run has no completed assessments with saved posting evidence")
             report = {"postings": compare_postings(sample, key)}
         else:
-            boards = [dict(id=source["id"], name=source["name"], **compare_title_triage(
-                source["title_triage_sample"], key, board=boards_by_id.get(source["id"]),
-                saved_postings=saved_by_id.get(source["id"], ())))
-                      for source in run["sources"] if "title_triage_sample" in source]
             if not boards:
                 parser.error("This run has no saved title samples")
-            report = {"boards": boards}
+            report = {"boards": [dict(id=board["step_id"], name=board["name"], **compare_title_triage(
+                board["sample"], key, board=boards_by_id.get(board["step_id"]),
+                saved_postings=saved_by_id.get(board["step_id"], ()))) for board in boards]}
     print(json.dumps({"run_id": str(args.run_id), **report}, indent=2))
 
 
