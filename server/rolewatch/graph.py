@@ -10,7 +10,7 @@ from langchain_core.exceptions import ModelRefusalError
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command
-from openai import APIError
+from openai import APIError, LengthFinishReasonError
 from pydantic import BaseModel, Field, StringConstraints
 
 from .boards import ats_lead
@@ -21,7 +21,7 @@ from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RU
                        WorkArrangement, allowed_work_arrangements, criteria_from, employer_countries,
                        quoted_pay_below_minimum, stage_brief)
 from .employer import research
-from .paid_usage import PaidUsageLimit, invoke_openai, structured_model
+from .paid_usage import PaidUsageLimit, _completion_usage, invoke_openai, structured_model
 from .resume import experience_fact_id, profile_facts
 from .screening_facts import posting_language, published_cap, quoted_annual_maximum
 from .store import digest
@@ -468,12 +468,20 @@ def invoke_screening(schema, prompt, data, *, step):
 
 def triage_titles(titles, brief):
     titles_by_id = dict(enumerate(titles))
-    reply, _ = invoke_screening(TitleTriage, TITLE_TRIAGE_PROMPT,
-                                {"search_brief": brief, "titles": titles_by_id}, step="title_triage")
-    excluded = TitleTriage.model_validate(reply["parsed"]).excluded
+    try:
+        reply, usage = invoke_screening(TitleTriage, TITLE_TRIAGE_PROMPT,
+                                        {"search_brief": brief, "titles": titles_by_id}, step="title_triage")
+    except LengthFinishReasonError as error:
+        tokens = _completion_usage(error.completion) or {}
+        return None, {"model_calls": 1, "input_tokens": tokens.get("input_tokens", 0),
+                      "output_tokens": tokens.get("output_tokens", 0)}
+    try:
+        excluded = TitleTriage.model_validate(reply["parsed"]).excluded
+    except ValueError:
+        return None, usage
     if any(title_id not in titles_by_id for title_id in excluded):
-        raise ValueError("Title triage returned an unknown title ID")
-    return {titles_by_id[title_id] for title_id in excluded}
+        return None, usage
+    return {titles_by_id[title_id] for title_id in excluded}, usage
 
 
 def review_content(description: str, boilerplate: list[BoilerplateBlock]) -> str | None:

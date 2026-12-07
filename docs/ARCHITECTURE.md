@@ -119,6 +119,9 @@ and retries. First assessments take priority over rechecks, including after
 an edit to search preferences. Each run has its own daily allowance for
 rechecking jobs with an earlier screening result. At that limit, pending
 rechecks wait until the next UTC day and new searches can still start.
+Title triage keeps each completed batch's decisions if a later model reply
+fails. The board's run step records title-triage calls, reported tokens, and
+failed batches.
 At the workspace limit, known openings still refresh and untriaged titles
 wait for the next board refresh. An assessment that still needs to confirm a
 mandatory requirement waits for the allowance to reset. Search runs shows

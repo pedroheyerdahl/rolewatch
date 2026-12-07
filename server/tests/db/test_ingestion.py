@@ -1170,7 +1170,7 @@ def test_watched_greenhouse_reuses_pay_on_the_same_revision_after_web_discovery(
         return {"id": raw["id"], "title": "Detail title", "pay_input_ranges": ranges}
 
     monkeypatch.setattr(worker, "collect", collector.collect)
-    monkeypatch.setattr(worker, "triage_titles", lambda *_: {"Sales Manager"})
+    monkeypatch.setattr(worker, "triage_titles", lambda *_: ({"Sales Manager"}, {}))
     monkeypatch.setattr(source_http, "fetch_json", fetch)
 
     versions = []
@@ -1407,7 +1407,8 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
         titles = json.loads(messages[-1][1])["titles"]
         triage_calls.append(titles)
         excluded = [int(title_id) for title_id, title in titles.items() if title == "Compliance Lead"]
-        return {"raw": SimpleNamespace(usage_metadata={}), "parsed": {"excluded": excluded}}
+        return {"raw": SimpleNamespace(usage_metadata={"input_tokens": 37, "output_tokens": 5}),
+                "parsed": {"excluded": excluded}}
 
     monkeypatch.setattr(workday, "fetch_json", fetch)
     monkeypatch.setattr(worker, "collect", collector.collect)
@@ -1424,6 +1425,9 @@ def test_workday_triages_new_titles_before_detail_reads(search_stack, monkeypatc
     assert not client.get(f"/api/jobs/{posting_id(old)}").json()["posting_status"]
     assert triage_calls == [{"0": "Compliance Lead", "1": "Senior Specialist", "2": "Staff AI Engineer"}]
     payloads = [conn.execute("SELECT payload FROM run_steps WHERE run_id=%s", (run,)).fetchone()["payload"] for run in runs]
+    assert payloads[0]["title_triage_usage"] == {
+        "model_calls": 1, "input_tokens": 37, "output_tokens": 5, "failed_batches": 0,
+    }
     assert payloads[0]["title_triage_sample"]["decisions"] == {
         "Compliance Lead": True, "Senior Specialist": False, "Staff AI Engineer": False,
     }

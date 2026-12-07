@@ -9,7 +9,8 @@ from pydantic import BaseModel
 
 
 STEPS = {
-    "title_triage": ("graph.TITLE_TRIAGE_PROMPT", "graph.TitleTriage", "graph.TITLE_TRIAGE_MODEL"),
+    "title_triage": ("graph.TITLE_TRIAGE_PROMPT", "graph.TitleTriage", "graph.TITLE_TRIAGE_MODEL",
+                     "worker.TITLE_TRIAGE_BATCH"),
     "screening_assessment": ("graph.ASSESSMENT_PROMPT", "graph.ModelAssessment", "graph.ASSESSMENT_MODEL"),
     "pay_confirmation": ("graph.PAY_CONFIRMATION_PROMPT", "graph.PayConfirmation", "graph.CONFIRMATION_MODEL"),
     "preference_confirmation": (

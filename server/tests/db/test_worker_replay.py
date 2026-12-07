@@ -508,7 +508,7 @@ def screening_replay(monkeypatch, postings, *, headers=None):
     monkeypatch.setattr(graph, "evaluate", evaluate)
     monkeypatch.setattr(worker, "collect", lambda _: postings)
     monkeypatch.setattr(worker, "discovery_run", lambda _: None)
-    monkeypatch.setattr(worker, "triage_titles", lambda *_: set())
+    monkeypatch.setattr(worker, "triage_titles", lambda *_: (set(), {}))
     with TestClient(api.app, headers=headers) as client, ThreadPoolExecutor(max_workers=1) as pool:
         with store.db() as conn:
             store.save_profile(conn, DEMO_PROFILE)
