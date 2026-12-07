@@ -430,6 +430,8 @@ def test_search_verifies_leads_and_uses_saved_decisions_after_resume(search_stac
         "latest": {"created_at": first["created_at"], "finished_at": None, "phase": "screening", "source_failure_count": 0},
         "active_run_id": first["id"],
         "watching": True,
+        "search_in_progress": True,
+        "full_search_completed": False,
         "polling": True,
         "inbox_revision": summary["inbox_revision"],
     }
