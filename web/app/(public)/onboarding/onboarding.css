@@ -1,0 +1,297 @@
+.onboarding-shell .sign-in {
+  width: min(100%, 640px);
+  text-align: start;
+}
+
+.onboarding-navigation {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: var(--text-control);
+}
+
+.onboarding-navigation :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.onboarding-progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 10px 0 24px;
+  accent-color: var(--accent);
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: var(--accent-surface);
+}
+
+.onboarding-progress::-webkit-progress-bar {
+  background: var(--accent-surface);
+}
+
+.onboarding-progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+.onboarding-progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+.onboarding-shell h1:focus {
+  outline: none;
+}
+
+.onboarding-shell .sign-in-panel > .onboarding-intro,
+.onboarding-shell .sign-in h1 {
+  text-wrap: pretty;
+}
+
+.onboarding-paths {
+  display: grid;
+  gap: 10px;
+  margin-block-start: 24px;
+}
+
+.onboarding-paths h2 {
+  margin: 0 0 2px;
+  font-size: 1rem;
+}
+
+.onboarding-paths button {
+  display: grid;
+  justify-content: stretch;
+  gap: 3px;
+  min-height: 60px;
+  padding: 10px 14px;
+  text-align: start;
+  width: 100%;
+}
+
+.onboarding-paths span {
+  color: var(--muted);
+  font-size: var(--text-control);
+  font-weight: 400;
+}
+
+.onboarding-hint {
+  color: var(--muted);
+  font-size: var(--text-control);
+}
+
+.onboarding-country {
+  display: grid;
+  gap: 5px;
+}
+
+.onboarding-country-suggestions {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-input);
+}
+
+.onboarding-country-suggestions li {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.onboarding-country-suggestions li + li {
+  border-top: 1px solid var(--line);
+}
+
+.onboarding-country-suggestions li:is(:hover, [aria-selected='true']) {
+  background: var(--accent-surface);
+}
+
+.onboarding-choices {
+  display: grid;
+  gap: 8px;
+}
+
+.onboarding-shell .entry-form .onboarding-choice {
+  display: flex;
+  align-items: center;
+  min-height: 49px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+}
+
+.onboarding-shell .entry-form .onboarding-choice:has(:checked) {
+  border-color: var(--job-selected-line);
+  background: var(--accent-surface);
+}
+
+.onboarding-shell .entry-form .onboarding-choice input {
+  accent-color: var(--accent);
+  min-height: auto;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin: 0 6px 0 0;
+}
+
+.onboarding-shell .entry-form :is(button, select) {
+  min-height: 44px;
+}
+
+.onboarding-shell .entry-form button[type='submit'] {
+  width: 100%;
+}
+
+.onboarding-shell .entry-form :is(textarea, select) {
+  font-size: 16px;
+}
+
+.onboarding-shell input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.onboarding-resume-filename {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.onboarding-pay {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.onboarding-title-control {
+  display: grid;
+  gap: 6px;
+}
+
+.onboarding-shell .entry-form .onboarding-title-control label {
+  font-weight: 650;
+}
+
+.onboarding-title-field.skill-chips {
+  align-items: center;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-input);
+  background: var(--surface);
+}
+
+.onboarding-title-field:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.onboarding-shell .entry-form .onboarding-title-field .input-chip button {
+  min-height: 24px;
+}
+
+.onboarding-title-entry {
+  display: flex;
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.onboarding-title-entry input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.onboarding-title-entry input:focus-visible {
+  outline: none;
+}
+
+.onboarding-title-entry button.quiet {
+  border-color: transparent;
+}
+
+.onboarding-opening {
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-frame);
+}
+
+.onboarding-opening h2 {
+  margin: 0 0 4px;
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
+.onboarding-profile {
+  background: var(--accent-surface);
+  overflow-wrap: anywhere;
+}
+
+.onboarding-match-evidence {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.onboarding-profile :is(ul, dl, dd) {
+  margin: 0;
+  padding: 0;
+}
+
+.onboarding-profile ul {
+  list-style: none;
+}
+
+.onboarding-profile-roles {
+  display: grid;
+  gap: 8px;
+}
+
+.onboarding-profile-roles li,
+.onboarding-profile dl {
+  display: grid;
+  gap: 4px;
+}
+
+.onboarding-profile-skills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.onboarding-profile-skills li {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--surface);
+}
+
+.onboarding-profile :is(span, dl, .onboarding-profile-skills) {
+  font-size: var(--text-control);
+}
+
+.onboarding-profile :is(span, dt) {
+  color: var(--muted);
+}
+
+.onboarding-profile dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}

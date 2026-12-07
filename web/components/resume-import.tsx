@@ -5,17 +5,10 @@ import { Chip } from './input-controls';
 import { ProfileCredentials, WorkHistory, workHistoryForSave } from './profile-records';
 import type { ParsedResume, Profile } from '../lib/types';
 import { SavedNotice } from './workflow-feedback';
+import { ResumeDropzone, type ResumeFile } from './resume-dropzone';
 
 export type ResumeAction = 'resume-preview' | 'resume-save';
 
-const resumeTypes = new Map([
-  ['pdf', 'application/pdf'],
-  ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-  ['txt', 'text/plain'],
-]);
-const resumeAccept = Array.from(resumeTypes, ([extension, mime]) => `.${extension},${mime}`).join(
-  ',',
-);
 const resumeSteps = ['Choose a file', 'Autofill profile', 'Review and save'];
 
 export function ResumeImport({
@@ -49,34 +42,16 @@ export function ResumeImport({
   runAction: (action: { section: ResumeAction; perform: () => Promise<void> }) => void;
   onImported: (saved: Profile) => Promise<void>;
 }) {
-  const [selectedResume, setSelectedResume] = useState<{ file: File; contentType: string } | null>(
-    null,
-  );
-  const [draggingResume, setDraggingResume] = useState(false);
+  const [selectedResume, setSelectedResume] = useState<ResumeFile | null>(null);
   const [fileError, setFileError] = useState<string>();
   const resumeHeading = useRef<HTMLHeadingElement>(null);
   const resumeDisabled = busy || dirty;
   const resumeStep = preview ? 2 : selectedResume ? 1 : 0;
-  const chooseResumeLabel = selectedResume ? 'Choose another résumé' : 'Choose résumé';
   const resumeError = fileError ?? error;
   const resumeUploadDescription = resumeError
     ? 'resume-upload-help resume-preview-error'
     : 'resume-upload-help';
   const showGuidedNext = !selectedResume && continueSetup;
-  function chooseResume(files: FileList) {
-    const file = files[0];
-    if (resumeDisabled || !file) return;
-    resetAction();
-    setFileError(undefined);
-    const dot = file.name.lastIndexOf('.');
-    const contentType =
-      dot >= 0 ? resumeTypes.get(file.name.slice(dot + 1).toLowerCase()) : undefined;
-    if (files.length > 1 || !contentType) {
-      setFileError('Choose one PDF, DOCX, or TXT file.');
-      return;
-    }
-    setSelectedResume({ file, contentType });
-  }
   async function previewFile({ file, contentType }: NonNullable<typeof selectedResume>) {
     const result = await api<ParsedResume>('profile/resume/preview', {
       method: 'POST',
@@ -175,41 +150,20 @@ export function ResumeImport({
             </Link>
             .
           </p>
-          <label
-            className="resume-dropzone"
-            data-dragging={draggingResume && !resumeDisabled}
-            onDragOver={(event) => {
-              event.preventDefault();
-              event.dataTransfer.dropEffect = resumeDisabled ? 'none' : 'copy';
-              if (!resumeDisabled) setDraggingResume(true);
+          <ResumeDropzone
+            selected={!!selectedResume}
+            disabled={resumeDisabled}
+            describedBy={resumeUploadDescription}
+            onSelect={(selection) => {
+              resetAction();
+              setFileError(undefined);
+              setSelectedResume(selection);
             }}
-            onDragLeave={() => setDraggingResume(false)}
-            onDrop={(event) => {
-              event.preventDefault();
-              setDraggingResume(false);
-              chooseResume(event.dataTransfer.files);
+            onError={(message) => {
+              resetAction();
+              setFileError(message);
             }}
-          >
-            <input
-              className="sr-only"
-              type="file"
-              aria-label={chooseResumeLabel}
-              accept={resumeAccept}
-              disabled={resumeDisabled}
-              aria-describedby={`resume-file-types ${resumeUploadDescription}`}
-              onChange={(event) => {
-                if (event.currentTarget.files) chooseResume(event.currentTarget.files);
-                event.currentTarget.value = '';
-              }}
-            />
-            <span className="resume-upload-mark" aria-hidden="true">
-              ↑
-            </span>
-            <strong>
-              {chooseResumeLabel} <span>or drop it here</span>
-            </strong>
-            <span id="resume-file-types">PDF with selectable text, DOCX, or TXT · 5 MB max</span>
-          </label>
+          />
           {selectedResume && (
             <div className="resume-selection">
               <div className="resume-filename">

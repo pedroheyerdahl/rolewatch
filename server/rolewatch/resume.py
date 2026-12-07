@@ -23,6 +23,11 @@ LOG = logging.getLogger("rolewatch.events")
 MAX_RESUME_BYTES = 5 * 1024 * 1024
 MAX_RESUME_TEXT = 40_000
 MAX_LANGUAGE_LENGTH = 100
+RESUME_EXTENSIONS = {
+    "application/pdf": "pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "text/plain": "txt",
+}
 
 BULLET = re.compile(r"^(?:[•●▪◦∙·*–—-]|\d+[.)])\s*(?=\S)")
 _PROFICIENCY_LABELS = frozenset({
@@ -119,10 +124,12 @@ def _resume_language_name(label: str) -> str:
     return "".join(parts).rstrip()
 
 
-def model_suggestions(text):
+def model_suggestions(text, *, anonymous=False):
     try:
         model = structured_model(OPENAI_MODEL, ResumeSuggestions, _RESUME_PROMPT,
                                  timeout=40, reasoning_effort="none")
+        if anonymous:
+            model = model.with_config(configurable={"rolewatch_openai_request": "budgeted"})
         output = invoke_openai(model, _RESUME_PROMPT, text)
         suggestions = ResumeSuggestions.model_validate(output)
     except PaidUsageLimit:
@@ -281,13 +288,32 @@ def profile_facts(profile):
     ] + structured
 
 
-def preview(profile: dict, text: str, filename: str) -> dict:
+def extract_text(content: bytes, content_type: str) -> str:
+    extension = RESUME_EXTENSIONS.get(content_type)
+    if extension == "pdf":
+        return pdf_text(content)
+    if extension == "docx":
+        return docx_text(content)
+    if extension == "txt":
+        try:
+            return content.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ValueError("Save the TXT file with UTF-8 encoding and upload it again.") from exc
+    raise ValueError("Choose a PDF, DOCX, or TXT file.")
+
+
+def normalized_resume_text(text: str) -> str:
     text = normalize("NFKC", text).replace("\u00ad", "")
     if not text.strip():
         raise ValueError("This résumé has no readable text.")
     if len(text) > MAX_RESUME_TEXT:
         raise ValueError("Use up to 40,000 characters of résumé text.")
-    sections, work_source_quotes, skills, languages = model_suggestions(text)
+    return text
+
+
+def preview(profile: dict, text: str, filename: str, *, anonymous=False) -> dict:
+    text = normalized_resume_text(text)
+    sections, work_source_quotes, skills, languages = model_suggestions(text, anonymous=anonymous)
     normalized = " ".join(text.split())
     retained_skills = [fact["text"][7:] for fact in profile["facts"] if fact["id"].startswith("skill-resume-")
                        and fact["text"].startswith("Skill: ") and contains_text(normalized, fact["text"][7:])]

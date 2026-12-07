@@ -13,7 +13,7 @@ test('pilot protects private pages and APIs before any browser session', async (
   request,
   baseURL,
 }) => {
-  for (const path of ['/inbox', '/stats', '/settings', '/admin']) {
+  for (const path of ['/inbox', '/stats', '/settings', '/admin', '/onboarding/finish']) {
     const workspace = await request.get(path, { maxRedirects: 0 });
     expect(workspace.status()).toBe(307);
     expect(new URL(workspace.headers().location, workspace.url()).pathname).toBe('/sign-in');
@@ -36,6 +36,10 @@ test('pilot protects private pages and APIs before any browser session', async (
     data: 'Résumé text',
   });
   expect(upload.status()).toBe(401);
+  const dismiss = await request.post('/api/onboarding/dismiss', {
+    headers: { Origin: new URL(baseURL!).origin },
+  });
+  expect(dismiss.status()).toBe(401);
   const clip = '/landing/light-desktop.mp4';
   for (const path of [
     '/inbox',
@@ -43,6 +47,7 @@ test('pilot protects private pages and APIs before any browser session', async (
     '/privacy',
     '/contact',
     '/api/profile/resume/preview',
+    '/api/onboarding/resume',
     clip,
   ]) {
     const response = await request.post(path, { headers: { Origin: 'https://other.example' } });
@@ -473,12 +478,76 @@ async function landingEvents(page: Page) {
 test.describe('open signup', () => {
   test.use({ baseURL: process.env.ROLEWATCH_TEST_OPEN_SIGNUP_URL ?? '' });
 
-  test('verifies a new account and records the landing conversion once', async ({ page }) => {
+  async function enterLocationAndPay(page: Page) {
+    await page.getByRole('button', { name: 'Continue', exact: true }).tap();
+    const country = page.getByRole('combobox', { name: 'Country of residence' });
+    const next = page.getByRole('button', { name: 'Continue', exact: true });
+    await country.fill('Bra');
+    await expect(page.getByRole('option', { name: 'Brazil', exact: true })).toBeVisible();
+    await expect(next).toBeDisabled();
+    await country.press('ArrowDown');
+    await country.press('Enter');
+    await expect(country).toHaveValue('Brazil');
+    await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toHaveCount(0);
+    await next.click();
+    await expect(page.getByLabel('Country of residence')).toHaveCount(0);
+    await page.getByRole('checkbox', { name: 'Remote', exact: true }).check();
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(page.getByRole('slider', { name: 'Minimum pay' })).toBeVisible();
+    await page.getByRole('button', { name: 'Find my matches' }).click();
+    await expect(page.getByRole('heading', { name: 'Here’s your first match' })).toBeVisible();
+  }
+
+  test('opens a returning user’s preview without replacing their search', async ({ page }) => {
+    await page.goto('/sign-in');
+    await page.getByRole('link', { name: 'Continue with email' }).click();
+    await page.getByLabel('Password').fill('Fixture password 74!');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page).toHaveURL('/inbox');
+    const criteria = { titles: ['Platform Engineer'], residence: 'US', skills: [] };
+    expect(
+      (
+        await page.request.put('/api/criteria', {
+          headers: { origin: new URL(page.url()).origin },
+          data: criteria,
+        })
+      ).ok(),
+    ).toBe(true);
+    const profile = await (await page.request.get('/api/profile')).json();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await page
+      .getByRole('dialog', { name: 'Menu' })
+      .getByRole('button', { name: 'Log out' })
+      .click();
+    await expect(page).toHaveURL('/sign-in');
+    await page.goto('/onboarding');
+    await page.getByRole('button', { name: 'I have a résumé' }).click();
+    await page.locator('input[type="file"]').setInputFiles({
+      name: 'new-resume.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Data Engineer'),
+    });
+    await page.getByRole('button', { name: 'Build my profile' }).click();
+    await expect(page.getByRole('button', { name: 'Remove Data Engineer' })).toBeVisible();
+    await enterLocationAndPay(page);
+    await page.getByRole('button', { name: 'Read the full job description', exact: true }).click();
+    await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Continue with email' }).click();
+    await page.getByLabel('Password').fill('Fixture password 74!');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page).toHaveURL(/\/inbox\?opening=/);
+    expect(await (await page.request.get('/api/criteria')).json()).toEqual(criteria);
+    expect(await (await page.request.get('/api/profile')).json()).toEqual(profile);
+  });
+
+  test('opens the preview after signup and keeps concurrent attempts separate', async ({
+    page,
+    context,
+  }) => {
     const events = await landingEvents(page);
     const conversions: unknown[] = [];
-    const gateway = 'https://gateway.umami.is/api/send';
     await page.route('https://cloud.umami.is/script.js', (route) => route.abort());
-    await page.route(gateway, (route) => {
+    await page.route('https://gateway.umami.is/api/send', (route) => {
       if (route.request().method() === 'POST')
         conversions.push(route.request().postDataJSON().payload);
       return route.fulfill({
@@ -489,20 +558,80 @@ test.describe('open signup', () => {
         body: '{}',
       });
     });
-
+    let freshSearches = 0;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/runs')
+        freshSearches++;
+    });
+    await page.goto('/sign-in?mode=register');
+    await expect(page.getByRole('heading', { name: 'Sign up for Rolewatch' })).toBeVisible();
     await page.goto('/?utm_source=community&utm_campaign=launch&unrelated=ignored');
     await page.getByRole('link', { name: 'Find my matches' }).first().click();
-    await expect(page).toHaveURL('/sign-in?mode=register');
-    await expect(page.getByRole('link', { name: 'Request an invite' })).toHaveCount(0);
     expect(await events()).toEqual(['signup-cta-clicked']);
+    await expect(page).toHaveURL('/onboarding');
+    await expect(
+      page.getByRole('heading', { name: 'See who’s hiring for your next role' }),
+    ).toBeVisible();
+    await expect(page.locator('input[type="file"]')).toHaveCount(0);
+    await expect(page.getByLabel('Job titles', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'I don’t have a résumé' }).click();
+    await expect(page.locator('input[type="file"]')).toHaveCount(0);
+    await page.getByLabel('Job titles', { exact: true }).fill('Data Engineer');
+    await page.getByRole('button', { name: 'Add title' }).click();
+    await enterLocationAndPay(page);
+    const card = page.getByRole('article');
+    await expect(card.getByRole('heading', { name: 'Data Engineer' })).toBeVisible();
+    await expect(card.getByText('Test Employer')).toBeVisible();
+    await expect(card.getByRole('button')).toHaveCount(0);
+    await expect(page.getByText('Create an account to view the opening')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Read the full job description', exact: true }).click();
+    await expect(page).toHaveURL(/\/sign-in\?mode=register&attempt=/);
+    await expect(page.getByRole('heading', { name: 'Your first match is ready' })).toBeVisible();
+    await expect(
+      page.getByText('Sign up to read the full job description and apply on the employer’s site.', {
+        exact: false,
+      }),
+    ).toBeVisible();
 
     await fillSignupDetails(page, `open-signup-${Date.now()}@example.test`);
     await submitSignupPasswords(page);
+    await expect(page.getByLabel('Verification code')).toBeVisible();
+
+    const other = await context.newPage();
+    await other.goto('/onboarding');
+    await other.getByRole('button', { name: 'I don’t have a résumé' }).click();
+    await other.getByLabel('Job titles', { exact: true }).fill('Analytics Engineer');
+    await other.getByRole('button', { name: 'Add title' }).click();
+    await enterLocationAndPay(other);
+    await other.getByRole('button', { name: 'Read the full job description', exact: true }).click();
+    await fillSignupDetails(other, `other-${Date.now()}@example.test`);
+    await submitSignupPasswords(other);
+    await expect(other.getByLabel('Verification code')).toBeVisible();
+
     await page.getByLabel('Verification code').fill('123456');
     await page.getByRole('button', { name: 'Verify email' }).click();
-    await expect(page).toHaveURL('/inbox');
-    await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
-
+    await expect(page).toHaveURL(/\/inbox\?opening=[a-z0-9]+$/);
+    await expect(page.getByRole('heading', { name: 'Data Engineer', exact: true })).toBeVisible();
+    await expect(page.getByText('Build data platforms.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: /View job post/ })).toHaveAttribute(
+      'href',
+      /greenhouse/,
+    );
+    expect(await (await page.request.get('/api/criteria')).json()).toMatchObject({
+      titles: ['Data Engineer'],
+      skills: [],
+      residence: 'BR',
+      work_arrangements: ['remote'],
+    });
+    expect(
+      (
+        await page.request.post('/api/onboarding/search', {
+          headers: { origin: new URL(page.url()).origin },
+          data: { titles: ['Data Engineer'], residence: 'BR' },
+        })
+      ).status(),
+    ).toBe(404);
+    expect(freshSearches).toBe(0);
     await expect
       .poll(() => conversions)
       .toMatchObject([
@@ -513,8 +642,78 @@ test.describe('open signup', () => {
       ]);
     await expect(page.locator('script[data-website-id]')).toHaveCount(0);
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Data Engineer', exact: true })).toBeVisible();
     expect(conversions).toHaveLength(1);
+  });
+
+  test('shows the résumé profile and prefills editable job titles before signup', async ({
+    page,
+  }) => {
+    await page.goto('/onboarding');
+    const upload = page.locator('input[type="file"]');
+    await expect(upload).toHaveCount(0);
+    await page.getByRole('button', { name: 'I have a résumé' }).click();
+    await expect(upload).toBeEnabled();
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(upload).toHaveCount(0);
+    await page.getByRole('button', { name: 'I have a résumé' }).click();
+    const build = page.getByRole('button', { name: 'Build my profile' });
+    await expect(build).toBeDisabled();
+    await upload.setInputFiles({
+      name: 'empty.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.alloc(0),
+    });
+    await expect(page.getByRole('main').getByRole('alert')).toHaveText(
+      'This file is empty. Choose another résumé.',
+    );
+    const files = await page.evaluateHandle(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['Data Engineer'], 'sample-resume.txt', { type: 'text/plain' }));
+      return data;
+    });
+    await page.locator('.resume-dropzone').dispatchEvent('drop', { dataTransfer: files });
+    await files.dispose();
+    await expect(page.getByText('sample-resume.txt', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Build my profile' }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Here’s what we learned from your résumé' }),
+    ).toBeVisible();
+    const profile = page.getByRole('region', { name: 'Your experience' });
+    for (const evidence of [
+      'Data Engineer',
+      'Test Employer',
+      'Python',
+      'English',
+      'Computer Science',
+      'Cloud Practitioner',
+    ]) {
+      await expect(profile.getByText(evidence, { exact: true })).toBeVisible();
+    }
+    const field = page.locator('.onboarding-title-field');
+    const titleInput = field.getByRole('textbox', { name: 'Job titles' });
+    await expect(titleInput).toBeVisible();
+    const removeTitle = field.getByRole('button', { name: 'Remove Data Engineer' });
+    await expect(removeTitle).toBeVisible();
+    await removeTitle.click();
+    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeDisabled();
+    await titleInput.fill('Analytics Engineer');
+    await titleInput.press('Enter');
+    await expect(field.getByRole('button', { name: 'Remove Analytics Engineer' })).toBeVisible();
+    await field.getByRole('button', { name: 'Remove Analytics Engineer' }).click();
+    await expect(profile.getByText('Data Engineer', { exact: true })).toBeVisible();
+    await page.getByLabel('Job titles', { exact: true }).fill('Data Engineer');
+    await enterLocationAndPay(page);
+    await page.getByRole('button', { name: 'Read the full job description', exact: true }).click();
+    await fillSignupDetails(page, `resume-signup-${Date.now()}@example.test`);
+    await submitSignupPasswords(page);
+    await page.getByLabel('Verification code').fill('123456');
+    await page.getByRole('button', { name: 'Verify email' }).click();
+    await expect(page).toHaveURL(/\/inbox\?opening=[a-z0-9]+$/);
+    expect(await (await page.request.get('/api/profile')).json()).toMatchObject({
+      facts: [{ text: 'Skill: Python' }],
+      resume: { filename: 'sample-resume.txt' },
+    });
   });
 });
 

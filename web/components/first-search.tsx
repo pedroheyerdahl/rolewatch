@@ -22,7 +22,7 @@ export function FirstSearch({
 }) {
   const paused = phase === 'paused';
   const searchInProgress = phase !== undefined && (paused || ACTIVE_RUN_PHASES.includes(phase));
-  const step = searchInProgress ? 2 : !status.has_evidence ? 0 : !status.brief_saved ? 1 : 2;
+  const step = searchInProgress || status.brief_saved ? 2 : status.has_evidence ? 1 : 0;
   const retryMessage =
     phase === 'error'
       ? 'Your first search couldn’t finish.'
@@ -103,6 +103,9 @@ export function FirstSearch({
                 {retryMessage ? 'Run search again' : 'Run first search'}
               </button>
               {retryMessage && <Link href="/runs">View Search runs</Link>}
+              {!status.has_evidence && !retryMessage && (
+                <Link href="/settings">Add experience</Link>
+              )}
             </div>
           </>
         )}

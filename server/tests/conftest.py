@@ -95,6 +95,11 @@ def api_client(monkeypatch, conn):
 
 
 @pytest.fixture
+def onboarding_client(workspace_database):
+    return TestClient(api.app)
+
+
+@pytest.fixture
 def profile():
     return {"facts": [], "languages": []}
 

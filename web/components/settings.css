@@ -322,51 +322,6 @@
   border-color: var(--control-line);
   background: var(--hover-surface);
 }
-.resume-dropzone {
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: 3px;
-  min-height: 136px;
-  padding: 16px;
-  text-align: center;
-  border: 1px dashed var(--control-line);
-  border-radius: var(--radius-tile);
-  background: var(--hover-surface);
-  color: var(--ink);
-  cursor: pointer;
-}
-.resume-dropzone:hover,
-.resume-dropzone[data-dragging='true'] {
-  border-color: var(--muted);
-  background: var(--surface);
-}
-.resume-dropzone:focus-within {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-.resume-dropzone:has(input:disabled) {
-  opacity: 0.65;
-  cursor: default;
-}
-.resume-dropzone span {
-  color: var(--muted);
-  font-size: var(--text-meta);
-  font-weight: 400;
-}
-.resume-dropzone .resume-upload-mark {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  margin-bottom: 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-inset);
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 20px;
-  font-weight: 600;
-}
 .resume-selection,
 .resume-last-import {
   display: flex;

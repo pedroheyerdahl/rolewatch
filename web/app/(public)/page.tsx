@@ -64,7 +64,7 @@ export default async function Landing({
   const matchesDestination = requestingInvite
     ? withInviteSource(inviteRequestPath, source)
     : destination === '/sign-in'
-      ? registrationPath
+      ? '/onboarding'
       : destination;
   const matchesLabel = requestingInvite ? 'Request an invite' : 'Find my matches';
   return (

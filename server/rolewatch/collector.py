@@ -69,7 +69,7 @@ def collect_boards(checks, collect_board, *, check_cancelled=None):
             yield source, round((monotonic() - started) * 1000), postings, failure
 
 
-def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=()) -> list[dict]:
+def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, known_keys=(), timeout=None) -> list[dict]:
     """Fetch one ATS board and return its listed postings, normalized."""
     kind = source.get("kind")
     source = {**source, "url": validate_source(kind, source.get("url"))}
@@ -128,7 +128,8 @@ def collect(source: dict, *, exact_urls=(), known_urls=(), skip_titles=None, kno
             raise PartialBoardRead(postings, error, closed_requisitions=closed)
         return postings
 
-    payload = source_http.fetch_json(f"{source['url']}?{adapter.route[2]}")
+    options = {"timeout": timeout, "max_bytes": 8_000_000} if timeout is not None else {}
+    payload = source_http.fetch_json(f"{source['url']}?{adapter.route[2]}", **options)
     if adapter.list_rows:
         jobs = adapter.list_rows(payload)
     else:

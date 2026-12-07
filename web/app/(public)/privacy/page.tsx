@@ -45,8 +45,13 @@ export default function Privacy() {
         <h2 id="privacy-search">Résumé import and AI search</h2>
         <p>
           When you import a résumé, Rolewatch extracts its text and sends it to OpenAI to draft your
-          profile. This can include contact details in the file. You can review and edit the draft
-          before saving it. You can also enter your profile yourself.
+          profile. This can include contact details in the file. In Profile, you can review and edit
+          the draft before saving it, or enter your experience yourself.
+        </p>
+        <p>
+          If you search before signing up, Rolewatch temporarily keeps your extracted profile and
+          search results so you can open them after signup. Unclaimed previews expire after 24
+          hours.
         </p>
         <p>
           Rolewatch sends relevant profile and search information to OpenAI to suggest search

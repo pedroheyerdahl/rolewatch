@@ -28,18 +28,17 @@ export async function completeSignIn(
       { accessToken, refreshToken, user, impersonator, authenticationMethod },
       callback.href,
     );
-    if (!existingOnly && process.env.UMAMI_WEBSITE_ID) {
-      const result = await admission.json().catch(() => null);
-      if (result?.open_signup_completed === true) {
-        (await cookies()).set(signupCompletedCookie, '1', {
-          path: '/',
-          maxAge: 300,
-          sameSite: 'lax',
-          secure: callback.protocol === 'https:',
-        });
-      }
+    const result = existingOnly ? null : await admission.json().catch(() => null);
+    const openSignupCompleted = result?.open_signup_completed === true;
+    if (openSignupCompleted && process.env.UMAMI_WEBSITE_ID) {
+      (await cookies()).set(signupCompletedCookie, '1', {
+        path: '/',
+        maxAge: 300,
+        sameSite: 'lax',
+        secure: callback.protocol === 'https:',
+      });
     }
-    return { problem: null };
+    return { problem: null, openSignupCompleted };
   } catch {
     return { problem: 'session' };
   }

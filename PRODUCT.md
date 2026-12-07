@@ -48,11 +48,11 @@ to watch or block.
 Keep the professional Profile, Search preferences, and Schedule in Settings.
 Use the Account menu for appearance and session actions.
 
-Give visitors a clear example of what Rolewatch finds before they sign in.
-Hosted signup is open to verified accounts with shared daily provider limits.
-The operator can require invitations or cap total workspaces. After signing
-in, guide new users through adding experience, confirming their search
-preferences, and running their first search.
+Let visitors choose job titles, residence, work arrangement, and optional pay
+before signup. A résumé can suggest titles for the visitor to confirm. Show
+one verified employer posting before signup and save the same openings and
+preferences to the new inbox. Hosted signup uses verified accounts with
+shared provider limits and can be restricted to invited accounts.
 
 A private pilot admin page shows workspace signup, activity, search outcomes,
 applications, and provider usage. The admin can find, block, and unblock an

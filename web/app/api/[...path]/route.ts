@@ -1,7 +1,8 @@
 import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { NextRequest } from 'next/server';
 import { apiOrigin } from '../../../lib/api-upstream';
-import { pilotEnabled } from '../../../lib/auth-mode';
+import { openSignupEnabled, pilotEnabled } from '../../../lib/auth-mode';
+import { onboardingClientKey } from '../../../lib/onboarding';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -37,7 +38,22 @@ async function proxy(request: NextRequest, context: RouteContext) {
     const upstreamPath = path.map(encodeURIComponent).join('/');
     const destination = `${apiOrigin()}/api/${upstreamPath}${request.nextUrl.search}`;
     const headers = new Headers({ 'x-request-id': requestId });
-    if (pilotEnabled()) {
+    const publicResume =
+      path.length === 2 &&
+      path[0] === 'onboarding' &&
+      path[1] === 'resume' &&
+      request.method === 'POST' &&
+      pilotEnabled() &&
+      openSignupEnabled();
+    if (path[0] === 'onboarding' && !publicResume && path.join('/') !== 'onboarding/dismiss') {
+      status = 404;
+      return Response.json({ detail: 'Not found' }, { status, headers: responseHeaders });
+    }
+    if (publicResume) {
+      route = 'onboarding/resume';
+      headers.set('x-rolewatch-preview-client', onboardingClientKey(request.headers));
+    }
+    if (pilotEnabled() && !publicResume) {
       const session = await withAuth();
       if (!session.user) {
         status = 401;

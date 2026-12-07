@@ -28,6 +28,8 @@ LangGraph screening combines deterministic checks on structured posting facts wi
 
 ## Develop and verify
 
+Run `npm --prefix web run preview:onboarding` and open `http://127.0.0.1:32620` to try the public flow with live employer listings and a local signup fixture. Install the server dependencies with uv first. Résumé autofill uses the regular importer and `OPENAI_API_KEY` from your environment or the repository’s `.env`.
+
 [Local setup and tests](docs/DEVELOPMENT.md) · [Deployment and operations](docs/OPERATIONS.md)
 
 [Publish a guide](docs/GUIDES.md)

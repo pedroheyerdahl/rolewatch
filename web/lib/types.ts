@@ -55,6 +55,7 @@ export type JobDetail = JobRow & {
   hq_source: string | null;
   location_source: string | null;
   has_live_source: boolean;
+  listing_closed?: boolean;
   has_current_assessment: boolean;
   evidence: Evidence[];
   profile_facts: Fact[];
@@ -149,6 +150,14 @@ export type Profile = {
   certifications?: Credential[];
   resume?: { filename: string };
 };
+export const workArrangements = [
+  ['remote', 'Remote'],
+  ['hybrid', 'Hybrid'],
+  ['onsite', 'On-site'],
+] as const;
+
+export type WorkArrangement = (typeof workArrangements)[number][0];
+
 export type SearchPreferencesData = {
   titles: string[];
   skills: string[];
@@ -159,7 +168,7 @@ export type SearchPreferencesData = {
   salary_minimum: number | null;
   salary_target: number | null;
   pay_currency: string | null;
-  work_arrangements: ('remote' | 'hybrid' | 'onsite')[];
+  work_arrangements: WorkArrangement[];
   residence: string | null;
   authorized: string[];
   employer_locations: string[];

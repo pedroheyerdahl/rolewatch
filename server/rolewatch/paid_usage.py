@@ -103,7 +103,12 @@ def reserve_call(provider, maximum_cost: Decimal):
                 FROM rolewatch_control.provider_usage WHERE provider=%s AND day=%s""",
                 (workspace, provider, day)).fetchone()
             seats = max(usage["workspaces"], open_signup_cap() or 1)
-            shared_limit_reached = usage["total"] >= limit
+            anonymous_calls = 0
+            if provider == "openai":
+                anonymous = conn.execute("SELECT calls FROM rolewatch_control.onboarding_resume_usage WHERE day=%s", (day,)).fetchone()
+                if anonymous:
+                    anonymous_calls = anonymous["calls"]
+            shared_limit_reached = usage["total"] + anonymous_calls >= limit
             if shared_limit_reached or usage["workspace_calls"] >= max(1, limit // seats):
                 scope, label = ("shared", "Rolewatch") if shared_limit_reached else ("account", "This workspace")
                 raise PaidUsageLimit(

@@ -1,6 +1,7 @@
 import { getWorkOS } from '@workos-inc/authkit-nextjs';
 import { redirect, notFound } from 'next/navigation';
 import { type NextRequest, NextResponse } from 'next/server';
+import { validAttempt } from '../../../lib/onboarding';
 import {
   authVerifierCookie,
   enabledSocialProviders,
@@ -14,13 +15,15 @@ export async function GET(request: NextRequest) {
   if (!pilotEnabled()) notFound();
   const params = request.nextUrl.searchParams;
   const mode = params.get('mode');
+  const attempt = params.get('attempt');
+  const attemptQuery = validAttempt(attempt) ? `&attempt=${attempt}` : '';
   // Keep the emailed URL stable for existing invites and safe send retries.
   if (mode === 'sign-up') redirect(signupPath('invite'));
   const provider = params.get('provider');
   const social = enabledSocialProviders().find(({ id }) => id === provider);
   if (provider !== null && !social) notFound();
   const signup = signupMode(mode);
-  if (signup && !social) redirect(signupPath(signup));
+  if (signup && !social) redirect(`${signupPath(signup)}${attemptQuery}`);
 
   const callback = pilotCallback();
   const workos = getWorkOS();
@@ -37,7 +40,7 @@ export async function GET(request: NextRequest) {
   const response = NextResponse.redirect(url);
   response.cookies.set({
     ...authVerifierCookie(state, callback),
-    value: codeVerifier,
+    value: JSON.stringify({ codeVerifier, attempt: validAttempt(attempt) ? attempt : undefined }),
     maxAge: 600,
   });
   return response;

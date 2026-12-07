@@ -13,6 +13,7 @@ import {
   type SignupMode,
 } from '../../../lib/auth-mode';
 import { completeSignIn } from '../../../lib/complete-sign-in';
+import { finishOnboarding, validAttempt } from '../../../lib/onboarding';
 
 export type InviteRequestResult = { submitted: true } | { error: string } | null;
 type SignupFields = { firstName: string; lastName: string; email: string };
@@ -78,36 +79,47 @@ export async function submitInviteRequest(
   };
 }
 
-async function signupSession() {
+async function signupSession(attempt: string) {
   const secure = pilotCallback().protocol === 'https:';
   return getIronSession<{ pending?: PendingVerification }>(await cookies(), {
-    cookieName: secure ? '__Host-rolewatch-signup' : 'rolewatch-signup',
+    cookieName: secure ? `__Host-rolewatch-signup-${attempt}` : `rolewatch-signup-${attempt}`,
     password: process.env.WORKOS_COOKIE_PASSWORD ?? '',
     ttl: 600,
     cookieOptions: { httpOnly: true, secure, sameSite: 'lax', path: '/' },
   });
 }
 
-export async function signupVerificationEmail(mode: SignupMode) {
-  const { pending } = await signupSession();
+export async function signupVerificationEmail(mode: SignupMode, attempt: string) {
+  const { pending } = await signupSession(attempt);
   return pending?.mode === mode ? pending.email : undefined;
 }
 
 async function finishSignup(
   mode: SignupMode,
+  attempt: string,
   session: Parameters<typeof completeSignIn>[0],
 ): Promise<never> {
-  const { problem } = await completeSignIn(session, 'confirmed-password');
-  redirect(problem ? `${signupPath(mode)}&problem=${problem}` : '/inbox');
+  const { problem, openSignupCompleted } = await completeSignIn(session, 'confirmed-password');
+  redirect(
+    problem
+      ? `${signupPath(mode)}&problem=${problem}&attempt=${attempt}`
+      : await finishOnboarding(
+          attempt,
+          session.user.id,
+          session.accessToken,
+          openSignupCompleted === true,
+        ),
+  );
 }
 
 export async function startEmailSignup(
   mode: SignupMode,
+  attempt: string,
   _previous: SignupResult,
   formData: FormData,
 ): Promise<SignupResult> {
   'use server';
-  if (!pilotEnabled() || !signupMode(mode)) notFound();
+  if (!pilotEnabled() || !signupMode(mode) || !validAttempt(attempt)) notFound();
   const fields = {
     firstName: String(formData.get('firstName') ?? '')
       .trim()
@@ -184,7 +196,7 @@ export async function startEmailSignup(
         fields,
       };
     }
-    const session = await signupSession();
+    const session = await signupSession(attempt);
     session.pending = {
       mode,
       email: account.email,
@@ -192,19 +204,20 @@ export async function startEmailSignup(
       userId: account.id,
     };
     await session.save();
-    redirect(`${signupPath(mode)}&verify=1`);
+    redirect(`${signupPath(mode)}&verify=1&attempt=${attempt}`);
   }
-  return finishSignup(mode, auth);
+  return finishSignup(mode, attempt, auth);
 }
 
 export async function verifyEmailSignup(
   mode: SignupMode,
+  attempt: string,
   _previous: VerificationResult,
   formData: FormData,
 ): Promise<VerificationResult> {
   'use server';
-  if (!pilotEnabled() || !signupMode(mode)) notFound();
-  const session = await signupSession();
+  if (!pilotEnabled() || !signupMode(mode) || !validAttempt(attempt)) notFound();
+  const session = await signupSession(attempt);
   const { pending } = session;
   if (!pending || pending.mode !== mode) {
     return { error: 'This verification expired. Start signup again to request a new code.' };
@@ -234,5 +247,5 @@ export async function verifyEmailSignup(
     return { error: 'That code is incorrect or expired.' };
   }
   session.destroy();
-  return finishSignup(mode, auth);
+  return finishSignup(mode, attempt, auth);
 }

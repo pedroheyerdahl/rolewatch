@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
 from .telemetry import EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, context, event, stage
-from . import application_stats, resume, screening_runs
+from . import application_stats, onboarding, resume, screening_runs
 from .auth import EXISTING_SESSION_PATH, authenticated_workspace, is_admin, local_workspace_id, workos_config
 from .boards import watchable_board
 from .config import invite_only_enabled, model_configured, open_signup_cap, pilot_enabled, provider_call_limit, validate_pilot_limits
@@ -37,7 +37,7 @@ from .schedule import SearchSchedule, public_schedule
 from .store import (APPLICATION_STAGES, CLOSED_APPLICATION_STATUSES, PENDING_INVITE_REQUEST, STATUSES, UNDONE_DECISION_EVENTS,
                     ProfileTooLarge, WorkspaceBlocked,
                     add_source, allow_workspace_email, bind_connection_pool, cancel_workspace_invitation, connection_pool,
-                    db, decline_invite_request, digest, enqueue_run, inbox_onboarding, lead_suppression, profile_data,
+                    db, decline_invite_request, digest, enqueue_run, inbox_onboarding, lead_suppression, profile_data, profile_within_limit,
                     record_invite_request, record_status, remove_watched_board, require_database_schema, save_profile,
                     saved_criteria, search_rule,
                     _normalize_invite_email, _pilot_at_capacity)
@@ -347,11 +347,10 @@ REVIEW_AD_JOIN = f"LEFT JOIN ({review_ads()}) review_ad ON review_ad.id=j.id"
 REVIEW_GROUP_KEY = "COALESCE(review_ad.group_key,j.id)"
 REVIEW_GROUP_VISIBLE = "review_ad.in_review IS DISTINCT FROM false"
 
-POSTING_STATUS = f"""CASE WHEN j.status=ANY({sql.Literal(list(APPLICATION_STAGES)).as_string()}) THEN
-    CASE WHEN EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
-          AND NOT EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND (s.on_board OR s.last_check_present IS TRUE))
-         THEN CASE WHEN j.status='Submitted' THEN 'Closed' ELSE 'Posting closed' END
-    END
+LISTING_CLOSED = """EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
+    AND NOT EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND (s.on_board OR s.last_check_present IS TRUE))"""
+POSTING_STATUS = f"""CASE WHEN j.status=ANY({sql.Literal(list(APPLICATION_STAGES)).as_string()}) AND ({LISTING_CLOSED})
+    THEN CASE WHEN j.status='Submitted' THEN 'Closed' ELSE 'Posting closed' END
 END"""
 
 JOB_CARD_COLUMNS = f"""
@@ -552,6 +551,7 @@ def job_detail(conn, job_id):
                    a.result#>>'{{employer_evidence,quote}}' AS hq_evidence,
                    a.result#>>'{{employer_evidence,source_url}}' AS hq_source, j.restore_override AS restored_screening,
                    EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.on_board) AS has_live_source,
+                   ({LISTING_CLOSED}) AS listing_closed,
                    (current_assessment.version IS NOT NULL) AS has_current_assessment,
                    {LOCATION_SCOPE} AS location_scope, work_location.source_url AS location_source,
                    COALESCE(work_location.evidence, j.posting->>'location_evidence', j.posting->>'location') AS location_evidence,
@@ -1372,11 +1372,10 @@ def preview_resume(text: str, filename: str):
     return resume.preview(current, text, filename)
 
 
-@app.post("/api/profile/resume/preview")
-async def create_resume_preview(request: Request):
+async def read_resume_upload(request: Request):
     content_type = request.headers.get("content-type", "").split(";")[0]
-    docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    if content_type not in ("application/pdf", docx, "text/plain"):
+    extension = resume.RESUME_EXTENSIONS.get(content_type)
+    if not extension:
         request.state.reason = "unsupported_content_type"
         raise HTTPException(415, "Choose a PDF, DOCX, or TXT file.")
     body = bytearray()
@@ -1385,21 +1384,18 @@ async def create_resume_preview(request: Request):
             request.state.reason = "resume_too_large"
             raise HTTPException(413, "Choose a résumé file that is 5 MB or smaller.")
         body.extend(chunk)
-    phase = "parse"
     try:
-        if content_type == "application/pdf":
-            text = await run_in_threadpool(resume.pdf_text, bytes(body))
-            filename = unquote(request.headers.get("x-resume-name", "Résumé.pdf"))
-        elif content_type == docx:
-            text = await run_in_threadpool(resume.docx_text, bytes(body))
-            filename = unquote(request.headers.get("x-resume-name", "Résumé.docx"))
-        else:
-            try:
-                text = bytes(body).decode("utf-8-sig")
-            except UnicodeDecodeError as exc:
-                raise ValueError("Save the TXT file with UTF-8 encoding and upload it again.") from exc
-            filename = unquote(request.headers.get("x-resume-name", "Résumé.txt"))
-        phase = "preview"
+        text = await run_in_threadpool(resume.extract_text, bytes(body), content_type)
+    except ValueError as exc:
+        request.state.reason = "resume_parse_invalid"
+        raise HTTPException(422, str(exc)) from exc
+    return text, unquote(request.headers.get("x-resume-name", f"Résumé.{extension}"))
+
+
+@app.post("/api/profile/resume/preview")
+async def create_resume_preview(request: Request):
+    text, filename = await read_resume_upload(request)
+    try:
         with stage("resume_preview"):
             draft = await run_in_threadpool(preview_resume, text, filename)
         # Remove this field after pilot users have refreshed or closed their pre-#134 tabs.
@@ -1408,8 +1404,101 @@ async def create_resume_preview(request: Request):
         request.state.reason = "resume_dependency_unavailable"
         raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
-        request.state.reason = "resume_parse_invalid" if phase == "parse" else "resume_invalid"
+        request.state.reason = "resume_invalid"
         raise HTTPException(422, str(exc)) from exc
+
+
+def check_preview_attempt(request: Request, operation: Literal["resume", "search"]):
+    # The private API gets this key from the web service, never from a browser header.
+    with db(control=True) as conn:
+        allowed = onboarding.reserve_preview_attempt(conn, operation, request.headers.get("x-rolewatch-preview-client", ""))
+    if not allowed:
+        request.state.reason = "rate_limited"
+        message = ("Too many résumé uploads from your connection today. You can continue with job titles."
+                   if operation == "resume" else "Too many searches from your connection. Try again later.")
+        raise HTTPException(429, message)
+
+
+@app.post("/api/onboarding/resume")
+async def onboarding_resume(request: Request):
+    if invite_only_enabled() or not model_configured():
+        raise HTTPException(503, "We can’t build a profile from your résumé right now. You can start with your job titles.")
+    await run_in_threadpool(check_preview_attempt, request, "resume")
+    text, filename = await read_resume_upload(request)
+
+    def draft_profile():
+        try:
+            resume.normalized_resume_text(text)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        with db(control=True) as conn:
+            if not onboarding.reserve_resume_preview(conn):
+                raise HTTPException(429, "Résumé import is busy. You can start with your job titles and add a résumé later.")
+        try:
+            draft = resume.preview({"facts": [], "languages": []}, text, filename, anonymous=True)
+        except RuntimeError as exc:
+            raise HTTPException(503, "Couldn’t build your profile. Try again or start with your job titles.") from exc
+        if not any(draft[key] for key in ("skills", "languages", "work_history", "education", "certifications")):
+            raise HTTPException(422, "We couldn’t find experience to use in this résumé. Try another file or start with your job titles.")
+        return draft
+
+    return await run_in_threadpool(draft_profile)
+
+
+class OnboardingSearchRequest(SearchCriteriaRequest):
+    profile_draft: resume.ResumeImport | None = None
+
+
+@app.post("/api/onboarding/search")
+def onboarding_search(request: OnboardingSearchRequest, http_request: Request):
+    if invite_only_enabled():
+        raise HTTPException(404, "Public search is unavailable.")
+    criteria = request.model_dump(exclude={"profile_draft"})
+    if not request.titles or not request.residence:
+        raise HTTPException(422, "Choose at least one job title and your country of residence.")
+    check_preview_attempt(http_request, "search")
+    profile_draft = None
+    profile_skills = ()
+    if request.profile_draft:
+        if request.profile_draft.candidates:
+            raise HTTPException(422, "Open your résumé again to refresh your profile draft.")
+        try:
+            profile_draft = resume.merge({"facts": [], "languages": []}, request.profile_draft,
+                                         datetime.now(timezone.utc).isoformat())
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not profile_within_limit({**profile_draft, "criteria": criteria}):
+            raise HTTPException(422, "This draft is too large to save. You can search with your job titles and import a shorter résumé later.")
+        profile_skills = request.profile_draft.skills or ()
+    try:
+        postings = onboarding.search_openings(criteria, onboarding.public_openings(), profile_skills=profile_skills)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if not postings:
+        return {"search_id": None, "opening": None}
+    with db(control=True) as conn:
+        identifier = onboarding.save_results(conn, request.model_dump(exclude_unset=True, exclude={"profile_draft"}),
+                                             postings, profile_draft)
+    if identifier is None:
+        raise HTTPException(429, "The public search is busy. Try again shortly.")
+    return {"search_id": identifier, "opening": onboarding.card(postings[0], criteria, profile_skills=profile_skills)}
+
+
+@app.put("/api/onboarding/search/{search_id}")
+def claim_onboarding_search(search_id: UUID, import_profile: bool = True):
+    with db() as conn:
+        snapshot = onboarding.claim_snapshot(conn, search_id)
+    if snapshot is None:
+        raise HTTPException(404, "This search has expired.")
+    if snapshot["claimed_by"]:
+        return {"opening_id": snapshot["opening_id"]}
+    postings = snapshot["postings"] if import_profile else snapshot["postings"][:1]
+    sightings = list(onboarding.recheck_preview_postings(postings, snapshot["created_at"]))
+    with db() as conn:
+        result = onboarding.claim_results(conn, search_id, sightings, import_profile=import_profile)
+    if result is None:
+        raise HTTPException(404, "This search has expired.")
+    return result
 
 
 @app.put("/api/profile/resume")

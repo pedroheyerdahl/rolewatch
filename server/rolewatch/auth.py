@@ -8,7 +8,7 @@ from fastapi import HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from psycopg import Error as DatabaseError
 
-from .config import LOCAL_WORKSPACE_ID, admin_subject, pilot_enabled
+from .config import LOCAL_WORKSPACE_ID, admin_subject, invite_only_enabled, pilot_enabled
 from .store import (
     SignupCapacityReached, WorkspaceBlocked, WorkspaceNotFound, bind_workspace, provision_workspace,
     record_workspace_activity, workspace_id_for_subject,
@@ -86,8 +86,12 @@ async def authenticated_workspace(request: Request):
             yield
         return
     if (request.method, request.url.path) in {
-        ("GET", "/api/health"), ("POST", "/internal/invite-requests"),
+        ("GET", "/api/health"), ("GET", "/api/countries"), ("POST", "/internal/invite-requests"),
     }:
+        yield
+        return
+    if (request.method == "POST" and request.url.path in {"/api/onboarding/search", "/api/onboarding/resume"}
+            and not invite_only_enabled()):
         yield
         return
     try:

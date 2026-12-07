@@ -35,7 +35,9 @@ The web container admits up to 16 concurrent résumé previews, with at most fou
 per client and a 20-second upload idle timeout. Railway's public HTTP edge
 supplies `X-Real-IP` and imposes a five-minute total upload deadline. Keep
 direct access to the web container on Railway's private network limited to
-trusted services. [Railway public networking limits](https://docs.railway.com/networking/public-networking/specs-and-limits)
+trusted services. Keep FastAPI on the private network. Onboarding's per-client
+limits use a keyed digest of the edge address that the web service sends to
+FastAPI. [Railway public networking limits](https://docs.railway.com/networking/public-networking/specs-and-limits)
 
 Register the web service's HTTPS `/auth/callback` URL in WorkOS and use it as `ROLEWATCH_AUTH_CALLBACK_URL`. Include `email` and `email_verified` in the WorkOS JWT template. [.env.example](../.env.example) points to the issuer and JWKS discovery URL.
 
@@ -79,6 +81,15 @@ Verified accounts can sign up by default. To require an invitation, set
 to `false` or remove it on all three services to reopen signup.
 People who already joined can sign in in either mode. **Pilot Admin** shows the
 current mode under **Workspaces**.
+
+In open signup, **Find my matches** looks for verified listings on public
+employer feeds. Onboarding résumé extraction uses an anonymous share of the
+configured OpenAI limit and has a ceiling of 20 calls per UTC day. Each client
+can attempt three résumé uploads per UTC day and twelve preview searches per
+UTC hour. Search previews expire after one day, and the worker clears expired
+previews and their résumé drafts during its periodic maintenance. After
+verification, Rolewatch moves the draft into the new profile and adds the
+postings to the inbox, where regular screening continues.
 
 Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
 operator's immutable WorkOS user ID (`user_…`). Sign in to a registered workspace

@@ -175,6 +175,21 @@ test(
   },
 );
 
+test('a saved onboarding brief is ready to search without a résumé', async ({ page }) => {
+  await mockLatestRun(page, () => ({
+    ...runSummary(false),
+    latest_search: null,
+    onboarding: { brief_saved: true, has_evidence: false, search_completed: false, hidden: false },
+  }));
+  await page.goto('/inbox');
+  const checklist = page.getByRole('region', { name: 'Find your first roles' });
+  await expect(checklist.getByRole('button', { name: 'Run first search' })).toBeEnabled();
+  await expect(checklist.getByRole('link', { name: 'Add experience' })).toHaveAttribute(
+    'href',
+    '/settings',
+  );
+});
+
 test('opens controls for a paused first search from the empty inbox', async ({ page }) => {
   const summary = runSummary(true);
   const run = {

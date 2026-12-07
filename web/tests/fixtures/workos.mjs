@@ -1,7 +1,10 @@
+import { spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { json, text } from 'node:stream/consumers';
+import { buffer, json, text } from 'node:stream/consumers';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 
 const user = {
   id: 'user_fixture',
@@ -35,6 +38,16 @@ const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'browser-test', alg: 
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const sessions = new Map();
 const workspaceOwners = new Set([user.id]);
+const searchBriefs = new Map();
+const profiles = new Map();
+const previewSearches = new Map();
+const previewJobs = new Map();
+const onboardingPreview = process.env.ROLEWATCH_ONBOARDING_PREVIEW === '1';
+const countryNames = onboardingPreview
+  ? JSON.parse(
+      readFileSync(new URL('../../../server/rolewatch/countries.json', import.meta.url), 'utf8'),
+    ).names
+  : { BR: 'Brazil', US: 'United States' };
 const invitations = new Map();
 const requests = new Map();
 const accounts = new Map([[user.email, { user, resendRequests: 0 }]]);
@@ -51,6 +64,52 @@ const providerNames = new Map([
 
 function sendJson(response, body, status = 200) {
   return response.writeHead(status).end(JSON.stringify(body));
+}
+
+function previewData(request) {
+  return new Promise((resolve, reject) => {
+    const envFile = new URL('../../../.env', import.meta.url);
+    const envArgs =
+      request.action === 'resume' && existsSync(envFile)
+        ? ['--env-file', fileURLToPath(envFile)]
+        : [];
+    const child = spawn(
+      'uv',
+      [
+        'run',
+        '--locked',
+        ...envArgs,
+        '--python',
+        '3.12',
+        '--directory',
+        '../server',
+        'python',
+        '-m',
+        'tests.onboarding_preview',
+      ],
+      {
+        stdio: ['pipe', 'pipe', 'ignore'],
+      },
+    );
+    let output = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => {
+      output += chunk;
+    });
+    child.stdin.on('error', reject);
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error('Couldn’t load live onboarding data'));
+        return;
+      }
+      try {
+        resolve(JSON.parse(output));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    child.stdin.end(JSON.stringify(request));
+  });
 }
 
 function normalizeEmail(email) {
@@ -140,6 +199,76 @@ function previewSignIn(response, url, provider, { verification = false, invalid 
 createServer(async (request, response) => {
   response.setHeader('Content-Type', 'application/json');
   const url = new URL(request.url, 'http://localhost');
+  if (request.method === 'POST' && url.pathname === '/api/onboarding/search') {
+    const { profile_draft, ...criteria } = await json(request);
+    try {
+      const posting = {
+        key: 'fixture:data-engineer',
+        title: 'Data Engineer',
+        company: 'Test Employer',
+        location: 'Brazil',
+        workplace: 'remote',
+        salary: 'Not disclosed',
+        url: 'https://job-boards.greenhouse.io/wikimedia/jobs/8346045',
+        description: 'Build data platforms.',
+      };
+      const { postings, opening } = onboardingPreview
+        ? await previewData({ action: 'search', criteria, skills: profile_draft?.skills ?? [] })
+        : {
+            postings: [posting],
+            opening: { ...posting, matched_title: posting.title, matched_skills: [] },
+          };
+      if (!postings.length) return sendJson(response, { search_id: null, opening: null });
+      const search_id = randomUUID();
+      previewSearches.set(search_id, { criteria, postings, profileDraft: profile_draft });
+      return sendJson(response, { search_id, opening });
+    } catch {
+      return sendJson(response, { detail: 'Employer boards couldn’t load.' }, 503);
+    }
+  }
+  if (request.method === 'POST' && url.pathname === '/api/onboarding/resume') {
+    const content = await buffer(request);
+    if (content.length > 5 * 1024 * 1024)
+      return sendJson(response, { detail: 'Choose a résumé up to 5 MB.' }, 413);
+    try {
+      const filename = decodeURIComponent(request.headers['x-resume-name'] ?? 'Résumé');
+      const profile = onboardingPreview
+        ? await previewData({
+            action: 'resume',
+            type: request.headers['content-type'],
+            content: content.toString('base64'),
+            filename,
+          })
+        : {
+            filename,
+            skills: ['Python'],
+            languages: ['English'],
+            work_history: [
+              {
+                id: 'data-engineer',
+                title: 'Data Engineer',
+                company: 'Test Employer',
+                period: '',
+                responsibilities: [],
+              },
+              { id: 'missing-title', title: '', company: 'Earlier Employer', responsibilities: [] },
+            ],
+            education: [
+              { id: 'education', name: 'Computer Science', organization: '', period: '' },
+            ],
+            certifications: [
+              { id: 'certification', name: 'Cloud Practitioner', organization: '', period: '' },
+            ],
+          };
+      return sendJson(response, profile, profile.status ?? 200);
+    } catch {
+      return sendJson(
+        response,
+        { detail: 'Résumé autofill is temporarily unavailable. Try again in a moment.' },
+        503,
+      );
+    }
+  }
   if (url.pathname === '/user_management/authorize') {
     const params = url.searchParams;
     const callback = new URL(process.env.ROLEWATCH_AUTH_CALLBACK_URL);
@@ -171,6 +300,13 @@ createServer(async (request, response) => {
       signedInUser = account.user;
     } else if (verification) {
       signedInUser = { ...user, id: 'user_google', email: 'google@example.test' };
+    } else if (onboardingPreview && params.get('state')?.startsWith('rolewatch.social.register.')) {
+      signedInUser = createAccount(
+        `preview-${randomUUID()}@example.test`,
+        'Preview',
+        'Candidate',
+        true,
+      ).user;
     }
     const needsVerification = provider === 'GoogleOAuth' && googleChallenge;
     const code = randomUUID();
@@ -265,7 +401,105 @@ createServer(async (request, response) => {
       requests.set(email, { email, source, requested_at: new Date().toISOString() });
     return response.writeHead(201).end(JSON.stringify({ ok: true }));
   }
+  if (request.method === 'GET' && url.pathname === '/api/countries') {
+    return sendJson(response, { countries: countryNames });
+  }
   const authenticated = sessions.get(request.headers.authorization);
+  if (
+    authenticated &&
+    request.method === 'PUT' &&
+    url.pathname.startsWith('/api/onboarding/search/')
+  ) {
+    const matched = previewSearches.get(url.pathname.split('/').at(-1));
+    if (!matched || (matched.owner && matched.owner !== authenticated.id))
+      return sendJson(response, {}, 404);
+    if (!matched.owner) {
+      matched.owner = authenticated.id;
+      if (url.searchParams.get('import_profile') !== 'false')
+        searchBriefs.set(authenticated.id, matched.criteria);
+      if (matched.profileDraft && url.searchParams.get('import_profile') !== 'false') {
+        const { filename, skills, languages, work_history, education, certifications } =
+          matched.profileDraft;
+        profiles.set(authenticated.id, {
+          facts: skills.map((skill, index) => ({ id: `skill-${index}`, text: `Skill: ${skill}` })),
+          languages,
+          work_history,
+          education,
+          certifications,
+          resume: { filename },
+        });
+        delete matched.profileDraft;
+      }
+      matched.jobs = matched.postings.map((posting) => ({
+        id: createHash('sha256').update(posting.key).digest('hex').slice(0, 24),
+        title: posting.title,
+        company: posting.company,
+        location: posting.location,
+        salary: posting.salary,
+        posting_url: posting.url,
+        description: posting.description,
+        version: 'onboarding-fixture',
+        status: 'Not applied yet',
+        posting_status: null,
+        outcome: 'queued',
+        reason: '',
+        evidence: [],
+        profile_facts: [],
+        uncertainties: [],
+        has_live_source: true,
+        has_current_assessment: true,
+      }));
+      previewJobs.set(authenticated.id, matched.jobs);
+    }
+    return sendJson(response, { opening_id: matched.jobs[0]?.id ?? null });
+  }
+  if (authenticated && request.method === 'GET' && previewJobs.has(authenticated.id)) {
+    const jobs = previewJobs.get(authenticated.id);
+    const job = jobs.find((item) => url.pathname === `/api/jobs/${item.id}`);
+    if (job) return sendJson(response, job);
+    if (url.pathname === '/api/jobs' || url.pathname === '/api/jobs/browse')
+      return sendJson(response, { jobs, has_more: false, inbox_revision: '1' });
+    if (url.pathname === '/api/jobs/metadata')
+      return sendJson(response, {
+        total: jobs.length,
+        facets: { title: [], place: [], status: [] },
+        totals: { review: jobs.length },
+      });
+    if (url.pathname === '/api/runs/latest')
+      return sendJson(response, {
+        latest: null,
+        active_run_id: null,
+        watching: false,
+        polling: false,
+        inbox_revision: '1',
+        onboarding: {
+          brief_saved: true,
+          has_evidence: profiles.has(authenticated.id),
+          search_completed: true,
+          hidden: true,
+        },
+      });
+    if (url.pathname === '/api/session/access') return sendJson(response, { is_admin: false });
+  }
+  if (authenticated && url.pathname === '/api/criteria') {
+    if (request.method === 'PUT') {
+      const brief = await json(request);
+      if (url.searchParams.get('initialize') === 'true' && searchBriefs.has(authenticated.id)) {
+        return sendJson(response, searchBriefs.get(authenticated.id));
+      }
+      searchBriefs.set(authenticated.id, brief);
+      return sendJson(response, brief);
+    }
+    if (request.method === 'GET') {
+      return sendJson(
+        response,
+        searchBriefs.get(authenticated.id) ?? { residence: null, skills: [] },
+      );
+    }
+  }
+  if (authenticated && request.method === 'GET' && url.pathname === '/api/profile') {
+    return sendJson(response, profiles.get(authenticated.id) ?? { facts: [], languages: [] });
+  }
   const existingOnly = url.pathname === '/api/session/existing';
   if (
     authenticated &&

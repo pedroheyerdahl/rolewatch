@@ -12,6 +12,31 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/jobs/metadata?*', (route) => route.fulfill({ json: emptyMetadata }));
 });
 
+test('opens a closed onboarding listing with its description and closure notice', async ({
+  page,
+}) => {
+  const job = {
+    ...pollingJob,
+    id: '1'.repeat(24),
+    listing_closed: true,
+    has_live_source: false,
+    description: 'Build and maintain warehouse pipelines.',
+    posting_url: 'https://example.test/original-opening',
+  };
+  await mockLatestRun(page, () => ({
+    ...runSummary(false),
+    onboarding: { brief_saved: false, has_evidence: false, search_completed: false, hidden: false },
+  }));
+  await mockBrowse(page, () => []);
+  await page.route(`**/api/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
+  await page.goto(`/inbox?opening=${job.id}`);
+  const detail = page.getByRole('complementary', { name: 'Job details' });
+  await expect(detail.getByRole('heading', { name: 'Data Engineer' })).toBeVisible();
+  await expect(detail.getByText('The employer has closed this opening.')).toBeVisible();
+  await expect(detail.getByRole('button', { name: 'Mark applied' })).toHaveCount(0);
+  await expect(detail.getByText(job.description)).toBeVisible();
+});
+
 async function mockJobWithVerdicts(page: Page) {
   const job = {
     ...pollingJob,

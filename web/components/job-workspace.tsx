@@ -140,7 +140,10 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
     viewKey: string;
     id: string;
     cardId?: string;
-  } | null>(null);
+  } | null>(() => {
+    const opening = inInbox ? searchParams.get('opening') : null;
+    return opening && /^[0-9a-f]{24}$/.test(opening) ? { viewKey, id: opening } : null;
+  });
   const activeSelection = selection?.viewKey === viewKey ? selection : null;
   const selectedId = activeSelection?.id;
   const jobList = useRef<HTMLElement>(null);
@@ -585,7 +588,8 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
   const onboarding = runView === 'review' ? runSummary?.onboarding : undefined;
   const needsFirstSearch = onboarding && !onboarding.hidden && !onboarding.search_completed;
   const showFirstSearch = needsFirstSearch && jobs !== null;
-  const firstSearchOwnsInbox = showFirstSearch && jobs?.length === 0 && !filtered;
+  const firstSearchOwnsInbox =
+    showFirstSearch && jobs?.length === 0 && !filtered && !activeSelection;
   const checkingFirstSearch =
     runView === 'review' && !filtered && (!summaryLoaded || (needsFirstSearch && jobs === null));
   const searchUnavailable = !!activeSearch || checkingFirstSearch;
@@ -976,6 +980,7 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
                 title={jobs?.find((job) => job.id === activeSelection.id)?.title}
                 applicationView={applicationView}
                 inInbox={inInbox}
+                openDescription={inInbox && searchParams.get('opening') === activeSelection.id}
                 busy={busy}
                 pendingAction={
                   busy && action?.target === activeSelection.id ? action.jobAction : undefined

@@ -3,7 +3,12 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent } from 'react';
-import { ROLE_LEVEL_LABELS, type RoleLevel, type SearchPreferencesData } from '../lib/types';
+import {
+  workArrangements,
+  ROLE_LEVEL_LABELS,
+  type RoleLevel,
+  type SearchPreferencesData,
+} from '../lib/types';
 import { apiQuery, send } from '../lib/api-client';
 import { CompanySettings } from './company-settings';
 import { PayRange } from './pay-range';
@@ -20,12 +25,6 @@ const employmentTypes = [
   ['internship', 'Internship'],
   ['volunteer', 'Volunteer'],
   ['other', 'Other'],
-] as const;
-
-const workArrangements = [
-  ['remote', 'Remote'],
-  ['hybrid', 'Hybrid'],
-  ['onsite', 'On-site'],
 ] as const;
 
 const languageCodes = [
@@ -182,6 +181,8 @@ export function SearchPreferences({
   const [suggestionPrompt, setSuggestionPrompt] = useState('');
   const [locationSearch, setLocationSearch] = useState('');
   const [showTargetError, setShowTargetError] = useState(false);
+  const hasSearchTarget =
+    terms(criteria?.titles ?? []).length > 0 || terms(criteria?.skills ?? []).length > 0;
 
   const save = useMutation({
     mutationFn: ({
@@ -257,7 +258,7 @@ export function SearchPreferences({
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!busy && !loadingSuggestions) {
-      if (guidedSetup && !terms(criteria.skills).length) {
+      if (guidedSetup && !hasSearchTarget) {
         setShowTargetError(true);
         return;
       }
@@ -689,9 +690,9 @@ export function SearchPreferences({
       >
         {busy ? 'Saving…' : guidedSetup ? 'Save and continue' : 'Save search preferences'}
       </button>
-      {guidedSetup && showTargetError && !terms(criteria.skills).length && (
+      {guidedSetup && showTargetError && !hasSearchTarget && (
         <p className="error" role="alert">
-          Add at least one target responsibility before continuing.
+          Add a job title or target responsibility before continuing.
         </p>
       )}
       {save.error && (

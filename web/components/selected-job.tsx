@@ -115,6 +115,7 @@ export function SelectedJob({
   title,
   inInbox,
   applicationView,
+  openDescription,
   busy,
   pendingAction,
   actionError,
@@ -130,6 +131,7 @@ export function SelectedJob({
   title?: string;
   inInbox: boolean;
   applicationView: boolean;
+  openDescription: boolean;
   busy: boolean;
   pendingAction?: JobAction;
   actionError: string;
@@ -216,6 +218,7 @@ export function SelectedJob({
             job={job}
             inInbox={inInbox}
             applicationView={applicationView}
+            openDescription={openDescription && job.id === id}
             busy={busy}
             pendingAction={pendingAction}
             actionFeedback={actionFeedback}
@@ -238,6 +241,7 @@ function JobPanel({
   job,
   inInbox,
   applicationView,
+  openDescription,
   busy,
   pendingAction,
   actionFeedback,
@@ -251,6 +255,7 @@ function JobPanel({
   job: JobDetail;
   inInbox: boolean;
   applicationView: boolean;
+  openDescription: boolean;
   busy: boolean;
   pendingAction?: JobAction;
   actionFeedback: ReactNode;
@@ -283,9 +288,9 @@ function JobPanel({
   const nextAction = jobNextAction(job);
   const factNames = new Map(job.profile_facts.map((fact) => [fact.id, fact.text]));
   const unacted = job.status === NOT_APPLIED;
-  const inReview = unacted && !job.screened_out;
+  const inReview = unacted && !job.screened_out && !job.listing_closed;
   const evidence = job.evidence.filter((item) => item.fact_ids.some((id) => factNames.has(id)));
-  const needsReview = unacted && job.review_pending;
+  const needsReview = unacted && job.review_pending && !job.listing_closed;
   const canRestore = job.screened_out || job.status === SKIPPED;
   const original = job.restored_screening;
   const roleLevel = job.role_level;
@@ -427,6 +432,9 @@ function JobPanel({
         </WorkspaceDialog>
       )}
       <h2>{job.title}</h2>
+      {job.listing_closed && !job.posting_status && (
+        <p className="uncertain">The employer has closed this opening.</p>
+      )}
       {applicationView && !locationSummarized ? (
         <div className="job-detail-meta">
           <JobDate job={job} />
@@ -497,12 +505,17 @@ function JobPanel({
         )}
         {job.posting_url && (
           <a
-            className={canRestore || applicationView ? 'button-link quiet' : 'button-link'}
+            className={
+              canRestore || applicationView || job.listing_closed
+                ? 'button-link quiet'
+                : 'button-link'
+            }
             href={job.posting_url}
             target="_blank"
             rel="noreferrer"
           >
-            View job post <WorkspaceIcon name="externalLink" />
+            {job.listing_closed && !job.posting_status ? 'View original posting' : 'View job post'}{' '}
+            <WorkspaceIcon name="externalLink" />
             <span className="sr-only"> (opens in a new tab)</span>
           </a>
         )}
@@ -708,7 +721,7 @@ function JobPanel({
         </details>
       )}
       {job.description && (
-        <details className="posting">
+        <details className="posting" open={openDescription || undefined}>
           <summary>Full job description</summary>
           <p className="description">{job.description}</p>
         </details>

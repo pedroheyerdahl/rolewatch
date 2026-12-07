@@ -6,8 +6,9 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
-from rolewatch import auth, worker
+from rolewatch import api, auth, worker
 from rolewatch.config import validate_pilot_limits
 
 
@@ -18,6 +19,23 @@ def test_railway_requires_workos_mode(monkeypatch):
         auth.local_workspace_id()
     monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
     assert auth.local_workspace_id() is None
+
+
+def test_onboarding_country_catalog_is_public_but_search_preferences_are_private(monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    client = TestClient(api.app)
+    assert client.get("/api/countries").json()["countries"]["BR"] == "Brazil"
+    assert client.get("/api/criteria").status_code == 401
+
+
+def test_open_signup_preview_cannot_claim_results_anonymously(monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_AUTH_MODE", "workos")
+    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "false")
+    client = TestClient(api.app)
+    assert client.post("/api/onboarding/search", json={}).status_code == 422
+    assert client.put("/api/onboarding/search/00000000-0000-0000-0000-000000000001").status_code == 401
+    monkeypatch.setenv("ROLEWATCH_INVITE_ONLY", "true")
+    assert client.post("/api/onboarding/search", json={}).status_code == 401
 
 
 @pytest.mark.parametrize(("invite_only", "cap", "missing_limit"), [

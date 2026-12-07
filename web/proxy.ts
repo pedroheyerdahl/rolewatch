@@ -46,7 +46,7 @@ export async function proxy(request: NextRequest) {
   const { session, headers } = await authkit(request, { redirectUri: callback.href });
   // API routes return their own 401 and use the verified session forwarded here.
   const pageNeedsSignIn =
-    !path.startsWith('/api/') && path !== '/' && path !== '/sign-in' && path !== '/auth/start';
+    !path.startsWith('/api/') && !['/', '/sign-in', '/auth/start', '/onboarding'].includes(path);
   const response = handleAuthkitProxy(
     request,
     headers,

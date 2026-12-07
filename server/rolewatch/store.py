@@ -24,13 +24,13 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import criteria_from, screening_criteria, search_setup_error
-from .migrations import consolidate, run_steps
+from .migrations import consolidate, onboarding, run_steps
 from .queues import COMPANY_NAME_KEY_SQL
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
 POLICY = "2026-12-remote-posting-locations"
-MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate))
+MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, onboarding.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 WORKER_OWNERSHIP_LOCK = 111918
 JOB_IDENTITY_LOCK = 111921
@@ -1025,12 +1025,16 @@ def lock_board_for_write(conn, run_id, board_id, *, allow_unregistered=False):
     return allow_unregistered if board is None else board["watched"]
 
 
-def record_presence(conn, source_id: str, job_ids: list[str]):
+def record_presence(conn, source_id: str, job_ids: list[str], *, seen_at=None, rechecked=False):
     with conn.cursor() as cursor:
         cursor.executemany(
-            """INSERT INTO job_sources(job_id,source_id,last_check_present) VALUES (%s,%s,true)
-               ON CONFLICT (workspace_id,job_id,source_id) DO UPDATE SET on_board=true,last_seen_at=now(),last_check_present=true""",
-            [(job_id, source_id) for job_id in job_ids],
+            """INSERT INTO job_sources(job_id,source_id,last_seen_at,last_check_present)
+               VALUES (%s,%s,COALESCE(%s,now()),true)
+               ON CONFLICT (workspace_id,job_id,source_id) DO UPDATE SET on_board=true,last_check_present=true,
+                   last_seen_at=GREATEST(job_sources.last_seen_at,excluded.last_seen_at)
+               WHERE %s OR (excluded.last_seen_at>job_sources.last_seen_at
+                            AND (job_sources.last_check_present IS NOT FALSE OR %s))""",
+            [(job_id, source_id, seen_at, seen_at is None, rechecked) for job_id in job_ids],
         )
 
 

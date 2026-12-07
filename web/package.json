@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev -H 0.0.0.0",
+    "preview:onboarding": "node tests/fixtures/onboarding-preview.mjs",
     "build": "next build",
     "start": "next start -H 0.0.0.0",
     "test": "playwright test",

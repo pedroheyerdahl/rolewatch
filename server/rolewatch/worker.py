@@ -17,7 +17,7 @@ from psycopg import Error as DatabaseError
 from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
-from . import screening_runs
+from . import onboarding, screening_runs
 from .boards import is_jobgether_repost_board
 from .collector import PartialBoardRead, collect, collect_boards, enrich_greenhouse_pay
 from .config import SEARCH_MODEL, admin_subject, model_configured, pilot_enabled, validate_pilot_limits
@@ -541,6 +541,8 @@ class WorkspaceDispatcher:
             return tuple(self.active.values())
 
         with db(control=True) as conn:
+            if check_schedules:
+                onboarding.expire_previews(conn)
             workspace_ids = {row["id"] for row in conn.execute("""
                 SELECT id
                 FROM rolewatch_control.workspaces

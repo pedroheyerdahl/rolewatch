@@ -101,7 +101,7 @@
 .entry-form:not(.signup-form) > button {
   justify-self: start;
 }
-.entry-form label {
+.entry-form label:not(.resume-dropzone) {
   display: grid;
   gap: 5px;
   font-size: var(--text-control);

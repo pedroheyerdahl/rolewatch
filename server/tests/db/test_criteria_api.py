@@ -176,7 +176,7 @@ def test_api_keeps_criteria_and_experience_separate(conn, api_client, resume_mod
     assert saved["languages"] == ["english"] and saved["resume"] == first["resume"]
     assert conn.execute("SELECT id FROM runs").fetchall() == [{"id": previous_run}]
     assert api_client.get("/api/criteria").json() == criteria
-    assert api_client.put("/api/criteria", json={**criteria, "skills": []}).status_code == 422
+    assert api_client.put("/api/criteria", json={**criteria, "skills": [], "titles": []}).status_code == 422
     duplicate = {"facts": [first["facts"][0]] * 2, "languages": []}
     assert api_client.put("/api/profile", json=duplicate).status_code == 422
     credential = {"id": "cert-example", "name": "Cloud Architecture", "organization": "Example Institute"}
