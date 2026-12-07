@@ -86,6 +86,7 @@ def test_comparison_counts_only_pairs_with_two_results():
     ({"input_digest": "different"}, "input_changed"),
     ({"input_digest": None}, "input_unverified"),
     ({"label": "skip"}, "label_changed"),
+    ({"quality": True}, "quality_membership_changed"),
 ])
 def test_comparison_requires_matching_inputs_and_label(changes, status):
     row = {"version": "v1", "label": "consider", "original_queue": "inbox", "current": "strong",
@@ -538,100 +539,72 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     assert dispatched == [True]
 
 
-def test_frozen_sample_pairs_both_cohorts_without_treating_decisions_as_labels(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("status", "unavailable", "mode", "insufficient"), [
+    ("baseline_unavailable", 1, "cache", False),
+    ("candidate_unavailable", 2, "cache", True),
+    ("input_changed", 1, "cache", True),
+    ("baseline_unavailable", 1, "replay", True),
+])
+def test_traffic_coverage_allows_only_execution_failures_up_to_ten_percent(status, unavailable, mode, insufficient):
+    report = {"header": {"split": ["traffic"], "mode": mode},
+              "coverage": {"total": 10, "completed": 10},
+              "comparison": {"summary": {
+                  "case_count": 10, "unavailable": unavailable, "by_status": {status: unavailable},
+              }}}
+    assert scorecard.insufficient_coverage(report) is insufficient
+
+
+def test_frozen_sample_pairs_both_cohorts_after_a_baseline_timeout(tmp_path, monkeypatch):
     sample = tmp_path / "sample"
     sample.mkdir()
-    cases = [
-        {"id": f"job-{n}", "employer": "example", "result": {"outcome": "plausible"},
-         "input": {"posting": {"title": "Engineer", "description": DUTY}, "profile": DEMO_PROFILE,
-                   "review_fingerprint": "saved"},
-         "traffic": True, "quality": n == 0, "replayable": True,
-         "user_decision": {"action": "skip", "reason": "schedule"}}
-        for n in range(2)
-    ]
+    envelope = {"posting": {"description": DUTY}, "profile": DEMO_PROFILE, "review_fingerprint": "saved"}
+    cases = [{"id": str(n), "employer": "example", "result": None, "input": envelope,
+              "traffic": True, "quality": n == 1, "replayable": True, "user_decision": {"action": "skip"}}
+             for n in range(20)]
+    cases[-1].update(input=None, replayable=False)
     (sample / "sample.json").write_text(json.dumps({
         "version": "screening-sample-v1", "workspace": "00000000-0000-0000-0000-000000000001", "cases": cases,
     }))
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     question = {"experience": "Operating Flink", "quote": DUTY, "fact_id": "flink"}
-    include_question = True
+    baseline, candidate, markdown, evidence = (tmp_path / name for name in (
+        "baseline.json", "candidate.json", "candidate.md", "evidence.json",
+    ))
+    evidence.write_text(json.dumps({
+        "adjudicated_quality": dict(case_count=1, primary_before=0, primary_after=0, secondary_before=0, secondary_after=0),
+        "feature_review_complete": True, "challenge_complete": True,
+        "lost_warranted_questions": [], "lost_supported_recommendations": [],
+        "traffic_cost_before": 1, "traffic_cost_after": 0.8, "live_p95_before": 100, "live_p95_after": 95,
+        "live_retained_p95_before": 100, "live_retained_p95_after": 95,
+    }))
 
     def run(case):
-        assert case["input"]["review_fingerprint"] == "saved"
+        assert case["input"] == envelope
         result = graph.result("needs_review", "Test verdict.")
-        if include_question and case["quality"]:
-            result["profile_question"] = question
+        if not baseline.exists():
+            if case["id"] == "0":
+                raise TimeoutError("Synthetic outage.")
+            if case["quality"]:
+                result["profile_question"] = question
         return {"result": result}
 
     monkeypatch.setattr(screening, "run", run)
-    baseline, candidate, markdown = (tmp_path / name for name in ("baseline.json", "candidate.json", "candidate.md"))
     args = ["screening", "--dataset", str(sample), "--max-usd", "0"]
     assert cli.main([*args, "--out", str(baseline)]) == 0
-    include_question = False
-    assert cli.main([*args, "--baseline", str(baseline), "--out", str(candidate), "--markdown", str(markdown)]) == 0
+    assert cli.main([*args, "--baseline", str(baseline), "--promotion-evidence", str(evidence),
+                     "--out", str(candidate), "--markdown", str(markdown)]) == 0
 
-    report = json.loads(candidate.read_text())
-    assert report["header"]["budget"]["max_calls"] is None
-    assert report["comparison"]["summary"]["comparable"] == 2
-    assert json.loads(baseline.read_text())["items"][0]["result"]["profile_question"] == question
-    changed, = report["comparison"]["changed_cases"]
-    assert changed["changed_fields"] == ["result"]
-    assert report["gate"]["verdict"] == "inconclusive"
-    assert [row["quality"] for row in report["items"]] == [True, False]
-    assert all(row["traffic"] and row["expected"] is None and "label" not in row for row in report["items"])
+    before = json.loads(baseline.read_text())
+    after = json.loads(candidate.read_text())
+    assert after["header"]["budget"]["max_calls"] is None
+    assert after["coverage"]["completed"] == 19
+    assert after["comparison"]["summary"]["comparable"] == 18
+    assert after["items"][-1]["status"] == "input_unavailable"
+    assert after["gate"]["verdict"] == "pass"
+    assert before["items"][1]["result"]["profile_question"] == question
+    assert {row["version"]: row["changed_fields"] for row in after["comparison"]["changed_cases"]} == {
+        "0": [], "1": ["result"], "19": [],
+    }
+    assert after["items"][1]["quality"]
+    assert all(row["traffic"] and row["expected"] is None and "label" not in row for row in after["items"])
     assert "Quality subset 1/1 completed" in markdown.read_text()
-
-
-@pytest.mark.parametrize(("timeouts", "different_input", "exit_code", "verdict"), [
-    (1, False, 0, "pass"),
-    (2, False, 2, "inconclusive"),
-    (1, True, 2, "inconclusive"),
-])
-def test_sample_runs_candidate_after_a_baseline_failure_and_checks_pair_coverage(
-        tmp_path, monkeypatch, timeouts, different_input, exit_code, verdict):
-    sample = tmp_path / "sample"
-    sample.mkdir()
-    cases = [
-        {"id": str(n), "employer": "example", "result": None,
-         "input": {"posting": {"description": DUTY}, "profile": DEMO_PROFILE},
-         "traffic": True, "quality": n < 3, "replayable": True}
-        for n in range(10)
-    ]
-    path = sample / "sample.json"
-    dataset = {"version": "screening-sample-v1", "workspace": "00000000-0000-0000-0000-000000000001", "cases": cases}
-    path.write_text(json.dumps(dataset))
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
-    monkeypatch.delenv("EXA_API_KEY", raising=False)
-    running_candidate = False
-    seen = []
-
-    def run(case):
-        if running_candidate:
-            seen.append(case["id"])
-        elif int(case["id"]) < timeouts:
-            raise TimeoutError("Synthetic outage.")
-        return {"result": graph.result("strong", "Test verdict.")}
-
-    monkeypatch.setattr(screening, "run", run)
-    baseline, candidate, adjudicated = (tmp_path / name for name in ("baseline.json", "candidate.json", "evidence.json"))
-    adjudicated.write_text(json.dumps({
-        "adjudicated_quality": {"case_count": 2, "primary_before": 0, "primary_after": 0,
-                                "secondary_before": 0, "secondary_after": 0},
-        "feature_review_complete": True, "challenge_complete": True,
-        "lost_warranted_questions": [], "lost_supported_recommendations": [],
-        "traffic_cost_before": 1, "traffic_cost_after": 0.8,
-        "live_p95_before": 100, "live_p95_after": 95,
-        "live_retained_p95_before": 100, "live_retained_p95_after": 95,
-    }))
-    args = ["screening", "--dataset", str(sample), "--max-usd", "0"]
-    assert cli.main([*args, "--out", str(baseline)]) == (2 if timeouts > 1 else 0)
-    if different_input:
-        cases[0]["input"]["posting"]["description"] = "A different input."
-        path.write_text(json.dumps(dataset))
-    running_candidate = True
-    assert cli.main([*args, "--baseline", str(baseline), "--promotion-evidence", str(adjudicated),
-                     "--out", str(candidate)]) == exit_code
-    assert len(seen) == (9 if different_input else 10)
-    report = json.loads(candidate.read_text())
-    assert report["comparison"]["summary"]["comparable"] == 10 - timeouts
-    assert report["gate"]["verdict"] == verdict

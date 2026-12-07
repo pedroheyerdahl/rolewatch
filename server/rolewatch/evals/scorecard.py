@@ -206,7 +206,8 @@ def quality_summary(summarize, rows):
 def insufficient_coverage(report):
     coverage = report["coverage"]
     comparison = report.get("comparison", {}).get("summary")
-    if report["header"].get("split") != ["traffic"]:
+    header = report["header"]
+    if header.get("split") != ["traffic"] or header.get("mode") == "replay":
         return coverage["completed"] < coverage["total"] or bool(comparison and comparison["unavailable"])
     if comparison is None:
         return (coverage["total"] - coverage["completed"]) * 10 > coverage["total"]

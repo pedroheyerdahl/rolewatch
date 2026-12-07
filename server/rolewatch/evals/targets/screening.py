@@ -66,7 +66,7 @@ def _restore_archived_pay(graph_input, *, saved_profile):
         criteria.get("salary_minimum") or criteria.get("salary_target")
     ):
         profile = {**profile, "criteria": {**criteria, "pay_currency": "USD"}}
-    return {"posting": posting, "profile": profile}
+    return {**graph_input, "posting": posting, "profile": profile}
 
 
 def replay_summary(rows):
@@ -193,40 +193,33 @@ def cases(args):
         providers = ("jev", *providers)
     compiled = graph.build_graph(allow_research=allow_research)
     for row in rows:
-        if sample:
-            yield {**row, "id": row["version"], "profile_is_historical": True, "expected": None,
-                   "panel": None, "steps": steps, "providers": providers, "compiled": compiled,
-                   "workspace": workspace, "policy": POLICY, "route": route, "report_fields": {
-                       "version": row["version"], "current": "unavailable", "traffic": True,
-                       "replayable": row["replayable"], "original_result": decision_evidence(
-                           row["original_result"], include_profile_question=True),
-                   }}
-            continue
         envelope = row["input"]
-        posting = envelope["posting"]
-        yield {**row, "id": row["version"], "input": {
-                   "posting": posting, "profile": profile if profile is not None else envelope["profile"],
-               }, "profile_is_historical": profile is None,
-               "group": row.get("group") or posting.get("company") or row["version"],
-               "split": row.get("split") or ("development" if panel else "history"),
+        group = row.get("group")
+        if not sample:
+            posting = envelope["posting"]
+            envelope = {"posting": posting, "profile": profile if profile is not None else envelope["profile"]}
+            group = group or posting.get("company") or row["version"]
+        yield {**row, "id": row["version"], "input": envelope, "profile_is_historical": profile is None,
+               "group": group, "split": row.get("split") or ("development" if panel else "history"),
                "expected": row.get("expected"), "panel": panel, "steps": steps, "providers": providers,
                "compiled": compiled, "workspace": workspace, "policy": POLICY, "route": route,
                "report_fields": report_fields(row)}
 
 
 def run(case):
-    if case.get("replayable") is False:
-        return {}
-    saved = case["input"]
-    envelope = {**saved, **_restore_archived_pay(saved, saved_profile=case.get("profile_is_historical", True))}
+    envelope = _restore_archived_pay(case["input"], saved_profile=case.get("profile_is_historical", True))
     workspace = case.get("workspace")
     with bind_workspace(workspace) if workspace is not None else nullcontext():
         return case["compiled"].invoke({"input": envelope, "screening_route": case.get("route") or screening_engine()})
 
 
 def report_fields(case):
-    return {"version": case["version"], "label": case["label"], "original_queue": case["stratum"],
-            "original_result": decision_evidence(case.get("original_result")), "current": "unavailable"}
+    traffic = case.get("traffic", False)
+    original = decision_evidence(case.get("original_result"), include_profile_question=traffic)
+    fields = {"version": case["version"], "original_result": original, "current": "unavailable"}
+    if traffic:
+        return {**fields, "traffic": True, "replayable": case["replayable"]}
+    return {**fields, "label": case["label"], "original_queue": case["stratum"]}
 
 
 def score(case, output):
@@ -237,7 +230,7 @@ def score(case, output):
         status = "incomplete"
         item["screening_issues"] = issues
     elif not decision or decision.get("outcome") not in OUTCOMES:
-        status = "unavailable" if case.get("replayable", True) else "input_unavailable"
+        status = "unavailable"
     item.update(status=status, current=decision["outcome"] if status == "ok" else "unavailable")
     if status == "ok":
         card = output["result"]

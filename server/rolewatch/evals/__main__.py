@@ -95,6 +95,8 @@ def evaluate_case(target, case, item_id, repeat, baseline, recorder):
         baseline.get(item_id), pair, require_completed=not case.get("traffic")
     )):
         status, error = "not_run", issue
+    elif case.get("replayable") is False:
+        status = "input_unavailable"
     else:
         token = provider_observer.set(partial(recorder.observe, calls))
         try:
@@ -280,11 +282,9 @@ def main(argv=None):
             args.markdown.write_text(scorecard.markdown(report), encoding="utf-8")
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    if args.mode == "replay":
-        coverage = report["coverage"]
-        if coverage["completed"] != coverage["total"] or report.get("comparison", {}).get("changed_cases"):
-            return 2
-    elif scorecard.insufficient_coverage(report):
+    if scorecard.insufficient_coverage(report) or (
+        args.mode == "replay" and report.get("comparison", {}).get("changed_cases")
+    ):
         return 2
     return 0
 

@@ -15,12 +15,11 @@ HISTORY = r"""
 WITH history AS (
     SELECT a.version AS id, a.job_id, COALESCE(j.duplicate_of,j.id) AS family, r.created_at, r.kind,
            CASE WHEN a.state='error' THEN 'failed' ELSE a.result->>'outcome' END AS outcome,
-           CASE WHEN a.state<>'error' THEN COALESCE((a.result->>'model_calls')::int,0)>0 END AS used_model,
+           CASE WHEN a.state<>'error' THEN (a.result->>'model_calls')::int>0 END AS used_model,
            COALESCE(a.review IS NOT NULL OR a.result->>'reviewed_by_user'='true',false) AS reviewed,
            (jsonb_typeof(a.input->'posting')='object' AND jsonb_typeof(a.input->'profile')='object'
             AND NULLIF(btrim(a.input#>>'{posting,description}'),'') IS NOT NULL) IS TRUE AS replayable,
            COALESCE(NULLIF(a.input#>>'{posting,company}',''),j.company) AS employer,
-           md5(btrim(regexp_replace(lower(a.input#>>'{posting,description}'),'\s+',' ','g'))) AS description_digest,
            j.identity_keys, j.url, j.title, j.company, j.posting->>'key' AS posting_key,
            j.posting->>'application_url' AS application_url,
            j.review_fingerprint, a.input->>'review_fingerprint' AS saved_fingerprint
@@ -36,8 +35,9 @@ FROM history
 ORDER BY id
 """
 
-SAVED_CASES = """
+SAVED_CASES = r"""
 SELECT a.version AS id, a.input, a.result,
+       md5(btrim(regexp_replace(lower(a.input#>>'{posting,description}'),'\s+',' ','g'))) AS description_digest,
        (SELECT to_jsonb(d) - 'workspace_id' - 'job_id' FROM decision_feedback d
         WHERE d.job_id=a.job_id AND d.created_at <= %(end)s ORDER BY d.created_at DESC,d.id DESC LIMIT 1
        ) AS user_decision,
@@ -112,7 +112,8 @@ def freeze(conn, workspace, *, end, size, seed, prior_cases):
     descriptions, quality, cases = set(), [], []
     quality_exclusions = Counter()
     for row in traffic:
-        employer, description = row["employer"], row["description_digest"]
+        case = saved[row["id"]]
+        employer, description = row["employer"], case["description_digest"]
         exclusion = (
             "missing_input" if not row["replayable"] else "repeated_description" if description in descriptions
             else "employer_cap" if employers[employer] >= 3 else None
@@ -123,9 +124,8 @@ def freeze(conn, workspace, *, end, size, seed, prior_cases):
             employers[employer] += 1
             descriptions.add(description)
             quality.append(row)
-        case = saved[row["id"]]
         cases.append({**case, "family": row["family"], "employer": employer,
-                      "event_time": row["created_at"].isoformat(), "description_digest": description,
+                      "event_time": row["created_at"].isoformat(),
                       "production_outcome": row["outcome"], "replayable": row["replayable"],
                       "traffic": True, "quality": exclusion is None})
     return {
@@ -158,5 +158,5 @@ def sample_rows(path):
     if data.get("version") != SAMPLE_VERSION:
         raise ValueError("Unsupported screening sample version.")
     return data["workspace"], [{**case, "version": case["id"], "group": case["employer"], "split": "traffic",
-                                "stratum": None, "original_result": case["result"]}
+                                "original_result": case["result"]}
                                for case in data["cases"]]

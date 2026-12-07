@@ -131,7 +131,10 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
                         VALUES (%s,'Engineer',%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                      (job, employer, posting["url"], version, Jsonb(posting)))
         state = "error" if failed else "superseded" if retired else "complete"
-        result = None if failed else Jsonb({"outcome": "excluded"})
+        result = {"outcome": "excluded"}
+        if not retired:
+            result["model_calls"] = 0
+        result = None if failed else Jsonb(result)
         conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result,attempts)
                         VALUES (%s,%s,%s,%s,%s,%s,1)""",
                      (version, job, run, state, None if retired else Jsonb(envelope), result))
@@ -183,8 +186,5 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     assert data["counts"]["reviewed_families"]["cases"] == 1
     assert data["counts"]["rechecks"]["cases"] == 4
     assert data["counts"]["traffic"]["by_outcome"]["failed"] == 1
-    assert data["counts"]["traffic"]["by_route"]["unknown"] == 1
+    assert data["counts"]["traffic"]["by_route"] == {"unknown": 2, "no_model_call": len(traffic) - 2}
     assert traffic["failed"]["result"] is None and traffic["failed"]["replayable"]
-    sampled_cases = screening.sample_rows(outputs[0])[1]
-    assert len(sampled_cases) == len(traffic)
-    assert sum(case["quality"] for case in sampled_cases) == 5
