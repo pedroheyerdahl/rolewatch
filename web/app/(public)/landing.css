@@ -75,7 +75,6 @@
   .language-switch .popup-panel li > :is(a, span) {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 16px;
     min-height: 44px;
     padding-inline: 10px;
