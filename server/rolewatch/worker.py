@@ -83,9 +83,10 @@ def board_title_filter(source, brief):
                     reason = "validation_error"
                 usage["failed_batches"] += 1
                 failed_titles.update(batch)
+                event("title_triage_unavailable", level="warn", reason=reason)
                 if reason == OPENAI_QUOTA_ERROR:
                     source["triage_billing_blocked"] = True
-                event("title_triage_unavailable", level="warn", reason=reason)
+                    break
             if os.getenv("ROLEWATCH_JEV_SHADOW") == "1":
                 # Hash order samples across completed decisions.
                 sample = nsmallest(JEV_SAMPLE_SIZE, (title for title in pending if title in decisions), key=digest)

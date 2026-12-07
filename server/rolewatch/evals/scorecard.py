@@ -348,11 +348,11 @@ def build_report(header, panel, rows, recorder, summary, saved, baseline, eviden
 
         comparison = compare_replays(baseline, candidate, summarize=summarize if panel is None else None)
         if header["target"] == "title_triage":
+            comparable_ids = (item["version"] for item in comparison["items"] if item["status"] == "comparable")
             comparison["new_protected_drops"] = {
-                case_id: newly_dropped for case_id in sorted(baseline.keys() & candidate.keys())
-                if completed(baseline[case_id]) and completed(candidate[case_id])
-                and (newly_dropped := sorted(set(candidate[case_id]["protected_drops"])
-                                             - set(baseline[case_id]["protected_drops"])))
+                case_id: newly_dropped for case_id in comparable_ids
+                if (newly_dropped := sorted(set(candidate[case_id]["protected_drops"])
+                                            - set(baseline[case_id]["protected_drops"])))
             }
         report["comparison"] = comparison
         report["coverage"].update(comparable=comparison["summary"]["comparable"],
@@ -372,7 +372,7 @@ def markdown(report):
     def amount(value):
         return f"${value:.6f}" if value is not None else "—"
 
-    def elapsed(value):
+    def whole(value):
         return f"{value:,.0f}" if value is not None else "—"
 
     if "quality_cases" in quality:
@@ -406,20 +406,23 @@ def markdown(report):
     for name, stats in cost["by_step"].items():
         step = latency["by_step"][name]
         lines.append(f"| `{name}` | {stats['calls']} | {amount(stats['usd'])} |  | "
-                     f"{elapsed(step['p50_ms'])} | {elapsed(step['p95_ms'])} |")
+                     f"{whole(step['p50_ms'])} | {whole(step['p95_ms'])} |")
     lines.extend(["", "| Item path | Items | p50 ms | p95 ms |", "| --- | ---: | ---: | ---: |"])
     for path, stats in {"all completed items": latency["item"], **latency["by_path"]}.items():
-        lines.append(f"| {path} | {stats['count']} | {elapsed(stats['p50_ms'])} | {elapsed(stats['p95_ms'])} |")
+        lines.append(f"| {path} | {stats['count']} | {whole(stats['p50_ms'])} | {whole(stats['p95_ms'])} |")
     downstream = report["downstream"]
     lines.extend(["", f"Forwarded {downstream['forwarded']} · downstream cost {amount(downstream['cost_usd'])} · "
                   f"outcomes `{downstream['outcomes']}`",
                   "", f"Step digests `{header['step_digests']}`"])
     if header["target"] == "title_triage":
-        usage = {key: total(row["usage"][key] for row in report["items"])
-                 for key in ("model_calls", "input_tokens", "output_tokens")}
+        usage = {}
+        for key in ("model_calls", "input_tokens", "output_tokens"):
+            counts = [row["usage"][key] for row in report["items"]]
+            usage[key] = None if None in counts else sum(counts)
         lines.extend([
             "", f"Labeled titles {quality['labeled_titles']}/{quality['titles']} · failed batches {quality['failed_batches']}",
-            f"Calls {usage['model_calls']} · input tokens {usage['input_tokens']} · output tokens {usage['output_tokens']}",
+            f"Calls {whole(usage['model_calls'])} · input tokens {whole(usage['input_tokens'])} · "
+            f"output tokens {whole(usage['output_tokens'])}",
             f"Estimated downstream detail reads {downstream['detail_reads']} and assessments {downstream['assessments']}",
             f"Units {downstream['unit_cost_usd']} · estimated all-in cost {amount(downstream['all_in_usd'])}",
         ])

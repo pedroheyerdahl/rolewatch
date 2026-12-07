@@ -1,9 +1,16 @@
 import json
+from dataclasses import replace
 
+import httpx
 import pytest
 from langchain_core.messages import AIMessage
+from openai import RateLimitError
 
 from rolewatch import graph, paid_usage, worker
+from rolewatch.collector import PartialBoardRead
+from rolewatch.evals import scorecard
+from rolewatch.evals.recordings import Recorder
+from rolewatch.evals.targets import title_triage
 from rolewatch.store import digest
 
 
@@ -39,6 +46,26 @@ def test_invalid_reply_passes_titles_through_and_reports_tokens(monkeypatch):
     assert source["title_triage_usage"] == {**usage, "failed_batches": 1}
 
 
+def test_title_triage_stops_after_a_provider_billing_refusal(monkeypatch):
+    monkeypatch.setattr(worker, "TITLE_TRIAGE_BATCH", 2)
+    calls = []
+
+    def triage(batch, _brief):
+        calls.append(batch)
+        if batch == ("C", "D"):
+            response = httpx.Response(429, request=httpx.Request("POST", "https://example.com"))
+            raise RateLimitError("Out of credits", response=response, body={"code": "insufficient_quota"})
+        return {batch[0]}, {}
+
+    monkeypatch.setattr(worker, "triage_titles", triage)
+    source = {"title_triage": None}
+    assert worker.board_title_filter(source, BRIEF)("ABCDEF") == {"A"}
+    assert calls == [("A", "B"), ("C", "D")]
+    assert source["triage_billing_blocked"]
+    assert source["title_triage_usage"]["failed_batches"] == 1
+    assert source["title_triage"]["titles"] == {"A": True, "B": False}
+
+
 def test_title_triage_target_dispatches_three_model_calls_for_120_titles(monkeypatch, tmp_path):
     from rolewatch.evals import __main__ as runner
 
@@ -69,8 +96,6 @@ def test_title_triage_target_dispatches_three_model_calls_for_120_titles(monkeyp
 
 
 def test_drop_audit_includes_shared_drops_with_no_saved_job_row(monkeypatch):
-    from rolewatch.evals.targets import title_triage
-
     listing = {"opening_id": "unseen-opening", "title": "Data Engineer", "unseen_title_id": 0,
                "detail_locator": {"url": "https://example.com/jobs/unseen"}, "has_job_row": False}
     case = {"id": "board", "input": {"source": {"id": "board", "kind": "ashby"},
@@ -94,6 +119,59 @@ def test_drop_audit_includes_shared_drops_with_no_saved_job_row(monkeypatch):
     assert unavailable["opportunities_lost"] == {"baseline": 0, "candidate": 0}
 
 
+def test_drop_audit_keeps_successful_descriptions_from_partial_board_read(monkeypatch):
+    calls = []
+    source = {"name": "Fixture", "kind": "workday", "url": "https://fixture.wd1.myworkdayjobs.com/wday/cxs/fixture/Jobs/jobs"}
+    posting_url = "https://fixture.wd1.myworkdayjobs.com/Jobs/job/Remote/Engineer_R123"
+
+    def partially_collect(board):
+        calls.append(board)
+        raise PartialBoardRead([{"url": posting_url, "description": "Own data pipelines."}], TimeoutError())
+
+    monkeypatch.setattr(title_triage, "collect", partially_collect)
+    sample = [{"audit_id": audit_id, "title": audit_id, "brief": BRIEF, "source": source, "detail_locator": {"url": url}}
+              for audit_id, url in [("missing", posting_url + "4"), ("read", posting_url)]]
+    rows = list(title_triage.fetch_descriptions(sample))
+
+    assert calls == [source]
+    assert [(row["description"], row["review"]) for row in rows] == [
+        (None, "unavailable"), ("Own data pipelines.", None),
+    ]
+
+
+def test_drop_audit_does_not_send_native_targets_to_adapters_without_native_listings(monkeypatch):
+    adapter = title_triage.ADAPTERS["teamtailor"]
+    monkeypatch.setitem(title_triage.ADAPTERS, "teamtailor", replace(
+        adapter, fetch_detail=lambda *_: pytest.fail("Unsupported native locator dispatched")))
+    row = {"audit_id": "unsupported", "title": "Data Engineer", "brief": BRIEF,
+           "source": {"kind": "teamtailor", "url": "https://fixture.teamtailor.com/jobs"},
+           "detail_locator": {"adapter_target": "/jobs/engineer"}}
+
+    [result] = title_triage.fetch_descriptions([row])
+    assert result["review"] == "unavailable"
+
+
+def test_scorecard_counts_new_protected_drops_only_on_comparable_boards():
+    saved = title_triage.read(title_triage.FIXTURE.parent / "recordings/title_triage/report.json")
+    changed, comparable, _ = saved["items"]
+    before = [{**row, "protected_drops": []} for row in (changed, comparable)]
+    after = [{**changed, "expected": {"labels": {"0": "protected"}}, "protected_drops": [0]},
+             {**comparable, "protected_drops": [0]}]
+    report = scorecard.build_report(saved["header"], saved["panel"], after, Recorder(), title_triage.summary,
+                                    saved, scorecard.index_cases(before), None)
+
+    assert report["comparison"]["summary"]["by_status"] == {"comparable": 1, "expectation_changed": 1}
+    assert report["comparison"]["new_protected_drops"] == {comparable["id"]: [0]}
+
+
+def test_scorecard_formats_whole_and_unknown_usage_counts():
+    saved = title_triage.read(title_triage.FIXTURE.parent / "recordings/title_triage/report.json")
+    saved["items"][0]["usage"]["input_tokens"] = None
+    output_tokens = sum(row["usage"]["output_tokens"] for row in saved["items"])
+
+    assert f"Calls 3 · input tokens — · output tokens {output_tokens:,}" in scorecard.markdown(saved)
+
+
 @pytest.mark.parametrize("value", [-1, None])
 def test_title_triage_rejects_invalid_batch_cap(monkeypatch, value):
     monkeypatch.setattr(worker, "TITLE_TRIAGE_BATCH", value)
@@ -103,7 +181,6 @@ def test_title_triage_rejects_invalid_batch_cap(monkeypatch, value):
 
 def test_title_triage_panel_records_and_replays_through_cli(monkeypatch, tmp_path):
     from rolewatch.evals import __main__ as runner
-    from rolewatch.evals.targets import title_triage
 
     def invoke(_model, _messages, **_config):
         return {"raw": AIMessage(content=""), "parsed": graph.TitleTriage(excluded=[]), "parsing_error": None}

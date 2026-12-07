@@ -8,7 +8,7 @@ from uuid import UUID
 
 from ... import worker
 from ...boards import ADAPTERS, validate_source
-from ...collector import collect
+from ...collector import PartialBoardRead, collect
 from ...store import digest
 from ..scorecard import completed, index_cases
 
@@ -153,18 +153,26 @@ def fetch_descriptions(sample):
     for row in sample:
         source = row["source"]
         kind = source["kind"]
-        source = {**source, "url": validate_source(kind, source["url"])}
         locator = row["detail_locator"]
         try:
+            source = {**source, "url": validate_source(kind, source["url"])}
             if "adapter_target" in locator:
+                # These listing adapters validate their own native detail locator before fetching.
+                if kind not in ("workday", "smartrecruiters") or not isinstance(locator["adapter_target"], str):
+                    raise ValueError("Unsupported native detail locator")
                 adapter = ADAPTERS[kind]
                 posting = adapter.fetch_detail(source, locator["adapter_target"])
                 description = adapter.description(posting) if posting else None
             else:
-                if source["url"] not in feeds:
-                    feeds[source["url"]] = None
-                    feeds[source["url"]] = {posting["url"]: posting["description"] for posting in collect(source)}
-                description = (feeds[source["url"]] or {}).get(locator["url"])
+                board_url = source["url"]
+                if board_url not in feeds:
+                    feeds[board_url] = {}
+                    try:
+                        postings = collect(source)
+                    except PartialBoardRead as error:
+                        postings = error.postings
+                    feeds[board_url] = {posting["url"]: posting["description"] for posting in postings}
+                description = feeds[board_url].get(locator["url"])
         except (OSError, KeyError, ValueError):
             description = None
         yield {key: row[key] for key in ("audit_id", "title", "brief")} | {
