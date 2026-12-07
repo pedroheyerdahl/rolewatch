@@ -238,11 +238,13 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
             running.result(timeout=5)
 
 
-def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile, exa_transport):
+@pytest.mark.parametrize("provider", ["exa", "form"])
+def test_expired_assessment_cannot_renew_write_or_start_research(workspace_database, monkeypatch, profile, exa_transport, provider):
     from rolewatch import employer
+    from rolewatch.boards import application
     from tests.search_fixtures import POSTING
 
-    posting = {**POSTING, "url": "https://jobs.lever.co/lease-fixture/engineer"}
+    posting = {**POSTING, "url": f"https://jobs.lever.co/lease-fixture/{uuid4()}"}
     with store.db() as conn:
         run = store.enqueue_run(conn, "live")
         assert store.version_posting(conn, posting, profile, run)
@@ -259,6 +261,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.body = b'{"results":[],"costDollars":{"total":0.007}}'
     replacements = []
+    monkeypatch.setattr(application, "fetch", lambda *_args, **_kw: pytest.fail("Expired claim fetched application"))
 
     def resume_model(_, *, context):
         with store.db() as conn:
@@ -266,8 +269,8 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
         worker.maintenance_tick()
         with store.db(control=True) as conn:
             replacements.extend(screening_runs.claim_assessments(conn, owner))
-        employer.research(posting, "Brazil", need_remote=False, need_employer=True)
-        pytest.fail("The expired assessment reached Exa research")
+        employer.research(posting, "Brazil", need_remote=provider == "form", need_employer=provider == "exa")
+        pytest.fail("The expired assessment started research")
 
     worker.assess(original, SimpleNamespace(invoke=resume_model))
     (replacement,) = replacements
@@ -928,8 +931,11 @@ def test_experience_answer_can_improve_multiple_inbox_assessments(workspace_data
 @pytest.mark.parametrize(("board", "raw_location", "proof"), [
     ("ashby", {"location": "Singapore", "workplaceType": "Hybrid", "isRemote": True}, "Singapore\nhybrid"),
     ("greenhouse", {"location": {"name": "Remote US"}}, "Remote US"),
+    ("greenhouse", {"location": {"name": "United States - Remote"}},
+     "This role only hires applicants based in the United States. Can you confirm you meet that requirement?"),
 ])
 def test_search_moves_saved_location_conflict_out_of_the_inbox(workspace_database, monkeypatch, board, raw_location, proof):
+    from rolewatch.boards import application
     from rolewatch.collector import _normalize
 
     board_url, job_url = {
@@ -945,6 +951,20 @@ def test_search_moves_saved_location_conflict_out_of_the_inbox(workspace_databas
     job_id = store.posting_id(posting)
     inbox_path = "/api/jobs/browse?queue=review"
     with screening_replay(monkeypatch, []) as (client, pool):
+        if raw_location.get("location") == {"name": "United States - Remote"}:
+            monkeypatch.setattr(application, "fetch_json", lambda *_args, **_kw: {
+                "id": 8201469003, "questions": [{"label": proof, "required": True, "fields": []}],
+            })
+            def eligibility_reply(_, prompt, data, *, step):
+                if step == "application_boundary_confirmation":
+                    assert proof in data["application"]
+                    return {"parsed": {"confirmed": True, "form_quote": proof, "posting_quote": "United States - Remote"}}, {}
+                assert step == "eligibility_followup"
+                return {"parsed": {"employer": {"country": None, "quote": None, "source": None},
+                                   "work_options": [{"arrangement": None, "status": "excluded",
+                                                     "quote": proof, "source": 1}]}}, {}
+
+            monkeypatch.setattr(graph, "invoke_screening", eligibility_reply)
         with store.db() as conn, monkeypatch.context() as old:
             old.setattr(store, "POLICY", "previous-policy")
             store.save_profile(conn, profile)

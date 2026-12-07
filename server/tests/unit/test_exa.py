@@ -147,6 +147,7 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
             raise employer.exa_client.ExaError("Rate limited", stop=True)
         return {"results": [{"url": headquarters if about_employer else remote, "text": "Evidence"}]}
 
+    monkeypatch.setenv("EXA_API_KEY", "test-exa")
     monkeypatch.setattr(employer.exa_client, "post", search)
 
     def find_sources():
@@ -176,6 +177,7 @@ def test_employer_research_uses_verified_homepage_for_custom_posting(monkeypatch
         assert payload["includeDomains"] == [domain]
         return {"results": [{"url": official, "text": "Headquarters evidence"}]}
 
+    monkeypatch.setenv("EXA_API_KEY", "test-exa")
     monkeypatch.setattr(employer.exa_client, "post", search)
     sources, unavailable = employer.research(posting, "Brazil", need_remote=False, need_employer=True)
     assert not unavailable

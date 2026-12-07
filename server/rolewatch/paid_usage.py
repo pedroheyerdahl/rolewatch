@@ -22,7 +22,7 @@ from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
 from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, admin_subject, open_signup_cap, provider_call_limit, replay_providers
-from .store import WorkspaceBlocked, check_worker_stopping, current_workspace_id, db
+from .store import WorkspaceBlocked, check_worker_stopping, current_workspace_id, db, workspace_blocked
 from .telemetry import LIFETIME_BUDGET_ERROR, event
 
 # The observer receives (provider, step, request, maximum_cost, live_call).
@@ -108,6 +108,16 @@ def bind_provider_claim_check(check):
         yield
     finally:
         _provider_claim_check.reset(token)
+
+
+def check_unpaid_provider_access():
+    check_worker_stopping()
+    if current_workspace_id() is not None:
+        with db() as conn:
+            if workspace_blocked(conn, lock=True):
+                raise WorkspaceBlocked
+            if check_claim := _provider_claim_check.get():
+                check_claim(conn)
 
 
 def reserve_call(provider, maximum_cost: Decimal, *, before_reserve=None):
