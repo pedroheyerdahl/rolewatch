@@ -699,8 +699,6 @@ def apply_screening_findings(card, findings, posting, profile, criteria, *, save
         card["pay_fit"] = "below_minimum"
     elif maximum is None or (minimum is not None and maximum < minimum):
         card["pay_fit"] = "unknown"
-    elif criteria["salary_target"] is not None and maximum >= criteria["salary_target"]:
-        card["pay_fit"] = "at_or_above_target"
     elif minimum is not None:
         card["pay_fit"] = "at_or_above_minimum"
     else:

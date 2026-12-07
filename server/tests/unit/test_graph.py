@@ -152,10 +152,11 @@ def test_screening_uses_the_brief_and_keeps_level_evidence_independent(
     brief = dict(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"],
                  avoid_required_duties=["on-call"], residence="BR", authorized=["CA"], employer_locations=["EUROPE"],
                  employment_types=["part-time"], work_arrangements=["remote"], excluded_posting_languages=["de"],
-                 exclude_local_payroll=True, salary_minimum=75000, salary_target=150000, pay_currency="USD")
+                 exclude_local_payroll=True, salary_minimum=75000, salary_target=None, pay_currency="USD")
     wanted = SearchCriteria(**brief, pay_period="monthly", preferred_employers=["Discovery-only Preference"],
                             target_levels=target_levels)
-    profile = {**DEMO_PROFILE, "criteria": wanted.model_dump(), "missing_skills": ["Kubernetes"]}
+    profile = {**DEMO_PROFILE, "criteria": {**wanted.model_dump(), "salary_target": 150000},
+               "missing_skills": ["Kubernetes"]}
     employment = posting_employment({"employmentType": "Full-time"})
     posting = {**postings["agent"], "board_employment": employment}
     monkeypatch.delenv("EXA_API_KEY", raising=False)
@@ -403,7 +404,8 @@ def test_grounded_prose_salary_is_compared_in_annual_usd(
                 raise budget_error
 
         monkeypatch.setattr(graph, "screening_call_guard", ContextVar("screening_call_guard", default=reserve))
-    state = {"input": {"mode": "model", "posting": posting, "profile": DEMO_PROFILE},
+    profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "salary_target": 130000}}
+    state = {"input": {"mode": "model", "posting": posting, "profile": profile},
              "profile_facts": DEMO_PROFILE["facts"]}
     output = graph.evaluate(state)
     if budget_error:
@@ -477,22 +479,6 @@ def test_selected_currency_uses_localized_published_amounts_only(line, maximum, 
     assert quoted_annual_maximum(pay, line, "EUR") == annual
     assert quoted_annual_maximum(pay, line, "USD") is None
     assert quoted_annual_maximum(pay, line, None) is None
-
-
-def test_currency_and_target_influence_pay_fit_without_a_minimum(monkeypatch, postings):
-    duty = "Build and own production agent orchestration"
-    posting = {**postings["agent"], "salary": "EUR 92,000 per year",
-               "salary_cap": {"currency": "EUR", "annual_maximum": 92000}}
-    _, create_model = model_reply(dict(outcome="strong", reason="Central production agent ownership.", uncertainties=[],
-        evidence=[{"quote": duty, "fact_ids": ["agents"]}], primary_work="target", requirements_fit="met",
-        central_duty=duty, eligibility=UNKNOWN_ELIGIBILITY))
-    monkeypatch.setattr(graph, "structured_model", create_model)
-    profile = {**DEMO_PROFILE, "criteria": {"pay_currency": "EUR"}}
-    for target, expected in ((None, "preferred_currency"), (90000, "at_or_above_target"), (95000, "preferred_currency")):
-        profile["criteria"]["salary_target"] = target
-        output = graph.evaluate({"input": {"posting": posting, "profile": profile}, "profile_facts": profile["facts"]})
-        assert output["assessment"]["pay_fit"] == expected
-        assert output["assessment"]["outcome"] == "strong"
 
 
 @pytest.mark.parametrize(("kind", "preference", "quote", "primary_work", "expected"), [

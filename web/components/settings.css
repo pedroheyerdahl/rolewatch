@@ -35,6 +35,9 @@
   gap: 14px;
   margin: 14px 0;
 }
+.preferences-pay {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+}
 .preferences-tag-grid {
   grid-template-columns: 1fr;
   gap: 28px;
@@ -533,9 +536,6 @@
   border-top: 1px solid var(--line);
   border-radius: 0;
 }
-.guided-preferences .preferences-pay {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
-}
 .guided-preferences .preferences-tag-field {
   border: 0;
   padding: 0;
@@ -647,94 +647,6 @@ details.profile-record[open] {
 }
 .schedule .form-controls > .quiet {
   margin-top: 8px;
-}
-.pay-range-labels,
-.pay-range-footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
-.pay-range-labels {
-  font-size: var(--text-control);
-  font-weight: 600;
-}
-.pay-range-labels > :last-child {
-  text-align: end;
-}
-.pay-range-limit {
-  color: var(--muted);
-  font-size: var(--text-control);
-  white-space: nowrap;
-}
-.pay-slider {
-  --pay-thumb-size: 20px;
-  --pay-thumb-radius: calc(var(--pay-thumb-size) / 2);
-  /* Split pointer input at the midpoint between handle centers, including when they meet. */
-  --pay-split: calc(var(--pay-thumb-radius) + (100% - var(--pay-thumb-size)) * var(--pay-midpoint));
-  display: grid;
-}
-.pay-slider::before {
-  content: '';
-  grid-area: 1 / 1;
-  align-self: center;
-  height: 6px;
-  margin-inline: var(--pay-thumb-radius);
-  border-radius: 3px;
-  background: linear-gradient(
-    to right,
-    var(--control-line) var(--pay-start),
-    var(--accent) var(--pay-start) var(--pay-end),
-    var(--control-line) var(--pay-end)
-  );
-}
-.pay-slider input {
-  grid-area: 1 / 1;
-  appearance: none;
-  width: 100%;
-  height: 44px;
-  margin: 0;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-  clip-path: inset(0 calc(100% - var(--pay-split)) 0 -4px);
-}
-.pay-slider input + input {
-  clip-path: inset(0 -4px 0 var(--pay-split));
-}
-.pay-slider input:disabled {
-  cursor: default;
-}
-.pay-slider input:focus-visible {
-  --pay-thumb-outline: 2px solid var(--focus);
-  outline: none;
-}
-.pay-slider input::-webkit-slider-thumb {
-  appearance: none;
-  width: var(--pay-thumb-size);
-  height: var(--pay-thumb-size);
-  border: 2px solid var(--surface);
-  border-radius: 50%;
-  background: var(--accent);
-  outline: var(--pay-thumb-outline, none);
-}
-.pay-slider input::-moz-range-thumb {
-  box-sizing: border-box;
-  width: var(--pay-thumb-size);
-  height: var(--pay-thumb-size);
-  border: 2px solid var(--surface);
-  border-radius: 50%;
-  background: var(--accent);
-  outline: var(--pay-thumb-outline, none);
-}
-@media (forced-colors: active) {
-  .pay-slider {
-    forced-color-adjust: none;
-    --accent: Highlight;
-    --control-line: GrayText;
-    --surface: Canvas;
-    --focus: Highlight;
-  }
 }
 .company-settings {
   display: grid;

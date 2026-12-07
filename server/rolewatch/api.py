@@ -268,7 +268,9 @@ ASSESSED_RESULT = f"(CASE WHEN {ASSESSED} THEN a.result END)"
 ROLE_FIT = f"COALESCE({ASSESSED_RESULT}->>'primary_work', 'unclear')"
 REQUIREMENTS_FIT = f"COALESCE({ASSESSED_RESULT}->>'requirements_fit', 'unknown')"
 LOCATION_FIT = f"COALESCE({LOCATION_SCOPE}, 'unknown')"
-PAY_FIT = f"COALESCE({ASSESSED_RESULT}->>'pay_fit', 'unknown')"
+PAY_FIT = """CASE a.result->>'pay_fit'
+    WHEN 'at_or_above_target' THEN 'preferred_currency'
+    ELSE COALESCE(a.result->>'pay_fit', 'unknown') END"""
 TARGET_LEVEL_MATCH = f"""(
     NULLIF((SELECT data#>'{{criteria,target_levels}}' FROM profile), '[]'::jsonb)
     ? ({ASSESSED_RESULT}#>>'{{role_level,level}}')
@@ -279,7 +281,7 @@ FIT_RANK = f"""ARRAY[
     CASE {ROLE_FIT} WHEN 'target' THEN 2 WHEN 'other' THEN 0 ELSE 1 END,
     CASE {REQUIREMENTS_FIT} WHEN 'met' THEN 3 WHEN 'gaps' THEN 2 WHEN 'conflict' THEN 0 ELSE 1 END,
     CASE {LOCATION_FIT} WHEN 'eligible' THEN 2 WHEN 'excluded' THEN 0 ELSE 1 END,
-    CASE {PAY_FIT} WHEN 'at_or_above_target' THEN 3 WHEN 'at_or_above_minimum' THEN 2
+    CASE {PAY_FIT} WHEN 'at_or_above_minimum' THEN 2
          WHEN 'preferred_currency' THEN 2 WHEN 'below_minimum' THEN 0 ELSE 1 END,
     CASE WHEN {TARGET_LEVEL_MATCH} THEN 1 ELSE 0 END
 ]"""
@@ -362,7 +364,8 @@ JOB_CARD_COLUMNS = f"""
                  AND NOT COALESCE({PRELIMINARY_SCREENING},false) THEN a.state
             ELSE COALESCE(a.result->>'outcome', a.state, 'unassessed') END AS outcome,
        CASE WHEN {ASSESSED_RESULT} IS NOT NULL OR {LOCATION_SCOPE} IN ('eligible','excluded') THEN jsonb_build_object(
-            'role', {ROLE_FIT}, 'requirements', {REQUIREMENTS_FIT}, 'location', {LOCATION_FIT}, 'pay', {PAY_FIT}) END AS fit,
+            'role', {ROLE_FIT}, 'requirements', {REQUIREMENTS_FIT}, 'location', {LOCATION_FIT},
+            'pay', CASE WHEN {ASSESSED} THEN {PAY_FIT} ELSE 'unknown' END) END AS fit,
        COALESCE({ASSESSED_RESULT}->>'reason',
                 CASE WHEN {LOCATION_SCOPE}='excluded' THEN 'Location did not match the search criteria.' END, '') AS reason,
        COALESCE({REVIEW_PENDING}, false) AS review_pending,
@@ -1349,6 +1352,8 @@ def work_suggestions(request: SearchTargetPrompt, http_request: Request):
 
 class SearchCriteriaRequest(SearchCriteria):
     model_config = ConfigDict(extra="forbid")
+    # Older tabs may still send the retired preference.
+    salary_target: int | None = Field(default=None, exclude=True)
 
 
 @app.put("/api/criteria")
