@@ -161,8 +161,10 @@ def replay_settings(args):
     report = args.directory / "report.json"
     if metadata.get("shared_replies") and report.is_file():
         cache_header = read_json(report).get("header", {})
-        if cache_header.get("mode") == "cache" and cache_header.get("target") == args.target:
-            return metadata | {"overrides": cache_header.get("overrides", {})}
+        if (cache_header.get("shared_replies", cache_header.get("mode") == "cache")
+                and cache_header.get("target") == args.target):
+            return metadata | {key: cache_header[key] for key in ("route", "providers", "overrides")
+                               if key in cache_header}
     return metadata or header
 
 

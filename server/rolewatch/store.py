@@ -95,8 +95,8 @@ def database_url() -> str:
     return make_conninfo(url, options=f"{options} -c jit=off".strip())
 
 
-def connection_pool(*, max_size=8):
-    return ConnectionPool(database_url(), kwargs={"row_factory": dict_row},
+def connection_pool(*, max_size=8, conninfo=None):
+    return ConnectionPool(conninfo if conninfo is not None else database_url(), kwargs={"row_factory": dict_row},
                           min_size=1, max_size=max_size, timeout=5, open=False)
 
 

@@ -1,8 +1,10 @@
 """Test the verification scorecards without paid providers."""
 from argparse import Namespace
+from contextlib import nullcontext
 from decimal import Decimal
 
 import pytest
+from psycopg.conninfo import conninfo_to_dict
 
 from rolewatch.evals import __main__ as cli
 from rolewatch.evals import recordings
@@ -30,10 +32,11 @@ def test_reader_scores_only_confirmed_references(tmp_path):
 @pytest.fixture
 def private_build_args(tmp_path, monkeypatch):
     monkeypatch.setattr(verification_build, "PRIVATE_EVAL_DIR", tmp_path)
-    monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/fixture")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://127.0.0.1/fixture")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     monkeypatch.setattr(verification_build.store, "replay_workspace_id", lambda workspace: workspace)
+    monkeypatch.setattr(verification_build.store, "connection_pool", lambda **_: nullcontext())
     return Namespace(build=tmp_path / "dataset", cache=tmp_path / "cache",
                      max_usd=Decimal(0), max_calls=None, workspace=None)
 
@@ -57,6 +60,10 @@ def test_private_build_and_cli_cannot_write_to_the_same_cache(private_build_args
     assert (args.build / "cases.json").is_file()
     assert (args.build / "review.json").is_file()
     assert set(result) == {"dataset", "review"}
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(["preferred_selection", "--dataset", str(panel), "--cache", str(args.build),
+                  "--max-usd", "0"])
+    assert "dataset directory" in capsys.readouterr().err
     with pytest.raises(ValueError, match="already exists"):
         build_dataset("page_reader", args, lambda _: pytest.fail("Existing dataset recaptured"))
 
@@ -84,12 +91,16 @@ def test_failed_dataset_publish_leaves_destination_available_for_retry(private_b
     assert (args.build / "cases.json").is_file()
 
 
-def test_private_publish_refuses_a_destination_claimed_by_a_cache_writer(private_build_args, monkeypatch):
+@pytest.mark.parametrize("inside_cache", [False, True])
+def test_private_publish_refuses_a_destination_claimed_by_a_cache_writer(private_build_args, monkeypatch, inside_cache):
     args = private_build_args
     metadata = recordings.recording_metadata
+    writer = args.build
+    if inside_cache:
+        args.build = writer / "page_reader"
 
     def check_destination(directory):
-        if directory != args.build:
+        if directory != writer:
             return metadata(directory)
         assert not any(directory.iterdir())
         with pytest.raises(ValueError, match="already being written"):
@@ -97,8 +108,8 @@ def test_private_publish_refuses_a_destination_claimed_by_a_cache_writer(private
         return {}
 
     monkeypatch.setattr(recordings, "recording_metadata", check_destination)
-    with Recorder("cache", args.build).capture(("openai",)):
-        assert (args.build / "recording.json").is_file()
+    with Recorder("cache", writer).capture(("openai",)):
+        assert (writer / "recording.json").is_file()
         assert not (args.build / "cases.json").exists()
 
 
@@ -110,6 +121,26 @@ def test_private_build_rejects_per_case_recording_as_its_replay_cache(private_bu
     with pytest.raises(ValueError, match="per-case recording"):
         verification_build.build_dataset("page_reader", args, lambda _: pytest.fail("Capture started"))
     assert manifest.read_bytes() == original
+
+
+def test_private_dataset_and_cache_must_use_separate_paths(private_build_args):
+    args = private_build_args
+    args.build = args.cache / "page_reader"
+    with pytest.raises(ValueError, match="cache outside"):
+        verification_build.build_dataset("page_reader", args, lambda _: pytest.fail("Capture started"))
+
+
+def test_private_build_pins_the_default_connection_address(private_build_args, monkeypatch):
+    monkeypatch.setenv("PGHOSTADDR", "192.0.2.1")
+    addresses = []
+
+    def connections(**kwargs):
+        addresses.append(conninfo_to_dict(kwargs["conninfo"])["hostaddr"])
+        return nullcontext()
+
+    monkeypatch.setattr(verification_build.store, "connection_pool", connections)
+    verification_build.build_dataset("page_reader", private_build_args, lambda _: ({"cases": []}, {}))
+    assert addresses == ["127.0.0.1"]
 
 
 @pytest.mark.parametrize("is_closed", [False, True], ids=["wrong-closure", "expected-closure"])

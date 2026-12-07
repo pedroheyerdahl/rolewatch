@@ -306,7 +306,7 @@ def test_jev_fixture_records_both_providers_with_a_call_cap_and_replays_without_
     assert second["error"] == "call_budget_exhausted"
     assert report["header"]["route"] == "jev"
     assert report["cost"]["live_calls"] == 2
-    manifest = directory / cli.RECORDING_METADATA
+    manifest = directory / recordings.RECORDING_METADATA
     settings = json.loads(manifest.read_text())
     assert settings["route"] == "jev"
     for key in ("ROLEWATCH_SCREENING_ENGINE", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"):
@@ -461,6 +461,8 @@ def test_cli_replays_the_production_graph_with_saved_overrides_and_no_key(monkey
     monkeypatch.delenv("OPENAI_API_KEY")
     assert cli.main([*base, "--replay", str(directory), "--out", str(candidate)]) == 0
     assert json.loads(candidate.read_text())["header"]["overrides"] == {"graph.ASSESSMENT_MODEL": model}
+    baseline.write_bytes(candidate.read_bytes())
+    assert cli.main([*base, "--replay", str(directory), "--out", str(candidate)]) == 0
     replay_args = [*base, "--replay", str(directory), "--baseline", str(baseline), "--out", str(candidate)]
     assert cli.main(replay_args) == 0
     replayed = json.loads(candidate.read_text())
@@ -536,7 +538,8 @@ def test_cli_cannot_overwrite_a_shared_cache_as_a_recording(tmp_path, monkeypatc
     assert (manifest.read_bytes() if manifest.exists() else None) == original
 
 
-def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(tmp_path, monkeypatch):
+@pytest.mark.parametrize("capture_mode", ["record", "cache"])
+def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(tmp_path, monkeypatch, capture_mode):
     from contextlib import nullcontext
     from types import SimpleNamespace
     from uuid import uuid4
@@ -566,19 +569,23 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     monkeypatch.setenv("EXA_API_KEY", "fixture-key")
     directory = tmp_path / "tape"
-    report = tmp_path / "report.json"
+    report = directory / "report.json"
     args = ["screening", "--workspace", str(workspace), "--out", str(report)]
-    assert cli.main([*args, "--record", str(directory)]) == 0
+    assert cli.main([*args, f"--{capture_mode}", str(directory)]) == 0
 
     step = directory / "eligibility_research"
     (reply,) = step.rglob("*.json")
     reply.unlink()
-    reply.parent.rmdir()
+    if reply.parent != step:
+        reply.parent.rmdir()
     step.rmdir()
-    monkeypatch.delenv("OPENAI_API_KEY")
     monkeypatch.delenv("EXA_API_KEY")
-    assert cli.main([*args, "--replay", str(directory)]) == 2
-    assert json.loads(report.read_text())["coverage"]["by_status"] == {"needs_recording": 1}
+    if capture_mode == "cache":
+        assert cli.main([*args, "--cache", str(directory)]) == 0
+    monkeypatch.delenv("OPENAI_API_KEY")
+    assert cli.main([*args, "--replay", str(directory)]) == (0 if capture_mode == "cache" else 2)
+    expected = {"ok": 1} if capture_mode == "cache" else {"needs_recording": 1}
+    assert json.loads(report.read_text())["coverage"]["by_status"] == expected
     assert dispatched == [True]
 
 

@@ -3,7 +3,7 @@ import fcntl
 import json
 import os
 from concurrent.futures import Future
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import partial
@@ -54,19 +54,21 @@ def recording_metadata(directory):
 
 @contextmanager
 def locked_directory(directory):
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    lock = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError(f"{directory} is already being written.") from exc
-        # A publisher may have renamed its completed dataset over the directory we opened.
-        if not os.path.samestat(os.fstat(lock), directory.stat()):
-            raise ValueError(f"{directory} changed while acquiring its lock. Retry with the current directory.")
+    directory = directory.resolve()
+    with ExitStack() as locks:
+        # Shared ancestor locks allow sibling writers and prevent a writer from replacing a subtree in use.
+        for path in (*reversed(directory.parents), directory):
+            path.mkdir(mode=0o700, exist_ok=True)
+            lock = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+            locks.callback(os.close, lock)
+            mode = fcntl.LOCK_EX if path == directory else fcntl.LOCK_SH
+            try:
+                fcntl.flock(lock, mode | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError(f"{path} is already being written.") from exc
+            if not os.path.samestat(os.fstat(lock), path.stat()):
+                raise ValueError(f"{path} changed while acquiring its lock. Retry with the current directory.")
         yield
-    finally:
-        os.close(lock)
 
 
 class CaseStopped(RuntimeError):
@@ -110,6 +112,8 @@ class Recorder:
             return
         directory = self.directory
         with locked_directory(directory):
+            if (directory / "cases.json").is_file():
+                raise ValueError(f"{directory} is a dataset directory. Store provider replies separately.")
             metadata = recording_metadata(directory)
             shared = metadata.get("shared_replies", metadata.get("mode") == "cache")
             if not metadata and not any(directory.glob("*/*/*.json")):

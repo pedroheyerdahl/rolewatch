@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
-from psycopg.conninfo import conninfo_to_dict
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from ... import config, discovery_leads, preferred, store, web_postings
 from ...boards import DETAIL_BOARDS, ats_lead, is_jobgether_repost_board, watchable_board
@@ -19,7 +19,7 @@ from ...collector import collect, collect_boards, match_board_requisitions
 from ...criteria import criteria_from, stage_brief
 from ...exa_client import ContentsResponseTooLarge, ExaError, get_live_pages
 from ...paid_usage import provider_observer
-from ..recordings import CaseCalls, CaseStopped, Recorder, locked_directory
+from ..recordings import RECORDING_METADATA, CaseCalls, CaseStopped, Recorder, locked_directory
 from .page_reader import opening
 
 
@@ -69,22 +69,33 @@ def build_main(target, build, *, default_max_usd):
 
 
 def build_dataset(target, args, build):
-    database = conninfo_to_dict(store.database_url())
-    if database.get("host") not in {"localhost", "127.0.0.1", "::1"} or database.get("hostaddr"):
+    conninfo = store.database_url()
+    database = conninfo_to_dict(conninfo)
+    host = database.get("host")
+    if host not in {"localhost", "127.0.0.1", "::1"} or database.get("hostaddr"):
         raise ValueError("--build requires a local restored database.")
+    # Pin the socket destination so libpq cannot use a different address from its defaults.
+    if host == "localhost":
+        conninfo = make_conninfo(conninfo, host="localhost,localhost", hostaddr="127.0.0.1,::1")
+    else:
+        conninfo = make_conninfo(conninfo, hostaddr=host)
     if not config.model_configured() or not config.exa_configured():
         raise ValueError("Configure the capped OpenAI and Exa evaluation keys.")
     destination, cache = args.build.resolve(), args.cache.resolve()
     if not all(path.is_relative_to(PRIVATE_EVAL_DIR) for path in (destination, cache)):
         raise ValueError("Store private datasets and caches under data/evals/.")
-    if destination == PRIVATE_EVAL_DIR or cache.is_relative_to(destination):
+    if destination.is_relative_to(cache) or cache.is_relative_to(destination):
         raise ValueError("Build into a subdirectory and put the replay cache outside the dataset destination.")
     recorder = Recorder("cache", cache, max_usd=args.max_usd, max_calls=args.max_calls)
     with locked_directory(destination):
         if any(destination.iterdir()):
             raise ValueError("The destination already exists and is not empty. Use a new dataset path.")
-        workspace = store.replay_workspace_id(args.workspace)
-        with recorder.capture(("openai", "exa")):
+        if any((parent / RECORDING_METADATA).is_file()
+               for parent in destination.parents if parent.is_relative_to(PRIVATE_EVAL_DIR)):
+            raise ValueError("Build into a dataset directory outside any recording or replay cache.")
+        with (recorder.capture(("openai", "exa")), store.connection_pool(conninfo=conninfo, max_size=1) as pool,
+              store.bind_connection_pool(pool)):
+            workspace = store.replay_workspace_id(args.workspace)
             token = provider_observer.set(partial(recorder.observe, CaseCalls(target)))
             try:
                 data, summary = build(workspace)
