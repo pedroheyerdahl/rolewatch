@@ -30,6 +30,7 @@ test(
     const inbox = drawer.getByRole('link', { name: /^Job inbox/ });
     await menu.press('Enter');
     await expect(inbox).toHaveAccessibleName('Job inbox 2');
+    await expect(drawer.getByRole('link', { name: /^Skipped/ })).toHaveText('Skipped');
     await expect(searchRuns).toHaveAttribute('aria-current', 'page');
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();

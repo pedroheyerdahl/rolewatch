@@ -77,6 +77,7 @@ type BillingIssue = 'exa_billing' | 'openai_billing';
 
 export type Run = {
   id: string;
+  inbox_revision?: string;
   kind: 'search' | 'live' | 'rescreen';
   error?: string | null;
   created_at: string;

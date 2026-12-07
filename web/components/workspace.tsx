@@ -86,7 +86,7 @@ export default function Workspace({
   const isProfile = tab === SETTINGS_TABS.profile;
   const isPreferences = tab === SETTINGS_TABS.preferences;
   const isJobQueue = Object.values(JOB_VIEWS).some(({ href }) => pathname === href);
-  const countsQuery = useQuery({ ...jobCountsQuery(), enabled: pathname !== '/admin' });
+  const countsQuery = useQuery(jobCountsQuery());
   const [visitedProfile, setVisitedProfile] = useState(isProfile);
   const [visitedPreferences, setVisitedPreferences] = useState(isPreferences);
 
@@ -108,7 +108,7 @@ export default function Workspace({
         signOutAction={signOutAction}
       />
       <main id="main-content" className="app-main" tabIndex={-1}>
-        {isJobQueue && countsQuery.isError && (
+        {(countsQuery.isLoadingError || (isJobQueue && countsQuery.isRefetchError)) && (
           <RetryAlert
             error="Couldn’t load inbox counts."
             onRetry={() => void countsQuery.refetch()}

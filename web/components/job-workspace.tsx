@@ -831,11 +831,11 @@ export function JobWorkspace({ queue }: { queue: keyof typeof JOB_VIEWS }) {
           </div>
           <div className="list-heading">
             <span>
-              {total === undefined
-                ? listing
+              {total
+                ? `${total} ${total === 1 ? 'role' : 'roles'}`
+                : listing || total === 0
                   ? 'Roles'
-                  : 'Loading roles…'
-                : `${total} ${total === 1 ? 'role' : 'roles'}`}
+                  : 'Loading roles…'}
             </span>
             {queue === 'review' && (
               <div className="sort-controls">

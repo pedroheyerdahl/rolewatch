@@ -591,7 +591,9 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     assert api_client.get("/api/jobs/browse", params=shortlist).json()["jobs"] == []
     assert total("review", shortlist="true") == 0
     totals = {"review": 2, "applications": 1, "screened_out": 0, "skipped": 1}
-    assert api_client.get("/api/jobs/metadata", params={**filters, "scope": "queues"}).json() == {"totals": totals}
+    assert api_client.get("/api/jobs/metadata", params={**filters, "scope": "queues"}).json() == {
+        "totals": totals, "inbox_revision": "0",
+    }
     assert api_client.get("/api/jobs/metadata", params=filters).json() == {
         "totals": totals, "facets": filtered["facets"],
     }

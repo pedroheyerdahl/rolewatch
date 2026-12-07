@@ -300,6 +300,24 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL('/inbox');
 }
 
+test('a direct visit to Admin can retry the workspace queue counts', async ({ page }) => {
+  await signIn(page);
+  let unavailable = true;
+  await page.route('**/api/jobs/metadata?scope=queues&*', (route) =>
+    unavailable
+      ? route.fulfill({ status: 502, json: { detail: 'Rolewatch API is unavailable' } })
+      : route.fulfill({ json: { totals: { review: 12 } } }),
+  );
+  await page.goto('/admin');
+  const alert = page.getByRole('alert').filter({ hasText: 'Couldn’t load inbox counts.' });
+  await expect(alert).toBeVisible();
+  unavailable = false;
+  await alert.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(alert).toBeHidden();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Job inbox 12', exact: true })).toBeVisible();
+});
+
 test.describe('desktop Google signup', () => {
   test.use({ isMobile: false, hasTouch: false, viewport: { width: 1280, height: 860 } });
 

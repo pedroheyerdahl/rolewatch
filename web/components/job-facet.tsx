@@ -82,7 +82,7 @@ export function JobFacet({
                 }
               />
               <span>{optionLabel(value)}</span>
-              {options && <span className="facet-count">{count}</span>}
+              {count > 0 && <span className="facet-count">{count}</span>}
             </label>
           ))}
           {(!options || !choices.length) && (

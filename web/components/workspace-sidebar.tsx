@@ -130,7 +130,7 @@ export function WorkspaceSidebar({
                 <WorkspaceIcon name={icon} />
                 <span className="nav-text">{label}</span>
               </span>
-              {count !== undefined && <span className="nav-count">{count}</span>}
+              {count !== undefined && count > 0 && <span className="nav-count">{count}</span>}
             </Link>
           </Fragment>
         ))}

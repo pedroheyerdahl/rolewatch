@@ -761,7 +761,27 @@ body:has(.workspace-drawer[open]) {
     overflow-y: auto;
     scrollbar-width: none;
   }
-  [data-sidebar-collapsed] .app-sidebar :is(.sidebar-brand-name, .nav-text, .nav-count) {
+  [data-sidebar-collapsed] .app-sidebar > .app-nav a {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2px;
+    height: auto;
+    min-height: 44px;
+    padding-inline: 0;
+  }
+  [data-sidebar-collapsed] .app-sidebar > .app-nav .nav-label {
+    margin-inline-start: 14px;
+  }
+  [data-sidebar-collapsed] .app-sidebar > .app-nav .nav-count {
+    align-self: center;
+    max-width: 100%;
+    padding-inline: 2px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+  [data-sidebar-collapsed] .app-sidebar :is(.sidebar-brand-name, .nav-text) {
     position: absolute;
     width: 1px;
     height: 1px;
