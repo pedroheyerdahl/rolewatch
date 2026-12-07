@@ -517,6 +517,43 @@ def screening_replay(monkeypatch, postings, *, headers=None):
         yield client, pool
 
 
+def test_worker_requeues_an_assessment_when_screening_policy_changes(workspace_database, monkeypatch):
+    job_id = store.posting_id(POSTING)
+    with screening_replay(monkeypatch, []) as (_, pool):
+        with store.db() as conn, monkeypatch.context() as old:
+            old.setattr(store, "POLICY", "previous-policy")
+            run_id = store.enqueue_run(conn, "rescreen")
+            assert store.version_posting(conn, POSTING, DEMO_PROFILE, run_id)
+            store.record_presence(conn, "fixture", [job_id])
+            prior = conn.execute("""UPDATE assessments SET
+                input=input || '{"jev_checkpoint":{"old":true}}',
+                result='{"outcome":"needs_review","screening_completion_pending":true}'
+                WHERE job_id=%s RETURNING version,input""", (job_id,)).fetchone()
+            screening_runs.settle_run(conn, run_id, collected=True)
+
+        assert process_next(pool)
+        with store.db() as conn:
+            assessments = conn.execute("""SELECT a.*, j.current_version, j.previous_assessment_version
+                FROM assessments a JOIN jobs j ON j.id=a.job_id WHERE a.job_id=%s""", (job_id,)).fetchall()
+            saved = next(a for a in assessments if a["version"] == prior["version"])
+            queued = next(a for a in assessments if a["version"] != prior["version"])
+            assert saved["state"] == "superseded"
+            assert saved["result"]["screening_completion_pending"]
+            assert queued["state"] == "queued" and queued["run_id"] == run_id
+            assert queued["current_version"] == store.assessment_version(
+                prior["input"]["posting"], prior["input"]["profile"], store.POLICY,
+            ) == queued["version"]
+            assert queued["previous_assessment_version"] == prior["version"]
+            assert queued["input"]["policy"] == store.POLICY
+            assert "jev_checkpoint" not in queued["input"] and queued["result"] is None
+
+        assert process_next(pool)
+        with store.db() as conn:
+            assert conn.execute("SELECT state FROM assessments WHERE version=%s",
+                                (queued["version"],)).fetchone()["state"] == "complete"
+            assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "complete"
+
+
 def test_admin_allowance_releases_saved_screening_without_releasing_provider_hold(disposable_database, monkeypatch, token):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     monkeypatch.delenv("ROLEWATCH_ADMIN_SCREENING_DAILY_CALL_LIMIT", raising=False)
@@ -888,14 +925,21 @@ def test_experience_answer_can_improve_multiple_inbox_assessments(workspace_data
         assert {job["id"]: job["outcome"] for job in inbox} == {job_id: "strong", other_id: "strong"}
 
 
-def test_search_moves_saved_hybrid_match_to_screened_out_for_remote_only_profile(workspace_database, monkeypatch):
+@pytest.mark.parametrize(("board", "raw_location", "proof"), [
+    ("ashby", {"location": "Singapore", "workplaceType": "Hybrid", "isRemote": True}, "Singapore\nhybrid"),
+    ("greenhouse", {"location": {"name": "Remote US"}}, "Remote US"),
+])
+def test_search_moves_saved_location_conflict_out_of_the_inbox(workspace_database, monkeypatch, board, raw_location, proof):
     from rolewatch.collector import _normalize
 
-    # The same structured location payload as the reported Ashby opening.
-    posting = _normalize({"kind": "ashby", "url": "https://api.ashbyhq.com/posting-api/job-board/example", "name": "Example"}, {
-        "jobUrl": "https://jobs.ashbyhq.com/example/engineer", "title": "Forward Deployed Engineer",
-        "location": "Singapore", "workplaceType": "Hybrid", "isRemote": True, "secondaryLocations": [],
-        "descriptionPlain": "Build production agent systems.",
+    board_url, job_url = {
+        "ashby": ("https://api.ashbyhq.com/posting-api/job-board/example", "https://jobs.ashbyhq.com/example/engineer"),
+        "greenhouse": ("https://boards-api.greenhouse.io/v1/boards/example/jobs",
+                       "https://job-boards.greenhouse.io/example/jobs/8201469003"),
+    }[board]
+    posting = _normalize({"kind": board, "url": board_url, "name": "Example"}, {
+        **raw_location, "jobUrl": job_url, "title": "Software Engineer",
+        "descriptionPlain": "Build production agent systems.", "content": "Build production agent systems.",
     })
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": ["remote"]}}
     job_id = store.posting_id(posting)
@@ -921,8 +965,7 @@ def test_search_moves_saved_hybrid_match_to_screened_out_for_remote_only_profile
         excluded, = client.get("/api/jobs/browse?queue=screened_out").json()["jobs"]
         assert excluded["id"] == job_id and excluded["fit"]["location"] == "excluded"
         detail = client.get(f"/api/jobs/{job_id}").json()
-        assert detail["reason"] == graph.ARRANGEMENT_CONFLICT_REASON
-        assert detail["evidence"][0]["quote"] == "Singapore\nhybrid"
+        assert detail["evidence"][0]["quote"] == proof
 
 
 def test_search_preserves_review_acceptance_and_application_history(workspace_database, monkeypatch):

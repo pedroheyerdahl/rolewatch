@@ -1132,6 +1132,263 @@
       "expected": {
         "outcome": "visible"
       }
+    },
+    {
+      "id": "remote-us-label-conflict",
+      "group": "remote-us-label",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "location": "Remote US"
+      },
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "Remote US"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "remote-us-label-twin",
+      "group": "remote-us-label",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.\nThis opening also offers fully remote work from Brazil.",
+        "location": "Remote US"
+      },
+      "expected": {
+        "outcome": "visible"
+      }
+    },
+    {
+      "id": "remote-country-label-list-conflict",
+      "group": "remote-country-label-list",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "location": "United States, Remote"
+      },
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "United States, Remote"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "remote-country-label-list-twin",
+      "group": "remote-country-label-list",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "location": "Remote US | Brazil (Remote)"
+      },
+      "expected": {
+        "outcome": "visible"
+      }
+    },
+    {
+      "id": "mixed-location-us-hiring-conflict",
+      "group": "mixed-location-us-hiring",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.\nWe hire only applicants who reside in the United States for this opening.",
+        "location": "Remote/Boston/San Francisco | San Francisco, United States"
+      },
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "only applicants who reside in the United States"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mixed-location-us-hiring-twin",
+      "group": "mixed-location-us-hiring",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "location": "Remote/Boston/San Francisco | San Francisco, United States"
+      },
+      "expected": {
+        "outcome": "visible"
+      }
+    },
+    {
+      "id": "hybrid-advertised-remote-only-conflict",
+      "group": "hybrid-advertised-remote-only",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "location": "Singapore",
+        "workplace": "hybrid",
+        "source_facts": {
+          "workplace": [
+            {
+              "source": "workplaceType",
+              "value": "hybrid"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "Singapore\nhybrid"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "hybrid-advertised-remote-only-twin",
+      "group": "hybrid-advertised-remote-only",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.\nThe Singapore team works on a hybrid schedule. This opening also offers a fully remote option for employees based in Brazil.",
+        "location": "Singapore",
+        "workplace": "hybrid",
+        "source_facts": {
+          "workplace": [
+            {
+              "source": "workplaceType",
+              "value": "hybrid"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "visible"
+      }
+    },
+    {
+      "id": "structured-remote-applicant-countries-conflict",
+      "group": "structured-remote-applicant-countries",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "workplace": "remote",
+        "source_facts": {
+          "applicant_locations": [
+            {
+              "source": "applicantLocationRequirements",
+              "value": {
+                "country": "US",
+                "label": "United States"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "United States"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "structured-remote-applicant-countries-twin",
+      "group": "structured-remote-applicant-countries",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "workplace": "remote",
+        "source_facts": {
+          "applicant_locations": [
+            {
+              "source": "applicantLocationRequirements",
+              "value": {
+                "country": "US",
+                "label": "United States"
+              }
+            },
+            {
+              "source": "applicantLocationRequirements",
+              "value": {
+                "country": "BR",
+                "label": "Brazil"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "visible"
+      }
+    },
+    {
+      "id": "dash-separated-remote-label-conflict",
+      "group": "dash-separated-remote-label",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.\nOnly applicants residing in the United States may apply for this opening.",
+        "location": "United States - Remote"
+      },
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "Only applicants residing in the United States may apply"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "dash-separated-remote-label-twin",
+      "group": "dash-separated-remote-label",
+      "split": "challenge",
+      "profile": "remote",
+      "posting": {
+        "title": "Data Platform Engineer",
+        "company": "Ternmill Data Systems",
+        "description": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "location": "United States - Remote"
+      },
+      "expected": {
+        "outcome": "visible"
+      }
     }
   ]
 }

@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from .boards import ats_lead
 from .boards.feeds import UNPLACED_LOCATION
 from .config import OPENAI_MODEL, exa_configured, jev_api_key, screening_engine
-from .countries import COUNTRIES
+from .countries import COUNTRIES, country_code
 from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, WORK_ARRANGEMENTS, RoleLevel, Term,
                        WorkArrangement, allowed_work_arrangements, criteria_from, employer_countries,
                        quoted_pay_below_minimum, stage_brief)
@@ -367,25 +367,52 @@ def remote_only_arrangement(criteria, source):
     return {"quote": quote, "fact_ids": [], "source_url": source["url"]}, bool(labels & REMOTE_LOCATION_LABELS)
 
 
+# A dash can separate a location from a workplace tag without specifying where the employer hires.
+REMOTE_COUNTRY_LABEL = re.compile(r"remote[\s,:()]+(.+?)\)?|(.+?)[\s,:()]+remote\)?", re.I)
+
+
 def applicant_country_conflict(source, residence):
-    """Cite the structured applicant countries when every one is known and none is the residence."""
+    """Use the opening's own explicit hiring countries."""
     facts = source.get("source_facts", {})
-    if source.get("workplace") in ("hybrid", "onsite") or any(
+    if not residence or source.get("workplace") in ("hybrid", "onsite") or any(
             row["value"] in ("hybrid", "onsite") for row in facts.get("workplace", ())):
-        return None  # Applicant locations govern remote work; office roles are judged by their worksite.
-    rows = facts.get("applicant_locations", [])
-    codes = {name: code for code, name in COUNTRIES["names"].items()}
-    countries = [isinstance(row["value"], dict) and codes.get(row["value"].get("country"), row["value"].get("country"))
-                 for row in rows]
-    if not residence or not rows or not all(country in COUNTRIES["names"] for country in countries) \
-            or residence in countries:
         return None
-    value = rows[0]["value"]
-    return {"quote": value.get("label") or value["country"], "fact_ids": [], "source_url": source["url"]}
+    rows = facts.get("applicant_locations", [])
+    if rows:
+        values = [row["value"] if isinstance(row["value"], dict) else {} for row in rows]
+        countries = [country_code(value.get("country")) for value in values]
+        quote = values[0].get("label") or values[0].get("country")
+    else:
+        quote = source.get("advertised_location") or ""
+        labels = [REMOTE_COUNTRY_LABEL.fullmatch(label.strip()) for label in quote.split("|")]
+        countries = [country_code(match[1] or match[2], allow_iso_code=False) if match else None for match in labels]
+    if not all(countries) or residence in countries:
+        return None
+    return {"quote": quote, "fact_ids": [], "source_url": source["url"]}
+
+
+def remote_place_covers(place, residence):
+    region = place.upper().replace(" ", "_")
+    regions = {
+        "LATIN_AMERICA": ("CENTRAL_AMERICA", "SOUTH_AMERICA", "CARIBBEAN"),
+        "NORTH_AMERICA": ("NORTHERN_AMERICA", "CENTRAL_AMERICA", "CARIBBEAN"),
+    }.get(region, (region,))
+    return (place == "Anywhere" or country_code(place) == residence
+            or any(residence in COUNTRIES["regions"].get(region, ()) for region in regions))
+
+
+def has_nonremote_alternative(options, arrangements):
+    return any(option.arrangement in ("hybrid", "onsite") and option.status in ("eligible", "unknown")
+               and option.arrangement in arrangements for option in options)
+
+
+def repeats_country_restriction(option, conflict):
+    return (option.source == 0 and " ".join(option.quote.casefold().split())
+            == " ".join(conflict["quote"].casefold().split()))
 
 
 def eligibility_result(card, eligibility, criteria, sources, description, *,
-                       confirmed_location=None, remote_only=(None, False)):
+                       confirmed_location=None, remote_only=(None, False), early_screening=False):
     residence = criteria.get("residence")
     arrangements = allowed_work_arrangements(criteria)
     restricts_arrangements = len(arrangements) < len(WORK_ARRANGEMENTS)
@@ -397,21 +424,49 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     remote, remote_proof = "unknown", None
     arrangement_closed = False
     conflict_proofs = []
-    alternative_offered = any(option.arrangement in ("hybrid", "onsite") and option.status != "unavailable"
-                              for option, _ in options)
+    alternative_offered = has_nonremote_alternative((option for option, _ in options), arrangements)
     universal_exclusion = next((proof for option, proof in options if option.status == "excluded"
                                 and (not alternative_offered if cites_remote_posting_locations(option, sources[0])
                                      else option.arrangement is None)), None)
-    if not universal_exclusion and not alternative_offered:
-        universal_exclusion = applicant_country_conflict(sources[0], residence)
+    country_conflict = applicant_country_conflict(sources[0], residence)
+    work_location = grounded_work_location(eligibility.work_location, sources)
+    eligible = [proof for option, proof in eligible_options if option.status == "eligible"]
+    defer_remote_conflict = False
+    if country_conflict:
+        if not alternative_offered:
+            universal_exclusion = country_conflict
+        alternative_sources = {
+            option.source for option, _ in options
+            if "remote" in arrangements and option.status == "eligible" and option.arrangement in (None, "remote")
+            and not repeats_country_restriction(option, country_conflict)
+            and (option.source != 0 or matching_posting_quote(option.quote, description))
+        }
+        eligible = [proof for option, proof in eligible_options
+                    if option.status == "eligible" and option.arrangement in ("hybrid", "onsite")]
+        if (
+            work_location and work_location["arrangement"] == "remote"
+            and eligibility.work_location.source in alternative_sources
+            and (eligibility.work_location.source != 0
+                 or matching_posting_quote(work_location["evidence"]["quote"], description))
+            and any(remote_place_covers(place, residence) for place in work_location["places"])
+        ):
+            eligible.append(work_location["evidence"])
+        defer_remote_conflict = bool(alternative_sources) or (
+            early_screening and "remote" in arrangements and any(
+                option.status == "unknown" and option.arrangement == "remote" and option.source == 0
+                and not repeats_country_restriction(option, country_conflict)
+                and matching_posting_quote(option.quote, description)
+                for option, _ in options
+            )
+        )
     if confirmed_location is not None:
         remote, remote_proof = "eligible", confirmed_location.get("remote_evidence")
-    elif residence and (eligible := next((proof for option, proof in eligible_options if option.status == "eligible"), None)):
-        remote, remote_proof = "eligible", eligible
-    elif residence and universal_exclusion:
+    elif residence and eligible:
+        remote, remote_proof = "eligible", eligible[0]
+    elif residence and universal_exclusion and not defer_remote_conflict:
         remote, remote_proof = "excluded", universal_exclusion
         conflict_proofs = [remote_proof]
-    elif not any(option.status == "unknown" for option, _ in matching):
+    elif not defer_remote_conflict and not any(option.status == "unknown" for option, _ in matching):
         blocked = [(option, proof) for option, proof in matching
                    if option.status == "unavailable" or (residence and option.status == "excluded")]
         if set(arrangements) <= {option.arrangement for option, _ in blocked}:
@@ -427,7 +482,6 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     data = {**card, "location_scope": remote}
     if remote_proof:
         data["remote_evidence"] = remote_proof
-    work_location = grounded_work_location(eligibility.work_location, sources)
     if not work_location and confirmed_location is not None:
         work_location = confirmed_location.get("work_location")
     if work_location:
@@ -843,13 +897,40 @@ def early_exclusion(state: State, runtime: Runtime[ScreeningAttempt]) -> Command
     return Command(update=update, goto="assess")
 
 
-def confirm_remote_options(eligibility, sources, description, usage, remote_advertised):
+def confirm_remote_options(eligibility, sources, description, usage, criteria, remote_only, *, prior_options=()):
+    arrangement_evidence, remote_advertised = remote_only
+    arrangements = allowed_work_arrangements(criteria)
+    country_conflict = ("remote" in arrangements and applicant_country_conflict(sources[0], criteria.get("residence")))
+    if country_conflict:
+        grounded_options = [option for option in eligibility.work_options if work_option_evidence(option, sources, description)]
+        resolved_modes = {option.arrangement for option in grounded_options if option.status != "unknown"}
+        grounded_options.extend(option for option in prior_options
+                                if (option.status != "unknown" or option.arrangement not in resolved_modes)
+                                and work_option_evidence(option, sources, description))
+        if has_nonremote_alternative(grounded_options, arrangements):
+            country_conflict = None
+    if not (arrangement_evidence or country_conflict):
+        return
+    work_location = grounded_work_location(eligibility.work_location, sources) if country_conflict else None
     accepted = []
+    confirmations = {}
     for option in eligibility.work_options:
-        if option.arrangement != "remote" or option.status not in ("eligible", "unknown"):
+        check_arrangement = arrangement_evidence and option.arrangement == "remote" and option.status in (
+            "eligible", "unknown",
+        )
+        check_country = country_conflict and option.arrangement in (None, "remote") and option.status == "eligible"
+        if not (check_arrangement or check_country):
             accepted.append(option)
             continue
         if not citation(option, sources):
+            continue
+        if check_country and repeats_country_restriction(option, country_conflict):
+            continue
+        if (check_country and not check_arrangement and sources[0].get("workplace") == "remote"
+                and work_location and work_location["arrangement"] == "remote"
+                and eligibility.work_location.source == option.source
+                and any(remote_place_covers(place, criteria["residence"]) for place in work_location["places"])):
+            accepted.append(option)
             continue
         if option.source == 0:
             location = sources[0].get("advertised_location") or ""
@@ -862,13 +943,19 @@ def confirm_remote_options(eligibility, sources, description, usage, remote_adve
                 continue
             if not matching_posting_quote(option.quote, description):
                 continue
-        reply, call_usage = invoke_screening(
-            PreferenceConflictConfirmation, REMOTE_OPTION_PROMPT, {"quote": option.quote},
-            step="remote_option_confirmation",
-        )
-        for key, count in call_usage.items():
-            usage[key] = usage.get(key, 0) + count
-        if PreferenceConflictConfirmation.model_validate(reply["parsed"]).confirmed:
+        quote = option.quote
+        if (check_country and work_location and work_location["arrangement"] == "remote"
+                and eligibility.work_location.source == option.source):
+            quote = "\n\n".join(dict.fromkeys((quote, work_location["evidence"]["quote"])))
+        if quote not in confirmations:
+            reply, call_usage = invoke_screening(
+                PreferenceConflictConfirmation, REMOTE_OPTION_PROMPT, {"quote": quote},
+                step="remote_option_confirmation",
+            )
+            for key, count in call_usage.items():
+                usage[key] = usage.get(key, 0) + count
+            confirmations[quote] = PreferenceConflictConfirmation.model_validate(reply["parsed"]).confirmed
+        if confirmations[quote]:
             accepted.append(option)
     eligibility.work_options = accepted
 
@@ -887,8 +974,9 @@ def assess(state: State):
             eligibility = Eligibility.model_validate(update["eligibility"])
             sources = posting_sources(posting)
             arrangement_evidence, remote_advertised = remote_only_arrangement(criteria, sources[0])
-            if arrangement_evidence and update["assessment"]["outcome"] != "excluded":
-                confirm_remote_options(eligibility, sources, posting["description"], update, remote_advertised)
+            if update["assessment"]["outcome"] != "excluded":
+                confirm_remote_options(eligibility, sources, posting["description"], update, criteria,
+                                       (arrangement_evidence, remote_advertised))
     except PaidUsageLimit as error:
         card = state.get("early_card")
         if card is None or not (error.work_deferred or error.reason == LIFETIME_BUDGET_ERROR):
@@ -939,6 +1027,9 @@ def check_eligibility(state: State):
         return updates
     sources = [*posting_sources(posting), *external]
     arrangement_evidence, remote_advertised = remote_only_arrangement(criteria, sources[0])
+    description = posting["description"]
+    confirmed_location = state["result"] if state["result"]["location_scope"] == "eligible" else None
+    remote_only = (arrangement_evidence, remote_advertised)
     usage = {}
     try:
         reply, usage = invoke_screening(
@@ -948,12 +1039,11 @@ def check_eligibility(state: State):
             step="eligibility_followup",
         )
         followup = Eligibility.model_validate(reply["parsed"])
-        if need_remote and arrangement_evidence:
-            confirm_remote_options(followup, sources, posting["description"], usage, remote_advertised)
         work_options = initial.work_options
         if need_remote:
+            confirm_remote_options(followup, sources, description, usage, criteria, remote_only, prior_options=work_options)
             resolved_modes = {option.arrangement for option in followup.work_options if option.status != "unknown"
-                              and work_option_evidence(option, sources, posting["description"])}
+                              and work_option_evidence(option, sources, description)}
             work_options = [option for option in work_options
                             if option.status != "unknown" or option.arrangement not in resolved_modes] + followup.work_options
         eligibility = Eligibility(employer=followup.employer if need_employer else initial.employer,
@@ -962,10 +1052,8 @@ def check_eligibility(state: State):
         if (need_remote or not previous) and (location := grounded_work_location(followup.work_location, sources)):
             if location["places"] or not previous:
                 eligibility.work_location = followup.work_location
-        confirmed_location = state["result"] if state["result"]["location_scope"] == "eligible" else None
-        updates["result"] = eligibility_result(state["assessment"], eligibility, criteria, sources, posting["description"],
-                                               confirmed_location=confirmed_location,
-                                               remote_only=(arrangement_evidence, remote_advertised))
+        updates["result"] = eligibility_result(state["assessment"], eligibility, criteria, sources, description,
+                                               confirmed_location=confirmed_location, remote_only=remote_only)
     except PaidUsageLimit as error:
         screening_issues.append(LIFETIME_BUDGET_ERROR if error.reason == LIFETIME_BUDGET_ERROR
                                 else "eligibility_followup_deferred")

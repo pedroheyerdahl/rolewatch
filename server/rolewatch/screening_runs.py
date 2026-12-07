@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
+from . import store
 from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject, screening_engine
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, TO_REVIEW
@@ -574,7 +575,22 @@ def prepare_assessment(conn, task):
         raise WorkspaceBlocked
     if conn.execute(f"""SELECT 1 FROM jobs j JOIN assessments a ON a.job_id=j.id
                         WHERE a.version=%s AND {ACTIONABLE_ASSESSMENT}""", (task["version"],)).fetchone():
-        return True
+        snapshot = task["input"]
+        if snapshot.get("policy") == store.POLICY:
+            return True
+        posting, profile = snapshot["posting"], snapshot["profile"]
+        version = store.assessment_version(posting, profile, store.POLICY)
+        if version == task["version"]:
+            raise ValueError("Assessment policy does not match its version")
+        # Keep the frozen input but restart model work and checkpoints under the executing policy.
+        envelope = {"posting": posting, "profile": profile, "policy": store.POLICY}
+        if fingerprint := snapshot.get("review_fingerprint"):
+            envelope["review_fingerprint"] = fingerprint
+        store.queue_assessment(conn, version, task["job_id"], task["run_id"], envelope)
+        conn.execute("""UPDATE jobs SET current_version=%s,
+            previous_assessment_version=CASE WHEN %s THEN current_version ELSE previous_assessment_version END
+            WHERE id=%s""", (version, bool((task["result"] or {}).get("screening_completion_pending")), task["job_id"]))
+        mark_inbox_changed(conn)
     conn.execute("""UPDATE assessments SET state='superseded',worker_id=NULL,claim_id=NULL,
                     lease_expires_at=NULL,error=NULL WHERE version=%s""", (task["version"],))
     if task["run_id"]:

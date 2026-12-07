@@ -9,6 +9,37 @@ import pytest
 from rolewatch import jev, paid_usage, worker
 
 
+@pytest.mark.parametrize(("option_status", "employer_locations", "expected"), [
+    ("eligible", [], "needs_review"),
+    ("unknown", [], "needs_review"),
+    ("unknown", ["BR"], "excluded"),
+])
+def test_jev_defers_a_remote_country_conflict_but_preserves_hq_filter(monkeypatch, option_status, employer_locations, expected):
+    quote = "This opening can be worked remotely from Brazil."
+    headquarters = "Our company headquarters are in Canada."
+    posting = {"url": "https://jobs.example.com/engineer", "title": "Data Engineer", "company": "Example",
+               "location": "Remote US", "description": f"{quote}\n\n{headquarters}"}
+    profile = {"criteria": {"residence": "BR", "work_arrangements": ["remote"],
+                            "employer_locations": employer_locations}}
+
+    def evaluate(state, questions, _key, *, step):
+        assert step == "early_exclusion"
+        passage = next(key for key, text in state["passages"].items() if text == quote)
+        picks = {"work": "ambiguous", "option_remote": option_status, "option_remote_quote": passage}
+        if employer_locations:
+            picks.update(employer="CA", employer_quote=next(
+                key for key, text in state["passages"].items() if text == headquarters
+            ))
+        return {name: {"probability": 0} if question["type"] == "boolean" else {
+            "choice": (choice := picks.get(name, "no_evidence")),
+            "probabilities": {candidate: int(candidate == choice) for candidate in question["criteria"]},
+        } for name, question in questions.items()}
+
+    monkeypatch.setattr(jev, "evaluate", evaluate)
+    decision = jev.assess_posting(posting, profile, "fixture")
+    assert (decision["location_scope"], decision["outcome"]) == ("unknown", expected)
+
+
 def test_shadow_postings_keep_completed_rows_when_budget_runs_out(monkeypatch):
     limit = paid_usage.PaidUsageLimit("Jev allowance used", date(2026, 12, 7), reason="shared_jev")
     assess = Mock(side_effect=[{"outcome": "needs_review"}, limit])

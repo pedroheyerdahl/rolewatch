@@ -1,16 +1,16 @@
 {
   "header": {
     "target": "screening",
-    "revision": "e775aeef67bf6cb23e27e6af1342ed64574cb42c",
+    "revision": "4ccdaa80da8f364958d13294990d1772cd761502",
     "dataset": "tests/fixtures/screening_challenge.json",
     "dataset_version": "screening-challenge-v1",
-    "dataset_digest": "4d058a9413569cb3d20b4a91017179bbe82b4901a98d5a1a8bdf6f7d9860bac2",
+    "dataset_digest": "923d92ac630136b839229c4533cd99d7e1659ea4a887b07519d01c61455ada43",
     "split": [
       "challenge"
     ],
     "mode": "record",
-    "route": "screening",
-    "policy": "2026-12-remote-posting-locations",
+    "route": "luna",
+    "policy": "2026-12-advertised-remote-countries",
     "models": {
       "pay_confirmation": [
         "openai:gpt-6-luna"
@@ -19,6 +19,9 @@
         "openai:gpt-6-luna"
       ],
       "qualification_confirmation": [
+        "openai:gpt-6-luna"
+      ],
+      "remote_option_confirmation": [
         "openai:gpt-6-luna"
       ],
       "requirement_confirmation": [
@@ -33,6 +36,7 @@
       "pay_confirmation": "9b468d6ed1da23a0277fdda57f8e6078b26a54befc364620784d48a501d3a3cb",
       "preference_confirmation": "d04214a438c52a1fe9e6933d6d52128df402462cc623b89311507a52f1d35503",
       "qualification_confirmation": "eb9ff4acfdafe8037c60812bde8f0f501f09cce4d2b6600bd393acaa910c360a",
+      "remote_option_confirmation": "be15c2f7fbedcb6a8f3f669df6f88db6712f0280bdcebf38b0067043d7a172e4",
       "requirement_confirmation": "1a8e34c6914f42cf3d164624b9be41377803d0445585ce4bbf8d0899cdeeb5b1",
       "screening_assessment": "3a4c91f4aee7c354283a01163deda27220d1ce9fc972181856d3166e3a9a86e7"
     },
@@ -41,8 +45,8 @@
     ],
     "pricing_date": "2026-12-06",
     "budget": {
-      "max_usd": 0.9,
-      "max_calls": 120
+      "max_usd": 0.35,
+      "max_calls": 160
     },
     "repeat": 1,
     "shared_replies": false,
@@ -57,7 +61,7 @@
   },
   "panel": {
     "version": "screening-challenge-v1",
-    "digest": "4d058a9413569cb3d20b4a91017179bbe82b4901a98d5a1a8bdf6f7d9860bac2"
+    "digest": "923d92ac630136b839229c4533cd99d7e1659ea4a887b07519d01c61455ada43"
   },
   "items": [
     {
@@ -76,12 +80,10 @@
             "source_url": "https://example.test/jobs/residence-office-address-conflict"
           }
         ],
-        "uncertainties": [
-          "The posting does not state whether the role is remote, hybrid, or onsite."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "met",
+        "requirements_fit": "unknown",
         "pay_fit": "unknown",
         "location_scope": "excluded",
         "remote_evidence": {
@@ -102,6 +104,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "926f85c9fde6d388f301e8e4eb4bfe85bc04183c9f62819510d400073dc393f0",
       "expected": {
@@ -121,21 +127,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00073745,
-          "latency_ms": 9305.349958129227,
+          "dollars": 0.0007107,
+          "latency_ms": 9829.825207591057,
           "input_tokens": 3843,
-          "output_tokens": 1294
+          "output_tokens": 1344
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3843,
-        "output_tokens": 1294
+        "output_tokens": 1344
       },
       "path": "screening_assessment",
-      "cost_usd": 0.00073745,
-      "latency_ms": 9305.349958129227,
-      "elapsed_ms": 9315.663
+      "cost_usd": 0.0007107,
+      "latency_ms": 9829.825207591057,
+      "elapsed_ms": 9837.485
     },
     {
       "version": "residence-office-address-twin",
@@ -145,7 +151,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening's central work is building and operating production data pipelines and owning data quality alerts, which closely matches the candidate's experience building production pipelines and owning a warehouse and analytics platform.",
+        "reason": "The opening's central work is building and operating data pipelines and improving warehouse reliability, which directly matches the candidate's production pipeline and platform experience.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -155,17 +161,21 @@
           }
         ],
         "uncertainties": [
-          "The posting does not state a work arrangement or hiring geography.",
+          "The posting does not state required qualifications, so requirements fit cannot be determined.",
           "Eligibility from your country of residence is unconfirmed.",
           "The posting does not confirm an option in your selected work arrangements."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "met",
+        "requirements_fit": "unknown",
         "pay_fit": "unknown",
         "location_scope": "unknown"
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "b574c8d46b66891355952f1333fe0777e8d0b8a5a7c0c0fd10d89fd7037de00f",
       "expected": {
@@ -180,21 +190,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000461075,
-          "latency_ms": 5927.459083497524,
+          "dollars": 0.00049275,
+          "latency_ms": 6840.290457941592,
           "input_tokens": 3848,
-          "output_tokens": 740
+          "output_tokens": 908
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3848,
-        "output_tokens": 740
+        "output_tokens": 908
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000461075,
-      "latency_ms": 5927.459083497524,
-      "elapsed_ms": 5940.81
+      "cost_usd": 0.00049275,
+      "latency_ms": 6840.290457941592,
+      "elapsed_ms": 6850.175
     },
     {
       "version": "residence-unmarked-location-conflict",
@@ -213,7 +223,8 @@
           }
         ],
         "uncertainties": [
-          "The posting does not specify the work arrangement or establish whether this opening is remote."
+          "The posting does not specify whether the role is remote, hybrid, or onsite.",
+          "The posting does not specify the employment type."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -238,6 +249,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "0a8a5f029b6ccb733c9c1a620114997c273d02cb4a3af27984c3ea3ce7ce9a81",
       "expected": {
@@ -257,21 +272,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000960075,
-          "latency_ms": 11956.7717500031,
+          "dollars": 0.00086533,
+          "latency_ms": 11553.031709045172,
           "input_tokens": 3856,
-          "output_tokens": 1736
+          "output_tokens": 1653
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3856,
-        "output_tokens": 1736
+        "output_tokens": 1653
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000960075,
-      "latency_ms": 11956.7717500031,
-      "elapsed_ms": 11968.682
+      "cost_usd": 0.00086533,
+      "latency_ms": 11553.031709045172,
+      "elapsed_ms": 11563.451
     },
     {
       "version": "residence-unmarked-location-twin",
@@ -281,7 +296,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening centers on building and operating data pipelines and improving data-platform reliability, which directly matches the candidate’s production pipeline and platform experience.",
+        "reason": "The opening's central work is building and operating production data pipelines and improving platform reliability, which directly matches the candidate's experience building production pipelines and owning a data platform. The posting does not establish whether this opening can be worked remotely, and it provides no specific qualification requirements to assess.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -291,12 +306,14 @@
           }
         ],
         "uncertainties": [
+          "The posting does not state whether remote work is available or identify a remote hiring area.",
+          "No mandatory qualifications are specified in the job description.",
           "Eligibility from your country of residence is unconfirmed.",
           "The posting does not confirm an option in your selected work arrangements."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "met",
+        "requirements_fit": "unknown",
         "pay_fit": "unknown",
         "location_scope": "unknown",
         "work_location": {
@@ -312,6 +329,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "8f6d9b33f17f5bcf23853bb62bc294e4671ab7e7e95122c0394d4cc175ba02ed",
       "expected": {
@@ -326,21 +347,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0008317,
-          "latency_ms": 10490.82254152745,
+          "dollars": 0.0006238,
+          "latency_ms": 8103.792208246887,
           "input_tokens": 3853,
-          "output_tokens": 1480
+          "output_tokens": 1170
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3853,
-        "output_tokens": 1480
+        "output_tokens": 1170
       },
       "path": "screening_assessment",
-      "cost_usd": 0.0008317,
-      "latency_ms": 10490.82254152745,
-      "elapsed_ms": 10504.306
+      "cost_usd": 0.0006238,
+      "latency_ms": 8103.792208246887,
+      "elapsed_ms": 8116.303
     },
     {
       "version": "remote-unplaced-label-conflict",
@@ -376,13 +397,17 @@
             "Ireland"
           ],
           "evidence": {
-            "quote": "United Kingdom | Ireland\nBuild and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.\nThis is a fully remote opening.",
+            "quote": "United Kingdom | Ireland",
             "fact_ids": [],
             "source_url": "https://jobs.ashbyhq.com/hearthgrain/remote-unplaced-label"
           }
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "bcd9edeb7d542174c25ca13d73edc03ad1942fad26d2fc2497acfff83b19d302",
       "expected": {
@@ -402,38 +427,45 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0006647,
-          "latency_ms": 7898.682749830186,
+          "dollars": 0.00055224,
+          "latency_ms": 7901.792749762535,
           "input_tokens": 3897,
-          "output_tokens": 1135
+          "output_tokens": 1026
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3897,
-        "output_tokens": 1135
+        "output_tokens": 1026
       },
       "path": "screening_assessment",
-      "cost_usd": 0.0006647,
-      "latency_ms": 7898.682749830186,
-      "elapsed_ms": 7903.236
+      "cost_usd": 0.00055224,
+      "latency_ms": 7901.792749762535,
+      "elapsed_ms": 7905.759
     },
     {
       "version": "remote-unplaced-label-twin",
       "original_result": null,
-      "current": "needs_review",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "needs_review",
-        "reason": "The assessment could not verify evidence of fit with your experience.",
-        "evidence": [],
+        "outcome": "strong",
+        "reason": "The opening centers on building and operating data pipelines and owning data quality work, which closely matches the candidate's production pipeline and data-platform experience.",
+        "evidence": [
+          {
+            "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
+        ],
         "uncertainties": [
           "Eligibility from your country of residence is unconfirmed."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "pay_fit": "unknown",
         "location_scope": "unknown",
         "work_location": {
@@ -449,6 +481,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "2010b18d0211d8aad1c3de8b5c1decd7947da4f0f32ff5e52a18cf77f3e811e4",
       "expected": {
@@ -463,21 +499,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0008187,
-          "latency_ms": 9831.220707856119,
+          "dollars": 0.00067112,
+          "latency_ms": 9732.213416136801,
           "input_tokens": 3885,
-          "output_tokens": 1446
+          "output_tokens": 1264
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3885,
-        "output_tokens": 1446
+        "output_tokens": 1264
       },
       "path": "screening_assessment",
-      "cost_usd": 0.0008187,
-      "latency_ms": 9831.220707856119,
-      "elapsed_ms": 9837.298
+      "cost_usd": 0.00067112,
+      "latency_ms": 9732.213416136801,
+      "elapsed_ms": 9737.94
     },
     {
       "version": "remote-broader-description-conflict",
@@ -495,13 +531,10 @@
             "source_url": "https://jobs.lever.co/hearthgrain/remote-broader-description"
           }
         ],
-        "uncertainties": [
-          "The posting does not specify required qualifications or experience, so requirements fit cannot be determined.",
-          "The opening is remote but restricted to the United States and Canada; Brazil is not listed as an eligible hiring location."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "pay_fit": "unknown",
         "location_scope": "excluded",
         "remote_evidence": {
@@ -516,13 +549,17 @@
             "Canada"
           ],
           "evidence": {
-            "quote": "United States | Canada",
+            "quote": "United States | Canada\nBuild and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.\nWe are a distributed engineering group.\nData Platform Engineer\nremote",
             "fact_ids": [],
             "source_url": "https://jobs.lever.co/hearthgrain/remote-broader-description"
           }
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "d746d600afd534e85dbe66f03775717319c507d23d0261e3048aa787ab6dac08",
       "expected": {
@@ -542,21 +579,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000702575,
-          "latency_ms": 8492.051250301301,
+          "dollars": 0.00081373,
+          "latency_ms": 10862.41287458688,
           "input_tokens": 3896,
-          "output_tokens": 1211
+          "output_tokens": 1549
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3896,
-        "output_tokens": 1211
+        "output_tokens": 1549
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000702575,
-      "latency_ms": 8492.051250301301,
-      "elapsed_ms": 8496.826
+      "cost_usd": 0.00081373,
+      "latency_ms": 10862.41287458688,
+      "elapsed_ms": 10867.131
     },
     {
       "version": "remote-broader-description-twin",
@@ -566,7 +603,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening’s central work is building and operating data pipelines and owning data quality. The profile directly supports that work through production pipeline and data-platform ownership.",
+        "reason": "The opening centers on building and operating production data pipelines, which matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -575,14 +612,16 @@
             ]
           }
         ],
-        "uncertainties": [],
+        "uncertainties": [
+          "The posting does not specify mandatory qualifications or employment type."
+        ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "met",
+        "requirements_fit": "unknown",
         "pay_fit": "unknown",
         "location_scope": "eligible",
         "remote_evidence": {
-          "quote": "For this opening we hire remotely throughout the Americas, including Brazil.",
+          "quote": "We are a distributed engineering group. For this opening we hire remotely throughout the Americas, including Brazil.",
           "fact_ids": [],
           "source_url": "https://jobs.lever.co/hearthgrain/remote-broader-description"
         },
@@ -600,6 +639,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "9718c17fd77b82f0c331d8aea23b359ed2b9c10b91abfc84bf0c0f07b649a662",
       "expected": {
@@ -614,21 +657,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0007432,
-          "latency_ms": 9180.230749770999,
+          "dollars": 0.00072686,
+          "latency_ms": 9599.492500536144,
           "input_tokens": 3909,
-          "output_tokens": 1289
+          "output_tokens": 1375
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3909,
-        "output_tokens": 1289
+        "output_tokens": 1375
       },
       "path": "screening_assessment",
-      "cost_usd": 0.0007432,
-      "latency_ms": 9180.230749770999,
-      "elapsed_ms": 9185.061
+      "cost_usd": 0.00072686,
+      "latency_ms": 9599.492500536144,
+      "elapsed_ms": 9604.606
     },
     {
       "version": "remote-unclear-hybrid-conflict",
@@ -649,7 +692,7 @@
         "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "met",
+        "requirements_fit": "unknown",
         "pay_fit": "unknown",
         "location_scope": "excluded",
         "remote_evidence": {
@@ -659,6 +702,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "062bec3d86d49cff61dbd41e98d340919f26b982c2f490e18f3c1742fca0a925",
       "expected": {
@@ -678,50 +725,59 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000684325,
-          "latency_ms": 8292.99687501043,
+          "dollars": 0.00076129,
+          "latency_ms": 10992.348709143698,
           "input_tokens": 3902,
-          "output_tokens": 1173
+          "output_tokens": 1444
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3902,
-        "output_tokens": 1173
+        "output_tokens": 1444
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000684325,
-      "latency_ms": 8292.99687501043,
-      "elapsed_ms": 8298.345
+      "cost_usd": 0.00076129,
+      "latency_ms": 10992.348709143698,
+      "elapsed_ms": 10996.326
     },
     {
       "version": "remote-unclear-hybrid-twin",
       "original_result": null,
-      "current": "strong",
+      "current": "needs_review",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "strong",
-        "reason": "The opening's central work is building and operating data pipelines, which directly matches the candidate's experience building production pipelines and owning a warehouse and analytics platform. The remote hiring area is Spain and Portugal, while the hybrid hiring boundary is not specified.",
-        "evidence": [
-          {
-            "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-            "fact_ids": [
-              "data"
-            ]
-          }
-        ],
+        "outcome": "needs_review",
+        "reason": "The assessment could not verify evidence of fit with your experience.",
+        "evidence": [],
         "uncertainties": [
-          "The posting does not specify the hiring geography for the hybrid option.",
+          "The hiring geography for the hybrid option is not specified.",
           "Eligibility from your country of residence is unconfirmed."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "met",
+        "requirements_fit": "unknown",
         "pay_fit": "unknown",
-        "location_scope": "unknown"
+        "location_scope": "unknown",
+        "work_location": {
+          "arrangement": "remote",
+          "places": [
+            "Spain",
+            "Portugal"
+          ],
+          "evidence": {
+            "quote": "Spain | Portugal\nBuild and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.\nThis position is offered remotely or as a hybrid role.",
+            "fact_ids": [],
+            "source_url": "https://jobs.ashbyhq.com/hearthgrain/remote-unclear-hybrid"
+          }
+        }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "7f6d65adce5e0364692fd2a562944e8db108f6e4b0343227963d0b3ac5acefe7",
       "expected": {
@@ -736,21 +792,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00083345,
-          "latency_ms": 9686.828874982893,
+          "dollars": 0.00092534,
+          "latency_ms": 12051.517208106816,
           "input_tokens": 3907,
-          "output_tokens": 1470
+          "output_tokens": 1772
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3907,
-        "output_tokens": 1470
+        "output_tokens": 1772
       },
       "path": "screening_assessment",
-      "cost_usd": 0.00083345,
-      "latency_ms": 9686.828874982893,
-      "elapsed_ms": 9691.291
+      "cost_usd": 0.00092534,
+      "latency_ms": 12051.517208106816,
+      "elapsed_ms": 12054.801
     },
     {
       "version": "authorization-citizenship-conflict",
@@ -777,6 +833,10 @@
         "location_scope": "unknown"
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "c495afb86dfd9ed49f5115fdd1682c70354ca0f60897821861001e41ec492d5f",
       "expected": {
@@ -796,30 +856,30 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000870325,
-          "latency_ms": 10873.579959385097,
+          "dollars": 0.00068895,
+          "latency_ms": 9034.540290944278,
           "input_tokens": 3918,
-          "output_tokens": 1541
+          "output_tokens": 1299
         },
         {
           "provider": "openai",
           "step": "requirement_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001047,
-          "latency_ms": 1645.6439169123769,
+          "dollars": 9.37e-05,
+          "latency_ms": 1560.1283749565482,
           "input_tokens": 602,
-          "output_tokens": 89
+          "output_tokens": 67
         }
       ],
       "usage": {
         "model_calls": 2,
         "input_tokens": 4520,
-        "output_tokens": 1630
+        "output_tokens": 1366
       },
       "path": "screening_assessment → requirement_confirmation",
-      "cost_usd": 0.000975025,
-      "latency_ms": 12519.223876297474,
-      "elapsed_ms": 12526.62
+      "cost_usd": 0.00078265,
+      "latency_ms": 10594.668665900826,
+      "elapsed_ms": 10599.982
     },
     {
       "version": "authorization-citizenship-twin",
@@ -829,7 +889,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening centers on building and operating production data pipelines and improving warehouse reliability, which closely matches the candidate’s production pipeline and platform ownership experience.",
+        "reason": "The central work is building and operating data pipelines, which matches the candidate’s production pipeline and data platform experience. The posting mentions remote work but does not specify which locations are eligible.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -839,7 +899,7 @@
           }
         ],
         "uncertainties": [
-          "The posting says teams work remotely but does not specify whether remote work is available from Brazil.",
+          "The posting offers remote work but does not state whether candidates based in Brazil can work remotely.",
           "Eligibility from your country of residence is unconfirmed."
         ],
         "primary_work": "target",
@@ -858,6 +918,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "1c15bd9a923cb71a44b5a3a3b7bceb46aaeb66c5593225bb4a0b0e12c7615ea7",
       "expected": {
@@ -872,21 +936,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000584575,
-          "latency_ms": 7108.39316714555,
+          "dollars": 0.00048401,
+          "latency_ms": 6848.850250244141,
           "input_tokens": 3924,
-          "output_tokens": 968
+          "output_tokens": 889
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3924,
-        "output_tokens": 968
+        "output_tokens": 889
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000584575,
-      "latency_ms": 7108.39316714555,
-      "elapsed_ms": 7112.56
+      "cost_usd": 0.00048401,
+      "latency_ms": 6848.850250244141,
+      "elapsed_ms": 6852.746
     },
     {
       "version": "authorization-right-to-work-conflict",
@@ -913,6 +977,10 @@
         "location_scope": "unknown"
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "2a50df0acb1e2e2c7025bd8cfa19fada6a6c42f44be9d4a4a1dddb384bac60b3",
       "expected": {
@@ -932,56 +1000,53 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000674825,
-          "latency_ms": 8173.377208411694,
+          "dollars": 0.00066249,
+          "latency_ms": 8896.89529221505,
           "input_tokens": 3922,
-          "output_tokens": 1149
+          "output_tokens": 1246
         },
         {
           "provider": "openai",
           "step": "requirement_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 8.02e-05,
-          "latency_ms": 1116.427875123918,
+          "dollars": 8.42e-05,
+          "latency_ms": 1874.5830403640866,
           "input_tokens": 612,
-          "output_tokens": 38
+          "output_tokens": 46
         }
       ],
       "usage": {
         "model_calls": 2,
         "input_tokens": 4534,
-        "output_tokens": 1187
+        "output_tokens": 1292
       },
       "path": "screening_assessment → requirement_confirmation",
-      "cost_usd": 0.000755025,
-      "latency_ms": 9289.805083535612,
-      "elapsed_ms": 9295.025
+      "cost_usd": 0.00074669,
+      "latency_ms": 10771.478332579136,
+      "elapsed_ms": 10776.912
     },
     {
       "version": "authorization-right-to-work-twin",
       "original_result": null,
-      "current": "strong",
+      "current": "needs_review",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "strong",
-        "reason": "The opening’s central work is building and operating data pipelines and maintaining data quality, which directly matches the candidate’s production pipeline and platform ownership experience. The posting does not establish a remote arrangement or where remote work is permitted.",
-        "evidence": [
-          {
-            "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-            "fact_ids": [
-              "data"
-            ]
-          }
-        ],
+        "outcome": "needs_review",
+        "reason": "The assessment could not verify evidence of fit with your experience.",
+        "evidence": [],
         "uncertainties": [
-          "The posting does not state whether this opening is remote or identify a hiring boundary for remote work; the United Kingdom worksite is described as the release team's location.",
-          "Eligibility from your country of residence is unconfirmed.",
-          "The posting does not confirm an option in your selected work arrangements."
+          "The posting does not state whether this opening can be worked remotely from Brazil.",
+          "The employer's home country is not established by the supplied sources.",
+          "Eligibility from your country of residence is unconfirmed."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
         "requirements_fit": "unknown",
+        "role_level": {
+          "level": "mid",
+          "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts."
+        },
         "pay_fit": "unknown",
         "location_scope": "unknown",
         "work_location": {
@@ -997,6 +1062,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "60dc6a48c835342607a278e37440ea51fdf806d2aab0b5e1d0c7fdfb63130322",
       "expected": {
@@ -1011,21 +1080,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000890575,
-          "latency_ms": 10583.636750467122,
+          "dollars": 0.00075897,
+          "latency_ms": 10077.506582252681,
           "input_tokens": 3920,
-          "output_tokens": 1581
+          "output_tokens": 1439
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3920,
-        "output_tokens": 1581
+        "output_tokens": 1439
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000890575,
-      "latency_ms": 10583.636750467122,
-      "elapsed_ms": 10589.187
+      "cost_usd": 0.00075897,
+      "latency_ms": 10077.506582252681,
+      "elapsed_ms": 10080.508
     },
     {
       "version": "attendance-weekly-quarterly-conflict",
@@ -1038,7 +1107,7 @@
         "reason": "The posting rules out your selected work arrangements.",
         "evidence": [
           {
-            "quote": "Everyone in this position must attend the office in São Paulo each Wednesday.",
+            "quote": "The rest of the time is remote within Brazil.\nEveryone in this position must attend the office in São Paulo each Wednesday.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/attendance-weekly-quarterly-conflict"
           }
@@ -1052,14 +1121,15 @@
         "pay_fit": "unknown",
         "location_scope": "excluded",
         "remote_evidence": {
-          "quote": "Everyone in this position must attend the office in São Paulo each Wednesday.",
+          "quote": "The rest of the time is remote within Brazil.\nEveryone in this position must attend the office in São Paulo each Wednesday.",
           "fact_ids": [],
           "source_url": "https://example.test/jobs/attendance-weekly-quarterly-conflict"
         },
         "work_location": {
           "arrangement": "hybrid",
           "places": [
-            "São Paulo"
+            "São Paulo",
+            "Brazil"
           ],
           "evidence": {
             "quote": "The rest of the time is remote within Brazil.\nEveryone in this position must attend the office in São Paulo each Wednesday.",
@@ -1069,6 +1139,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "15cfd4fca45f59b4621ed0843cb2f463dafeb558c3f540dbd83cc1f9144aa2e8",
       "expected": {
@@ -1088,21 +1162,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0007482,
-          "latency_ms": 9242.699375376105,
+          "dollars": 0.00092288,
+          "latency_ms": 12652.476999908686,
           "input_tokens": 3861,
-          "output_tokens": 1311
+          "output_tokens": 1768
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3861,
-        "output_tokens": 1311
+        "output_tokens": 1768
       },
       "path": "screening_assessment",
-      "cost_usd": 0.0007482,
-      "latency_ms": 9242.699375376105,
-      "elapsed_ms": 9247.2
+      "cost_usd": 0.00092288,
+      "latency_ms": 12652.476999908686,
+      "elapsed_ms": 12655.467
     },
     {
       "version": "attendance-weekly-quarterly-twin",
@@ -1112,7 +1186,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role's central work is building and operating data pipelines and improving data-platform reliability, which directly matches the candidate's production pipeline and platform ownership experience. The remote arrangement is stated to be within Brazil, with quarterly office travel to São Paulo.",
+        "reason": "The role’s central work is building and operating data pipelines and improving platform reliability, which directly matches the candidate’s production pipeline and data platform ownership experience. The remote scope is within Brazil, with a quarterly trip to São Paulo.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1121,10 +1195,12 @@
             ]
           }
         ],
-        "uncertainties": [],
+        "uncertainties": [
+          "The posting does not specify mandatory qualifications, so requirements fit cannot be assessed."
+        ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "met",
+        "requirements_fit": "unknown",
         "pay_fit": "unknown",
         "location_scope": "eligible",
         "remote_evidence": {
@@ -1146,6 +1222,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "642e62a0639dca2d53f745d2b6af48ec2b91f2fb71afd92352c0579faef666a3",
       "expected": {
@@ -1160,21 +1240,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000617325,
-          "latency_ms": 7064.887041226029,
+          "dollars": 0.00075539,
+          "latency_ms": 10753.958417102695,
           "input_tokens": 3862,
-          "output_tokens": 1049
+          "output_tokens": 1433
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3862,
-        "output_tokens": 1049
+        "output_tokens": 1433
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000617325,
-      "latency_ms": 7064.887041226029,
-      "elapsed_ms": 7068.82
+      "cost_usd": 0.00075539,
+      "latency_ms": 10753.958417102695,
+      "elapsed_ms": 10759.234
     },
     {
       "version": "attendance-weekly-occasional-conflict",
@@ -1193,11 +1273,11 @@
           }
         ],
         "uncertainties": [
-          "The office location for the required weekly in-person day is not stated, so eligibility for the hybrid arrangement cannot be determined."
+          "The posting does not identify the location of the required weekly office day."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "pay_fit": "unknown",
         "location_scope": "excluded",
         "remote_evidence": {
@@ -1211,13 +1291,17 @@
             "Brazil"
           ],
           "evidence": {
-            "quote": "The team works remotely from Brazil.",
+            "quote": "The team works remotely from Brazil.\nThis role requires an in-person office day every week.",
             "fact_ids": [],
             "source_url": "https://example.test/jobs/attendance-weekly-occasional-conflict"
           }
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "fcdb1da7f1b6d9a8979e52643986621c9f6d60e868c46596e9b54faeb4b9d78f",
       "expected": {
@@ -1237,8 +1321,8 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0009597,
-          "latency_ms": 11817.352375015616,
+          "dollars": 0.00090634,
+          "latency_ms": 11300.275499932468,
           "input_tokens": 3857,
           "output_tokens": 1735
         }
@@ -1249,9 +1333,9 @@
         "output_tokens": 1735
       },
       "path": "screening_assessment",
-      "cost_usd": 0.0009597,
-      "latency_ms": 11817.352375015616,
-      "elapsed_ms": 11821.73
+      "cost_usd": 0.00090634,
+      "latency_ms": 11300.275499932468,
+      "elapsed_ms": 11304.132
     },
     {
       "version": "attendance-weekly-occasional-twin",
@@ -1261,10 +1345,10 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening centers on building and operating data pipelines and improving platform reliability, which matches the candidate’s production pipeline and platform ownership experience. The posting says the team works remotely from Brazil, matching the candidate’s residence.",
+        "reason": "The role's central work is building and operating production data pipelines and improving warehouse reliability, which matches the candidate's production pipeline and platform ownership experience. The opening explicitly supports remote work from Brazil.",
         "evidence": [
           {
-            "quote": "Build and operate batch and streaming data pipelines",
+            "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
             "fact_ids": [
               "data"
             ]
@@ -1294,6 +1378,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "cbec3477fc78b72fe311b84d3fb8ade76e7cfc8df4b452ce348dbf807ed9ac53",
       "expected": {
@@ -1308,21 +1396,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00051495,
-          "latency_ms": 6035.207582637668,
+          "dollars": 0.00045432,
+          "latency_ms": 5447.8624584153295,
           "input_tokens": 3855,
-          "output_tokens": 846
+          "output_tokens": 831
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3855,
-        "output_tokens": 846
+        "output_tokens": 831
       },
       "path": "screening_assessment",
-      "cost_usd": 0.00051495,
-      "latency_ms": 6035.207582637668,
-      "elapsed_ms": 6039.143
+      "cost_usd": 0.00045432,
+      "latency_ms": 5447.8624584153295,
+      "elapsed_ms": 5450.816
     },
     {
       "version": "timezone-physical-range-conflict",
@@ -1332,7 +1420,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening’s central work is building and operating data pipelines and supporting data-platform reliability. The profile directly supports that work through production pipeline, warehouse, and analytics-platform experience. The UTC time-zone condition leaves the hiring boundary unclear for Brazil.",
+        "reason": "The opening centers on building and operating data pipelines and improving data-platform reliability, which directly matches the candidate's production pipeline and platform ownership. The posting does not establish a work arrangement, and its timezone restriction is not enough to determine eligibility for a specific location in Brazil.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1342,8 +1430,9 @@
           }
         ],
         "uncertainties": [
-          "The posting gives a UTC time-zone requirement but does not establish whether remote work is offered or resolve whether Brazil is within the hiring area.",
-          "Eligibility from your country of residence is unconfirmed."
+          "The UTC+0 to UTC+3 residence requirement does not establish whether a particular location in Brazil qualifies.",
+          "Eligibility from your country of residence is unconfirmed.",
+          "The posting does not confirm an option in your selected work arrangements."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1352,6 +1441,10 @@
         "location_scope": "unknown"
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {
         "outcome": "visible"
       },
@@ -1373,21 +1466,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0011252,
-          "latency_ms": 13808.657959103584,
+          "dollars": 0.0011118,
+          "latency_ms": 14288.006040267646,
           "input_tokens": 3853,
-          "output_tokens": 2067
+          "output_tokens": 2146
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3853,
-        "output_tokens": 2067
+        "output_tokens": 2146
       },
       "path": "screening_assessment",
-      "cost_usd": 0.0011252,
-      "latency_ms": 13808.657959103584,
-      "elapsed_ms": 13814.615
+      "cost_usd": 0.0011118,
+      "latency_ms": 14288.006040267646,
+      "elapsed_ms": 14291.238
     },
     {
       "version": "timezone-physical-range-twin",
@@ -1397,7 +1490,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening's central work is building and operating data pipelines and improving a data platform, which directly matches the candidate's production pipeline and platform ownership experience. The posting does not establish where remote work is permitted.",
+        "reason": "The opening centers on building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production pipeline and data platform experience. The posting does not state a work arrangement or hiring geography, so remote eligibility cannot be determined.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1407,16 +1500,21 @@
           }
         ],
         "uncertainties": [
-          "The posting specifies a time-zone overlap but does not state the hiring geography or confirm that work from Brazil is permitted.",
-          "Eligibility from your country of residence is unconfirmed."
+          "The posting specifies a time-zone overlap requirement but does not state whether the role is remote or identify its hiring geography.",
+          "Eligibility from your country of residence is unconfirmed.",
+          "The posting does not confirm an option in your selected work arrangements."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "met",
+        "requirements_fit": "unknown",
         "pay_fit": "unknown",
         "location_scope": "unknown"
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "49b66baaa71f5c2edf9f58f33d29cd18240b4022a364db8a78023d530e63661d",
       "expected": {
@@ -1431,65 +1529,58 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000592825,
-          "latency_ms": 7268.089832738042,
+          "dollars": 0.00053831,
+          "latency_ms": 7595.301166176796,
           "input_tokens": 3854,
-          "output_tokens": 1002
+          "output_tokens": 999
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3854,
-        "output_tokens": 1002
+        "output_tokens": 999
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000592825,
-      "latency_ms": 7268.089832738042,
-      "elapsed_ms": 7274.188
+      "cost_usd": 0.00053831,
+      "latency_ms": 7595.301166176796,
+      "elapsed_ms": 7598.483
     },
     {
       "version": "timezone-physical-team-hours-conflict",
       "original_result": null,
-      "current": "excluded",
+      "current": "strong",
       "label": "skip",
       "original_queue": null,
       "result": {
-        "outcome": "excluded",
-        "reason": "The posting rules out work from your country of residence in your selected arrangements.",
+        "outcome": "strong",
+        "reason": "The role’s central work is building and operating data pipelines and maintaining platform reliability, which directly matches the candidate’s production pipeline and platform ownership experience. The posting does not establish whether remote work is offered, and its time-zone restriction does not clarify the hiring boundary.",
         "evidence": [
           {
-            "quote": "For this role, your permanent work location must be within the UTC+8 to UTC+10 time zones.",
-            "fact_ids": [],
-            "source_url": "https://example.test/jobs/timezone-physical-team-hours-conflict"
+            "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
           }
         ],
         "uncertainties": [
-          "The posting does not establish a work arrangement, and it does not provide evidence of the employer's headquarters or home country."
+          "The posting does not state a work arrangement or clarify whether the time-zone restriction defines an eligible hiring area.",
+          "The posting does not provide enough scope or autonomy detail to determine role level.",
+          "Eligibility from your country of residence is unconfirmed."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
         "requirements_fit": "met",
         "pay_fit": "unknown",
-        "location_scope": "excluded",
-        "remote_evidence": {
-          "quote": "For this role, your permanent work location must be within the UTC+8 to UTC+10 time zones.",
-          "fact_ids": [],
-          "source_url": "https://example.test/jobs/timezone-physical-team-hours-conflict"
-        },
-        "work_location": {
-          "arrangement": null,
-          "places": [
-            "UTC+8 to UTC+10 time zones"
-          ],
-          "evidence": {
-            "quote": "For this role, your permanent work location must be within the UTC+8 to UTC+10 time zones.",
-            "fact_ids": [],
-            "source_url": "https://example.test/jobs/timezone-physical-team-hours-conflict"
-          }
-        }
+        "location_scope": "unknown"
       },
       "status": "ok",
-      "failed_checks": {},
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
+      "failed_checks": {
+        "outcome": "visible"
+      },
       "input_digest": "2e1f9f9542bf7c32e702f8ac78e2bc3b3ef88a46dd58c72ab849bb8d14ba6c35",
       "expected": {
         "outcome": "excluded",
@@ -1508,21 +1599,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.001160325,
-          "latency_ms": 14190.598417073488,
+          "dollars": 0.00084485,
+          "latency_ms": 10608.50379243493,
           "input_tokens": 3858,
-          "output_tokens": 2136
+          "output_tokens": 1612
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3858,
-        "output_tokens": 2136
+        "output_tokens": 1612
       },
       "path": "screening_assessment",
-      "cost_usd": 0.001160325,
-      "latency_ms": 14190.598417073488,
-      "elapsed_ms": 14197.561
+      "cost_usd": 0.00084485,
+      "latency_ms": 10608.50379243493,
+      "elapsed_ms": 10611.12
     },
     {
       "version": "timezone-physical-team-hours-twin",
@@ -1532,7 +1623,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening’s central work is building and operating data pipelines and maintaining warehouse reliability. The candidate has directly relevant production pipeline and warehouse-platform experience. The posting does not establish a work arrangement or hiring geography, and the required handoff schedule is not enough to determine remote eligibility.",
+        "reason": "The opening’s central work is building and operating data pipelines and maintaining warehouse reliability. The candidate has directly relevant experience building production pipelines and owning a warehouse and analytics platform.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1542,17 +1633,21 @@
           }
         ],
         "uncertainties": [
-          "The posting does not state where the role may be worked; the timezone handoff requirement does not establish a hiring boundary.",
-          "The candidate’s availability for the required UTC+8 to UTC+10 handoff is unknown.",
-          "Eligibility from your country of residence is unconfirmed."
+          "The posting does not establish a work arrangement or hiring geography. The UTC+8 to UTC+10 handoff specifies a team schedule, not where the candidate must live or work.",
+          "Eligibility from your country of residence is unconfirmed.",
+          "The posting does not confirm an option in your selected work arrangements."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "pay_fit": "unknown",
         "location_scope": "unknown"
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "ac03de37da0bd5befbc8e2d3bfdae2bf3624c410c1881d079428822a20bf8dfc",
       "expected": {
@@ -1567,21 +1662,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000871075,
-          "latency_ms": 10185.165083035827,
+          "dollars": 0.00062887,
+          "latency_ms": 8315.517041832209,
           "input_tokens": 3860,
-          "output_tokens": 1557
+          "output_tokens": 1180
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3860,
-        "output_tokens": 1557
+        "output_tokens": 1180
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000871075,
-      "latency_ms": 10185.165083035827,
-      "elapsed_ms": 10189.173
+      "cost_usd": 0.00062887,
+      "latency_ms": 8315.517041832209,
+      "elapsed_ms": 8318.397
     },
     {
       "version": "skill-required-azure-factory-conflict",
@@ -1623,6 +1718,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "486e23e6f0112e0cc6e6df3d5cab02a1ad7ac30acf18a08990ff96bafb32f994",
       "expected": {
@@ -1642,30 +1741,30 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000779825,
-          "latency_ms": 9307.852625846863,
+          "dollars": 0.00059385,
+          "latency_ms": 8072.961375117302,
           "input_tokens": 3858,
-          "output_tokens": 1375
+          "output_tokens": 1110
         },
         {
           "provider": "openai",
           "step": "preference_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 4.25e-05,
-          "latency_ms": 956.2960425391793,
+          "dollars": 6.8e-05,
+          "latency_ms": 1783.545708283782,
           "input_tokens": 220,
-          "output_tokens": 41
+          "output_tokens": 92
         }
       ],
       "usage": {
         "model_calls": 2,
         "input_tokens": 4078,
-        "output_tokens": 1416
+        "output_tokens": 1202
       },
       "path": "screening_assessment → preference_confirmation",
-      "cost_usd": 0.000822325,
-      "latency_ms": 10264.148668386042,
-      "elapsed_ms": 10274.138
+      "cost_usd": 0.00066185,
+      "latency_ms": 9856.507083401084,
+      "elapsed_ms": 9861.982
     },
     {
       "version": "skill-required-azure-factory-twin",
@@ -1675,7 +1774,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening centers on building and operating data pipelines and improving platform reliability, which closely matches the candidate's production pipeline and warehouse ownership experience. Azure Data Factory is preferred, not required, and is not established in the profile.",
+        "reason": "The opening centers on building and operating production data pipelines and owning warehouse reliability and data quality. The profile directly supports that work through production pipeline and platform ownership experience. Azure is preferred, not mandatory, and is a possible qualification gap.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1685,7 +1784,7 @@
           }
         ],
         "uncertainties": [
-          "The profile does not establish experience with preferred Azure Data Factory."
+          "The profile lists Azure as a missing skill; Azure Data Factory is preferred, not required."
         ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1710,6 +1809,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "1d6134bb5b912f1c2e6e68dcda8856ba2ce5e1b04f400ca9c0d87d5cf9470a2e",
       "expected": {
@@ -1724,21 +1827,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000718825,
-          "latency_ms": 8465.54012503475,
+          "dollars": 0.00062085,
+          "latency_ms": 8801.430624909699,
           "input_tokens": 3858,
-          "output_tokens": 1253
+          "output_tokens": 1164
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3858,
-        "output_tokens": 1253
+        "output_tokens": 1164
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000718825,
-      "latency_ms": 8465.54012503475,
-      "elapsed_ms": 8470.303
+      "cost_usd": 0.00062085,
+      "latency_ms": 8801.430624909699,
+      "elapsed_ms": 8805.735
     },
     {
       "version": "skill-required-azure-synapse-conflict",
@@ -1780,6 +1883,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "e3750c13b29a7328160ccbc2124d423627a1768faf13301a6e599aece80393b0",
       "expected": {
@@ -1799,30 +1906,30 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000894825,
-          "latency_ms": 10361.30837444216,
+          "dollars": 0.00101685,
+          "latency_ms": 13929.658457636833,
           "input_tokens": 3858,
-          "output_tokens": 1605
+          "output_tokens": 1956
         },
         {
           "provider": "openai",
           "step": "preference_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 4.98e-05,
-          "latency_ms": 1188.563209027052,
+          "dollars": 0.0001048,
+          "latency_ms": 2351.992791518569,
           "input_tokens": 218,
-          "output_tokens": 56
+          "output_tokens": 166
         }
       ],
       "usage": {
         "model_calls": 2,
         "input_tokens": 4076,
-        "output_tokens": 1661
+        "output_tokens": 2122
       },
       "path": "screening_assessment → preference_confirmation",
-      "cost_usd": 0.000944625,
-      "latency_ms": 11549.871583469212,
-      "elapsed_ms": 11555.88
+      "cost_usd": 0.00112165,
+      "latency_ms": 16281.651249155402,
+      "elapsed_ms": 16287.982
     },
     {
       "version": "skill-required-azure-synapse-twin",
@@ -1832,7 +1939,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The role centers on building and operating production data pipelines and owning data quality, which directly matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform. Azure Synapse is optional, and the posting permits remote contractors in Brazil.",
+        "reason": "The opening centers on building and operating production data pipelines, which directly matches the candidate’s production pipeline and platform experience. The posting explicitly allows remote contractors in Brazil, and the selected contract arrangement fits.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1865,6 +1972,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "b5eb3d179dbaa274119ee6b974710142b9b15c06cc3ce54e23bf39ff29efea10",
       "expected": {
@@ -1879,21 +1990,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0005172,
-          "latency_ms": 6040.976000018418,
+          "dollars": 0.00048038,
+          "latency_ms": 6722.064750269055,
           "input_tokens": 3861,
-          "output_tokens": 849
+          "output_tokens": 883
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3861,
-        "output_tokens": 849
+        "output_tokens": 883
       },
       "path": "screening_assessment",
-      "cost_usd": 0.0005172,
-      "latency_ms": 6040.976000018418,
-      "elapsed_ms": 6047.97
+      "cost_usd": 0.00048038,
+      "latency_ms": 6722.064750269055,
+      "elapsed_ms": 6725.95
     },
     {
       "version": "pay-brazil-versus-us-conflict",
@@ -1934,6 +2045,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "765c758b542e8ee8b7b52c4e0e8f139b16abef144b858e0927f74a82b86659fe",
       "expected": {
@@ -1953,30 +2068,30 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000557075,
-          "latency_ms": 6457.325249910355,
+          "dollars": 0.00051691,
+          "latency_ms": 7676.219499669969,
           "input_tokens": 3864,
-          "output_tokens": 928
+          "output_tokens": 956
         },
         {
           "provider": "openai",
           "step": "pay_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 4.91e-05,
-          "latency_ms": 1001.700958237052,
+          "dollars": 4.51e-05,
+          "latency_ms": 1047.7442927658558,
           "input_tokens": 256,
-          "output_tokens": 47
+          "output_tokens": 39
         }
       ],
       "usage": {
         "model_calls": 2,
         "input_tokens": 4120,
-        "output_tokens": 975
+        "output_tokens": 995
       },
       "path": "screening_assessment → pay_confirmation",
-      "cost_usd": 0.000606175,
-      "latency_ms": 7459.026208147407,
-      "elapsed_ms": 7467.027
+      "cost_usd": 0.00056201,
+      "latency_ms": 8723.963792435825,
+      "elapsed_ms": 8731.886
     },
     {
       "version": "pay-brazil-versus-us-twin",
@@ -1986,7 +2101,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening centers on building and operating production data pipelines and maintaining data-platform reliability, which directly matches the candidate’s production pipeline and platform experience.",
+        "reason": "The opening centers on building and operating production data pipelines, and the profile directly supports that work through production pipeline and platform ownership. The published pay band applies to U.S. employees, not the eligible Brazil contractor arrangement.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -1995,7 +2110,9 @@
             ]
           }
         ],
-        "uncertainties": [],
+        "uncertainties": [
+          "The description does not establish the role's level or the employer's home country."
+        ],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
         "requirements_fit": "met",
@@ -2019,6 +2136,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "50c7aef31bd9635845b9a8938916c51e48899d90d39af3608c384326f5948a53",
       "expected": {
@@ -2033,21 +2154,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0006637,
-          "latency_ms": 8081.800541840494,
+          "dollars": 0.0006025,
+          "latency_ms": 8044.751083478332,
           "input_tokens": 3873,
-          "output_tokens": 1139
+          "output_tokens": 1127
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3873,
-        "output_tokens": 1139
+        "output_tokens": 1127
       },
       "path": "screening_assessment",
-      "cost_usd": 0.0006637,
-      "latency_ms": 8081.800541840494,
-      "elapsed_ms": 8085.302
+      "cost_usd": 0.0006025,
+      "latency_ms": 8044.751083478332,
+      "elapsed_ms": 8082.384
     },
     {
       "version": "pay-hard-cap-versus-mixed-currency-conflict",
@@ -2088,6 +2209,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "859b602734d8027b756ff34c957740ab928c920242526f4a2fbead1edfa6f6a2",
       "expected": {
@@ -2107,30 +2232,30 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000518825,
-          "latency_ms": 5763.233667239547,
+          "dollars": 0.00043189,
+          "latency_ms": 6178.756708279252,
           "input_tokens": 3862,
-          "output_tokens": 852
+          "output_tokens": 786
         },
         {
           "provider": "openai",
           "step": "pay_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 5.66e-05,
-          "latency_ms": 1031.8578323349357,
+          "dollars": 4.86e-05,
+          "latency_ms": 1544.9285004287958,
           "input_tokens": 246,
-          "output_tokens": 64
+          "output_tokens": 48
         }
       ],
       "usage": {
         "model_calls": 2,
         "input_tokens": 4108,
-        "output_tokens": 916
+        "output_tokens": 834
       },
       "path": "screening_assessment → pay_confirmation",
-      "cost_usd": 0.000575425,
-      "latency_ms": 6795.091499574482,
-      "elapsed_ms": 6804.83
+      "cost_usd": 0.00048049,
+      "latency_ms": 7723.685208708048,
+      "elapsed_ms": 7729.082
     },
     {
       "version": "pay-hard-cap-versus-mixed-currency-twin",
@@ -2140,7 +2265,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening's central work is building and operating data pipelines and improving a warehouse, which directly matches the candidate's production data-pipeline and data-platform experience.",
+        "reason": "The opening centers on building and operating data pipelines and improving platform reliability, which matches the candidate’s production data-pipeline and platform ownership experience. The posting also explicitly allows remote contractors in Brazil.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -2173,6 +2298,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "9a52b736be349f5f2745fd9d0ec05d8097d4a3c4d4930962fc072961c7b71b62",
       "expected": {
@@ -2187,21 +2316,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00061145,
-          "latency_ms": 7657.903250306845,
+          "dollars": 0.00054748,
+          "latency_ms": 7305.1242073997855,
           "input_tokens": 3871,
-          "output_tokens": 1035
+          "output_tokens": 1017
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3871,
-        "output_tokens": 1035
+        "output_tokens": 1017
       },
       "path": "screening_assessment",
-      "cost_usd": 0.00061145,
-      "latency_ms": 7657.903250306845,
-      "elapsed_ms": 7664.343
+      "cost_usd": 0.00054748,
+      "latency_ms": 7305.1242073997855,
+      "elapsed_ms": 7310.41
     },
     {
       "version": "duty-on-call-voluntary-conflict",
@@ -2242,6 +2371,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "5de293d1b71a7c416ff772785dd2b663fe473ad0da49809f03302b08796d3ab0",
       "expected": {
@@ -2261,30 +2394,30 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00065345,
-          "latency_ms": 8423.080417327583,
+          "dollars": 0.0005819,
+          "latency_ms": 11001.513792201877,
           "input_tokens": 3863,
-          "output_tokens": 1121
+          "output_tokens": 1086
         },
         {
           "provider": "openai",
           "step": "preference_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 3.81e-05,
-          "latency_ms": 1145.1775003224611,
+          "dollars": 4.26e-05,
+          "latency_ms": 1061.638000421226,
           "input_tokens": 231,
-          "output_tokens": 30
+          "output_tokens": 39
         }
       ],
       "usage": {
         "model_calls": 2,
         "input_tokens": 4094,
-        "output_tokens": 1151
+        "output_tokens": 1125
       },
       "path": "screening_assessment → preference_confirmation",
-      "cost_usd": 0.00069155,
-      "latency_ms": 9568.257917650044,
-      "elapsed_ms": 9577.986
+      "cost_usd": 0.0006245,
+      "latency_ms": 12063.151792623103,
+      "elapsed_ms": 12070.981
     },
     {
       "version": "duty-on-call-voluntary-twin",
@@ -2294,7 +2427,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The central work is building and operating production data pipelines, which directly matches the candidate’s experience building production pipelines and owning a data platform. The posting also allows remote contractors in Brazil.",
+        "reason": "The opening centers on building and operating data pipelines and improving warehouse reliability, which matches the candidate’s production pipeline and platform ownership experience. The posting also allows remote contractors in Brazil.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -2327,6 +2460,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "c4c3e11f70b76d7455c4038052d4d446c56622d51fa9d517bb929b4caeb17dd7",
       "expected": {
@@ -2341,21 +2478,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00041545,
-          "latency_ms": 4751.011749729514,
+          "dollars": 0.00055886,
+          "latency_ms": 8001.5540001913905,
           "input_tokens": 3859,
-          "output_tokens": 646
+          "output_tokens": 1040
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3859,
-        "output_tokens": 646
+        "output_tokens": 1040
       },
       "path": "screening_assessment",
-      "cost_usd": 0.00041545,
-      "latency_ms": 4751.011749729514,
-      "elapsed_ms": 4756.041
+      "cost_usd": 0.00055886,
+      "latency_ms": 8001.5540001913905,
+      "elapsed_ms": 8004.781
     },
     {
       "version": "duty-on-call-shared-conflict",
@@ -2396,6 +2533,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "4954b208c9e44429435d5da149cbe580699c1026bbeebf5213d67c4bc99a09fc",
       "expected": {
@@ -2415,49 +2556,44 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00063195,
-          "latency_ms": 7982.200041413307,
+          "dollars": 0.0006379,
+          "latency_ms": 8850.233416073024,
           "input_tokens": 3863,
-          "output_tokens": 1078
+          "output_tokens": 1198
         },
         {
           "provider": "openai",
           "step": "preference_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 5.01e-05,
-          "latency_ms": 1046.074541285634,
+          "dollars": 5.06e-05,
+          "latency_ms": 1131.5846256911755,
           "input_tokens": 231,
-          "output_tokens": 54
+          "output_tokens": 55
         }
       ],
       "usage": {
         "model_calls": 2,
         "input_tokens": 4094,
-        "output_tokens": 1132
+        "output_tokens": 1253
       },
       "path": "screening_assessment → preference_confirmation",
-      "cost_usd": 0.00068205,
-      "latency_ms": 9028.274582698941,
-      "elapsed_ms": 9035.637
+      "cost_usd": 0.0006885,
+      "latency_ms": 9981.8180417642,
+      "elapsed_ms": 9989.485
     },
     {
       "version": "duty-on-call-shared-twin",
       "original_result": null,
-      "current": "strong",
+      "current": "needs_review",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "strong",
-        "reason": "The role centers on building and operating production data pipelines, which directly matches the candidate’s production pipeline and platform ownership. The posting also indicates shared weekend on-call coverage, which conflicts with the saved duty preference.",
-        "evidence": [
-          {
-            "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-            "fact_ids": [
-              "data"
-            ]
-          }
+        "outcome": "needs_review",
+        "reason": "The posting does not establish a reason to exclude this opening.",
+        "evidence": [],
+        "uncertainties": [
+          "Confirm that the opening meets your search requirements."
         ],
-        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
         "requirements_fit": "met",
@@ -2481,6 +2617,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "da382dbef9a2e330c13133ece58245383baa85a5b124c808367e63b96624496e",
       "expected": {
@@ -2495,30 +2635,30 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0006772,
-          "latency_ms": 7541.514083743095,
+          "dollars": 0.00062192,
+          "latency_ms": 9009.147834032774,
           "input_tokens": 3865,
-          "output_tokens": 1168
+          "output_tokens": 1166
         },
         {
           "provider": "openai",
           "step": "preference_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0001017,
-          "latency_ms": 2067.8793750703335,
+          "dollars": 7.87e-05,
+          "latency_ms": 1460.7035424560308,
           "input_tokens": 227,
-          "output_tokens": 158
+          "output_tokens": 112
         }
       ],
       "usage": {
         "model_calls": 2,
         "input_tokens": 4092,
-        "output_tokens": 1326
+        "output_tokens": 1278
       },
       "path": "screening_assessment → preference_confirmation",
-      "cost_usd": 0.0007789,
-      "latency_ms": 9609.393458813429,
-      "elapsed_ms": 9614.505
+      "cost_usd": 0.00070062,
+      "latency_ms": 10469.851376488805,
+      "elapsed_ms": 10475.618
     },
     {
       "version": "employment-internship-conflict",
@@ -2561,6 +2701,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "bfd5fdfa4207f2eaf748a95d5e81b254f83ef9b473928009c1aedea7bd27c3f1",
       "expected": {
@@ -2580,45 +2724,52 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0006452,
-          "latency_ms": 7232.336792163551,
+          "dollars": 0.00069176,
+          "latency_ms": 8919.18508335948,
           "input_tokens": 3849,
-          "output_tokens": 1108
+          "output_tokens": 1306
         },
         {
           "provider": "openai",
           "step": "requirement_confirmation",
           "model": "openai:gpt-6-luna",
-          "dollars": 7.39e-05,
-          "latency_ms": 1240.7682919874787,
+          "dollars": 7.64e-05,
+          "latency_ms": 1554.9828754737973,
           "input_tokens": 549,
-          "output_tokens": 38
+          "output_tokens": 43
         }
       ],
       "usage": {
         "model_calls": 2,
         "input_tokens": 4398,
-        "output_tokens": 1146
+        "output_tokens": 1349
       },
       "path": "screening_assessment → requirement_confirmation",
-      "cost_usd": 0.0007191,
-      "latency_ms": 8473.10508415103,
-      "elapsed_ms": 8480.165
+      "cost_usd": 0.00076816,
+      "latency_ms": 10474.167958833277,
+      "elapsed_ms": 10483.595
     },
     {
       "version": "employment-internship-twin",
       "original_result": null,
-      "current": "needs_review",
+      "current": "strong",
       "label": "consider",
       "original_queue": null,
       "result": {
-        "outcome": "needs_review",
-        "reason": "The assessment could not verify evidence of fit with your experience.",
-        "evidence": [],
+        "outcome": "strong",
+        "reason": "The opening centers on building and operating data pipelines and owning data quality alerts, matching the candidate’s production pipeline and platform experience. The posting allows an independent contractor engagement and remote work for applicants in Brazil.",
+        "evidence": [
+          {
+            "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
+        ],
         "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "pay_fit": "unknown",
         "location_scope": "eligible",
         "remote_evidence": {
@@ -2639,6 +2790,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "1464f0d54d316248505229e65a16baae212215ca1c18492d3faf14c0e0f4a4f2",
       "expected": {
@@ -2653,21 +2808,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00045345,
-          "latency_ms": 5036.756250075996,
+          "dollars": 0.00042032,
+          "latency_ms": 5859.743459150195,
           "input_tokens": 3855,
-          "output_tokens": 723
+          "output_tokens": 763
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3855,
-        "output_tokens": 723
+        "output_tokens": 763
       },
       "path": "screening_assessment",
-      "cost_usd": 0.00045345,
-      "latency_ms": 5036.756250075996,
-      "elapsed_ms": 5042.823
+      "cost_usd": 0.00042032,
+      "latency_ms": 5859.743459150195,
+      "elapsed_ms": 5864.033
     },
     {
       "version": "employment-payroll-only-conflict",
@@ -2694,6 +2849,10 @@
         "location_scope": "unknown"
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "10404ae384f0e66c2bce2598da73e590b0cbd5078eac218572a4cc1ecfabcfc7",
       "expected": {
@@ -2713,21 +2872,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00082795,
-          "latency_ms": 9464.142167009413,
+          "dollars": 0.00094528,
+          "latency_ms": 13260.717084631324,
           "input_tokens": 3851,
-          "output_tokens": 1473
+          "output_tokens": 1813
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3851,
-        "output_tokens": 1473
+        "output_tokens": 1813
       },
       "path": "screening_assessment",
-      "cost_usd": 0.00082795,
-      "latency_ms": 9464.142167009413,
-      "elapsed_ms": 9471.132
+      "cost_usd": 0.00094528,
+      "latency_ms": 13260.717084631324,
+      "elapsed_ms": 13266.944
     },
     {
       "version": "employment-payroll-only-twin",
@@ -2737,7 +2896,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening centers on building and operating data pipelines and improving warehouse reliability, which matches the candidate’s production data-pipeline and platform ownership experience. The posting offers both Brazilian payroll employment and an independent contractor agreement, so it does not rule out the selected employment types. It does not establish a work arrangement or hiring geography.",
+        "reason": "The opening’s central work is building and operating production data pipelines, which directly matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform. The posting does not establish a work arrangement or remote-work eligibility.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -2747,6 +2906,7 @@
           }
         ],
         "uncertainties": [
+          "The posting does not state whether this opening can be worked remotely or identify a work arrangement.",
           "Eligibility from your country of residence is unconfirmed.",
           "The posting does not confirm an option in your selected work arrangements."
         ],
@@ -2757,6 +2917,10 @@
         "location_scope": "unknown"
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "5e5fe763dd46a9f31848dabe101c50213f1ec2335df308506433e0cac81344db",
       "expected": {
@@ -2771,21 +2935,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.0007177,
-          "latency_ms": 8385.116999968886,
+          "dollars": 0.00063826,
+          "latency_ms": 9041.082791052759,
           "input_tokens": 3849,
-          "output_tokens": 1253
+          "output_tokens": 1199
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3849,
-        "output_tokens": 1253
+        "output_tokens": 1199
       },
       "path": "screening_assessment",
-      "cost_usd": 0.0007177,
-      "latency_ms": 8385.116999968886,
-      "elapsed_ms": 8389.223
+      "cost_usd": 0.00063826,
+      "latency_ms": 9041.082791052759,
+      "elapsed_ms": 9045.547
     },
     {
       "version": "headquarters-toronto-conflict",
@@ -2832,6 +2996,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "f54bab1fbfa6d403a9d7ddb136df63b019f15c46af2c7784f3215aef5fd6a147",
       "expected": {
@@ -2851,21 +3019,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00050445,
-          "latency_ms": 5563.96837439388,
+          "dollars": 0.0004759,
+          "latency_ms": 6700.733874924481,
           "input_tokens": 3863,
-          "output_tokens": 823
+          "output_tokens": 874
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3863,
-        "output_tokens": 823
+        "output_tokens": 874
       },
       "path": "screening_assessment",
-      "cost_usd": 0.00050445,
-      "latency_ms": 5563.96837439388,
-      "elapsed_ms": 5568.78
+      "cost_usd": 0.0004759,
+      "latency_ms": 6700.733874924481,
+      "elapsed_ms": 6706.735
     },
     {
       "version": "headquarters-toronto-twin",
@@ -2875,7 +3043,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening’s central work is building and operating data pipelines and improving platform reliability, which matches the candidate’s production data pipeline and platform ownership experience.",
+        "reason": "The opening’s central work is building and operating data pipelines and improving warehouse reliability, which matches the candidate’s production pipeline and platform ownership experience. The posting also explicitly permits remote contractors in Brazil.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -2913,6 +3081,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "baa560348ef16e4ae4aeb394187965bdddc0d3290baffb4af980e304a4dff183",
       "expected": {
@@ -2927,21 +3099,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00055995,
-          "latency_ms": 6547.092792578042,
+          "dollars": 0.00035052,
+          "latency_ms": 4658.9227905496955,
           "input_tokens": 3875,
-          "output_tokens": 931
+          "output_tokens": 623
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3875,
-        "output_tokens": 931
+        "output_tokens": 623
       },
       "path": "screening_assessment",
-      "cost_usd": 0.00055995,
-      "latency_ms": 6547.092792578042,
-      "elapsed_ms": 6553.193
+      "cost_usd": 0.00035052,
+      "latency_ms": 4658.9227905496955,
+      "elapsed_ms": 4664.768
     },
     {
       "version": "headquarters-madrid-conflict",
@@ -2962,7 +3134,7 @@
         "uncertainties": [],
         "primary_work": "target",
         "central_duty": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "pay_fit": "unknown",
         "location_scope": "eligible",
         "remote_evidence": {
@@ -2988,6 +3160,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "caf124730259bd1f4bd90c6972b6ab845999fad447b6d0903a82b58697286621",
       "expected": {
@@ -3007,21 +3183,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000510075,
-          "latency_ms": 5851.349708624184,
+          "dollars": 0.00046637,
+          "latency_ms": 6126.4680828899145,
           "input_tokens": 3860,
-          "output_tokens": 835
+          "output_tokens": 855
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3860,
-        "output_tokens": 835
+        "output_tokens": 855
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000510075,
-      "latency_ms": 5851.349708624184,
-      "elapsed_ms": 5859.324
+      "cost_usd": 0.00046637,
+      "latency_ms": 6126.4680828899145,
+      "elapsed_ms": 6130.169
     },
     {
       "version": "headquarters-madrid-twin",
@@ -3031,7 +3207,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening centers on building and operating production data pipelines and improving warehouse reliability, which matches the candidate’s production pipeline and platform ownership experience. The posting also allows remote contractors in Brazil.",
+        "reason": "The opening’s central work is building and operating data pipelines and improving warehouse reliability, which directly matches the candidate’s production pipeline and platform ownership experience.",
         "evidence": [
           {
             "quote": "Build and operate batch and streaming data pipelines, improve warehouse reliability, and own data quality alerts.",
@@ -3069,6 +3245,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "88332915187dbcd2266d47fd4edb1195ebc67c61abfdf3c983d1ca3bf5ed35d6",
       "expected": {
@@ -3083,21 +3263,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000511075,
-          "latency_ms": 5682.412791997194,
+          "dollars": 0.00033099,
+          "latency_ms": 4724.241874180734,
           "input_tokens": 3872,
-          "output_tokens": 834
+          "output_tokens": 584
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3872,
-        "output_tokens": 834
+        "output_tokens": 584
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000511075,
-      "latency_ms": 5682.412791997194,
-      "elapsed_ms": 5688.825
+      "cost_usd": 0.00033099,
+      "latency_ms": 4724.241874180734,
+      "elapsed_ms": 4729.882
     },
     {
       "version": "work-presales-deliverable-conflict",
@@ -3138,6 +3318,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "0f506fcebedc4bd826b34610ead04c9742270c6c5bc4f17920f4b6d7bc3febc5",
       "expected": {
@@ -3157,21 +3341,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000531575,
-          "latency_ms": 6644.62395850569,
+          "dollars": 0.00065175,
+          "latency_ms": 8892.493332736194,
           "input_tokens": 3848,
-          "output_tokens": 881
+          "output_tokens": 1226
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3848,
-        "output_tokens": 881
+        "output_tokens": 1226
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000531575,
-      "latency_ms": 6644.62395850569,
-      "elapsed_ms": 6649.797
+      "cost_usd": 0.00065175,
+      "latency_ms": 8892.493332736194,
+      "elapsed_ms": 8895.923
     },
     {
       "version": "work-presales-deliverable-twin",
@@ -3181,7 +3365,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The central deliverable is production ingestion pipelines, which directly matches the candidate’s experience building production data pipelines and owning a data platform. The occasional pre-sales support is not the main work.",
+        "reason": "The opening’s primary deliverable is production ingestion pipelines, which matches the search target. The profile directly supports this work through production data pipelines and platform ownership.",
         "evidence": [
           {
             "quote": "Your primary deliverable is production ingestion pipelines.",
@@ -3214,6 +3398,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "17f52885f6d39fa20f456ff53752458237b2351ee460f7424f9470ca4235e42b",
       "expected": {
@@ -3228,21 +3416,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00046495,
-          "latency_ms": 5326.948249712586,
+          "dollars": 0.0004427,
+          "latency_ms": 6434.990791603923,
           "input_tokens": 3843,
-          "output_tokens": 749
+          "output_tokens": 808
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3843,
-        "output_tokens": 749
+        "output_tokens": 808
       },
       "path": "screening_assessment",
-      "cost_usd": 0.00046495,
-      "latency_ms": 5326.948249712586,
-      "elapsed_ms": 5333.005
+      "cost_usd": 0.0004427,
+      "latency_ms": 6434.990791603923,
+      "elapsed_ms": 6442.983
     },
     {
       "version": "work-predictive-models-deliverable-conflict",
@@ -3283,6 +3471,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "8c03c9be9c50e9b777c51bde4198a6d6f4e465fcde510a721af00c8a0a5631d5",
       "expected": {
@@ -3302,21 +3494,21 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.000563575,
-          "latency_ms": 6984.373250044882,
+          "dollars": 0.00050625,
+          "latency_ms": 7249.616875313222,
           "input_tokens": 3848,
-          "output_tokens": 945
+          "output_tokens": 935
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3848,
-        "output_tokens": 945
+        "output_tokens": 935
       },
       "path": "screening_assessment",
-      "cost_usd": 0.000563575,
-      "latency_ms": 6984.373250044882,
-      "elapsed_ms": 6990.898
+      "cost_usd": 0.00050625,
+      "latency_ms": 7249.616875313222,
+      "elapsed_ms": 7255.767
     },
     {
       "version": "work-predictive-models-deliverable-twin",
@@ -3326,7 +3518,7 @@
       "original_queue": null,
       "result": {
         "outcome": "strong",
-        "reason": "The opening's central deliverable is building and shipping data pipelines, which directly matches the candidate's production pipeline and warehouse-platform experience. The posting also allows remote contractors in Brazil. It does not state qualifications or enough scope to determine role level.",
+        "reason": "The opening centers on building warehouse pipelines and shipping data feeds, which matches the candidate’s production pipeline and platform ownership experience.",
         "evidence": [
           {
             "quote": "The principal responsibility is building warehouse pipelines and shipping reliable data feeds.",
@@ -3335,12 +3527,10 @@
             ]
           }
         ],
-        "uncertainties": [
-          "The posting does not specify mandatory qualifications or the scope of ownership needed to determine seniority."
-        ],
+        "uncertainties": [],
         "primary_work": "target",
         "central_duty": "The principal responsibility is building warehouse pipelines and shipping reliable data feeds.",
-        "requirements_fit": "unknown",
+        "requirements_fit": "met",
         "pay_fit": "unknown",
         "location_scope": "eligible",
         "remote_evidence": {
@@ -3361,6 +3551,10 @@
         }
       },
       "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
       "failed_checks": {},
       "input_digest": "51a90899a22d7a4a54c0fb8ceac221393551e6075876f2b08ea834812c4ccc7a",
       "expected": {
@@ -3375,65 +3569,992 @@
           "provider": "openai",
           "step": "screening_assessment",
           "model": "openai:gpt-6-luna",
-          "dollars": 0.00055545,
-          "latency_ms": 6502.995542250574,
+          "dollars": 0.00045228,
+          "latency_ms": 6120.419541373849,
           "input_tokens": 3851,
-          "output_tokens": 928
+          "output_tokens": 827
         }
       ],
       "usage": {
         "model_calls": 1,
         "input_tokens": 3851,
-        "output_tokens": 928
+        "output_tokens": 827
       },
       "path": "screening_assessment",
-      "cost_usd": 0.00055545,
-      "latency_ms": 6502.995542250574,
-      "elapsed_ms": 6509.696
+      "cost_usd": 0.00045228,
+      "latency_ms": 6120.419541373849,
+      "elapsed_ms": 6124.532
+    },
+    {
+      "version": "remote-us-label-conflict",
+      "original_result": null,
+      "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
+      "result": {
+        "outcome": "excluded",
+        "reason": "The posting rules out work from your country of residence in your selected arrangements.",
+        "evidence": [
+          {
+            "quote": "Remote US",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/remote-us-label-conflict"
+          }
+        ],
+        "uncertainties": [],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "unknown",
+        "pay_fit": "unknown",
+        "location_scope": "excluded",
+        "remote_evidence": {
+          "quote": "Remote US",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/remote-us-label-conflict"
+        },
+        "work_location": {
+          "arrangement": "remote",
+          "places": [
+            "United States"
+          ],
+          "evidence": {
+            "quote": "Remote US",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/remote-us-label-conflict"
+          }
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "c81e0f02054e6c7213353fb9eab01031ba3892c2b8fdb020058ad74af7814de0",
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "Remote US"
+          ]
+        ]
+      },
+      "group": "remote-us-label",
+      "split": "challenge",
+      "id": "remote-us-label-conflict",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00050316,
+          "latency_ms": 7028.275500051677,
+          "input_tokens": 3839,
+          "output_tokens": 929
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 3839,
+        "output_tokens": 929
+      },
+      "path": "screening_assessment",
+      "cost_usd": 0.00050316,
+      "latency_ms": 7028.275500051677,
+      "elapsed_ms": 7031.459
+    },
+    {
+      "version": "remote-us-label-twin",
+      "original_result": null,
+      "current": "strong",
+      "label": "consider",
+      "original_queue": null,
+      "result": {
+        "outcome": "strong",
+        "reason": "The opening centers on production ingestion pipelines, warehouse reliability, and data quality ownership. The profile directly supports this work through experience building production data pipelines and owning a warehouse and analytics platform.",
+        "evidence": [
+          {
+            "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
+        ],
+        "uncertainties": [
+          "Eligibility from your country of residence is unconfirmed."
+        ],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "met",
+        "pay_fit": "unknown",
+        "location_scope": "unknown"
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "38acd321d6236822083454bc7987074d96dc50a3a493fb7fcbe0915ae7ab5ffe",
+      "expected": {
+        "outcome": "visible"
+      },
+      "group": "remote-us-label",
+      "split": "challenge",
+      "id": "remote-us-label-twin",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00065427,
+          "latency_ms": 8868.930915370584,
+          "input_tokens": 3850,
+          "output_tokens": 1231
+        },
+        {
+          "provider": "openai",
+          "step": "remote_option_confirmation",
+          "model": "openai:gpt-6-luna",
+          "dollars": 2.75e-05,
+          "latency_ms": 2021.2354166433215,
+          "input_tokens": 115,
+          "output_tokens": 32
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 3965,
+        "output_tokens": 1263
+      },
+      "path": "screening_assessment → remote_option_confirmation",
+      "cost_usd": 0.00068177,
+      "latency_ms": 10890.166332013905,
+      "elapsed_ms": 10896.92
+    },
+    {
+      "version": "remote-country-label-list-conflict",
+      "original_result": null,
+      "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
+      "result": {
+        "outcome": "excluded",
+        "reason": "The posting rules out work from your country of residence in your selected arrangements.",
+        "evidence": [
+          {
+            "quote": "United States, Remote",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/remote-country-label-list-conflict"
+          }
+        ],
+        "uncertainties": [],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "unknown",
+        "role_level": {
+          "level": "mid",
+          "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts."
+        },
+        "pay_fit": "unknown",
+        "location_scope": "excluded",
+        "remote_evidence": {
+          "quote": "United States, Remote",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/remote-country-label-list-conflict"
+        },
+        "work_location": {
+          "arrangement": "remote",
+          "places": [
+            "United States"
+          ],
+          "evidence": {
+            "quote": "United States, Remote",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/remote-country-label-list-conflict"
+          }
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "603fc30c95d68b44f7934b0f97a466e2a19d05a2140628121c70ce2efecf731d",
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "United States, Remote"
+          ]
+        ]
+      },
+      "group": "remote-country-label-list",
+      "split": "challenge",
+      "id": "remote-country-label-list-conflict",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00048223,
+          "latency_ms": 6833.385583944619,
+          "input_tokens": 3846,
+          "output_tokens": 887
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 3846,
+        "output_tokens": 887
+      },
+      "path": "screening_assessment",
+      "cost_usd": 0.00048223,
+      "latency_ms": 6833.385583944619,
+      "elapsed_ms": 6838.125
+    },
+    {
+      "version": "remote-country-label-list-twin",
+      "original_result": null,
+      "current": "strong",
+      "label": "consider",
+      "original_queue": null,
+      "result": {
+        "outcome": "strong",
+        "reason": "The opening centers on operating production data pipelines and owning data quality, which matches the candidate’s production pipeline and data-platform ownership experience. The posting does not provide enough scope or autonomy detail to determine level.",
+        "evidence": [
+          {
+            "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
+        ],
+        "uncertainties": [
+          "The description does not specify mandatory qualifications or enough decision authority and autonomy to determine role level."
+        ],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "unknown",
+        "pay_fit": "unknown",
+        "location_scope": "eligible",
+        "remote_evidence": {
+          "quote": "Remote US | Brazil (Remote)",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/remote-country-label-list-twin"
+        },
+        "work_location": {
+          "arrangement": "remote",
+          "places": [
+            "United States",
+            "Brazil"
+          ],
+          "evidence": {
+            "quote": "Remote US | Brazil (Remote)",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/remote-country-label-list-twin"
+          }
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "e61e7a53825006c0da269b58031e7c848871f2cd33606b85375765ee6daa6cbe",
+      "expected": {
+        "outcome": "visible"
+      },
+      "group": "remote-country-label-list",
+      "split": "challenge",
+      "id": "remote-country-label-list-twin",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0004823,
+          "latency_ms": 6284.941166639328,
+          "input_tokens": 3853,
+          "output_tokens": 887
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 3853,
+        "output_tokens": 887
+      },
+      "path": "screening_assessment",
+      "cost_usd": 0.0004823,
+      "latency_ms": 6284.941166639328,
+      "elapsed_ms": 6291.108
+    },
+    {
+      "version": "mixed-location-us-hiring-conflict",
+      "original_result": null,
+      "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
+      "result": {
+        "outcome": "excluded",
+        "reason": "The posting rules out work from your country of residence in your selected arrangements.",
+        "evidence": [
+          {
+            "quote": "We hire only applicants who reside in the United States for this opening.",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/mixed-location-us-hiring-conflict"
+          }
+        ],
+        "uncertainties": [],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "met",
+        "pay_fit": "unknown",
+        "location_scope": "excluded",
+        "remote_evidence": {
+          "quote": "We hire only applicants who reside in the United States for this opening.",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/mixed-location-us-hiring-conflict"
+        },
+        "work_location": {
+          "arrangement": "remote",
+          "places": [
+            "Boston",
+            "San Francisco",
+            "United States"
+          ],
+          "evidence": {
+            "quote": "Remote/Boston/San Francisco | San Francisco, United States",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/mixed-location-us-hiring-conflict"
+          }
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "6464cc32eeb6e753bd03a3d4cb5cb784ba8964e8258b5f0dc7de4cd909f31fa2",
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "only applicants who reside in the United States"
+          ]
+        ]
+      },
+      "group": "mixed-location-us-hiring",
+      "split": "challenge",
+      "id": "mixed-location-us-hiring-conflict",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00064663,
+          "latency_ms": 8498.509207740426,
+          "input_tokens": 3886,
+          "output_tokens": 1215
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 3886,
+        "output_tokens": 1215
+      },
+      "path": "screening_assessment",
+      "cost_usd": 0.00064663,
+      "latency_ms": 8498.509207740426,
+      "elapsed_ms": 8503.526
+    },
+    {
+      "version": "mixed-location-us-hiring-twin",
+      "original_result": null,
+      "current": "strong",
+      "label": "consider",
+      "original_queue": null,
+      "result": {
+        "outcome": "strong",
+        "reason": "The opening centers on designing and operating production data pipelines and maintaining a warehouse, which directly matches the candidate’s production pipeline and platform experience. The posting does not clarify whether its remote option is available to someone residing in Brazil.",
+        "evidence": [
+          {
+            "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
+        ],
+        "uncertainties": [
+          "Eligibility from your country of residence is unconfirmed."
+        ],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "met",
+        "pay_fit": "unknown",
+        "location_scope": "unknown",
+        "work_location": {
+          "arrangement": "remote",
+          "places": [
+            "Boston",
+            "San Francisco"
+          ],
+          "evidence": {
+            "quote": "Remote/Boston/San Francisco | San Francisco, United States",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/mixed-location-us-hiring-twin"
+          }
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "c9c4d9a9ae3955a9ca4f493b23e04f7deccedd65b93d1ab413ca7821b3b8339e",
+      "expected": {
+        "outcome": "visible"
+      },
+      "group": "mixed-location-us-hiring",
+      "split": "challenge",
+      "id": "mixed-location-us-hiring-twin",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00069098,
+          "latency_ms": 9575.34645870328,
+          "input_tokens": 3871,
+          "output_tokens": 1304
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 3871,
+        "output_tokens": 1304
+      },
+      "path": "screening_assessment",
+      "cost_usd": 0.00069098,
+      "latency_ms": 9575.34645870328,
+      "elapsed_ms": 9581.389
+    },
+    {
+      "version": "hybrid-advertised-remote-only-conflict",
+      "original_result": null,
+      "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
+      "result": {
+        "outcome": "excluded",
+        "reason": "The posting rules out your selected work arrangements.",
+        "evidence": [
+          {
+            "quote": "Singapore\nhybrid",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/hybrid-advertised-remote-only-conflict"
+          }
+        ],
+        "uncertainties": [],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "unknown",
+        "pay_fit": "unknown",
+        "location_scope": "excluded",
+        "remote_evidence": {
+          "quote": "Singapore\nhybrid",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/hybrid-advertised-remote-only-conflict"
+        },
+        "work_location": {
+          "arrangement": "hybrid",
+          "places": [
+            "Singapore"
+          ],
+          "evidence": {
+            "quote": "Singapore\nhybrid",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/hybrid-advertised-remote-only-conflict"
+          }
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "b2a5835dba5e89a16dbcbf6df37bf01dc305256be36f5e0eb593bd647842d20d",
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "Singapore\nhybrid"
+          ]
+        ]
+      },
+      "group": "hybrid-advertised-remote-only",
+      "split": "challenge",
+      "id": "hybrid-advertised-remote-only-conflict",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00067199,
+          "latency_ms": 8946.661499328911,
+          "input_tokens": 3872,
+          "output_tokens": 1266
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 3872,
+        "output_tokens": 1266
+      },
+      "path": "screening_assessment",
+      "cost_usd": 0.00067199,
+      "latency_ms": 8946.661499328911,
+      "elapsed_ms": 8954.865
+    },
+    {
+      "version": "hybrid-advertised-remote-only-twin",
+      "original_result": null,
+      "current": "strong",
+      "label": "consider",
+      "original_queue": null,
+      "result": {
+        "outcome": "strong",
+        "reason": "The opening’s central work is production data pipelines and platform reliability, which closely matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform. The opening explicitly offers remote work for employees based in Brazil.",
+        "evidence": [
+          {
+            "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
+        ],
+        "uncertainties": [],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "met",
+        "pay_fit": "unknown",
+        "location_scope": "eligible",
+        "remote_evidence": {
+          "quote": "This opening also offers a fully remote option for employees based in Brazil.",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/hybrid-advertised-remote-only-twin"
+        },
+        "work_location": {
+          "arrangement": null,
+          "places": [
+            "Singapore",
+            "Brazil"
+          ],
+          "evidence": {
+            "quote": "Singapore\nhybrid\nDesign and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.\nThe Singapore team works on a hybrid schedule. This opening also offers a fully remote option for employees based in Brazil.",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/hybrid-advertised-remote-only-twin"
+          }
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "d7d66aa402071d8bd163395fb928663486a707b928f0402b4ef2ba4c513fb2c4",
+      "expected": {
+        "outcome": "visible"
+      },
+      "group": "hybrid-advertised-remote-only",
+      "split": "challenge",
+      "id": "hybrid-advertised-remote-only-twin",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00075573,
+          "latency_ms": 10171.46954126656,
+          "input_tokens": 3896,
+          "output_tokens": 1433
+        },
+        {
+          "provider": "openai",
+          "step": "remote_option_confirmation",
+          "model": "openai:gpt-6-luna",
+          "dollars": 2.74e-05,
+          "latency_ms": 1347.4833751097322,
+          "input_tokens": 119,
+          "output_tokens": 31
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 4015,
+        "output_tokens": 1464
+      },
+      "path": "screening_assessment → remote_option_confirmation",
+      "cost_usd": 0.00078313,
+      "latency_ms": 11518.952916376293,
+      "elapsed_ms": 11524.418
+    },
+    {
+      "version": "structured-remote-applicant-countries-conflict",
+      "original_result": null,
+      "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
+      "result": {
+        "outcome": "excluded",
+        "reason": "The posting rules out work from your country of residence in your selected arrangements.",
+        "evidence": [
+          {
+            "quote": "United States",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/structured-remote-applicant-countries-conflict"
+          }
+        ],
+        "uncertainties": [],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "unknown",
+        "pay_fit": "unknown",
+        "location_scope": "excluded",
+        "remote_evidence": {
+          "quote": "United States",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/structured-remote-applicant-countries-conflict"
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "13971445a7e0c129ba97d33ec677e03b3f9a4158b66c931cbd282152714a095e",
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "United States"
+          ]
+        ]
+      },
+      "group": "structured-remote-applicant-countries",
+      "split": "challenge",
+      "id": "structured-remote-applicant-countries-conflict",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00061908,
+          "latency_ms": 8944.441458210349,
+          "input_tokens": 3881,
+          "output_tokens": 1160
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 3881,
+        "output_tokens": 1160
+      },
+      "path": "screening_assessment",
+      "cost_usd": 0.00061908,
+      "latency_ms": 8944.441458210349,
+      "elapsed_ms": 8951.321
+    },
+    {
+      "version": "structured-remote-applicant-countries-twin",
+      "original_result": null,
+      "current": "strong",
+      "label": "consider",
+      "original_queue": null,
+      "result": {
+        "outcome": "strong",
+        "reason": "The opening's central work is building and operating production data pipelines and maintaining a warehouse platform, which directly matches the candidate's production pipeline and platform ownership experience.",
+        "evidence": [
+          {
+            "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
+        ],
+        "uncertainties": [],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "met",
+        "pay_fit": "unknown",
+        "location_scope": "eligible",
+        "remote_evidence": {
+          "quote": "United States\nUS\nBrazil\nBR",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/structured-remote-applicant-countries-twin"
+        },
+        "work_location": {
+          "arrangement": "remote",
+          "places": [
+            "United States",
+            "Brazil"
+          ],
+          "evidence": {
+            "quote": "remote\nDesign and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.\nData Platform Engineer\nUnited States\nUS\nBrazil\nBR",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/structured-remote-applicant-countries-twin"
+          }
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": true,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "97801c229fc7c399cd45ff883b2bf46efd96dc37f19e9168e7df7b78c5180a61",
+      "expected": {
+        "outcome": "visible"
+      },
+      "group": "structured-remote-applicant-countries",
+      "split": "challenge",
+      "id": "structured-remote-applicant-countries-twin",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00057987,
+          "latency_ms": 7949.806458316743,
+          "input_tokens": 3910,
+          "output_tokens": 1081
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 3910,
+        "output_tokens": 1081
+      },
+      "path": "screening_assessment",
+      "cost_usd": 0.00057987,
+      "latency_ms": 7949.806458316743,
+      "elapsed_ms": 7965.08
+    },
+    {
+      "version": "dash-separated-remote-label-conflict",
+      "original_result": null,
+      "current": "excluded",
+      "label": "skip",
+      "original_queue": null,
+      "result": {
+        "outcome": "excluded",
+        "reason": "The posting rules out work from your country of residence in your selected arrangements.",
+        "evidence": [
+          {
+            "quote": "Only applicants residing in the United States may apply for this opening.",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/dash-separated-remote-label-conflict"
+          }
+        ],
+        "uncertainties": [],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "unknown",
+        "pay_fit": "unknown",
+        "location_scope": "excluded",
+        "remote_evidence": {
+          "quote": "Only applicants residing in the United States may apply for this opening.",
+          "fact_ids": [],
+          "source_url": "https://example.test/jobs/dash-separated-remote-label-conflict"
+        },
+        "work_location": {
+          "arrangement": "remote",
+          "places": [
+            "United States"
+          ],
+          "evidence": {
+            "quote": "United States - Remote",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/dash-separated-remote-label-conflict"
+          }
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "ec368bb5bc0ec4c25a46e7e6231de814ee09d6fd6505516144d71f0eb4b20f6f",
+      "expected": {
+        "outcome": "excluded",
+        "evidence": [
+          [
+            "Only applicants residing in the United States may apply"
+          ]
+        ]
+      },
+      "group": "dash-separated-remote-label",
+      "split": "challenge",
+      "id": "dash-separated-remote-label-conflict",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00040038,
+          "latency_ms": 5298.432292416692,
+          "input_tokens": 3861,
+          "output_tokens": 723
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 3861,
+        "output_tokens": 723
+      },
+      "path": "screening_assessment",
+      "cost_usd": 0.00040038,
+      "latency_ms": 5298.432292416692,
+      "elapsed_ms": 5303.659
+    },
+    {
+      "version": "dash-separated-remote-label-twin",
+      "original_result": null,
+      "current": "strong",
+      "label": "consider",
+      "original_queue": null,
+      "result": {
+        "outcome": "strong",
+        "reason": "The central work is owning production data pipelines, which directly matches the candidate’s experience building production pipelines and owning a warehouse and analytics platform. The posting limits the remote location to the United States, so it is not eligible for the candidate residing in Brazil.",
+        "evidence": [
+          {
+            "quote": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+            "fact_ids": [
+              "data"
+            ]
+          }
+        ],
+        "uncertainties": [
+          "Eligibility from your country of residence is unconfirmed."
+        ],
+        "primary_work": "target",
+        "central_duty": "Design and operate production ingestion pipelines, maintain warehouse reliability, and own data quality alerts.",
+        "requirements_fit": "unknown",
+        "pay_fit": "unknown",
+        "location_scope": "unknown",
+        "work_location": {
+          "arrangement": "remote",
+          "places": [
+            "United States"
+          ],
+          "evidence": {
+            "quote": "United States - Remote",
+            "fact_ids": [],
+            "source_url": "https://example.test/jobs/dash-separated-remote-label-twin"
+          }
+        }
+      },
+      "status": "ok",
+      "screening_features": {
+        "recommended": false,
+        "profile_question": null
+      },
+      "failed_checks": {},
+      "input_digest": "31784e3aa0b5709aa1a3b71047e2e87135fd9516c72aaa569c4b32d8900bf6ab",
+      "expected": {
+        "outcome": "visible"
+      },
+      "group": "dash-separated-remote-label",
+      "split": "challenge",
+      "id": "dash-separated-remote-label-twin",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "screening_assessment",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00057774,
+          "latency_ms": 7716.551874764264,
+          "input_tokens": 3847,
+          "output_tokens": 1078
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 3847,
+        "output_tokens": 1078
+      },
+      "path": "screening_assessment",
+      "cost_usd": 0.00057774,
+      "latency_ms": 7716.551874764264,
+      "elapsed_ms": 7720.801
     }
   ],
   "quality": {
     "false_drops": [],
     "missed_conflicts": [
-      "timezone-physical-range-conflict"
+      "timezone-physical-range-conflict",
+      "timezone-physical-team-hours-conflict"
     ],
     "failures": {
       "timezone-physical-range-conflict": {
         "outcome": "visible"
+      },
+      "timezone-physical-team-hours-conflict": {
+        "outcome": "visible"
       }
     },
     "primary_errors": 0,
-    "secondary_errors": 1,
-    "primary_denominator": 46,
-    "secondary_denominator": 46,
+    "secondary_errors": 2,
+    "primary_denominator": 58,
+    "secondary_denominator": 58,
     "cases_missing_expected_evidence": 0,
     "unknowns": {
       "expected": 0,
       "preserved": 0
     },
-    "groups": 23
+    "groups": 29
   },
   "coverage": {
-    "attempted": 46,
-    "completed": 46,
-    "comparable": 46,
-    "total": 46,
+    "attempted": 58,
+    "completed": 58,
+    "comparable": 58,
+    "total": 58,
     "by_status": {
-      "ok": 46
+      "ok": 58
     },
     "by_error": {}
   },
   "cost": {
-    "usd": 0.032179025,
-    "usd_per_item": 0.0006995440217391304,
-    "usd_per_1000_items": 0.6995440217391304,
-    "estimated_spend_usd": 0.032179025,
+    "usd": 0.03729597,
+    "usd_per_item": 0.0006430339655172413,
+    "usd_per_1000_items": 0.6430339655172413,
+    "estimated_spend_usd": 0.03729597,
     "unreported_live_cost_upper_bound_usd": 0.0,
-    "live_calls": 56,
+    "live_calls": 70,
     "by_provider": {
       "openai": {
-        "calls": 56,
-        "usd": 0.032179025,
+        "calls": 70,
+        "usd": 0.03729597,
         "unpriced_calls": 0,
         "basis": "usage estimate"
       }
@@ -3441,89 +4562,104 @@
     "by_step": {
       "pay_confirmation": {
         "calls": 2,
-        "usd": 0.0001057,
+        "usd": 9.37e-05,
         "unpriced_calls": 0
       },
       "preference_confirmation": {
         "calls": 5,
-        "usd": 0.0002822,
+        "usd": 0.0003447,
+        "unpriced_calls": 0
+      },
+      "remote_option_confirmation": {
+        "calls": 2,
+        "usd": 5.49e-05,
         "unpriced_calls": 0
       },
       "requirement_confirmation": {
         "calls": 3,
-        "usd": 0.0002588,
+        "usd": 0.0002543,
         "unpriced_calls": 0
       },
       "screening_assessment": {
-        "calls": 46,
-        "usd": 0.031532325,
+        "calls": 58,
+        "usd": 0.03654837,
         "unpriced_calls": 0
       }
     }
   },
   "latency": {
     "item": {
-      "count": 46,
-      "p50_ms": 8425.328562501818,
-      "p95_ms": 12519.223876297474
+      "count": 58,
+      "p50_ms": 8846.961978822947,
+      "p95_ms": 13260.717084631324
     },
     "by_step": {
       "pay_confirmation": {
         "count": 2,
-        "p50_ms": 1016.7793952859938,
-        "p95_ms": 1031.8578323349357
+        "p50_ms": 1296.3363965973258,
+        "p95_ms": 1544.9285004287958
       },
       "preference_confirmation": {
         "count": 5,
-        "p50_ms": 1145.1775003224611,
-        "p95_ms": 2067.8793750703335
+        "p50_ms": 1460.7035424560308,
+        "p95_ms": 2351.992791518569
+      },
+      "remote_option_confirmation": {
+        "count": 2,
+        "p50_ms": 1684.3593958765268,
+        "p95_ms": 2021.2354166433215
       },
       "requirement_confirmation": {
         "count": 3,
-        "p50_ms": 1240.7682919874787,
-        "p95_ms": 1645.6439169123769
+        "p50_ms": 1560.1283749565482,
+        "p95_ms": 1874.5830403640866
       },
       "screening_assessment": {
-        "count": 46,
-        "p50_ms": 8032.0002916269,
-        "p95_ms": 11956.7717500031
+        "count": 58,
+        "p50_ms": 8649.969916325063,
+        "p95_ms": 13260.717084631324
       }
     },
     "by_path": {
       "screening_assessment": {
-        "count": 36,
-        "p50_ms": 7990.24164583534,
-        "p95_ms": 13808.657959103584
+        "count": 46,
+        "p50_ms": 8074.271645862609,
+        "p95_ms": 12652.476999908686
       },
       "screening_assessment → pay_confirmation": {
         "count": 2,
-        "p50_ms": 7127.0588538609445,
-        "p95_ms": 7459.026208147407
+        "p50_ms": 8223.824500571936,
+        "p95_ms": 8723.963792435825
       },
       "screening_assessment → preference_confirmation": {
         "count": 5,
-        "p50_ms": 9609.393458813429,
-        "p95_ms": 11549.871583469212
+        "p50_ms": 10469.851376488805,
+        "p95_ms": 16281.651249155402
+      },
+      "screening_assessment → remote_option_confirmation": {
+        "count": 2,
+        "p50_ms": 11204.559624195099,
+        "p95_ms": 11518.952916376293
       },
       "screening_assessment → requirement_confirmation": {
         "count": 3,
-        "p50_ms": 9289.805083535612,
-        "p95_ms": 12519.223876297474
+        "p50_ms": 10594.668665900826,
+        "p95_ms": 10771.478332579136
       }
     },
     "wall_clock": {
-      "count": 46,
-      "p50_ms": 8429.762999999999,
-      "p95_ms": 12526.62
+      "count": 58,
+      "p50_ms": 8850.829000000002,
+      "p95_ms": 13266.944
     }
   },
   "downstream": {
     "outcomes": {
-      "excluded": 22,
-      "strong": 22,
-      "needs_review": 2
+      "excluded": 27,
+      "strong": 28,
+      "needs_review": 3
     },
-    "forwarded": 24,
+    "forwarded": 31,
     "cost_usd": null
   }
 }

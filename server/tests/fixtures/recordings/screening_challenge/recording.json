@@ -1,1 +1,1 @@
-{"providers": ["openai"], "overrides": {}, "shared_replies": false}
+{"route": "luna", "providers": ["openai"], "overrides": {}, "shared_replies": false}
