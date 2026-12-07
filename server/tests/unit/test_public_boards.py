@@ -608,16 +608,21 @@ def test_only_visible_required_hiring_questions_enter_research(monkeypatch, host
         assert source["url"] == f"{posting}/application"
 
 
-def test_oversized_hiring_choices_make_the_whole_form_incomplete(monkeypatch):
-    url = "https://job-boards.greenhouse.io/example/jobs/124"
+@pytest.mark.parametrize("read_failed", [False, True])
+def test_unreadable_or_oversized_forms_are_incomplete(monkeypatch, read_failed):
+    job_id = 125 if read_failed else 124
+    url = f"https://job-boards.greenhouse.io/example/jobs/{job_id}"
     choices = ["U.S. employee", "Remote contractor from Brazil", *[f"Remote option {n}" for n in range(150)]]
-    monkeypatch.setattr(application, "fetch_json", lambda *_args, **_kwargs: {
-        "id": 124, "questions": [
+    def read(*_args, **_kwargs):
+        if read_failed:
+            raise TimeoutError("The form endpoint timed out")
+        return {"id": job_id, "questions": [
             {"label": AUTHORIZATION_QUESTION, "required": True, "fields": []},
             {"label": "Which engagement option are you applying for?", "required": True,
              "fields": [{"values": [{"label": choice} for choice in choices]}]},
-        ],
-    })
+        ]}
+
+    monkeypatch.setattr(application, "fetch_json", read)
     result = application.application_source(application.application_target(url))
     assert result["kind"] == "incomplete_application_form"
     assert AUTHORIZATION_QUESTION not in result["text"]

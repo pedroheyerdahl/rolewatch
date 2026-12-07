@@ -33,6 +33,7 @@ class _LeverQuestions(HTMLParser):
     def __init__(self):
         super().__init__()
         self.fields = []
+        self.has_template = False
 
     def handle_starttag(self, tag, attrs):
         if tag != "input":
@@ -45,6 +46,7 @@ class _LeverQuestions(HTMLParser):
         except ValueError:
             return
         if isinstance(template, dict) and isinstance(template.get("fields"), list):
+            self.has_template = True
             self.fields.extend(field for field in template["fields"] if isinstance(field, dict))
 
 
@@ -65,19 +67,32 @@ def _form_questions(fields):
     return excerpt if len(excerpt) <= 2500 else None
 
 
+def _form_url(host, slug, job_id):
+    if host in _GREENHOUSE_HOSTS:
+        return f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}?questions=true"
+    suffix = "application" if host == "jobs.ashbyhq.com" else "apply"
+    return f"https://{host}/{slug}/{job_id}/{suffix}"
+
+
+def _incomplete_form(url):
+    return {"url": url, "text": "The required hiring questions could not be read completely.",
+            "kind": "incomplete_application_form"}
+
+
 @lru_cache(maxsize=256)
 def _application_source(host, slug, job_id, _day):
     check_unpaid_provider_access()
+    form_url = _form_url(host, slug, job_id)
     if host in _GREENHOUSE_HOSTS:
-        form_url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}?questions=true"
         posting = fetch_json(form_url, timeout=8, max_bytes=_MAX_FORM_BYTES)
-        if str(posting.get("id")) != job_id:
-            return None
+        questions = posting.get("questions")
+        if str(posting.get("id")) != job_id or not isinstance(questions, list):
+            return _incomplete_form(form_url)
         fields = (
             (question.get("label"), question.get("required"),
              [option.get("label") for field in question.get("fields") or []
               for option in field.get("values") or []])
-            for question in posting.get("questions") or []
+            for question in questions
         )
     elif host == "jobs.ashbyhq.com":
         variables = {"organizationHostedJobsPageName": unquote(slug), "jobPostingId": job_id}
@@ -85,28 +100,28 @@ def _application_source(host, slug, job_id, _day):
         response = json.loads(read_response(build_request(_ASHBY_API, "application/json", payload), 8,
                                             max_bytes=_MAX_FORM_BYTES))
         posting = (response.get("data") or {}).get("jobPosting") or {}
-        if posting.get("id") != job_id:
-            return None
+        sections = (posting.get("applicationForm") or {}).get("sections")
+        if posting.get("id") != job_id or not isinstance(sections, list):
+            return _incomplete_form(form_url)
         fields = (
             (field.get("title"), entry.get("isRequired"),
              [option.get("label") for option in (field.get("selectableValues") or []) if isinstance(option, dict)])
-            for section in (posting.get("applicationForm") or {}).get("sections") or [] if not section.get("isHidden")
+            for section in sections if not section.get("isHidden")
             for entry in section.get("fieldEntries") or [] if not entry.get("isHidden")
             if isinstance((field := entry.get("field")), dict) and not field.get("isPrivate") and not field.get("isDeactivated")
         )
-        form_url = f"https://{host}/{slug}/{job_id}/application"
     else:
-        form_url = f"https://{host}/{slug}/{job_id}/apply"
         parser = _LeverQuestions()
         parser.feed(fetch(form_url, "text/html", timeout=8,
                           max_bytes=_MAX_FORM_BYTES).decode("utf-8", errors="replace"))
+        if not parser.has_template:
+            return _incomplete_form(form_url)
         fields = ((field.get("text"), field.get("required"),
                    [option.get("text") for option in field.get("options") or [] if isinstance(option, dict)])
                   for field in parser.fields)
     text = _form_questions(fields)
     if text is None:
-        return {"url": form_url, "text": "The required hiring questions could not be read completely.",
-                "kind": "incomplete_application_form"}
+        return _incomplete_form(form_url)
     if text:
         return {"url": form_url, "text": text, "kind": "application_form"}
 
@@ -136,7 +151,7 @@ def application_source(target):
             read = _application_source.__wrapped__ if observer else _application_source
             return read(*args)
         except (OSError, ValueError, TypeError, AttributeError):
-            return None
+            return _incomplete_form(_form_url(host, slug, job_id))
 
     if observer is None:
         return read_form()
@@ -147,5 +162,5 @@ def application_source(target):
 
     return observe_provider_call(
         "ats_form", "eligibility_research",
-        {"host": host, "board": slug, "job": job_id, "format": "required_choices"}, 0, observe,
+        {"host": host, "board": slug, "job": job_id, "format": "required_choices_with_read_status"}, 0, observe,
     )["parsed"]

@@ -111,7 +111,7 @@ It can also use a single structured country when the exact description
 independently confirms a fully remote offer. An unscoped label such as `United States - Remote` can
 trigger research. That research can read required hiring-eligibility questions
 from the exact opening's public application form on Ashby, Greenhouse, or
-Lever. These public form reads also work without Exa. Incomplete forms supply
+Lever. These public form reads also work without Exa. Unavailable and incomplete forms supply
 no exclusion evidence. A second model check verifies a form-backed restriction
 against the complete form and the exact posting. A hybrid or on-site arrangement advertised for the whole opening
 conflicts with a remote-only search unless the employer advertises a fully
