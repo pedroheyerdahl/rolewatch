@@ -807,6 +807,7 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
     'Call counts are lifetime. OpenAI spend covers usage since tracking began.',
   );
   await expect(period).toBeVisible();
+  await expect(page.getByText('Open openings', { exact: true })).toBeVisible();
   expect(
     await period.evaluate((caption) => caption.clientWidth / caption.parentElement!.clientWidth),
   ).toBeGreaterThan(0.9);

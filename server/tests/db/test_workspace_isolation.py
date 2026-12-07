@@ -748,7 +748,7 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
         assert not old_worker.execute("""SELECT 1 FROM information_schema.columns
             WHERE table_name='runs' AND column_name='lease_expires_at'""").fetchone()
 
-    assert store.migrate(provision_local=True) == 3
+    assert store.migrate(provision_local=True) == len(store.MIGRATIONS) - 2
     assert store.migrate(provision_local=True) == 0
     with store.db() as conn:
         assert conn.execute("SELECT version,input,result FROM assessments ORDER BY version").fetchall() == previous
@@ -826,7 +826,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
                         conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
                             VALUES (%s,%s,'Engineer','',%s,'pending')""", (run_id, url, query))
 
-    assert store.migrate() == 4
+    assert store.migrate() == len(store.MIGRATIONS) - 1
     assert store.migrate() == 0
 
     def already_checked(*_args, **_kwargs):
@@ -978,11 +978,11 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
                 (workspace_id,day,provider,estimated_dollars,openai_estimated_dollars,reserved_dollars)
                 VALUES (%s,current_date,'openai',0.5,0.25,0.1)""", (workspace,))
 
-    assert store.migrate() == 5
+    assert store.migrate() == len(store.MIGRATIONS)
     assert store.migrate() == 0
     with store.db(control=True) as conn:
         assert conn.execute("SELECT version FROM rolewatch_control.schema_migrations ORDER BY version").fetchall() == [
-            {'version': 8}, {'version': 9}, {'version': 10}, {'version': 11}, {'version': 12},
+            {'version': number} for number, _ in store.MIGRATIONS
         ]
         assert not conn.execute("SELECT nspname FROM pg_namespace WHERE nspname LIKE 'rw_%'").fetchall()
         assert conn.execute("SELECT count(*) AS n FROM decision_feedback WHERE id=7").fetchone()['n'] == 3
@@ -1047,5 +1047,5 @@ def test_consolidation_requires_final_version_and_rolls_back_on_copy_failure(old
         for original in old_workspaces.values():
             assert conn.execute("SELECT to_regnamespace(%s) AS name", (f'rw_{original.hex}',)).fetchone()['name']
         conn.execute(sql.SQL("DELETE FROM {}").format(events))
-    assert store.migrate() == 5
+    assert store.migrate() == len(store.MIGRATIONS)
     assert store.migrate() == 0

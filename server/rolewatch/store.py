@@ -21,16 +21,16 @@ from .boards import (ats_identity_key, ats_lead, posting_employment, posting_key
                      structured_source_facts, validate_source, with_greenhouse_pay)
 from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
-from .config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
+from .config import INDEX_WORKSPACE_ID, LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
-from .migrations import consolidate, first_matches_email, product_feedback, run_steps, work_leases
+from .migrations import consolidate, first_matches_email, job_index, product_feedback, run_steps, work_leases
 from .queues import COMPANY_NAME_KEY_SQL, PRELIMINARY_SCREENING
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
 POLICY = "2026-12-structured-applicant-countries"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
-              (11, product_feedback.migrate), (12, first_matches_email.migrate))
+              (11, product_feedback.migrate), (12, first_matches_email.migrate), (13, job_index.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 JOB_IDENTITY_LOCK = 111921
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
@@ -174,7 +174,8 @@ def bind_workspace(workspace_id: UUID):
 def _pilot_at_capacity(conn, cap: int | None) -> bool:
     # Blocked workspaces release their seat so an admin can reclaim capacity from abuse.
     return cap is not None and conn.execute(
-        "SELECT count(*) AS total FROM rolewatch_control.workspaces WHERE blocked_at IS NULL"
+        "SELECT count(*) AS total FROM rolewatch_control.workspaces WHERE blocked_at IS NULL AND id<>%s",
+        (INDEX_WORKSPACE_ID,),
     ).fetchone()["total"] >= cap
 
 
@@ -299,7 +300,8 @@ def replay_workspace_id(workspace_id: UUID | None) -> UUID:
             if conn.execute("SELECT 1 FROM rolewatch_control.workspaces WHERE id=%s", (workspace_id,)).fetchone():
                 return workspace_id
             raise ValueError("Workspace not found")
-        rows = conn.execute("SELECT id FROM rolewatch_control.workspaces LIMIT 2").fetchall()
+        rows = conn.execute("SELECT id FROM rolewatch_control.workspaces WHERE id<>%s LIMIT 2",
+                            (INDEX_WORKSPACE_ID,)).fetchall()
     if not rows:
         raise ValueError("No workspace exists")
     if len(rows) > 1:
@@ -612,8 +614,8 @@ def _schema_version(conn) -> int:
 def _check_workspace_mode(conn, *, local: bool) -> bool:
     row = conn.execute("""
         SELECT EXISTS (SELECT FROM rolewatch_control.workspaces WHERE id=%(local_id)s) AS has_local,
-               EXISTS (SELECT FROM rolewatch_control.workspaces WHERE id<>%(local_id)s) AS has_hosted
-    """, {"local_id": LOCAL_WORKSPACE_ID}).fetchone()
+               EXISTS (SELECT FROM rolewatch_control.workspaces WHERE id NOT IN (%(local_id)s,%(index_id)s)) AS has_hosted
+    """, {"local_id": LOCAL_WORKSPACE_ID, "index_id": INDEX_WORKSPACE_ID}).fetchone()
     if local and row["has_hosted"]:
         raise RuntimeError("Use a separate database for local Rolewatch. This database contains WorkOS workspaces.")
     if not local and row["has_local"]:
