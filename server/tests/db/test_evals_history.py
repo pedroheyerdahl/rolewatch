@@ -1,7 +1,7 @@
 def test_replay_selects_the_latest_retained_screening_before_each_decision(conn):
     from uuid import uuid4
     from psycopg.types.json import Jsonb
-    from rolewatch.matcher_replay import REPLAY_ROWS
+    from rolewatch.evals.targets.screening import REPLAY_ROWS
 
     old_run, new_run, link_run = uuid4(), uuid4(), uuid4()
     conn.execute("""INSERT INTO runs(id,kind,created_at)
@@ -35,10 +35,13 @@ def test_replay_selects_the_latest_retained_screening_before_each_decision(conn)
 def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatch, capsys):
     import json
     from contextlib import nullcontext
+    from contextvars import Context
     from io import StringIO
 
     from psycopg.types.json import Jsonb
-    from rolewatch import graph, matcher_replay, store
+    from rolewatch import graph, store
+    from rolewatch.evals import __main__ as cli
+    from rolewatch.evals.targets import screening
     from rolewatch.collector import _normalize
     from tests.search_fixtures import POSTING
 
@@ -59,38 +62,37 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     assert current["description"] == "Build a different platform."
 
     seen = []
+    workspace = store.current_workspace_id()
 
     def evaluate(state):
-        seen.append(state["input"]["posting"]["description"])
+        seen.append((store.current_workspace_id(), state["input"]["posting"]["description"]))
         if len(seen) > 1:
             raise TimeoutError("private provider detail")
         print("synthetic telemetry")
-        return {"assessment": graph.result("needs_review", "Relevant experience is unclear."),
-                "model_calls": 1}
+        return {"assessment": graph.result("needs_review", "Relevant experience is unclear.")}
 
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     monkeypatch.setattr(graph, "evaluate", evaluate)
-    monkeypatch.setattr(matcher_replay, "db", lambda: nullcontext(conn))
-    monkeypatch.setattr("sys.argv", ["matcher_replay"])
-    matcher_replay.main()
+    monkeypatch.setattr(screening, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr("sys.argv", ["evals", "screening"])
+    Context().run(cli.main)
     baseline = capsys.readouterr()
     item, = json.loads(baseline.out)["items"]
     assert "synthetic telemetry" in baseline.err
     assert item["original_result"] == saved
     assert item["current"] == "needs_review"
-    assert item["usage"]["input_tokens"] is None
 
     added = {**posting, "key": "fixture:new-decision", "url": "https://example.test/new-decision"}
     assert store.version_posting(conn, added, profile, store.enqueue_run(conn, "live"))
     added_id = store.posting_id(added)
     conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb(saved), added_id))
     store.record_status(conn, added_id, "Submitted")
-    monkeypatch.setattr("sys.argv", ["matcher_replay", "--baseline", "-"])
+    monkeypatch.setattr("sys.argv", ["evals", "screening", "--baseline", "-"])
     monkeypatch.setattr("sys.stdin", StringIO(baseline.out))
-    matcher_replay.main()
+    Context().run(cli.main)
 
     candidate = json.loads(capsys.readouterr().out)
-    assert seen == [POSTING["description"]] * 2
+    assert seen == [(workspace, POSTING["description"])] * 2
     assert candidate["comparison"]["summary"]["by_status"] == {"candidate_unavailable": 1, "baseline_missing": 1}
     pair = next(row for row in candidate["comparison"]["items"] if row["version"] == item["version"])
     assert (pair["baseline_outcome"], pair["candidate_outcome"]) == ("needs_review", "unavailable")

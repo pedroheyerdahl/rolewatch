@@ -6,8 +6,12 @@ on:
       check:
         description: Evaluation to run
         type: choice
-        options: [panel, prompt-tests]
+        options: [panel, prompt-tests, record]
         default: panel
+      target:
+        description: Evaluation target
+        type: string
+        default: screening
       engine:
         description: Screening engine for the panel
         type: choice
@@ -30,23 +34,55 @@ jobs:
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: '0.10.9'
-      - name: Replay screening cases
-        if: inputs.check == 'panel'
+      - name: Evaluate the synthetic panel
+        if: inputs.check == 'panel' || inputs.check == 'record'
         env:
+          CHECK: ${{ inputs.check }}
+          TARGET: ${{ inputs.target }}
           ENGINE: ${{ inputs.engine }}
-          OPENAI_API_KEY: ${{ inputs.engine == 'live' && secrets.ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY || '' }}
-          AI_GATEWAY_API_KEY: ${{ inputs.engine == 'jev' && secrets.ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ secrets.ROLEWATCH_MODEL_CHECK_OPENAI_API_KEY }}
+          AI_GATEWAY_API_KEY: ${{ secrets.ROLEWATCH_MODEL_CHECK_AI_GATEWAY_API_KEY }}
         run: |
-          mkdir -p screening-eval
-          uv run --locked --python 3.12 --directory server python -m rolewatch.matcher_replay \
-            --fixtures tests/fixtures/screening_eval.json --engine "$ENGINE" --max-calls 120 \
-            --markdown "$GITHUB_STEP_SUMMARY" > screening-eval/report.json
-      - name: Save screening report
-        if: always() && inputs.check == 'panel'
+          target="${TARGET:-screening}"
+          if [[ "$target" == screening && "$ENGINE" == jev ]]; then
+            target=screening_jev
+          fi
+          dataset="tests/fixtures/${target}_eval.json"
+          if [[ "$target" == screening_jev ]]; then
+            dataset=tests/fixtures/screening_eval.json
+          fi
+          results="$RUNNER_TEMP/screening-eval"
+          report="$results/report.json"
+          args=()
+          if [[ "$CHECK" == record ]]; then
+            if [[ "$target" != screening ]]; then
+              echo "::error::This recording is for the default screening panel."
+              exit 1
+            fi
+            args=(--record "$results")
+          fi
+          uv run --locked --python 3.12 --directory server python -m rolewatch.evals "$target" \
+            --dataset "$dataset" --max-usd 1 --out "$report" --markdown "$GITHUB_STEP_SUMMARY" "${args[@]}"
+          if [[ "$CHECK" == record ]]; then
+            bytes=$(find "$results" -type f ! -name report.json ! -name recording.json -exec wc -c {} + | awk '$2 != "total" {sum += $1} END {print sum+0}')
+            if (( bytes > 2000000 )); then
+              echo "::error::Screening replies total $bytes bytes and exceed the 2 MB limit."
+              exit 1
+            fi
+          fi
+      - name: Save evaluation report
+        if: always() && (inputs.check == 'panel' || inputs.check == 'record')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screening-eval-${{ inputs.engine }}
-          path: screening-eval/report.json
+          path: ${{ runner.temp }}/screening-eval/report.json
+          retention-days: 30
+      - name: Save synthetic screening recording
+        if: inputs.check == 'record'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screening-recording
+          path: ${{ runner.temp }}/screening-eval
           retention-days: 30
       - name: Run targeted live prompt tests
         if: inputs.check == 'prompt-tests'

@@ -64,6 +64,27 @@ jobs:
             tests/unit --cov=rolewatch --cov-branch --cov-report=
           wait "$db_start_pid"
           trap - EXIT
+      - name: Replay committed AI evaluations without provider keys
+        working-directory: server
+        run: |
+          found=false
+          for recording in tests/fixtures/recordings/*; do
+            [ -d "$recording" ] || continue
+            found=true
+            report="$recording/report.json"
+            target=$(jq -er '.header.target' "$report")
+            dataset=$(jq -er '.header.dataset' "$report")
+            repeat=$(jq -er '.header.repeat // 1' "$report")
+            rm -f "$RUNNER_TEMP/rolewatch-eval.md"
+            uv run --locked --python 3.12 python -m rolewatch.evals "$target" \
+              --dataset "$dataset" --replay "$recording" --baseline "$report" --repeat "$repeat" \
+              --out "$RUNNER_TEMP/rolewatch-eval.json" --markdown "$RUNNER_TEMP/rolewatch-eval.md" \
+              || { cat "$RUNNER_TEMP/rolewatch-eval.md" 2>/dev/null || true; exit 1; }
+            cat "$RUNNER_TEMP/rolewatch-eval.md" >> "$GITHUB_STEP_SUMMARY"
+          done
+          if [[ "$found" == false ]]; then
+            echo "::warning::No evaluation recordings are committed. Run Model regression with check=record on main to bootstrap replay."
+          fi
       - name: Run PostgreSQL tests and report server coverage
         env:
           ROLEWATCH_TEST_DB_URL: postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch_test
