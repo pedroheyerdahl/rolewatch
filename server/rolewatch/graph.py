@@ -510,14 +510,14 @@ def preference_exclusion(finding, posting, profile, criteria):
             **fit, "preference_conflict": {"kind": finding.kind, "preference": preference, "quote": quote}}
 
 
-def requirement_checks(criteria, profile):
+def requirement_checks(criteria, languages):
     active = {"employment_type": criteria["employment_types"], "work_authorization": criteria["authorized"],
-              "candidate_language": profile.get("languages")}
+              "candidate_language": languages}
     return {name: REQUIREMENT_RULES[name] for name, value in active.items() if value}
 
 
 def requirement_exclusion(finding, posting, profile, criteria):
-    if not finding or finding.kind not in requirement_checks(criteria, profile):
+    if not finding or finding.kind not in requirement_checks(criteria, profile.get("languages")):
         return None
     if finding.kind == "work_authorization" and (
         finding.country not in COUNTRIES["names"] or finding.country in criteria["authorized"]
@@ -549,7 +549,7 @@ def screening_context(posting, profile):
         "residence_country": COUNTRIES["names"].get(criteria["residence"]),
         "candidate_languages": languages,
         "candidate_missing_skills": missing_skills,
-        "requirement_checks": requirement_checks(criteria, profile),
+        "requirement_checks": requirement_checks(criteria, languages),
     }
 
 

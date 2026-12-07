@@ -4,13 +4,13 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from rolewatch import discovery, discovery_leads, graph, paid_usage, preferred, worker
+from rolewatch import discovery, discovery_leads, paid_usage, preferred, worker
 from rolewatch.criteria import criteria_from
 from rolewatch.web_postings import LivePage
 
 
 URL = "https://acme.com/jobs/42"
-WORK = {"titles": ["Data Engineer"], "skills": ["Build data pipelines"], "avoid": ["Support sales"]}
+WORK = {"titles": ["Platform Engineer", "data engineer"], "skills": ["Build data pipelines"], "avoid": ["Support sales"]}
 
 
 @pytest.fixture
@@ -25,7 +25,6 @@ def profile():
             "exclude_local_payroll": True, "salary_minimum": 100_000, "salary_target": 140_000,
             "pay_currency": "USD", "pay_period": "monthly",
         },
-        "languages": ["Português (native)"], "missing_skills": ["Kubernetes"],
     }
 
 
@@ -35,17 +34,12 @@ def capture_payload():
         """Stop at the provider boundary, outside production error handling."""
 
     def capture(action, step, expected):
-        actual = None
-
         def intercept(provider, actual_step, request, _maximum, _live_call):
-            nonlocal actual
-            actual = (provider, actual_step, request["payload"])
-            raise PayloadCaptured
+            raise PayloadCaptured(provider, actual_step, request["payload"])
 
-        with paid_usage.replay_provider_calls(intercept, providers={"openai", "exa"}):
-            with pytest.raises(PayloadCaptured):
-                action()
-        assert actual == ("openai", step, json.dumps(expected, ensure_ascii=False))
+        with paid_usage.replay_provider_calls(intercept, providers={"openai", "exa"}), pytest.raises(PayloadCaptured) as captured:
+            action()
+        assert captured.value.args == ("openai", step, json.dumps(expected, ensure_ascii=False))
 
     return capture
 
@@ -75,7 +69,8 @@ def test_title_triage_payload(stub_db, monkeypatch, capture_payload):
 
     monkeypatch.setattr(worker, "collect_boards", collect_boards)
     capture_payload(lambda: worker.source_run({"id": "run"}), "title_triage",
-                    {"search_brief": WORK, "titles": {0: "Data Engineer"}})
+                    {"search_brief": {**WORK, "titles": ["data engineer", "Platform Engineer"]},
+                     "titles": {0: "Data Engineer"}})
 
 
 def test_preferred_search_payload(stub_db, monkeypatch, capture_payload):
@@ -118,24 +113,3 @@ def test_page_reader_payload(company, stub_db, monkeypatch, profile, capture_pay
         "run", criteria_from(profile), [{"url": URL, "query": "search"}], None, 1, None,
         step, [], None, preferred=bool(company),
     ), "page_reader", {"brief": brief, "pages": [{"url": URL, "text": text, "title": "Data Engineer", "links": []}]})
-
-
-def test_screening_payload(profile, capture_payload):
-    posting = {"url": URL, "title": "Data Engineer", "company": "Acme", "description": "Build data pipelines."}
-    capture_payload(lambda: graph.evaluate({"input": {"posting": posting, "profile": profile}, "profile_facts": []}),
-                    "screening_assessment", {
-        "title": "Data Engineer", "company": "Acme", "workplace": None, "advertised_location": None,
-        "published_pay": None, "advertised_employment": None,
-        "search_criteria": {
-            **WORK, "avoid_required_duties": ["on-call"], "residence": "BR", "authorized": ["CA"],
-            "employer_locations": ["CA", "EUROPE"], "employment_types": ["contract"], "work_arrangements": ["remote"],
-            "excluded_posting_languages": ["de"], "exclude_local_payroll": True,
-            "salary_minimum": 100_000, "salary_target": 140_000, "pay_currency": "USD",
-        },
-        "work_arrangements": ["remote"], "residence_country": "Brazil",
-        "candidate_languages": ["Português (native)"], "candidate_missing_skills": ["Kubernetes"],
-        "requirement_checks": graph.REQUIREMENT_RULES,
-        "sources": [{"url": URL, "advertised_location": None, "workplace": None,
-                     "text": "Build data pipelines.\nData Engineer"}],
-        "profile_facts": [], "work_history": [], "education": [], "certifications": [],
-    })

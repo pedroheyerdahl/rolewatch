@@ -140,7 +140,6 @@ def model_reply(parsed, *, confirmed=True, conflict_confirmed=True):
 def test_screening_uses_the_brief_and_keeps_level_evidence_independent(
     monkeypatch, postings, level_quote, target_levels, expected_level,
 ):
-    import json
     from rolewatch.criteria import SearchCriteria
 
     quote = "Build and own production agent orchestration"
@@ -150,10 +149,13 @@ def test_screening_uses_the_brief_and_keeps_level_evidence_independent(
         primary_work="target", requirements_fit="met", central_duty=quote, eligibility=UNKNOWN_ELIGIBILITY,
         role_level={"level": "senior", "quote": level_quote}))
     monkeypatch.setattr(graph, "structured_model", create_model)
-    wanted = SearchCriteria(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"],
-                            employment_types=["part-time"], salary_minimum=75000, salary_target=150000, pay_period="monthly",
-                            preferred_employers=["Discovery-only Preference"], target_levels=target_levels)
-    profile = {**DEMO_PROFILE, "criteria": wanted.model_dump()}
+    brief = dict(titles=["Site Reliability Engineer"], skills=["Incident response"], avoid=["Agent runtimes"],
+                 avoid_required_duties=["on-call"], residence="BR", authorized=["CA"], employer_locations=["EUROPE"],
+                 employment_types=["part-time"], work_arrangements=["remote"], excluded_posting_languages=["de"],
+                 exclude_local_payroll=True, salary_minimum=75000, salary_target=150000, pay_currency="USD")
+    wanted = SearchCriteria(**brief, pay_period="monthly", preferred_employers=["Discovery-only Preference"],
+                            target_levels=target_levels)
+    profile = {**DEMO_PROFILE, "criteria": wanted.model_dump(), "missing_skills": ["Kubernetes"]}
     employment = posting_employment({"employmentType": "Full-time"})
     posting = {**postings["agent"], "board_employment": employment}
     monkeypatch.delenv("EXA_API_KEY", raising=False)
@@ -165,7 +167,12 @@ def test_screening_uses_the_brief_and_keeps_level_evidence_independent(
     (system, prompt), (_, payload) = sent[0]
     assert payload.count(json.dumps(posting["description"])[1:-1]) == 1
     context = json.loads(payload)
-    assert context["search_criteria"] == wanted.model_dump(exclude={"pay_period", "preferred_employers", "target_levels"})
+    assert json.dumps(context["search_criteria"], ensure_ascii=False) == json.dumps(brief, ensure_ascii=False)
+    assert context["residence_country"] == "Brazil"
+    assert context["work_arrangements"] == ["remote"]
+    assert context["candidate_languages"] == profile["languages"]
+    assert context["candidate_missing_skills"] == ["Kubernetes"]
+    assert context["requirement_checks"] == graph.REQUIREMENT_RULES
     assert context["advertised_employment"] == employment
     # The instructions stay generic. Any role named in them would override the criteria.
     for term in wanted.titles + wanted.skills + SearchCriteria().titles + SearchCriteria().avoid:
