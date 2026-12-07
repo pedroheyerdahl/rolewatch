@@ -5,7 +5,8 @@ from uuid import uuid4
 import pytest
 
 from rolewatch import screening_runs
-from rolewatch import discovery_leads, exa, preferred, worker
+from rolewatch import discovery_leads, exa, preferred, store, worker
+from rolewatch.evals.targets.verification_build import capture_preferred_pools
 from rolewatch.store import enqueue_run
 from tests.search_fixtures import claim_test_assessments
 
@@ -120,6 +121,30 @@ def test_company_budget_rotates_to_unsearched_employers(configure_preferred, mon
     preferred.search_companies(conn.execute('SELECT * FROM runs WHERE id=%s', (second,)).fetchone())
     assert len(queries) == 10
     assert all(any(f'"{name}"' in query for query in queries) for name in names)
+
+
+def test_capture_searches_all_preferred_employers_without_an_active_workspace(workspace_database, monkeypatch):
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    workspace = store.current_workspace_id()
+    companies = [f"Company {index}" for index in range(preferred.MAX_COMPANIES_PER_RUN + 1)]
+    with store.db() as conn:
+        store.save_profile(conn, {"criteria": {"preferred_employers": companies}})
+    hits = [{"url": f"https://example.com/jobs/{index}", "title": "Data Engineer"} for index in (1, 2)]
+
+    def search(*_args, **_options):
+        assert store.current_workspace_id() is None
+        return hits
+
+    monkeypatch.setattr(exa, "search", search)
+    monkeypatch.setattr(preferred, "select_results", lambda _: [1])
+    with store.bind_workspace(None):
+        pools, searched, _ = capture_preferred_pools(workspace)
+
+    assert list(pools) == companies and searched == len(companies)
+    assert [row["url"] for row in pools[companies[0]]["results"]] == [row["url"] for row in hits]
+    with store.db() as conn:
+        assert conn.execute("SELECT count(*) AS total FROM runs").fetchone()["total"] == 0
+        assert conn.execute("SELECT count(*) AS total FROM screening_usage").fetchone()["total"] == 0
 
 
 def test_daily_preferred_budget_counts_interrupted_attempts_across_runs(configure_preferred, monkeypatch, conn):

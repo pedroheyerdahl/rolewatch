@@ -20,11 +20,10 @@ from ..paid_usage import provider_observer, replay_provider_calls
 from ..store import bind_workspace, digest
 from ..telemetry import failure_reason
 from . import scorecard
-from .recordings import CaseCalls, CaseStopped, Recorder, private_path, write_atomic
+from .recordings import CaseCalls, CaseStopped, Recorder, private_path, recording_metadata, write_atomic
 
 PRICING_DATE = "2026-12-06"
 WORKERS = 4
-RECORDING_METADATA = "recording.json"
 
 
 def positive(value):
@@ -158,13 +157,7 @@ def replay_settings(args):
     # A cache report selects shared reply files even if the directory also holds a recording.
     if header.get("shared_replies", header.get("mode") == "cache"):
         return header
-    manifest = args.directory / RECORDING_METADATA
-    if manifest.is_file():
-        return read_json(manifest)
-    report = args.directory / "report.json"
-    if report.is_file():
-        return read_json(report).get("header", {})
-    return header
+    return recording_metadata(args.directory) or header
 
 
 def run(args, target, baseline, evidence):
@@ -219,10 +212,8 @@ def run(args, target, baseline, evidence):
                   for step in steps}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
                             shared_replies=shared_replies, private=traffic_sample and args.mode in ("record", "cache"))
-        if args.mode == "record":
-            recorder.save(args.directory / RECORDING_METADATA,
-                          {"route": route, "providers": sorted(providers), "overrides": overrides, "shared_replies": False})
-        rows = run_cases(target, cases, args, baseline, recorder)
+        with recorder.capture(providers, route=route, overrides=overrides, allow_recording_seed=True):
+            rows = run_cases(target, cases, args, baseline, recorder)
 
     header = {
         "target": args.target, "revision": revision(), "dataset": str(args.dataset) if args.dataset else None,

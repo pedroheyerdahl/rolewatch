@@ -309,6 +309,8 @@ python -m rolewatch.evals <target> --dataset <path> [--baseline report.json] \
 
 Replies are saved by step and request digest, and the request is never stored. The digest covers everything that determines the reply, including the full output schema and the model options.
 
+Use a separate directory for `--record` and a shared reply cache. A cache run can reuse replies from a per-case recording while keeping the original recording format. A recording directory admits one writer at a time.
+
 A scorecard's cost and latency count every call at the cost and latency saved with its reply, including calls served from a recording. An arm that runs second on a shared cache therefore does not look cheaper. What a run actually spent is reported separately. Recordings for synthetic panels are committed, so every pull request replays real replies through the real route without keys. Recordings built from workspace data stay under the ignored `data/evals/` directory. A prompt change misses the recording and forces a paid run from trusted code, which is the intended gate.
 
 ### 7.4 Datasets and references

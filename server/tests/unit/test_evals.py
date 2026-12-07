@@ -514,6 +514,25 @@ def test_recording_keeps_each_reply_when_cases_share_a_request(tmp_path, monkeyp
     assert json.loads(candidate.read_text())["cost"]["usd"] == cached["cost"]["usd"]
 
 
+@pytest.mark.parametrize("has_manifest", [True, False], ids=["manifest", "legacy-cache"])
+def test_cli_cannot_overwrite_a_shared_cache_as_a_recording(tmp_path, monkeypatch, capsys, has_manifest):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    panel = write_panel(tmp_path / "panel.json", {"id": "opening"})
+    directory = tmp_path / "cache"
+    manifest = directory / "recording.json"
+    reply = directory / "screening_assessment" / ("a" * 64 + ".json")
+    Recorder.save(reply, {"latency_ms": 1})
+    if has_manifest:
+        Recorder.save(manifest, {"providers": ["exa", "openai"], "shared_replies": True})
+    original = manifest.read_bytes() if has_manifest else None
+
+    with pytest.raises(SystemExit, match="2"):
+        cli.main(["screening", "--dataset", str(panel), "--record", str(directory), "--max-usd", "0"])
+
+    assert "shared reply cache" in capsys.readouterr().err
+    assert (manifest.read_bytes() if manifest.exists() else None) == original
+
+
 def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(tmp_path, monkeypatch):
     from contextlib import nullcontext
     from types import SimpleNamespace

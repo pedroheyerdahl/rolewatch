@@ -1,16 +1,13 @@
 """Build private verification datasets from a local hosted snapshot."""
 import argparse
-import fcntl
 import json
 from collections import Counter, defaultdict
-from contextlib import nullcontext
 from dataclasses import asdict
 from decimal import Decimal, InvalidOperation
 from functools import partial
 from itertools import batched
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from uuid import UUID
 
 from psycopg.conninfo import conninfo_to_dict
@@ -82,22 +79,15 @@ def build_dataset(target, args, build):
         raise ValueError("Store private datasets and caches under data/evals/.")
     if destination == PRIVATE_EVAL_DIR or cache.is_relative_to(destination):
         raise ValueError("Build into a subdirectory and put the replay cache outside the dataset destination.")
-    PRIVATE_EVAL_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Both builders can write the shared replay cache. Closing the handle releases the lock on interruption.
-    with (PRIVATE_EVAL_DIR / ".3e-build.lock").open("a+b") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError("A private verification dataset is already being built.") from exc
+    recorder = Recorder("cache", cache, max_usd=args.max_usd, max_calls=args.max_calls)
+    with recorder.capture(("openai", "exa")):
         if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
             raise ValueError("The destination already exists and is not empty. Use a new dataset path.")
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         workspace = store.replay_workspace_id(args.workspace)
-        recorder = Recorder("cache", cache, max_usd=args.max_usd, max_calls=args.max_calls)
         token = provider_observer.set(partial(recorder.observe, CaseCalls(target)))
         try:
             data, summary = build(workspace)
-            Recorder.save(cache / "recording.json", {"shared_replies": True, "providers": ["openai", "exa"]})
             with TemporaryDirectory(dir=destination.parent, prefix=".verification-") as directory:
                 staged = Path(directory)
                 if review := data.pop("review", None):
@@ -240,45 +230,24 @@ def page_reader_dataset(workspace):
 
 
 def capture_preferred_pools(workspace):
-    pools, attempted = {}, set()
-    observe = provider_observer.get()
-
-    def observe_selection(provider, step, request, maximum, live_call):
-        reply = observe(provider, step, request, maximum, live_call)
-        if step == "preferred_selection" and not reply["raised"] and reply["parsed"] is not None:
-            payload = json.loads(request["payload"])
-            pools[payload["company"]] = payload
-        return reply
-
-    token = provider_observer.set(observe_selection)
-    try:
-        with store.bind_workspace(workspace), store.db() as conn, conn.transaction(force_rollback=True):
-            # The normal search bookkeeping stays inside this rollback.
-            with store.bind_connection_pool(SimpleNamespace(connection=lambda: nullcontext(conn))):
-                criteria = criteria_from(store.profile_data(conn))
-                companies = {name for name in criteria["preferred_employers"] if not store.lead_suppression(conn, "", name)}
-                if not companies:
-                    raise ValueError("The restored workspace has no preferred employers eligible for search.")
-                while attempted != companies:
-                    conn.execute("UPDATE screening_usage SET preferred_attempts=0")
-                    run_id = store.enqueue_run(conn, "search")
-                    preferred.search_companies({"id": run_id}, verify_shortlist=False)
-                    steps = conn.execute("SELECT payload,state,stop,error FROM run_steps WHERE run_id=%s AND starts_with(step_id,'preferred:')",
-                                         (run_id,)).fetchall()
-                    new = {step["payload"]["company"] for step in steps} - attempted
-                    if stopped := next((step for step in steps if step["stop"]), None):
-                        raise ValueError(f"Preferred-employer search stopped: {stopped['error']}")
-                    if not new:
-                        raise ValueError("Preferred-employer search stopped before visiting every due employer.")
-                    if any(step["state"] in ("error", "partial") and step["payload"]["company"] not in pools
-                           for step in steps):
-                        raise ValueError("A preferred-employer search failed before saving its selection pool.")
-                    attempted.update(new)
-    finally:
-        provider_observer.reset(token)
+    with store.bind_workspace(workspace), store.db(read_snapshot=True) as conn:
+        criteria = criteria_from(store.profile_data(conn))
+        publishers = {company: preferred.known_publisher(conn, company)
+                      for company in preferred.eligible_companies(conn, criteria)}
+    if not publishers:
+        raise ValueError("The restored workspace has no preferred employers eligible for search.")
+    pools = {}
+    for company, publisher in publishers.items():
+        step, _, payload = preferred.search_company(company, criteria, publisher)
+        if step.get("stop"):
+            raise ValueError(f"Preferred-employer search stopped: {step['error']}")
+        if payload is not None:
+            pools[company] = payload
+        elif step.get("state") in ("error", "partial"):
+            raise ValueError(f"Preferred-employer search failed before saving its selection pool: {step['error']}")
     if not pools:
         raise ValueError("No preferred employer produced a selection pool.")
-    return pools, attempted
+    return pools, len(publishers), stage_brief(criteria, "page_reader")
 
 
 def preferred_reference(url, company, pages, findings):
@@ -333,9 +302,7 @@ def preferred_ats_references(urls, company):
 
 
 def preferred_selection_dataset(workspace):
-    pools, attempted = capture_preferred_pools(workspace)
-    with store.bind_workspace(workspace), store.db(read_snapshot=True) as conn:
-        brief = stage_brief(criteria_from(store.profile_data(conn)), "page_reader")
+    pools, searched, brief = capture_preferred_pools(workspace)
     rows = []
     for company, payload in pools.items():
         expected, destinations = {}, {}
@@ -358,6 +325,6 @@ def preferred_selection_dataset(workspace):
         rows.append({"id": company_id, "group": company_id, "split": "development",
                      "input": payload, "expected": expected})
     return {"version": "preferred-selection-v1", "cases": rows}, {
-        "employers_searched": len(attempted), "pools": len(rows),
+        "employers_searched": searched, "pools": len(rows),
         "results_labeled": sum(len(row["expected"]) for row in rows),
     }

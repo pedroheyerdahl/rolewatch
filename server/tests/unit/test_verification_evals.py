@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 
+from rolewatch.evals import __main__ as cli
 from rolewatch.evals.recordings import Recorder
 from rolewatch.evals.targets import page_reader, preferred_selection, verification_build
 from rolewatch.web_postings import LivePage, PageRedirect, WebFindings
@@ -36,14 +37,19 @@ def private_build_args(tmp_path, monkeypatch):
                      max_usd=Decimal(0), max_calls=None, workspace=None)
 
 
-def test_private_builds_cannot_capture_into_the_shared_cache_concurrently(private_build_args):
+def test_private_build_and_cli_cannot_write_to_the_same_cache(private_build_args, capsys):
     args = private_build_args
-    other = Namespace(**(vars(args) | {"build": args.build.with_name("other")}))
     build_dataset = verification_build.build_dataset
+    panel = args.build.parent / "panel.json"
+    Recorder.save(panel, {"version": "test", "cases": [
+        {"id": "example", "group": "example", "split": "development", "input": {"results": []}, "expected": {}},
+    ]})
 
     def capture(_workspace):
-        with pytest.raises(ValueError, match="already being built"):
-            build_dataset("preferred_selection", other, lambda _: pytest.fail("Concurrent capture started"))
+        with pytest.raises(SystemExit, match="2"):
+            cli.main(["preferred_selection", "--dataset", str(panel), "--cache", str(args.cache),
+                      "--max-usd", "0"])
+        assert "already being written" in capsys.readouterr().err
         return {"cases": [], "review": [{"id": "fixture"}]}, {}
 
     result = build_dataset("page_reader", args, capture)
@@ -69,12 +75,22 @@ def test_failed_dataset_publish_leaves_destination_available_for_retry(private_b
         return save(path, *values, **options)
 
     with monkeypatch.context() as interrupted:
-        interrupted.setattr(Recorder, "save", interrupt)
+        interrupted.setattr(Recorder, "save", staticmethod(interrupt))
         with pytest.raises(OSError, match="failed to write cases"):
             build_dataset("page_reader", args, capture)
     assert not (args.build / "review.json").exists()
     build_dataset("page_reader", args, capture)
     assert (args.build / "cases.json").is_file()
+
+
+def test_private_build_rejects_per_case_recording_as_its_replay_cache(private_build_args):
+    args = private_build_args
+    manifest = args.cache / "recording.json"
+    Recorder.save(manifest, {"shared_replies": False})
+    original = manifest.read_bytes()
+    with pytest.raises(ValueError, match="per-case recording"):
+        verification_build.build_dataset("page_reader", args, lambda _: pytest.fail("Capture started"))
+    assert manifest.read_bytes() == original
 
 
 @pytest.mark.parametrize("is_closed", [False, True], ids=["wrong-closure", "expected-closure"])
