@@ -10,8 +10,14 @@ import {
   signupMode,
   signupPath,
 } from '../../../lib/auth-mode';
-import { inviteRequestPath, inviteSource, withInviteSource } from '../../../lib/public-site';
-import { LandingAnalytics } from '../../../components/landing-analytics';
+import {
+  brazilGuideVisitParam,
+  campaignQuery,
+  inviteRequestPath,
+  inviteSource,
+  withInviteSource,
+} from '../../../lib/public-site';
+import { BrazilGuideAnalytics, LandingAnalytics } from '../../../components/landing-analytics';
 import appleMark from './apple.png';
 import googleMark from './google-g.png';
 import linkedinMark from './linkedin.png';
@@ -37,13 +43,14 @@ const providerMarks = {
 };
 
 type EntryPageProps = {
-  searchParams: Promise<{
-    problem?: string;
-    request?: string;
-    mode?: string;
-    verify?: string;
-    utm_source?: string | string[];
-  }>;
+  searchParams: Promise<
+    {
+      problem?: string;
+      request?: string;
+      mode?: string;
+      verify?: string;
+    } & Record<string, string | string[] | undefined>
+  >;
 };
 
 export async function generateMetadata({ searchParams }: EntryPageProps): Promise<Metadata> {
@@ -60,13 +67,27 @@ export async function generateMetadata({ searchParams }: EntryPageProps): Promis
 
 export default async function SignIn({ searchParams }: EntryPageProps) {
   if (!pilotEnabled()) notFound();
-  const { problem, request, mode, verify, utm_source: source } = await searchParams;
+  const query = await searchParams;
+  const {
+    problem,
+    request,
+    mode,
+    verify,
+    utm_source: source,
+    [brazilGuideVisitParam]: guideVisit,
+  } = query;
   const open = openSignupEnabled();
   const signup = signupMode(mode);
   if (!signup && open && request === 'invite') redirect(signupPath('register'));
   const verifying = signup && verify === '1';
   const email = verifying ? await signupVerificationEmail(signup) : undefined;
   const requesting = !signup && !open && request === 'invite';
+  const websiteId = process.env.UMAMI_WEBSITE_ID;
+  const guideSignup =
+    signup === 'register' &&
+    !verifying &&
+    typeof guideVisit === 'string' &&
+    /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(guideVisit);
   const heading = requesting
     ? 'Request a beta invite'
     : verifying
@@ -98,6 +119,14 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
             : null;
   return (
     <div className="public-shell sign-in-shell">
+      {guideSignup && websiteId && (
+        <BrazilGuideAnalytics
+          websiteId={websiteId}
+          campaign={campaignQuery(query).toString()}
+          visit={guideVisit}
+          signup
+        />
+      )}
       <a className="skip-link" href="#public-content">
         Skip to content
       </a>
@@ -120,7 +149,7 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
           )}
           {requesting ? (
             <>
-              <LandingAnalytics websiteId={process.env.UMAMI_WEBSITE_ID} />
+              <LandingAnalytics websiteId={websiteId} />
               <InviteRequestForm action={submitInviteRequest.bind(null, inviteSource(source))} />
             </>
           ) : verifying ? (

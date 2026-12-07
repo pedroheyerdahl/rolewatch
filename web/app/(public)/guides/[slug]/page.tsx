@@ -2,6 +2,7 @@ import { compiler, RuleType, sanitizer } from 'markdown-to-jsx/react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { randomUUID } from 'node:crypto';
 import {
   Children,
   cloneElement,
@@ -10,11 +11,13 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react';
-import { LandingAnalytics, LandingLink } from '../../../../components/landing-analytics';
+import { BrazilGuideAnalytics } from '../../../../components/landing-analytics';
 import { openSignupEnabled, pilotEnabled, signupPath } from '../../../../lib/auth-mode';
 import { readGuideTopics } from '../../../../lib/guides';
 import {
+  brazilGuideVisitParam,
   brazilRemoteJobsGuidePath,
+  campaignQuery,
   encodeJsonLd,
   guidesPath,
   inviteSource,
@@ -25,7 +28,7 @@ import { PublicInfo } from '../../public-info';
 
 type GuidePageProps = {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ utm_source?: string | string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
 const languageLabels: Record<string, string> = {
@@ -111,21 +114,28 @@ export async function generateMetadata({ params }: GuidePageProps): Promise<Meta
 
 export default async function GuidePage({ params, searchParams }: GuidePageProps) {
   const { guide, editions } = findEdition((await params).slug);
-  const source = inviteSource((await searchParams).utm_source);
+  const paramsQuery = await searchParams;
+  const source = inviteSource(paramsQuery.utm_source);
   const isBrazilGuide = guide.path === brazilRemoteJobsGuidePath;
-  const signupAction =
-    isBrazilGuide && pilotEnabled() && openSignupEnabled() ? (
-      <div className="guide-signup">
-        <LandingLink
-          href={signupPath('register')}
-          event="signup-cta-clicked"
-          className="button-link"
-        >
-          Buscar vagas com o Rolewatch
-        </LandingLink>
-        <small>Cadastro e ferramenta em inglês.</small>
-      </div>
-    ) : null;
+  const showSignup = isBrazilGuide && pilotEnabled() && openSignupEnabled();
+  const websiteId = showSignup ? process.env.UMAMI_WEBSITE_ID : undefined;
+  const visit = websiteId ? randomUUID() : undefined;
+  const tags = campaignQuery(paramsQuery);
+  const campaign = tags.toString();
+  if (visit) tags.set(brazilGuideVisitParam, visit);
+  const signupQuery = tags.toString();
+  const signupAction = showSignup ? (
+    <div className="guide-signup">
+      <Link
+        href={`${signupPath('register')}${signupQuery ? `&${signupQuery}` : ''}`}
+        prefetch={false}
+        className="button-link"
+      >
+        Buscar vagas com o Rolewatch
+      </Link>
+      <small>Cadastro e ferramenta em inglês.</small>
+    </div>
+  ) : null;
   const languageLabel = languageLabels[guide.language];
   const dateLabel = new Intl.DateTimeFormat(guide.language, {
     dateStyle: 'long',
@@ -134,7 +144,9 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
 
   return (
     <PublicInfo source={source}>
-      {signupAction && <LandingAnalytics websiteId={process.env.UMAMI_WEBSITE_ID} />}
+      {visit && websiteId && (
+        <BrazilGuideAnalytics websiteId={websiteId} campaign={campaign} visit={visit} />
+      )}
       <div className="guide-languages">
         <Link href={withInviteSource(guidesPath, source)}>All guides</Link>
       </div>
