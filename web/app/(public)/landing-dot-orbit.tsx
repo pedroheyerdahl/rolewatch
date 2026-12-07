@@ -18,7 +18,7 @@ const hoverColors = {
   dark: ['#aa87f4', '#50c4c8', '#7af5b3'],
 };
 
-export default function LandingDotOrbit() {
+export default function LandingDotOrbit({ labels }: { labels: { pause: string; resume: string } }) {
   const artworkRef = useRef<HTMLDivElement>(null);
   const pauseRef = useRef<HTMLButtonElement>(null);
   const [showControl, setShowControl] = useState(false);
@@ -164,7 +164,7 @@ export default function LandingDotOrbit() {
     };
   }, []);
 
-  const label = paused ? 'Resume background animation' : 'Pause background animation';
+  const label = paused ? labels.resume : labels.pause;
   return (
     <>
       <div className="landing-dot-orbit" ref={artworkRef} aria-hidden="true" />

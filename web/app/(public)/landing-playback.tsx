@@ -11,11 +11,13 @@ export function Walkthrough({
   label,
   posterAlt,
   videoLabel,
+  playbackLabels,
 }: {
   recording: 'setup' | 'management' | 'stats';
   label: string;
   posterAlt: string;
   videoLabel: string;
+  playbackLabels: Record<PlaybackControl | 'playing', string>;
 }) {
   const frame = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -134,13 +136,7 @@ export function Walkthrough({
       <button
         className="demo-toggle"
         type="button"
-        aria-label={
-          control === 'blocked'
-            ? 'Play walkthrough'
-            : control === 'paused'
-              ? 'Resume walkthrough'
-              : 'Pause walkthrough'
-        }
+        aria-label={playbackLabels[control ?? 'playing']}
         hidden={reducedMotion || (!playing && !control)}
         onClick={() => togglePlayback.current?.()}
       />

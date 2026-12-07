@@ -1,3 +1,5 @@
+'use client';
+
 import { useEffect, useRef, type ComponentProps } from 'react';
 
 type PopupProps = Pick<ComponentProps<'details'>, 'children' | 'className' | 'name' | 'onToggle'>;

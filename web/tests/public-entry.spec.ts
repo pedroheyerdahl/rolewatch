@@ -158,7 +158,7 @@ test('the root shows the landing page and opens the workspace at /inbox', async 
   await page.goto('/?utm_source=test');
   await expect(page).toHaveURL(new URL('/?utm_source=test', baseURL).href);
   await expect(
-    page.getByRole('heading', { name: 'Find jobs that fit, beyond the usual boards.' }),
+    page.getByRole('heading', { name: 'Spend less time looking for jobs.' }),
   ).toBeVisible();
   const diagram = page.getByRole('figure', {
     name: /Recent applications and skip reasons help guide future searches/,
@@ -187,7 +187,7 @@ test('the root shows the landing page and opens the workspace at /inbox', async 
         .evaluate((path) => getComputedStyle(path).animationName),
     )
     .not.toBe('none');
-  const matchLinks = page.getByRole('link', { name: 'Find my matches', exact: true });
+  const matchLinks = page.getByRole('link', { name: 'Start my search', exact: true });
   await expect(matchLinks.last()).toHaveAttribute('href', '/inbox');
   await matchLinks.first().click();
   await expect(page).toHaveURL(/\/inbox$/);

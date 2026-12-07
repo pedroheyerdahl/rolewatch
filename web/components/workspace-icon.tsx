@@ -4,6 +4,8 @@ const paths = {
   theme: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 3v18',
   logout: 'M11 4H4v16h7m-1-8h11m-4-4 4 4-4 4',
   chevronDown: 'm6 9 6 6 6-6',
+  globe:
+    'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20m-10-10a15 15 0 0 1 0 20 15 15 0 0 1 0-20Z',
   menu: 'M4 6h16M4 12h16M4 18h16',
   close: 'm6 6 12 12M18 6 6 18',
   collapseSidebar: 'M3 5h18v14H3zM9 5v14m7-10-3 3 3 3',
