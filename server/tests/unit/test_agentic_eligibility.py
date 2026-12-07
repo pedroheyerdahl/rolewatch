@@ -295,6 +295,8 @@ def test_confirmed_eligibility_keeps_the_profile_question_without_research(monke
     ("hybrid", "Singapore", "primary_worksite", ["remote"], None, "unknown"),
     ("remote", "Remote US", None, ["remote"], "company_policy", "excluded"),
     ("remote", "Remote US", None, ["remote", "hybrid"], "allowed_hybrid", "eligible"),
+    ("remote", "Remote US", None, ["remote", "hybrid"], "unknown_hybrid", "unknown"),
+    ("remote", "Remote US", None, ["remote"], "board_context", "eligible"),
 ])
 def test_full_screening_checks_advertised_work_arrangement(
     monkeypatch, mode, location, scope, arrangements, remote_option, expected,
@@ -305,8 +307,12 @@ def test_full_screening_checks_advertised_work_arrangement(
                                "company_policy": "We are a remote-first company."}.get(remote_option, "Build data systems."),
                "source_facts": {"workplace": [{"value": mode, "scope": scope}]}}
     hybrid_quote = "This opening also offers a hybrid schedule from Brazil."
-    if remote_option == "allowed_hybrid":
-        posting["description"] = f"Applicants in Brazil can work remotely.\n{hybrid_quote}"
+    if remote_option in ("allowed_hybrid", "unknown_hybrid"):
+        remote_quote = ("Applicants in Brazil can work remotely." if remote_option == "allowed_hybrid"
+                        else "We are a remote-first company.")
+        posting["description"] = f"{remote_quote}\n{hybrid_quote}"
+    if remote_option == "board_context":
+        posting["description"] = "Applicants residing in Brazil may apply for this opening."
     quote = {"remote_label": "Brazil (Fully Remote)", "hybrid_label": "Singapore", "unplaced_remote": "Remote",
              "unknown": posting["description"], "hybrid_only": posting["description"],
              "company_policy": posting["description"]}.get(remote_option)
@@ -314,12 +320,18 @@ def test_full_screening_checks_advertised_work_arrangement(
                          else "unknown", quote)
     if finding.work_options:
         finding.work_options[0].arrangement = "remote"
-    if remote_option == "allowed_hybrid":
+    if remote_option in ("allowed_hybrid", "unknown_hybrid"):
         finding.work_options = [
-            graph.WorkOption(arrangement="remote", status="eligible", source=0,
-                             quote=posting["description"].splitlines()[0]),
-            graph.WorkOption(arrangement="hybrid", status="eligible", source=0, quote=hybrid_quote),
+            graph.WorkOption(arrangement="remote", status="eligible", source=0, quote=remote_quote),
+            graph.WorkOption(arrangement="hybrid", status="eligible" if remote_option == "allowed_hybrid" else "unknown",
+                             source=0, quote=hybrid_quote),
         ]
+    if remote_option == "board_context":
+        finding.work_options = [
+            graph.WorkOption(arrangement="remote", status="eligible", source=0, quote=posting["description"]),
+        ]
+        finding.work_location = graph.WorkLocationFinding(arrangement="remote", places=["Brazil"], source=0,
+                                                           quote=posting["description"])
     profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": arrangements}}
     monkeypatch.setattr(graph, "evaluate", lambda _: {
         "assessment": result("strong", "Owns the production data platform."),

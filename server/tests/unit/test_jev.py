@@ -9,8 +9,12 @@ import pytest
 from rolewatch import jev, paid_usage, worker
 
 
-@pytest.mark.parametrize(("employer_locations", "expected"), [([], "needs_review"), (["BR"], "excluded")])
-def test_jev_defers_a_remote_country_conflict_but_preserves_hq_filter(monkeypatch, employer_locations, expected):
+@pytest.mark.parametrize(("option_status", "employer_locations", "expected"), [
+    ("eligible", [], "needs_review"),
+    ("unknown", [], "needs_review"),
+    ("unknown", ["BR"], "excluded"),
+])
+def test_jev_defers_a_remote_country_conflict_but_preserves_hq_filter(monkeypatch, option_status, employer_locations, expected):
     quote = "This opening can be worked remotely from Brazil."
     headquarters = "Our company headquarters are in Canada."
     posting = {"url": "https://jobs.example.com/engineer", "title": "Data Engineer", "company": "Example",
@@ -21,7 +25,7 @@ def test_jev_defers_a_remote_country_conflict_but_preserves_hq_filter(monkeypatc
     def evaluate(state, questions, _key, *, step):
         assert step == "early_exclusion"
         passage = next(key for key, text in state["passages"].items() if text == quote)
-        picks = {"work": "ambiguous", "option_remote": "eligible", "option_remote_quote": passage}
+        picks = {"work": "ambiguous", "option_remote": option_status, "option_remote_quote": passage}
         if employer_locations:
             picks.update(employer="CA", employer_quote=next(
                 key for key, text in state["passages"].items() if text == headquarters
