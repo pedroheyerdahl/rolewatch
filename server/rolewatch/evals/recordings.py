@@ -22,14 +22,17 @@ def private_path(path):
     return path
 
 
-def write_atomic(path, write):
+def write_atomic(path, write, *, replace=True):
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
         temp = file.name
         try:
             write(file)
             file.close()
-            os.replace(temp, path)
+            if replace:
+                os.replace(temp, path)
+            else:
+                os.link(temp, path)
         finally:
             if os.path.exists(temp):
                 os.unlink(temp)
@@ -167,5 +170,5 @@ class Recorder:
                     self.spent += actual
 
     @staticmethod
-    def save(path, reply):
-        write_atomic(path, lambda file: json.dump(reply, file, ensure_ascii=False, allow_nan=False))
+    def save(path, reply, *, replace=True):
+        write_atomic(path, lambda file: json.dump(reply, file, ensure_ascii=False, allow_nan=False), replace=replace)

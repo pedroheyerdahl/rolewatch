@@ -240,17 +240,9 @@ def run(args, target, baseline, evidence):
         "repeat": args.repeat, "shared_replies": shared_replies, "thresholds": thresholds,
         "assembly": "current_brief" if args.current_brief else "frozen_brief",
     }
-    if traffic_sample:
-        # Cached replies reproduce the evidence even when elapsed time and billed spend change.
-        header["review_digest"] = digest({
-            "workspace": str(cases[0]["workspace"]),
-            "settings": {key: header[key] for key in
-                         ("target", "dataset_digest", "route", "policy", "models", "overrides", "step_digests", "providers")},
-            "items": [{key: item.get(key) for key in
-                       ("id", "quality", "status", "current", "result", "screening_issues", "error", "path",
-                        "cost_usd", "latency_ms")} for item in rows],
-        })
-    return scorecard.build_report(header, panel, rows, recorder, target.summary, args.baseline_report, baseline, evidence)
+    review_workspace = cases[0]["workspace"] if traffic_sample else None
+    return scorecard.build_report(header, panel, rows, recorder, target.summary, args.baseline_report, baseline,
+                                  evidence, review_workspace=review_workspace)
 
 
 def main(argv=None):

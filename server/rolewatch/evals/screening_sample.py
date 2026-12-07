@@ -154,6 +154,9 @@ def freeze(conn, workspace, *, end, size, seed, prior_cases):
 
 def write_sample(path, conn, workspace, args):
     path = private_path(path)
+    sample_path = path / "sample.json"
+    if sample_path.exists():
+        raise ValueError("A frozen sample already exists at this destination. Choose a new --build directory.")
     reviewed_path = args.reviewed or path.parent / "screening-reviewed-24" / "locked_cases.json"
     prior_cases = json.loads(reviewed_path.read_text(encoding="utf-8"))
     if not isinstance(prior_cases, list) or any(
@@ -162,7 +165,7 @@ def write_sample(path, conn, workspace, args):
     ):
         raise ValueError("The reviewed screening archive must contain cases with version IDs.")
     sample = freeze(conn, workspace, end=args.window_end, size=args.size, seed=args.seed, prior_cases=prior_cases)
-    Recorder.save(path / "sample.json", sample)
+    Recorder.save(sample_path, sample, replace=False)
     print(json.dumps({**{key: {k: v for k, v in stats.items() if k != "by_employer"}
                          for key, stats in sample["counts"].items()},
                       "quality_exclusions": sample["quality_exclusions"],

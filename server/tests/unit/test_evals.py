@@ -666,6 +666,11 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
     assert cli.main(with_evidence) == 0
     after = json.loads(candidate.read_text())
     if failure is None:
+        before["items"][1]["result"]["reason"] = "Edited baseline after review."
+        baseline.write_text(json.dumps(before))
+        assert cli.main(with_evidence) == 0
+        assert json.loads(candidate.read_text())["gate"]["reason"] == "promotion_evidence_mismatch"
+        baseline.write_bytes(original_report)
         candidate_note = "Changed after review."
         assert cli.main(with_evidence) == 0
         changed_report = json.loads(candidate.read_text())

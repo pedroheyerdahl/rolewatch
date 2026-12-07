@@ -4,6 +4,8 @@ from decimal import Decimal
 from math import ceil, isfinite
 from statistics import median
 
+from ..store import digest
+
 
 SCREENING_THRESHOLDS = {
     "primary_gain_per_100": 1, "cost_gain_fraction": 0.10, "p95_gain_fraction": 0.10,
@@ -217,7 +219,19 @@ def insufficient_coverage(report):
     return comparison["unavailable"] != failed or failed * 10 > comparison["case_count"]
 
 
-def impact_gate(saved, report, baseline, candidate, evidence, summarize):
+def review_digest(header, rows, workspace):
+    # Cached replies reproduce the evidence even when elapsed time and billed spend change.
+    return digest({
+        "workspace": str(workspace),
+        "settings": {key: header.get(key) for key in
+                     ("target", "dataset_digest", "route", "policy", "models", "overrides", "step_digests", "providers")},
+        "items": [{key: row.get(key) for key in
+                   ("id", "quality", "status", "current", "result", "screening_issues", "error", "path",
+                    "cost_usd", "latency_ms")} for row in rows],
+    })
+
+
+def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, review_workspace=None):
     comparison = report["comparison"]
     summary = comparison["summary"]
     if not summary["comparable"] or (summary["unavailable"] and (
@@ -275,10 +289,12 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
             quality_fields = {"case_count", "primary_before", "primary_after", "secondary_before", "secondary_after"}
             if (isinstance(quality, dict) and all(type(quality.get(field)) is int and quality[field] >= 0
                                                 for field in quality_fields)):
-                if header.get("review_digest"):
-                    digests = {"baseline_review_digest": previous_header.get("review_digest"),
+                if review_workspace is not None:
+                    before_digest = review_digest(previous_header, baseline.values(), review_workspace)
+                    digests = {"baseline_review_digest": before_digest,
                                "candidate_review_digest": header.get("review_digest")}
-                    if (any(not value or evidence.get(key) != value for key, value in digests.items())
+                    if (previous_header.get("review_digest") != before_digest
+                            or any(evidence.get(key) != value for key, value in digests.items())
                             or quality["case_count"] != summary["candidate"]["quality_completed"]):
                         return {"verdict": "inconclusive", "component_verdict": component,
                                 "reason": "promotion_evidence_mismatch"}
@@ -294,10 +310,12 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
     return {"verdict": verdict, "component_verdict": component}
 
 
-def build_report(header, panel, rows, recorder, summary, saved, baseline, evidence):
+def build_report(header, panel, rows, recorder, summary, saved, baseline, evidence, *, review_workspace=None):
     costs, latency, observed_models = measurements(rows, recorder)
     header["models"].update(observed_models)
     header["providers"] = sorted(set(header["providers"]) | costs["by_provider"].keys())
+    if review_workspace is not None:
+        header["review_digest"] = review_digest(header, rows, review_workspace)
     by_status = Counter(row["status"] for row in rows)
     completed_count = sum(completed(row) for row in rows)
     outcomes = Counter(row["current"] for row in rows if "current" in row)
@@ -320,7 +338,8 @@ def build_report(header, panel, rows, recorder, summary, saved, baseline, eviden
         report["comparison"] = comparison
         report["coverage"].update(comparable=comparison["summary"]["comparable"],
                                   pairing_statuses=comparison["summary"]["by_status"])
-        report["gate"] = impact_gate(saved, report, baseline, candidate, evidence, summarize)
+        report["gate"] = impact_gate(saved, report, baseline, candidate, evidence, summarize,
+                                     review_workspace=review_workspace)
         if evidence is not None:
             report["gate"]["promotion_evidence"] = evidence
     return report

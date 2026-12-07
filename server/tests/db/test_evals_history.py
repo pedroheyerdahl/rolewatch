@@ -202,6 +202,11 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     files = [output / "sample.json" for output in outputs]
     assert files[0].read_bytes() == files[1].read_bytes()
     assert json.JSONDecoder().raw_decode(capsys.readouterr().out)[0]["quality"]["cases"] == 6
+    with pytest.raises(SystemExit, match="2"):
+        screening.main(["--build", str(outputs[0]), "--size", "1", "--seed", "1",
+                        "--window-end", window_end.isoformat(), "--reviewed", str(reviewed_file)])
+    assert "already exists" in capsys.readouterr().err
+    assert files[0].read_bytes() == files[1].read_bytes()
     data = json.loads(files[0].read_text())
     traffic = {case["id"]: case for case in data["cases"]}
     assert set(traffic) == inputs.keys() | {"retired", "shared-a", "shared-b", "failed", "unreviewed", "first-after-cancel"}
