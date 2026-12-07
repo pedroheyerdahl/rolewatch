@@ -33,11 +33,13 @@ Each item has a condition. Check it against the hosted database and skip the ite
 | The older-results branch | `store.py:815-823` | No stored result has the older shape |
 | The compatibility check on a saved conflict of kind `avoid_work` | `graph.py:626` | No stored envelope has that kind |
 
+Once the job index exists, stored postings also include `rolewatch_index.posting_versions`. Check every condition above against those rows too, and run each backfill on them through `index_store.py`. A backfill rewrites index versions in place without creating new ones, so it never queues a new version into a workspace or re-versions a workspace assessment.
+
 Then:
 
 1. Delete `docs/ai-workflow-rollout/`. Move any measurement that a standing decision still cites into the relevant section of [AI workflows](../AI_WORKFLOWS.md) as one sentence with its sample size.
 2. Delete section 8 of AI workflows and the sentence in its opening paragraph that points to it.
-3. Read `docs/ARCHITECTURE.md` and `docs/OPERATIONS.md` against the code and correct every sentence about screening, title triage, discovery, and evaluation that is no longer true.
+3. Read `docs/ARCHITECTURE.md` and `docs/OPERATIONS.md` against the code and correct every sentence about screening, title triage, and evaluation that is no longer true. Leave discovery to [idx-5](../job-index-rollout/idx-5-cutover.md), which rewrites it.
 
 ## Leave alone
 

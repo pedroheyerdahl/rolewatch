@@ -9,7 +9,7 @@ Each prompt is self-contained and is handed to one agent as written. [review.md]
 **A number is a batch.** Every prompt with the same number is handed out at the same time, from the same `main`, and the whole batch merges before the next number is prompted. A letter is one prompt and one pull request inside the batch.
 
 ```text
-1 ─► 2 (a, b) ─► 3 (a to f) ─► 4 (a to d) ─► 5 ─► 6 (a to d) ─► 7
+1 ─► 2 (a, b) ─► 3 (a to f) ─► 4 (a, c) ─► 5 ─► 6 (a to d) ─► 7
 ```
 
 No prompt depends on another prompt in its own batch. Every prompt depends only on earlier batches.
@@ -24,13 +24,13 @@ No prompt depends on another prompt in its own batch. Every prompt depends only 
 | **3** | [3a. Screening route](3a-screening-route.md) | The graph is the whole route, with Jev early exclusion as an opt-in. | Neutral on the default route | \$2 | Merge |
 | | [3b. Screening sample](3b-screening-sample.md) | Fresh sample and challenge set | Data only | \$1 | Fresh database restore |
 | | [3c. Title triage](3c-title-triage.md) | Target, baseline, batch cap | Behavior-changing | \$2 | Blind title labels and gate decision |
-| | [3d. Discovery](3d-discovery.md) | Targets, baseline, budget sweep | Behavior-changing | \$6 | Gate decision |
+| | [3d. Discovery](3d-discovery.md) | Targets, baseline, budget sweep at the current defaults | Behavior-changing | \$6 | Merge |
 | | [3e. Verification](3e-verification.md) | Page reader and preferred-employer targets | Failure path only | \$4 | Confirm about 40 lead labels |
 | | [3f. Profile workflows](3f-profile-workflows.md) | Résumé, suggestion, and skill analysis targets | Data only | \$1 | Merge |
 | **4** | [4a. Screening structure](4a-screening-structure.md) | Policy without model calls, shared confirmation, one rules table | Neutral on the default route | \$2 | Merge |
-| | [4b. Preferred lead ranking](4b-preferred-lead-ranking.md) | Experiment: Jev picks leads | Behavior-changing | \$2 | Gate decision |
+| | 4b. Preferred lead ranking | Retired. [idx-5](../job-index-rollout/idx-5-cutover.md) removes preferred-employer selection. | | \$0 | None |
 | | [4c. Title escalation](4c-title-escalation.md) | Experiment: Jev decides titles, Luna takes the uncertain ones | Behavior-changing | \$2 | Gate decision |
-| | [4d. Discovery lead scoring](4d-discovery-lead-scoring.md) | Experiment: Jev orders leads for the planner | Behavior-changing | \$2 | Gate decision |
+| | 4d. Discovery lead scoring | Retired. [idx-5](../job-index-rollout/idx-5-cutover.md) removes the per-user planner. | | \$0 | None |
 | **5** | [5. Screening default](5-screening-default.md) | Decides whether Jev early exclusion becomes the default | Behavior-changing | \$8 | Adjudicate, decide |
 | **6** | [6a. Jev confirmations](6a-jev-confirmations.md) | Experiment | Behavior-changing | \$2 | Gate decision |
 | | [6b. Time zone in code](6b-time-zone-in-code.md) | Experiment | Behavior-changing | \$2 | Gate decision |
@@ -39,6 +39,14 @@ No prompt depends on another prompt in its own batch. Every prompt depends only 
 | **7** | [7. Cleanup](7-cleanup.md) | Remnants removed, this folder deleted | Neutral | \$0 | Merge |
 
 Batch 5 stands alone because it measures the screening route on a sample that can be used once. No other change to screening may land while it runs. The screening experiments wait in batch 6 for that reason.
+
+## Running alongside the job index rollout
+
+The [job index rollout](../job-index-rollout/README.md) replaces per-user discovery with one shared job index. The two rollouts run as interleaved waves after batch 3, one batch of each at a time, on code that does not overlap. The [wave table](../job-index-rollout/README.md#running-alongside-the-ai-workflow-rollout) is the schedule. Three changes here follow from it:
+
+- **4b and 4d are retired.** They tune preferred-employer selection and the per-user planner, which idx-5 deletes.
+- **3d keeps the current search budget.** Its benchmarks merge, and `discovery_run` becomes the baseline that idx-5's cutover gate compares against. A budget change would be tuning code that has a removal date.
+- **7 leaves discovery to idx-5.** Cleanup corrects the architecture docs for screening, title triage, and evaluation. idx-5 rewrites discovery.
 
 ## Merging a batch
 
@@ -75,7 +83,7 @@ Rebases inside a batch are small, because prompts in a batch are scoped to diffe
 
 ## Experiment procedure
 
-Prompts 4b to 4d and 6a to 6d are experiments. Each tests one candidate against the baseline of the step it would change and ends adopted or dropped.
+Prompts 4c and 6a to 6d are experiments. Each tests one candidate against the baseline of the step it would change and ends adopted or dropped.
 
 1. Implement the candidate as a second engine for its step, following [convention 9](../AI_WORKFLOWS.md#4-conventions-every-step-follows): one function with the step's input and output, selected by one engine constant in the step's module, listed in `ai_steps`, whose default keeps today's behavior. The candidate's own parameters are named constants too. Callers and other steps do not change.
 2. Run the step's target twice on its development cases with a shared `--cache`: the baseline, then the candidate with `--set` on the switch and `--baseline` on the first report. Run that step's committed panel the same way.

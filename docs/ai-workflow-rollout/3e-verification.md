@@ -29,14 +29,14 @@ Give the page reader and preferred-employer selection benchmark targets and base
    - Production verifies only the results Luna selected, so its outcomes cannot label the rest. The builder fetches every result in each saved pool and runs it through `verify_pages`, in batches, with `--cache`.
    - Each result's reference is `verified`, `not an opening`, or `unknown` when the page could not be read. An unknown result is never counted for or against a shortlist.
    - The primary error is a verified opening left out of the shortlist. The secondary error is a result passed on that is not an opening.
-   - Add a committed synthetic panel, `server/tests/fixtures/preferred_selection_eval.json`, with about 8 companies whose search results are labeled `verified` or `not an opening`. Include a namesake company, a wrong requisition, and a closed page. Record it and commit the recording. Block 4b tests a second engine for this step and needs a panel CI can replay.
+   - Add a committed synthetic panel, `server/tests/fixtures/preferred_selection_eval.json`, with about 8 companies whose search results are labeled `verified` or `not an opening`. Include a namesake company, a wrong requisition, and a closed page. Record it and commit the recording. The panel guards this step until the job index rollout removes it.
 5. **Specific errors.** `verify_pages` catches `Exception` around the model call (lines 235 to 237). Catch `APIError`, `PaidUsageLimit`, `ModelRefusalError`, `ValueError`, `TimeoutError`, and `OSError`, and let anything else raise. Add a unit test for each side.
 
 ## Leave alone
 
 - `_PAGE_PROMPT`, the grounding checks, and the publisher chain.
 - Board adapters.
-- Jev lead ranking and Exa Decisions. Blocks 4b and 6c cover them.
+- Jev lead ranking, which is retired, and Exa Decisions, which block 6c covers.
 - A generic aggregator interface.
 
 ## Done when
