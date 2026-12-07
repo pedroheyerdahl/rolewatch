@@ -10,7 +10,7 @@
 
 ## Goal
 
-Produce the two datasets block 5 decides with: an unbiased sample of real screening inputs that no one has tuned against, and a synthetic challenge set of contrast pairs for the failures seen so far.
+Produce the two datasets block 5 decides with: a fresh traffic sample with an employer-balanced subset for quality review, and a synthetic challenge set of contrast pairs for the failures seen so far.
 
 ## Read first
 
@@ -27,11 +27,10 @@ Produce the two datasets block 5 decides with: an unbiased sample of real screen
      --workspace <uuid> --size 300 --seed 1
    ```
 
-   - Draw uniformly at random from first assessments that used a model and still have their saved input. Rechecks are excluded.
-   - Keep at most three cases per employer and one per description digest.
-   - Exclude every URL in `data/evals/screening-reviewed-24/` when that directory exists.
-   - Each case stores the saved input envelope unchanged, the employer as its group, the production result, and any user decision with its reason. It carries no label.
-   - Print how many eligible assessments existed, how many groups the sample covers, and the share that production excluded.
+   - Freeze the workspace and the latest 30-day window. Draw up to 300 distinct first-assessment events uniformly without replacement, including structured-fact exits. Keep the actual frequency of employers and repeated descriptions. Rechecks and previously reviewed opening families are outside the population. Record counts by employer and route outcome before and after exclusions, including inputs unavailable for replay.
+   - Mark the full draw as the **traffic sample**. Derive a **quality subset** from it in seeded order, with at most three cases per employer and one per description digest. Record both memberships so each arm runs a case only once. Use the full draw for cost, early-exit share and latency. The capped subset answers the quality question.
+   - Store the saved input unchanged, event ID, employer group, production result and any user decision with its reason. Print each cohort's case and employer counts and the exclusion mix. Report missing-input coverage alongside traffic estimates.
+
 2. **Challenge set.** Add `server/tests/fixtures/screening_challenge.json` in the panel's schema with synthetic postings and profiles. Write at least two pairs for each contrast below. In each pair, one posting establishes the conflict and its twin only resembles it. Every exclusion lists the evidence groups it must cite.
 
    | Contrast | Must exclude | Must stay visible |
@@ -53,12 +52,12 @@ Produce the two datasets block 5 decides with: an unbiased sample of real screen
 
 - Production modules.
 - The existing panel and its recordings.
-- Labels for the sample. Block 5 adjudicates only the disagreements.
+- Labels for the sample. Block 5 reviews disagreements and a sample of agreements.
 
 ## Done when
 
 - The sample directory exists under `data/evals/` and Git ignores it.
-- The builder is deterministic for a given seed and database.
+- The builder is deterministic for a fixed window, seed and snapshot. A fixture with one high-volume employer retains its sampled events in the traffic sample and at most three in the quality subset.
 - The challenge set replays in CI.
 
 ## Impact evidence
@@ -67,5 +66,5 @@ The sample statistics printed by the builder, and the challenge baseline scoreca
 
 ## Stop and report if
 
-- Fewer than 150 eligible assessments from at least 60 employers still have their saved input. Report the counts and when inputs are retired.
+- The quality subset has fewer than 150 replayable cases or fewer than 60 employers, or missing inputs make the observed traffic mix unrepresentative. Report the counts and when inputs are retired.
 - The local database is the December 1 snapshot. The sample needs current data.
