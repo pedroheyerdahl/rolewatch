@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `2b - ` |
 | Batch | 2, prompted with 2a |
 | Starts after | Batch 1 is merged |
 | Class | Neutral. Every model payload stays byte-identical. |
@@ -39,6 +40,20 @@ Declare once which saved settings each stage's model receives, and prove with a 
 ## Impact evidence
 
 The characterization test passing before and after, and the list of fields found at a stage the settings table does not assign them to.
+
+## Owner actions
+
+**Before merge**
+
+- None.
+
+**After merge**
+
+- None.
+
+**At deploy**
+
+- None. No migration, and no behavior changes.
 
 ## Stop and report if
 

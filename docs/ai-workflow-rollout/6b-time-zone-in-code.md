@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `6b - ` |
 | Batch | 6, prompted with 6a, 6c, and 6d |
 | Starts after | Batch 5 is merged |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
@@ -36,6 +37,25 @@ Every time-zone contrast pair passes, and no case outside them newly fails.
 
 - Every other eligibility rule.
 - The Jev early-exclusion questions, unless the Jev route is the default. Then apply the same extraction there.
+
+## Owner actions
+
+**Before merge**
+
+- Give the agent the evaluation keys this experiment needs: OpenAI. Without them it cannot run the paired scorecard and stops.
+- Before the candidate run, record the gain the candidate must deliver and its p95 ceiling.
+- Decide from the scorecard: adopt, or keep the default.
+
+**After merge**
+
+- None when the agent recorded the panels locally. For each recording that is missing, run Model regression on `main` with `check=record`, `target=screening` for the panel, and again with `dataset=tests/fixtures/screening_challenge.json` under a `screening_challenge_time_zone` name, and commit the downloaded artifact in a follow-up pull request:
+  - `overrides=graph.TIME_ZONE_POLICY=code`, committed as `server/tests/fixtures/recordings/screening_time_zone_code/`.
+  - `overrides=graph.TIME_ZONE_POLICY=model`, committed as `server/tests/fixtures/recordings/screening_time_zone_model/`.
+  - After an adoption, no `overrides`, committed as `server/tests/fixtures/recordings/screening/`.
+
+**At deploy**
+
+- None while the default is unchanged. If adopted, the assessment prompt and schema change. State whether saved assessments re-version and what re-screening the visible inbox costs. The rollback is reverting the default of `TIME_ZONE_POLICY`.
 
 ## Stop and report if
 

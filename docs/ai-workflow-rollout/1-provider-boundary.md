@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `1 - ` |
 | Batch | 1, alone |
 | Starts after | Nothing. It starts from the current `main`. |
 | Class | Neutral. No prompt, payload, schema, model, or limit value changes. |
@@ -23,7 +24,7 @@ Give every paid call a step name, make provider calls observable and replayable 
 1. **Observer.** Add a `ContextVar` named `provider_observer` in `paid_usage.py`, default `None`. Each of the three provider functions wraps its real request in a function and, when an observer is set, hands the observer the provider, the step, the request, the worst-case dollar cost it already computes for its reservation, and that function. The observer either calls it or returns a saved reply. With no observer set, the code path is what it is today.
    - The request is everything that determines the reply. For OpenAI that is the system prompt, the payload, the serialized JSON schema, the model, and the reasoning effort. A schema edited without a rename, or a changed reasoning effort, must produce a different request. For Exa it is the endpoint and payload. For Jev it is the model, state, and questions.
    - A reply must survive a round trip through JSON with its parsed output, refusal or parse failure, input and output tokens, dollars, and latency.
-   - `jev.evaluate` on `main` computes no cost and makes no reservation. Give it the per-token rate and worst-case request cost that the #275 branch defines (`INPUT_TOKEN_COST` and `MAX_REQUEST_COST` in `jev.py` at `1a32c73`), and read input tokens from the reply. They feed the observer only. Jev joins the provider ledger in block 3a.
+   - `jev.evaluate` on `main` computes no cost and makes no reservation. Give it the per-token rate and worst-case request cost that the `screening-eval-iteration` branch defines (`INPUT_TOKEN_COST` and `MAX_REQUEST_COST` in `jev.py` at `1a32c73`), and read input tokens from the reply. They feed the observer only. Jev joins the provider ledger in block 3a.
    - `invoke_openai` attaches its usage callback only when a workspace is bound (line 174). Attach it whenever an observer is set, so a benchmark without a workspace still sees tokens and cost.
 2. **Step names.** Add a required keyword `step` to `invoke_openai`, `invoke_screening`, `exa_client.post`, `exa.search`, `exa.career_subpages`, `exa_client.get_live_pages`, and `jev.evaluate`. Pass these names:
 
@@ -75,6 +76,20 @@ Give every paid call a step name, make provider calls observable and replayable 
 ## Impact evidence
 
 State that no prompt constant, schema class, or payload expression changed, and list each new constant with the literal it replaced. A reviewer checks both in the diff.
+
+## Owner actions
+
+**Before merge**
+
+- None.
+
+**After merge**
+
+- None.
+
+**At deploy**
+
+- None. No migration, and no behavior changes.
 
 ## Stop and report if
 

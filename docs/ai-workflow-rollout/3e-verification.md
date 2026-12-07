@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `3e - ` |
 | Batch | 3, prompted with 3a to 3d and 3f |
 | Starts after | Batch 2 is merged |
 | Class | Failure path only |
@@ -22,12 +23,13 @@ Give the page reader and preferred-employer selection benchmark targets and base
 ## Build
 
 1. **Target `page_reader`.** One case is a lead, the pages fetched for it, and their links. `run` calls `verify_pages` with a fetch function that serves the saved pages. The reference is the exact opening (title, employer, publisher), a closure, or nothing. The primary errors are a missed original and a wrong closure. The secondary error is a false verified opening. The scorecard also reports turns used and cost per verified opening.
-2. **Page reader dataset.** `--build DIR` selects about 40 leads from `discovery_leads` into `data/evals/page-reader/`: employer sites, ATS pages, listing indexes, reposts, closed roles, and at least eight leads marked `needs_offer_match`. It fetches each through `get_live_pages` with `--cache` and writes a review file with the production outcome as the proposed reference. The owner confirms or corrects each row, and only confirmed rows are scored.
+2. **Page reader dataset.** The target module's own entry point, `python -m rolewatch.evals.targets.page_reader --build DIR`, selects about 40 leads from `discovery_leads` into `data/evals/page-reader/`: employer sites, ATS pages, listing indexes, reposts, closed roles, and at least eight leads marked `needs_offer_match`. It fetches each through `get_live_pages` with `--cache` and writes a review file with the production outcome as the proposed reference. The owner confirms or corrects each row, and only confirmed rows are scored.
 3. **Synthetic page panel.** Add `server/tests/fixtures/page_reader_eval.json` with about 12 synthetic pages covering the same kinds, record it, and commit the recording.
-4. **Target `preferred_selection`.** One case is a company, the brief, and saved search results. `run` calls the selection model. Build cases by running `search_companies` for the owner's preferred employers with `--cache` and an observer that saves the selection payloads to `data/evals/preferred-selection/`.
+4. **Target `preferred_selection`.** One case is a company, the brief, and saved search results. `run` calls the selection model. Build cases from the target module's own entry point by running `search_companies` for the owner's preferred employers with `--cache` and an observer that saves the selection payloads to `data/evals/preferred-selection/`.
    - Production verifies only the results Luna selected, so its outcomes cannot label the rest. The builder fetches every result in each saved pool and runs it through `verify_pages`, in batches, with `--cache`.
    - Each result's reference is `verified`, `not an opening`, or `unknown` when the page could not be read. An unknown result is never counted for or against a shortlist.
    - The primary error is a verified opening left out of the shortlist. The secondary error is a result passed on that is not an opening.
+   - Add a committed synthetic panel, `server/tests/fixtures/preferred_selection_eval.json`, with about 8 companies whose search results are labeled `verified` or `not an opening`. Include a namesake company, a wrong requisition, and a closed page. Record it and commit the recording. Block 4b tests a second engine for this step and needs a panel CI can replay.
 5. **Specific errors.** `verify_pages` catches `Exception` around the model call (lines 235 to 237). Catch `APIError`, `PaidUsageLimit`, `ModelRefusalError`, `ValueError`, `TimeoutError`, and `OSError`, and let anything else raise. Add a unit test for each side.
 
 ## Leave alone
@@ -39,13 +41,30 @@ Give the page reader and preferred-employer selection benchmark targets and base
 
 ## Done when
 
-- The synthetic page panel replays in CI.
+- Both synthetic panels replay in CI.
 - A unit test shows a `KeyError` inside the reader raises, and an `APIError` still marks the batch unavailable.
 - Both private datasets exist under `data/evals/`.
 
 ## Impact evidence
 
 Baseline scorecards for both targets, with the number of confirmed reference rows behind the page reader figures.
+
+## Owner actions
+
+**Before merge**
+
+- Restore a current hosted database locally.
+- Confirm or correct every row in the page reader review file. Unconfirmed rows are not scored.
+
+**After merge**
+
+- Run Model regression on `main` with `check=record`, `target=page_reader`. Download the recording artifact and commit its contents as `server/tests/fixtures/recordings/page_reader/` in a follow-up pull request.
+- Run Model regression on `main` with `check=record`, `target=preferred_selection`. Download the recording artifact and commit its contents as `server/tests/fixtures/recordings/preferred_selection/` in a follow-up pull request.
+- Skip either run if that recording was made locally and is already committed.
+
+**At deploy**
+
+- No migration. The page reader raises on a code defect, where it used to record an unavailable page. Check worker errors on the first search.
 
 ## Stop and report if
 

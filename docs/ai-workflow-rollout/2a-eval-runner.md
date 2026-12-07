@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `2a - ` |
 | Batch | 2, prompted with 2b |
 | Starts after | Batch 1 is merged |
 | Class | Neutral. Tooling only. |
@@ -63,6 +64,20 @@ One command benchmarks any AI step and reports quality, cost, and latency: `pyth
 ## Impact evidence
 
 The paid recording run's scorecard, and a comparison of its per-case outcomes with the latest Model regression artifact for `main`. List any case that differs and state whether a repeat reproduces it.
+
+## Owner actions
+
+**Before merge**
+
+- Give the agent an OpenAI evaluation key for the one recording run.
+
+**After merge**
+
+- None when the agent recorded the panel locally. Otherwise: Run Model regression on `main` with `check=record`, `target=screening`, and commit the downloaded recording as `server/tests/fixtures/recordings/screening/` in a follow-up pull request.
+
+**At deploy**
+
+- None. Tooling only.
 
 ## Stop and report if
 

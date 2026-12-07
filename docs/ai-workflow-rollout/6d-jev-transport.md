@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `6d - ` |
 | Batch | 6, prompted with 6a, 6b, and 6c |
 | Starts after | Batch 5 is merged |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
@@ -36,6 +37,21 @@ Answers are identical apart from the variance a repeat of the baseline shows, us
 
 - Question wording and cutoffs.
 - The model version pin.
+
+## Owner actions
+
+**Before merge**
+
+- Give the agent the OpenAI and AI Gateway evaluation keys. A replay cannot test a transport, so the evidence is a live run of the committed screening panels on the Jev route with each client.
+- Decide from the comparison: adopt, or keep the hand-written client.
+
+**After merge**
+
+- If adopted and the agent did not record locally, run Model regression on `main` with `check=record`, `target=screening`, `engine=jev` for each dataset that has a Jev recording, and commit each artifact over the existing directory in a follow-up pull request.
+
+**At deploy**
+
+- If adopted, the image gains the `langchain-typesafe` dependency, and the worker needs `TYPESAFE_BASE_URL` pointed at Vercel AI Gateway. The pull request states the exact value. The rollback is reverting the pull request.
 
 ## Stop and report if
 

@@ -9,7 +9,7 @@ This is the review of `main` at `9c497e9` and PR #275 at `1a32c73` that the work
 - **A shared screening policy.** `apply_screening_findings` and `eligibility_result` already serve both the Luna graph and the Jev path. [graph.py](../../server/rolewatch/graph.py)
 - **The discovery loop.** It plans from earlier results, runs bounded searches, and resumes from receipts saved in Postgres. [discovery.py](../../server/rolewatch/discovery.py)
 - **Recovery from saved input.** An interrupted assessment reruns from its stored envelope, so the graph needs no checkpointer.
-- **Paired replay.** `matcher_replay` compares a baseline and a candidate on identical input digests and checks the evidence behind exclusions. [matcher_replay.py](../../server/rolewatch/matcher_replay.py)
+- **Paired replay.** `matcher_replay` compares a baseline and a candidate on identical input digests and checks the evidence behind exclusions. `matcher_replay.py`, since replaced by `rolewatch.evals`
 
 ## Every AI step and its benchmark coverage
 

@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `4b - ` |
 | Batch | 4, prompted with 4a, 4c, and 4d |
 | Starts after | Batch 3 is merged |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
@@ -36,6 +37,25 @@ No verifiable opening is newly left out, and cost per company falls.
 
 - The Exa search and its query.
 - The shortlist size and the inspections per company.
+
+## Owner actions
+
+**Before merge**
+
+- Give the agent the evaluation keys this experiment needs: OpenAI, AI Gateway, and Exa. Without them it cannot run the paired scorecard and stops.
+- Before the candidate run, record the gain the candidate must deliver and its p95 ceiling.
+- Decide from the scorecard: adopt, or keep the default.
+
+**After merge**
+
+- None when the agent recorded the panels locally. For each recording that is missing, run Model regression on `main` with `check=record`, `target=preferred_selection`, and commit the downloaded artifact in a follow-up pull request:
+  - `overrides=preferred.SELECTION_ENGINE=jev`, committed as `server/tests/fixtures/recordings/preferred_selection_jev/`.
+  - `overrides=preferred.SELECTION_ENGINE=luna`, committed as `server/tests/fixtures/recordings/preferred_selection_luna/`.
+  - After an adoption, no `overrides`, committed as `server/tests/fixtures/recordings/preferred_selection/`.
+
+**At deploy**
+
+- None while the default is unchanged. If adopted, set `AI_GATEWAY_API_KEY` on the worker and `ROLEWATCH_JEV_DAILY_CALL_LIMIT` on the API and the worker before the deploy. The rollback is reverting the default of `SELECTION_ENGINE`.
 
 ## Stop and report if
 

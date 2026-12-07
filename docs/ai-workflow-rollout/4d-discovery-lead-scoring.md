@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `4d - ` |
 | Batch | 4, prompted with 4a, 4b, and 4c |
 | Starts after | Batch 3 is merged |
 | Class | Behavior-changing experiment. It merges only if the gate adopts it. |
@@ -36,6 +37,22 @@ More eligible openings are verified for the same inspection budget, and cost per
 
 - The planner prompt and its budgets.
 - Which leads are eligible to be shown.
+
+## Owner actions
+
+**Before merge**
+
+- Give the agent the evaluation keys this experiment needs: OpenAI, AI Gateway, and Exa. Without them it cannot run the paired scorecard and stops.
+- Before the candidate run, record the gain the candidate must deliver and its p95 ceiling.
+- Decide from the scorecard: adopt, or keep the default.
+
+**After merge**
+
+- None. This candidate runs only against live search, so it has no committed panel. A unit test with a stubbed reply covers it.
+
+**At deploy**
+
+- None while the default is unchanged. If adopted, set `AI_GATEWAY_API_KEY` on the worker and `ROLEWATCH_JEV_DAILY_CALL_LIMIT` on the API and the worker before the deploy. The rollback is reverting the default of `LEAD_ORDER`.
 
 ## Stop and report if
 

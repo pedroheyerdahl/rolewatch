@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| Pull request title | Starts with `5 - ` |
 | Batch | 5, alone |
 | Starts after | Batch 4 is merged |
 | Class | Behavior-changing: the default screening route |
@@ -68,6 +69,26 @@ Promote only if **all** conditions hold:
 ## Impact evidence
 
 Publish both cohort sizes, the quality and feature verdicts, the challenge result, traffic cost and early-exit share, both live p95 comparisons, and which predeclared gain the candidate achieved.
+
+## Owner actions
+
+**Before merge**
+
+- Give the agent the OpenAI, AI Gateway, and Exa evaluation keys. The sample is private, so these runs cannot go through Model regression.
+- Before the sample runs, record the gain the Jev route must deliver and its p95 ceilings.
+- Fill in every disagreement in `data/evals/5-review.csv`. The result stays inconclusive while one is unreviewed.
+- Decide: promote the Jev route, or keep Luna.
+
+**After merge**
+
+- No recording run. Each committed recording replays on the route saved with it.
+- If promoted, ask for a new sample after the first week of traffic and confirm the result, as [the development cycle](../AI_WORKFLOWS.md#77-place-in-the-development-cycle) describes.
+
+**At deploy, if promoted**
+
+- Before the deploy, set `AI_GATEWAY_API_KEY` on the worker and `ROLEWATCH_JEV_DAILY_CALL_LIMIT` on the API and the worker. The worker refuses to start on the Jev route without the key.
+- The rollback is `ROLEWATCH_SCREENING_ENGINE=luna` on the API and the worker. It re-screens nothing.
+- Check Jev spend, the early-exit share, and confirmed false drops on the first searches.
 
 ## Stop and report if
 
