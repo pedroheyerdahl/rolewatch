@@ -45,4 +45,4 @@ Siga as instruções de envio da empresa. Se for mandar um PDF, tente selecionar
 
 Antes de enviar, confira o currículo uma última vez com o anúncio aberto. Escolha uma frase que você espera ter de explicar na entrevista. Diga em voz alta o que fez, como fez e o que aconteceu. Se você precisar começar explicando o que quis dizer com a frase, ajuste o texto agora.
 
-Os mesmos exemplos também ajudam a orientar a busca. O Rolewatch pode preencher um perfil editável com base no seu currículo e usá-lo junto com suas preferências para buscar vagas. Revise as responsabilidades importadas para que o perfil reflita o trabalho que você fez e consegue explicar. [Conheça o Rolewatch](https://rolewatch.app/)
+Os mesmos exemplos também ajudam a orientar a busca. O Rolewatch pode preencher um perfil editável com base no seu currículo e usá-lo junto com suas preferências para buscar vagas. Revise as responsabilidades importadas para que o perfil reflita o trabalho que você fez e consegue explicar.

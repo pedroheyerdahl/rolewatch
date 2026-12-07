@@ -30,9 +30,10 @@ the conversion event in the Attribution report.
 For open signup, use `signup-cta-clicked` and `signup-completed`. The completion
 event counts a newly created workspace after sign-in succeeds and carries the
 campaign tags from the landing signup click.
-For the Brazil guide, use the viewed page `/guides/remote-jobs-from-brazil`
-followed by `brazil-guide-signup-clicked` and `signup-completed`. Filter on
-`utm_source=google_ads_br` to measure the paid Search campaign.
+For guides, use a viewed page under `/guides/` followed by `guide-signup-clicked`
+and `signup-completed`. Both events include the guide edition's path as the
+`guide` event property. Filter on `utm_source=google_ads_br` to measure the Brazil
+paid Search campaign.
 
 The web container admits up to 16 concurrent résumé previews, with at most four
 per client and a 20-second upload idle timeout. Railway's public HTTP edge

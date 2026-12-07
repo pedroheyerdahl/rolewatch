@@ -45,4 +45,4 @@ Follow the employer’s file instructions. For a PDF, try selecting and pasting 
 
 Before sending, read the résumé against the posting one last time. Choose a claim you expect to be asked about and say out loud what you did, how you did it, and what happened. If the answer starts with an explanation of what you _meant_ by the bullet, revise the bullet now.
 
-Those same examples can make your search more precise. Rolewatch can draft an editable profile from your résumé and use it alongside your preferences to find openings. Review the imported responsibilities before searching so the profile reflects the work you actually did and can speak to. [See how Rolewatch works](https://rolewatch.app/)
+Those same examples can make your search more precise. Rolewatch can draft an editable profile from your résumé and use it alongside your preferences to find openings. Review the imported responsibilities before searching so the profile reflects the work you actually did and can speak to.

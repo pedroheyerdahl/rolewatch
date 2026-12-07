@@ -14,10 +14,12 @@ import {
   campaignQuery,
   inviteRequestPath,
   inviteSource,
+  parseGuideSignupEntry,
   signupEntryParam,
   withInviteSource,
 } from '../../../lib/public-site';
 import { LandingAnalytics, SignupAttribution } from '../../../components/landing-analytics';
+import { readGuideTopics } from '../../../lib/guides';
 import appleMark from './apple.png';
 import googleMark from './google-g.png';
 import linkedinMark from './linkedin.png';
@@ -76,11 +78,11 @@ export default async function SignIn({ searchParams }: EntryPageProps) {
   const email = verifying ? await signupVerificationEmail(signup) : undefined;
   const requesting = !signup && !open && request === 'invite';
   const websiteId = process.env.UMAMI_WEBSITE_ID;
-  const guideVisit =
-    typeof entry === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(entry)
-      ? entry
-      : undefined;
-  const trackEntry = signup === 'register' && !verifying && (entry === 'landing' || guideVisit);
+  const guideVisit = signup === 'register' && !verifying ? parseGuideSignupEntry(entry) : undefined;
+  const knownGuide =
+    guideVisit &&
+    readGuideTopics().some(({ editions }) => editions.some(({ path }) => path === guideVisit.path));
+  const trackEntry = signup === 'register' && !verifying && (entry === 'landing' || knownGuide);
   const heading = requesting
     ? 'Request a beta invite'
     : verifying

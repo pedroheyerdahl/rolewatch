@@ -11,11 +11,10 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react';
-import { BrazilGuideView } from '../../../../components/landing-analytics';
+import { GuideView } from '../../../../components/landing-analytics';
 import { openSignupEnabled, pilotEnabled, signupEntryPath } from '../../../../lib/auth-mode';
 import { readGuideTopics } from '../../../../lib/guides';
 import {
-  brazilRemoteJobsGuidePath,
   campaignQuery,
   encodeJsonLd,
   guidesPath,
@@ -30,9 +29,31 @@ type GuidePageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-const languageLabels: Record<string, string> = {
-  es: 'Idioma de la guía',
-  'pt-BR': 'Idioma do guia',
+const guideLabels: Record<
+  string,
+  { index: string; language: string; signup: string; note: string; learn: string }
+> = {
+  en: {
+    index: 'All guides',
+    language: 'Guide language',
+    signup: 'Find jobs with Rolewatch',
+    note: 'Signup and the app are in English.',
+    learn: 'See how Rolewatch works',
+  },
+  es: {
+    index: 'Todas las guías',
+    language: 'Idioma de la guía',
+    signup: 'Buscar empleos con Rolewatch',
+    note: 'El registro y la aplicación están en inglés.',
+    learn: 'Conoce Rolewatch',
+  },
+  'pt-BR': {
+    index: 'Todos os guias',
+    language: 'Idioma do guia',
+    signup: 'Buscar vagas com o Rolewatch',
+    note: 'Cadastro e ferramenta em inglês.',
+    learn: 'Conheça o Rolewatch',
+  },
 };
 const headingAnchor = /\s+\{#([a-z0-9]+(?:-[a-z0-9]+)*)\}$/;
 
@@ -115,20 +136,19 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
   const { guide, editions } = findEdition((await params).slug);
   const paramsQuery = await searchParams;
   const source = inviteSource(paramsQuery.utm_source);
-  const isBrazilGuide = guide.path === brazilRemoteJobsGuidePath;
-  const showSignup = isBrazilGuide && pilotEnabled() && openSignupEnabled();
+  const labels = guideLabels[guide.language] ?? guideLabels.en;
+  const showSignup = pilotEnabled() && openSignupEnabled();
   const websiteId = showSignup ? process.env.UMAMI_WEBSITE_ID : undefined;
-  const visit = websiteId ? randomUUID() : undefined;
+  const visit = websiteId ? `${guide.slug}:${randomUUID()}` : undefined;
   const campaign = campaignQuery(paramsQuery);
   const signupAction = showSignup ? (
     <div className="guide-signup">
       <Link href={signupEntryPath(campaign, visit)} prefetch={false} className="button-link">
-        Buscar vagas com o Rolewatch
+        {labels.signup}
       </Link>
-      <small>Cadastro e ferramenta em inglês.</small>
+      <small>{labels.note}</small>
     </div>
   ) : null;
-  const languageLabel = languageLabels[guide.language];
   const dateLabel = new Intl.DateTimeFormat(guide.language, {
     dateStyle: 'long',
     timeZone: 'UTC',
@@ -137,10 +157,14 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
   return (
     <PublicInfo source={source}>
       {visit && websiteId && (
-        <BrazilGuideView websiteId={websiteId} campaign={campaign.toString()} visit={visit} />
+        <GuideView
+          websiteId={websiteId}
+          campaign={campaign.toString()}
+          guide={{ entry: visit, path: guide.path }}
+        />
       )}
       <div className="guide-languages">
-        <Link href={withInviteSource(guidesPath, source)}>All guides</Link>
+        <Link href={withInviteSource(guidesPath, source)}>{labels.index}</Link>
       </div>
       <article className="guide-article" lang={guide.language}>
         <script
@@ -162,8 +186,8 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
           {editions.length > 1 && (
             <nav
               className="guide-languages"
-              aria-label={languageLabel ?? 'Guide language'}
-              lang={languageLabel ? guide.language : 'en'}
+              aria-label={labels.language}
+              lang={guideLabels[guide.language] ? guide.language : 'en'}
             >
               {editions.map((edition) =>
                 edition === guide ? (
@@ -173,7 +197,7 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
                 ) : (
                   <Link
                     key={edition.slug}
-                    href={withInviteSource(edition.path, source)}
+                    href={campaign.size ? `${edition.path}?${campaign}` : edition.path}
                     hrefLang={edition.language}
                     lang={edition.language}
                   >
@@ -190,12 +214,11 @@ export default async function GuidePage({ params, searchParams }: GuidePageProps
         </header>
         <div className="guide-body">
           {renderGuideBody(guide.body, source, signupAction)}
-          {isBrazilGuide &&
-            (signupAction ?? (
-              <p>
-                <Link href={withInviteSource('/', source ?? 'guide')}>Conheça o Rolewatch</Link>
-              </p>
-            ))}
+          {signupAction ?? (
+            <p>
+              <Link href={withInviteSource('/', source ?? 'guide')}>{labels.learn}</Link>
+            </p>
+          )}
         </div>
       </article>
     </PublicInfo>
