@@ -1,4 +1,4 @@
-"""Send Rolewatch invitations and invite request notifications through Resend."""
+"""Send Rolewatch invitations, invite request notifications, and first-match notices through Resend."""
 import base64
 import hashlib
 import json
@@ -28,19 +28,64 @@ INSTRUCTION = "Use the email address that received this invitation."
 FOOTER = "If you weren’t expecting this invitation, you can ignore this email."
 
 
+FIRST_MATCHES = {
+    "en": {
+        "subject": "Your first Rolewatch matches are ready",
+        "heading": "Your first matches are ready",
+        "preheader": "Your first search finished. Open your inbox to review the openings.",
+        "body": "Your first search finished and found openings for you to review. "
+                "See how each one fits your experience and where you can work, then decide which to apply to.",
+        "action": "Review matches",
+        "instruction": "Rolewatch keeps checking these openings and adds new ones as you search again.",
+        "footer": "You’re receiving this because you ran your first search on Rolewatch.",
+    },
+    "pt-BR": {
+        "subject": "Suas primeiras vagas no Rolewatch estão prontas",
+        "heading": "Suas primeiras vagas estão prontas",
+        "preheader": "Sua primeira busca terminou. Abra sua caixa de entrada para ver as vagas.",
+        "body": "Sua primeira busca terminou e encontrou vagas para você avaliar. "
+                "Veja como cada uma combina com sua experiência e com onde você pode trabalhar, "
+                "e decida para quais quer se candidatar.",
+        "action": "Ver vagas",
+        "instruction": "O Rolewatch continua verificando essas vagas e adiciona novas quando você busca de novo.",
+        "footer": "Você está recebendo este e-mail porque fez sua primeira busca no Rolewatch.",
+    },
+    "es": {
+        "subject": "Tus primeras vacantes en Rolewatch están listas",
+        "heading": "Tus primeras vacantes están listas",
+        "preheader": "Tu primera búsqueda terminó. Abre tu bandeja de entrada para ver las vacantes.",
+        "body": "Tu primera búsqueda terminó y encontró vacantes para que revises. "
+                "Mira cómo encaja cada una con tu experiencia y con dónde puedes trabajar, y decide a cuáles postularte.",
+        "action": "Ver vacantes",
+        "instruction": "Rolewatch sigue revisando estas vacantes y agrega nuevas cuando vuelves a buscar.",
+        "footer": "Recibes este correo porque hiciste tu primera búsqueda en Rolewatch.",
+    },
+}
+
+
 def invitation_message(email: str, sender: str, signup_url: str) -> dict:
-    values = {
-        "heading": HEADING, "preheader": PREHEADER, "body": BODY,
-        "action": ACTION, "signup_url": signup_url, "instruction": INSTRUCTION, "footer": FOOTER,
-    }
+    return _branded_message(email, sender, signup_url, "en", {
+        "subject": SUBJECT, "heading": HEADING, "preheader": PREHEADER, "body": BODY,
+        "action": ACTION, "instruction": INSTRUCTION, "footer": FOOTER,
+    })
+
+
+def first_matches_message(email: str, sender: str, inbox_url: str, locale: str | None) -> dict:
+    locale = locale if locale in FIRST_MATCHES else "en"
+    return _branded_message(email, sender, inbox_url, locale, FIRST_MATCHES[locale])
+
+
+def _branded_message(email: str, sender: str, url: str, lang: str, copy: dict) -> dict:
+    values = {name: value for name, value in copy.items() if name != "subject"} | {"signup_url": url, "lang": lang}
     template = Template(Path(__file__).with_suffix(".html").read_text(encoding="utf-8"))
     logo = Path(__file__).with_name("invitation_logo.png").read_bytes()
     return {
         "from": f"Rolewatch <{sender}>",
         "to": [email],
-        "subject": SUBJECT,
+        "subject": copy["subject"],
         "html": template.substitute({name: escape(value) for name, value in values.items()}),
-        "text": "\n\n".join((HEADING, BODY, f"{ACTION}\n{signup_url}", INSTRUCTION, FOOTER)),
+        "text": "\n\n".join((copy["heading"], copy["body"], f"{copy['action']}\n{url}", copy["instruction"],
+                             copy["footer"])),
         "attachments": [{
             "filename": "rolewatch.png",
             "content_type": "image/png",
@@ -55,6 +100,13 @@ def send_invitation_email(email: str, *, delivery_version: datetime | None = Non
         "invitation", email,
         lambda sender, origin: invitation_message(email, sender, f"{origin}/auth/start?mode=sign-up"),
         delivery_version=delivery_version,
+    )
+
+
+def send_first_matches_email(email: str, locale: str | None) -> bool:
+    return _send_email(
+        "first_matches", email,
+        lambda sender, origin: first_matches_message(email, sender, f"{origin}/inbox", locale),
     )
 
 

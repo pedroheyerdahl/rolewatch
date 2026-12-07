@@ -267,6 +267,59 @@ def test_worker_retries_one_email_for_a_new_invite_request(pilot_client, token, 
     assert attempts == [(key, message)] * 2
 
 
+def test_first_finished_search_with_matches_emails_once_in_the_user_language(pilot_client, token, monkeypatch):
+    monkeypatch.setenv("RESEND_API_KEY", "test-key")
+    monkeypatch.setenv("ROLEWATCH_INVITE_FROM_EMAIL", "invites@rolewatch.example")
+    monkeypatch.setenv("ROLEWATCH_AUTH_CALLBACK_URL", "https://rolewatch.example/auth/callback")
+    store.allow_workspace_email("alice@example.test")
+    assert pilot_client.get("/api/session", headers={**token(), "x-rolewatch-locale": "es"}).status_code == 200
+    attempts = []
+
+    def send(request, **kwargs):
+        attempts.append((request.get_header("Idempotency-key"), json.loads(request.data)))
+        if len(attempts) == 1:
+            raise HTTPError(request.full_url, 503, "Unavailable", {}, None)
+        return BytesIO(b'{"id":"first_matches_test"}')
+
+    monkeypatch.setattr(source_http.OPENER, "open", send)
+
+    def finish_search(*, match):
+        with store.db() as conn:
+            run_id = store.enqueue_run(conn, "search")
+            if match:
+                job_id = f"job-{run_id}"
+                conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                    VALUES (%s,'Engineer','Example','https://example.test/job',%s,'{}')""", (job_id, job_id))
+                conn.execute("INSERT INTO job_sources(job_id,source_id) VALUES (%s,'web')", (job_id,))
+                conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result)
+                    VALUES (%s,%s,%s,'complete','{}','{"outcome":"strong"}')""", (job_id, job_id, run_id))
+            screening_runs.settle_run(conn, run_id, collected=True)
+
+    def email_state():
+        with store.db(control=True) as conn:
+            return conn.execute("""SELECT first_matches_email_due_at IS NOT NULL AS due,
+                first_matches_emailed_at IS NOT NULL AS emailed FROM rolewatch_control.workspaces""").fetchone()
+
+    with store.bind_workspace(store.workspace_id_for_subject("user_alice")):
+        finish_search(match=False)
+        assert email_state() == {"due": False, "emailed": False}
+        finish_search(match=True)
+        worker.deliver_first_matches_email()
+        assert email_state() == {"due": True, "emailed": False}
+        with store.db(control=True) as conn:
+            conn.execute("UPDATE rolewatch_control.workspaces SET first_matches_email_due_at=now()")
+        worker.deliver_first_matches_email()
+        assert email_state() == {"due": False, "emailed": True}
+        finish_search(match=True)
+        worker.deliver_first_matches_email()
+
+    (key, _), (retry_key, message) = attempts
+    assert key and retry_key == key
+    assert message["to"] == ["alice@example.test"]
+    assert message["subject"] == "Tus primeras vacantes en Rolewatch están listas"
+    assert "https://rolewatch.example/inbox" in message["text"] and 'lang="es"' in message["html"]
+
+
 def test_invitation_email_can_be_resent_and_canceled(pilot_client, token, monkeypatch):
     monkeypatch.setenv("ROLEWATCH_ADMIN_SUBJECT", "user_alice")
     monkeypatch.setenv("RESEND_API_KEY", "test-key")

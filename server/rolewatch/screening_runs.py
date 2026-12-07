@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject, screening_engine
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
-from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, NOT_BLOCKED, OPEN, QUESTION_FACT_ID
+from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, TO_REVIEW
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
                     db, enqueue_run, profile_data, save_profile, screening_profile, version_posting, workspace_blocked)
@@ -492,6 +492,12 @@ def settle_run(conn, run_id, *, collected=False):
             error=%s WHERE id=%s""",
         (state, bool(pending), "Some sources or assessments failed." if failures else None, run_id),
     )
+    if row["kind"] == "search" and state != "screening":
+        # The worker emails users whose first finished search leaves matches in their inbox.
+        conn.execute(f"""UPDATE rolewatch_control.workspaces SET first_matches_email_due_at=now()
+            WHERE id=current_setting('rolewatch.workspace_id')::uuid
+              AND first_matches_email_due_at IS NULL AND first_matches_emailed_at IS NULL
+              AND EXISTS (SELECT {JOBS} WHERE {CANONICAL_JOB} AND {TO_REVIEW})""")
     return state
 
 
