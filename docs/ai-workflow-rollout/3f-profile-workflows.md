@@ -24,7 +24,7 @@ Give résumé import, search suggestions, and application skill analysis each a 
 1. **Target `resume_extraction`.** Panel `server/tests/fixtures/resume_eval.json`: at least eight synthetic résumés as plain text in varied layouts (reverse chronological, skills-first, two roles at one employer, a role with no bullets, a non-English section, dates in several formats). Each lists the expected roles with their responsibilities, skills, education, certifications, and languages. Scores: field recall by kind, responsibilities attached to the wrong role, the share of model output that grounding rejects, and latency. The primary error is a missed or misattributed field.
 2. **Target `search_suggestions`.** Panel `server/tests/fixtures/suggestions_eval.json`: at least eight synthetic profiles, each with two different directions and one empty direction. Code scores duplicates, suggestions that copy a past title verbatim, and latency. Jev judges two questions per suggestion through `jev.evaluate` with step `eval_judge`: whether it follows the stated direction, and whether the profile supports it. The primary error is a suggestion the profile does not support. Without an AI Gateway key, report the code scores and mark the judged scores unavailable.
 3. **Target `skill_analysis`.** Panel `server/tests/fixtures/skill_analysis_eval.json`: at least twelve synthetic postings with known skill mentions, marked required or preferred, and a profile with fact IDs. Scores: skills found, required and preferred told apart, fit classified correctly, claims that cite no supporting fact, and whether each batch returns every posting. The primary error is an unsupported claim.
-4. **Recordings.** Record each panel and commit the recordings. The fixture names do not follow `<target>_eval.json`, so document the `dataset` value for each target next to the Model regression instructions in `docs/DEVELOPMENT.md`. A `search_suggestions` recording made without an AI Gateway key has no judged scores and leaves the primary error count empty. Say so in `results/3f.md`.
+4. **Recordings.** Record each panel and commit the recordings. Record `search_suggestions` with the AI Gateway key, so its baseline holds the judged scores. Without them its primary error count is empty, and a later change to that step scores as inconclusive. The fixture names do not follow `<target>_eval.json`, so document the `dataset` value for each target next to the Model regression instructions in `docs/DEVELOPMENT.md`.
 
 ## Leave alone
 
@@ -44,12 +44,14 @@ The three baseline scorecards.
 
 **Before merge**
 
-- None.
+- Give the agent the OpenAI and AI Gateway evaluation keys.
 
 **After merge**
 
-- Run Model regression on `main` with `check=record`, `target=search_suggestions`, `dataset=tests/fixtures/suggestions_eval.json`. Download the recording artifact and commit its contents as `server/tests/fixtures/recordings/search_suggestions/` in a follow-up pull request. This run has the AI Gateway key, so it adds the judged scores the first recording lacks. Update `results/3f.md` in the same pull request.
-- The `resume_extraction` and `skill_analysis` recordings need no run unless they were not committed. Their datasets are `tests/fixtures/resume_eval.json` and `tests/fixtures/skill_analysis_eval.json`.
+- None when the agent recorded all three panels locally with both keys. For each panel that is missing, or for `search_suggestions` recorded without the AI Gateway key:
+  - Run Model regression on `main` with `check=record`, `target=resume_extraction`, `dataset=tests/fixtures/resume_eval.json`, and commit the downloaded recording as `server/tests/fixtures/recordings/resume_extraction/` in a follow-up pull request.
+  - Run Model regression on `main` with `check=record`, `target=search_suggestions`, `dataset=tests/fixtures/suggestions_eval.json`, and commit the downloaded recording as `server/tests/fixtures/recordings/search_suggestions/` in a follow-up pull request.
+  - Run Model regression on `main` with `check=record`, `target=skill_analysis`, `dataset=tests/fixtures/skill_analysis_eval.json`, and commit the downloaded recording as `server/tests/fixtures/recordings/skill_analysis/` in a follow-up pull request.
 
 **At deploy**
 

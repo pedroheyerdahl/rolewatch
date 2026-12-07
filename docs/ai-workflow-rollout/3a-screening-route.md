@@ -7,16 +7,16 @@
 | Starts after | Batch 2 is merged |
 | Class | Neutral on the default route. The Jev route is opt-in and measured. |
 | Paid runs | Paired panel run and the 24 reviewed postings, capped at \$2 |
-| Needs the owner | Merge, then close PR #275 |
+| Needs the owner | Merge, then close the pull request from `screening-eval-iteration` |
 
 ## Goal
 
-The worker and the benchmark invoke one graph that contains the optional Jev early-exclusion node. The default route stays Luna alone and behaves exactly as it does on `main`. This replaces PR #275.
+The worker and the benchmark invoke one graph that contains the optional Jev early-exclusion node. The default route stays Luna alone and behaves exactly as it does on `main`. This replaces the `screening-eval-iteration` branch.
 
 ## Read first
 
-- PR #275, branch `screening-eval-iteration` at `1a32c73`: `process_assessment` in `worker.py` (lines 327 to 351), `screening_policy` in `store.py` (line 950), `screening_engine` in `config.py` (line 40), and `assess_posting` in `jev.py`. Read it with `git diff f7bda96 1a32c73`. It is a source to port from. It does not rebase: it conflicts with `main` in eleven files, among them `graph.py`, `jev.py`, `worker.py`, and `screening_runs.py`.
-- `assess` and `process_assessment` in `server/rolewatch/worker.py` on `main`. Since #281 an assessment is claimed with a lease, and every write and provider reservation checks the claim.
+- The branch `screening-eval-iteration` at `1a32c73`: `process_assessment` in `worker.py` (lines 327 to 351), `screening_policy` in `store.py` (line 950), `screening_engine` in `config.py` (line 40), and `assess_posting` in `jev.py`. Read it with `git diff f7bda96 1a32c73`. It is a source to port from. It does not rebase: it conflicts with `main` in eleven files, among them `graph.py`, `jev.py`, `worker.py`, and `screening_runs.py`.
+- `assess` and `process_assessment` in `server/rolewatch/worker.py` on `main`. An assessment is claimed with a lease, and every write and provider reservation checks the claim.
 - `build_graph` in `server/rolewatch/graph.py` on `main` (line 783).
 - `record_assessment_result` and `record_assessment_failure` in `server/rolewatch/screening_runs.py`.
 - [Posting screening](../AI_WORKFLOWS.md#55-posting-screening) and findings 1 and 7 in [review.md](review.md).
@@ -42,7 +42,7 @@ The worker and the benchmark invoke one graph that contains the optional Jev ear
 
 - The default. Hosted keeps the variable unset.
 - `apply_screening_findings` and the confirmation calls. Block 4a restructures them.
-- The branch's changes to the Luna route. They alter Luna prompts and policy, so carrying them would change the default route, and #280 has since changed the same functions with a different rule. Leave all of these on the branch:
+- The branch's changes to the Luna route. They alter Luna prompts and policy, so carrying them would change the default route, and the remote-location rule on `main` lives in the same functions. Leave all of these on the branch:
   - `LocationConfirmation` and its prompt in `check_eligibility`.
   - The reordering in `eligibility_result` and the line matching in `work_option_evidence`.
   - The edits to `WORK_OPTIONS_RULES` and `ASSESSMENT_PROMPT`, including `LOCAL_PAYROLL_RULE`.
@@ -72,9 +72,9 @@ The worker and the benchmark invoke one graph that contains the optional Jev ear
      --baseline ../data/evals/3a-luna.json --max-usd 1 --out ../data/evals/3a-jev.json
    ```
 
-   Repeat on `data/evals/screening-reviewed-24/` when it exists. The 24-posting result in PR #275 was measured with the branch's Luna-side changes, so a different result here is expected and is reported as found. Report false drops, missed conflicts, Recommended and profile-question parity, cost per posting, and latency by path. The result informs block 5 and does not block this merge, because the default is unchanged.
+   Repeat on `data/evals/screening-reviewed-24/` when it exists. The 24-posting result reported for that branch was measured with the branch's Luna-side changes, so a different result here is expected and is reported as found. Report false drops, missed conflicts, Recommended and profile-question parity, cost per posting, and latency by path. The result informs block 5 and does not block this merge, because the default is unchanged.
 
-3. **Reviewed postings.** List each case the Luna route fails on the 24 reviewed postings by case ID and deciding criterion, without employer names or URLs. For each, say whether a Luna-side change left on the #275 branch at `1a32c73` targets it.
+3. **Reviewed postings.** List each case the Luna route fails on the 24 reviewed postings by case ID and deciding criterion, without employer names or URLs. For each, say whether a Luna-side change left on the `screening-eval-iteration` branch at `1a32c73` targets it.
 
 ## Owner actions
 
@@ -84,9 +84,9 @@ The worker and the benchmark invoke one graph that contains the optional Jev ear
 
 **After merge**
 
-- Close PR #275 without merging. Keep its branch, `screening-eval-iteration`, because the Luna-side changes on it may return.
+- Close the open pull request from `screening-eval-iteration` without merging. Keep the branch, because the Luna-side changes on it may return.
 - Run Model regression on `main` with `check=record`, `target=screening`, `engine=jev`. Download the recording artifact and commit its contents as `server/tests/fixtures/recordings/screening_jev/` in a follow-up pull request. Its report is the Jev scorecard for the panel that block 5 reads.
-- After block 3b reports, decide which Luna-side changes from #275 to bring back.
+- After block 3b reports, decide which Luna-side changes from that branch to bring back.
 
 **At deploy**
 

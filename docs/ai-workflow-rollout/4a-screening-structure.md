@@ -55,14 +55,14 @@ Separate the screening policy from the model calls, give both engines the same c
 
 **After merge**
 
-- Run Model regression on `main` with `check=record`, `target=screening`, `engine=jev`. Download the recording artifact and commit its contents as `server/tests/fixtures/recordings/screening_jev/` in a follow-up pull request. The Jev route now confirms its exclusions, so its requests changed and the old recording no longer replays.
+- Run Model regression on `main` with `check=record`, `target=screening`, `engine=jev`. Download the recording artifact and commit its contents as `server/tests/fixtures/recordings/screening_jev/` in a follow-up pull request. This block changes the Jev route's requests, so its recording is made again.
 - If `recordings/screening_challenge/` has a Jev variant, record it again the same way with `dataset=tests/fixtures/screening_challenge.json`.
 - The Luna recordings need no run. They must replay unchanged.
 
 **At deploy**
 
 - State whether saving the new issue kinds needs a migration, with its command.
-- Hosted stays on Luna. Runs now show every saved issue kind.
+- Hosted stays on Luna. Runs show every saved issue kind.
 
 ## Stop and report if
 

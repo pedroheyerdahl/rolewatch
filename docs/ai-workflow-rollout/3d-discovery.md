@@ -58,7 +58,7 @@ The planner baseline, the paired planner scorecard for the projection change, an
 **At deploy**
 
 - If the search or inspection defaults changed, spend per search changes with them. Check that the OpenAI and Exa daily call limits cover the new budget. The rollback is restoring the previous defaults.
-- A refused or invalid planner reply now yields an empty step. Check the run steps of the first searches for recorded reasons.
+- A refused or invalid planner reply yields an empty step. Check the run steps of the first searches for recorded reasons.
 
 ## Stop and report if
 

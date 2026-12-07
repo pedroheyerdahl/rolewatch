@@ -64,7 +64,7 @@ Baseline scorecards for both targets, with the number of confirmed reference row
 
 **At deploy**
 
-- No migration. The page reader now raises on a code defect and no longer records it as an unavailable page. Check worker errors on the first search.
+- No migration. The page reader raises on a code defect, where it used to record an unavailable page. Check worker errors on the first search.
 
 ## Stop and report if
 

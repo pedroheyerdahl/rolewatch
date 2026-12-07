@@ -67,7 +67,17 @@ The paid recording run's scorecard, and a comparison of its per-case outcomes wi
 
 ## Owner actions
 
-None. This block merged in #290, and its recording in #291.
+**Before merge**
+
+- Give the agent an OpenAI evaluation key for the one recording run.
+
+**After merge**
+
+- None when the agent recorded the panel locally. Otherwise: Run Model regression on `main` with `check=record`, `target=screening`, and commit the downloaded recording as `server/tests/fixtures/recordings/screening/` in a follow-up pull request.
+
+**At deploy**
+
+- None. Tooling only.
 
 ## Stop and report if
 

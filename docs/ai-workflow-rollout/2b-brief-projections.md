@@ -43,7 +43,17 @@ The characterization test passing before and after, and the list of fields found
 
 ## Owner actions
 
-None. This block merged in #288.
+**Before merge**
+
+- None.
+
+**After merge**
+
+- None.
+
+**At deploy**
+
+- None. No migration, and no behavior changes.
 
 ## Stop and report if
 

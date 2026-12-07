@@ -50,7 +50,7 @@ Produce the two datasets block 5 decides with: a fresh traffic sample with an em
    | Headquarters | An employer based outside the selected regions | A worksite outside them for an employer inside |
    | Work | Avoided work as the primary deliverable | The same tool or domain as supporting context |
 
-3. **Baseline and recording.** Run the Luna route on the challenge set with `--record tests/fixtures/recordings/screening_challenge`, and commit the recordings. Model regression caps a run at 120 provider calls and \$1, so keep the set within both. In `results/3b.md`, list the challenge cases the Luna route fails together with the three panel misses named in [results/2a.md](results/2a.md), and say for each whether a Luna-side change left on the #275 branch at `1a32c73` targets it.
+3. **Baseline and recording.** Run the Luna route on the challenge set with `--record tests/fixtures/recordings/screening_challenge`, and commit the recordings. Model regression caps a run at 120 provider calls and \$1, so keep the set within both. In `results/3b.md`, list the challenge cases the Luna route fails together with the cases the committed screening panel baseline fails, and say for each whether a Luna-side change left on the `screening-eval-iteration` branch at `1a32c73` targets it.
 
 ## Leave alone
 
@@ -66,7 +66,7 @@ Produce the two datasets block 5 decides with: a fresh traffic sample with an em
 
 ## Impact evidence
 
-The sample statistics printed by the builder, and the challenge baseline scorecard. List every challenge case the Luna route fails today. Those are known baseline failures and are the reference for block 5. For each one, say whether a Luna-side change left on the PR #275 branch at `1a32c73` targets it. The owner decides from that list which of those changes to bring back.
+The sample statistics printed by the builder, and the challenge baseline scorecard. List every challenge case the Luna route fails today. Those are known baseline failures and are the reference for block 5. For each one, say whether a Luna-side change left on the `screening-eval-iteration` branch at `1a32c73` targets it. The owner decides from that list which of those changes to bring back.
 
 ## Owner actions
 
@@ -77,7 +77,7 @@ The sample statistics printed by the builder, and the challenge baseline scoreca
 **After merge**
 
 - Run Model regression on `main` with `check=record`, `target=screening`, `dataset=tests/fixtures/screening_challenge.json`, `engine=luna`. Download the recording artifact and commit its contents as `server/tests/fixtures/recordings/screening_challenge/` in a follow-up pull request. Skip this if the recording was made locally and is already committed.
-- Read `results/3b.md` and decide which Luna-side changes from #275 to bring back. Each one returns as its own pull request with a paired scorecard.
+- Read `results/3b.md` and decide which Luna-side changes from `screening-eval-iteration` to bring back. Each one returns as its own pull request with a paired scorecard.
 
 **At deploy**
 
