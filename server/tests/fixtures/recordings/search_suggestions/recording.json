@@ -1,1 +1,1 @@
-{"providers": ["openai"], "overrides": {}, "shared_replies": false}
+{"providers": ["jev", "openai"], "overrides": {}, "shared_replies": false}
