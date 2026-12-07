@@ -23,7 +23,7 @@ No prompt depends on another prompt in its own batch. Every prompt depends only 
 | | [2b. Brief projections](2b-brief-projections.md) | One declaration of what each stage receives | Neutral | \$0 | Merge |
 | **3** | [3a. Screening route](3a-screening-route.md) | Replaces PR #275. The graph is the whole route. | Neutral on the default route | \$2 | Merge |
 | | [3b. Screening sample](3b-screening-sample.md) | Fresh sample and challenge set | Data only | \$1 | Fresh database restore |
-| | [3c. Title triage](3c-title-triage.md) | Target, baseline, batch cap | Behavior-changing | \$2 | Gate decision |
+| | [3c. Title triage](3c-title-triage.md) | Target, baseline, batch cap | Behavior-changing | \$2 | Blind title labels and gate decision |
 | | [3d. Discovery](3d-discovery.md) | Targets, baseline, budget sweep | Behavior-changing | \$6 | Gate decision |
 | | [3e. Verification](3e-verification.md) | Page reader and preferred-employer targets | Failure path only | \$4 | Confirm about 40 lead labels |
 | | [3f. Profile workflows](3f-profile-workflows.md) | Résumé, suggestion, and skill analysis targets | Data only | \$1 | Merge |
@@ -83,8 +83,8 @@ Prompts 4b to 4d and 6a to 6d are experiments. Each tests one candidate against 
 
 | Item | Needed before | Detail |
 |---|---|---|
-| Confirm the gate thresholds | Batch 3 | Proposed in [the impact gate](../AI_WORKFLOWS.md#76-impact-gate): reject above one extra primary error per 100 cases or three extra secondary errors per 100, accept a marginal loss only for a cost drop of 30% or more, and allow a cost rise of up to 10% when quality holds. |
+| Confirm the gate thresholds | Batch 3 | Proposed in [the impact gate](../AI_WORKFLOWS.md#76-impact-gate): reject above one extra primary error per 100 cases or three extra secondary errors per 100, accept a marginal loss only for a cost drop of 30% or more, and allow a cost rise of up to 10% when quality holds. Confirm the material gain and p95 ceilings before measuring a default change. Screening also requires zero newly lost warranted recommendations or profile questions. |
 | Evaluation keys with spending caps | Batch 2 | One each for OpenAI, Vercel AI Gateway, and Exa, separate from production keys. |
 | Save the 24 reviewed production postings | Batch 3 | They sit in the temporary directory of the last production benchmark, which a restart clears. Copy `locked_cases.json` and `case-results.csv` to `data/evals/screening-reviewed-24/`. |
-| Restore a current hosted database locally | Batch 3 | Needed by 3b, 3c, 3d, and 3e. The local database is a snapshot from December 1. [Backups and recovery](../OPERATIONS.md#backups-and-recovery) |
+| Restore a current hosted database locally | Batch 3 | Needed by 3b, 3d, and 3e. For 3c, supply pre-filter board snapshots and their saved briefs. The local database is a snapshot from December 1. [Backups and recovery](../OPERATIONS.md#backups-and-recovery) |
 | Target seniority as a hard filter | Outside this rollout | Today it ranks. Changing it is a product decision. |

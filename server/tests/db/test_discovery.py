@@ -397,7 +397,10 @@ def test_missing_employer_page_updates_inbox_revision_once(api_client, conn, pro
 
     discovery_leads._record_missing_pages(run_id, [url])
     assert not api_client.get("/api/jobs/browse?queue=review").json()["jobs"]
-    assert int(api_client.get("/api/runs/latest").json()["inbox_revision"]) == before + 1
+    counts = api_client.get("/api/jobs/metadata?scope=queues").json()
+    assert counts["totals"]["review"] == 0
+    assert counts["inbox_revision"] == str(before + 1)
+    assert api_client.get("/api/runs?active_only=true").json()[0]["inbox_revision"] == counts["inbox_revision"]
 
     discovery_leads._record_missing_pages(run_id, [url])
     assert int(api_client.get("/api/runs/latest").json()["inbox_revision"]) == before + 1

@@ -20,7 +20,7 @@ Decide with fresh evidence whether Jev early exclusion becomes the default scree
 
 ## Run
 
-All commands run from `server/`. Both arms share one cache, so a posting Jev retains gets the identical Luna reply in both arms, and only Jev's exclusions can differ.
+Run both arms on the full traffic sample from `server/`. Identical requests reuse the same cached reply. Score quality on the tagged employer-balanced subset and economics on every comparable traffic event. Before unsealing the sample, record the agreed gain and p95 ceilings from the impact gate. For this screening decision, propose at least one fewer false drop per 100 quality cases, 10% lower all-in cost per traffic event, or 10% lower overall p95. Propose a ceiling of 110% of Luna p95 for each of overall and retained-posting latency. The owner confirms these thresholds before the run.
 
 1. **Luna arm.**
 
@@ -37,21 +37,22 @@ All commands run from `server/`. Both arms share one cache, so a posting Jev ret
      --baseline ../data/evals/5-luna.json --max-usd 2 --out ../data/evals/5-jev.json
    ```
 
-3. **Review file.** Write `data/evals/5-review.csv` with every case whose visibility differs between the arms and a seeded random tenth of the cases where they agree. Each row has the posting URL, both results with their cited passages, and empty columns for the owner's verdict: visible or excluded, the deciding criterion, and the passage.
+3. **Review file.** Write `data/evals/5-review.csv` from the quality subset. Include every visibility disagreement, a seeded tenth of visibility agreements, and every change to Recommended eligibility or a profile question. Mark why each row was selected. Adjudicate visibility, whether the evidence warrants Recommended, and whether a question would resolve a missing requirement. Use the saved posting, brief, and profile.
 4. **Adjudication.** The owner fills in the review file. Rerun the scoring with those verdicts.
-   - Errors the candidate introduces or fixes can only be among the disagreements, since a case where both arms agree is the same under either route. Count them there, and take their rate over every comparable case in the sample. The reviewed rows are enriched with disagreements and are never the denominator.
-   - The reviewed agreements estimate the errors both arms share. Multiply their count by ten for the absolute rate, and report it separately from the paired change.
+   - Count new and fixed visibility errors among visibility disagreements, with every comparable quality-subset case as the denominator. Separately count newly lost warranted recommendations and questions, including when both arms kept the opening. The reviewed rows are enriched with disagreements and are never the denominator.
+   - The reviewed agreements estimate the errors both arms share. Weight the random agreement audit by its actual sampling fraction. Exclude feature-only review additions from that estimate unless randomly selected.
    - Every disagreement must have a verdict. An unreviewed disagreement makes the result inconclusive.
 5. **Challenge set.** Run both arms on `tests/fixtures/screening_challenge.json`. The Jev arm may fail only cases the Luna arm already fails.
-6. **Live sample.** Run both arms live, with research, on 50 postings from the sample that are still open. Report Recommended and profile-question parity and latency by path.
-7. **Volume check.** From the database, report the share of first assessments in the last 30 days that ended excluded. That share is the traffic an early exit can save.
+6. **Live sample.** Draw 50 events uniformly from the traffic sample for paired live runs with research. Interleave arms at equal concurrency. Record wall-clock p95 overall and on the same postings both retained. Review any newly lost recommendation or question against the evidence. Report unavailable sources and comparable counts for both paths. If coverage cannot support either p95 or parity decision, keep the result inconclusive.
+7. **Volume check.** Report observed Jev early exits divided by traffic events, the fraction forwarded to Luna, and total route cost per traffic event, including structured exits, confirmations and research. Compare the employer and outcome mix with the source window.
 
 ## Decide
 
-Apply the gate to the adjudicated sample:
+Promote only if **all** conditions hold:
 
-- **Promote** when no challenge case newly fails, false drops rise by at most one per 100 comparable cases, missed conflicts rise by at most three per 100, and all-in cost per posting does not rise by more than 10%. A rise is the errors the candidate introduces minus the ones it fixes. A result that is worse inside those tolerances also needs a cost drop of at least 30%.
-- **Keep Luna** otherwise.
+- The challenge panel has no new failure. Net false drops rise by at most one and missed conflicts by at most three per 100 comparable quality-subset cases. No evidence-supported recommendation or warranted profile question is newly lost in the quality review or live run.
+- Cost per traffic event stays within 10% of Luna. If quality worsens inside its tolerance, cost must fall by at least 30%. Both live p95 measures meet their agreed ceilings.
+- At least one predeclared material gain is achieved. Passing the limits alone keeps Luna. Missing or unrepresentative evidence makes the decision inconclusive and also keeps Luna.
 
 ## Ship
 
@@ -66,7 +67,7 @@ Apply the gate to the adjudicated sample:
 
 ## Impact evidence
 
-The paired scorecard with the full sample as its denominator, the shared-error estimate from the reviewed agreements, the challenge result, the live sample, the excluded share of recent traffic, and the number of adjudicated rows.
+Publish both cohort sizes, the quality and feature verdicts, the challenge result, traffic cost and early-exit share, both live p95 comparisons, and which predeclared gain the candidate achieved.
 
 ## Stop and report if
 

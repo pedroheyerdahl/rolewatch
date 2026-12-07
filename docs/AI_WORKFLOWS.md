@@ -75,9 +75,9 @@ Each AI step can be benchmarked separately, so that changing a batch size, a pro
 
 Speed, cost, and accuracy appear on the same scorecard, together with the downstream work a step creates. A filter that is cheap per call and forwards hundreds more titles is expensive. A candidate cannot win by timing out on hard cases, skipping a source, or answering unknown.
 
-Quality decides first, cost second, and speed last. A marginal quality loss is acceptable for a large cost saving. A cost saving that causes a real quality loss is rejected. The impact of a change is known before it merges. [Impact gate](#76-impact-gate)
+Quality, cost, and p95 latency each have limits. A new default must also deliver a measurable gain. A marginal quality loss is acceptable for a large cost saving. A cost saving that causes a real quality loss is rejected. The impact of a change is known before it merges. [Impact gate](#76-impact-gate)
 
-Labels come from real history. The saved applications, skips with reasons, restores, and screened-out openings identify cases worth labeling, and each label states which stage question it answers. The process has to fit a one-person development loop: deterministic checks on every pull request, paid comparisons on demand from trusted code with a hard budget, and manual effort limited to reviewing consequential disagreements.
+Labels come from real history. The saved applications, skips with reasons, restores, and screened-out openings identify cases worth labeling, and each label states which stage question it answers. The process has to fit a one-person development loop: deterministic checks on every pull request, paid comparisons on demand from trusted code with a hard budget, and manual review focused on blind title labels, consequential disagreements and sampled agreements.
 
 ### 2.7 Code structure
 
@@ -149,7 +149,7 @@ Each step has a contract, the structure that implements it, its benchmark target
 
 **Structure.** Luna decides, in batches with explicit title IDs. A named batch cap limits what one malformed reply can lose, each completed batch is saved before the next starts, and token usage is recorded.
 
-**Benchmark.** Target `title_triage`. Full-posting outcomes are the reference, so no manual labels are needed for the baseline. A protected title is one whose posting the user applied to, restored, or that screened as on-target work. A wasted forward is a title whose posting was excluded for different primary work. The primary error is a protected title dropped. Every extra forwarded title is charged the detail fetch and screening it causes. On a four-board replay, 364 extra forwards would cost roughly \$0.84 downstream against a \$0.009 difference in triage cost.
+**Benchmark.** Replay complete unseen title batches captured before filtering. Score a seeded sample labeled from the title and saved brief alone, blind to either route's decision. Count review-worthy titles dropped and clearly off-target titles forwarded. Audit a random sample of drops from either arm against the original descriptions, including titles both dropped and titles with no saved posting. Report confirmed opportunities lost and unreadable descriptions separately. Charge forwarded titles for detail reads and assessments. On the four-board replay, 364 extra forwards implied roughly \$0.84 downstream against a \$0.009 difference in triage cost.
 
 **Parameters to tune first.** Batch size, the brief projection, prompt examples, and cache key contents.
 
@@ -314,14 +314,16 @@ References are specific to a stage:
 
 | Stage | Reference | Never substituted by |
 |---|---|---|
-| Title triage | Full-posting outcomes for the same title | Whether the user applied |
+| Title triage | Whether the title and saved brief warrant a read, including ambiguous titles | A later posting verdict or application decision |
 | Verification | The exact active requisition and publisher | A keyword hit or a search highlight |
 | Screening | Visible or excluded, the deciding criterion, and the accepted passages. Per work option for eligibility. | Agreement between two engines |
 | Recommendation and questions | Whether the evidence supports the rank, and whether a question was warranted | An application |
 
 User decisions are weak labels that locate cases. An application suggests the opening should have been visible, a skip with a reason points at a criterion, and a restore marks a false drop.
 
-Manual review is limited to what can change a decision. A paired run over an unbiased sample emits every disagreement between baseline and candidate plus a random tenth of the agreements, since failures that both arms share never appear as disagreements. Only those cases are adjudicated. Errors a candidate introduces or fixes are counted among the disagreements, and their rate is taken over the whole sample. The reviewed agreements estimate the errors both arms share, weighted by the sampling rate. Adjudicated cases join the development set.
+For screening, draw first-assessment events uniformly from the frozen traffic window. Use the full draw for cost, latency, and early-exit frequency. Take a separate employer-balanced subset for finding quality regressions. Preserve membership and report both denominators.
+
+On the quality subset, a paired run emits every disagreement between baseline and candidate plus a random tenth of the agreements, since failures that both arms share never appear as disagreements. Only those cases are adjudicated. Errors a candidate introduces or fixes are counted among the disagreements, and their rate is taken over comparable cases in that subset. The reviewed agreements estimate the errors both arms share, weighted by the sampling rate. Adjudicated cases join the development set.
 
 Splits are made by group, so reposts, duplicate ads, and near-identical employer templates stay together. Cases that have been tuned against are regression cases. Rare, costly failures live in a challenge set that is reported separately.
 
@@ -350,8 +352,9 @@ No change to an AI step merges without its measured impact in the pull request. 
 A behavior-changing candidate is judged in this order:
 
 1. **Quality decides first.** The primary error is the one that hides something the user should have seen: a protected title dropped, an original posting missed, a verified opening wrongly excluded, or fewer eligible openings found. The secondary error is noise passed forward. A candidate is rejected when any challenge case newly fails, when primary errors rise by more than one per 100 cases, or when secondary errors rise by more than three per 100. The allowance is never less than one case.
-2. **Cost decides among candidates that pass.** With quality equal or better, the candidate merges when all-in cost per item rises by no more than 10%. A larger rise needs a stated quality gain and the owner's approval. With quality worse but inside the tolerance, the candidate merges only when all-in cost falls by at least 30%.
-3. **Speed breaks ties.** p50 and p95 are always reported. Latency blocks a change only when a run would exceed an existing time limit.
+2. **Cost decides among candidates that pass.** With quality equal or better, the candidate passes the cost check when all-in cost per item rises by no more than 10%. A larger rise needs a stated quality gain and the owner's approval. With quality worse but inside the tolerance, the candidate passes the cost check only when all-in cost falls by at least 30%.
+3. **Bound latency and require a gain before promotion.** Before opening the holdout, record the owner-approved material gain (metric and minimum improvement) and maximum p95 for the target. For screening, the proposed p95 ceilings are 110% of the Luna baseline overall and on the same postings both routes retain. Proposed qualifying gains are one fewer false drop per 100 quality cases, 10% lower all-in cost per traffic event, or 10% lower overall p95. Measure cost and live latency on representative traffic at matching concurrency. An existing stricter deadline still applies. Passing every ceiling with no material gain keeps the baseline. Missing measurements give an inconclusive result.
+4. **Preserve screening features.** Compare Recommended eligibility and warranted profile questions case by case, even when visibility agrees. A newly lost evidence-supported recommendation or warranted question blocks promotion. Review semantic differences against the posting and profile. Equivalent wording passes.
 
 Small samples certify little. With zero failures in *n* independent cases, the 95% upper bound on the failure rate is about 3 divided by *n*: sixty clean cases allow 5%, and one hundred fifty allow 2%. Cases from one employer are correlated, so the count that matters is the number of groups. Changed and borderline decisions are repeated to separate model variance from a real change. A paid run that fails on budget or outage is inconclusive and never counts as a pass.
 

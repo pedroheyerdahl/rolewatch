@@ -78,7 +78,19 @@ test('Search runs polls only active work and refreshes history when an inbox upd
   await page.clock.install();
   let historyReads = 0;
   let activeReads = 0;
-  const run = { ...searchRun, kind: 'rescreen', phase: 'collecting' as Run['phase'] };
+  const run = {
+    ...searchRun,
+    kind: 'rescreen',
+    phase: 'collecting' as Run['phase'],
+    inbox_revision: '0',
+  };
+  let countReads = 0;
+  await page.route('**/api/jobs/metadata?scope=queues&*', (route) => {
+    countReads++;
+    return route.fulfill({
+      json: { inbox_revision: run.inbox_revision, totals: { review: Number(run.inbox_revision) } },
+    });
+  });
   await page.route('**/api/runs', (route) => {
     historyReads++;
     return route.fulfill({ json: [run] });
@@ -92,6 +104,7 @@ test('Search runs polls only active work and refreshes history when an inbox upd
     return route.fulfill({ status: 202, json: { id: run.id } });
   });
   await page.goto('/runs');
+  const inbox = page.getByRole('link', { name: /^Job inbox/ });
   const progress = page.getByRole('region', { name: 'Search progress' });
   await expect(progress.getByText('Preparing inbox update')).toBeVisible();
   await expect(progress.getByText('Inbox update', { exact: true })).toBeVisible();
@@ -100,7 +113,12 @@ test('Search runs polls only active work and refreshes history when an inbox upd
   await page.clock.fastForward(4_000);
   await expect.poll(() => activeReads).toBe(1);
   expect(historyReads).toBe(1);
+  expect(countReads).toBe(1);
 
+  run.inbox_revision = '1';
+  await page.clock.fastForward(4_000);
+  await expect(inbox).toHaveAccessibleName('Job inbox 1');
+  expect(countReads).toBe(2);
   run.phase = 'error';
   await page.clock.fastForward(4_000);
   await expect(progress.getByText('Inbox update failed')).toBeVisible();
