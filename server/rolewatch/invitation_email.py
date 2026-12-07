@@ -146,8 +146,12 @@ def _send_email(kind: str, email: str, message: Callable[[str, str], dict], *,
             return True
         event(failure_event, level="warn", reason="invalid_response")
     except HTTPError as error:
-        # Resend returns 409 only when this key already has a sent or in-flight email, e.g. after a locale change.
-        if error.code == 409:
+        try:
+            detail = error.read(64_000)
+        except OSError:
+            detail = b""
+        # Resend already sent under this key, e.g. before a locale change. An in-flight conflict must retry.
+        if error.code == 409 and b"invalid_idempotent_request" in detail:
             return True
         event(failure_event, level="warn", reason="http_error", status=error.code)
     except (OSError, HTTPResponseError, ValueError):
