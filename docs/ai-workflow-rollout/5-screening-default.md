@@ -39,7 +39,8 @@ Run both arms on the full traffic sample from `server/`. Pass the sample's works
    ```
 
 3. **Review file.** Write `data/evals/5-review.csv` from the quality subset. Include every visibility disagreement, a seeded tenth of visibility agreements, and every change to Recommended eligibility or a profile question. Mark why each row was selected. Adjudicate visibility, whether the evidence warrants Recommended, and whether a question would resolve a missing requirement. Use the saved posting, brief, and profile.
-4. **Adjudication.** The owner fills in the review file. Rerun the scoring with those verdicts.
+4. **Adjudication.** The owner fills in the review file. Rerun with the same cache and pass the verdicts via `--promotion-evidence`.
+   - Copy `header.review_digest` from each arm's reviewed report into `baseline_review_digest` and `candidate_review_digest`. Set `adjudicated_quality.case_count` to the number of comparable quality-subset cases. The gate refuses evidence from a different pair of reports or denominator.
    - Count new and fixed visibility errors among visibility disagreements, with every comparable quality-subset case as the denominator. Separately count newly lost warranted recommendations and questions, including when both arms kept the opening. The reviewed rows are enriched with disagreements and are never the denominator.
    - The reviewed agreements estimate the errors both arms share. Weight the random agreement audit by its actual sampling fraction. Exclude feature-only review additions from that estimate unless randomly selected.
    - Every disagreement must have a verdict. An unreviewed disagreement makes the result inconclusive.

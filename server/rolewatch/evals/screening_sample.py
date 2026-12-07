@@ -11,13 +11,15 @@ from .recordings import Recorder
 SAMPLE_VERSION = "screening-sample-v1"
 PRIVATE_EVALS = Path(__file__).resolve().parents[3] / "data" / "evals"
 
-# A same-version requeue can replace assessments.run_id. Earlier queue receipts
-# survive that update. Rank the remaining history before applying the window.
+# A same-version requeue can replace assessments.run_id. Keep earlier queue
+# receipts from runs that could have screened, and rank history before the window.
 HISTORY = """
 WITH first_queued AS (
     SELECT rp.job_id, min(r.created_at) AS created_at
     FROM run_postings rp JOIN runs r ON r.id=rp.run_id
     WHERE rp.disposition IN ('new','updated')
+      AND r.state NOT IN ('queued','running')
+      AND (r.state<>'cancelled' OR r.cancelled_after_collection)
     GROUP BY rp.job_id
 ), history AS (
     SELECT a.version AS id, a.job_id, COALESCE(j.duplicate_of,j.id) AS family, r.created_at, r.kind,
@@ -38,7 +40,7 @@ WITH first_queued AS (
            (a.state IN ('complete','review','superseded')
             AND a.result->>'outcome' IN ('strong','plausible','needs_review','excluded','tracked')))
 )
-SELECT *, (kind='rescreen' OR seen_in_earlier_run OR count(*) FILTER (WHERE kind<>'rescreen') OVER (
+SELECT *, (kind='rescreen' OR count(*) FILTER (WHERE kind<>'rescreen') OVER (
     PARTITION BY job_id ORDER BY created_at,id ROWS UNBOUNDED PRECEDING)>1) AS recheck
 FROM history
 ORDER BY id
@@ -105,14 +107,20 @@ def freeze(conn, workspace, *, end, size, seed, prior_cases):
     start = end - timedelta(days=30)
     rows = list(conn.execute(HISTORY, {"end": end}))
     reviewed = reviewed_families(rows, prior_cases)
-    groups = {key: [] for key in ("before_exclusions", "rechecks", "reviewed_families", "eligible")}
+    groups = {key: [] for key in ("before_exclusions", "rechecks", "earlier_queue", "reviewed_families", "eligible")}
     for row in rows:
         if row["created_at"] <= start:
             continue
         row["employer"] = " ".join(row["employer"].casefold().split())
         groups["before_exclusions"].append(row)
-        group = "rechecks" if row["recheck"] else "reviewed_families" if row["family"] in reviewed else "eligible"
-        groups[group].append(row)
+        if row["recheck"]:
+            groups["rechecks"].append(row)
+        elif row["seen_in_earlier_run"]:
+            groups["earlier_queue"].append(row)
+        elif row["family"] in reviewed:
+            groups["reviewed_families"].append(row)
+        else:
+            groups["eligible"].append(row)
 
     eligible = groups["eligible"]
     traffic = random.Random(seed).sample(eligible, min(size, len(eligible)))

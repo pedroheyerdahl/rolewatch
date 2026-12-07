@@ -576,18 +576,19 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
     baseline, candidate, markdown, evidence = (tmp_path / name for name in (
         "baseline.json", "candidate.json", "candidate.md", "evidence.json",
     ))
-    evidence.write_text(json.dumps({
+    evidence_fields = {
         "adjudicated_quality": dict(case_count=1, primary_before=0, primary_after=0, secondary_before=0, secondary_after=0),
         "feature_review_complete": True, "challenge_complete": True,
         "lost_warranted_questions": [], "lost_supported_recommendations": [],
         "traffic_cost_before": 1, "traffic_cost_after": 0.8, "live_p95_before": 100, "live_p95_after": 95,
         "live_retained_p95_before": 100, "live_retained_p95_after": 95,
-    }))
+    }
+    candidate_note = "Test verdict."
 
     def run(case):
         assert case["input"] == envelope
         assert str(paid_usage.current_workspace_id()) == workspace
-        result = graph.result("needs_review", "Test verdict.")
+        result = graph.result("needs_review", candidate_note)
         if not baseline.exists():
             if case["id"] == "0" and failure == "timeout":
                 raise TimeoutError("Synthetic outage.")
@@ -607,11 +608,22 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
             assert not baseline.exists()
     args += ["--workspace", workspace]
     assert cli.main([*args, "--out", str(baseline)]) == 0
-    assert cli.main([*args, "--baseline", str(baseline), "--promotion-evidence", str(evidence),
-                     "--out", str(candidate), "--markdown", str(markdown)]) == 0
-
+    compare = [*args, "--baseline", str(baseline), "--out", str(candidate), "--markdown", str(markdown)]
+    assert cli.main(compare) == 0
     before = json.loads(baseline.read_text())
+    reviewed = json.loads(candidate.read_text())
+    evidence_fields.update(baseline_review_digest=before["header"].get("review_digest"),
+                           candidate_review_digest=reviewed["header"].get("review_digest"))
+    evidence.write_text(json.dumps(evidence_fields))
+    with_evidence = [*compare, "--promotion-evidence", str(evidence)]
+    assert cli.main(with_evidence) == 0
     after = json.loads(candidate.read_text())
+    if failure is None:
+        candidate_note = "Changed after review."
+        assert cli.main(with_evidence) == 0
+        changed_report = json.loads(candidate.read_text())
+        assert changed_report["gate"]["verdict"] == "inconclusive"
+        assert changed_report["gate"]["reason"] == "promotion_evidence_mismatch"
     assert after["header"]["budget"]["max_calls"] is None
     assert after["coverage"]["completed"] == 19
     assert after["comparison"]["summary"]["comparable"] == (19 if failure is None else 18)

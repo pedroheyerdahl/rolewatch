@@ -275,6 +275,13 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
             quality_fields = {"case_count", "primary_before", "primary_after", "secondary_before", "secondary_after"}
             if (isinstance(quality, dict) and all(type(quality.get(field)) is int and quality[field] >= 0
                                                 for field in quality_fields)):
+                if header.get("split") == ["traffic"]:
+                    digests = {"baseline_review_digest": previous_header.get("review_digest"),
+                               "candidate_review_digest": header.get("review_digest")}
+                    if (any(not value or evidence.get(key) != value for key, value in digests.items())
+                            or quality["case_count"] != summary["candidate"]["quality_completed"]):
+                        return {"verdict": "inconclusive", "component_verdict": component,
+                                "reason": "promotion_evidence_mismatch"}
                 verdict = impact_verdict(
                     {"primary_errors": quality["primary_before"], "secondary_errors": quality["secondary_before"]},
                     {"primary_errors": quality["primary_after"], "secondary_errors": quality["secondary_after"]},
