@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { getLocale } from '../../../../lib/server-locale';
-import { translate } from '../../../../lib/locale';
+import { translator } from '../../../../lib/locale';
 import { settingsMessages } from '../../../../lib/settings-messages';
 import { SearchSchedule } from '../../../../components/search-schedule';
 import { SettingsHeader } from '../../../../components/workspace';
@@ -11,7 +11,7 @@ export default async function SchedulePage() {
     <>
       <SettingsHeader />
       <SearchSchedule />
-      <Link href="/runs">{translate(locale, settingsMessages, 'View search runs')}</Link>
+      <Link href="/runs">{translator(locale, settingsMessages)('View search runs')}</Link>
     </>
   );
 }

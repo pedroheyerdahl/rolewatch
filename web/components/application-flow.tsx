@@ -1,4 +1,5 @@
 import { statsMessages } from '../lib/stats-messages';
+import { translate } from '../lib/locale';
 import { useLocale, useT } from './locale-provider';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -43,21 +44,32 @@ const labelGap = 5;
 const flowMargin = { top: 23, right: statusLabelWidth, bottom: 23, left: 2 };
 const axisTick = { fill: 'var(--muted)', fontSize: 'var(--text-small)' };
 
-function applicationCount(t: ReturnType<typeof useT>, count: number) {
+function applicationCount(t: ReturnType<typeof useT<typeof statsMessages>>, count: number) {
   return t(count === 1 ? '{count} application' : '{count} applications', { count });
 }
 
 function ApplicationSankey({ report }: { report: ApplicationReport }) {
   const t = useT(statsMessages);
+  const locale = useLocale();
   const [selected, setSelected] = useState<number | null>(null);
+  // Stage and outcome names come from the server report.
   const stages = report.flow.map(({ stage, counts }) => ({
-    name: t(stage),
+    name: translate(locale, statsMessages, stage),
     counts,
     count: counts.reduce((total, count) => total + count, 0),
     fill: stageColor,
   }));
   const outcomes = report.outcomes.flatMap(({ label, count }, outcomeIndex) =>
-    count ? [{ name: t(label), count, fill: outcomeColors[outcomeIndex], outcomeIndex }] : [],
+    count
+      ? [
+          {
+            name: translate(locale, statsMessages, label),
+            count,
+            fill: outcomeColors[outcomeIndex],
+            outcomeIndex,
+          },
+        ]
+      : [],
   );
   const detail = outcomes.find(({ outcomeIndex }) => outcomeIndex === selected);
   const active = detail?.outcomeIndex;

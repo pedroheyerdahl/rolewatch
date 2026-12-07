@@ -144,7 +144,7 @@ export function AccountMenu({
         aria-label={account ? t('{name}, account menu', { name: account.name }) : t('Account menu')}
       >
         {avatar}
-        <span className="account-trigger-name">{t(label)}</span>
+        <span className="account-trigger-name">{label}</span>
         <span className="account-trigger-chevron">
           <WorkspaceIcon name="chevronDown" />
         </span>

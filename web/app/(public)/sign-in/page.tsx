@@ -1,5 +1,5 @@
 import { LanguagePicker } from '../../../components/locale-provider';
-import { translate } from '../../../lib/locale';
+import { translator } from '../../../lib/locale';
 import { getLocale } from '../../../lib/server-locale';
 import { publicMessages } from '../public-messages';
 import { randomInt } from 'node:crypto';
@@ -71,7 +71,7 @@ export async function generateMetadata({ searchParams }: EntryPageProps): Promis
       : 'Sign in';
   const locale = await getLocale();
   return {
-    title: `${translate(locale, publicMessages, title)} | Rolewatch`,
+    title: `${translator(locale, publicMessages)(title)} | Rolewatch`,
     robots: { index: false },
   };
 }
@@ -79,8 +79,7 @@ export async function generateMetadata({ searchParams }: EntryPageProps): Promis
 export default async function SignIn({ searchParams }: EntryPageProps) {
   if (!pilotEnabled()) notFound();
   const locale = await getLocale();
-  const t = (text: string, values?: Record<string, string>) =>
-    translate(locale, publicMessages, text, values);
+  const t = translator(locale, publicMessages);
   const query = await searchParams;
   const { problem, request, mode, verify, utm_source: source, [signupEntryParam]: entry } = query;
   const open = openSignupEnabled();

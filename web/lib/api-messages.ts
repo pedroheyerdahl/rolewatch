@@ -170,4 +170,28 @@ export const apiMessages = {
     'Salve o arquivo TXT com codificação UTF-8 e envie novamente.',
     'Guarda el archivo TXT con codificación UTF-8 y vuelve a subirlo.',
   ],
+  'An invitation is required to use Rolewatch': [
+    'É preciso um convite para usar o Rolewatch',
+    'Necesitas una invitación para usar Rolewatch',
+  ],
+  'Finish signing up on Rolewatch': [
+    'Conclua seu cadastro no Rolewatch',
+    'Termina de registrarte en Rolewatch',
+  ],
+  'Sign-in verification is unavailable': [
+    'A verificação de login está indisponível',
+    'La verificación del inicio de sesión no está disponible',
+  ],
+  'The Rolewatch pilot is full': [
+    'O piloto do Rolewatch está lotado',
+    'El piloto de Rolewatch está completo',
+  ],
+  'Choose your country of residence in Search preferences.': [
+    'Escolha seu país de residência em Preferências de busca.',
+    'Elige tu país de residencia en Preferencias de búsqueda.',
+  ],
+  'Add the work you want in Search preferences.': [
+    'Adicione o trabalho que você procura em Preferências de busca.',
+    'Añade el trabajo que buscas en Preferencias de búsqueda.',
+  ],
 } as const satisfies Messages;

@@ -1,12 +1,13 @@
-import { useT } from './locale-provider';
+import { useLocale, useT } from './locale-provider';
+import { translate } from '../lib/locale';
 import { apiMessages } from '../lib/api-messages';
 import { settingsMessages } from '../lib/settings-messages';
 import type { ReactNode } from 'react';
 import { WorkspaceIcon } from './workspace-icon';
 
+/** API errors are known only at runtime, so an unlisted one stays in English. */
 export function ApiErrorText({ message }: { message: string }) {
-  const t = useT(apiMessages);
-  return t(message);
+  return translate(useLocale(), apiMessages, message);
 }
 
 export function RetryAlert({

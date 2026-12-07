@@ -16,7 +16,7 @@ export const JOB_VIEWS = {
 
 type NavigationItem = {
   href: string;
-  label: string;
+  label: keyof typeof workspaceMessages;
   icon: ComponentProps<typeof WorkspaceIcon>['name'];
   current: boolean;
   count?: number;

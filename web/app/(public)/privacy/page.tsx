@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { translate } from '../../../lib/locale';
+import { translator } from '../../../lib/locale';
 import { publicMessages } from '../public-messages';
 import { getLocale } from '../../../lib/server-locale';
 import { PublicInfo } from '../public-info';
@@ -8,7 +8,7 @@ import { PublicInfo } from '../public-info';
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale();
   return {
-    title: `${translate(locale, publicMessages, 'Privacy')} | Rolewatch`,
+    title: `${translator(locale, publicMessages)('Privacy')} | Rolewatch`,
     description: {
       en: 'How Rolewatch uses your résumé, profile, and job search information.',
       'pt-BR': 'Como o Rolewatch usa seu currículo, perfil e informações de busca de emprego.',
@@ -92,7 +92,7 @@ export default async function Privacy() {
   }[locale];
   return (
     <PublicInfo>
-      <h1>{translate(locale, publicMessages, 'Privacy')}</h1>
+      <h1>{translator(locale, publicMessages)('Privacy')}</h1>
       <p>{c.intro}</p>
       <section aria-labelledby="privacy-analytics">
         <h2 id="privacy-analytics">{c.analytics}</h2>

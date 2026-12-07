@@ -26,7 +26,7 @@ const fitLabels = {
   documented: 'Documented',
   partial: 'Partial evidence',
   missing: 'Not in profile',
-};
+} as const;
 type Skill = {
   id: string;
   name: string;
@@ -104,7 +104,7 @@ function Skills({
   error,
 }: {
   report: SkillReport;
-  runningPeriodLabel: string | undefined;
+  runningPeriodLabel: Period['label'] | undefined;
   progress: number;
   onAnalyze: () => void;
   error: Error | null;

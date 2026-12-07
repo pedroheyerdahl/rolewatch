@@ -1,6 +1,7 @@
 'use client';
 
 import { adminMessages } from '../lib/admin-messages';
+import { translate } from '../lib/locale';
 import { useLocale, useT } from './locale-provider';
 
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -61,7 +62,7 @@ const inviteMessages = {
   already_joined: '{name} already has access.',
   already_used: '{name} has an invitation that was already used.',
   blocked: '{name} has a blocked workspace. Unblock it to restore access.',
-};
+} as const;
 
 function InviteUser({
   initialEmail,
@@ -654,7 +655,7 @@ export function PilotAdmin() {
               {emailInvite.error && (
                 <p className="error" role="alert">
                   <ApiErrorText
-                    message={t(emailInvite.error.message, {
+                    message={translate(locale, adminMessages, emailInvite.error.message, {
                       email: emailInvite.variables?.email ?? '',
                     })}
                   />

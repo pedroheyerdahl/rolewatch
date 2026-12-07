@@ -156,3 +156,5 @@ export const publicMessages = {
     'Ese código es incorrecto o ha caducado.',
   ],
 } as const;
+
+export type PublicMessage = keyof typeof publicMessages;

@@ -14,6 +14,7 @@ export function localeCookieHeader(locale: Locale, secure: boolean) {
   return `${localeCookie}=${locale}; Path=/; Max-Age=${lifetime}; SameSite=Lax${secure ? '; Secure' : ''}`;
 }
 
+/** Text known only at runtime, such as an API error, falls back to English when it has no entry. */
 export function translate(
   locale: Locale,
   messages: Messages,
@@ -27,4 +28,10 @@ export function translate(
         Object.hasOwn(values, key) ? String(values[key]) : placeholder,
       )
     : message;
+}
+
+/** Fixed text must have an entry: the build fails on English text missing from `messages`. */
+export function translator<M extends Messages>(locale: Locale, messages: M) {
+  return (english: keyof M & string, values?: MessageValues) =>
+    translate(locale, messages, english, values);
 }

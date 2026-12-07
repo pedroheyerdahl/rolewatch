@@ -5,10 +5,9 @@ import { createContext, useContext, useId, type ReactNode } from 'react';
 import {
   localeCookieHeader,
   readLocale,
-  translate,
+  translator,
   type Locale,
   type Messages,
-  type MessageValues,
 } from '../lib/locale';
 
 const LocaleContext = createContext<Locale>('en');
@@ -21,9 +20,8 @@ export function useLocale() {
   return useContext(LocaleContext);
 }
 
-export function useT(messages: Messages) {
-  const locale = useLocale();
-  return (english: string, values?: MessageValues) => translate(locale, messages, english, values);
+export function useT<M extends Messages>(messages: M) {
+  return translator(useLocale(), messages);
 }
 
 const pickerMessages = {

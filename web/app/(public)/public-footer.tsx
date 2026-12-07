@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { translate } from '../../lib/locale';
+import { translator } from '../../lib/locale';
 import { publicMessages } from './public-messages';
 import {
   guidesPath,
@@ -11,7 +11,7 @@ import {
 export const rolewatchRepository = 'https://github.com/pedroheyerdahl/rolewatch';
 
 export function PublicFooter({ source, locale }: { source?: string; locale: LandingLocale }) {
-  const t = (text: string) => translate(locale, publicMessages, text);
+  const t = translator(locale, publicMessages);
   return (
     <footer className="public-footer">
       <Link className="footer-wordmark" href={withInviteSource(landingPaths[locale], source)}>

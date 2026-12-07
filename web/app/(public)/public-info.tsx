@@ -2,7 +2,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { landingPaths, withInviteSource } from '../../lib/public-site';
 import { LanguagePicker } from '../../components/locale-provider';
-import { translate, type Locale } from '../../lib/locale';
+import { translator, type Locale } from '../../lib/locale';
 import { getLocale } from '../../lib/server-locale';
 import { publicMessages } from './public-messages';
 import { PublicFooter } from './public-footer';
@@ -17,7 +17,7 @@ export async function PublicInfo({
   guideLocale?: Locale;
 }) {
   const locale = guideLocale ?? (await getLocale());
-  const t = (text: string) => translate(locale, publicMessages, text);
+  const t = translator(locale, publicMessages);
   return (
     <div className="public-shell public-info">
       <a className="skip-link" href="#public-content">

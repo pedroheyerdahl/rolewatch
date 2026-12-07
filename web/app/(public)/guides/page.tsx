@@ -3,14 +3,14 @@ import Link from 'next/link';
 import { readGuideTopics } from '../../../lib/guides';
 import { guidesPath, inviteSource, withInviteSource } from '../../../lib/public-site';
 import { getLocale } from '../../../lib/server-locale';
-import { translate } from '../../../lib/locale';
+import { translator } from '../../../lib/locale';
 import { publicMessages } from '../public-messages';
 import { PublicInfo } from '../public-info';
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale();
   return {
-    title: `${translate(locale, publicMessages, 'Guides')} | Rolewatch`,
+    title: `${translator(locale, publicMessages)('Guides')} | Rolewatch`,
     description: {
       en: 'Practical guides for finding jobs you can do from where you live.',
       'pt-BR': 'Guias práticos para encontrar vagas que você pode fazer de onde mora.',
@@ -33,7 +33,7 @@ export default async function GuidesIndex({
 
   return (
     <PublicInfo source={source}>
-      <h1>{translate(locale, publicMessages, 'Guides')}</h1>
+      <h1>{translator(locale, publicMessages)('Guides')}</h1>
       {editions.map((edition) => (
         <section key={edition.slug} aria-labelledby={edition.slug}>
           <h2 id={edition.slug} lang={edition.language}>

@@ -1,4 +1,4 @@
-import { translate } from '../../../lib/locale';
+import { translator } from '../../../lib/locale';
 import { getLocale } from '../../../lib/server-locale';
 import { workspaceMessages } from '../../../lib/workspace-messages';
 import { notFound } from 'next/navigation';
@@ -15,13 +15,12 @@ export default async function AdminPage() {
     <PilotAdmin />
   ) : (
     <div className="panel">
-      <h1>{translate(locale, workspaceMessages, 'Admin')}</h1>
+      <h1>{translator(locale, workspaceMessages)('Admin')}</h1>
       <p>
-        {translate(
+        {translator(
           locale,
           workspaceMessages,
-          'This page is only available to the Rolewatch admin.',
-        )}
+        )('This page is only available to the Rolewatch admin.')}
       </p>
     </div>
   );

@@ -1,8 +1,11 @@
+import { translate } from '../lib/locale';
 import { runsMessages } from '../lib/runs-messages';
 import { useLocale, useT } from './locale-provider';
 import { useState } from 'react';
 import { RUN_PHASES, waitsForScreeningBudget, type SearchRunAction } from '../lib/run-state';
 import type { Run, ScreeningBudgetReason } from '../lib/types';
+
+type RunsMessage = keyof typeof runsMessages;
 import { WorkspaceIcon } from './workspace-icon';
 import Link from 'next/link';
 
@@ -12,7 +15,7 @@ const sourceFailureLabels = {
   unavailable: 'No longer available',
   temporarily_unavailable: 'Temporarily unavailable',
   failed: 'Failed',
-};
+} as const;
 
 const billingLabels = {
   exa_billing: 'Exa billing needs attention',
@@ -28,7 +31,7 @@ const budgetLabels = {
   shared_jev: 'Shared Jev limit reached',
   run_rechecks: 'Daily recheck limit reached for this run',
   unknown: 'Daily limit reached',
-} satisfies Record<ScreeningBudgetReason, string>;
+} as const satisfies Record<ScreeningBudgetReason, string>;
 
 function isBudgetReason(category: string): category is ScreeningBudgetReason {
   return Object.hasOwn(budgetLabels, category);
@@ -81,7 +84,7 @@ export function RunProgress({
       : budgetLabels[budgetReasons[0] ?? 'unknown'];
   const phase =
     run.phase === 'screening' && waitsForScreeningBudget(run) ? 'budget-wait' : run.phase;
-  let phaseLabel = phase === 'budget-wait' ? budgetLabel : RUN_PHASES[phase];
+  let phaseLabel: RunsMessage = phase === 'budget-wait' ? budgetLabel : RUN_PHASES[phase];
   if (run.screening_billing_blocked) phaseLabel = 'Screening blocked';
   if (rescreen && run.phase === 'collecting') phaseLabel = 'Preparing inbox update';
   if (rescreen && run.phase === 'error') phaseLabel = 'Inbox update failed';
@@ -91,10 +94,12 @@ export function RunProgress({
   }
   const processed = run.new_versions - run.pending_assessments;
   const timestamp = run.finished_at ?? run.created_at;
-  const failures = new Map<string, number>();
-  const notices = new Set<string>();
+  const failures = new Map<RunsMessage, number>();
+  const notices = new Set<RunsMessage>();
   const screeningBilling = run.error === 'jev_billing' ? 'jev_billing' : 'openai_billing';
-  if (run.phase === 'cancelled' && run.error) notices.add(run.error);
+  // A cancelled run's reason comes from the server.
+  const cancelReason =
+    run.phase === 'cancelled' && run.error ? translate(locale, runsMessages, run.error) : undefined;
   if (run.screening_billing_blocked) notices.add(billingLabels[screeningBilling]);
   let hasSourceBilling = false;
   let hasAssessmentBilling = false;
@@ -147,9 +152,11 @@ export function RunProgress({
                   ? t('Inbox update')
                   : t('Background update')}
             </span>
-            {notices.size > 0 && (
+            {(cancelReason || notices.size > 0) && (
               <span className="run-kind" role="status">
-                {[...notices].map((notice) => t(notice)).join(' · ')}
+                {[cancelReason, ...[...notices].map((notice) => t(notice))]
+                  .filter(Boolean)
+                  .join(' · ')}
               </span>
             )}
           </span>

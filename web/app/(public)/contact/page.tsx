@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { translate } from '../../../lib/locale';
+import { translator } from '../../../lib/locale';
 import { publicMessages } from '../public-messages';
 import { getLocale } from '../../../lib/server-locale';
 import { rolewatchRepository } from '../public-footer';
@@ -8,7 +8,7 @@ import { PublicInfo } from '../public-info';
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale();
   return {
-    title: `${translate(locale, publicMessages, 'Contact')} | Rolewatch`,
+    title: `${translator(locale, publicMessages)('Contact')} | Rolewatch`,
     description: {
       en: 'Get in touch with Rolewatch about your account, privacy, or feedback.',
       'pt-BR': 'Entre em contato com o Rolewatch sobre sua conta, privacidade ou sugestões.',
@@ -47,7 +47,7 @@ export default async function Contact() {
   }[locale];
   return (
     <PublicInfo>
-      <h1>{translate(locale, publicMessages, 'Contact')}</h1>
+      <h1>{translator(locale, publicMessages)('Contact')}</h1>
       <section aria-labelledby="contact-private">
         <h2 id="contact-private">{accountHeading}</h2>
         <p>
