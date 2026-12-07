@@ -37,6 +37,12 @@ def test_source_validation_returns_canonical_exact_route():
     ("lever", "https://api.lever.co/v1/postings/acme"),
     ("greenhouse", "https://evil.example/v1/boards/acme/jobs"),
     ("codelitt", "https://hirelitt.codelitt.dev/other"),
+    ("recruitee", "https://acme.recruitee.com.evil.example/api/offers"),
+    ("personio", "https://acme.jobs.personio.net/xml"),
+    ("pinpoint", "https://acme.pinpointhq.com/postings"),
+    ("bamboohr", "https://acme.bamboohr.com/careers/1"),
+    ("rippling", "https://ats.rippling.com/acme/jobs"),
+    ("rippling", "https://api.rippling.com/platform/api/ats/v1/board/../jobs"),
 ])
 def test_source_validation_rejects_unsafe_or_invalid_routes(kind, url):
     with pytest.raises(ValueError):
