@@ -618,6 +618,27 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
         assert len(screened) == (4 if engine == "jev" else 3)
 
 
+def test_luna_releases_only_jev_provider_waits(workspace_database, monkeypatch):
+    postings = [job for job in screening_postings() if job["key"] in ("agent", "data", "modest")]
+    with screening_replay(monkeypatch, postings) as (client, pool):
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        assert process_next(pool)
+        with store.db() as conn:
+            for key, reason in zip(("agent", "data", "modest"), ("account_jev", "shared_jev", "shared_openai")):
+                conn.execute("""UPDATE assessments SET retry_at=now()+interval '1 hour',budget_deferred=true,error=%s
+                                WHERE input#>>'{posting,key}'=%s""", (reason, key))
+        monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev")
+        worker.maintenance_tick()
+        assert not process_next(pool)
+
+        monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "luna")
+        worker.maintenance_tick()
+        assert process_next(pool)
+        run, = client.get("/api/runs").json()
+        assert run["screening_budget_deferred"] == 1
+        assert run["screening_budget_reasons"] == ["shared_openai"]
+
+
 def test_interrupted_followup_restarts_the_assessment(workspace_database, monkeypatch):
     posting = next(job for job in screening_postings() if job["key"] == "agent")
     with screening_replay(monkeypatch, [posting]) as (client, pool):

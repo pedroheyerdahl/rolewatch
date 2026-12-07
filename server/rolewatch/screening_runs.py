@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from openai import APIStatusError
 from psycopg.types.json import Jsonb
 
-from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject
+from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject, screening_engine
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, NOT_BLOCKED, OPEN, QUESTION_FACT_ID
 from .source_http import retry_after_seconds
@@ -246,20 +246,24 @@ def _screening_limits():
             "admin_limit": max(DAILY_SCREENING_CALLS, admin_screening_call_limit() or 0)}
 
 
-def release_screening_allowance(conn):
+def release_screening_deferrals(conn):
+    inactive_provider_reasons = ["account_jev", "shared_jev"] if screening_engine() == "luna" else []
     conn.execute(f"""
         WITH ready AS (
             SELECT a.workspace_id,a.version FROM assessments a
             JOIN rolewatch_control.workspaces w ON w.id=a.workspace_id
             WHERE w.blocked_at IS NULL AND a.state='queued' AND a.budget_deferred
-              AND a.retry_at>now() AND a.error=%(deferred_reason)s
-              AND COALESCE((SELECT used FROM screening_usage s WHERE s.workspace_id=w.id AND s.day={SCREENING_DAY}),0)
-                  < {SCREENING_CALL_LIMIT}
+              AND a.retry_at>now()
+              AND (a.error=ANY(%(inactive_provider_reasons)s) OR (
+                  a.error=%(deferred_reason)s
+                  AND COALESCE((SELECT used FROM screening_usage s WHERE s.workspace_id=w.id AND s.day={SCREENING_DAY}),0)
+                      < {SCREENING_CALL_LIMIT}
+              ))
             FOR UPDATE OF a SKIP LOCKED
         )
         UPDATE assessments a SET retry_at=NULL,budget_deferred=false,error=NULL
         FROM ready r WHERE (a.workspace_id,a.version)=(r.workspace_id,r.version)
-    """, _screening_limits() | {"deferred_reason": ACCOUNT_SCREENING})
+    """, _screening_limits() | {"deferred_reason": ACCOUNT_SCREENING, "inactive_provider_reasons": inactive_provider_reasons})
 
 
 def screening_call_limit(conn) -> int:

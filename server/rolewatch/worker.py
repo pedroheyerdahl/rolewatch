@@ -456,7 +456,7 @@ def maintenance_tick():
                 event("worker_recovered", recovered_assessments=count)
 
     with db(control=True) as conn:
-        screening_runs.release_screening_allowance(conn)
+        screening_runs.release_screening_deferrals(conn)
         heartbeats = conn.execute("""
             WITH due AS (
                 SELECT id FROM rolewatch_control.workspaces WHERE blocked_at IS NULL

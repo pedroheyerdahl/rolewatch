@@ -164,7 +164,9 @@ and worker enables an early screening pass. Retained openings continue through
 Luna for fit, recommendations, profile questions, and eligibility research.
 The worker needs both `OPENAI_API_KEY` and `AI_GATEWAY_API_KEY`. Hosted uses Luna
 until the owner approves a default change. To roll back the opt-in route,
-unset the setting or set it to `luna` on both services.
+unset the setting or set it to `luna` on both services. The worker releases
+daily Jev allowance waits on its next maintenance pass. Resume any runs
+paused for Jev billing from **Search runs**.
 
 After a daily limit blocks Luna, the retained Jev result stays visible while
 screening waits for the next UTC day. A lifetime limit leaves the Jev result
