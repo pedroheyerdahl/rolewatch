@@ -217,7 +217,7 @@ def run(args, target, baseline, evidence):
         "repeat": args.repeat, "shared_replies": shared_replies, "thresholds": thresholds,
         "assembly": "current_brief" if args.current_brief else "frozen_brief",
     }
-    if header["split"] == ["traffic"]:
+    if cases and cases[0].get("traffic"):
         # Cached replies reproduce the evidence even when elapsed time and billed spend change.
         header["review_digest"] = digest({
             "workspace": str(cases[0]["workspace"]),

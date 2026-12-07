@@ -207,7 +207,7 @@ def insufficient_coverage(report):
     coverage = report["coverage"]
     comparison = report.get("comparison", {}).get("summary")
     header = report["header"]
-    if header.get("split") != ["traffic"] or header.get("mode") == "replay":
+    if not header.get("review_digest") or header.get("mode") == "replay":
         return coverage["completed"] < coverage["total"] or bool(comparison and comparison["unavailable"])
     if comparison is None:
         return (coverage["total"] - coverage["completed"]) * 10 > coverage["total"]
@@ -275,7 +275,7 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
             quality_fields = {"case_count", "primary_before", "primary_after", "secondary_before", "secondary_after"}
             if (isinstance(quality, dict) and all(type(quality.get(field)) is int and quality[field] >= 0
                                                 for field in quality_fields)):
-                if header.get("split") == ["traffic"]:
+                if header.get("review_digest"):
                     digests = {"baseline_review_digest": previous_header.get("review_digest"),
                                "candidate_review_digest": header.get("review_digest")}
                     if (any(not value or evidence.get(key) != value for key, value in digests.items())

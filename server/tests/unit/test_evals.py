@@ -539,14 +539,19 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     assert dispatched == [True]
 
 
-@pytest.mark.parametrize(("status", "unavailable", "mode", "insufficient"), [
-    ("baseline_unavailable", 1, "cache", False),
-    ("candidate_unavailable", 2, "cache", True),
-    ("input_changed", 1, "cache", True),
-    ("baseline_unavailable", 1, "replay", True),
+@pytest.mark.parametrize(("status", "unavailable", "mode", "private_sample", "insufficient"), [
+    ("baseline_unavailable", 1, "cache", True, False),
+    ("candidate_unavailable", 2, "cache", True, True),
+    ("input_changed", 1, "cache", True, True),
+    ("baseline_unavailable", 1, "replay", True, True),
+    ("baseline_unavailable", 1, "cache", False, True),
 ])
-def test_traffic_coverage_allows_only_execution_failures_up_to_ten_percent(status, unavailable, mode, insufficient):
-    report = {"header": {"split": ["traffic"], "mode": mode},
+def test_only_private_traffic_runs_allow_execution_failures_up_to_ten_percent(
+        status, unavailable, mode, private_sample, insufficient):
+    header = {"split": ["traffic"], "mode": mode}
+    if private_sample:
+        header["review_digest"] = "frozen sample"
+    report = {"header": header,
               "coverage": {"total": 10, "completed": 10},
               "comparison": {"summary": {
                   "case_count": 10, "unavailable": unavailable, "by_status": {status: unavailable},
