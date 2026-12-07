@@ -19,7 +19,7 @@ from .graph import (WORK_OPTIONS_RULES, EmployerFinding, PayFinding, PreferenceC
                     RequirementConflict, RoleLevelFinding, ScreeningFindings, WorkOption,
                     apply_primary_work, apply_screening_findings, eligibility_result, facts_gate, mentions_skill,
                     posting_sources, result, screening_call_guard, screening_context)
-from .paid_usage import check_live_provider_call, provider_observer, provider_reply
+from .paid_usage import observe_provider_call, provider_observer, provider_reply
 from .screening_facts import quoted_pay_terms
 from .source_http import build_request, read_response
 from .store import bind_workspace, db, replay_workspace_id
@@ -84,9 +84,6 @@ def evaluate(state, questions, key, *, step):
         maximum_cost = input_rate * context_tokens * max(1, len(questions)) / 1_000_000
 
     def invoke():
-        check_live_provider_call("jev")
-        if observer is not None and maximum_cost is None:
-            raise ValueError(f"No provider reservation pricing for {payload['model']}")
         request = build_request("https://ai-gateway.vercel.sh/v1/evaluate", "application/json", payload)
         request.add_unredirected_header("Authorization", f"Bearer {key}")
         if guard := screening_call_guard.get():
@@ -112,7 +109,7 @@ def evaluate(state, questions, key, *, step):
 
     if observer is None:
         return invoke()
-    reply = observer("jev", step, payload, maximum_cost, invoke)
+    reply = observe_provider_call("jev", step, payload, maximum_cost, invoke)
     if (error := reply["parsing_error"]) is not None:
         if "message" in error:
             raise ValueError(error["message"])

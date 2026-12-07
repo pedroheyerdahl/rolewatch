@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rolewatch import web_postings
+from rolewatch import config, paid_usage, web_postings
 from rolewatch.boards.common import public_url
 from rolewatch.web_postings import LivePage, Opening, Openings, PageLink, verify_pages
 
@@ -60,18 +60,26 @@ def test_page_verification_requires_literal_evidence_and_a_careers_link_path(mon
     assert found[posting_url]["description"] == page[0]
 
 
-def test_model_closure_requires_literal_quote(monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "stub")
+def test_replayed_model_closure_requires_literal_quote(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
     pages = {"https://acme.com/jobs/42": ("We have filled this position.", "Data Engineer"),
              "https://acme.com/jobs/43": ("Applications remain open.", "AI Engineer")}
-    findings = SimpleNamespace(openings=[], closures=[
-        SimpleNamespace(page=0, quote="We have filled this position."),
-        SimpleNamespace(page=1, quote="This position is closed."),
-    ])
-    monkeypatch.setattr(web_postings, "structured_model", lambda *_a: SimpleNamespace(invoke=lambda _: findings))
-    result = verify_pages({url: LivePage(url, *content) for url, content in pages.items()})
+
+    def replay(provider, step, request, _maximum, _live_call):
+        assert (provider, step) == ("openai", "page_reader")
+        assert [page["url"] for page in json.loads(request["payload"])["pages"]] == list(pages)
+        return {"parsed": {"openings": [], "closures": [
+            {"page": 0, "quote": "We have filled this position."},
+            {"page": 1, "quote": "This position is closed."},
+        ]}, "raw": None, "raw_parsed_model": False, "parsing_error": None, "raised": False}
+
+    with paid_usage.replay_provider_calls(replay, providers={"openai"}):
+        assert not config.exa_configured()
+        result = verify_pages({url: LivePage(url, *content) for url, content in pages.items()})
     assert result.postings == {}
     assert result.closures == {"https://acme.com/jobs/42": "We have filled this position."}
+    assert config.exa_configured() and not config.model_configured()
 
 
 def test_conflicting_closure_and_opening_preserves_existing_presence(monkeypatch):

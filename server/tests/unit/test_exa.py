@@ -3,7 +3,7 @@ import json
 import pytest
 
 
-from rolewatch import boards, discovery, employer, exa, exa_client, source_http
+from rolewatch import ai_steps, boards, discovery, employer, exa, exa_client, paid_usage, source_http
 
 
 @pytest.mark.parametrize(("url", "kind", "req"), [
@@ -65,7 +65,9 @@ def test_search_asks_only_for_new_verifiable_postings_and_deduplicates_aliases(m
     assert leads[0]["highlight"] == "Own context retrieval."
 
 
-def test_verified_careers_subpages_keep_employer_and_supported_ats_leads(exa_transport, monkeypatch):
+def test_verified_careers_subpages_keep_employer_and_supported_ats_leads(
+    exa_transport, monkeypatch, record_provider_replies, capsys,
+):
     monkeypatch.setenv("EXA_API_KEY", "fixture")
     exa_transport.body = json.dumps({"results": [{
         "url": "https://alpha.com/careers",
@@ -74,9 +76,22 @@ def test_verified_careers_subpages_keep_employer_and_supported_ats_leads(exa_tra
             {"url": "https://jobs.lever.co/alpha/a", "title": "Applied AI Engineer"},
             {"url": "https://unrelated.com/jobs/engineer", "title": "An unrelated opening"},
         ],
-    }]}).encode()
+    }], "costDollars": {"total": 0.006}}).encode()
 
-    leads = exa.career_subpages("https://alpha.com/careers", ["Data Engineer"], step="preferred_careers")
+    def find():
+        return exa.career_subpages("https://alpha.com/careers", ["Data Engineer"], step="preferred_careers")
+
+    with record_provider_replies() as (records, replay):
+        leads = find()
+    with monkeypatch.context() as offline:
+        offline.delenv("EXA_API_KEY")
+        with paid_usage.replay_provider_calls(replay, providers={"exa"}):
+            assert find() == leads
+    assert len(exa_transport.requests) == 1
+    maximum, reply = next(iter(records.values()))
+    assert maximum > 0 and reply["dollars"] == 0.006 and reply["latency_ms"] >= 0
+    event, = [event for event in map(json.loads, capsys.readouterr().out.splitlines()) if event.get("stage") == "exa_request"]
+    assert event["step"] == "preferred_careers"
 
     payload = json.loads(exa_transport.requests[0].data)
     assert payload["maxAgeHours"] == 6
@@ -86,6 +101,12 @@ def test_verified_careers_subpages_keep_employer_and_supported_ats_leads(exa_tra
         "https://jobs.alpha.com/jobs/engineer", "https://jobs.lever.co/alpha/a",
     ]
 
+    original = ai_steps.digests()["preferred_careers"]
+    monkeypatch.setattr(exa, "CAREER_SUBPAGE_LIMIT", 4)
+    find()
+    assert json.loads(exa_transport.requests[-1].data)["subpages"] == 4
+    assert ai_steps.digests()["preferred_careers"] != original
+
 
 def test_no_key_fails_before_network(monkeypatch, exa_transport):
     monkeypatch.delenv("EXA_API_KEY", raising=False)
@@ -94,7 +115,7 @@ def test_no_key_fails_before_network(monkeypatch, exa_transport):
     assert not exa_transport.requests
 
 
-def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch):
+def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch, record_provider_replies):
     monkeypatch.setattr(employer, "time", lambda: 0)
     company = "Research Fixture"
     url = "https://jobs.ashbyhq.com/research-fixture/123"
@@ -103,11 +124,13 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
     headquarters = "https://researchfixture.com/contact"
     remote = "https://researchfixture.com/careers"
     calls = []
+    limits = []
 
     def search(endpoint, payload, *, step):
         assert endpoint == "search"
         about_employer = "headquarters" in payload["query"]
         calls.append(about_employer)
+        limits.append(payload["numResults"])
         if len(calls) == 1:
             raise employer.exa_client.ExaError("Rate limited", stop=True)
         return {"results": [{"url": headquarters if about_employer else remote, "text": "Evidence"}]}
@@ -122,6 +145,11 @@ def test_employer_research_retries_a_failed_query_and_caches_success(monkeypatch
     assert find_sources() == ([headquarters, remote], None)
     assert find_sources() == ([headquarters, remote], None)
     assert calls == [True, False, True]
+
+    with record_provider_replies():
+        monkeypatch.setattr(employer, "RESEARCH_RESULT_LIMIT", 1)
+        assert find_sources() == ([headquarters, remote], None)
+    assert limits == [8, 8, 8, 1, 1]
 
 
 @pytest.mark.parametrize("publisher", [True, False])

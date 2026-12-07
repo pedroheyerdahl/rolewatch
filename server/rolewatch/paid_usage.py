@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import re
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -59,9 +59,17 @@ def replay_provider_calls(observer, *, providers):
         replay_providers.reset(replay_token)
 
 
-def check_live_provider_call(provider):
-    if replay_providers.get() is not None:
-        raise RuntimeError(f"Live {provider} calls are disabled during replay")
+def observe_provider_call(provider, step, request, maximum_cost, invoke):
+    context = copy_context()
+
+    def live_call():
+        if context.get(replay_providers) is not None:
+            raise RuntimeError(f"Live {provider} calls are disabled during replay")
+        if maximum_cost is None:
+            raise ValueError(f"No provider reservation pricing for {request['model']}")
+        return context.run(invoke)
+
+    return provider_observer.get()(provider, step, request, maximum_cost, live_call)
 
 
 def _openai_cost(model_name: str, usage: UsageMetadata) -> Decimal | None:
@@ -215,7 +223,7 @@ class _StructuredOpenAI:
         )
         return model.with_structured_output(self.schema, **response_options).configurable_alternatives(
             ConfigurableField(id="rolewatch_openai_request"), budgeted=budgeted,
-        ).with_config(metadata={"rolewatch_openai_model": self.name.partition(":")[2]})
+        )
 
     def invoke(self, *args, **kwargs):
         return self.runnable.invoke(*args, **kwargs)
@@ -291,22 +299,19 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
     # Text tokenizers cannot emit more body tokens than UTF-8 bytes. Allow for the schema and message framing.
     input_bound = len(prompt.encode()) + len(content.encode()) + 2 * OPENAI_SCHEMA_BYTE_LIMIT
     if isinstance(model, _StructuredOpenAI):
-        model_name = model.name.partition(":")[2]
+        priced_models = (model.name.partition(":")[2],)
         output_limit = model.output_token_limit
     else:
-        config = getattr(model, "config", None) or {}
-        model_name = config.get("metadata", {}).get("rolewatch_openai_model")
+        priced_models = OPENAI_TOKEN_RATES
         output_limit = OPENAI_OUTPUT_TOKEN_LIMIT
     upper_usage = {"input_tokens": input_bound, "output_tokens": output_limit,
                    "total_tokens": input_bound + output_limit,
                    "input_token_details": {"cache_creation": input_bound}}
-    priced_models = (model_name,) if model_name in OPENAI_TOKEN_RATES else OPENAI_TOKEN_RATES
     maximum_cost = max(_openai_cost(name, upper_usage) for name in priced_models)
     observer = provider_observer.get()
     measured = {}
 
     def invoke():
-        check_live_provider_call("openai")
         call = reserve_call("openai", maximum_cost)
         usage = UsageMetadataCallbackHandler() if call is not None or observer is not None else None
         try:
@@ -374,7 +379,7 @@ def invoke_openai(model, prompt: str, payload: str | dict, *, step):
     request = {"prompt": prompt, "payload": content, "schema": json.dumps(model.schema.model_json_schema()),
                "model": model.name, "reasoning_effort": model.reasoning_effort, "include_raw": model.include_raw,
                "timeout": model.timeout, **model.budgeted_options}
-    reply = observer("openai", step, request, maximum_cost, live_call)
+    reply = observe_provider_call("openai", step, request, maximum_cost, live_call)
     raw = AIMessage.model_validate(reply["raw"]) if reply["raw"] is not None else None
     if reply["raw_parsed_model"]:
         raw.additional_kwargs["parsed"] = model.schema.model_validate(raw.additional_kwargs["parsed"])

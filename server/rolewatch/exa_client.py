@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 from .config import exa_api_key
-from .paid_usage import PaidUsageLimit, check_live_provider_call, provider_observer, provider_reply, record_usage, reserve_call
+from .paid_usage import PaidUsageLimit, observe_provider_call, provider_observer, provider_reply, record_usage, reserve_call
 from .source_http import ResponseTooLarge, read_response
 from .telemetry import stage, event
 from .boards.common import host_of, public_url
@@ -46,7 +46,6 @@ def post(endpoint, payload, error_type=ExaError, *, step):
     observer = provider_observer.get()
 
     def invoke():
-        check_live_provider_call("exa")
         key = exa_api_key()
         if not key:
             raise error_type("Set EXA_API_KEY in .env and recreate the worker.", stop=True)
@@ -77,7 +76,7 @@ def post(endpoint, payload, error_type=ExaError, *, step):
 
     if observer is None:
         return invoke()
-    reply = observer("exa", step, {"endpoint": endpoint, "payload": payload}, maximum_cost, invoke)
+    reply = observe_provider_call("exa", step, {"endpoint": endpoint, "payload": payload}, maximum_cost, invoke)
     if reply["parsing_error"] is not None:
         raise error_type(reply["parsing_error"])
     return reply["parsed"]

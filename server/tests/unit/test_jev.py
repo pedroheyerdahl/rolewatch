@@ -1,9 +1,10 @@
 import json
+from decimal import Decimal
 from urllib.error import HTTPError
 
 import pytest
 
-from rolewatch import jev, worker
+from rolewatch import jev, paid_usage, worker
 
 
 def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):
@@ -24,7 +25,7 @@ def test_shadow_takes_a_bounded_sample_across_the_entire_batch(monkeypatch):
     assert sample["brief"] == brief
 
 @pytest.mark.parametrize("failure", [None, "http", "invalid_probability"])
-def test_jev_compares_the_saved_sample_in_one_request(monkeypatch, failure):
+def test_jev_compares_the_saved_sample_in_one_request(monkeypatch, failure, record_provider_replies):
     brief = {"titles": ["AI Engineer"], "skills": ["LLM agents"], "avoid": ["Sales"]}
     titles = ["Account Executive", "Applied AI Engineer", "Senior Specialist"]
     sample = {"brief": brief, "decisions": dict(zip(titles, [True, False, False])), "total": 128}
@@ -48,10 +49,22 @@ def test_jev_compares_the_saved_sample_in_one_request(monkeypatch, failure):
                 "target_work": 0.95, "different_work": 0.03, "ambiguous": 0.02}},
             "title_2": {"choice": "ambiguous", "probabilities": {
                 "target_work": 0.05, "different_work": 0.10, "ambiguous": 0.85}},
-        }})
+        }, "usage": {"inputTokens": 17, "outputTokens": 0}, "providerMetadata": {"gateway": {"cost": "0.0001"}}})
 
     monkeypatch.setattr(jev, "read_response", respond)
-    report = jev.compare_title_triage(sample, "fixture")
+    if failure:
+        report = jev.compare_title_triage(sample, "fixture")
+    else:
+        with record_provider_replies() as (records, replay):
+            report = jev.compare_title_triage(sample, "fixture")
+        with paid_usage.replay_provider_calls(replay, providers={"jev"}):
+            replayed = jev.compare_title_triage(sample, "")
+        assert {k: v for k, v in replayed.items() if k != "duration_ms"} == {
+            k: v for k, v in report.items() if k != "duration_ms"}
+        maximum, reply = next(iter(records.values()))
+        assert maximum == Decimal("0.004128768")
+        assert (reply["input_tokens"], reply["output_tokens"], reply["dollars"]) == (17, 0, 0.0001)
+        assert reply["latency_ms"] >= 0
 
     assert requests == [{"search_brief": brief, "titles": {str(i): title for i, title in enumerate(titles)}}]
     assert (report["titles"], report["sampled"]) == (128, 3)
@@ -62,6 +75,13 @@ def test_jev_compares_the_saved_sample_in_one_request(monkeypatch, failure):
         assert report["scored"] == 3
         assert report["jev_excluded"] == report["current_excluded"] == 1
         assert report["current_only"] == report["jev_only"] == []
+
+
+def test_observed_jev_blocks_unpriced_models(monkeypatch, record_provider_replies):
+    monkeypatch.setattr(jev, "MODEL", "typesafe-ai/unpriced")
+    monkeypatch.setattr(jev, "read_response", lambda *_: pytest.fail("Dispatched an unpriced request"))
+    with record_provider_replies(), pytest.raises(ValueError, match="reservation pricing"):
+        jev.evaluate({}, {"match": {"type": "boolean"}}, "fixture", step="jev_title_choice")
 
 
 def test_description_replay_reviews_disagreements_and_uncertain_keeps(monkeypatch):
