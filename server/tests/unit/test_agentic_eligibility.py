@@ -138,46 +138,49 @@ def test_structured_job_facts_keep_worksites_and_applicant_locations_separate():
     assert "provider payload" not in str(source)
 
 
-@pytest.mark.parametrize(("workplace", "applicants", "location", "expected"), [
-    (None, [{"country": "US", "label": "United States"}], None, "excluded"),
-    ("remote", [{"country": "United States"}], None, "excluded"),
-    (None, [{"country": "US"}, {"country": "BR"}], None, "strong"),
-    (None, [{"country": "US"}, {"region": "Latin America"}], None, "strong"),
-    ("hybrid", [{"country": "US"}], None, "strong"),
-    (None, [], "Remote US", "excluded"),
-    (None, [], "United States, Remote", "excluded"),
-    (None, [], "Remote US | Brazil (Remote)", "strong"),
-    (None, [], "Remote/Boston/San Francisco | San Francisco, United States", "strong"),
+@pytest.mark.parametrize(("workplace", "applicants", "expected"), [
+    (None, [{"country": "US", "label": "United States"}], "excluded"),
+    ("remote", [{"country": "United States"}], "excluded"),
+    (None, [{"country": "US"}, {"country": "BR"}], "strong"),
+    (None, [{"country": "US"}, {"region": "Latin America"}], "strong"),
+    ("hybrid", [{"country": "US"}], "strong"),
 ])
-def test_structured_applicant_countries_decide_remote_eligibility(workplace, applicants, location, expected):
+def test_structured_applicant_countries_decide_remote_eligibility(workplace, applicants, expected):
     posting = {"url": "https://jobs.example.com/a", "workplace": workplace, "description": "Build data systems.",
-               "location": location,
                "source_facts": {"applicant_locations": [{"value": value, "source": "applicantLocationRequirements"}
                                                         for value in applicants]}}
     decision = eligibility_result(result("strong", "Owns the production data platform."), assessment("unknown", None),
                                   {"residence": "BR"}, graph.posting_sources(posting), posting["description"])
     assert decision["outcome"] == expected
     if expected == "excluded":
-        assert decision["evidence"][0]["quote"] == (location or applicants[0].get("label", applicants[0]["country"]))
+        assert decision["evidence"][0]["quote"] == applicants[0].get("label", applicants[0]["country"])
 
 
-@pytest.mark.parametrize(("quote", "place", "expected"), [
-    ("Remote US", "US", "excluded"),
-    ("We are a remote-first company.", None, "excluded"),
-    ("This opening can be worked remotely from Brazil.", "Brazil", "eligible"),
+@pytest.mark.parametrize(("location", "quote", "place", "expected"), [
+    ("Remote US", "Remote US", "US", "excluded"),
+    ("Remote US", "We are a remote-first company.", None, "excluded"),
+    ("Remote US", "This opening can be worked remotely from Brazil.", "Brazil", "eligible"),
+    ("United States, Remote", None, None, "excluded"),
+    ("Remote US | Brazil (Remote)", None, None, "unknown"),
+    ("Remote/Boston/San Francisco | San Francisco, United States", None, None, "unknown"),
 ])
-def test_only_an_advertised_remote_option_can_override_an_explicit_country(quote, place, expected):
-    posting = {"url": "https://jobs.example.com/a", "location": "Remote US",
-               "description": quote}
+def test_advertised_remote_countries_are_grounded_in_the_opening(location, quote, place, expected):
+    posting = {"url": "https://jobs.example.com/a", "location": location, "description": quote or ""}
     finding = assessment(remote_quote=quote)
-    finding.work_options[0].arrangement = "remote"
+    if quote:
+        finding.work_options[0].arrangement = "remote"
     if place:
         finding.work_location = graph.WorkLocationFinding(arrangement="remote", places=[place], quote=quote, source=0)
+    if expected == "eligible":
+        finding.work_options.insert(0, graph.WorkOption(
+            arrangement="remote", status="eligible", quote="Remote US", source=0,
+        ))
     decision = eligibility_result(result("strong", "Matches the role."), finding,
                                   {"residence": "BR", "work_arrangements": ["remote"]},
                                   graph.posting_sources(posting), posting["description"])
     assert decision["location_scope"] == expected
-    assert decision["remote_evidence"]["quote"] == (quote if expected == "eligible" else "Remote US")
+    evidence = decision.get("remote_evidence")
+    assert (evidence and evidence["quote"]) == {"eligible": quote, "excluded": location}.get(expected)
 
 
 @pytest.mark.parametrize(("board", "mode", "locations", "quote", "arrangement", "expected"), [
@@ -300,12 +303,15 @@ def test_full_screening_checks_advertised_work_arrangement(
         assert decision["remote_evidence"]["quote"] == (f"{location}\n{mode}" if mode else location)
 
 
-@pytest.mark.parametrize("proof", ["posting", "research", "missing", "source_error", "model_error"])
+@pytest.mark.parametrize("proof", ["posting", "research", "structured_country", "missing", "source_error", "model_error"])
 def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, proof):
     quote = "For this opening, you can do the job from your home in Pelotas."
     posting = {**screening_postings()[0], "location": "Bengaluru",
                "description": quote if proof == "posting" else "Build production agents."}
     source = {"url": "https://northstarai.com/careers/remote-terms", "text": quote}
+    if proof == "structured_country":
+        quote = "Hires remotely in\nUnited States"
+        source.update(text=quote, source_facts={"applicant_locations": [{"value": {"country": "US", "label": quote}}]})
     initial = assessment(remote_quote=quote) if proof == "posting" else assessment("unknown", None)
     followup = assessment(remote_quote=quote).model_dump() if proof == "research" else initial.model_dump()
     if proof == "research":
@@ -327,7 +333,7 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
         {"input": {"posting": posting, "profile": DEMO_PROFILE, "mode": "model"}},
     )
     assert output.get("model_calls", 0) == int(proof in ("research", "missing"))
-    assert output["result"]["outcome"] == "strong"
+    assert output["result"]["outcome"] == ("excluded" if proof == "structured_country" else "strong")
     issues = {"source_error": "employer_research_unavailable", "model_error": "eligibility_followup_unavailable"}
     assert output.get("screening_issues", []) == ([issues[proof]] if proof in issues else [])
     if proof in ("missing", "source_error", "model_error"):

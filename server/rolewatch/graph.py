@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from .boards import ats_lead
 from .boards.feeds import UNPLACED_LOCATION
 from .config import OPENAI_MODEL, exa_configured, jev_api_key, screening_engine
-from .countries import COUNTRIES
+from .countries import COUNTRIES, country_code
 from .criteria import (BELOW_MINIMUM_REASON, PRIMARY_WORK_RULES, TITLE_REVIEW_RULES, WORK_ARRANGEMENTS, RoleLevel, Term,
                        WorkArrangement, allowed_work_arrangements, criteria_from, employer_countries,
                        quoted_pay_below_minimum, stage_brief)
@@ -367,39 +367,38 @@ def remote_only_arrangement(criteria, source):
     return {"quote": quote, "fact_ids": [], "source_url": source["url"]}, bool(labels & REMOTE_LOCATION_LABELS)
 
 
-COUNTRY_CODES_BY_NAME = {name.casefold(): code for code, name in COUNTRIES["names"].items()}
 REMOTE_COUNTRY_LABEL = re.compile(r"remote[\s,:()-]+(.+?)\)?|(.+?)[\s,:()-]+remote\)?", re.I)
 
 
-def applicant_country_code(value):
-    if not isinstance(value, str):
-        return None
-    value = value.strip()
-    if value in COUNTRIES["names"]:
-        return value
-    return {"us": "US", "usa": "US", "uk": "GB"}.get(
-        value.casefold().replace(".", ""), COUNTRY_CODES_BY_NAME.get(value.casefold()),
-    )
-
-
-def applicant_country_conflict(source, residence):
-    """Cite applicant countries when every advertised remote option names a country."""
+def applicant_countries(source):
     facts = source.get("source_facts", {})
     if source.get("workplace") in ("hybrid", "onsite") or any(
             row["value"] in ("hybrid", "onsite") for row in facts.get("workplace", ())):
-        return None  # Applicant locations govern remote work; office roles are judged by their worksite.
+        return (), None
     rows = facts.get("applicant_locations", [])
     if rows:
         values = [row["value"] if isinstance(row["value"], dict) else {} for row in rows]
-        countries = [applicant_country_code(value.get("country")) for value in values]
+        countries = [country_code(value.get("country")) for value in values]
         quote = values[0].get("label") or values[0].get("country")
     else:
         quote = source.get("advertised_location") or ""
         labels = [REMOTE_COUNTRY_LABEL.fullmatch(label.strip()) for label in quote.split("|")]
-        countries = [applicant_country_code(match[1] or match[2]) if match else None for match in labels]
-    if not residence or not all(countries) or residence in countries:
+        countries = [country_code(match[1] or match[2]) if match else None for match in labels]
+    return (countries, quote) if all(countries) else ((), None)
+
+
+def applicant_country_conflict(sources, residence):
+    """Cite a complete country restriction unless a verified listing covers the candidate."""
+    if not residence:
         return None
-    return {"quote": quote, "fact_ids": [], "source_url": source["url"]}
+    proof = None
+    for source in sources:
+        countries, quote = applicant_countries(source)
+        if residence in countries:
+            return None
+        if countries and proof is None:
+            proof = {"quote": quote, "fact_ids": [], "source_url": source["url"]}
+    return proof
 
 
 def eligibility_result(card, eligibility, criteria, sources, description, *,
@@ -421,20 +420,22 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     universal_exclusion = next((proof for option, proof in options if option.status == "excluded"
                                 and (not alternative_offered if cites_remote_posting_locations(option, sources[0])
                                      else option.arrangement is None)), None)
-    structured_exclusion = None if alternative_offered else applicant_country_conflict(sources[0], residence)
-    eligible = next((proof for option, proof in eligible_options if option.status == "eligible"), None)
+    structured_exclusion = None if alternative_offered else applicant_country_conflict(sources, residence)
     work_location = grounded_work_location(eligibility.work_location, sources)
-    confirmed_alternative = (eligible and work_location and work_location["arrangement"] == "remote"
-                             and work_location["evidence"] == eligible
-                             and any(place == "Anywhere" or applicant_country_code(place) == residence
-                                     for place in work_location["places"]))
+    eligible = [proof for option, proof in eligible_options if option.status == "eligible"]
+    if structured_exclusion:
+        universal_exclusion = structured_exclusion
+        # Resolve contradictory sources with a quote that actually places remote work in the candidate's market.
+        eligible = [work_location["evidence"]] if (
+            work_location and work_location["arrangement"] == "remote" and work_location["evidence"] in eligible
+            and any(place == "Anywhere" or country_code(place) == residence
+                    or residence in COUNTRIES["regions"].get(place.upper().replace(" ", "_"), ())
+                    for place in work_location["places"])
+        ) else []
     if confirmed_location is not None:
         remote, remote_proof = "eligible", confirmed_location.get("remote_evidence")
-    elif structured_exclusion and not confirmed_alternative:
-        remote, remote_proof = "excluded", structured_exclusion
-        conflict_proofs = [remote_proof]
     elif residence and eligible:
-        remote, remote_proof = "eligible", eligible
+        remote, remote_proof = "eligible", eligible[0]
     elif residence and universal_exclusion:
         remote, remote_proof = "excluded", universal_exclusion
         conflict_proofs = [remote_proof]
@@ -965,6 +966,13 @@ def check_eligibility(state: State):
         return updates
     sources = [*posting_sources(posting), *external]
     arrangement_evidence, remote_advertised = remote_only_arrangement(criteria, sources[0])
+    description = posting["description"]
+    confirmed_location = state["result"] if state["result"]["location_scope"] == "eligible" else None
+    remote_only = (arrangement_evidence, remote_advertised)
+    if need_remote and any(source.get("source_facts") for source in external):
+        decision = eligibility_result(state["assessment"], initial, criteria, sources, description, remote_only=remote_only)
+        if decision["location_scope"] == "excluded":
+            return {**updates, "result": decision}
     usage = {}
     try:
         reply, usage = invoke_screening(
@@ -975,11 +983,11 @@ def check_eligibility(state: State):
         )
         followup = Eligibility.model_validate(reply["parsed"])
         if need_remote and arrangement_evidence:
-            confirm_remote_options(followup, sources, posting["description"], usage, remote_advertised)
+            confirm_remote_options(followup, sources, description, usage, remote_advertised)
         work_options = initial.work_options
         if need_remote:
             resolved_modes = {option.arrangement for option in followup.work_options if option.status != "unknown"
-                              and work_option_evidence(option, sources, posting["description"])}
+                              and work_option_evidence(option, sources, description)}
             work_options = [option for option in work_options
                             if option.status != "unknown" or option.arrangement not in resolved_modes] + followup.work_options
         eligibility = Eligibility(employer=followup.employer if need_employer else initial.employer,
@@ -988,10 +996,8 @@ def check_eligibility(state: State):
         if (need_remote or not previous) and (location := grounded_work_location(followup.work_location, sources)):
             if location["places"] or not previous:
                 eligibility.work_location = followup.work_location
-        confirmed_location = state["result"] if state["result"]["location_scope"] == "eligible" else None
-        updates["result"] = eligibility_result(state["assessment"], eligibility, criteria, sources, posting["description"],
-                                               confirmed_location=confirmed_location,
-                                               remote_only=(arrangement_evidence, remote_advertised))
+        updates["result"] = eligibility_result(state["assessment"], eligibility, criteria, sources, description,
+                                               confirmed_location=confirmed_location, remote_only=remote_only)
     except PaidUsageLimit as error:
         screening_issues.append(LIFETIME_BUDGET_ERROR if error.reason == LIFETIME_BUDGET_ERROR
                                 else "eligibility_followup_deferred")
