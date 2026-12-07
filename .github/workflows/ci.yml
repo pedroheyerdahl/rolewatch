@@ -72,11 +72,6 @@ jobs:
             [ -d "$recording" ] || continue
             found=true
             report="$recording/report.json"
-            if [[ "$recording" == tests/fixtures/recordings/screening_jev ]] &&
-              [[ "$(jq -er '.header.step_digests.early_exclusion' "$report")" == 'f5086876b2c5e1ce02c836e9e237eef1047c7f05575713ccb68b1004e6aaad52' ]]; then
-              echo '::warning::The opt-in Jev screening recording awaits recapture after an early-exclusion change.'
-              continue
-            fi
             target=$(jq -er '.header.target' "$report")
             dataset=$(jq -er '.header.dataset' "$report")
             repeat=$(jq -er '.header.repeat // 1' "$report")
