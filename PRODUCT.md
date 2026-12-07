@@ -54,7 +54,7 @@ The operator can require invitations or cap total workspaces. After signing
 in, guide new users through adding experience, confirming their search
 preferences, and running their first search.
 
-A private pilot admin page shows workspace signup, activity, search outcomes,
+A private admin page shows workspace signup, activity, search outcomes,
 applications, and provider usage. The admin can find, block, and unblock an
 account with a recorded reason. Résumé and job content stay in the person's
 workspace.

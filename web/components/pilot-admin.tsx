@@ -10,6 +10,7 @@ import { api, apiQuery, send } from '../lib/api-client';
 import { runsMessages } from '../lib/runs-messages';
 import { RUN_PHASES } from '../lib/run-state';
 import type { Run } from '../lib/types';
+import { workspaceMessages } from '../lib/workspace-messages';
 import { ApiErrorText, RetryAlert } from './workflow-feedback';
 import { WorkspaceDialog } from './workspace-dialog';
 
@@ -249,6 +250,7 @@ function InviteUser({
 export function PilotAdmin() {
   const t = useT(adminMessages);
   const runText = useT(runsMessages);
+  const workspaceText = useT(workspaceMessages);
   const locale = useLocale();
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
   const dateTime = new Intl.DateTimeFormat(locale, {
@@ -381,7 +383,7 @@ export function PilotAdmin() {
   return (
     <section className="pilot-admin" aria-labelledby="pilot-admin-title">
       <header className="app-toolbar pilot-admin-toolbar">
-        <h1 id="pilot-admin-title">{t('Pilot workspaces')}</h1>
+        <h1 id="pilot-admin-title">{workspaceText('Admin')}</h1>
         {data?.invitations && (
           <button ref={inviteButton} type="button" onClick={() => setInviteEmail('')}>
             {t('Invite user')}
@@ -806,7 +808,7 @@ export function PilotAdmin() {
                 })}
               </ul>
               {data.at_capacity && (
-                <p>{t('The pilot is full. You can send invitations when a slot opens.')}</p>
+                <p>{t('You can send more invitations when a workspace slot opens.')}</p>
               )}
             </section>
           )}
