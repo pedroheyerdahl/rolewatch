@@ -679,47 +679,65 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
-@pytest.mark.parametrize("lifetime", [False, True])
-def test_worker_keeps_a_posting_when_a_requirement_check_hits_the_budget(monkeypatch, conn, profile, lifetime):
+@pytest.mark.parametrize("failure", ["daily", "lifetime", "missing_answer"])
+def test_worker_recovers_from_an_unavailable_requirement_check(monkeypatch, conn, profile, failure):
     from rolewatch import graph
     from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
 
     duty = POSTING["description"]
     restriction = "U.S. citizenship is required for this role."
-    posting = {**POSTING, "description": f"{duty}\n{restriction}"}
+    alternative = "Applicants must already hold a Canadian work permit."
+    posting = {**POSTING, "description": f"{duty}\n{alternative}\n{restriction}"}
     profile = {**profile, "criteria": {"residence": "BR", "skills": ["Build production systems"], "authorized": ["BR"]}}
     run = enqueue_run(conn, "live")
     assert version_posting(conn, posting, profile, run)
     record_presence(conn, "requirements-board", [posting_id(posting)])
     limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
-    if lifetime:
+    if failure == "lifetime":
         limit = PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
-    calls = iter([None, limit, None, None])
+    checks = []
 
-    def invoke(schema, *_, step):
-        if error := next(calls):
-            raise error
-        parsed = {"confirmed": True}
+    def invoke(schema, _prompt, payload, *, step):
         if schema is graph.ModelAssessment:
+            checks.append("assess")
             parsed = dict(outcome="strong", reason="The work matches.", uncertainties=[], evidence=[],
                           primary_work="target", requirements_fit="unknown", central_duty=duty,
                           eligibility={
                                        "employer": {"country": None, "source": None, "quote": None}},
-                          requirement_conflicts=[{"kind": "work_authorization", "country": "US", "quote": restriction}])
+                          requirement_conflicts=[
+                              {"kind": "work_authorization", "country": "CA", "quote": alternative},
+                              {"kind": "work_authorization", "country": "US", "quote": restriction},
+                          ])
+        else:
+            checks.append(payload["country"])
+            if failure == "missing_answer":
+                parsed = None
+            elif checks.count("US") == 1 and payload["country"] == "US":
+                raise limit
+            else:
+                parsed = {"confirmed": payload["country"] == "US"}
         return {"parsed": parsed}, {"model_calls": 1}
 
     monkeypatch.setattr(graph, "invoke_screening", invoke)
     monkeypatch.setattr(worker, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(screening_runs, "db", lambda: nullcontext(conn))
     matcher = graph.build_graph()
     screening_runs.settle_run(conn, run, collected=True)
     task, = claim_test_assessments(conn)
     worker.assess(task, matcher)
     read = "SELECT state,budget_deferred,retry_at,result FROM assessments WHERE version=%s"
     params = (task["version"],)
-    if lifetime:
+    if failure == "missing_answer":
+        for _ in range(screening_runs.MAX_ATTEMPTS - 1):
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", params)
+            retry, = claim_test_assessments(conn)
+            worker.assess(retry, matcher)
+    if failure != "daily":
         saved = conn.execute(read, params).fetchone()
         assert saved["state"] == "complete"
         assert saved["result"]["outcome"] == "needs_review"
+        if failure == "missing_answer":
+            assert saved["result"]["screening_issues"] == ["screening_confirmation_unavailable"]
         return
     assert conn.execute(read, params).fetchone() == {
         "state": "queued", "budget_deferred": True, "retry_at": limit.retry_at, "result": None,
@@ -730,6 +748,7 @@ def test_worker_keeps_a_posting_when_a_requirement_check_hits_the_budget(monkeyp
     saved = conn.execute(read, params).fetchone()
     assert saved["state"] == "complete"
     assert saved["result"]["screening_criterion"] == "work_authorization"
+    assert checks == ["assess", "CA", "US", "US"]
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["recorded-basis", "legacy"])
@@ -1613,6 +1632,7 @@ def test_jev_full_replay_uses_saved_settings_and_grounded_posting_evidence(monke
         return json.dumps({"answers": answers, "usage": {"inputTokens": 100}})
 
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
     monkeypatch.setattr(jev, "db", lambda: nullcontext(conn))
     monkeypatch.setattr(jev, "read_response", respond)
     def verify(_schema, _prompt, evidence, *, step):

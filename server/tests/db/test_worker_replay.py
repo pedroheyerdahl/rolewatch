@@ -273,7 +273,7 @@ def test_expired_assessment_cannot_renew_write_or_start_research(workspace_datab
     (replacement,) = replacements
     assert replacement["claim_id"] != original["claim_id"]
     with pytest.raises(CancelledError):
-        screening_runs.save_jev_checkpoint(original, {})
+        screening_runs.save_screening_checkpoint(original, {})
     assert not exa_transport.requests
     with store.db() as conn:
         assert not conn.execute("SELECT 1 FROM rolewatch_control.provider_usage").fetchone()
@@ -327,6 +327,8 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
     ("lifetime_limit", ["early_exclusion", "screening_assessment"], "needs_review", "complete"),
     ("location_limit", ["early_exclusion", "early_exclusion_location_confirmation", "screening_assessment"],
      "plausible", "complete"),
+    ("location_structured_error", ["early_exclusion", "early_exclusion_location_confirmation", "screening_assessment"],
+     "excluded", "complete"),
     ("location_lifetime", ["early_exclusion", "early_exclusion_location_confirmation", "screening_assessment"],
      "needs_review", "complete"),
     ("text_pay", ["early_exclusion", "pay_confirmation", "screening_assessment", "pay_confirmation"], "plausible", "complete"),
@@ -349,13 +351,18 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
     restriction = "All hires must live in the United States."
     pay = "US base salary is USD 7500 to USD 8500 per month."
     qualification = "Operating production agent workflows is a mandatory qualification."
-    qualification_fact = {"id": jev.NO_EVIDENCE if path == "qualification_abstention" else "no-agent-operations", "text": "I have never operated production agent workflows."}
-    location_limit = path in ("location_limit", "location_lifetime")
+    experience = "operating production agent workflows"
+    qualification_fact = {"id": graph.experience_fact_id(experience), "text": f"No experience with {experience}."}
+    location_limit = path in ("location_limit", "location_lifetime", "location_structured_error")
     posting = {**POSTING, "description": duty, "location_scope": "unknown"}
     if path == "facts":
         posting.update(salary="USD 60,000 per year", salary_cap={"currency": "USD", "annual_maximum": 60000})
     if location_limit or path == "text_pay":
         posting["description"] += "\n" + (restriction if location_limit else pay)
+    if path == "location_structured_error":
+        posting["source_facts"] = {"applicant_locations": [
+            {"source": "applicantLocation", "value": {"country": "US", "label": "United States"}},
+        ]}
     profile = DEMO_PROFILE
     if path.startswith("qualification"):
         posting["description"] += "\n" + qualification
@@ -375,6 +382,8 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
         seen.append(step)
         if provider == "jev":
             if step == "early_exclusion_location_confirmation":
+                if path == "location_structured_error":
+                    raise OSError("Gateway unavailable")
                 if path == "location_lifetime":
                     raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
                 raise PaidUsageLimit("Jev daily allowance used", datetime.now(timezone.utc).date(), reason="shared_jev")
@@ -383,7 +392,10 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
             if path == "jev_billing":
                 raise HTTPError("https://ai-gateway.vercel.sh/v1/evaluate", 402, "Insufficient credit", {}, None)
             parsed = {}
-            passages = json.loads(request["state"])["passages"]
+            request_state = json.loads(request["state"])
+            if path.startswith("qualification"):
+                assert request_state["profile_facts"] == {qualification_fact["id"]: qualification_fact["text"]}
+            passages = request_state["passages"]
             for name, question in request["questions"].items():
                 if question["type"] == "boolean":
                     parsed[name] = {"probability": int(path.startswith("qualification") and name == "qualification")}
@@ -402,7 +414,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
                 if path.startswith("qualification") and name == "qualification_quote":
                     choice = next(key for key, value in passages.items() if value == qualification)
                 if path.startswith("qualification") and name == "qualification_fact":
-                    choice = qualification_fact["id"]
+                    choice = jev.NO_EVIDENCE if path == "qualification_abstention" else qualification_fact["id"]
                 parsed[name] = {"choice": choice, "probabilities": {key: int(key == choice) for key in choices}}
         elif step == "screening_assessment":
             if path in ("daily_limit", "switch_after_limit") and seen.count(step) == 1:
@@ -505,7 +517,9 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
         assert saved["retry_at"] is None and saved["result"]["screening_issues"] == ["account_lifetime"]
     if path == "jev_malformed":
         assert saved["result"]["screening_issues"] == ["early_exclusion_unavailable"]
-    if location_limit:
+    if path == "location_structured_error":
+        assert saved["result"]["screening_issues"] == ["early_exclusion_unavailable"]
+    elif location_limit:
         reason = "shared_jev" if path == "location_limit" else "account_lifetime"
         assert saved["result"]["screening_issues"] == ["early_exclusion_unavailable", reason]
     if path == "jev_billing":

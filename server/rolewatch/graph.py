@@ -226,8 +226,8 @@ class Exclusion:
 
 @dataclass
 class ScreeningAttempt:
-    jev_checkpoint: dict | None
-    save_jev_checkpoint: Callable[[dict], None]
+    checkpoint: dict | None
+    save_screening_checkpoint: Callable[[dict], None]
     issues: list[str] = field(default_factory=list)
 
 
@@ -235,6 +235,7 @@ class State(TypedDict, total=False):
     input: dict
     profile_facts: list[dict]
     draft: AssessmentDraft
+    confirmation_answers: dict[int, bool]
     assessment: dict
     eligibility: dict
     employer_name: str | None
@@ -870,6 +871,9 @@ def assess(state: State):
         data["compare_posting"] = True
     reply, usage = invoke_screening(ModelAssessment, ASSESSMENT_PROMPT, data, step="screening_assessment")
     if isinstance(reply.get("parsing_error"), ModelRefusalError):
+        if card := saved_preference_exclusion(envelope, criteria):
+            return {"draft": AssessmentDraft({**card, "location_scope": "unknown", "screening_stage": "assessment"}),
+                    "screening_issues": [*state.get("screening_issues", ()), "model_refusal"], **usage}
         raise reply["parsing_error"]
     assessment = ModelAssessment.model_validate(reply["parsed"])
     work_card = grounded_model_result(assessment, posting["description"], facts)
@@ -929,15 +933,26 @@ def confirm_conflict(proposal, posting, context, facts, usage, issues):
     return confirmation_answer(PreferenceConflictConfirmation, prompt, evidence, usage, step=step)
 
 
-def gate(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["early_exclusion", "assess", "__end__"]]:
+def gate(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["early_exclusion", "assess", "confirm", "__end__"]]:
     envelope = state["input"]
     route = state.get("screening_route") or screening_engine()
     update = {"screening_route": route}
     if exclusion := facts_gate(envelope["posting"], envelope["profile"]):
         return Command(update={**update, "result": exclusion}, goto=END)
+    checkpoint = runtime.context.checkpoint if runtime.context else None
+    if checkpoint and checkpoint.get("route") == route and "draft" in checkpoint:
+        saved = checkpoint["draft"]
+        schema = ScreeningFindings if saved["from_jev"] else ModelAssessment
+        facts = saved.get("facts") if saved["from_jev"] else profile_facts(envelope["profile"])
+        draft = AssessmentDraft(**{**saved, "findings": schema.model_validate(saved["findings"]), "facts": facts})
+        answers = {int(index): value for index, value in checkpoint["answers"].items()}
+        progress = checkpoint["progress"]
+        issues = list(dict.fromkeys([*state.get("screening_issues", ()), *progress.get("screening_issues", ())]))
+        return Command(update={**update, **progress, "draft": draft, "screening_issues": issues,
+                               "confirmation_answers": answers}, goto="confirm")
     if route == "jev" and "early_card" not in state:
-        if runtime.context and runtime.context.jev_checkpoint:
-            return Command(update={**update, **runtime.context.jev_checkpoint}, goto="assess")
+        if checkpoint and "early_card" in checkpoint:
+            return Command(update={**update, **checkpoint}, goto="assess")
         return Command(update=update, goto="early_exclusion")
     return Command(update=update, goto="assess")
 
@@ -971,7 +986,7 @@ def confirm_jev_location(eligibility, sources, context, key, issues):
     blocked = {f"option_{index}": option for index, option in enumerate(eligibility.work_options)
                if option.status in ("excluded", "unavailable")}
     if not blocked:
-        return
+        return True
     payload = {
         "residence_country": context["residence_country"],
         "applicant_locations": sources[0].get("source_facts", {}).get("applicant_locations", []),
@@ -986,9 +1001,10 @@ def confirm_jev_location(eligibility, sources, context, key, issues):
     except (OSError, HTTPException, ValueError, PaidUsageLimit) as error:
         # An unavailable Jev location check sends the opening to the full assessment.
         issues.extend(early_exclusion_issues(error))
-        rejected = set(blocked)
+        return False
     eligibility.work_options = [option for index, option in enumerate(eligibility.work_options)
                                 if f"option_{index}" not in rejected]
+    return True
 
 
 def confirm_remote_options(eligibility, sources, description, usage, criteria, remote_only, *, prior_options=()):
@@ -1072,7 +1088,14 @@ def assess_node(state: State) -> Command[Literal["confirm", "decide"]]:
         return Command(update=jev_fallback(state, error), goto="decide")
 
 
-def confirm(state: State, *, jev_key=None, issues=None):
+def saved_preference_exclusion(envelope, criteria):
+    saved = envelope.get("preference_conflict")
+    if saved and saved.get("kind") != "avoid_work":
+        return preference_exclusion(PreferenceConflict.model_validate(saved), envelope["posting"], envelope["profile"], criteria)
+    return None
+
+
+def confirm(state: State, *, jev_key=None, issues=None, answers=None, usage=None, checkpoint=None):
     envelope = state["input"]
     posting, profile = envelope["posting"], envelope["profile"]
     draft = state["draft"]
@@ -1085,19 +1108,22 @@ def confirm(state: State, *, jev_key=None, issues=None):
     facts = draft.facts
     if issues is None:
         issues = list(state.get("screening_issues", ()))
-    usage = {key: state[key] for key in ("model_calls", "input_tokens", "output_tokens") if key in state}
-    saved = envelope.get("preference_conflict")
-    saved_preference = (preference_exclusion(PreferenceConflict.model_validate(saved), posting, profile, criteria)
-                        if saved and saved.get("kind") != "avoid_work" else None)
+    if usage is None:
+        usage = {key: state[key] for key in ("model_calls", "input_tokens", "output_tokens") if key in state}
     proposals, maximum = exclusion_proposals(draft.card, findings, posting, profile, criteria, facts,
-                                             saved_preference=saved_preference)
-    answers = {}
+                                             saved_preference=saved_preference_exclusion(envelope, criteria))
+    if answers is None:
+        answers = {}
     for index, proposal in enumerate(proposals):
         if proposal.finding is None:
             break
         if proposal.is_pay and draft.card["outcome"] == "excluded":
             break
-        answers[index] = confirm_conflict(proposal, posting, context, facts, usage, issues)
+        if index not in answers:
+            if checkpoint is not None and not proposal.is_pay:
+                checkpoint()
+                checkpoint = None
+            answers[index] = confirm_conflict(proposal, posting, context, facts, usage, issues)
         if answers[index]:
             break
     card = decide(draft.card, findings, description, criteria["salary_minimum"], proposals, answers, maximum)
@@ -1116,9 +1142,11 @@ def confirm(state: State, *, jev_key=None, issues=None):
     decision = eligibility_result(card, eligibility, decision_criteria, sources, description,
                                   remote_only=remote_only, early_screening=early_screening)
     if early_screening and card["outcome"] != "excluded" and decision["location_scope"] == "excluded":
-        confirm_jev_location(eligibility, sources, context, jev_key, issues)
-        decision = eligibility_result(card, eligibility, decision_criteria, sources, description,
-                                      remote_only=remote_only, early_screening=True)
+        if confirm_jev_location(eligibility, sources, context, jev_key, issues):
+            decision = eligibility_result(card, eligibility, decision_criteria, sources, description,
+                                          remote_only=remote_only, early_screening=True)
+        else:
+            decision = {**card, "location_scope": "unknown"}
     cited = {fact_id for item in card["evidence"] for fact_id in item["fact_ids"]}
     return {"assessment": card, "eligibility": eligibility.model_dump(), "decision": decision,
             "profile_facts": [fact for fact in facts if fact["id"] in cited], "employer_name": draft.employer_name,
@@ -1126,27 +1154,60 @@ def confirm(state: State, *, jev_key=None, issues=None):
 
 
 def confirm_node(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["assess", "research", "decide"]]:
-    early = state["draft"].from_jev
-    issues = list(state.get("screening_issues", ()))
-    if runtime.context is not None:
-        runtime.context.issues[:] = issues
-        issues = runtime.context.issues
-    try:
-        updates = confirm(state, jev_key=jev_api_key() if early else None, issues=issues)
-    except PaidUsageLimit as error:
-        return Command(update=jev_fallback({**state, "screening_issues": issues}, error), goto="decide")
+    draft = state["draft"]
+    early = draft.from_jev
     if early:
         from . import jev
 
+    issues = list(state.get("screening_issues", ()))
+    answers = dict(state.get("confirmation_answers", {}))
+    usage = {key: state[key] for key in ("model_calls", "input_tokens", "output_tokens") if key in state}
+    if runtime.context is not None:
+        runtime.context.issues[:] = issues
+        issues = runtime.context.issues
+
+    def save_confirmation_progress():
+        saved_draft = {**vars(draft), "findings": draft.findings.model_dump()}
+        if not early:
+            del saved_draft["facts"]  # Rebuild from the frozen assessment input.
+        progress = {"early_card": state["early_card"]} if "early_card" in state else {}
+        runtime.context.save_screening_checkpoint({
+            "route": state["screening_route"], "draft": saved_draft, "answers": answers,
+            "progress": {**progress, **usage, "screening_issues": issues},
+        })
+
+    try:
+        updates = confirm(state, jev_key=jev_api_key() if early else None, issues=issues, answers=answers, usage=usage,
+                          checkpoint=save_confirmation_progress if runtime.context is not None else None)
+    except PaidUsageLimit as error:
+        if error.reason == LIFETIME_BUDGET_ERROR:
+            notice = "A screening check could not finish within the lifetime provider allowance."
+            card = {**draft.card, "outcome": "needs_review", "location_scope": "unknown", "screening_stage": "assessment",
+                    "uncertainties": [*draft.card["uncertainties"], notice]}
+            cited = {fact_id for item in card["evidence"] for fact_id in item["fact_ids"]}
+            updates = {"decision": card, **usage, "profile_facts": [fact for fact in draft.facts if fact["id"] in cited],
+                       "screening_issues": list(dict.fromkeys([*issues, error.reason]))}
+            if early:
+                card["screening_model"] = jev.MODEL
+            else:
+                updates["assessment"] = card
+            return Command(update=updates, goto="decide")
+        if error.work_deferred and runtime.context is not None:
+            save_confirmation_progress()
+        return Command(update=jev_fallback({**state, "screening_issues": issues}, error), goto="decide")
+    except (APIError, ModelRefusalError, ValueError, LengthFinishReasonError):
+        issues.append("screening_confirmation_unavailable")
+        raise
+    if early:
         card = {**updates["decision"], "screening_model": jev.MODEL}
         if card["outcome"] == "excluded":
             updates.pop("assessment", None)
             return Command(update={**updates, "decision": card}, goto="decide")
         checkpoint = {"early_card": card, "screening_issues": updates.get("screening_issues", [])}
         if runtime.context is not None:
-            runtime.context.save_jev_checkpoint(checkpoint)
+            runtime.context.save_screening_checkpoint(checkpoint)
         usage = {key: updates[key] for key in ("model_calls", "input_tokens", "output_tokens") if key in updates}
-        return Command(update={**usage, **checkpoint}, goto="assess")
+        return Command(update={**usage, **checkpoint, "confirmation_answers": {}}, goto="assess")
     return Command(update=updates, goto="research")
 
 

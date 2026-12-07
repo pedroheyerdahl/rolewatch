@@ -181,9 +181,12 @@ capture samples from live title screening. Once the run finishes collecting,
 export `AI_GATEWAY_API_KEY` in the shell that runs the replay. Title replay
 sends the saved Search Brief and sampled titles to Vercel AI Gateway and can
 include job descriptions with `--title-details`. Full screening replay with
-`--postings` sends up to eight saved postings and their screening criteria,
-declared languages, and declared missing skills. The live workflow also uses
-résumé facts and can research unresolved eligibility.
+`--postings` requires `OPENAI_API_KEY` as well. It sends up to eight saved
+postings to Vercel AI Gateway with screening criteria, declared languages and
+missing skills, and negative answers to Rolewatch experience questions that
+match text in the posting. Opt-in Jev screening uses the same data and sends
+conflict evidence to OpenAI for confirmation. Luna can also research unresolved
+eligibility in live screening.
 
 Run the first command locally with Compose or the second in the hosted worker
 environment. When the database has exactly one workspace, Jev selects it automatically.

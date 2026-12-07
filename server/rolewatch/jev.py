@@ -16,7 +16,7 @@ from openai import APIError, LengthFinishReasonError
 from . import graph
 from .collector import PartialBoardRead, collect
 from .config import JEV_MODEL as MODEL
-from .config import jev_api_key
+from .config import jev_api_key, model_configured
 from .countries import COUNTRIES
 from .criteria import TITLE_REVIEW_RULES
 from .graph import (AssessmentDraft, EmployerFinding, Evidence, PayFinding, PreferenceConflict,
@@ -24,7 +24,7 @@ from .graph import (AssessmentDraft, EmployerFinding, Evidence, PayFinding, Pref
                     apply_primary_work, facts_gate, mentions_skill,
                     posting_sources, result, screening_call_guard, screening_context)
 from .paid_usage import PaidUsageLimit, observe_provider_call, provider_observer, provider_reply, record_usage, reserve_call
-from .resume import profile_facts
+from .resume import NO_EXPERIENCE_PREFIX, experience_fact_id
 from .screening_facts import quoted_pay_terms
 from .source_http import build_request, read_response
 from .store import bind_workspace, db, replay_workspace_id
@@ -398,10 +398,15 @@ def assess_posting(posting, profile, key):
                {str(index): duty for index, duty in enumerate(duties)} | {NO_EVIDENCE: "No explicit conflict"})
         evidence("required_duty_quote", rule)
     evidence("advertised_pay", SCREENING_QUESTION_TEMPLATES["pay_quote"].format(rule=graph.SCREENING_RULES["pay"]))
-    # Archived inputs can contain strings without citation IDs. Choice allows 254 facts plus abstention.
-    saved_facts = profile_facts({**profile, "facts": [fact for fact in profile.get("facts", ()) if isinstance(fact, dict)]})
-    selectable = (fact for fact in saved_facts if fact["id"] != NO_EVIDENCE)
-    facts = {fact["id"]: fact["text"] for fact in islice(selectable, 254)}
+    # Share only explicit negative answers about experience named in this posting.
+    prefix = NO_EXPERIENCE_PREFIX
+    selectable = (fact for fact in profile.get("facts", ()) if isinstance(fact, dict)
+                  and fact["text"].startswith(prefix) and fact["text"].endswith(".")
+                  and (experience := fact["text"][len(prefix):-1])
+                  and fact["id"] == experience_fact_id(experience)
+                  and mentions_skill(posting["description"], experience))
+    saved_facts = list(islice(selectable, 254))
+    facts = {fact["id"]: fact["text"] for fact in saved_facts}
     if facts:
         state["profile_facts"] = facts
         rule = graph.SCREENING_RULES["qualification"]
@@ -503,7 +508,11 @@ def compare_postings(sample, key):
             if shadow is None:
                 draft = assess_posting(posting, profile, key)
                 state = {"input": row["input"], "draft": draft}
-                shadow = graph.confirm(state, jev_key=key)["decision"]
+                confirmed = graph.confirm(state, jev_key=key)
+                if issues := confirmed.get("screening_issues"):
+                    failures.append({"job_id": row["job_id"], "reason": issues[0]})
+                    continue
+                shadow = confirmed["decision"]
         except PaidUsageLimit as exc:
             failures.append({"job_id": row["job_id"], "reason": exc.reason})
             break
@@ -536,6 +545,8 @@ def main():
     args = parser.parse_args()
     if not (key := jev_api_key()):
         parser.error("Set AI_GATEWAY_API_KEY for the replay command")
+    if args.postings and not model_configured():
+        parser.error("Set OPENAI_API_KEY for the postings replay")
     try:
         workspace_id = replay_workspace_id(args.workspace)
     except ValueError as exc:

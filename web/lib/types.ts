@@ -107,6 +107,7 @@ export type Run = {
       | 'temporarily_unavailable'
       | 'failed'
       | 'model_refusal'
+      | 'screening_confirmation_unavailable'
       | 'pay_confirmation_deferred'
       | 'pay_confirmation_unavailable'
       | 'eligibility_followup_deferred'

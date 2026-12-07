@@ -335,8 +335,10 @@ def test_profile_exclusion_requires_verified_mandatory_conflict(monkeypatch, pos
 
         monkeypatch.setattr(graph, "screening_call_guard", ContextVar("screening_call_guard", default=guard))
     if confirm is None:
-        with pytest.raises(PaidUsageLimit, match="Lifetime budget reached"):
-            graph.build_graph().invoke({"input": {"posting": posting, "profile": profile}})
+        output = graph.build_graph().invoke({"input": {"posting": posting, "profile": profile}})
+        assert output["result"]["outcome"] == "needs_review"
+        assert output["result"]["central_duty"] == duty
+        assert output["screening_issues"] == [LIFETIME_BUDGET_ERROR]
         assert len(seen) == 1
         return
 
@@ -554,6 +556,28 @@ def test_screening_checks_preferences_when_the_work_could_fit(monkeypatch, posti
             monkeypatch.setattr(graph, "invoke_screening", model)
             with pytest.raises(PaidUsageLimit):
                 assess_and_confirm(state)
+
+
+@pytest.mark.parametrize("still_applies", [True, False])
+def test_model_refusal_preserves_an_applicable_saved_preference(monkeypatch, postings, still_applies):
+    from langchain_core.messages import AIMessage
+
+    quote = "Join the on-call rotation."
+    posting = {**postings["agent"], "description": f"Own data pipelines. {quote}"}
+    criteria = {**DEMO_PROFILE["criteria"], "avoid_required_duties": ["on-call"] if still_applies else []}
+    envelope = {"posting": posting, "profile": {**DEMO_PROFILE, "criteria": criteria},
+                "preference_conflict": {"kind": "required_duty", "preference": "on-call", "quote": quote}}
+    refusal = graph.ModelRefusalError(raw_message=AIMessage(content=""))
+    monkeypatch.setattr(graph, "invoke_screening", lambda *a, **kw: ({"parsing_error": refusal}, {}))
+    workflow = graph.build_graph(allow_research=False)
+    if not still_applies:
+        with pytest.raises(graph.ModelRefusalError):
+            workflow.invoke({"input": envelope})
+        return
+    output = workflow.invoke({"input": envelope})
+    assert output["result"]["outcome"] == "excluded"
+    assert output["result"]["evidence"][0]["quote"] == quote
+    assert output["screening_issues"] == ["model_refusal"]
 
 
 def test_review_content_keeps_hiring_terms_outside_verified_boilerplate():

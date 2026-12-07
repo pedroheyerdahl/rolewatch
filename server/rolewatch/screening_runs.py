@@ -11,6 +11,7 @@ from . import store
 from .config import DAILY_RUN_RECHECK_CALLS, DAILY_SCREENING_CALLS, admin_screening_call_limit, admin_subject, screening_engine
 from .paid_usage import ACCOUNT_SCREENING, LIFETIME_RESERVATION_PENDING, RUN_RECHECKS, SCREENING_LIMIT_MESSAGE, PaidUsageLimit
 from .queues import CANONICAL_JOB, CURRENT_PROFILE_QUESTION, INBOX_CANDIDATE, JOBS, NOT_BLOCKED, OPEN, QUESTION_FACT_ID, TO_REVIEW
+from .resume import NO_EXPERIENCE_PREFIX
 from .source_http import retry_after_seconds
 from .store import (SCREENING_DAY, TRACKED_BOARD_RECHECK, WorkspaceBlocked, check_run_cancelled, check_worker_stopping, current_workspace_id,
                     db, enqueue_run, profile_data, save_profile, screening_profile, version_posting, workspace_blocked)
@@ -104,8 +105,8 @@ def answer_profile_question(conn, job_id, version, decision):
     fact_id = question["fact_id"]
     if any(fact["id"] == fact_id for fact in profile["facts"]):
         return False
-    prefix = "Experience" if decision == "yes" else "No experience"
-    profile["facts"].append({"id": fact_id, "text": f"{prefix} with {question['experience']}."})
+    prefix = "Experience with " if decision == "yes" else NO_EXPERIENCE_PREFIX
+    profile["facts"].append({"id": fact_id, "text": f"{prefix}{question['experience']}."})
     save_profile(conn, profile)
     _rescreen_question_jobs(conn, profile, fact_id)
     mark_inbox_changed(conn)
@@ -329,12 +330,15 @@ def check_assessment_claim(conn, task):
         raise CancelledError
 
 
-def save_jev_checkpoint(task, checkpoint):
-    # Commit retained Jev progress before Luna begins, without publishing a result.
+def save_screening_checkpoint(task, checkpoint):
+    # Keep the original input key for existing checkpoints. This write does not publish a result.
     with db() as conn:
         check_assessment_claim(conn, task)
-        conn.execute("UPDATE assessments SET input=jsonb_set(input,'{jev_checkpoint}',%s) WHERE version=%s",
-                     (Jsonb(checkpoint), task["version"]))
+        changed = conn.execute("""UPDATE assessments SET input=jsonb_set(input,'{jev_checkpoint}',%s)
+                                  WHERE version=%s AND state='running' AND claim_id=%s""",
+                               (Jsonb(checkpoint), task["version"], task["claim_id"])).rowcount
+        if not changed:
+            raise CancelledError
 
 
 def start_final_attempt(conn, task):
@@ -634,11 +638,13 @@ def record_assessment_failure(conn, task, exc, *, issues=()):
     delay = _assessment_retry_delay(exc, task["attempt"]) if retry else None
     detail = "The model could not assess this opening." if refusal else str(exc)[:ERROR_DETAIL_LIMIT]
     fallback = None
-    if not retry and (refusal or reason == LIFETIME_BUDGET_ERROR):
-        if not refusal:
+    if not retry and (refusal or reason == LIFETIME_BUDGET_ERROR or "screening_confirmation_unavailable" in categories):
+        if reason == LIFETIME_BUDGET_ERROR:
             categories.add(LIFETIME_BUDGET_ERROR)
         previous = task.get("result") or {}
-        notice = (detail if refusal else "Full screening could not finish within the lifetime provider allowance.")
+        notice = {LIFETIME_BUDGET_ERROR: "Full screening could not finish within the lifetime provider allowance."}.get(reason)
+        if notice is None:
+            notice = detail if refusal else "A mandatory screening check could not finish."
         fallback = {**previous, "outcome": "needs_review", "reason": notice,
                     "screening_stage": "assessment", "screening_completion_pending": False,
                     "uncertainties": list(dict.fromkeys([*previous.get("uncertainties", ()), notice])),

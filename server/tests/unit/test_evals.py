@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage
 from rolewatch import graph, paid_usage, store
 from rolewatch.evals import __main__ as cli, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
-from rolewatch.evals.targets import discovery_run, screening, screening_confirm
+from rolewatch.evals.targets import discovery_run, screening, screening_assessment, screening_confirm
 from rolewatch.evals.targets.screening import replay_summary
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
@@ -784,3 +784,14 @@ def test_confirmation_score_does_not_credit_rejecting_an_invalid_profile_citatio
     score = screening_confirm.score({"input": envelope, "expected": {"outcome": "visible"}}, (draft, output))
     assert not score["proposed_exclusion"]
     assert not score["unsupported_exclusion_stopped"]
+
+
+@pytest.mark.parametrize("feature", ["recommended", "profile_question_warranted"])
+def test_screening_assessment_rejects_newly_lost_features(feature):
+    case = {"id": "opening", "current": "needs_review", "expected": {feature: True}}
+    baseline = {"opening": {**case, "failed_checks": {}}}
+    assert screening_assessment.gate_verdict("pass", report={"items": [case | {"failed_checks": {}}]},
+                                             baseline=baseline)["verdict"] == "pass"
+    changed = {**case, "failed_checks": {feature: False}}
+    assert screening_assessment.gate_verdict("pass", report={"items": [changed]},
+                                             baseline=baseline)["verdict"] == "reject"

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from ... import graph
+from ..scorecard import completed
 from . import screening
 
 
@@ -61,3 +62,16 @@ def summary(rows):
     invalid = sum(row["invalid_citations"] for row in usable)
     return {**base, "dimensions": dimensions, "by_criterion": criteria, "citations": citations,
             "invalid_citations": invalid, "citation_correctness": (citations - invalid) / citations if citations else None}
+
+
+def gate_verdict(component, *, report, baseline, **_):
+    lost = {}
+    for item in report["items"]:
+        previous = baseline.get(item["id"], {})
+        if not previous or not completed(previous) or not completed(item):
+            continue
+        for feature in ("recommended", "profile_question_warranted"):
+            if (item["expected"].get(feature) is True and feature not in previous.get("failed_checks", {})
+                    and item["failed_checks"].get(feature) is False):
+                lost.setdefault(item["id"], []).append(feature)
+    return {"verdict": "reject" if lost else component, "component_verdict": component, "lost_screening_features": lost}

@@ -162,6 +162,10 @@ export const runsMessages = {
     'O modelo não conseguiu avaliar uma vaga',
     'El modelo no pudo evaluar una vacante',
   ],
+  'A mandatory screening check was unavailable': [
+    'Uma verificação obrigatória de triagem não pôde ser feita',
+    'No se pudo realizar una verificación obligatoria de evaluación',
+  ],
   'Pay confirmation was deferred': [
     'A confirmação salarial foi adiada',
     'Se aplazó la confirmación salarial',
