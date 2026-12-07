@@ -1,5 +1,6 @@
 """Test the verification scorecards without paid providers."""
 from argparse import Namespace
+from decimal import Decimal
 
 import pytest
 
@@ -22,6 +23,29 @@ def test_reader_scores_only_confirmed_references(tmp_path):
     assert row["expected"] == {"closure": "https://example.org/opening"}
     assert row["panel"]["confirmed_references"] == 1
     assert row["panel"]["unconfirmed_references"] == 1
+
+
+def test_dataset_destination_is_reserved_before_capturing_pages(tmp_path, monkeypatch):
+    monkeypatch.setattr(verification_build, "PRIVATE_EVAL_DIR", tmp_path)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/fixture")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setenv("EXA_API_KEY", "fixture")
+    monkeypatch.setattr(verification_build.store, "replay_workspace_id", lambda workspace: workspace)
+    args = Namespace(build=tmp_path / "dataset", cache=tmp_path / "cache",
+                     max_usd=Decimal(0), max_calls=None, workspace=None)
+    build_dataset = verification_build.build_dataset
+
+    def capture(_workspace):
+        with pytest.raises(ValueError, match="already being built"):
+            build_dataset("page_reader", args, lambda _: pytest.fail("Concurrent capture started"))
+        return {"cases": [], "review": [{"id": "fixture"}]}, {}
+
+    result = build_dataset("page_reader", args, capture)
+    assert (args.build / "cases.json").is_file()
+    assert (args.build / "review.json").is_file()
+    assert set(result) == {"dataset", "review"}
+    with pytest.raises(ValueError, match="already exists"):
+        build_dataset("page_reader", args, lambda _: pytest.fail("Existing dataset recaptured"))
 
 
 @pytest.mark.parametrize("is_closed", [False, True], ids=["wrong-closure", "expected-closure"])
@@ -95,16 +119,22 @@ def test_preferred_reference_leaves_readable_unverified_requisition_unknown():
     assert verification_build.preferred_reference(url, "Atlas", pages, findings) == "not an opening"
 
 
-def test_preferred_ats_references_use_the_exact_native_requisition(monkeypatch):
-    root = "https://boards.greenhouse.io/atlas/jobs/"
+@pytest.mark.parametrize(("board_slug", "actual_company", "reference"), [
+    ("atlas", "atlas", "verified"),
+    ("atlaslabs", "atlaslabs", "unknown"),
+    ("atlaslabs", "Atlas", "verified"),
+    ("atlaslabs", "Different employer", "not an opening"),
+])
+def test_preferred_ats_references_use_the_exact_native_requisition(monkeypatch, board_slug, actual_company, reference):
+    root = f"https://boards.greenhouse.io/{board_slug}/jobs/"
     urls = [root + req for req in ("123", "456")]
 
     def collect(checks, _collector):
         (board, _options), = checks
         yield board, 0, [{"key": "native-id", "raw": {"id": "different-id"},
-                          "url": urls[0], "company": "Atlas"}], None
+                          "url": urls[0], "company": actual_company}], None
 
     monkeypatch.setattr(verification_build, "collect_boards", collect)
     assert verification_build.preferred_ats_references(urls, "Atlas") == {
-        urls[0]: "verified", urls[1]: "not an opening",
+        urls[0]: reference, urls[1]: "not an opening",
     }

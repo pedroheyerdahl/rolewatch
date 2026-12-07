@@ -519,7 +519,14 @@
           }
         }
       },
-      "expected": {}
+      "expected": {
+        "opening": {
+          "url": "https://boards.greenhouse.io/atlas/jobs/123",
+          "title": "Data Engineer",
+          "employer": "Atlas Labs",
+          "publisher": "https://boards-api.greenhouse.io/v1/boards/atlas/jobs"
+        }
+      }
     },
     {
       "id": "cross-host-redirect",

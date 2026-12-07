@@ -79,23 +79,31 @@ def build_dataset(target, args, build):
         raise ValueError("Store private datasets and caches under data/evals/.")
     output = args.build / "cases.json"
     review_file = args.build / "review.json"
-    if output.exists() or review_file.exists():
-        raise ValueError("The dataset already exists. Use a new path to preserve its references.")
-    recorder = Recorder("cache", args.cache, max_usd=args.max_usd, max_calls=args.max_calls)
-    calls = CaseCalls(target)
-    workspace = store.replay_workspace_id(args.workspace)
-    token = provider_observer.set(partial(recorder.observe, calls))
+    args.build.mkdir(mode=0o700, parents=True, exist_ok=True)
+    reservation = args.build / ".building"
     try:
-        data, summary = build(workspace)
-        Recorder.save(args.cache / "recording.json", {"shared_replies": True, "providers": ["openai", "exa"]})
-        if review := data.pop("review", None):
-            Recorder.save(review_file, review, indent=2)
-            summary["review"] = str(review_file)
-        Recorder.save(output, data)
-        return summary | {"dataset": str(output)}
+        reservation.touch(mode=0o600, exist_ok=False)
+    except FileExistsError as exc:
+        raise ValueError("The dataset is already being built. Use a new path to build concurrently.") from exc
+    try:
+        if output.exists() or review_file.exists():
+            raise ValueError("The dataset already exists. Use a new path to preserve its references.")
+        workspace = store.replay_workspace_id(args.workspace)
+        recorder = Recorder("cache", args.cache, max_usd=args.max_usd, max_calls=args.max_calls)
+        token = provider_observer.set(partial(recorder.observe, CaseCalls(target)))
+        try:
+            data, summary = build(workspace)
+            Recorder.save(args.cache / "recording.json", {"shared_replies": True, "providers": ["openai", "exa"]})
+            if review := data.pop("review", None):
+                Recorder.save(review_file, review, indent=2)
+                summary["review"] = str(review_file)
+            Recorder.save(output, data)
+            return summary | {"dataset": str(output)}
+        finally:
+            provider_observer.reset(token)
+            print(f"Build spend: ${recorder.spent:.4f} measured plus up to ${recorder.unreported:.4f} unreported.")
     finally:
-        provider_observer.reset(token)
-        print(f"Build spend: ${recorder.spent:.4f} measured plus up to ${recorder.unreported:.4f} unreported.")
+        reservation.unlink()
 
 
 def fetch_batch(urls):
@@ -300,13 +308,20 @@ def preferred_ats_references(urls, company):
 
     checks = [(board, {"exact_urls": list(requisitions[endpoint])} if board["kind"] in DETAIL_BOARDS else {})
               for endpoint, board in boards.items()]
+    employer = web_postings.employer_brand(company)
     for board, _, postings, failure in collect_boards(checks, collect):
         targets = requisitions[board["url"]]
         posted, closed = match_board_requisitions(board, set(targets.values()), postings, failure)
         for url, requisition in targets.items():
             if posting := posted.get(requisition):
-                matches = web_postings.employer_brand(posting["company"]) == web_postings.employer_brand(company)
-                references[url] = "verified" if matches else "not an opening"
+                actual_company = posting["company"]
+                if web_postings.employer_brand(actual_company) == employer:
+                    references[url] = "verified"
+                elif actual_company == board["name"]:
+                    # The normalizer can fall back to the URL slug when the board omits the employer.
+                    references[url] = "unknown"
+                else:
+                    references[url] = "not an opening"
             else:
                 references[url] = "not an opening" if requisition in closed else "unknown"
     return references
