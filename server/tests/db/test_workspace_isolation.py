@@ -708,6 +708,13 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
         queued = store.enqueue_run(conn, "search")
         scheduled_for = conn.execute("""UPDATE runs SET start_deadline=now()-interval '1 hour'
             WHERE id=%s RETURNING start_deadline-interval '1 minute' AS slot""", (queued,)).fetchone()["slot"]
+        first, duplicate = (store.enqueue_run(conn, "search") for _ in range(2))
+        history_slot = conn.execute("""
+            UPDATE runs SET state='partial', collection_started_at=now()-interval '1 day',
+                start_deadline=now()-interval '1 day',
+                created_at=now()-CASE WHEN id=%s THEN interval '2 days' ELSE interval '1 day' END
+            WHERE id IN (%s,%s) RETURNING start_deadline-interval '1 minute' AS slot
+        """, (first, first, duplicate)).fetchone()["slot"]
         screening = store.enqueue_run(conn, "search")
         conn.execute("UPDATE runs SET state='running',collection_started_at=now() WHERE id=%s", (collecting,))
         screening_runs.save_run_step(conn, collecting, "done", "Finished board", payload={"saved": True})
@@ -748,6 +755,11 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
         assert conn.execute("SELECT state,scheduled_for FROM runs WHERE id=%s", (queued,)).fetchone() == {
             "state": "queued", "scheduled_for": scheduled_for,
         }
+        assert conn.execute("""SELECT id,state,scheduled_for FROM runs WHERE id IN (%s,%s)
+            ORDER BY created_at""", (first, duplicate)).fetchall() == [
+            {"id": first, "state": "partial", "scheduled_for": history_slot},
+            {"id": duplicate, "state": "partial", "scheduled_for": None},
+        ]
         assert conn.execute("SELECT state FROM runs WHERE id=%s", (screening,)).fetchone() == {"state": "screening"}
         assert conn.execute("SELECT state,attempts FROM assessments ORDER BY state").fetchall() == [
             {"state": "complete", "attempts": 1}, {"state": "error", "attempts": screening_runs.MAX_ATTEMPTS},

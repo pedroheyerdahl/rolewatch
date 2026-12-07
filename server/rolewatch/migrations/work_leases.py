@@ -15,7 +15,18 @@ def migrate(conn, _version):
         ALTER TABLE rolewatch_control.workspaces ADD COLUMN last_worker_heartbeat_at timestamptz,
             ADD COLUMN last_assessment_claim_at timestamptz;
         ALTER TABLE runs RENAME COLUMN start_deadline TO scheduled_for;
-        UPDATE runs SET scheduled_for=scheduled_for-interval '1 minute' WHERE scheduled_for IS NOT NULL;
+        -- Version 9 could record the same slot twice. Keep both runs and give one the slot.
+        WITH legacy_slots AS (
+            SELECT workspace_id,id,row_number() OVER (
+                PARTITION BY workspace_id,scheduled_for
+                ORDER BY CASE WHEN state IN ('queued','running') THEN 0
+                              WHEN collection_started_at IS NOT NULL THEN 1 ELSE 2 END,
+                         created_at,id
+            ) AS slot_rank
+            FROM runs WHERE scheduled_for IS NOT NULL
+        )
+        UPDATE runs r SET scheduled_for=CASE WHEN s.slot_rank=1 THEN r.scheduled_for-interval '1 minute' END
+        FROM legacy_slots s WHERE (r.workspace_id,r.id)=(s.workspace_id,s.id);
         DROP INDEX runs_queued_start_deadline;
         CREATE UNIQUE INDEX runs_scheduled_slot ON runs(workspace_id,scheduled_for) WHERE scheduled_for IS NOT NULL;
 

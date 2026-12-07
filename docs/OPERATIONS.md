@@ -196,23 +196,25 @@ application decisions are present afterward.
    and any operator commands that can write to the database. On Compose, stop
    `web`, `api`, and `worker` and keep the database volume. Take and verify a
    pre-upgrade backup.
-2. Run the new server build's `python -m rolewatch.pilot migrate` against the
-   target. On Compose, run `docker compose build api` followed by
-   `docker compose run --rm migrate`. On Railway, use a one-off service with the
-   API's database and auth settings and restart policy **Never**. The migration
-   aborts if the old worker still holds the database ownership lock. Confirm
-   the ledger reaches version 10 and review the recovery counts. A retry
-   after a committed upgrade applies zero migrations.
-3. Reconcile any abandoned provider reservations as described below. Start
-   the new API and **one worker**. Check API health, the worker heartbeat, the
-   inbox, and Search runs before reopening web traffic and restoring autodeploys.
+2. Reconcile any abandoned provider reservations as described below. Deploy the
+   new API manually on Railway so its existing pre-deploy command runs the
+   migration before starting the API. On Compose, run `docker compose build api`
+   followed by `docker compose run --rm migrate`. The migration aborts if the
+   old worker still holds the database ownership lock. Confirm the ledger reaches
+   version 10 and review the recovery counts. A retry after a committed upgrade
+   applies zero migrations.
+3. Start the API if needed and **one worker**. Check API health, the worker
+   heartbeat, the inbox, and Search runs before reopening web traffic and
+   restoring autodeploys.
 
 The migration requeues interrupted collection and retains committed progress.
 An interrupted source read can be repeated. Assessments with attempts remaining
 are requeued with their saved input and attempt count. The migration marks
 assessments whose final attempt was interrupted as failed. Paused runs,
-saved reviews, and application decisions retain their state. Pending scheduled
-runs stay queued until a collection slot opens, including after a restart.
+saved reviews, and application decisions retain their state. When old runs share
+a scheduled slot, the migration preserves all runs and assigns the slot to one.
+Pending scheduled runs stay queued until a collection slot opens, including
+after a restart.
 The worker records slots it observes during their configured minute.
 
 The previous API and worker reject schema version 10 at startup. To roll back
