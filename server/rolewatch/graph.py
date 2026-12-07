@@ -367,7 +367,8 @@ def remote_only_arrangement(criteria, source):
     return {"quote": quote, "fact_ids": [], "source_url": source["url"]}, bool(labels & REMOTE_LOCATION_LABELS)
 
 
-REMOTE_COUNTRY_LABEL = re.compile(r"remote[\s,:()-]+(.+?)\)?|(.+?)[\s,:()-]+remote\)?", re.I)
+# A dash can separate a location from a workplace tag without specifying where the employer hires.
+REMOTE_COUNTRY_LABEL = re.compile(r"remote[\s,:()]+(.+?)\)?|(.+?)[\s,:()]+remote\)?", re.I)
 
 
 def applicant_country_conflict(source, residence):

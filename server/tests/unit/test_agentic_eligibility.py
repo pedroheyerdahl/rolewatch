@@ -165,6 +165,7 @@ def test_structured_applicant_countries_decide_remote_eligibility(workplace, app
     ("Remote US", "We hire for this role remotely across North America.", "North America", "CA", "eligible"),
     ("Remote, CA", None, None, "BR", "unknown"),
     ("United States, Remote", None, None, "BR", "excluded"),
+    ("United States - Remote", None, None, "BR", "unknown"),
     ("Remote US | Brazil (Remote)", None, None, "BR", "unknown"),
     ("Remote/Boston/San Francisco | San Francisco, United States", None, None, "BR", "unknown"),
 ])
@@ -360,6 +361,8 @@ def test_strong_fit_keeps_remote_evidence_or_reports_uncertainty(monkeypatch, pr
     quote = "For this opening, you can do the job from your home in Pelotas."
     posting = {**screening_postings()[0], "location": "Bengaluru",
                "description": quote if proof == "posting" else "Build production agents."}
+    if proof in ("research", "research_conflict", "missing"):
+        posting["location"] = "United States - Remote"
     source = {"url": "https://northstarai.com/careers/remote-terms", "text": quote}
     if proof == "research_alternative":
         posting.update(location="Remote US", description="This opening offers fully remote work from Brazil.")
