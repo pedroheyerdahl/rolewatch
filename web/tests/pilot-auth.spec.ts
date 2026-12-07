@@ -802,6 +802,7 @@ test('a saved invitation stays visible after the overview refreshes', async ({ p
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('link', { name: 'Admin', exact: true }).click();
   await expect(page).toHaveURL('/admin');
+  await expect(page.getByRole('heading', { level: 1, name: 'Admin', exact: true })).toBeVisible();
   const usage = page.getByRole('table', { name: 'Workspace activity and provider usage' });
   const period = usage.getByText(
     'Call counts are lifetime. OpenAI spend covers usage since tracking began.',

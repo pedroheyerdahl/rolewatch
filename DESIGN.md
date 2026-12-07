@@ -69,9 +69,9 @@ and keep native control semantics and visible keyboard focus. Show active
 filter counts and preserve sort when clearing filters. Use brief motion and
 honor reduced-motion preferences.
 
-## Pilot admin
+## Admin
 
-Show Admin in the workspace menu for the pilot admin. Present activity and
+Show **Admin** in the workspace menu for the operator. Present activity and
 usage in one framed table, with separate counts for searches, matches, and
 applications and a labeled two-column layout per account on phones. Open
 account details under the selected row. Confirm blocking and

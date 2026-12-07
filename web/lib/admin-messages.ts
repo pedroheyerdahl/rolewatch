@@ -35,7 +35,6 @@ export const adminMessages = {
     'O Rolewatch não conseguiu enviar e-mail para {email}. Tente reenviar.',
     'Rolewatch no pudo enviar el correo a {email}. Vuelve a intentarlo.',
   ],
-  'Pilot workspaces': ['Espaços de trabalho do piloto', 'Espacios de trabajo del piloto'],
   'Loading workspaces…': ['Carregando espaços de trabalho…', 'Cargando espacios de trabajo…'],
   Workspaces: ['Espaços de trabalho', 'Espacios de trabajo'],
   'Invite-only': ['Somente convidados', 'Solo por invitación'],
@@ -114,9 +113,9 @@ export const adminMessages = {
   ],
   'Canceling…': ['Cancelando…', 'Cancelando…'],
   'Cancel invite': ['Cancelar convite', 'Cancelar invitación'],
-  'The pilot is full. You can send invitations when a slot opens.': [
-    'O piloto está lotado. Você pode enviar convites quando houver uma vaga.',
-    'El piloto está completo. Podrás enviar invitaciones cuando haya una plaza disponible.',
+  'You can send more invitations when a workspace slot opens.': [
+    'Você pode enviar mais convites quando houver vaga para outro espaço de trabalho.',
+    'Podrás enviar más invitaciones cuando haya sitio para otro espacio de trabajo.',
   ],
   'Unblock workspace?': ['Desbloquear espaço de trabalho?', '¿Desbloquear el espacio de trabajo?'],
   'Block workspace?': ['Bloquear espaço de trabalho?', '¿Bloquear el espacio de trabajo?'],

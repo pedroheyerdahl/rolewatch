@@ -83,7 +83,7 @@ Models and discovery budgets live in [Rolewatch config](../server/rolewatch/conf
 Verified accounts can sign up by default. To require an invitation, set
 `ROLEWATCH_INVITE_ONLY=true` on the Railway web, API, and worker services. Set it
 to `false` or remove it on all three services to reopen signup.
-People who already joined can sign in in either mode. **Pilot Admin** shows the
+People who already joined can sign in in either mode. **Admin** shows the
 current mode under **Workspaces**.
 
 Set `ROLEWATCH_ADMIN_SUBJECT` on the API to the
@@ -95,8 +95,8 @@ deliveries every five minutes while the request is pending. Requests appear in
 **Admin** as soon as they are saved.
 Approve the email address the recipient will sign in with. Canceling a pending
 invitation revokes the approval and returns the original request to the review
-queue, if there was one. When the pilot is full, Rolewatch saves the approval
-and you can send the email when a slot opens.
+queue, if there was one. When the workspace limit is reached, Rolewatch saves
+the approval and you can send the email when a slot opens.
 
 For launch links, tag the homepage or guide with `utm_source`. Rolewatch
 recognizes `linkedin`, `reddit`, `newsletter`, `community`, `google`, `bing`,
