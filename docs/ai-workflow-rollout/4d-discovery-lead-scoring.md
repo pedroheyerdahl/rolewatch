@@ -22,7 +22,7 @@ Test whether scoring leads against the brief with Jev, and showing the planner t
 
 1. Add `LEAD_ORDER = "recent"` in `discovery.py` and list it in `ai_steps`.
 2. When it is `jev`, score each candidate lead's title and excerpt against the brief in one Jev request per step, and order the leads in the planner payload by that score.
-3. A Jev failure keeps the current order and records the reason on the step receipt.
+3. A Jev failure keeps the current order and records the reason on the run step.
 
 ## Measure
 

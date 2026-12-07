@@ -23,6 +23,7 @@ Each item has a condition. Check it against the hosted database and skip the ite
 | Remove | Where | Condition |
 |---|---|---|
 | The archived SmartRecruiters correction in `posting_sources` | `graph.py:390-393` | No stored posting has a `workplace` fact with source `location.remote` and value `onsite`. If some remain, rewrite those facts in a one-off backfill run through `python -m rolewatch.pilot`, then remove the branch. |
+| The Ashby and Lever check in `posting_sources`, with its imports of `ats_lead` and `UNPLACED_LOCATION` | `graph.py`, the branch that sets `remote_posting_locations` | The Ashby and Lever adapters emit the remote location list as a fact in `source_facts`, every stored Ashby or Lever posting marked remote carries it, and `posting_sources` sends the model the same `remote_posting_locations` value as before. Backfill stored postings through `python -m rolewatch.pilot` without changing an assessment version. |
 | Reads of `review_question` | `api.py:555-556`, `queues.py:37`, the screening target | No stored assessment result has the key |
 | The shadow sample: `ROLEWATCH_JEV_SHADOW`, `JEV_SAMPLE_SIZE`, and `title_triage_sample` | `worker.py:43`, `worker.py:72-78` | The `title_triage` target from block 3c builds its cases from the database |
 | The comparison commands and their helpers in `jev.py` | `compare_title_triage`, `compare_postings`, and the command-line entry | Block 4c is decided |
