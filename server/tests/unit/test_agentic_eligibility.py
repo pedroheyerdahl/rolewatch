@@ -138,6 +138,24 @@ def test_structured_job_facts_keep_worksites_and_applicant_locations_separate():
     assert "provider payload" not in str(source)
 
 
+@pytest.mark.parametrize(("workplace", "applicants", "expected"), [
+    (None, [{"country": "US", "label": "United States"}], "excluded"),
+    ("remote", [{"country": "United States"}], "excluded"),
+    (None, [{"country": "US"}, {"country": "BR"}], "strong"),
+    (None, [{"country": "US"}, {"region": "Latin America"}], "strong"),
+    ("hybrid", [{"country": "US"}], "strong"),
+])
+def test_structured_applicant_countries_decide_remote_eligibility(workplace, applicants, expected):
+    posting = {"url": "https://jobs.example.com/a", "workplace": workplace, "description": "Build data systems.",
+               "source_facts": {"applicant_locations": [{"value": value, "source": "applicantLocationRequirements"}
+                                                        for value in applicants]}}
+    decision = eligibility_result(result("strong", "Owns the production data platform."), assessment("unknown", None),
+                                  {"residence": "BR"}, graph.posting_sources(posting), posting["description"])
+    assert decision["outcome"] == expected
+    if expected == "excluded":
+        assert decision["evidence"][0]["quote"] == applicants[0].get("label", applicants[0]["country"])
+
+
 @pytest.mark.parametrize(("board", "mode", "locations", "quote", "arrangement", "expected"), [
     ("ashby", "remote", "Canada", "Canada", "remote", "excluded"),
     ("ashby", "remote", "Canada", "Canada\nremote", "remote", "excluded"),
