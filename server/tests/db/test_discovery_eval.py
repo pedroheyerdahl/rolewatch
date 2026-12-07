@@ -64,6 +64,7 @@ def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypat
     assert "| brief | 1 | 0 | 1 | 1 | 1 | 1 |" in markdown.read_text()
     captures = [json.loads(path.read_text()) for path in sorted(discovery_run.CAPTURE_ROOT.rglob("*.json"))]
     assert len(captures) == 2
+    assert all(case["run_complete"] is True for case in captures)
     assert captures[0]["input"]["payload"]["searches_left"] == 1
     assert captures[0]["input"]["payload"]["inspections_left"] == 3
     assert captures[0]["input"]["payload"]["brief"]["exclude_local_payroll"] is True
@@ -105,3 +106,24 @@ def test_screen_openings_waits_for_a_scheduled_retry(workspace_database, monkeyp
     assert len(waits) == 1 and 0 < waits[0] <= 15
     with store.db() as conn:
         assert conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"] == "complete"
+
+
+def test_partial_discovery_keeps_a_raw_capture_without_verification_labels(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_EVAL_DB_URL", os.environ["ROLEWATCH_TEST_DB_URL"])
+    monkeypatch.setattr(discovery_run, "CAPTURE_ROOT", tmp_path)
+
+    def collect(run_id):
+        paid_usage.provider_observer.get()("openai", "discovery_planner", {"payload": '{"leads":[]}'}, 0, lambda: None)
+        with store.db() as conn:
+            screening_runs.save_run_step(conn, run_id, "agent:done", "Discovery agent", state="error")
+
+    monkeypatch.setattr(discovery, "discovery_run", collect)
+    token = paid_usage.provider_observer.set(lambda _provider, _step, _request, _maximum, call: call())
+    try:
+        result = discovery_run.run({"group": "brief", "input": {"criteria": {"residence": "BR"}}})
+    finally:
+        paid_usage.provider_observer.reset(token)
+
+    assert result["run_state"] == "partial"
+    (capture_path,) = tmp_path.rglob("*.json")
+    assert "expected" not in json.loads(capture_path.read_text())

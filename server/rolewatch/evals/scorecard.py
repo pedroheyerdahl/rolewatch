@@ -279,9 +279,7 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, revi
     if header["target"] == "discovery_planner":
         if after["inspected_known_verified"] < before["inspected_known_verified"]:
             return {"verdict": "reject", "component_verdict": "reject"}
-        labeled_cases = after["verified_inspection_labeled_cases"]
-        # Synthetic panels label selected cases. Captured requests need their run's verification labels.
-        if not labeled_cases or (report["panel"] is None and labeled_cases < len(pairs)):
+        if not after["verified_inspection_labeled_cases"] or after["verification_unavailable_cases"]:
             return {"verdict": "inconclusive", "component_verdict": "inconclusive"}
     has_reference = all("primary_errors" in item and "secondary_errors" in item for item in (before, after))
     component = "inconclusive"
@@ -447,6 +445,8 @@ def markdown(report):
     if header["target"] == "discovery_planner":
         lines.extend(["", f"Known verified leads inspected {quality['inspected_known_verified']} "
                       f"across {quality['verified_inspection_labeled_cases']} labeled cases"])
+        if quality["verification_unavailable_cases"]:
+            lines.append(f"Captures missing verification evidence {quality['verification_unavailable_cases']}")
     if "cases_missing_expected_evidence" in quality:
         lines.extend(["", f"Cases missing expected citations {quality['cases_missing_expected_evidence']} · "
                       f"unknowns preserved {quality['unknowns']['preserved']}/{quality['unknowns']['expected']}"])

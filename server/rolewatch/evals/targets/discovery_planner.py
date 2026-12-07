@@ -20,7 +20,11 @@ def cases(args):
         data = json.loads(path.read_text(encoding="utf-8"))
         panel = {"version": data["version"], "digest": digest(data)} if data.get("version") else None
         for saved in data.get("cases", [data]):
-            yield {**saved, "panel": panel, "expected": {"valid_actions": True, **saved.get("expected", {})},
+            expected = {"valid_actions": True, **saved.get("expected", {})}
+            if panel is None and not (saved.get("run_complete") is True and "verified_leads" in expected):
+                expected.pop("verified_leads", None)
+                expected["verification_unavailable"] = True
+            yield {**saved, "panel": panel, "expected": expected,
                    "steps": ("discovery_planner",), "providers": ("openai",)}
 
 
@@ -83,4 +87,6 @@ def summary(rows):
     failures = {row["id"]: row["failed_checks"] for row in comparable if row["failed_checks"]}
     return {"primary_errors": len(failures), "primary_denominator": len(comparable), "secondary_errors": 0,
             "failures": failures, "inspected_known_verified": sum(row["inspected_known_verified"] for row in comparable),
-            "verified_inspection_labeled_cases": sum("verified_leads" in row["expected"] for row in comparable)}
+            "verified_inspection_labeled_cases": sum("verified_leads" in row["expected"] for row in comparable),
+            "verification_unavailable_cases": sum(bool(row["expected"].get("verification_unavailable"))
+                                                  for row in comparable)}

@@ -135,14 +135,6 @@ def run(case):
         stopped = Event()
         with capture_planner(case, stopped) as captures:
             discovery.discovery_run(run_id)
-            with store.db() as conn:
-                leads = conn.execute("SELECT url FROM discovery_leads WHERE run_id=%s AND state='verified'", (run_id,))
-                verified_urls = {row["url"] for row in leads}
-            for path, saved in captures:
-                saved["expected"] = {"verified_leads": [lead["id"] for lead in saved["input"]["payload"]["leads"]
-                                                       if lead["url"] in verified_urls]}
-                Recorder.save(path, saved)
-
             screen_openings(run_id, stopped)
         with store.db() as conn:
             openings = conn.execute(f"""
@@ -156,6 +148,16 @@ def run(case):
             steps = conn.execute("SELECT step_id,state,error,payload FROM run_steps WHERE run_id=%s ORDER BY position",
                                  (run_id,)).fetchall()
             run_state = conn.execute("SELECT state FROM runs WHERE id=%s", (run_id,)).fetchone()["state"]
+            verified_urls = None
+            if run_state == "complete":
+                leads = conn.execute("SELECT url FROM discovery_leads WHERE run_id=%s AND state='verified'", (run_id,))
+                verified_urls = {row["url"] for row in leads}
+        if verified_urls is not None:
+            for path, saved in captures:
+                saved["run_complete"] = True
+                saved["expected"] = {"verified_leads": [lead["id"] for lead in saved["input"]["payload"]["leads"]
+                                                       if lead["url"] in verified_urls]}
+                Recorder.save(path, saved)
 
     return {"openings": openings, "planner_requests": len(captures), "run_state": run_state,
             "searches_used": sum(len(step["payload"].get("searches", ())) for step in steps

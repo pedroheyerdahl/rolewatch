@@ -37,28 +37,54 @@ def test_planner_scores_invalid_actions_against_frozen_payload():
     assert score["inspected_known_verified"] == 1
 
 
-@pytest.mark.parametrize(("unlabeled_capture", "verdict"), [(False, "reject"), (True, "inconclusive")])
-def test_planner_gate_requires_evidence_to_promote_an_empty_candidate(unlabeled_capture, verdict):
+@pytest.mark.parametrize(("dataset", "verdict"), [
+    ("panel", "reject"), ("unlabeled captures", "inconclusive"), ("mixed", "inconclusive"),
+])
+def test_planner_gate_requires_evidence_to_promote_a_candidate(dataset, verdict):
     recording = PANEL.parent / "recordings/discovery_planner/report.json"
     baseline = json.loads(recording.read_text())
     cases = {case["id"]: case for case in discovery_planner.cases(SimpleNamespace(dataset=PANEL))}
-    if unlabeled_capture:
+    if dataset == "unlabeled captures":
         baseline["panel"] = None
         for row in baseline["items"]:
             row["expected"].pop("verified_leads", None)
+            row["expected"]["verification_unavailable"] = True
             row["inspected_known_verified"] = 0
         baseline["quality"] = discovery_planner.summary(baseline["items"])
+    elif dataset == "mixed":
+        capture = next(row for row in baseline["items"] if "verified_leads" not in row["expected"])
+        capture["expected"]["verification_unavailable"] = True
+
     empty_step = discovery.DiscoveryStep(queries=[], inspect=[])
-    rows = [row | discovery_planner.score(cases[row["id"]], empty_step) for row in baseline["items"]]
+    rows = [
+        row if dataset == "mixed" and "verified_leads" in row["expected"]
+        else row | discovery_planner.score(cases[row["id"]], empty_step)
+        for row in baseline["items"]
+    ]
     report = scorecard.build_report(
         dict(baseline["header"]), baseline["panel"], rows, Recorder(), discovery_planner.summary,
         baseline, scorecard.index_cases(baseline["items"]), None,
     )
 
-    assert report["quality"]["primary_errors"] == 0
-    assert report["quality"]["inspected_known_verified"] == 0
     assert report["gate"]["verdict"] == verdict
-    assert report["quality"]["verified_inspection_labeled_cases"] == (0 if unlabeled_capture else 3)
+    assert report["quality"]["verified_inspection_labeled_cases"] == (0 if dataset == "unlabeled captures" else 3)
+
+
+def test_only_completed_runs_supply_verification_labels_for_captured_cases(tmp_path):
+    panel = json.loads(PANEL.read_text())
+    (tmp_path / "a-panel.json").write_text(json.dumps(panel))
+    capture = {**panel["cases"][0], "id": "saved-capture", "expected": {"verified_leads": [1]}}
+    capture_path = tmp_path / "b-capture.json"
+    capture_path.write_text(json.dumps(capture))
+
+    cases = {case["id"]: case for case in discovery_planner.cases(SimpleNamespace(dataset=tmp_path))}
+    assert cases["saved-capture"]["expected"]["verification_unavailable"] is True
+    assert "verified_leads" not in cases["saved-capture"]["expected"]
+
+    capture_path.write_text(json.dumps({**capture, "run_complete": True}))
+    cases = {case["id"]: case for case in discovery_planner.cases(SimpleNamespace(dataset=tmp_path))}
+    assert cases["saved-capture"]["expected"]["verified_leads"] == [1]
+    assert "verification_unavailable" not in cases["saved-capture"]["expected"]
 
 
 def test_planner_projection_cache_misses_and_keyless_replay(monkeypatch, tmp_path):
