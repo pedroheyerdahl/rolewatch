@@ -203,6 +203,10 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
   ).toBeHidden();
   await expect(page.getByRole('link', { name: 'Continue with email' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
+
+  await page.goto('/');
+  await page.locator('summary[aria-label="Language"]').press('Enter');
+  await expect(page.locator('.language-switch .popup-panel')).toBeInViewport({ ratio: 1 });
 });
 
 test('desktop signup radar reveals seven jobs and respects reduced motion', async ({ page }) => {
