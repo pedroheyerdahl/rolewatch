@@ -42,7 +42,7 @@ def test_failed_assessment_retries_at_the_scheduled_time(monkeypatch, conn, prof
     screening_runs.settle_run(conn, run_id, collected=True)
     first, = claim_test_assessments(conn)
 
-    def fail(*_):
+    def fail(*_, issues):
         if headers is None:
             raise ValueError("Invalid model response")
         response = httpx.Response(429, headers=headers, request=httpx.Request("POST", "https://model.example"))
@@ -655,6 +655,18 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
         assert "Private refusal detail" not in capsys.readouterr().out
         issue = conn.execute("SELECT category FROM run_steps WHERE run_id=%s AND stage='screening'", (run,)).fetchone()
         assert issue["category"] == "model_refusal"
+        from langchain_core.messages import AIMessage
+
+        monkeypatch.setattr(graph, "invoke_screening", Mock(side_effect=graph.ModelRefusalError(
+            raw_message=AIMessage(content=""),
+        )))
+        matcher = graph.build_graph()
+        for _ in range(screening_runs.MAX_ATTEMPTS - 1):
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE job_id=%s", (job_id,))
+            task, = claim_test_assessments(conn)
+            worker.assess(task, matcher)
+        opening, = api_client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
+        assert (opening["id"], opening["outcome"]) == (job_id, "needs_review")
         return
     response = api_client.get("/api/jobs/browse", params={"queue": "review"})
     assert response.status_code == 200
@@ -667,7 +679,8 @@ def test_worker_keeps_unknown_eligibility_in_the_inbox(
     assert "Eligibility from your country of residence is unconfirmed." in detail["uncertainties"]
 
 
-def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(monkeypatch, conn, profile):
+@pytest.mark.parametrize("lifetime", [False, True])
+def test_worker_keeps_a_posting_when_a_requirement_check_hits_the_budget(monkeypatch, conn, profile, lifetime):
     from rolewatch import graph
     from rolewatch.paid_usage import ACCOUNT_SCREENING, PaidUsageLimit
 
@@ -679,6 +692,8 @@ def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(mo
     assert version_posting(conn, posting, profile, run)
     record_presence(conn, "requirements-board", [posting_id(posting)])
     limit = PaidUsageLimit("Screening allowance reached", date(2050, 1, 1), reason=ACCOUNT_SCREENING)
+    if lifetime:
+        limit = PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
     calls = iter([None, limit, None, None])
 
     def invoke(schema, *_, step):
@@ -701,6 +716,11 @@ def test_worker_retries_a_requirement_check_after_the_screening_budget_resets(mo
     worker.assess(task, matcher)
     read = "SELECT state,budget_deferred,retry_at,result FROM assessments WHERE version=%s"
     params = (task["version"],)
+    if lifetime:
+        saved = conn.execute(read, params).fetchone()
+        assert saved["state"] == "complete"
+        assert saved["result"]["outcome"] == "needs_review"
+        return
     assert conn.execute(read, params).fetchone() == {
         "state": "queued", "budget_deferred": True, "retry_at": limit.retry_at, "result": None,
     }

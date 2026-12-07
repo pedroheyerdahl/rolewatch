@@ -211,7 +211,7 @@ def test_a_slow_assessment_leaves_room_for_another_workspace(disposable_database
     queue(slow)
     started, release, next_started, stop = Event(), Event(), Event(), Event()
 
-    def assess(task, _):
+    def assess(task, _, *, issues):
         if task["workspace_id"] == slow:
             started.set()
             assert release.wait(8)
@@ -334,6 +334,7 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
     ("jev_malformed", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
     ("jev_billing", ["early_exclusion", "screening_assessment"], "plausible", "complete"),
     ("luna_error", ["early_exclusion", "screening_assessment"], None, "queued"),
+    ("both_unavailable", ["early_exclusion", "screening_assessment"], None, "queued"),
     ("luna_interrupted", ["early_exclusion", "screening_assessment"], None, "queued"),
 ])
 def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outcome, state):
@@ -376,7 +377,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
                 if path == "location_lifetime":
                     raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
                 raise PaidUsageLimit("Jev daily allowance used", datetime.now(timezone.utc).date(), reason="shared_jev")
-            if path == "jev_malformed":
+            if path == "jev_malformed" or (path == "both_unavailable" and seen.count(step) == 1):
                 return {"parsed": None, "parsing_error": {"message": "Missing Jev answers"}}
             if path == "jev_billing":
                 raise HTTPError("https://ai-gateway.vercel.sh/v1/evaluate", 402, "Insufficient credit", {}, None)
@@ -407,7 +408,7 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
                 raise limit
             if path in ("lifetime_limit", "location_lifetime", "switch_after_limit"):
                 raise PaidUsageLimit("Lifetime allowance used", None, reason="account_lifetime")
-            if path == "luna_error" and seen.count(step) == 1:
+            if path in ("luna_error", "both_unavailable") and seen.count(step) == 1:
                 raise OSError("Luna connection lost")
             if path == "luna_interrupted" and seen.count(step) == 1:
                 raise CancelledError
@@ -455,9 +456,9 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
     assert seen == steps, saved["error"]
     assert saved["state"] == state, saved["error"]
     assert saved["claim_id"] is None
-    if path in ("luna_error", "luna_interrupted"):
+    if path in ("luna_error", "luna_interrupted", "both_unavailable"):
         assert saved["result"] is None and saved["attempts"] == 1
-        if path == "luna_error":
+        if path in ("luna_error", "both_unavailable"):
             assert saved["retry_at"] is not None and saved["error"] == "OSError: Luna connection lost"
             with store.db() as conn:
                 conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (task["version"],))
@@ -465,8 +466,12 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
             assert saved["retry_at"] is None and saved["error"] is None
         retry = assess_next()
         assert retry["version"] == task["version"] and retry["claim_id"] != task["claim_id"]
-        assert seen == [*steps, "screening_assessment"]
+        retry_steps = ["early_exclusion", "screening_assessment"] if path == "both_unavailable" else ["screening_assessment"]
+        assert seen == [*steps, *retry_steps]
         with store.db() as conn:
+            if path == "both_unavailable":
+                issue = conn.execute("SELECT category FROM run_steps WHERE run_id=%s AND stage='screening'", (run_id,)).fetchone()
+                assert issue == {"category": "early_exclusion_unavailable"}
             completed = conn.execute("SELECT state,result,attempts FROM assessments").fetchone()
         assert completed["state"] == "complete" and completed["attempts"] == 2
         assert completed["result"]["outcome"] == "plausible"

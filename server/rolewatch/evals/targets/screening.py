@@ -8,7 +8,7 @@ from uuid import UUID
 
 from psycopg import sql
 
-from ... import graph
+from ... import graph, jev
 from ...config import exa_configured, screening_engine
 from ...queues import CANONICAL_JOB
 from ...store import APPLIED_STATUSES, POLICY, bind_workspace, db, digest, profile_data, replay_workspace_id
@@ -377,7 +377,8 @@ def proposed_card(envelope, draft, *, early=False):
         return draft.card
     posting, profile = envelope["posting"], envelope["profile"]
     criteria = graph.screening_context(posting, profile)["search_criteria"]
-    proposals, maximum = graph.exclusion_proposals(draft.card, draft.findings, posting, profile, criteria)
+    facts = jev.posting_profile_facts(profile) if early else graph.profile_facts(profile)
+    proposals, maximum = graph.exclusion_proposals(draft.card, draft.findings, posting, profile, criteria, facts)
     answers = dict.fromkeys(range(len(proposals)), True)
     card = graph.decide(draft.card, draft.findings, posting["description"], criteria["salary_minimum"],
                         proposals, answers, maximum)

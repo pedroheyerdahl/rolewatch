@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage
 from rolewatch import graph, paid_usage, store
 from rolewatch.evals import __main__ as cli, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
-from rolewatch.evals.targets import discovery_run, screening
+from rolewatch.evals.targets import discovery_run, screening, screening_confirm
 from rolewatch.evals.targets.screening import replay_summary
 from tests.screening_cases import DEMO_PROFILE, screening_postings
 
@@ -765,3 +765,21 @@ def test_discovery_eval_signals_screening_to_stop_when_the_provider_budget_ends(
     finally:
         paid_usage.provider_observer.reset(token)
     assert stopped.is_set()
+
+
+def test_confirmation_score_does_not_credit_rejecting_an_invalid_profile_citation(monkeypatch):
+    quote = "Current CPA licensure is mandatory."
+    posting = {**screening_postings()[0], "description": f"{DUTY} {quote}"}
+    envelope = {"posting": posting, "profile": DEMO_PROFILE}
+    eligibility = graph.Eligibility(employer=graph.EmployerFinding(country=None, source=None, quote=None))
+    draft = graph.AssessmentDraft(
+        {**graph.result("needs_review", "CPA status is unknown."), "primary_work": "target"},
+        graph.ScreeningFindings(eligibility=eligibility, qualification_conflict=graph.Evidence(
+            quote=quote, fact_ids=["unknown-profile-id"],
+        )),
+    )
+    monkeypatch.setattr(graph, "invoke_screening", lambda *a, **kw: pytest.fail("Invalid citations need no call"))
+    output = graph.confirm({"input": envelope, "draft": draft, "profile_facts": graph.profile_facts(DEMO_PROFILE)})
+    score = screening_confirm.score({"input": envelope, "expected": {"outcome": "visible"}}, (draft, output))
+    assert not score["proposed_exclusion"]
+    assert not score["unsupported_exclusion_stopped"]

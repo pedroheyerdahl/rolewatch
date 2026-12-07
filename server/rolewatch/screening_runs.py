@@ -605,7 +605,7 @@ def _pause_for_billing(conn, run_id, reason):
         """, (reason, run_id, run_id)).rowcount
 
 
-def record_assessment_failure(conn, task, exc):
+def record_assessment_failure(conn, task, exc, *, issues=()):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
     if not _assessment_claim_valid(conn, task):
@@ -614,8 +614,12 @@ def record_assessment_failure(conn, task, exc):
         exc = WorkspaceBlocked()
     reason = failure_reason(exc)
     refusal = isinstance(exc, ModelRefusalError)
-    if task["run_id"] and refusal:
-        _record_screening_issue(conn, task["run_id"], "model_refusal")
+    categories = set(issues)
+    if refusal:
+        categories.add("model_refusal")
+    if task["run_id"]:
+        for category in sorted(categories):
+            _record_screening_issue(conn, task["run_id"], category)
     if (task["run_id"] and reason in (OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR)
             and _pause_for_billing(conn, task["run_id"], reason)):
         _defer_assessment(conn, task, None)
@@ -629,10 +633,25 @@ def record_assessment_failure(conn, task, exc):
     retry = task["attempt"] < MAX_ATTEMPTS and (pending_reservation or not isinstance(exc, PaidUsageLimit))
     delay = _assessment_retry_delay(exc, task["attempt"]) if retry else None
     detail = "The model could not assess this opening." if refusal else str(exc)[:ERROR_DETAIL_LIMIT]
+    fallback = None
+    if not retry and (refusal or reason == LIFETIME_BUDGET_ERROR):
+        if not refusal:
+            categories.add(LIFETIME_BUDGET_ERROR)
+        previous = task.get("result") or {}
+        notice = (detail if refusal else "Full screening could not finish within the lifetime provider allowance.")
+        fallback = {**previous, "outcome": "needs_review", "reason": notice,
+                    "screening_stage": "assessment", "screening_completion_pending": False,
+                    "uncertainties": list(dict.fromkeys([*previous.get("uncertainties", ()), notice])),
+                    "screening_issues": sorted(categories | set(previous.get("screening_issues", ())))}
+        fallback.setdefault("location_scope", "unknown")
+        fallback.setdefault("evidence", [])
     changed = conn.execute(
-        """UPDATE assessments SET state=%s,worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,error=%s,retry_at=now()+%s*interval '1 second'
+        """UPDATE assessments SET state=%s,worker_id=NULL,claim_id=NULL,lease_expires_at=NULL,error=%s,
+                                  retry_at=now()+%s*interval '1 second',result=COALESCE(%s,result)
            WHERE version=%s AND state='running'""",
-        ("queued" if retry else "error", f"{type(exc).__name__}: {detail}", delay, task["version"]),
+        ("complete" if fallback else "queued" if retry else "error",
+         None if fallback else f"{type(exc).__name__}: {detail}", delay,
+         Jsonb(fallback) if fallback else None, task["version"]),
     )
     if task["run_id"]:
         if changed.rowcount and not retry and (pending_reservation or reason == LIFETIME_BUDGET_ERROR):

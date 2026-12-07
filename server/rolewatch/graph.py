@@ -2,7 +2,7 @@
 import re
 from collections.abc import Callable
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.client import HTTPException
 from typing import Annotated, Literal, TypedDict
 
@@ -227,6 +227,7 @@ class Exclusion:
 class ScreeningAttempt:
     jev_checkpoint: dict | None
     save_jev_checkpoint: Callable[[dict], None]
+    issues: list[str] = field(default_factory=list)
 
 
 class State(TypedDict, total=False):
@@ -757,7 +758,7 @@ def screening_context(posting, profile):
     }
 
 
-def exclusion_proposals(card, findings, posting, profile, criteria, *, saved_preference=None):
+def exclusion_proposals(card, findings, posting, profile, criteria, facts, *, saved_preference=None):
     """Return grounded exclusions in policy order and the maximum pay, if known."""
     description = posting["description"]
     proposals = []
@@ -779,7 +780,8 @@ def exclusion_proposals(card, findings, posting, profile, criteria, *, saved_pre
         if qualification := findings.qualification_conflict:
             quote = matching_posting_quote(qualification.quote, description)
             specific_conflicts = (*findings.preference_conflicts, *findings.requirement_conflicts)
-            if quote and qualification.fact_ids and not any(
+            fact_ids = {fact["id"] for fact in facts}
+            if quote and qualification.fact_ids and fact_ids.issuperset(qualification.fact_ids) and not any(
                 matching_posting_quote(finding.quote, description) == quote for finding in specific_conflicts
             ):
                 evidence = [{"quote": quote, "fact_ids": qualification.fact_ids, "source_url": posting["url"]}]
@@ -917,8 +919,6 @@ def confirm_conflict(proposal, posting, context, facts, usage, issues):
     elif isinstance(finding, Evidence):
         cited_ids = set(finding.fact_ids)
         cited_facts = [fact for fact in facts if fact["id"] in cited_ids]
-        if {fact["id"] for fact in cited_facts} != cited_ids:
-            return False
         step, prompt = "qualification_confirmation", REQUIREMENT_CONFLICT_PROMPT
         evidence = {"description": description, "quote": candidate["evidence"][0]["quote"],
                     "profile_facts": cited_facts, "rule": QUALIFICATION_CONFLICT_RULE}
@@ -951,14 +951,17 @@ def early_exclusion_issues(error):
     return issues
 
 
-def early_exclusion(state: State) -> Command[Literal["assess", "confirm"]]:
+def early_exclusion(state: State, runtime: Runtime[ScreeningAttempt] = None) -> Command[Literal["assess", "confirm"]]:
     from . import jev
 
     posting, profile = (state["input"][name] for name in ("posting", "profile"))
     try:
         draft = jev.assess_posting(posting, profile, jev_api_key())
     except (OSError, HTTPException, ValueError, PaidUsageLimit) as error:
-        return Command(update={"screening_issues": early_exclusion_issues(error)}, goto="assess")
+        issues = early_exclusion_issues(error)
+        if runtime is not None and runtime.context is not None:
+            runtime.context.issues.extend(issues)
+        return Command(update={"screening_issues": issues}, goto="assess")
     return Command(update={"draft": draft, "profile_facts": jev.posting_profile_facts(profile)}, goto="confirm")
 
 
@@ -1069,7 +1072,7 @@ def assess_node(state: State) -> Command[Literal["confirm", "decide"]]:
         return Command(update=jev_fallback(state, error), goto="decide")
 
 
-def confirm(state: State, *, jev_key=None):
+def confirm(state: State, *, jev_key=None, issues=None):
     envelope = state["input"]
     posting, profile = envelope["posting"], envelope["profile"]
     draft = state["draft"]
@@ -1080,12 +1083,13 @@ def confirm(state: State, *, jev_key=None):
     context = screening_context(posting, profile)
     criteria = context["search_criteria"]
     facts = state["profile_facts"]
-    issues = list(state.get("screening_issues", ()))
+    if issues is None:
+        issues = list(state.get("screening_issues", ()))
     usage = {key: state[key] for key in ("model_calls", "input_tokens", "output_tokens") if key in state}
     saved = envelope.get("preference_conflict")
     saved_preference = (preference_exclusion(PreferenceConflict.model_validate(saved), posting, profile, criteria)
                         if saved and saved.get("kind") != "avoid_work" else None)
-    proposals, maximum = exclusion_proposals(draft.card, findings, posting, profile, criteria,
+    proposals, maximum = exclusion_proposals(draft.card, findings, posting, profile, criteria, facts,
                                              saved_preference=saved_preference)
     answers = {}
     for index, proposal in enumerate(proposals):
@@ -1123,10 +1127,14 @@ def confirm(state: State, *, jev_key=None):
 
 def confirm_node(state: State, runtime: Runtime[ScreeningAttempt]) -> Command[Literal["assess", "research", "decide"]]:
     early = state["draft"].from_jev
+    issues = list(state.get("screening_issues", ()))
+    if runtime.context is not None:
+        runtime.context.issues[:] = issues
+        issues = runtime.context.issues
     try:
-        updates = confirm(state, jev_key=jev_api_key() if early else None)
+        updates = confirm(state, jev_key=jev_api_key() if early else None, issues=issues)
     except PaidUsageLimit as error:
-        return Command(update=jev_fallback(state, error), goto="decide")
+        return Command(update=jev_fallback({**state, "screening_issues": issues}, error), goto="decide")
     if early:
         from . import jev
 
