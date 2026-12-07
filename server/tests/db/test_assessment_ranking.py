@@ -94,7 +94,7 @@ def test_recommended_uses_current_target_level_for_saved_assessments(api_client,
     assert conn.execute("SELECT count(*) AS count FROM runs").fetchone()["count"] == 0
 
 
-def test_grouped_live_ads_keep_links_and_record_the_selected_application(api_client, conn, profile):
+def test_grouped_live_ads_follow_the_sort_and_record_the_selected_application(api_client, conn, profile):
     from rolewatch.graph import BoilerplateBlock, review_content
     from rolewatch.store import enqueue_run, ingest_posting, record_presence
     from tests.search_fixtures import POSTING
@@ -103,20 +103,24 @@ def test_grouped_live_ads_keep_links_and_record_the_selected_application(api_cli
               "Experience administering production databases, diagnosing failures, and communicating tradeoffs "
               "to technical stakeholders is required for every candidate.")
     generic = "A learning budget is available."
+    posted_days = (3, 1, 2)
     posts = [
         {**POSTING, "key": f"review:{i}", "title": "Data Engineer", "company": "Review fixture",
          "url": f"https://jobs.ashbyhq.com/reviewfixture/post-{i}",
+         "application_url": "https://jobs.ashbyhq.com/reviewfixture/post-1/application" if i == 1 else None,
          "description": duties if i != 1 else f"{duties}\n{generic}",
          "location": "Canada" if i == 2 else "Latin America",
-         "raw": {"workplaceType": "Remote" if i else None}}
+         "raw": {"workplaceType": "Remote" if i else None, "publishedAt": f"2025-01-{posted_days[i]:02d}"}}
         for i in range(3)
     ]
     urls = {post["url"] for post in posts}
     run = enqueue_run(conn, "search")
     ids = [ingest_posting(conn, post, profile, run, listed_urls=urls)[0] for post in posts]
     record_presence(conn, "review-board", ids)
+    outcomes = ("strong", "needs_review", "plausible")
     for i, job_id in enumerate(ids):
-        result = {"outcome": "plausible", "location_scope": "eligible",
+        result = {"outcome": outcomes[i], "location_scope": "eligible", "primary_work": "target",
+                  "requirements_fit": "unknown" if i == 1 else "met",
                   "work_location": {"arrangement": "remote", "places": [posts[i]["location"]]}}
         if i == 1:
             result.update(review_content=review_content(posts[i]["description"], [BoilerplateBlock(first=generic, last=generic)]),
@@ -128,10 +132,14 @@ def test_grouped_live_ads_keep_links_and_record_the_selected_application(api_cli
     first = api_client.get("/api/jobs/browse", params=params).json()
     page_two = api_client.get("/api/jobs/browse", params={**params, "offset": 1}).json()
     assert first["total"] == 2
-    primary, = [card["id"] for card in first["jobs"] + page_two["jobs"] if card["id"] != ids[2]]
+    primary = first["jobs"][0]["id"]
+    assert primary == ids[0]
+    assert page_two["jobs"][0]["id"] == ids[2]
     detail = api_client.get(f"/api/jobs/{primary}").json()
     alternate, = detail["alternate_postings"]
-    assert {alternate["id"], primary} == set(ids[:2])
+    assert alternate["id"] == ids[1]
+    newest = api_client.get("/api/jobs/browse", params={"queue": "review", "sort": "newest"}).json()
+    assert [card["id"] for card in newest["jobs"]] == [ids[0], ids[2]]
     assert api_client.get("/api/jobs/metadata", params={**params, "scope": "filtered"}).json()["total"] == 2
     assert api_client.patch(f"/api/jobs/{alternate['id']}/application", json={"status": "Submitted"}).status_code == 200
     assert api_client.get("/api/jobs/browse", params=params).json()["total"] == 1

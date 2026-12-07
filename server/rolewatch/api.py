@@ -234,12 +234,10 @@ def session_access(request: Request):
     return {"is_admin": is_admin(request)}
 
 
-QUEUE_FILTERS = {"review": TO_REVIEW, "applications": APPLICATIONS, "screened_out": SCREENED_OUT,
-                 "skipped": SKIPPED, "all": VISIBLE}
-JOB_ORDER = """
-    newest_at DESC NULLS LAST, fit_rank DESC NULLS LAST,
-    queue_date DESC NULLS LAST, job_date DESC NULLS LAST, id
-"""
+QUEUE_FILTERS = {"applications": APPLICATIONS, "screened_out": SCREENED_OUT, "skipped": SKIPPED, "all": VISIBLE}
+JOB_SORT_ORDER = "newest_at DESC NULLS LAST, fit_rank DESC NULLS LAST"
+JOB_TIE_BREAKERS = "queue_date DESC NULLS LAST, job_date DESC NULLS LAST, id"
+JOB_ORDER = f"{JOB_SORT_ORDER}, {JOB_TIE_BREAKERS}"
 STATUS_CHANGED = """(SELECT e.recorded_at FROM application_events e WHERE e.job_id=j.id AND e.status=j.status
                      ORDER BY e.id DESC LIMIT 1)"""
 CLOSED_STAGE = """CASE WHEN j.status IN ('Rejected','Declined') THEN
@@ -346,7 +344,7 @@ def review_ads(*, same_fingerprint=False):
 """
 REVIEW_AD_JOIN = f"LEFT JOIN ({review_ads()}) review_ad ON review_ad.id=j.id"
 REVIEW_GROUP_KEY = "COALESCE(review_ad.group_key,j.id)"
-REVIEW_GROUP_VISIBLE = "review_ad.in_review IS DISTINCT FROM false"
+INBOX_FILTER = f"{TO_REVIEW} AND review_ad.in_review IS DISTINCT FROM false"
 
 POSTING_STATUS = f"""CASE WHEN j.status=ANY({sql.Literal(list(APPLICATION_STAGES)).as_string()}) THEN
     CASE WHEN EXISTS (SELECT FROM job_sources s WHERE s.job_id=j.id AND s.last_check_present IS FALSE)
@@ -381,14 +379,13 @@ def job_filters(status: list[str] = Query(default=[]),
                 queue: Literal["review", "applications", "all", "screened_out", "skipped"] = "all",
                 q: str = "", pay: Literal["published", "undisclosed"] | None = None,
                 eligibility: Literal["eligible", "unknown", "excluded"] | None = None,
-                days: Literal["7", "30"] | None = None, shortlist: bool = False):
+                days: Literal["7", "30"] | None = None):
     # Older tabs may still send the retired assessment filter until they reload.
     if any(value not in (*STATUSES, "Ready to review", "Needs review", "Restored", "Screened out",
                          "Closed", "Assessment unavailable") for value in status):
         raise HTTPException(422, "Unknown job status")
     return {"status": status, "title": title, "place": place,
-            "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility,
-            "shortlist": shortlist}
+            "days": days, "queue": queue, "q": q.strip(), "pay": pay, "eligibility": eligibility}
 
 
 def job_choices(params, *, ordered: bool = False):
@@ -402,11 +399,7 @@ def job_choices(params, *, ordered: bool = False):
     review = params["queue"] == "review"
     group_key = REVIEW_GROUP_KEY if review else "j.id"
     review_join = REVIEW_AD_JOIN if review else ""
-    queue_filter = f"{TO_REVIEW} AND {REVIEW_GROUP_VISIBLE}" if review else QUEUE_FILTERS[params["queue"]]
-    if review and params.get("shortlist"):
-        queue_filter += f""" AND (j.restore_override IS NOT NULL OR (
-            ({MATCH}) AND a.result->>'primary_work'='target' AND a.result->>'requirements_fit' IN ('met','gaps')
-            AND NOT COALESCE({REVIEW_PENDING},false)))"""
+    queue_filter = INBOX_FILTER if review else QUEUE_FILTERS[params["queue"]]
     return f"""
         entries AS (
             SELECT j.id, j.title, {group_key} AS group_key,
@@ -444,7 +437,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
                        else "(SELECT count(*) FROM matching) AS total,")
     skip_reason_column = f", {SKIP_REASON} AS skip_reason" if params["queue"] == "skipped" else ""
     group_selection = "DISTINCT ON (group_key)" if params["queue"] == "review" else ""
-    group_order = f"ORDER BY group_key, can_apply DESC, {JOB_ORDER}" if group_selection else ""
+    group_order = f"ORDER BY group_key, {JOB_SORT_ORDER}, can_apply DESC, {JOB_TIE_BREAKERS}" if group_selection else ""
     with db() as conn:
         rows = conn.execute(f"""
         WITH {job_choices(params, ordered=True)}, matching AS (
@@ -472,7 +465,7 @@ def browse_jobs(limit: int = Query(100, ge=1, le=250), offset: int = Query(0, ge
 JOB_QUEUE_COUNTS = f"""
     SELECT review, applications, screened_out, skipped
     FROM (
-        SELECT count(DISTINCT {REVIEW_GROUP_KEY}) FILTER (WHERE {TO_REVIEW} AND {REVIEW_GROUP_VISIBLE}) AS review,
+        SELECT count(DISTINCT {REVIEW_GROUP_KEY}) FILTER (WHERE {INBOX_FILTER}) AS review,
                count(*) FILTER (WHERE {SCREENED_OUT}) AS screened_out
         {JOBS} {REVIEW_AD_JOIN}
         WHERE {CANONICAL_JOB} AND {INBOX_CANDIDATE}

@@ -586,7 +586,7 @@ def test_published_pay_uses_the_current_ad_after_a_refresh(api_client, conn, pro
     assert published() == []
 
 
-def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(api_client, conn, preset_jobs):
+def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_applications(api_client, preset_jobs):
     def total(queue, **filters):
         metadata = api_client.get("/api/jobs/metadata", params={"queue": queue, "scope": "filtered", **filters})
         assert metadata.status_code == 200, metadata.text
@@ -613,14 +613,6 @@ def test_job_presets_keep_status_filters_combinable_and_skip_history_out_of_appl
     filtered = api_client.get("/api/jobs/metadata", params={**filters, "scope": "filtered"}).json()
     assert filtered.keys() == {"total", "facets"}
     assert filtered["total"] == 1
-    shortlist = {"queue": "review", "shortlist": "true"}
-    match, = api_client.get("/api/jobs/browse", params=shortlist).json()["jobs"]
-    assert match["fit"]["requirements"] == "met"
-    assert total("review", shortlist="true") == 1
-    conn.execute("UPDATE assessments SET result=result || %s WHERE job_id=%s",
-                 (Jsonb({"requirements_fit": "unknown"}), match["id"]))
-    assert api_client.get("/api/jobs/browse", params=shortlist).json()["jobs"] == []
-    assert total("review", shortlist="true") == 0
     totals = {"review": 2, "applications": 1, "screened_out": 0, "skipped": 1}
     assert api_client.get("/api/jobs/metadata", params={**filters, "scope": "queues"}).json() == {
         "totals": totals, "inbox_revision": "0",
