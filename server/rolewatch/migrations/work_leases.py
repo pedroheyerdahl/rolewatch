@@ -50,7 +50,8 @@ def migrate(conn, _version):
         conn.execute("SET LOCAL ROLE rolewatch_workspace")
         conn.execute("SELECT set_config('rolewatch.workspace_id',%s,true)", (str(workspace_id),))
         for run_id in run_ids - {None}:
-            settle_run(conn, run_id)
+            # Schema 9 has no notification columns; migration 12 marks these workspaces as notified.
+            settle_run(conn, run_id, notify=False)
         mark_inbox_changed(conn)
         conn.execute("RESET ROLE")
     recovered = conn.execute("UPDATE assessments SET state='queued' WHERE state='running'").rowcount

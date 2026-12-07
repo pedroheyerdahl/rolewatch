@@ -23,14 +23,14 @@ from .boards.common import public_url, registrable_domain, url_parts
 from .boards.feeds import workable_shortlink_path
 from .config import LOCAL_SUBJECT, LOCAL_WORKSPACE_ID, SEARCH_MODEL, invite_only_enabled, open_signup_cap
 from .criteria import LEGACY_SCREENING_DEFAULTS, criteria_from, search_setup_error
-from .migrations import consolidate, product_feedback, run_steps, work_leases
+from .migrations import consolidate, first_matches_email, product_feedback, run_steps, work_leases
 from .queues import COMPANY_NAME_KEY_SQL, PRELIMINARY_SCREENING
 
 DEFAULT_DB_URL = "postgresql://rolewatch:rolewatch@127.0.0.1:55432/rolewatch"
 # Bump when screening rules change.
 POLICY = "2026-12-structured-applicant-countries"
 MIGRATIONS = ((8, consolidate.migrate), (9, run_steps.migrate), (10, work_leases.migrate),
-              (11, product_feedback.migrate))
+              (11, product_feedback.migrate), (12, first_matches_email.migrate))
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(111916)"
 JOB_IDENTITY_LOCK = 111921
 SCREENING_DAY = "(now() AT TIME ZONE 'UTC')::date"
@@ -307,10 +307,11 @@ def replay_workspace_id(workspace_id: UUID | None) -> UUID:
     return rows[0]["id"]
 
 
-def record_workspace_activity(workspace_id: UUID, email: str | None):
+def record_workspace_activity(workspace_id: UUID, email: str | None, locale: str | None = None):
     with db(control=True) as conn:
         conn.execute("""UPDATE rolewatch_control.workspaces
-            SET last_activity_at=now(),email=COALESCE(%s,email) WHERE id=%s""", (email, workspace_id))
+            SET last_activity_at=now(),email=COALESCE(%s,email),locale=COALESCE(%s,locale) WHERE id=%s""",
+                     (email, locale, workspace_id))
 
 
 def digest(data) -> str:

@@ -25,7 +25,7 @@ from .criteria import criteria_from, search_setup_error, stage_brief
 from .discovery import discovery_run
 from .discovery_leads import prepare_tracked_board_rechecks, verify_board_leads
 from .graph import ScreeningAttempt, build_graph, screening_call_guard, screening_result, triage_titles
-from .invitation_email import send_invite_request_email
+from .invitation_email import send_first_matches_email, send_invite_request_email
 from .paid_usage import PaidUsageLimit, bind_provider_claim_check
 from .preferred import search_companies as search_preferred_companies
 from .queues import AUTOMATED, CANONICAL_JOB, INBOX_ASSESSMENT, LOCATION_SCOPE, NOT_BLOCKED, OPEN
@@ -567,10 +567,43 @@ def deliver_invite_request_email(admin: str):
         event("invite_request_email_failed", level="warn", reason="database_error")
 
 
-def worker_loop(worker_id, runs, assessments, invite_admin):
+def deliver_first_matches_email():
+    try:
+        with db(control=True) as conn:
+            due = conn.execute("""
+                WITH due AS (
+                    SELECT id FROM rolewatch_control.workspaces
+                    WHERE first_matches_email_due_at<=now() AND first_matches_emailed_at IS NULL
+                      AND blocked_at IS NULL AND email IS NOT NULL
+                    ORDER BY first_matches_email_due_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
+                )
+                UPDATE rolewatch_control.workspaces w
+                SET first_matches_email_due_at=clock_timestamp()+interval '5 minutes'
+                FROM due WHERE w.id=due.id
+                RETURNING w.id,w.email,w.locale,w.first_matches_email_due_at
+            """).fetchone()
+        # A retry sends the same idempotency key, so Resend delivers the email once.
+        if due and send_first_matches_email(due["email"], due["locale"]):
+            with db(control=True) as conn:
+                conn.execute("""
+                    UPDATE rolewatch_control.workspaces
+                    SET first_matches_email_due_at=NULL,first_matches_emailed_at=clock_timestamp()
+                    WHERE id=%s AND first_matches_email_due_at=%s
+                """, (due["id"], due["first_matches_email_due_at"]))
+    except DatabaseError:
+        event("first_matches_email_failed", level="warn", reason="database_error")
+
+
+def deliver_emails(invite_admin):
+    if invite_admin:
+        deliver_invite_request_email(invite_admin)
+    deliver_first_matches_email()
+
+
+def worker_loop(worker_id, runs, assessments, invite_admin, send_emails):
     active_runs = set()
     active_assessments = set()
-    maintenance = invite_delivery = final_attempt = None
+    maintenance = email_delivery = final_attempt = None
     last_tick = None
     while True:
         for active in (active_runs, active_assessments):
@@ -589,10 +622,10 @@ def worker_loop(worker_id, runs, assessments, invite_admin):
             if maintenance is None:
                 maintenance = runs.submit(copy_context().run, maintenance_tick)
             last_tick = period
-        if invite_admin and (invite_delivery is None or invite_delivery.done()):
-            if invite_delivery is not None:
-                invite_delivery.result()
-            invite_delivery = runs.submit(copy_context().run, deliver_invite_request_email, invite_admin)
+        if send_emails and (email_delivery is None or email_delivery.done()):
+            if email_delivery is not None:
+                email_delivery.result()
+            email_delivery = runs.submit(copy_context().run, deliver_emails, invite_admin)
 
         for _ in range(CONCURRENT_RUNS - len(active_runs)):
             with db(control=True) as conn:
@@ -625,13 +658,13 @@ def main():
         validate_pilot_limits()
     logging.basicConfig(level=logging.WARNING)
     require_database_schema(local=local)
-    invite_admin = admin_subject() if os.getenv("RESEND_API_KEY", "").strip() else None
+    send_emails = bool(os.getenv("RESEND_API_KEY", "").strip())
     try:
         with (connection_pool(max_size=WORKER_POOL_SIZE) as connections, bind_connection_pool(connections),
               ThreadPoolExecutor(max_workers=screening_runs.CONCURRENT_ASSESSMENTS) as assessments,
               ThreadPoolExecutor(max_workers=CONCURRENT_RUNS + 2) as runs,
               stop_worker_work_on_exit()):
-            worker_loop(uuid4(), runs, assessments, invite_admin)
+            worker_loop(uuid4(), runs, assessments, admin_subject(), send_emails)
     except Exception as exc:
         event("worker_pass_failed", level="error", reason=failure_reason(exc))
         raise

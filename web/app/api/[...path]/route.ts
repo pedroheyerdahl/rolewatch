@@ -2,6 +2,7 @@ import { withAuth } from '@workos-inc/authkit-nextjs';
 import type { NextRequest } from 'next/server';
 import { apiOrigin } from '../../../lib/api-upstream';
 import { pilotEnabled } from '../../../lib/auth-mode';
+import { localeCookie, readLocale } from '../../../lib/locale';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -55,6 +56,9 @@ async function proxy(request: NextRequest, context: RouteContext) {
     if (contentType) headers.set('content-type', contentType);
     if (accept) headers.set('accept', accept);
     if (resumeName) headers.set('x-resume-name', resumeName);
+    // The API remembers the language for emails such as the first-matches notice.
+    const locale = readLocale(request.cookies.get(localeCookie)?.value);
+    if (locale) headers.set('x-rolewatch-locale', locale);
 
     try {
       const response = await fetch(destination, {

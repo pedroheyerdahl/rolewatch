@@ -65,7 +65,9 @@ export function FirstSearch({
             <p>
               {paused
                 ? t('You can resume screening or cancel this run.')
-                : t('Openings will appear here as Rolewatch checks their location, pay, and fit.')}
+                : t(
+                    'It takes about 15 minutes. Openings appear here as Rolewatch checks their location, pay, and fit, and we’ll email you when your first matches are ready.',
+                  )}
             </p>
             <Link className={paused ? 'button-link' : 'button-link quiet'} href="/runs">
               {paused ? t('View Search runs') : t('View search progress')}

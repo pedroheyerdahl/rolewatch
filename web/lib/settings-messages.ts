@@ -30,10 +30,11 @@ export const settingsMessages = {
     'Você pode retomar a triagem ou cancelar esta busca.',
     'Puedes reanudar la evaluación o cancelar esta búsqueda.',
   ],
-  'Openings will appear here as Rolewatch checks their location, pay, and fit.': [
-    'As vagas aparecerão aqui enquanto o Rolewatch verifica localização, remuneração e compatibilidade.',
-    'Las vacantes aparecerán aquí mientras Rolewatch comprueba su ubicación, remuneración y compatibilidad.',
-  ],
+  'It takes about 15 minutes. Openings appear here as Rolewatch checks their location, pay, and fit, and we’ll email you when your first matches are ready.':
+    [
+      'Leva cerca de 15 minutos. As vagas aparecem aqui enquanto o Rolewatch verifica localização, remuneração e compatibilidade, e enviaremos um e-mail quando suas primeiras vagas estiverem prontas.',
+      'Tarda unos 15 minutos. Las vacantes aparecen aquí mientras Rolewatch comprueba su ubicación, remuneración y compatibilidad, y te enviaremos un correo cuando tus primeras vacantes estén listas.',
+    ],
   'View Search runs': ['Ver buscas', 'Ver búsquedas'],
   'View search progress': ['Ver progresso da busca', 'Ver progreso de la búsqueda'],
   'Start with your experience': ['Comece pela sua experiência', 'Empieza por tu experiencia'],

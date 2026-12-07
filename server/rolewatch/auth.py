@@ -9,6 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from psycopg import Error as DatabaseError
 
 from .config import LOCAL_WORKSPACE_ID, admin_subject, pilot_enabled
+from .invitation_email import FIRST_MATCHES
 from .store import (
     SignupCapacityReached, WorkspaceBlocked, WorkspaceNotFound, bind_workspace, provision_workspace,
     record_workspace_activity, workspace_id_for_subject,
@@ -109,6 +110,8 @@ async def authenticated_workspace(request: Request):
         sign_in = request.url.path in ("/api/session", EXISTING_SESSION_PATH)
         if sign_in or request.method in ("POST", "PUT", "PATCH", "DELETE"):
             try:
-                await run_in_threadpool(record_workspace_activity, workspace_id, email if sign_in and email else None)
+                locale = request.headers.get("x-rolewatch-locale")
+                await run_in_threadpool(record_workspace_activity, workspace_id, email if sign_in and email else None,
+                                        locale if locale in FIRST_MATCHES else None)
             except DatabaseError:
                 event("workspace_activity_failed", level="warn", reason="database_error")

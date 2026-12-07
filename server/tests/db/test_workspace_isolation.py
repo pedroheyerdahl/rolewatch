@@ -730,7 +730,13 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
             conn.execute("""UPDATE assessments SET state=%s,attempts=%s,
                 result=CASE WHEN %s THEN '{"outcome":"strong"}'::jsonb END WHERE job_id=%s""",
                          ("queued" if status == "exhausted" else status, attempts, status == "complete", job_id))
-        conn.execute("UPDATE runs SET state='screening' WHERE id=%s", (screening,))
+        # A search whose only assessment is exhausted finishes during the upgrade.
+        exhausted_search = store.enqueue_run(conn, "search")
+        posting = {**POSTING, "key": "fixture:exhausted-only", "url": "https://example.test/exhausted-only"}
+        assert store.version_posting(conn, posting, profile, exhausted_search)
+        conn.execute("UPDATE assessments SET attempts=%s WHERE run_id=%s",
+                     (screening_runs.MAX_ATTEMPTS, exhausted_search))
+        conn.execute("UPDATE runs SET state='screening' WHERE id IN (%s,%s)", (screening, exhausted_search))
         previous = conn.execute("SELECT version,input,result FROM assessments ORDER BY version").fetchall()
         applications = conn.execute("SELECT id,job_id,status FROM application_events").fetchall()
 
@@ -742,7 +748,7 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
         assert not old_worker.execute("""SELECT 1 FROM information_schema.columns
             WHERE table_name='runs' AND column_name='lease_expires_at'""").fetchone()
 
-    assert store.migrate(provision_local=True) == 2
+    assert store.migrate(provision_local=True) == 3
     assert store.migrate(provision_local=True) == 0
     with store.db() as conn:
         assert conn.execute("SELECT version,input,result FROM assessments ORDER BY version").fetchall() == previous
@@ -761,10 +767,27 @@ def test_lease_migration_rejects_the_old_worker_and_recovers_saved_work(unmigrat
             {"id": duplicate, "state": "partial", "scheduled_for": None},
         ]
         assert conn.execute("SELECT state FROM runs WHERE id=%s", (screening,)).fetchone() == {"state": "screening"}
+        assert conn.execute("SELECT state FROM runs WHERE id=%s", (exhausted_search,)).fetchone() == {"state": "partial"}
         assert conn.execute("SELECT state,attempts FROM assessments ORDER BY state").fetchall() == [
-            {"state": "complete", "attempts": 1}, {"state": "error", "attempts": screening_runs.MAX_ATTEMPTS},
+            {"state": "complete", "attempts": 1}, *[{"state": "error", "attempts": screening_runs.MAX_ATTEMPTS}] * 2,
             {"state": "queued", "attempts": 1}, {"state": "review", "attempts": 1},
         ]
+
+
+def test_first_matches_backfill_skips_workspaces_that_only_cancelled_a_search(unmigrated_database, monkeypatch):
+    with monkeypatch.context() as version_eleven:
+        version_eleven.setattr(store, "MIGRATIONS", store.MIGRATIONS[:-1])
+        store.migrate()
+        workspaces = {state: new_workspace(f"user_{state}") for state in ("cancelled", "partial")}
+        for state, workspace in workspaces.items():
+            with store.bind_workspace(workspace), store.db() as conn:
+                run_id = store.enqueue_run(conn, "search")
+                conn.execute("UPDATE runs SET state=%s,finished_at=now() WHERE id=%s", (state, run_id))
+    assert store.migrate() == 1
+    with store.db(control=True) as conn:
+        emailed = {row["id"]: row["emailed"] for row in conn.execute(
+            "SELECT id,first_matches_emailed_at IS NOT NULL AS emailed FROM rolewatch_control.workspaces")}
+    assert emailed == {workspaces["cancelled"]: False, workspaces["partial"]: True}
 
 
 def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, monkeypatch, token):
@@ -803,7 +826,7 @@ def test_migrated_run_resumes_collection_in_its_workspace(unmigrated_database, m
                         conn.execute("""INSERT INTO discovery_leads(run_id,url,title,highlight,query,state)
                             VALUES (%s,%s,'Engineer','',%s,'pending')""", (run_id, url, query))
 
-    assert store.migrate() == 3
+    assert store.migrate() == 4
     assert store.migrate() == 0
 
     def already_checked(*_args, **_kwargs):
@@ -955,11 +978,11 @@ def test_consolidation_keeps_shared_ids_and_accepts_a_saved_review(old_workspace
                 (workspace_id,day,provider,estimated_dollars,openai_estimated_dollars,reserved_dollars)
                 VALUES (%s,current_date,'openai',0.5,0.25,0.1)""", (workspace,))
 
-    assert store.migrate() == 4
+    assert store.migrate() == 5
     assert store.migrate() == 0
     with store.db(control=True) as conn:
         assert conn.execute("SELECT version FROM rolewatch_control.schema_migrations ORDER BY version").fetchall() == [
-            {'version': 8}, {'version': 9}, {'version': 10}, {'version': 11},
+            {'version': 8}, {'version': 9}, {'version': 10}, {'version': 11}, {'version': 12},
         ]
         assert not conn.execute("SELECT nspname FROM pg_namespace WHERE nspname LIKE 'rw_%'").fetchall()
         assert conn.execute("SELECT count(*) AS n FROM decision_feedback WHERE id=7").fetchone()['n'] == 3
@@ -1024,5 +1047,5 @@ def test_consolidation_requires_final_version_and_rolls_back_on_copy_failure(old
         for original in old_workspaces.values():
             assert conn.execute("SELECT to_regnamespace(%s) AS name", (f'rw_{original.hex}',)).fetchone()['name']
         conn.execute(sql.SQL("DELETE FROM {}").format(events))
-    assert store.migrate() == 4
+    assert store.migrate() == 5
     assert store.migrate() == 0
