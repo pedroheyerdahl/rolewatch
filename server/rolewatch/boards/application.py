@@ -104,6 +104,8 @@ def _application_source(host, slug, job_id, _day):
         payload = {"operationName": "ApiJobPosting", "variables": variables, "query": _ASHBY_FORM}
         response = json.loads(read_response(build_request(_ASHBY_API, "application/json", payload), 8,
                                             max_bytes=_MAX_FORM_BYTES))
+        if response.get("errors"):
+            return _incomplete_form(form_url)
         posting = (response.get("data") or {}).get("jobPosting") or {}
         sections = (posting.get("applicationForm") or {}).get("sections")
         if posting.get("id") != job_id or not isinstance(sections, list):
@@ -167,5 +169,5 @@ def application_source(target):
 
     return observe_provider_call(
         "ats_form", "eligibility_research",
-        {"host": host, "board": slug, "job": job_id, "format": "complete_required_choices"}, 0, observe,
+        {"host": host, "board": slug, "job": job_id, "format": "complete_hiring_evidence"}, 0, observe,
     )["parsed"]

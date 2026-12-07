@@ -636,3 +636,13 @@ def test_lever_does_not_treat_one_valid_template_as_a_complete_read(monkeypatch)
     monkeypatch.setattr(application, "fetch", lambda *_args, **_kwargs: html.encode())
     result = application.application_source(application.application_target(url))
     assert result["kind"] == "incomplete_application_form"
+
+
+
+def test_ashby_partial_graphql_response_is_incomplete(monkeypatch):
+    url = f"https://jobs.ashbyhq.com/example/{FORM_JOB_ID}"
+    monkeypatch.setattr(application, "read_response", lambda *_args, **_kw: json.dumps({
+        "data": {"jobPosting": {"id": FORM_JOB_ID, "applicationForm": {"sections": []}}},
+        "errors": [{"message": "Partial application response"}],
+    }).encode())
+    assert application.application_source(application.application_target(url))["kind"] == "incomplete_application_form"

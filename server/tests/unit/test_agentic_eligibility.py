@@ -527,19 +527,20 @@ def test_work_arrangement_conflict_requires_evidence_for_every_allowed_option(ch
     assert decision["location_scope"] == ("excluded" if expected == "excluded" else "unknown")
 
 
-@pytest.mark.parametrize(("kind", "confirmed", "expected"), [
-    ("application_form", False, "unknown"),
-    ("application_form", True, "excluded"),
-    ("incomplete_application_form", None, "unknown"),
+@pytest.mark.parametrize(("kind", "source_index", "confirmed", "expected"), [
+    ("application_form", 1, False, "unknown"),
+    ("application_form", 1, True, "excluded"),
+    ("application_form", 0, False, "unknown"),
+    ("incomplete_application_form", 1, None, "unknown"),
 ])
-def test_form_citation_alone_cannot_exclude(monkeypatch, kind, confirmed, expected):
+def test_form_informed_exclusions_need_confirmation(monkeypatch, kind, source_index, confirmed, expected):
     quote = {True: "This role hires applicants based in the United States only.",
              False: "Are you authorized to work in the United States?",
              None: "The required hiring questions could not be read completely."}[confirmed]
     sources = [{"url": "https://boards.example.com/job", "text": "Build production systems."},
                {"url": "https://boards.example.com/job/apply", "text": quote, "kind": kind}]
-    finding = assessment("excluded", quote)
-    finding.work_options[0].source = 1
+    finding = assessment("excluded", quote if source_index else sources[0]["text"])
+    finding.work_options[0].source = source_index
     calls = []
 
     def verify(_, _prompt, payload, *, step):
