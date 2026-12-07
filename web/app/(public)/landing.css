@@ -28,14 +28,11 @@
     gap: 10px;
     border-bottom: 0;
   }
-  .header-actions,
+  .header-brand,
   .auth-links {
     display: flex;
     align-items: center;
     gap: clamp(5px, 1.6vw, 15px);
-  }
-  .header-actions {
-    position: relative;
   }
   :is(.language-switch > summary, .auth-links a) {
     display: flex;
@@ -66,7 +63,7 @@
   }
   .language-switch .popup-panel {
     inset-block-start: calc(100% + 6px);
-    inset-inline-end: 0;
+    inset-inline-start: 0;
     min-width: max-content;
     margin: 0;
     padding: 6px;
@@ -304,9 +301,6 @@
     .auth-links a {
       padding-inline: 4px;
     }
-    .language-switch {
-      position: static;
-    }
     .hero-copy {
       text-align: left;
     }
@@ -327,7 +321,7 @@
       width: 24px;
       height: 24px;
     }
-    .header-actions,
+    .header-brand,
     .auth-links {
       gap: 3px;
     }

@@ -206,7 +206,10 @@ test('public entry works on mobile and in short desktop windows', async ({ page 
 
   await page.goto('/');
   await page.locator('summary[aria-label="Language"]').press('Enter');
-  await expect(page.locator('.language-switch .popup-panel')).toBeInViewport({ ratio: 1 });
+  const languageMenu = page.locator('.language-switch .popup-panel');
+  const brand = page.getByRole('banner').getByRole('link', { name: 'Rolewatch' });
+  await expect(languageMenu).toBeInViewport({ ratio: 1 });
+  expect((await languageMenu.boundingBox())!.x).toBeLessThan((await brand.boundingBox())!.x);
 });
 
 test('desktop signup radar reveals seven jobs and respects reduced motion', async ({ page }) => {
@@ -532,7 +535,7 @@ test.describe('open signup', () => {
     );
     const language = page.locator('summary[aria-label="Idioma"]');
     await language.click();
-    await page.getByRole('link', { name: 'Português do Brasil', exact: true }).click();
+    await page.getByRole('link', { name: 'Português', exact: true }).click();
     await expect(page).toHaveURL(`/pt-br${campaign}`);
     await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
     await language.press('Enter');
