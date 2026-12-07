@@ -399,7 +399,7 @@ def remote_place_covers(place, residence):
 
 
 def eligibility_result(card, eligibility, criteria, sources, description, *,
-                       confirmed_location=None, remote_only=(None, False)):
+                       confirmed_location=None, remote_only=(None, False), early_screening=False):
     residence = criteria.get("residence")
     arrangements = allowed_work_arrangements(criteria)
     restricts_arrangements = len(arrangements) < len(WORK_ARRANGEMENTS)
@@ -411,7 +411,7 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     remote, remote_proof = "unknown", None
     arrangement_closed = False
     conflict_proofs = []
-    alternative_offered = any(option.arrangement in ("hybrid", "onsite") and option.status != "unavailable"
+    alternative_offered = any(option.arrangement in ("hybrid", "onsite") and option.status in ("eligible", "unknown")
                               and option.arrangement in arrangements
                               for option, _ in options)
     universal_exclusion = next((proof for option, proof in options if option.status == "excluded"
@@ -420,21 +420,30 @@ def eligibility_result(card, eligibility, criteria, sources, description, *,
     structured_exclusion = None if alternative_offered else applicant_country_conflict(sources[0], residence)
     work_location = grounded_work_location(eligibility.work_location, sources)
     eligible = [proof for option, proof in eligible_options if option.status == "eligible"]
+    defer_remote_conflict = False
     if structured_exclusion:
         universal_exclusion = structured_exclusion
-        # Resolve contradictory sources with a quote that actually places remote work in the candidate's market.
+        posting_alternative = "remote" in arrangements and any(
+            option.status == "eligible" and option.arrangement in (None, "remote") and option.source == 0
+            and matching_posting_quote(option.quote, description)
+            for option, _ in options
+        )
         eligible = [work_location["evidence"]] if (
-            work_location and work_location["arrangement"] == "remote" and work_location["evidence"] in eligible
+            posting_alternative and work_location
+            and work_location["arrangement"] == "remote" and eligibility.work_location.source == 0
+            and matching_posting_quote(work_location["evidence"]["quote"], description)
             and any(remote_place_covers(place, residence) for place in work_location["places"])
         ) else []
+        # Early screening lacks an independent location finding to confirm the alternative.
+        defer_remote_conflict = early_screening and posting_alternative
     if confirmed_location is not None:
         remote, remote_proof = "eligible", confirmed_location.get("remote_evidence")
     elif residence and eligible:
         remote, remote_proof = "eligible", eligible[0]
-    elif residence and universal_exclusion:
+    elif residence and universal_exclusion and not defer_remote_conflict:
         remote, remote_proof = "excluded", universal_exclusion
         conflict_proofs = [remote_proof]
-    elif not any(option.status == "unknown" for option, _ in matching):
+    elif not defer_remote_conflict and not any(option.status == "unknown" for option, _ in matching):
         blocked = [(option, proof) for option, proof in matching
                    if option.status == "unavailable" or (residence and option.status == "excluded")]
         if set(arrangements) <= {option.arrangement for option, _ in blocked}:

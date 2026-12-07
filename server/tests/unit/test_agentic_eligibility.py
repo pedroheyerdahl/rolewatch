@@ -160,6 +160,7 @@ def test_structured_applicant_countries_decide_remote_eligibility(workplace, app
     ("Remote US", "Remote US", "US", "excluded"),
     ("Remote US", "We are a remote-first company.", None, "excluded"),
     ("Remote US", "This opening can be worked remotely from Brazil.", "Brazil", "eligible"),
+    ("Remote US", "Our Brazil-based hires can work remotely.\nThis opening is remote in Brazil.", "Brazil", "eligible"),
     ("Remote US", "We hire for this role remotely across LATAM.", "LATAM", "eligible"),
     ("Remote, CA", None, None, "unknown"),
     ("United States, Remote", None, None, "excluded"),
@@ -168,11 +169,14 @@ def test_structured_applicant_countries_decide_remote_eligibility(workplace, app
 ])
 def test_advertised_remote_countries_are_grounded_in_the_opening(location, quote, place, expected):
     posting = {"url": "https://jobs.example.com/a", "location": location, "description": quote or ""}
-    finding = assessment(remote_quote=quote)
+    option_quote, _, location_quote = (quote or "").partition("\n")
+    finding = assessment(remote_quote=option_quote or None)
     if quote:
         finding.work_options[0].arrangement = "remote"
     if place:
-        finding.work_location = graph.WorkLocationFinding(arrangement="remote", places=[place], quote=quote, source=0)
+        finding.work_location = graph.WorkLocationFinding(
+            arrangement="remote", places=[place], quote=location_quote or quote, source=0,
+        )
     if expected == "eligible":
         finding.work_options.insert(0, graph.WorkOption(
             arrangement="remote", status="eligible", quote="Remote US", source=0,
@@ -182,7 +186,22 @@ def test_advertised_remote_countries_are_grounded_in_the_opening(location, quote
                                   graph.posting_sources(posting), posting["description"])
     assert decision["location_scope"] == expected
     evidence = decision.get("remote_evidence")
-    assert (evidence and evidence["quote"]) == {"eligible": quote, "excluded": location}.get(expected)
+    assert (evidence and evidence["quote"]) == {"eligible": location_quote or quote, "excluded": location}.get(expected)
+
+
+@pytest.mark.parametrize(("status", "quote", "expected"), [
+    ("excluded", "Hybrid work for this role is only available in Canada.", "excluded"),
+    ("unknown", "Hybrid work is available for this role.", "unknown"),
+    ("eligible", "This role may be worked on a hybrid schedule in Brazil.", "eligible"),
+])
+def test_remote_country_conflict_checks_allowed_hybrid_alternative(status, quote, expected):
+    posting = {"url": "https://jobs.example.com/a", "location": "Remote US", "description": quote}
+    finding = assessment(remote=status, remote_quote=quote)
+    finding.work_options[0].arrangement = "hybrid"
+    decision = eligibility_result(result("strong", "Matches the role."), finding,
+                                  {"residence": "BR", "work_arrangements": ["remote", "hybrid"]},
+                                  graph.posting_sources(posting), posting["description"])
+    assert decision["location_scope"] == expected
 
 
 @pytest.mark.parametrize(("board", "mode", "locations", "quote", "arrangement", "expected"), [

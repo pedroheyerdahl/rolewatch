@@ -463,15 +463,9 @@ def assess_posting(posting, profile, key):
     card = apply_screening_findings(card, findings, posting, profile, criteria,
                                    confirm=lambda finding, _: not isinstance(finding, PayFinding))
     description = posting["description"]
-    decision = eligibility_result(card, eligibility, criteria, sources, description)
+    decision = eligibility_result(card, eligibility, criteria, sources, description, early_screening=True)
     if card["outcome"] == "excluded" or decision["location_scope"] != "excluded":
         return decision
-    if decision.get("remote_evidence") == graph.applicant_country_conflict(sources[0], criteria["residence"]) and any(
-        option.status == "eligible" and (option.arrangement is None or option.arrangement in state["work_arrangements"])
-        and graph.matching_posting_quote(option.quote, description) for option in eligibility.work_options
-    ):
-        # Jev has no grounded location summary to settle this contradictory evidence.
-        return {**card, "location_scope": "unknown"}
 
     blocked = {f"option_{index}": option for index, option in enumerate(eligibility.work_options)
                if option.status in ("excluded", "unavailable")}
@@ -497,7 +491,7 @@ def assess_posting(posting, profile, key):
     if rejected:
         eligibility.work_options = [option for index, option in enumerate(eligibility.work_options)
                                     if f"option_{index}" not in rejected]
-        decision = eligibility_result(card, eligibility, criteria, sources, description)
+        decision = eligibility_result(card, eligibility, criteria, sources, description, early_screening=True)
     return decision
 
 
