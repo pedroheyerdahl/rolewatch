@@ -38,6 +38,10 @@ STEPS = {
     "search_suggestions": (
         "discovery._SEARCH_TARGET_PROMPT", "discovery.SearchTargetSuggestions", "discovery.SUGGESTION_MODEL",
     ),
+    "eval_judge": (
+        "jev.MODEL", "jev.TIMEOUT", "evals.targets.search_suggestions.JUDGE_INSTRUCTIONS",
+        "evals.targets.search_suggestions.JUDGE_THRESHOLD",
+    ),
     "discovery_search": ("exa.RESULTS_PER_QUERY", "discovery.DISCOVERY_SEARCHES_PER_STEP"),
     "page_reader": (
         "web_postings._PAGE_PROMPT", "web_postings.Openings", "web_postings.OPENAI_MODEL",
@@ -74,20 +78,22 @@ STEPS = {
 }
 
 DIGEST_FILE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "ai_step_digests.json"
+# The skill panel freezes batch membership and only calls the model step.
+FIXED_EVAL_REFS = {"application_stats.BATCH_SIZE"}
 
 
 def _value(ref):
-    module, name = ref.split(".")
+    module, name = ref.rsplit(".", 1)
     value = getattr(import_module(f".{module}", __package__), name)
     if isinstance(value, type) and issubclass(value, BaseModel):
         return value.model_json_schema()
     return value
 
 
-def digests():
+def digests(steps=None):
     return {
-        step: sha256(json.dumps({ref: _value(ref) for ref in refs}, ensure_ascii=False).encode()).hexdigest()
-        for step, refs in STEPS.items()
+        step: sha256(json.dumps({ref: _value(ref) for ref in STEPS[step]}, ensure_ascii=False).encode()).hexdigest()
+        for step in (STEPS if steps is None else steps)
     }
 
 

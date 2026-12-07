@@ -1,0 +1,2718 @@
+{
+  "header": {
+    "target": "search_suggestions",
+    "revision": "78e31241f009d6305c9ddda607a55c2f78aa2f32",
+    "dataset": "tests/fixtures/suggestions_eval.json",
+    "dataset_version": "suggestions-v1",
+    "dataset_digest": "6d02774904d3e712df39625646cacf0937f4efc947da6ce86e002e49705df251",
+    "split": [
+      "challenge",
+      "development"
+    ],
+    "mode": "record",
+    "route": "search_suggestions",
+    "policy": null,
+    "models": {
+      "eval_judge": [
+        "typesafe-ai/jev-1.14.0"
+      ],
+      "search_suggestions": [
+        "openai:gpt-6-luna"
+      ]
+    },
+    "overrides": {},
+    "step_digests": {
+      "eval_judge": "d8d2c18a6b5f7c2c8181c04502486146ae8c09509855fcb57cf6eac516e46759",
+      "search_suggestions": "6b99f2b06491de7c6d3cbd2326981661fbdc06bdc172b65923b990f816a3085c"
+    },
+    "providers": [
+      "jev",
+      "openai"
+    ],
+    "pricing_date": "2026-12-06",
+    "budget": {
+      "max_usd": 0.99,
+      "max_calls": null
+    },
+    "repeat": 1,
+    "shared_replies": false,
+    "thresholds": {
+      "primary_gain_per_100": 1,
+      "cost_gain_fraction": 0.1,
+      "p95_gain_fraction": 0.1,
+      "overall_p95_ratio": 1.1,
+      "retained_p95_ratio": 1.1
+    },
+    "assembly": "frozen_brief"
+  },
+  "panel": {
+    "version": "suggestions-v1",
+    "digest": "6d02774904d3e712df39625646cacf0937f4efc947da6ce86e002e49705df251"
+  },
+  "items": [
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Museum Interpretation Writer",
+          "direction_probability": 0.52,
+          "support_probability": 0.79
+        },
+        {
+          "kind": "titles",
+          "text": "Exhibition Content Developer",
+          "direction_probability": 0.61,
+          "support_probability": 0.72
+        },
+        {
+          "kind": "titles",
+          "text": "Accessible Interpretation Coordinator",
+          "direction_probability": 0.53,
+          "support_probability": 0.91
+        },
+        {
+          "kind": "titles",
+          "text": "Interpretive Planner",
+          "direction_probability": 0.54,
+          "support_probability": 0.75
+        },
+        {
+          "kind": "titles",
+          "text": "Museum Accessibility Specialist",
+          "direction_probability": 0.59,
+          "support_probability": 0.87
+        },
+        {
+          "kind": "work",
+          "text": "Will develop plain-language exhibition labels and large-print visitor guides.",
+          "direction_probability": 0.69,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "work",
+          "text": "Will create accessible scripts and tactile interpretation materials with curatorial teams.",
+          "direction_probability": 0.63,
+          "support_probability": 0.92
+        },
+        {
+          "kind": "work",
+          "text": "Will adapt exhibit content for visitors with varied access needs.",
+          "direction_probability": 0.84,
+          "support_probability": 0.91
+        },
+        {
+          "kind": "work",
+          "text": "Will coordinate reviews and visitor testing of interpretation materials.",
+          "direction_probability": 0.51,
+          "support_probability": 0.55
+        },
+        {
+          "kind": "work",
+          "text": "Will plan accessible interpretive content across exhibitions and gallery spaces.",
+          "direction_probability": 0.69,
+          "support_probability": 0.72
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "50ab994e57962f77b8b6e50ce85197d263066c28b65d7b7c57b8add0384e3fa0",
+      "expected": {
+        "judge": true
+      },
+      "group": "museum-access",
+      "split": "development",
+      "id": "museum-access-a",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001661,
+          "latency_ms": 3291.3856664672494,
+          "input_tokens": 266,
+          "output_tokens": 279
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.2496e-05,
+          "latency_ms": 996.4630007743835,
+          "input_tokens": 1488,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1754,
+        "output_tokens": 643
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001661,
+      "latency_ms": 3291.3856664672494,
+      "elapsed_ms": 4290.492
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Visitor Services Coordinator",
+          "direction_probability": 0.42,
+          "support_probability": 0.87
+        },
+        {
+          "kind": "titles",
+          "text": "Accessibility Coordinator",
+          "direction_probability": 0.41,
+          "support_probability": 0.92
+        },
+        {
+          "kind": "titles",
+          "text": "Front of House Coordinator",
+          "direction_probability": 0.52,
+          "support_probability": 0.82
+        },
+        {
+          "kind": "titles",
+          "text": "Visitor Experience Coordinator",
+          "direction_probability": 0.43,
+          "support_probability": 0.77
+        },
+        {
+          "kind": "titles",
+          "text": "Access Services Assistant",
+          "direction_probability": 0.43,
+          "support_probability": 0.92
+        },
+        {
+          "kind": "work",
+          "text": "Coordinate visitor access arrangements with front-of-house teams.",
+          "direction_probability": 0.75,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "work",
+          "text": "Schedule quiet hours and other access-focused visitor sessions.",
+          "direction_probability": 0.58,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "Prepare accessible visitor guides in collaboration with curators.",
+          "direction_probability": 0.38,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "Support tours using object replicas and accessible interpretation.",
+          "direction_probability": 0.25,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "Help front-of-house staff deliver welcoming, accessible visits.",
+          "direction_probability": 0.56,
+          "support_probability": 0.92
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 6,
+      "unsupported": 0,
+      "failed_checks": {
+        "off_direction": 6
+      },
+      "status": "ok",
+      "input_digest": "e4e7353415e6c2734eab635bd0a7018c50588c194be35e877b25042369dc0f1d",
+      "expected": {
+        "judge": true
+      },
+      "group": "museum-access",
+      "split": "development",
+      "id": "museum-access-b",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001169,
+          "latency_ms": 2375.8348748087883,
+          "input_tokens": 269,
+          "output_tokens": 180
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.1698e-05,
+          "latency_ms": 1134.8957503214478,
+          "input_tokens": 1469,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1738,
+        "output_tokens": 544
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001169,
+      "latency_ms": 2375.8348748087883,
+      "elapsed_ms": 3514.174
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Museum Accessibility Coordinator",
+          "direction_probability": 0.97,
+          "support_probability": 0.89
+        },
+        {
+          "kind": "titles",
+          "text": "Access Programs Assistant",
+          "direction_probability": 0.97,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "titles",
+          "text": "Visitor Experience Coordinator",
+          "direction_probability": 0.97,
+          "support_probability": 0.85
+        },
+        {
+          "kind": "titles",
+          "text": "Museum Visitor Services Coordinator",
+          "direction_probability": 0.96,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "work",
+          "text": "You will coordinate accessible tours and visitor programs.",
+          "direction_probability": 0.97,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "You will prepare large-print and other accessible visitor materials.",
+          "direction_probability": 0.97,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will schedule quiet hours and other access accommodations.",
+          "direction_probability": 0.97,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will help visitors navigate exhibitions and access services.",
+          "direction_probability": 0.97,
+          "support_probability": 0.91
+        }
+      ],
+      "generated": 8,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 8,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "0de66bf446c597082220f3c9b9459bfd5a07b8c9571ec4ebc492fbe26c66a366",
+      "expected": {
+        "judge": true
+      },
+      "group": "museum-access",
+      "split": "development",
+      "id": "museum-access-open",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001148,
+          "latency_ms": 2435.3222912177444,
+          "input_tokens": 258,
+          "output_tokens": 178
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 5.2248e-05,
+          "latency_ms": 1176.166208460927,
+          "input_tokens": 1244,
+          "output_tokens": 292
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1502,
+        "output_tokens": 470
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001148,
+      "latency_ms": 2435.3222912177444,
+      "elapsed_ms": 3614.193
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Bicycle Fleet Mechanic",
+          "direction_probability": 0.72,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "titles",
+          "text": "Bicycle Mechanic",
+          "direction_probability": 0.62,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "titles",
+          "text": "Bike Share Maintenance Technician",
+          "direction_probability": 0.79,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "titles",
+          "text": "Bicycle Service Technician",
+          "direction_probability": 0.64,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "titles",
+          "text": "Fleet Maintenance Technician",
+          "direction_probability": 0.7,
+          "support_probability": 0.81
+        },
+        {
+          "kind": "work",
+          "text": "Maintain and inspect bicycles across a shared or organizational fleet.",
+          "direction_probability": 0.9,
+          "support_probability": 0.85
+        },
+        {
+          "kind": "work",
+          "text": "Diagnose and repair wheel, brake, and drivetrain issues.",
+          "direction_probability": 0.68,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "work",
+          "text": "Prepare fleet bikes for service and return them to safe operation.",
+          "direction_probability": 0.82,
+          "support_probability": 0.89
+        },
+        {
+          "kind": "work",
+          "text": "Track parts, restock repair stations, and flag supply needs.",
+          "direction_probability": 0.71,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "Support routine maintenance schedules and document completed repairs.",
+          "direction_probability": 0.68,
+          "support_probability": 0.73
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "5a532ec173469b6c043e9cd21d646ca39bed2f1277564075f671f75c64811524",
+      "expected": {
+        "judge": true
+      },
+      "group": "bicycle-coop",
+      "split": "development",
+      "id": "bicycle-coop-a",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001618,
+          "latency_ms": 3087.971707805991,
+          "input_tokens": 283,
+          "output_tokens": 267
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.4428e-05,
+          "latency_ms": 800.3711253404617,
+          "input_tokens": 1534,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1817,
+        "output_tokens": 631
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001618,
+      "latency_ms": 3087.971707805991,
+      "elapsed_ms": 3891.685
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Bicycle Repair Instructor",
+          "direction_probability": 0.71,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "titles",
+          "text": "Adult Workshop Instructor",
+          "direction_probability": 0.74,
+          "support_probability": 0.92
+        },
+        {
+          "kind": "titles",
+          "text": "Community Repair Program Coordinator",
+          "direction_probability": 0.56,
+          "support_probability": 0.87
+        },
+        {
+          "kind": "titles",
+          "text": "Bicycle Service Technician",
+          "direction_probability": 0.18,
+          "support_probability": 0.84
+        },
+        {
+          "kind": "work",
+          "text": "You will teach adults flat repair and basic bicycle maintenance.",
+          "direction_probability": 0.88,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will demonstrate wheel truing and brake diagnosis in hands-on classes.",
+          "direction_probability": 0.72,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will prepare tools and parts for community repair workshops.",
+          "direction_probability": 0.6,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "You will coach volunteer facilitators to lead recurring repair sessions.",
+          "direction_probability": 0.57,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "You will track shared components and restock teaching stations.",
+          "direction_probability": 0.43,
+          "support_probability": 0.97
+        }
+      ],
+      "generated": 9,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 9,
+      "off_direction": 2,
+      "unsupported": 0,
+      "failed_checks": {
+        "off_direction": 2
+      },
+      "status": "ok",
+      "input_digest": "dc94f2b35eda71bfccbb7ce8ec8e06c8e9cfc31910045116ec8009bf9c87ae43",
+      "expected": {
+        "judge": true
+      },
+      "group": "bicycle-coop",
+      "split": "development",
+      "id": "bicycle-coop-b",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001942,
+          "latency_ms": 3248.793582431972,
+          "input_tokens": 282,
+          "output_tokens": 332
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 5.964e-05,
+          "latency_ms": 922.3735416308045,
+          "input_tokens": 1420,
+          "output_tokens": 328
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1702,
+        "output_tokens": 660
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001942,
+      "latency_ms": 3248.793582431972,
+      "elapsed_ms": 4175.386
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Bicycle Mechanic",
+          "direction_probability": 0.98,
+          "support_probability": 0.98
+        },
+        {
+          "kind": "titles",
+          "text": "Bicycle Service Technician",
+          "direction_probability": 0.97,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "titles",
+          "text": "Bike Assembly Technician",
+          "direction_probability": 0.96,
+          "support_probability": 0.67
+        },
+        {
+          "kind": "titles",
+          "text": "Bicycle Workshop Technician",
+          "direction_probability": 0.96,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "work",
+          "text": "Diagnose and service bicycles to keep customer rides safe and reliable.",
+          "direction_probability": 0.98,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "work",
+          "text": "Build and tune new bikes for delivery and seasonal demand.",
+          "direction_probability": 0.96,
+          "support_probability": 0.44
+        },
+        {
+          "kind": "work",
+          "text": "Explain maintenance options and repair estimates to riders.",
+          "direction_probability": 0.95,
+          "support_probability": 0.54
+        },
+        {
+          "kind": "work",
+          "text": "Track parts needs and keep workshop supplies organized.",
+          "direction_probability": 0.97,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "Support community repair events and teach practical maintenance skills.",
+          "direction_probability": 0.97,
+          "support_probability": 0.98
+        }
+      ],
+      "generated": 9,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 9,
+      "off_direction": 0,
+      "unsupported": 1,
+      "failed_checks": {
+        "unsupported_suggestion": 1
+      },
+      "status": "ok",
+      "input_digest": "c72d17e19e22a121c9fa9cdaf0f41fcd54aef8009bb32a095d2db169a2b47685",
+      "expected": {
+        "judge": true
+      },
+      "group": "bicycle-coop",
+      "split": "development",
+      "id": "bicycle-coop-open",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001785,
+          "latency_ms": 3167.779582552612,
+          "input_tokens": 275,
+          "output_tokens": 302
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 5.9178e-05,
+          "latency_ms": 1414.082583039999,
+          "input_tokens": 1409,
+          "output_tokens": 328
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1684,
+        "output_tokens": 630
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001785,
+      "latency_ms": 3167.779582552612,
+      "elapsed_ms": 4584.341
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Seed Bank Assistant",
+          "direction_probability": 0.67,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "titles",
+          "text": "Seed Collection Technician",
+          "direction_probability": 0.69,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "titles",
+          "text": "Germplasm Collections Assistant",
+          "direction_probability": 0.66,
+          "support_probability": 0.91
+        },
+        {
+          "kind": "titles",
+          "text": "Seed Conservation Technician",
+          "direction_probability": 0.52,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "titles",
+          "text": "Plant Collections Records Assistant",
+          "direction_probability": 0.55,
+          "support_probability": 0.84
+        },
+        {
+          "kind": "work",
+          "text": "You will maintain accurate seed accession records and collection databases.",
+          "direction_probability": 0.8,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will document seed provenance, storage locations, and collection details.",
+          "direction_probability": 0.77,
+          "support_probability": 0.85
+        },
+        {
+          "kind": "work",
+          "text": "You will support seed intake, labeling, and inventory updates.",
+          "direction_probability": 0.62,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "work",
+          "text": "You will monitor seed viability and record germination test results.",
+          "direction_probability": 0.32,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "work",
+          "text": "You will help keep seed collections organized and traceable.",
+          "direction_probability": 0.7,
+          "support_probability": 0.96
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 1,
+      "unsupported": 0,
+      "failed_checks": {
+        "off_direction": 1
+      },
+      "status": "ok",
+      "input_digest": "72c190953856541ada23e14a7470e2f3b3ca86f814a442e14330a96339519740",
+      "expected": {
+        "judge": true
+      },
+      "group": "seed-library",
+      "split": "development",
+      "id": "seed-library-a",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001325,
+          "latency_ms": 2208.1751665100455,
+          "input_tokens": 275,
+          "output_tokens": 210
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.3294e-05,
+          "latency_ms": 1014.3278334289789,
+          "input_tokens": 1507,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1782,
+        "output_tokens": 574
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001325,
+      "latency_ms": 2208.1751665100455,
+      "elapsed_ms": 3225.07
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Community Garden Coordinator",
+          "direction_probability": 0.79,
+          "support_probability": 0.85
+        },
+        {
+          "kind": "titles",
+          "text": "Seed Library Coordinator",
+          "direction_probability": 0.89,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "titles",
+          "text": "Horticulture Education Assistant",
+          "direction_probability": 0.76,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "titles",
+          "text": "Community Programs Coordinator",
+          "direction_probability": 0.66,
+          "support_probability": 0.85
+        },
+        {
+          "kind": "titles",
+          "text": "Food Growing Project Officer",
+          "direction_probability": 0.75,
+          "support_probability": 0.88
+        },
+        {
+          "kind": "work",
+          "text": "You will deliver public workshops on growing food and saving seed.",
+          "direction_probability": 0.69,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "work",
+          "text": "You will coordinate community garden and seed-sharing programs.",
+          "direction_probability": 0.84,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "work",
+          "text": "You will create learning activities for schools and local residents.",
+          "direction_probability": 0.79,
+          "support_probability": 0.87
+        },
+        {
+          "kind": "work",
+          "text": "You will organize seed collection, storage, and community distribution.",
+          "direction_probability": 0.7,
+          "support_probability": 0.94
+        },
+        {
+          "kind": "work",
+          "text": "You will support volunteers running local food-growing projects.",
+          "direction_probability": 0.66,
+          "support_probability": 0.86
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "601c42021e499d7e66e62dc2b7c006d1205740c0ed55988c25624879e4b9bf2c",
+      "expected": {
+        "judge": true
+      },
+      "group": "seed-library",
+      "split": "development",
+      "id": "seed-library-b",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001953,
+          "latency_ms": 3622.6796247065067,
+          "input_tokens": 278,
+          "output_tokens": 335
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.3168e-05,
+          "latency_ms": 986.6079166531563,
+          "input_tokens": 1504,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1782,
+        "output_tokens": 699
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001953,
+      "latency_ms": 3622.6796247065067,
+      "elapsed_ms": 4615.26
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Seed Bank Technician",
+          "direction_probability": 0.97,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "titles",
+          "text": "Seed Conservation Assistant",
+          "direction_probability": 0.97,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "titles",
+          "text": "Horticulture Technician",
+          "direction_probability": 0.96,
+          "support_probability": 0.76
+        },
+        {
+          "kind": "titles",
+          "text": "Botanical Collections Assistant",
+          "direction_probability": 0.97,
+          "support_probability": 0.77
+        },
+        {
+          "kind": "titles",
+          "text": "Community Garden Coordinator",
+          "direction_probability": 0.97,
+          "support_probability": 0.87
+        },
+        {
+          "kind": "work",
+          "text": "You will maintain accurate records for seed and plant collections.",
+          "direction_probability": 0.97,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "You will assess seed viability and record germination results.",
+          "direction_probability": 0.97,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will support seed storage, sorting, and inventory tasks.",
+          "direction_probability": 0.98,
+          "support_probability": 0.87
+        },
+        {
+          "kind": "work",
+          "text": "You will help community groups learn practical seed-saving methods.",
+          "direction_probability": 0.97,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will coordinate volunteers supporting garden or conservation projects.",
+          "direction_probability": 0.98,
+          "support_probability": 0.9
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "8a8f5e162426f4a8b351aa2435e2b588871c14927fd298ea617c43c864c15928",
+      "expected": {
+        "judge": true
+      },
+      "group": "seed-library",
+      "split": "development",
+      "id": "seed-library-open",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001327,
+          "latency_ms": 2569.95683349669,
+          "input_tokens": 267,
+          "output_tokens": 212
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.2748e-05,
+          "latency_ms": 859.5118746161461,
+          "input_tokens": 1494,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1761,
+        "output_tokens": 576
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001327,
+      "latency_ms": 2569.95683349669,
+      "elapsed_ms": 3432.715
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Captioning Specialist",
+          "direction_probability": 0.68,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "titles",
+          "text": "Subtitle Quality Assurance Specialist",
+          "direction_probability": 0.84,
+          "support_probability": 0.94
+        },
+        {
+          "kind": "titles",
+          "text": "Subtitle Production Coordinator",
+          "direction_probability": 0.79,
+          "support_probability": 0.94
+        },
+        {
+          "kind": "titles",
+          "text": "Localization Delivery Coordinator",
+          "direction_probability": 0.59,
+          "support_probability": 0.84
+        },
+        {
+          "kind": "work",
+          "text": "Review captions and subtitles for timing, accuracy, and readability.",
+          "direction_probability": 0.8,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "Check subtitle files for formatting and delivery requirements.",
+          "direction_probability": 0.79,
+          "support_probability": 0.83
+        },
+        {
+          "kind": "work",
+          "text": "Coordinate subtitle corrections with language reviewers.",
+          "direction_probability": 0.83,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "Track localization deadlines and prepare subtitle packages for delivery.",
+          "direction_probability": 0.79,
+          "support_probability": 0.97
+        }
+      ],
+      "generated": 8,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 8,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "a4448e31ec90e7668935916102f48ad0187f126c5c9e03a4e8e4f969b9b03b2a",
+      "expected": {
+        "judge": true
+      },
+      "group": "caption-ops",
+      "split": "development",
+      "id": "caption-ops-a",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001163,
+          "latency_ms": 2118.3388335630298,
+          "input_tokens": 273,
+          "output_tokens": 178
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 5.3256e-05,
+          "latency_ms": 1341.711082495749,
+          "input_tokens": 1268,
+          "output_tokens": 292
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1541,
+        "output_tokens": 470
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001163,
+      "latency_ms": 2118.3388335630298,
+      "elapsed_ms": 3463.32
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Localization Project Coordinator",
+          "direction_probability": 0.62,
+          "support_probability": 0.92
+        },
+        {
+          "kind": "titles",
+          "text": "Localization Production Coordinator",
+          "direction_probability": 0.62,
+          "support_probability": 0.94
+        },
+        {
+          "kind": "titles",
+          "text": "Subtitle Project Coordinator",
+          "direction_probability": 0.58,
+          "support_probability": 0.94
+        },
+        {
+          "kind": "titles",
+          "text": "Localization Operations Coordinator",
+          "direction_probability": 0.7,
+          "support_probability": 0.87
+        },
+        {
+          "kind": "titles",
+          "text": "Media Localization Coordinator",
+          "direction_probability": 0.61,
+          "support_probability": 0.85
+        },
+        {
+          "kind": "work",
+          "text": "You will coordinate localization schedules, milestones, and delivery handoffs.",
+          "direction_probability": 0.85,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "work",
+          "text": "You will track subtitle package progress and flag risks to on-time delivery.",
+          "direction_probability": 0.72,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "work",
+          "text": "You will route review feedback to language teams and follow up on corrections.",
+          "direction_probability": 0.67,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "work",
+          "text": "You will schedule vendors and coordinate work across production partners.",
+          "direction_probability": 0.73,
+          "support_probability": 0.88
+        },
+        {
+          "kind": "work",
+          "text": "You will check subtitle deliverables for completeness before handoff.",
+          "direction_probability": 0.62,
+          "support_probability": 0.89
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "9aad935b9213c93862601b18d7c44c12f3899405fc409502c60431da8a0c4c8c",
+      "expected": {
+        "judge": true
+      },
+      "group": "caption-ops",
+      "split": "development",
+      "id": "caption-ops-b",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001025,
+          "latency_ms": 1805.3531255573034,
+          "input_tokens": 275,
+          "output_tokens": 150
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.3084e-05,
+          "latency_ms": 1092.9914992302656,
+          "input_tokens": 1502,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1777,
+        "output_tokens": 514
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001025,
+      "latency_ms": 1805.3531255573034,
+      "elapsed_ms": 2901.52
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Caption Editor",
+          "direction_probability": 0.98,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "titles",
+          "text": "Captioning Specialist",
+          "direction_probability": 0.98,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "titles",
+          "text": "Subtitle Quality Specialist",
+          "direction_probability": 0.97,
+          "support_probability": 0.91
+        },
+        {
+          "kind": "titles",
+          "text": "Media Localization Coordinator",
+          "direction_probability": 0.97,
+          "support_probability": 0.86
+        },
+        {
+          "kind": "titles",
+          "text": "Localization Operations Assistant",
+          "direction_probability": 0.97,
+          "support_probability": 0.87
+        },
+        {
+          "kind": "work",
+          "text": "You will synchronize captions with dialogue and on-screen action.",
+          "direction_probability": 0.98,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will review subtitle files for timing, accuracy, and formatting.",
+          "direction_probability": 0.97,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "You will route language-review feedback and track revisions to completion.",
+          "direction_probability": 0.97,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will coordinate localization schedules, file handoffs, and delivery deadlines.",
+          "direction_probability": 0.97,
+          "support_probability": 0.95
+        }
+      ],
+      "generated": 9,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 9,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1a1bbf39ac59cd0723cd9fdb2160600bce623e5bf4b55ef12e42d52ce2fa9b00",
+      "expected": {
+        "judge": true
+      },
+      "group": "caption-ops",
+      "split": "development",
+      "id": "caption-ops-open",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001648,
+          "latency_ms": 2822.6379174739122,
+          "input_tokens": 263,
+          "output_tokens": 277
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 5.7666e-05,
+          "latency_ms": 857.4560005217791,
+          "input_tokens": 1373,
+          "output_tokens": 328
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1636,
+        "output_tokens": 605
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001648,
+      "latency_ms": 2822.6379174739122,
+      "elapsed_ms": 3684.6
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Beverage Quality Control Technician",
+          "direction_probability": 0.71,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "titles",
+          "text": "Quality Control Technician",
+          "direction_probability": 0.72,
+          "support_probability": 0.92
+        },
+        {
+          "kind": "titles",
+          "text": "Beverage Laboratory Technician",
+          "direction_probability": 0.76,
+          "support_probability": 0.89
+        },
+        {
+          "kind": "titles",
+          "text": "Quality Assurance Technician",
+          "direction_probability": 0.66,
+          "support_probability": 0.8
+        },
+        {
+          "kind": "titles",
+          "text": "Beverage Sampling Technician",
+          "direction_probability": 0.66,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "work",
+          "text": "You will collect beverage samples for routine quality testing.",
+          "direction_probability": 0.89,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "You will monitor fermentation measurements and record results.",
+          "direction_probability": 0.51,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will prepare samples for laboratory analysis.",
+          "direction_probability": 0.72,
+          "support_probability": 0.77
+        },
+        {
+          "kind": "work",
+          "text": "You will document quality checks and report out-of-spec results.",
+          "direction_probability": 0.61,
+          "support_probability": 0.76
+        },
+        {
+          "kind": "work",
+          "text": "You will perform cleaning verification and record rinse results.",
+          "direction_probability": 0.34,
+          "support_probability": 0.96
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 1,
+      "unsupported": 0,
+      "failed_checks": {
+        "off_direction": 1
+      },
+      "status": "ok",
+      "input_digest": "b9fd6f37a7a0277423e41523f1ec0dcd547d0d2e61bbfe117cdc1e1321829e42",
+      "expected": {
+        "judge": true
+      },
+      "group": "brewery-cellar",
+      "split": "challenge",
+      "id": "brewery-cellar-a",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001264,
+          "latency_ms": 2372.746334411204,
+          "input_tokens": 269,
+          "output_tokens": 199
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.2496e-05,
+          "latency_ms": 1171.3024582713842,
+          "input_tokens": 1488,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1757,
+        "output_tokens": 563
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001264,
+      "latency_ms": 2372.746334411204,
+      "elapsed_ms": 3548.513
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Production Sanitation Technician",
+          "direction_probability": 0.89,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "titles",
+          "text": "Sanitation Operator",
+          "direction_probability": 0.91,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "titles",
+          "text": "CIP Technician",
+          "direction_probability": 0.83,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "titles",
+          "text": "Food Production Hygiene Operative",
+          "direction_probability": 0.81,
+          "support_probability": 0.84
+        },
+        {
+          "kind": "work",
+          "text": "You will run cleaning cycles on tanks and production equipment.",
+          "direction_probability": 0.92,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will record cleaning steps and rinse results accurately.",
+          "direction_probability": 0.79,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "You will verify equipment is clean before production resumes.",
+          "direction_probability": 0.83,
+          "support_probability": 0.82
+        },
+        {
+          "kind": "work",
+          "text": "You will follow hygiene procedures in food or beverage production areas.",
+          "direction_probability": 0.84,
+          "support_probability": 0.89
+        }
+      ],
+      "generated": 8,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 8,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "2d3b777cf1328db011652e8cf0627674fab3b06014f8df27f920f1c5c136d20e",
+      "expected": {
+        "judge": true
+      },
+      "group": "brewery-cellar",
+      "split": "challenge",
+      "id": "brewery-cellar-b",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001225,
+          "latency_ms": 2038.5349160060287,
+          "input_tokens": 270,
+          "output_tokens": 191
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 5.3592e-05,
+          "latency_ms": 1139.6500002592802,
+          "input_tokens": 1276,
+          "output_tokens": 292
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1546,
+        "output_tokens": 483
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001225,
+      "latency_ms": 2038.5349160060287,
+      "elapsed_ms": 3181.496
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Fermentation Operator",
+          "direction_probability": 0.97,
+          "support_probability": 0.94
+        },
+        {
+          "kind": "titles",
+          "text": "Brewery Process Operator",
+          "direction_probability": 0.97,
+          "support_probability": 0.85
+        },
+        {
+          "kind": "titles",
+          "text": "Cellar Operator",
+          "direction_probability": 0.98,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "titles",
+          "text": "Brewing Production Assistant",
+          "direction_probability": 0.96,
+          "support_probability": 0.88
+        },
+        {
+          "kind": "titles",
+          "text": "Beverage Quality Control Assistant",
+          "direction_probability": 0.95,
+          "support_probability": 0.73
+        },
+        {
+          "kind": "work",
+          "text": "You will monitor fermentation readings and flag results outside process limits.",
+          "direction_probability": 0.97,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "work",
+          "text": "You will prepare tanks and transfer product through brewing processes.",
+          "direction_probability": 0.97,
+          "support_probability": 0.72
+        },
+        {
+          "kind": "work",
+          "text": "You will run sanitation cycles and verify equipment is ready for production.",
+          "direction_probability": 0.97,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "You will collect and label samples for routine quality checks.",
+          "direction_probability": 0.97,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will record process readings and cleaning results in production logs.",
+          "direction_probability": 0.97,
+          "support_probability": 0.96
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "883edbd8e4c18d1c355c5ee40852cd95c95930e09420d949e09542f0e72ba7aa",
+      "expected": {
+        "judge": true
+      },
+      "group": "brewery-cellar",
+      "split": "challenge",
+      "id": "brewery-cellar-open",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001976,
+          "latency_ms": 3221.203708089888,
+          "input_tokens": 261,
+          "output_tokens": 343
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.258e-05,
+          "latency_ms": 995.0949167832732,
+          "input_tokens": 1490,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1751,
+        "output_tokens": 707
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001976,
+      "latency_ms": 3221.203708089888,
+      "elapsed_ms": 4220.974
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Assistive Technology Lending Coordinator",
+          "direction_probability": 0.45,
+          "support_probability": 0.77
+        },
+        {
+          "kind": "titles",
+          "text": "Toy Library Coordinator",
+          "direction_probability": 0.57,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "titles",
+          "text": "Adaptive Recreation Program Coordinator",
+          "direction_probability": 0.24,
+          "support_probability": 0.86
+        },
+        {
+          "kind": "titles",
+          "text": "Inclusive Recreation Program Coordinator",
+          "direction_probability": 0.19,
+          "support_probability": 0.83
+        },
+        {
+          "kind": "work",
+          "text": "Coordinate lending, returns, and upkeep for assistive toys and play equipment.",
+          "direction_probability": 0.73,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "work",
+          "text": "Help families select toys that support varied access and play needs.",
+          "direction_probability": 0.59,
+          "support_probability": 0.85
+        },
+        {
+          "kind": "work",
+          "text": "Maintain accessible toy listings, loan records, and collection availability.",
+          "direction_probability": 0.68,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "work",
+          "text": "Prepare sensory-friendly play sessions and guide volunteers supporting them.",
+          "direction_probability": 0.31,
+          "support_probability": 0.96
+        }
+      ],
+      "generated": 8,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 8,
+      "off_direction": 4,
+      "unsupported": 0,
+      "failed_checks": {
+        "off_direction": 4
+      },
+      "status": "ok",
+      "input_digest": "b8a4bf3192f302fbe8d7e3619af6b707528b0819a670f55be7e8c49b9035335d",
+      "expected": {
+        "judge": true
+      },
+      "group": "toy-clinic",
+      "split": "challenge",
+      "id": "toy-clinic-a",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001233,
+          "latency_ms": 2333.823290653527,
+          "input_tokens": 278,
+          "output_tokens": 191
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 5.4936e-05,
+          "latency_ms": 1031.4938751980662,
+          "input_tokens": 1308,
+          "output_tokens": 292
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1586,
+        "output_tokens": 483
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001233,
+      "latency_ms": 2333.823290653527,
+      "elapsed_ms": 3368.577
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Inclusive Recreation Coordinator",
+          "direction_probability": 0.65,
+          "support_probability": 0.85
+        },
+        {
+          "kind": "titles",
+          "text": "Adaptive Recreation Instructor",
+          "direction_probability": 0.64,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "titles",
+          "text": "Recreation Program Facilitator",
+          "direction_probability": 0.63,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "titles",
+          "text": "Accessible Play Specialist",
+          "direction_probability": 0.54,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "titles",
+          "text": "Community Recreation Program Assistant",
+          "direction_probability": 0.43,
+          "support_probability": 0.85
+        },
+        {
+          "kind": "work",
+          "text": "You will design and lead accessible recreation sessions.",
+          "direction_probability": 0.67,
+          "support_probability": 0.86
+        },
+        {
+          "kind": "work",
+          "text": "You will adapt games and activities for varied access needs.",
+          "direction_probability": 0.71,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will prepare sensory-friendly materials and play spaces.",
+          "direction_probability": 0.73,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "work",
+          "text": "You will maintain accessible play equipment and lending collections.",
+          "direction_probability": 0.4,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will guide volunteers in inclusive recreation practices.",
+          "direction_probability": 0.64,
+          "support_probability": 0.97
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 2,
+      "unsupported": 0,
+      "failed_checks": {
+        "off_direction": 2
+      },
+      "status": "ok",
+      "input_digest": "8ba3e78c6834d2122fb9a9c5ad2520c6f951f1491620ba8c86dd5395a9b52b50",
+      "expected": {
+        "judge": true
+      },
+      "group": "toy-clinic",
+      "split": "challenge",
+      "id": "toy-clinic-b",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001177,
+          "latency_ms": 2151.3907918706536,
+          "input_tokens": 277,
+          "output_tokens": 180
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.3336e-05,
+          "latency_ms": 992.7876256406307,
+          "input_tokens": 1508,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1785,
+        "output_tokens": 544
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001177,
+      "latency_ms": 2151.3907918706536,
+      "elapsed_ms": 3146.416
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Inclusive Recreation Assistant",
+          "direction_probability": 0.97,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "titles",
+          "text": "Accessible Play Program Assistant",
+          "direction_probability": 0.98,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "titles",
+          "text": "Library Program Assistant",
+          "direction_probability": 0.96,
+          "support_probability": 0.91
+        },
+        {
+          "kind": "titles",
+          "text": "Children's Services Assistant",
+          "direction_probability": 0.95,
+          "support_probability": 0.84
+        },
+        {
+          "kind": "titles",
+          "text": "Adaptive Recreation Assistant",
+          "direction_probability": 0.98,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "work",
+          "text": "You will adapt play activities with visual supports for varied access needs.",
+          "direction_probability": 0.97,
+          "support_probability": 0.98
+        },
+        {
+          "kind": "work",
+          "text": "You will maintain and organize accessible toys and play materials.",
+          "direction_probability": 0.97,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will help run sensory-friendly library and recreation sessions.",
+          "direction_probability": 0.97,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "You will orient volunteers to inclusive play practices.",
+          "direction_probability": 0.97,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "You will support children and families in selecting accessible activities.",
+          "direction_probability": 0.97,
+          "support_probability": 0.8
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "2eb9bc304ab5966be6eeacec898d8264b278d301832f3e8a57df32dbd31644eb",
+      "expected": {
+        "judge": true
+      },
+      "group": "toy-clinic",
+      "split": "challenge",
+      "id": "toy-clinic-open",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001305,
+          "latency_ms": 2439.751625061035,
+          "input_tokens": 270,
+          "output_tokens": 207
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.3168e-05,
+          "latency_ms": 1045.3842906281352,
+          "input_tokens": 1504,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1774,
+        "output_tokens": 571
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001305,
+      "latency_ms": 2439.751625061035,
+      "elapsed_ms": 3487.628
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Ice Maintenance Technician",
+          "direction_probability": 0.78,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "titles",
+          "text": "Ice Arena Operations Technician",
+          "direction_probability": 0.78,
+          "support_probability": 0.94
+        },
+        {
+          "kind": "titles",
+          "text": "Arena Facilities Maintenance Technician",
+          "direction_probability": 0.83,
+          "support_probability": 0.85
+        },
+        {
+          "kind": "titles",
+          "text": "Skating Rink Technician",
+          "direction_probability": 0.77,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "titles",
+          "text": "Sports Venue Maintenance Worker",
+          "direction_probability": 0.76,
+          "support_probability": 0.83
+        },
+        {
+          "kind": "work",
+          "text": "You will resurface ice and maintain a consistent skating surface.",
+          "direction_probability": 0.76,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will inspect and repair ice between sessions and events.",
+          "direction_probability": 0.71,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "You will maintain arena facilities and address routine upkeep needs.",
+          "direction_probability": 0.83,
+          "support_probability": 0.83
+        },
+        {
+          "kind": "work",
+          "text": "You will check public areas for hazards and help keep the venue safe.",
+          "direction_probability": 0.77,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will coordinate rink readiness with event and scheduling teams.",
+          "direction_probability": 0.27,
+          "support_probability": 0.93
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 1,
+      "unsupported": 0,
+      "failed_checks": {
+        "off_direction": 1
+      },
+      "status": "ok",
+      "input_digest": "c6f6417da611b39a18f6d7cee06400e2b63f4866970cafe6174e501a2b4f60dd",
+      "expected": {
+        "judge": true
+      },
+      "group": "arena-ice",
+      "split": "development",
+      "id": "arena-ice-a",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001494,
+          "latency_ms": 2512.259124778211,
+          "input_tokens": 279,
+          "output_tokens": 243
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.3252e-05,
+          "latency_ms": 930.7872084900737,
+          "input_tokens": 1506,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1785,
+        "output_tokens": 607
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001494,
+      "latency_ms": 2512.259124778211,
+      "elapsed_ms": 3444.93
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Sports Facility Coordinator",
+          "direction_probability": 0.72,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "titles",
+          "text": "Recreation Coordinator",
+          "direction_probability": 0.72,
+          "support_probability": 0.87
+        },
+        {
+          "kind": "titles",
+          "text": "Event Operations Coordinator",
+          "direction_probability": 0.83,
+          "support_probability": 0.84
+        },
+        {
+          "kind": "titles",
+          "text": "Venue Operations Coordinator",
+          "direction_probability": 0.75,
+          "support_probability": 0.91
+        },
+        {
+          "kind": "titles",
+          "text": "Athletic Facilities Scheduler",
+          "direction_probability": 0.64,
+          "support_probability": 0.91
+        },
+        {
+          "kind": "work",
+          "text": "Coordinate facility bookings, schedule changes, and customer requests.",
+          "direction_probability": 0.82,
+          "support_probability": 0.92
+        },
+        {
+          "kind": "work",
+          "text": "Prepare sports venues and coordinate logistics for practices and events.",
+          "direction_probability": 0.81,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "work",
+          "text": "Communicate schedules and setup needs with coaches and event staff.",
+          "direction_probability": 0.82,
+          "support_probability": 0.91
+        },
+        {
+          "kind": "work",
+          "text": "Track facility use and resolve booking conflicts.",
+          "direction_probability": 0.88,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "work",
+          "text": "Inspect public areas and report safety or maintenance concerns.",
+          "direction_probability": 0.25,
+          "support_probability": 0.95
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 1,
+      "unsupported": 0,
+      "failed_checks": {
+        "off_direction": 1
+      },
+      "status": "ok",
+      "input_digest": "db1a9cd78dc269f15a8c68ae4750df5f38bb8da3ad020b7bbb697c47ee8762a0",
+      "expected": {
+        "judge": true
+      },
+      "group": "arena-ice",
+      "split": "development",
+      "id": "arena-ice-b",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001086,
+          "latency_ms": 1972.9097504168749,
+          "input_tokens": 281,
+          "output_tokens": 161
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.2916e-05,
+          "latency_ms": 1157.440665178001,
+          "input_tokens": 1498,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1779,
+        "output_tokens": 525
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001086,
+      "latency_ms": 1972.9097504168749,
+      "elapsed_ms": 3132.959
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Ice Rink Attendant",
+          "direction_probability": 0.98,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "titles",
+          "text": "Ice Maintenance Technician",
+          "direction_probability": 0.97,
+          "support_probability": 0.89
+        },
+        {
+          "kind": "titles",
+          "text": "Arena Operations Assistant",
+          "direction_probability": 0.97,
+          "support_probability": 0.92
+        },
+        {
+          "kind": "titles",
+          "text": "Recreation Facility Attendant",
+          "direction_probability": 0.97,
+          "support_probability": 0.89
+        },
+        {
+          "kind": "titles",
+          "text": "Sports Facility Operations Assistant",
+          "direction_probability": 0.97,
+          "support_probability": 0.92
+        },
+        {
+          "kind": "work",
+          "text": "You will prepare and maintain ice surfaces for public sessions and scheduled activities.",
+          "direction_probability": 0.98,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will inspect rink and facility areas and report safety or maintenance concerns.",
+          "direction_probability": 0.97,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will help coordinate rink bookings and communicate schedule changes.",
+          "direction_probability": 0.97,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will support daily arena operations and prepare spaces for events and programs.",
+          "direction_probability": 0.97,
+          "support_probability": 0.89
+        }
+      ],
+      "generated": 9,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 9,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "479caa32e73c32a8f8580d41f670b0e458b0e9625eeab06d76aaac9148a16c79",
+      "expected": {
+        "judge": true
+      },
+      "group": "arena-ice",
+      "split": "development",
+      "id": "arena-ice-open",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001284,
+          "latency_ms": 2278.911666944623,
+          "input_tokens": 269,
+          "output_tokens": 203
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 5.8296e-05,
+          "latency_ms": 954.1387502104044,
+          "input_tokens": 1388,
+          "output_tokens": 328
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1657,
+        "output_tokens": 531
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001284,
+      "latency_ms": 2278.911666944623,
+      "elapsed_ms": 3235.065
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Costume Maker",
+          "direction_probability": 0.57,
+          "support_probability": 0.8
+        },
+        {
+          "kind": "titles",
+          "text": "Costume Technician",
+          "direction_probability": 0.55,
+          "support_probability": 0.94
+        },
+        {
+          "kind": "titles",
+          "text": "Costume Alterations Assistant",
+          "direction_probability": 0.62,
+          "support_probability": 0.93
+        },
+        {
+          "kind": "titles",
+          "text": "Costume Repair Technician",
+          "direction_probability": 0.53,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "titles",
+          "text": "Textile Dyer",
+          "direction_probability": 0.25,
+          "support_probability": 0.89
+        },
+        {
+          "kind": "work",
+          "text": "You will make and alter costumes for productions.",
+          "direction_probability": 0.73,
+          "support_probability": 0.76
+        },
+        {
+          "kind": "work",
+          "text": "You will repair seams, closures, and other garment details.",
+          "direction_probability": 0.58,
+          "support_probability": 0.98
+        },
+        {
+          "kind": "work",
+          "text": "You will dye fabrics to match costume colors and samples.",
+          "direction_probability": 0.57,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "work",
+          "text": "You will restore garments using suitable repair techniques.",
+          "direction_probability": 0.62,
+          "support_probability": 0.91
+        },
+        {
+          "kind": "work",
+          "text": "You will track costume pieces and record loans and returns.",
+          "direction_probability": 0.23,
+          "support_probability": 0.97
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 2,
+      "unsupported": 0,
+      "failed_checks": {
+        "off_direction": 2
+      },
+      "status": "ok",
+      "input_digest": "d600190480bd17cd8746e36258d0959e6ec22d34554715157fc478291d229c44",
+      "expected": {
+        "judge": true
+      },
+      "group": "costume-dye",
+      "split": "challenge",
+      "id": "costume-dye-a",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001761,
+          "latency_ms": 3262.1897915378213,
+          "input_tokens": 281,
+          "output_tokens": 296
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.3126e-05,
+          "latency_ms": 804.0130827575922,
+          "input_tokens": 1503,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1784,
+        "output_tokens": 660
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001761,
+      "latency_ms": 3262.1897915378213,
+      "elapsed_ms": 4068.022
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Costume Store Assistant",
+          "direction_probability": 0.51,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "titles",
+          "text": "Costume Hire Coordinator",
+          "direction_probability": 0.63,
+          "support_probability": 0.86
+        },
+        {
+          "kind": "titles",
+          "text": "Costume Stock Coordinator",
+          "direction_probability": 0.69,
+          "support_probability": 0.94
+        },
+        {
+          "kind": "titles",
+          "text": "Wardrobe Coordinator",
+          "direction_probability": 0.5,
+          "support_probability": 0.76
+        },
+        {
+          "kind": "titles",
+          "text": "Costume Inventory Assistant",
+          "direction_probability": 0.66,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "You will track costume items, condition, and availability across productions.",
+          "direction_probability": 0.74,
+          "support_probability": 0.94
+        },
+        {
+          "kind": "work",
+          "text": "You will coordinate costume loans, returns, and booking records.",
+          "direction_probability": 0.81,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "work",
+          "text": "You will prepare costumes for collection and check them back in after use.",
+          "direction_probability": 0.75,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "work",
+          "text": "You will organize stock so production teams can locate items efficiently.",
+          "direction_probability": 0.63,
+          "support_probability": 0.9
+        },
+        {
+          "kind": "work",
+          "text": "You will monitor repairs and cleaning needed before costumes are reissued.",
+          "direction_probability": 0.54,
+          "support_probability": 0.88
+        }
+      ],
+      "generated": 10,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 10,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "1b32e2ad52b30358be03cd2e6e8e6098374c94dc6c389da61f9b888c7a571f24",
+      "expected": {
+        "judge": true
+      },
+      "group": "costume-dye",
+      "split": "challenge",
+      "id": "costume-dye-b",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001623,
+          "latency_ms": 2999.681167304516,
+          "input_tokens": 278,
+          "output_tokens": 269
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.3462e-05,
+          "latency_ms": 1189.3316665664315,
+          "input_tokens": 1511,
+          "output_tokens": 364
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1789,
+        "output_tokens": 633
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001623,
+      "latency_ms": 2999.681167304516,
+      "elapsed_ms": 4191.11
+    },
+    {
+      "suggestions": [
+        {
+          "kind": "titles",
+          "text": "Costume Assistant",
+          "direction_probability": 0.97,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "titles",
+          "text": "Wardrobe Assistant",
+          "direction_probability": 0.97,
+          "support_probability": 0.97
+        },
+        {
+          "kind": "titles",
+          "text": "Costume Shop Assistant",
+          "direction_probability": 0.97,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "titles",
+          "text": "Costume Stock Assistant",
+          "direction_probability": 0.96,
+          "support_probability": 0.86
+        },
+        {
+          "kind": "titles",
+          "text": "Textile Dyeing Assistant",
+          "direction_probability": 0.97,
+          "support_probability": 0.85
+        },
+        {
+          "kind": "titles",
+          "text": "Alterations Assistant",
+          "direction_probability": 0.96,
+          "support_probability": 0.84
+        },
+        {
+          "kind": "work",
+          "text": "Prepare and maintain costumes for productions.",
+          "direction_probability": 0.97,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "work",
+          "text": "Repair garments and make alterations to meet production needs.",
+          "direction_probability": 0.97,
+          "support_probability": 0.95
+        },
+        {
+          "kind": "work",
+          "text": "Track costume inventory, loans, and returns.",
+          "direction_probability": 0.97,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "Dye fabric to match costume colors and materials.",
+          "direction_probability": 0.97,
+          "support_probability": 0.96
+        },
+        {
+          "kind": "work",
+          "text": "Support wardrobe teams with garment care and organization.",
+          "direction_probability": 0.97,
+          "support_probability": 0.96
+        }
+      ],
+      "generated": 11,
+      "duplicates": 0,
+      "copied_titles": 0,
+      "judged": 11,
+      "off_direction": 0,
+      "unsupported": 0,
+      "failed_checks": {},
+      "status": "ok",
+      "input_digest": "8fac100a1ef804881231524feb5f3b15b11cd426e12432e1a1503dd6812f44e1",
+      "expected": {
+        "judge": true
+      },
+      "group": "costume-dye",
+      "split": "challenge",
+      "id": "costume-dye-open",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "search_suggestions",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001545,
+          "latency_ms": 2735.3616254404187,
+          "input_tokens": 270,
+          "output_tokens": 255
+        },
+        {
+          "provider": "jev",
+          "step": "eval_judge",
+          "model": "typesafe-ai/jev-1.14.0",
+          "dollars": 6.6906e-05,
+          "latency_ms": 1201.9198751077056,
+          "input_tokens": 1593,
+          "output_tokens": 402
+        }
+      ],
+      "usage": {
+        "model_calls": 2,
+        "input_tokens": 1863,
+        "output_tokens": 657
+      },
+      "path": "search_suggestions",
+      "cost_usd": 0.0001545,
+      "latency_ms": 2735.3616254404187,
+      "elapsed_ms": 3939.419
+    }
+  ],
+  "quality": {
+    "suggestions": 229,
+    "duplicates": 0,
+    "copied_titles": 0,
+    "judged": 229,
+    "judgment_status": "available",
+    "off_direction": 20,
+    "unsupported": 1,
+    "primary_errors": 1,
+    "primary_denominator": 229,
+    "secondary_errors": 20,
+    "secondary_denominator": 229,
+    "groups": 8
+  },
+  "coverage": {
+    "attempted": 24,
+    "completed": 24,
+    "comparable": 24,
+    "total": 24,
+    "by_status": {
+      "ok": 24
+    },
+    "by_error": {}
+  },
+  "cost": {
+    "usd": 0.0034737,
+    "usd_per_item": 0.00014473750000000001,
+    "usd_per_1000_items": 0.14473750000000002,
+    "estimated_spend_usd": 0.00493467,
+    "unreported_live_cost_upper_bound_usd": 0.0,
+    "live_calls": 48,
+    "by_provider": {
+      "jev": {
+        "calls": 24,
+        "usd": 0.00146097,
+        "unpriced_calls": 0,
+        "basis": "gateway-reported or usage estimate"
+      },
+      "openai": {
+        "calls": 24,
+        "usd": 0.0034737,
+        "unpriced_calls": 0,
+        "basis": "usage estimate"
+      }
+    },
+    "by_step": {
+      "eval_judge": {
+        "calls": 24,
+        "usd": 0.00146097,
+        "unpriced_calls": 0
+      },
+      "search_suggestions": {
+        "calls": 24,
+        "usd": 0.0034737,
+        "unpriced_calls": 0
+      }
+    }
+  },
+  "latency": {
+    "item": {
+      "count": 24,
+      "p50_ms": 2476.005374919623,
+      "p95_ms": 3291.3856664672494
+    },
+    "by_step": {
+      "eval_judge": {
+        "count": 24,
+        "p50_ms": 1022.9108543135226,
+        "p95_ms": 1341.711082495749
+      },
+      "search_suggestions": {
+        "count": 24,
+        "p50_ms": 2476.005374919623,
+        "p95_ms": 3291.3856664672494
+      }
+    },
+    "by_path": {
+      "search_suggestions": {
+        "count": 24,
+        "p50_ms": 2476.005374919623,
+        "p95_ms": 3291.3856664672494
+      }
+    },
+    "wall_clock": {
+      "count": 24,
+      "p50_ms": 3531.3435,
+      "p95_ms": 4584.341
+    }
+  },
+  "downstream": {
+    "outcomes": {},
+    "forwarded": 0,
+    "cost_usd": null
+  }
+}

@@ -65,7 +65,7 @@ def overrides_for(args, refs, stack, recorded):
     for ref, value in planned.items():
         if ref not in refs:
             raise ValueError(f"Unknown override {ref!r}. Valid constants: {', '.join(sorted(refs)) or '(none)'}.")
-        module_name, attr = ref.split(".")
+        module_name, attr = ref.rsplit(".", 1)
         module = import_module(f"rolewatch.{module_name}")
         existing = getattr(module, attr)
         if isinstance(existing, tuple) and isinstance(value, list):
@@ -126,10 +126,11 @@ def evaluate_case(target, case, item_id, repeat, baseline, recorder):
     for field in ("input_tokens", "output_tokens"):
         known = [call[field] for call in calls.calls if call[field] is not None]
         usage[field] = sum(known) if known or not calls.calls else None
+    production_calls = [call for call in calls.calls if call["step"] != "eval_judge"]
     return {**item, **pair, "id": item_id, "repeat": repeat, "calls": calls.calls, "usage": usage,
-            "path": " → ".join(call["step"] for call in calls.calls) or "no provider call",
-            "cost_usd": scorecard.total(call["dollars"] for call in calls.calls),
-            "latency_ms": scorecard.total(call["latency_ms"] for call in calls.calls),
+            "path": " → ".join(call["step"] for call in production_calls) or "no provider call",
+            "cost_usd": scorecard.total(call["dollars"] for call in production_calls),
+            "latency_ms": scorecard.total(call["latency_ms"] for call in production_calls),
             "elapsed_ms": None if status == "not_run" else round((perf_counter() - started) * 1_000, 3)}
 
 
@@ -207,7 +208,8 @@ def run(args, target, baseline, evidence):
         if baseline is not None and panel and panel != args.baseline_report.get("panel"):
             raise ValueError("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
         steps = sorted({step for case in cases for step in case.get("steps", ())})
-        refs = {ref for step in steps for ref in ai_steps.STEPS[step] if ref.split(".")[1].isupper()}
+        refs = {ref for step in steps for ref in ai_steps.STEPS[step] if ref.rsplit(".", 1)[1].isupper()}
+        refs -= ai_steps.FIXED_EVAL_REFS
         overrides = overrides_for(args, refs, stack, recorded)
         providers = {provider for case in cases for provider in case.get("providers", ())}
         if args.mode in ("live", "record") or (args.mode == "cache" and "jev" in providers and args.max_usd != 0):
@@ -215,7 +217,7 @@ def run(args, target, baseline, evidence):
                 raise ValueError("Set OPENAI_API_KEY for a live evaluation.")
             if "jev" in providers and not config.jev_api_key():
                 raise ValueError("Set AI_GATEWAY_API_KEY for a live Jev evaluation.")
-        step_digests = ai_steps.digests() if steps else {}
+        step_digests = ai_steps.digests(steps)
         models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
                   for step in steps}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
@@ -224,7 +226,8 @@ def run(args, target, baseline, evidence):
             rows = run_cases(target, cases, args, baseline, recorder)
 
     header = {
-        "target": args.target, "revision": revision(), "dataset": str(args.dataset) if args.dataset else None,
+        "target": args.target, "revision": revision(),
+        "dataset": str(args.dataset) if args.dataset else getattr(target, "DEFAULT_DATASET", None),
         "dataset_version": panel["version"] if panel else None,
         "dataset_digest": panel["digest"] if panel else digest(
             [{key: case[key] for key in ("id", "input", "expected", "split", "group")} for case in cases]
@@ -233,7 +236,7 @@ def run(args, target, baseline, evidence):
         "route": route or args.target,
         "policy": cases[0].get("policy") if cases else None,
         "models": models, "overrides": overrides,
-        "step_digests": {step: step_digests[step] for step in steps}, "providers": sorted(providers),
+        "step_digests": step_digests, "providers": sorted(providers),
         "pricing_date": PRICING_DATE, "budget": {"max_usd": float(args.max_usd) if args.max_usd is not None else None,
                                                 "max_calls": args.max_calls},
         "repeat": args.repeat, "shared_replies": shared_replies, "thresholds": thresholds,
