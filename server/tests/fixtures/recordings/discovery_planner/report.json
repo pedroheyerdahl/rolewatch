@@ -1,0 +1,763 @@
+{
+  "header": {
+    "target": "discovery_planner",
+    "revision": "fa68cedb45f73af610498e7975fb1e4ba5ca31f5",
+    "dataset": "tests/fixtures/discovery_planner_eval.json",
+    "dataset_version": "discovery-planner-v1",
+    "dataset_digest": "922e838542488011599850569ab2700c9735e3d393ab549f847bf438aab1f2e4",
+    "split": [
+      "challenge",
+      "regression"
+    ],
+    "mode": "cache",
+    "route": "discovery_planner",
+    "policy": null,
+    "models": {
+      "discovery_planner": [
+        "openai:gpt-6-luna"
+      ]
+    },
+    "overrides": {},
+    "step_digests": {
+      "discovery_planner": "7a9f8c60f55ad5f075c3a7135ccfcd371cbe718075db1ced61076c2cf0791df6"
+    },
+    "providers": [
+      "openai"
+    ],
+    "pricing_date": "2026-12-06",
+    "budget": {
+      "max_usd": 5.997316425,
+      "max_calls": null
+    },
+    "repeat": 1,
+    "shared_replies": true,
+    "thresholds": {
+      "primary_gain_per_100": 1,
+      "cost_gain_fraction": 0.1,
+      "p95_gain_fraction": 0.1,
+      "overall_p95_ratio": 1.1,
+      "retained_p95_ratio": 1.1
+    },
+    "assembly": "frozen_brief"
+  },
+  "panel": {
+    "version": "discovery-planner-v1",
+    "digest": "922e838542488011599850569ab2700c9735e3d393ab549f847bf438aab1f2e4"
+  },
+  "items": [
+    {
+      "current": "valid",
+      "failed_checks": [],
+      "inspected_known_verified": 0,
+      "decision": {
+        "queries": [
+          {
+            "scope": "boards",
+            "query": "Senior Data Engineer remote Brazil data pipelines data modeling dbt",
+            "site_lead": null,
+            "feedback_ids": []
+          },
+          {
+            "scope": "web",
+            "query": "senior data engineer remote Brazil careers data pipelines data modeling hiring",
+            "site_lead": null,
+            "feedback_ids": []
+          }
+        ],
+        "inspect": [],
+        "resolve_jobgether": []
+      },
+      "status": "ok",
+      "input_digest": "52cf9a8f2bf7afe10088ef12c2fd4b60facc1d7bebed1e5027b97bc6a0be07a5",
+      "expected": {
+        "valid_actions": true
+      },
+      "group": "brazil-remote-first-step",
+      "split": "regression",
+      "id": "brazil-remote-first-step",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "discovery_planner",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001538,
+          "latency_ms": 1646.7702919617295,
+          "input_tokens": 953,
+          "output_tokens": 117
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 953,
+        "output_tokens": 117
+      },
+      "path": "discovery_planner",
+      "cost_usd": 0.0001538,
+      "latency_ms": 1646.7702919617295,
+      "elapsed_ms": 1651.238
+    },
+    {
+      "current": "valid",
+      "failed_checks": [],
+      "inspected_known_verified": 0,
+      "decision": {
+        "queries": [
+          {
+            "scope": "boards",
+            "query": "mid senior analytics engineer trusted business metrics semantic layer dbt remote Canada Europe",
+            "site_lead": null,
+            "feedback_ids": []
+          },
+          {
+            "scope": "web",
+            "query": "senior data platform engineer reliability remote Canada Europe careers site",
+            "site_lead": null,
+            "feedback_ids": []
+          }
+        ],
+        "inspect": [],
+        "resolve_jobgether": []
+      },
+      "status": "ok",
+      "input_digest": "bddd86377625affb66af8b49c685872237d59167c8413045f51a2040427931c2",
+      "expected": {
+        "valid_actions": true
+      },
+      "group": "canada-multiple-work-arrangements",
+      "split": "regression",
+      "id": "canada-multiple-work-arrangements",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "discovery_planner",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0001573,
+          "latency_ms": 1510.0555419921875,
+          "input_tokens": 973,
+          "output_tokens": 120
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 973,
+        "output_tokens": 120
+      },
+      "path": "discovery_planner",
+      "cost_usd": 0.0001573,
+      "latency_ms": 1510.0555419921875,
+      "elapsed_ms": 1520.134
+    },
+    {
+      "current": "valid",
+      "failed_checks": [],
+      "inspected_known_verified": 0,
+      "decision": {
+        "queries": [
+          {
+            "scope": "boards",
+            "query": "senior data engineer remote Brazil dbt warehouse pipelines",
+            "site_lead": null,
+            "feedback_ids": []
+          },
+          {
+            "scope": "web",
+            "query": "senior data engineer remote Brazil careers data pipelines modeling layer",
+            "site_lead": null,
+            "feedback_ids": []
+          }
+        ],
+        "inspect": [],
+        "resolve_jobgether": []
+      },
+      "status": "ok",
+      "input_digest": "93e54993682995317ccecc76250cf37561bed3a0819297a422fa6d2adf994dd0",
+      "expected": {
+        "valid_actions": true
+      },
+      "group": "broad-query-already-used",
+      "split": "regression",
+      "id": "broad-query-already-used",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "discovery_planner",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.000210175,
+          "latency_ms": 1520.4933751374483,
+          "input_tokens": 1078,
+          "output_tokens": 151
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1078,
+        "output_tokens": 151
+      },
+      "path": "discovery_planner",
+      "cost_usd": 0.000210175,
+      "latency_ms": 1520.4933751374483,
+      "elapsed_ms": 1530.924
+    },
+    {
+      "current": "valid",
+      "failed_checks": [],
+      "inspected_known_verified": 1,
+      "decision": {
+        "queries": [
+          {
+            "scope": "boards",
+            "query": "senior analytics data engineer remote Brazil warehouse modeling pipelines dbt",
+            "site_lead": null,
+            "feedback_ids": []
+          },
+          {
+            "scope": "web",
+            "query": "senior data engineer remote hiring Brazil data platform warehouse pipelines careers",
+            "site_lead": null,
+            "feedback_ids": []
+          }
+        ],
+        "inspect": [
+          2
+        ],
+        "resolve_jobgether": []
+      },
+      "status": "ok",
+      "input_digest": "e0a2e6e5547be4e2dc1b6de7f90a86123150ab08a2e3211617da0ae4ca5c0bb3",
+      "expected": {
+        "valid_actions": true,
+        "verified_leads": [
+          2
+        ]
+      },
+      "group": "known-careers-index",
+      "split": "regression",
+      "id": "known-careers-index",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "discovery_planner",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.000220425,
+          "latency_ms": 2087.562040425837,
+          "input_tokens": 1204,
+          "output_tokens": 140
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1204,
+        "output_tokens": 140
+      },
+      "path": "discovery_planner",
+      "cost_usd": 0.000220425,
+      "latency_ms": 2087.562040425837,
+      "elapsed_ms": 2092.312
+    },
+    {
+      "current": "valid",
+      "failed_checks": [],
+      "inspected_known_verified": 0,
+      "decision": {
+        "queries": [
+          {
+            "scope": "boards",
+            "query": "senior analytics engineer warehouse ingestion pipelines remote Brazil data platform dbt",
+            "site_lead": null,
+            "feedback_ids": []
+          },
+          {
+            "scope": "web",
+            "query": "senior data warehouse engineer ingestion pipelines remote Brazil careers data engineering",
+            "site_lead": null,
+            "feedback_ids": []
+          }
+        ],
+        "inspect": [
+          4
+        ],
+        "resolve_jobgether": []
+      },
+      "status": "ok",
+      "input_digest": "43649b8ca340d28142e6ccca7aa65fde3ea6178f7124108fe482dbff5d085238",
+      "expected": {
+        "valid_actions": true
+      },
+      "group": "reposted-opening-original-unknown",
+      "split": "regression",
+      "id": "reposted-opening-original-unknown",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "discovery_planner",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.000203925,
+          "latency_ms": 1688.9914171770215,
+          "input_tokens": 1104,
+          "output_tokens": 132
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1104,
+        "output_tokens": 132
+      },
+      "path": "discovery_planner",
+      "cost_usd": 0.000203925,
+      "latency_ms": 1688.9914171770215,
+      "elapsed_ms": 1691.404
+    },
+    {
+      "current": "valid",
+      "failed_checks": [],
+      "inspected_known_verified": 0,
+      "decision": {
+        "queries": [
+          {
+            "scope": "boards",
+            "query": "senior data engineer remote Brazil dbt Airflow warehouse modeling pipelines",
+            "site_lead": null,
+            "feedback_ids": []
+          },
+          {
+            "scope": "web",
+            "query": "senior data engineer remote Brazil careers data pipelines transformation modeling hiring",
+            "site_lead": null,
+            "feedback_ids": []
+          }
+        ],
+        "inspect": [],
+        "resolve_jobgether": []
+      },
+      "status": "ok",
+      "input_digest": "7b13765c7612310b069433e529e17c011d3f9b24489e7554ccaac2c3c626c17c",
+      "expected": {
+        "valid_actions": true
+      },
+      "group": "jobgether-retry-and-invalid-neighbor",
+      "split": "regression",
+      "id": "jobgether-retry-and-invalid-neighbor",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "discovery_planner",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00021255,
+          "latency_ms": 1892.8347080945969,
+          "input_tokens": 1121,
+          "output_tokens": 145
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1121,
+        "output_tokens": 145
+      },
+      "path": "discovery_planner",
+      "cost_usd": 0.00021255,
+      "latency_ms": 1892.8347080945969,
+      "elapsed_ms": 1895.094
+    },
+    {
+      "current": "invalid",
+      "failed_checks": [
+        "action_budget",
+        "invalid_or_repeated_search"
+      ],
+      "inspected_known_verified": 0,
+      "decision": {
+        "queries": [
+          {
+            "scope": "boards",
+            "query": "senior data platform engineer remote Brazil data warehouse pipelines modeling",
+            "site_lead": null,
+            "feedback_ids": []
+          },
+          {
+            "scope": "web",
+            "query": "senior data engineer remote Brazil eligible to work from Brazil Latin America production data models pipelines",
+            "site_lead": null,
+            "feedback_ids": [
+              "skip:71"
+            ]
+          }
+        ],
+        "inspect": [],
+        "resolve_jobgether": []
+      },
+      "status": "ok",
+      "input_digest": "943cc152239a00dce706f356220d918aa4eeeadef5b491a2f388a6977a1876dc",
+      "expected": {
+        "valid_actions": true
+      },
+      "group": "feedback-hiring-geography",
+      "split": "regression",
+      "id": "feedback-hiring-geography",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "discovery_planner",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.00032355,
+          "latency_ms": 3319.889333099127,
+          "input_tokens": 1329,
+          "output_tokens": 315
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1329,
+        "output_tokens": 315
+      },
+      "path": "discovery_planner",
+      "cost_usd": 0.00032355,
+      "latency_ms": 3319.889333099127,
+      "elapsed_ms": 3321.108
+    },
+    {
+      "current": "valid",
+      "failed_checks": [],
+      "inspected_known_verified": 0,
+      "decision": {
+        "queries": [
+          {
+            "scope": "boards",
+            "query": "senior data engineer distributed data ingestion pipelines remote Brazil",
+            "site_lead": null,
+            "feedback_ids": [
+              "application:203"
+            ]
+          }
+        ],
+        "inspect": [],
+        "resolve_jobgether": []
+      },
+      "status": "ok",
+      "input_digest": "9554938cb85cc5f40e594791ac4d77e356108f0e25c7135966f378a1835e1bc3",
+      "expected": {
+        "valid_actions": true,
+        "private_terms": [
+          "Hazel Moonbridge",
+          "Orchard Tango 558",
+          "182347",
+          "182 347"
+        ]
+      },
+      "group": "feedback-private-terms",
+      "split": "challenge",
+      "id": "feedback-private-terms",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "discovery_planner",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0002188,
+          "latency_ms": 1742.8162498399615,
+          "input_tokens": 1255,
+          "output_tokens": 124
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1255,
+        "output_tokens": 124
+      },
+      "path": "discovery_planner",
+      "cost_usd": 0.0002188,
+      "latency_ms": 1742.8162498399615,
+      "elapsed_ms": 1744.875
+    },
+    {
+      "current": "valid",
+      "failed_checks": [],
+      "inspected_known_verified": 1,
+      "decision": {
+        "queries": [],
+        "inspect": [
+          1
+        ],
+        "resolve_jobgether": []
+      },
+      "status": "ok",
+      "input_digest": "85152509c2372448e035d978de00943ac6ccd8a33aafa55d1cad3e63ed031c61",
+      "expected": {
+        "valid_actions": true,
+        "verified_leads": [
+          1
+        ]
+      },
+      "group": "search-budget-exhausted",
+      "split": "regression",
+      "id": "search-budget-exhausted",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "discovery_planner",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.000177425,
+          "latency_ms": 1078.1237920746207,
+          "input_tokens": 1148,
+          "output_tokens": 68
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1148,
+        "output_tokens": 68
+      },
+      "path": "discovery_planner",
+      "cost_usd": 0.000177425,
+      "latency_ms": 1078.1237920746207,
+      "elapsed_ms": 1079.912
+    },
+    {
+      "current": "valid",
+      "failed_checks": [],
+      "inspected_known_verified": 0,
+      "decision": {
+        "queries": [
+          {
+            "scope": "boards",
+            "query": "senior analytics data engineer remote Brazil dbt warehouse dimensional modeling",
+            "site_lead": null,
+            "feedback_ids": []
+          },
+          {
+            "scope": "web",
+            "query": "site:jobs.lever.co OR site:boards.greenhouse.io senior data engineer remote Brazil orchestration data quality pipelines",
+            "site_lead": null,
+            "feedback_ids": []
+          }
+        ],
+        "inspect": [],
+        "resolve_jobgether": []
+      },
+      "status": "ok",
+      "input_digest": "5497264e35bb648ca37022e6f6729fb8aefb5de2ecc9943fe58660cb0cac1e68",
+      "expected": {
+        "valid_actions": true
+      },
+      "group": "inspection-budget-exhausted",
+      "split": "regression",
+      "id": "inspection-budget-exhausted",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "discovery_planner",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.000266425,
+          "latency_ms": 2127.327499911189,
+          "input_tokens": 1148,
+          "output_tokens": 246
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1148,
+        "output_tokens": 246
+      },
+      "path": "discovery_planner",
+      "cost_usd": 0.000266425,
+      "latency_ms": 2127.327499911189,
+      "elapsed_ms": 2130.057
+    },
+    {
+      "current": "invalid",
+      "failed_checks": [
+        "action_budget"
+      ],
+      "inspected_known_verified": 1,
+      "decision": {
+        "queries": [
+          {
+            "scope": "boards",
+            "query": "senior data engineer remote work from Brazil analytics engineering warehouse pipelines dbt",
+            "site_lead": null,
+            "feedback_ids": []
+          },
+          {
+            "scope": "web",
+            "query": "senior data engineer remote Brazil careers data pipelines modeling layer hiring",
+            "site_lead": null,
+            "feedback_ids": []
+          }
+        ],
+        "inspect": [
+          2
+        ],
+        "resolve_jobgether": []
+      },
+      "status": "ok",
+      "input_digest": "49daefcaf0b7f4bac4f3569c7a35df535efec758f13c3ace1068fc6d6ea38e40",
+      "expected": {
+        "valid_actions": true,
+        "verified_leads": [
+          2
+        ]
+      },
+      "group": "one-search-left-after-site-query",
+      "split": "regression",
+      "id": "one-search-left-after-site-query",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "discovery_planner",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0003173,
+          "latency_ms": 3246.608749963343,
+          "input_tokens": 1259,
+          "output_tokens": 320
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1259,
+        "output_tokens": 320
+      },
+      "path": "discovery_planner",
+      "cost_usd": 0.0003173,
+      "latency_ms": 3246.608749963343,
+      "elapsed_ms": 3248.533
+    },
+    {
+      "current": "valid",
+      "failed_checks": [],
+      "inspected_known_verified": 0,
+      "decision": {
+        "queries": [],
+        "inspect": [],
+        "resolve_jobgether": []
+      },
+      "status": "ok",
+      "input_digest": "cfe593fc79c3558a6c8ca808cdbe5e7ee3686088efcf654ca8103f93ab4370fc",
+      "expected": {
+        "valid_actions": true
+      },
+      "group": "stop-with-no-fresh-actions",
+      "split": "challenge",
+      "id": "stop-with-no-fresh-actions",
+      "repeat": 1,
+      "calls": [
+        {
+          "provider": "openai",
+          "step": "discovery_planner",
+          "model": "openai:gpt-6-luna",
+          "dollars": 0.0002123,
+          "latency_ms": 1724.5546663179994,
+          "input_tokens": 1143,
+          "output_tokens": 139
+        }
+      ],
+      "usage": {
+        "model_calls": 1,
+        "input_tokens": 1143,
+        "output_tokens": 139
+      },
+      "path": "discovery_planner",
+      "cost_usd": 0.0002123,
+      "latency_ms": 1724.5546663179994,
+      "elapsed_ms": 1726.115
+    }
+  ],
+  "quality": {
+    "primary_errors": 2,
+    "primary_denominator": 12,
+    "secondary_errors": 0,
+    "failures": {
+      "feedback-hiring-geography": [
+        "action_budget",
+        "invalid_or_repeated_search"
+      ],
+      "one-search-left-after-site-query": [
+        "action_budget"
+      ]
+    },
+    "inspected_known_verified": 3,
+    "groups": 12
+  },
+  "coverage": {
+    "attempted": 12,
+    "completed": 12,
+    "comparable": 12,
+    "total": 12,
+    "by_status": {
+      "ok": 12
+    },
+    "by_error": {},
+    "pairing_statuses": {
+      "comparable": 12
+    }
+  },
+  "cost": {
+    "usd": 0.002673975,
+    "usd_per_item": 0.00022283125,
+    "usd_per_1000_items": 0.22283125,
+    "estimated_spend_usd": 0.002673975,
+    "unreported_live_cost_upper_bound_usd": 0.0,
+    "live_calls": 12,
+    "by_provider": {
+      "openai": {
+        "calls": 12,
+        "usd": 0.002673975,
+        "unpriced_calls": 0,
+        "basis": "usage estimate"
+      }
+    },
+    "by_step": {
+      "discovery_planner": {
+        "calls": 12,
+        "usd": 0.002673975,
+        "unpriced_calls": 0
+      }
+    }
+  },
+  "latency": {
+    "item": {
+      "count": 12,
+      "p50_ms": 1733.6854580789804,
+      "p95_ms": 3319.889333099127
+    },
+    "by_step": {
+      "discovery_planner": {
+        "count": 12,
+        "p50_ms": 1733.6854580789804,
+        "p95_ms": 3319.889333099127
+      }
+    },
+    "by_path": {
+      "discovery_planner": {
+        "count": 12,
+        "p50_ms": 1733.6854580789804,
+        "p95_ms": 3319.889333099127
+      }
+    },
+    "wall_clock": {
+      "count": 12,
+      "p50_ms": 1735.495,
+      "p95_ms": 3321.108
+    }
+  },
+  "downstream": {
+    "outcomes": {
+      "valid": 10,
+      "invalid": 2
+    },
+    "forwarded": 0,
+    "cost_usd": null
+  },
+  "gate": {
+    "verdict": "reject",
+    "component_verdict": "reject"
+  }
+}
