@@ -63,6 +63,7 @@ test('Run search acknowledges the accepted request while history reloads', async
     id: `later-${index}`,
     kind: index ? 'rescreen' : 'search',
     phase: index ? 'ready' : 'partial',
+    matches: 0,
     created_at: later,
     finished_at: later,
   }));
@@ -383,7 +384,7 @@ test('runs explain partial results and report failed checks without employer det
 
   phase = 'partial';
   await page.clock.fastForward(4_000);
-  const partialLabel = featured.getByText('Completed with issues', { exact: true });
+  const partialLabel = featured.getByText('Search complete', { exact: true });
   const runSummaryRow = featured.locator('summary');
   const textColor = await runSummaryRow.evaluate((row) => getComputedStyle(row).color);
   await expect(partialLabel).toHaveCSS('color', textColor);
@@ -391,7 +392,7 @@ test('runs explain partial results and report failed checks without employer det
   await expect(stateIcon).toBeVisible();
   await expect(stateIcon).not.toHaveCSS('color', textColor);
   await expect(
-    page.getByText('Some sources or jobs could not be checked.', { exact: false }),
+    featured.getByText('Some job boards were busy. They will be rechecked on your next search.'),
   ).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open job inbox' })).toHaveAttribute(
     'href',
@@ -423,6 +424,7 @@ test('runs explain partial results and report failed checks without employer det
   await page.clock.fastForward(30_000);
   await expect(featured).toContainText('0 newly screened matches · 0 need review');
   await expect(featured.getByText('Completed with issues', { exact: true })).toBeVisible();
+  await expect(featured.getByText('Some sources or jobs could not be checked.')).toBeVisible();
 
   phase = 'ready';
   await page.clock.fastForward(30_000);

@@ -85,6 +85,10 @@ export const runsMessages = {
     'Não foi possível verificar algumas fontes ou vagas.',
     'No se pudieron verificar algunas fuentes u ofertas.',
   ],
+  'Some job boards were busy. They will be rechecked on your next search.': [
+    'Alguns sites de vagas estavam ocupados. Eles serão verificados de novo na próxima busca.',
+    'Algunos portales de empleo estaban ocupados. Se volverán a revisar en tu próxima búsqueda.',
+  ],
   'Run a new search once provider billing is restored.': [
     'Inicie uma nova busca quando a cobrança do provedor for regularizada.',
     'Inicia una nueva búsqueda cuando se resuelva la facturación del proveedor.',
