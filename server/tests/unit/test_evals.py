@@ -8,7 +8,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
 from rolewatch import graph, paid_usage
-from rolewatch.evals import __main__ as cli, scorecard
+from rolewatch.evals import __main__ as cli, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
 from rolewatch.evals.targets import screening
 from rolewatch.evals.targets.screening import replay_summary
@@ -565,12 +565,15 @@ def test_only_private_traffic_runs_allow_execution_failures_up_to_ten_percent(
     ("budget_exhausted", "inconclusive"),
 ])
 def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_path, monkeypatch, failure, verdict):
-    sample = tmp_path / "sample"
-    sample.mkdir()
+    private = tmp_path / "data/evals"
+    sample = private / "sample"
+    sample.mkdir(parents=True)
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", private)
     envelope = {"posting": {"description": DUTY}, "profile": DEMO_PROFILE, "review_fingerprint": "saved"}
     cases = [{"id": str(n), "employer": "example", "result": None, "input": envelope,
               "traffic": True, "quality": n == 1, "replayable": True, "user_decision": {"action": "skip"}}
              for n in range(20)]
+    cases[0].update(traffic=False, label="skip", stratum="inbox")
     cases[-1].update(input=None, replayable=False)
     workspace = "00000000-0000-0000-0000-000000000001"
     (sample / "sample.json").write_text(json.dumps({
@@ -578,7 +581,7 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
     }))
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
     question = {"experience": "Operating Flink", "quote": DUTY, "fact_id": "flink"}
-    baseline, candidate, markdown, evidence = (tmp_path / name for name in (
+    baseline, candidate, markdown, evidence = (private / name for name in (
         "baseline.json", "candidate.json", "candidate.md", "evidence.json",
     ))
     evidence_fields = {
@@ -612,6 +615,14 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
                 cli.main([*args, *invalid, "--out", str(baseline)])
             assert not baseline.exists()
     args += ["--workspace", workspace]
+    if failure is None:
+        shared = tmp_path / "shared"
+        for unsafe in ([], ["--out", str(shared / "report.json")],
+                       ["--out", str(candidate), "--markdown", str(shared / "report.md")],
+                       ["--out", str(candidate), "--cache", str(shared / "cache")]):
+            with pytest.raises(SystemExit, match="2"):
+                cli.main([*args, *unsafe])
+            assert not candidate.exists() and not shared.exists()
     assert cli.main([*args, "--out", str(baseline)]) == 0
     compare = [*args, "--baseline", str(baseline), "--out", str(candidate), "--markdown", str(markdown)]
     assert cli.main(compare) == 0
@@ -642,3 +653,4 @@ def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_
     assert after["items"][1]["quality"]
     assert all(row["traffic"] and row["expected"] is None and "label" not in row for row in after["items"])
     assert "Quality subset 1/1 completed" in markdown.read_text()
+    assert all(path.stat().st_mode & 0o777 == 0o600 for path in (baseline, candidate, markdown))

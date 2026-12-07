@@ -112,7 +112,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     import pytest
     from psycopg.types.json import Jsonb
     from rolewatch import screening_runs, store
-    from rolewatch.evals import screening_sample
+    from rolewatch.evals import recordings
     from rolewatch.evals.targets import screening
 
     window_end = datetime(2025, 3, 1, tzinfo=timezone.utc)
@@ -179,7 +179,7 @@ def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monk
     monkeypatch.setattr(screening, "db", lambda **kwargs: nullcontext(conn))
     private = tmp_path / "data/evals"
     private.mkdir(parents=True)
-    monkeypatch.setattr(screening_sample, "PRIVATE_EVALS", private, raising=False)
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", private)
     shared = tmp_path / "shared"
     shared.mkdir()
     linked = private / "linked"

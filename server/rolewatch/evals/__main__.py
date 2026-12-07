@@ -20,7 +20,7 @@ from ..paid_usage import provider_observer, replay_provider_calls
 from ..store import bind_workspace, digest
 from ..telemetry import failure_reason
 from . import scorecard
-from .recordings import CaseCalls, CaseStopped, Recorder
+from .recordings import CaseCalls, CaseStopped, Recorder, private_path, write_atomic
 
 PRICING_DATE = "2026-12-06"
 WORKERS = 4
@@ -178,6 +178,15 @@ def run(args, target, baseline, evidence):
             stack.enter_context(replay_provider_calls(None, providers=recorded.get("providers", ("openai", "jev"))))
         cases = list(target.cases(args))
         scorecard.index_cases(cases)
+        traffic_sample = bool(cases and cases[0].get("traffic"))
+        if traffic_sample:
+            if args.out is None:
+                raise ValueError("A private sample report requires --out under data/evals/.")
+            args.out = private_path(args.out)
+            if args.markdown:
+                args.markdown = private_path(args.markdown)
+            if args.mode in ("record", "cache"):
+                args.directory = private_path(args.directory)
         panel = cases[0].get("panel") if cases else None
         route = cases[0].get("route") if cases else None
         if baseline is not None and panel and panel != args.baseline_report.get("panel"):
@@ -217,7 +226,7 @@ def run(args, target, baseline, evidence):
         "repeat": args.repeat, "shared_replies": shared_replies, "thresholds": thresholds,
         "assembly": "current_brief" if args.current_brief else "frozen_brief",
     }
-    if cases and cases[0].get("traffic"):
+    if traffic_sample:
         # Cached replies reproduce the evidence even when elapsed time and billed spend change.
         header["review_digest"] = digest({
             "workspace": str(cases[0]["workspace"]),
@@ -270,12 +279,12 @@ def main(argv=None):
         report = run(args, target, baseline, evidence)
         rendered = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
         if args.out:
-            args.out.parent.mkdir(parents=True, exist_ok=True)
-            args.out.write_text(rendered, encoding="utf-8")
+            write_atomic(args.out, lambda file: file.write(rendered))
         else:
             print(rendered, end="")
         if args.markdown:
-            args.markdown.write_text(scorecard.markdown(report), encoding="utf-8")
+            markdown = scorecard.markdown(report)
+            write_atomic(args.markdown, lambda file: file.write(markdown))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if scorecard.insufficient_coverage(report) or (

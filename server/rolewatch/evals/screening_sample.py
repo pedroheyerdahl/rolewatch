@@ -3,13 +3,11 @@ import json
 import random
 from collections import Counter
 from datetime import timedelta, timezone
-from pathlib import Path
 
 from ..store import identity_keys
-from .recordings import Recorder
+from .recordings import Recorder, private_path
 
 SAMPLE_VERSION = "screening-sample-v1"
-PRIVATE_EVALS = Path(__file__).resolve().parents[3] / "data" / "evals"
 
 # A same-version requeue can replace assessments.run_id. Keep earlier queue
 # receipts from runs that could have screened, and rank history before the window.
@@ -155,9 +153,7 @@ def freeze(conn, workspace, *, end, size, seed, prior_cases):
 
 
 def write_sample(path, conn, workspace, args):
-    path = path.resolve()
-    if not path.is_relative_to(PRIVATE_EVALS):
-        raise ValueError("Build private screening samples under the repository's data/evals/ directory.")
+    path = private_path(path)
     reviewed_path = args.reviewed or path.parent / "screening-reviewed-24" / "locked_cases.json"
     prior_cases = json.loads(reviewed_path.read_text(encoding="utf-8"))
     if not isinstance(prior_cases, list) or any(
@@ -177,6 +173,9 @@ def sample_rows(path):
     data = json.loads((path / "sample.json").read_text(encoding="utf-8"))
     if data.get("version") != SAMPLE_VERSION:
         raise ValueError("Unsupported screening sample version.")
-    return data["workspace"], [{**case, "version": case["id"], "group": case["employer"], "split": "traffic",
-                                "original_result": case["result"]}
-                               for case in data["cases"]]
+    return data["workspace"], [
+        {"version": case["id"], "group": case["employer"], "split": "traffic", "traffic": True,
+         "quality": case["quality"], "replayable": case["replayable"], "input": case["input"],
+         "original_result": case["result"]}
+        for case in data["cases"]
+    ]

@@ -6,9 +6,33 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import partial
 from hashlib import sha256
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import perf_counter
+
+
+PRIVATE_EVALS = Path(__file__).resolve().parents[3] / "data" / "evals"
+
+
+def private_path(path):
+    path = path.resolve()
+    if not path.is_relative_to(PRIVATE_EVALS):
+        raise ValueError("Write private evaluation data under the repository's data/evals/ directory.")
+    return path
+
+
+def write_atomic(path, write):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+        temp = file.name
+        try:
+            write(file)
+            file.close()
+            os.replace(temp, path)
+        finally:
+            if os.path.exists(temp):
+                os.unlink(temp)
 
 
 class CaseStopped(RuntimeError):
@@ -136,13 +160,4 @@ class Recorder:
 
     @staticmethod
     def save(path, reply):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
-            temp = file.name
-            try:
-                json.dump(reply, file, ensure_ascii=False, allow_nan=False)
-                file.close()
-                os.replace(temp, path)
-            finally:
-                if os.path.exists(temp):
-                    os.unlink(temp)
+        write_atomic(path, lambda file: json.dump(reply, file, ensure_ascii=False, allow_nan=False))
