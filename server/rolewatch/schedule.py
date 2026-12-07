@@ -49,7 +49,8 @@ class SearchSchedule(BaseModel):
         if self.mode == "weekly":
             settings["weekdays"] = sorted(set(self.weekdays))
         if previous and public_schedule(previous) == public_schedule(settings):
-            return previous
+            # Saving unchanged settings keeps the slot but marks the rule as the user's own.
+            return {key: value for key, value in previous.items() if key != "source"}
         return {**settings, "anchor": now.astimezone(timezone.utc).isoformat()}
 
 
@@ -60,12 +61,13 @@ def weekly_from(now, zone_name):
     except (ZoneInfoNotFoundError, ValueError):
         zone = ZoneInfo("UTC")
     local = now.astimezone(zone)
-    return SearchSchedule(mode="weekly", times=[local.strftime("%H:%M")], weekdays=[local.weekday()],
+    rule = SearchSchedule(mode="weekly", times=[local.strftime("%H:%M")], weekdays=[local.weekday()],
                           timezone=zone.key).stored(now)
+    return {**rule, "source": "default"}
 
 
 def public_schedule(rule):
-    return {key: value for key, value in rule.items() if key != "anchor"}
+    return {key: value for key, value in rule.items() if key not in ("anchor", "source")}
 
 
 def due_slot(now, rule):
