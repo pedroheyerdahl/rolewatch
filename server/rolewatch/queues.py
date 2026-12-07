@@ -37,7 +37,7 @@ UNACTED = f"""{INBOX_CANDIDATE} AND {NOT_BLOCKED}
              AND ({LOCATION_SCOPE} IS DISTINCT FROM 'excluded' OR j.restore_override IS NOT NULL)"""
 REVIEW_RESULT = """(a.state='review' OR (a.version<>j.current_version AND a.result->>'review_question' IS NOT NULL))"""
 REVIEW_PENDING = "current_assessment.state='review'"
-PRELIMINARY_SCREENING = "(a.state IN ('queued','running','error') AND a.result->>'screening_completion_pending'='true')"
+PRELIMINARY_SCREENING = "(a.state IN ('queued','running','error','superseded') AND a.result->>'screening_completion_pending'='true')"
 ASSESSED = f"(a.state='complete' OR {REVIEW_RESULT} OR {PRELIMINARY_SCREENING})"
 INBOX_ASSESSMENT = f"""({REVIEW_RESULT}
     OR ((a.state='complete' OR {PRELIMINARY_SCREENING}) AND a.result->>'outcome' IN ('strong','plausible','needs_review')))"""

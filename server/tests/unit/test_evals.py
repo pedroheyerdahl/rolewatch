@@ -301,6 +301,53 @@ def test_jev_fixture_cli_uses_both_providers_with_one_call_cap(tmp_path, monkeyp
     assert report["cost"]["live_calls"] == 2
 
 
+def test_jev_recording_replays_without_screening_route_or_keys(tmp_path, monkeypatch):
+    from rolewatch import jev
+
+    duty = "Manage staff payroll."
+    panel = write_panel(tmp_path / "panel.json", {
+        "id": "payroll", "posting": {"title": "Payroll Manager", "description": duty},
+        "expected": {"outcome": "excluded", "evidence": [[duty]]},
+    })
+    directory = tmp_path / "recording"
+    report = tmp_path / "report.json"
+    monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "fixture-key")
+    monkeypatch.setattr(graph, "invoke_openai", lambda *_, **__: pytest.fail("Jev exclusion called Luna"))
+
+    def respond(request, _timeout):
+        payload = json.loads(request.data)
+        passages = json.loads(payload["state"])["passages"]
+        choices = {"work": "different_work", "work_quote": next(key for key, text in passages.items() if text == duty)}
+        return json.dumps({"answers": {
+            name: {"probability": 0} if question["type"] == "boolean" else {
+                "choice": choice, "probabilities": {candidate: int(candidate == choice) for candidate in question["criteria"]}}
+            for name, question in payload["questions"].items()
+            for choice in [choices.get(name, "no_evidence")]
+        }})
+
+    monkeypatch.setattr(jev, "read_response", respond)
+    args = ["screening", "--dataset", str(panel), "--out", str(report)]
+    assert cli.main([*args, "--record", str(directory)]) == 0
+    manifest = directory / cli.RECORDING_METADATA
+    settings = json.loads(manifest.read_text())
+    assert settings["route"] == "jev"
+    monkeypatch.delenv("ROLEWATCH_SCREENING_ENGINE")
+    monkeypatch.delenv("OPENAI_API_KEY")
+    monkeypatch.delenv("AI_GATEWAY_API_KEY")
+    assert cli.main([*args, "--replay", str(directory)]) == 0
+    replayed = json.loads(report.read_text())
+    assert replayed["header"]["route"] == "jev"
+    assert replayed["items"][0]["path"] == "early_exclusion"
+    assert replayed["cost"]["live_calls"] == 0
+
+    del settings["route"]
+    manifest.write_text(json.dumps(settings))
+    assert cli.main([*args, "--replay", str(directory)]) == 0
+    assert json.loads(report.read_text())["header"]["route"] == "jev"
+
+
 def test_budget_counts_spent_and_concurrent_holds():
     from concurrent.futures import ThreadPoolExecutor
     from decimal import Decimal

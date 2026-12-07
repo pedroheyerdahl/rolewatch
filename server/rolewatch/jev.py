@@ -20,7 +20,7 @@ from .graph import (WORK_OPTIONS_RULES, EmployerFinding, PayFinding, PreferenceC
                     RequirementConflict, RoleLevelFinding, ScreeningFindings, WorkOption,
                     apply_primary_work, apply_screening_findings, eligibility_result, facts_gate, mentions_skill,
                     posting_sources, result, screening_call_guard, screening_context)
-from .paid_usage import observe_provider_call, provider_observer, provider_reply, record_usage, reserve_call
+from .paid_usage import PaidUsageLimit, observe_provider_call, provider_observer, provider_reply, record_usage, reserve_call
 from .screening_facts import quoted_pay_terms
 from .source_http import build_request, read_response
 from .store import bind_workspace, db, replay_workspace_id
@@ -218,6 +218,9 @@ def compare_title_triage(sample, key, *, board=None, saved_postings=()):
     reason = None
     try:
         choices = title_choices(sorted(decisions), sample["brief"], key)
+    except PaidUsageLimit as exc:
+        choices = {}
+        reason = exc.reason
     except (OSError, HTTPException, ValueError) as exc:
         choices = {}
         reason = failure_reason(exc)
@@ -260,6 +263,8 @@ def compare_title_triage(sample, key, *, board=None, saved_postings=()):
                     reviewed_choices = title_choices(batch, sample["brief"], key, descriptions=unique, advisory=advisory)
                     reviewed.update(reviewed_choices)
                     results.update(reviewed_choices)
+        except PaidUsageLimit as exc:
+            detail_reason = exc.reason
         except (OSError, HTTPException, ValueError) as exc:
             detail_reason = failure_reason(exc)
         jev_excluded = excluded_titles(choices) - (disagreements - reviewed)
@@ -504,6 +509,9 @@ def compare_postings(sample, key):
         try:
             profile = row["input"]["profile"]
             shadow = facts_gate(posting, profile) or assess_posting(posting, profile, key)
+        except PaidUsageLimit as exc:
+            failures.append({"job_id": row["job_id"], "reason": exc.reason})
+            break
         except (OSError, HTTPException, ValueError) as exc:
             failures.append({"job_id": row["job_id"], "reason": failure_reason(exc)})
             continue

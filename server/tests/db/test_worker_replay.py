@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from tests.search_fixtures import expire_claims, process_next
+from tests.search_fixtures import POSTING, expire_claims, process_next
 
 from rolewatch import screening_runs
 from rolewatch import api, discovery_leads, exa_client, graph, jev, store, worker
@@ -327,8 +327,6 @@ def test_a_block_during_screening_requeues_without_spending_an_attempt(workspace
     ("luna_error", ["early_exclusion", "screening_assessment"], None, "queued"),
 ])
 def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outcome, state):
-    from tests.search_fixtures import POSTING
-
     monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev")
     monkeypatch.setenv("AI_GATEWAY_API_KEY", "stub")
     monkeypatch.delenv("EXA_API_KEY", raising=False)
@@ -442,6 +440,44 @@ def test_jev_screening_route(workspace_database, monkeypatch, path, steps, outco
             assert summary["screening_billing_issue"] == "jev_billing"
             resumed = client.put(f"/api/runs/{run_id}/screening", json={"paused": False})
             assert resumed.json() == {"paused": False, "phase": "screening"}
+
+
+def test_inbox_keeps_preliminary_jev_card_during_recheck(workspace_database, monkeypatch):
+    monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev")
+    monkeypatch.setattr(jev, "assess_posting", lambda *_: graph.result("needs_review", "Jev kept this opening."))
+    limit = PaidUsageLimit("OpenAI daily allowance used", datetime.now(timezone.utc).date(), reason="shared_openai")
+    monkeypatch.setattr(graph, "evaluate", Mock(side_effect=limit))
+    with store.db() as conn:
+        run_id = store.enqueue_run(conn, "rescreen")
+        assert store.version_posting(conn, POSTING, DEMO_PROFILE, run_id)
+        store.record_presence(conn, "fixture", [store.posting_id(POSTING)])
+        screening_runs.settle_run(conn, run_id, collected=True)
+    with store.db(control=True) as conn:
+        task, = screening_runs.claim_assessments(conn, uuid4())
+    compiled = graph.build_graph()
+    worker.assess(task, compiled)
+
+    with TestClient(api.app) as client:
+        def visible_cards():
+            jobs = client.get("/api/jobs/browse", params={"queue": "review"}).json()["jobs"]
+            return [(job["reason"], job["previous_assessment"]) for job in jobs]
+
+        assert visible_cards() == [("Jev kept this opening.", False)]
+        with store.db() as conn:
+            recheck = store.enqueue_run(conn, "rescreen")
+            profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "residence": "AR"}}
+            assert store.version_posting(conn, POSTING, profile, recheck)
+            conn.execute("UPDATE assessments SET retry_at=now() WHERE version=%s", (task["version"],))
+        assert visible_cards() == [("Jev kept this opening.", True)]
+
+        with store.db(control=True) as conn:
+            obsolete, = screening_runs.claim_assessments(conn, uuid4())
+        worker.assess(obsolete, compiled)
+        with store.db() as conn:
+            assert conn.execute("SELECT state FROM assessments WHERE version=%s", (task["version"],)).fetchone() == {
+                "state": "superseded",
+            }
+        assert visible_cards() == [("Jev kept this opening.", True)]
 
 
 @contextmanager
@@ -574,6 +610,38 @@ def test_search_limits_rechecks_without_delaying_new_postings(workspace_database
         assert client.post("/api/runs", json={"kind": "search"}).json()["id"] == run_id
         assert process_next(pool)
         assert len(screened) == 3
+
+
+def test_jev_recheck_defers_remaining_jobs_when_luna_hits_run_limit(workspace_database, monkeypatch):
+    postings = [{**POSTING, "key": f"job-{i}", "url": f"https://example.test/jobs/{i}"} for i in range(3)]
+    with screening_replay(monkeypatch, postings) as (client, pool):
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        while process_next(pool):
+            pass
+        postings[:] = [{**job, "description": job["description"] + " Duties have changed."} for job in postings]
+        run_id = client.post("/api/runs", json={"kind": "search"}).json()["id"]
+        assert process_next(pool)
+        monkeypatch.setenv("ROLEWATCH_SCREENING_ENGINE", "jev")
+        monkeypatch.setattr(screening_runs, "DAILY_RUN_RECHECK_CALLS", 1)
+
+        def jev_pass(*_):
+            graph.screening_call_guard.get()()
+            return graph.result("needs_review", "Jev kept this opening.")
+
+        def luna_assessment(_):
+            graph.screening_call_guard.get()()
+            pytest.fail("The recheck ran out of calls after Jev")
+
+        monkeypatch.setattr(jev, "assess_posting", jev_pass)
+        monkeypatch.setattr(graph, "evaluate", luna_assessment)
+        with store.db(control=True) as conn:
+            task, = screening_runs.claim_assessments(conn, uuid4(), slots=1)
+        worker.assess(task, graph.build_graph())
+
+        runs = {run["id"]: run for run in client.get("/api/runs").json()}
+        assert runs[run_id]["screening_budget_deferred"] == len(postings)
+        assert runs[run_id]["screening_budget_reasons"] == ["run_rechecks"]
+        assert client.post("/api/runs", json={"kind": "search"}).json()["id"] != run_id
 
 
 def test_interrupted_followup_restarts_the_assessment(workspace_database, monkeypatch):

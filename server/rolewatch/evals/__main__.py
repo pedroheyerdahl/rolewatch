@@ -142,7 +142,9 @@ def read_json(path):
 
 
 def replay_settings(args):
-    if header := (args.baseline_report or {}).get("header"):
+    header = (args.baseline_report or {}).get("header", {})
+    # A cache report selects shared reply files even if the directory also holds a recording.
+    if header.get("shared_replies", header.get("mode") == "cache"):
         return header
     manifest = args.directory / RECORDING_METADATA
     if manifest.is_file():
@@ -150,12 +152,15 @@ def replay_settings(args):
     report = args.directory / "report.json"
     if report.is_file():
         return read_json(report).get("header", {})
-    return {}
+    return header
 
 
 def run(args, target, baseline, evidence):
     thresholds = scorecard.promotion_thresholds(evidence)
     recorded = replay_settings(args) if args.mode == "replay" else {}
+    args.recorded_route = recorded.get("route")
+    if args.target == "screening" and args.recorded_route is None and "providers" in recorded:
+        args.recorded_route = "jev" if "jev" in recorded["providers"] else "luna"
     shared_replies = args.mode == "cache" or recorded.get("shared_replies", recorded.get("mode") == "cache")
     with ExitStack() as stack:
         stack.enter_context(redirect_stdout(sys.stderr))
@@ -166,6 +171,7 @@ def run(args, target, baseline, evidence):
         cases = list(target.cases(args))
         scorecard.index_cases(cases)
         panel = cases[0].get("panel") if cases else None
+        route = cases[0].get("route") if cases else None
         if baseline is not None and panel and panel != args.baseline_report.get("panel"):
             raise ValueError("Baseline fixture panel differs. Run the baseline on this panel before comparing.")
         steps = sorted({step for case in cases for step in case.get("steps", ())})
@@ -184,7 +190,7 @@ def run(args, target, baseline, evidence):
                             shared_replies=shared_replies)
         if args.mode == "record":
             recorder.save(args.directory / RECORDING_METADATA,
-                          {"providers": sorted(providers), "overrides": overrides, "shared_replies": False})
+                          {"route": route, "providers": sorted(providers), "overrides": overrides, "shared_replies": False})
         rows = run_cases(target, cases, args, baseline, recorder)
 
     header = {
@@ -194,7 +200,7 @@ def run(args, target, baseline, evidence):
             [{key: case[key] for key in ("id", "input", "expected", "split", "group")} for case in cases]
         ),
         "split": sorted({case["split"] for case in cases}), "mode": args.mode,
-        "route": (cases[0].get("route") if cases else None) or args.target,
+        "route": route or args.target,
         "policy": cases[0].get("policy") if cases else None,
         "models": models, "overrides": overrides,
         "step_digests": {step: step_digests[step] for step in steps}, "providers": sorted(providers),

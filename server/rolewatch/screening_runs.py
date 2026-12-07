@@ -497,6 +497,17 @@ def _record_screening_issue(conn, run_id, category):
                       stage="screening", category=category)
 
 
+def _defer_run_rechecks(conn, run_id, retry_at):
+    # Obsolete assessments can be discarded immediately without spending a call.
+    conn.execute(f"""UPDATE assessments a SET error=%s,retry_at=%s,budget_deferred=true
+                    FROM jobs j
+                    WHERE a.job_id=j.id AND a.run_id=%s AND a.state='queued'
+                      AND {RECHECK} AND {ACTIONABLE_ASSESSMENT}
+                      AND (a.retry_at IS NULL OR a.retry_at<=now()
+                           OR (NOT a.budget_deferred AND a.retry_at<%s))""",
+                 (RUN_RECHECKS, retry_at, run_id, retry_at))
+
+
 def record_assessment_result(conn, task, data, *, issues=(), deferral=None):
     blocked = workspace_blocked(conn, lock=True)
     _lock_assessment_run(conn, task)
@@ -515,6 +526,8 @@ def record_assessment_result(conn, task, data, *, issues=(), deferral=None):
     if changed and question and any(fact["id"] == question["fact_id"] for fact in profile["facts"]):
         _rescreen_question_jobs(conn, profile, question["fact_id"])
     if changed and task["run_id"]:
+        if deferral and deferral.reason == RUN_RECHECKS:
+            _defer_run_rechecks(conn, task["run_id"], deferral.retry_at)
         for category in sorted({EXA_QUOTA_ERROR, OPENAI_QUOTA_ERROR, JEV_QUOTA_ERROR, LIFETIME_BUDGET_ERROR}.intersection(issues)):
             _record_screening_issue(conn, task["run_id"], category)
         if JEV_QUOTA_ERROR in issues:
@@ -570,14 +583,7 @@ def record_assessment_failure(conn, task, exc):
                         WHERE version=%s AND state='running'""",
                      (exc.reason if budget_deferred else str(exc), retry_at, budget_deferred, task["version"]))
         if budget_deferred and exc.reason == RUN_RECHECKS:
-            # Obsolete assessments can be discarded immediately without spending a call.
-            conn.execute(f"""UPDATE assessments a SET error=%s,retry_at=%s,budget_deferred=true
-                            FROM jobs j
-                            WHERE a.job_id=j.id AND a.run_id=%s AND a.state='queued'
-                              AND {RECHECK} AND {ACTIONABLE_ASSESSMENT}
-                              AND (a.retry_at IS NULL OR a.retry_at<=now()
-                                   OR (NOT a.budget_deferred AND a.retry_at<%s))""",
-                         (RUN_RECHECKS, retry_at, task["run_id"], retry_at))
+            _defer_run_rechecks(conn, task["run_id"], retry_at)
         return
     pending_reservation = isinstance(exc, PaidUsageLimit) and exc.reason == LIFETIME_RESERVATION_PENDING
     retry = task["attempt"] < MAX_ATTEMPTS and (pending_reservation or not isinstance(exc, PaidUsageLimit))

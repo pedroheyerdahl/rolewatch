@@ -45,8 +45,8 @@ def model_configured():
     return bool(os.getenv("OPENAI_API_KEY", "").strip())
 
 
-def screening_engine():
-    engine = os.getenv("ROLEWATCH_SCREENING_ENGINE", "luna")
+def screening_engine(*, default="luna"):
+    engine = os.getenv("ROLEWATCH_SCREENING_ENGINE", default)
     if engine not in ("luna", "jev"):
         raise RuntimeError("ROLEWATCH_SCREENING_ENGINE must be luna or jev")
     return engine

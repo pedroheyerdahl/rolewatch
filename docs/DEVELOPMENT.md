@@ -75,7 +75,8 @@ uses the evaluation `AI_GATEWAY_API_KEY`. The panel never
 queries the workspace or Exa. The attempt cap defaults to 120 and can be set
 with `--max-calls`. `--max-usd` reserves worst-case cost before dispatch.
 `--set module.CONSTANT=value` overrides a parameter from the target's steps.
-`--repeat N` reruns every case.
+`--repeat N` reruns every case. Replay defaults to the route saved with the
+recording.
 
 Review false drops, missed confirmed conflicts, and expected evidence. Every
 exclusion evidence group needs a match, with any one of its alternatives

@@ -744,7 +744,7 @@ def evaluate(state: State):
 
 def gate(state: State) -> Command[Literal["early_exclusion", "assess", "__end__"]]:
     envelope = state["input"]
-    route = screening_engine()
+    route = state.get("screening_route") or screening_engine()
     update = {"screening_route": route}
     if exclusion := facts_gate(envelope["posting"], envelope["profile"]):
         return Command(update={**update, "result": exclusion}, goto=END)

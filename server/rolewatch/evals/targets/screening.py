@@ -151,7 +151,8 @@ def cases(args):
         if not any(item.get("input_digest") and item.get("current") in OUTCOMES
                    for item in args.baseline_report["items"]):
             raise ValueError("No usable baseline cases. Generate a fresh baseline report with at least one complete result.")
-    route = screening_engine()
+    recorded_route = getattr(args, "recorded_route", None)
+    route = screening_engine(default="luna" if recorded_route in (None, "screening") else recorded_route)
     workspace = None
     if args.dataset:
         if args.current_brief or args.workspace is not None:
@@ -191,7 +192,7 @@ def run(case):
     envelope = _restore_archived_pay(case["input"], saved_profile=case.get("profile_is_historical", True))
     workspace = case.get("workspace")
     with bind_workspace(workspace) if workspace is not None else nullcontext():
-        return case["compiled"].invoke({"input": envelope})
+        return case["compiled"].invoke({"input": envelope, "screening_route": case.get("route") or screening_engine()})
 
 
 def report_fields(case):
