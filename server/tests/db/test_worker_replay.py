@@ -886,6 +886,43 @@ def test_experience_answer_can_move_multiple_openings_into_recommended(workspace
         assert {job["id"]: job["outcome"] for job in recommended} == {job_id: "strong", other_id: "strong"}
 
 
+def test_search_moves_saved_hybrid_match_to_screened_out_for_remote_only_profile(workspace_database, monkeypatch):
+    from rolewatch.collector import _normalize
+
+    # The same structured location payload as the reported Ashby opening.
+    posting = _normalize({"kind": "ashby", "url": "https://api.ashbyhq.com/posting-api/job-board/example", "name": "Example"}, {
+        "jobUrl": "https://jobs.ashbyhq.com/example/engineer", "title": "Forward Deployed Engineer",
+        "location": "Singapore", "workplaceType": "Hybrid", "isRemote": True, "secondaryLocations": [],
+        "descriptionPlain": "Build production agent systems.",
+    })
+    profile = {**DEMO_PROFILE, "criteria": {**DEMO_PROFILE["criteria"], "work_arrangements": ["remote"]}}
+    job_id = store.posting_id(posting)
+    recommended = "/api/jobs/browse?queue=review&shortlist=true"
+    with screening_replay(monkeypatch, []) as (client, pool):
+        with store.db() as conn, monkeypatch.context() as old:
+            old.setattr(store, "POLICY", "previous-policy")
+            store.save_profile(conn, profile)
+            run_id = store.enqueue_run(conn, "search")
+            assert store.version_posting(conn, posting, profile, run_id)
+            store.record_presence(conn, "previous-discovery", [job_id])
+            conn.execute("UPDATE assessments SET state='complete',result=%s WHERE job_id=%s", (Jsonb({
+                "outcome": "strong", "primary_work": "target", "requirements_fit": "met", "location_scope": "unknown",
+            }), job_id))
+            conn.execute("UPDATE runs SET state='complete',finished_at=now() WHERE id=%s", (run_id,))
+
+        assert [job_id] == [job["id"] for job in client.get(recommended).json()["jobs"]]
+        assert client.post("/api/runs", json={"kind": "search"}).status_code == 202
+        while process_next(pool):
+            pass
+
+        assert client.get(recommended).json()["jobs"] == []
+        excluded, = client.get("/api/jobs/browse?queue=screened_out").json()["jobs"]
+        assert excluded["id"] == job_id and excluded["fit"]["location"] == "excluded"
+        detail = client.get(f"/api/jobs/{job_id}").json()
+        assert detail["reason"] == graph.ARRANGEMENT_CONFLICT_REASON
+        assert detail["evidence"][0]["quote"] == "Singapore\nhybrid"
+
+
 def test_search_preserves_review_acceptance_and_application_history(workspace_database, monkeypatch):
     postings = [job for job in screening_postings() if job["key"] in ("agent", "ambiguous")]
     ids = {job["key"]: store.posting_id(job) for job in postings}
