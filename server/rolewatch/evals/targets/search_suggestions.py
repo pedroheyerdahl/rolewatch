@@ -72,10 +72,12 @@ def score(case, result):
     if judgments is not None:
         off_direction = sum(item["direction_probability"] < JUDGE_THRESHOLD for item in suggestions)
         unsupported = sum(item["support_probability"] < JUDGE_THRESHOLD for item in suggestions)
+    failed = {check: count for check, count in (("unsupported_suggestion", unsupported),
+                                               ("off_direction", off_direction)) if count}
     return {"suggestions": suggestions, "generated": generated, "duplicates": duplicates, "copied_titles": copied,
             "judged": len(suggestions) if judgments is not None else 0,
             "off_direction": off_direction, "unsupported": unsupported,
-            "failed_checks": ["unsupported_suggestion"] if unsupported else []}
+            "failed_checks": failed}
 
 
 def summary(rows):
@@ -90,4 +92,5 @@ def summary(rows):
             "judgment_status": "available" if judged else "unavailable",
             "off_direction": off_direction, "unsupported": unsupported,
             "primary_errors": unsupported, "primary_denominator": judged,
-            "secondary_errors": duplicates + copies, "secondary_denominator": sum(row["generated"] for row in rows)}
+            "secondary_errors": duplicates + copies + (off_direction or 0),
+            "secondary_denominator": sum(row["generated"] for row in rows)}

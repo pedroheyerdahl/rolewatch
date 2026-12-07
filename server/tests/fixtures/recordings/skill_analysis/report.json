@@ -62,7 +62,9 @@
       "claims": 5,
       "unsupported_claims": 0,
       "unsupported": [],
-      "failed_checks": [],
+      "failed_checks": {
+        "incorrect_fit": 1
+      },
       "batch": {
         "expected": 4,
         "returned": 4,
@@ -190,7 +192,8 @@
       "path": "skill_analysis",
       "cost_usd": 0.00029,
       "latency_ms": 4959.1011656448245,
-      "elapsed_ms": 4961.213
+      "elapsed_ms": 4961.213,
+      "unexpected_skills": 0
     },
     {
       "skills": {
@@ -209,7 +212,9 @@
       "claims": 5,
       "unsupported_claims": 0,
       "unsupported": [],
-      "failed_checks": [],
+      "failed_checks": {
+        "incorrect_fit": 1
+      },
       "batch": {
         "expected": 4,
         "returned": 4,
@@ -316,7 +321,8 @@
       "path": "skill_analysis",
       "cost_usd": 0.0002505,
       "latency_ms": 4699.772666208446,
-      "elapsed_ms": 4701.685
+      "elapsed_ms": 4701.685,
+      "unexpected_skills": 0
     },
     {
       "skills": {
@@ -335,7 +341,9 @@
       "claims": 4,
       "unsupported_claims": 0,
       "unsupported": [],
-      "failed_checks": [],
+      "failed_checks": {
+        "incorrect_fit": 1
+      },
       "batch": {
         "expected": 4,
         "returned": 4,
@@ -459,7 +467,8 @@
       "path": "skill_analysis",
       "cost_usd": 0.0002891,
       "latency_ms": 5023.970457725227,
-      "elapsed_ms": 5025.317
+      "elapsed_ms": 5025.317,
+      "unexpected_skills": 0
     }
   ],
   "quality": {
@@ -478,6 +487,7 @@
     "fit_correct": 19,
     "claims": 14,
     "unsupported_claims": 0,
+    "unexpected_skills": 0,
     "batches_returned_all": 3,
     "batches_total": 3,
     "postings_returned": 12,

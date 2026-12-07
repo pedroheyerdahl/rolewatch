@@ -119,7 +119,7 @@
       "judged": 10,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "50ab994e57962f77b8b6e50ce85197d263066c28b65d7b7c57b8add0384e3fa0",
       "expected": {
@@ -228,7 +228,9 @@
       "judged": 10,
       "off_direction": 6,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {
+        "off_direction": 6
+      },
       "status": "ok",
       "input_digest": "e4e7353415e6c2734eab635bd0a7018c50588c194be35e877b25042369dc0f1d",
       "expected": {
@@ -325,7 +327,7 @@
       "judged": 8,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "0de66bf446c597082220f3c9b9459bfd5a07b8c9571ec4ebc492fbe26c66a366",
       "expected": {
@@ -434,7 +436,7 @@
       "judged": 10,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "5a532ec173469b6c043e9cd21d646ca39bed2f1277564075f671f75c64811524",
       "expected": {
@@ -537,7 +539,9 @@
       "judged": 9,
       "off_direction": 2,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {
+        "off_direction": 2
+      },
       "status": "ok",
       "input_digest": "dc94f2b35eda71bfccbb7ce8ec8e06c8e9cfc31910045116ec8009bf9c87ae43",
       "expected": {
@@ -640,9 +644,9 @@
       "judged": 9,
       "off_direction": 0,
       "unsupported": 1,
-      "failed_checks": [
-        "unsupported_suggestion"
-      ],
+      "failed_checks": {
+        "unsupported_suggestion": 1
+      },
       "status": "ok",
       "input_digest": "c72d17e19e22a121c9fa9cdaf0f41fcd54aef8009bb32a095d2db169a2b47685",
       "expected": {
@@ -751,7 +755,9 @@
       "judged": 10,
       "off_direction": 1,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {
+        "off_direction": 1
+      },
       "status": "ok",
       "input_digest": "72c190953856541ada23e14a7470e2f3b3ca86f814a442e14330a96339519740",
       "expected": {
@@ -860,7 +866,7 @@
       "judged": 10,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "601c42021e499d7e66e62dc2b7c006d1205740c0ed55988c25624879e4b9bf2c",
       "expected": {
@@ -969,7 +975,7 @@
       "judged": 10,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "8a8f5e162426f4a8b351aa2435e2b588871c14927fd298ea617c43c864c15928",
       "expected": {
@@ -1066,7 +1072,7 @@
       "judged": 8,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "a4448e31ec90e7668935916102f48ad0187f126c5c9e03a4e8e4f969b9b03b2a",
       "expected": {
@@ -1175,7 +1181,7 @@
       "judged": 10,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "9aad935b9213c93862601b18d7c44c12f3899405fc409502c60431da8a0c4c8c",
       "expected": {
@@ -1278,7 +1284,7 @@
       "judged": 9,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "1a1bbf39ac59cd0723cd9fdb2160600bce623e5bf4b55ef12e42d52ce2fa9b00",
       "expected": {
@@ -1387,7 +1393,9 @@
       "judged": 10,
       "off_direction": 1,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {
+        "off_direction": 1
+      },
       "status": "ok",
       "input_digest": "b9fd6f37a7a0277423e41523f1ec0dcd547d0d2e61bbfe117cdc1e1321829e42",
       "expected": {
@@ -1484,7 +1492,7 @@
       "judged": 8,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "2d3b777cf1328db011652e8cf0627674fab3b06014f8df27f920f1c5c136d20e",
       "expected": {
@@ -1593,7 +1601,7 @@
       "judged": 10,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "883edbd8e4c18d1c355c5ee40852cd95c95930e09420d949e09542f0e72ba7aa",
       "expected": {
@@ -1690,7 +1698,9 @@
       "judged": 8,
       "off_direction": 4,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {
+        "off_direction": 4
+      },
       "status": "ok",
       "input_digest": "b8a4bf3192f302fbe8d7e3619af6b707528b0819a670f55be7e8c49b9035335d",
       "expected": {
@@ -1799,7 +1809,9 @@
       "judged": 10,
       "off_direction": 2,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {
+        "off_direction": 2
+      },
       "status": "ok",
       "input_digest": "8ba3e78c6834d2122fb9a9c5ad2520c6f951f1491620ba8c86dd5395a9b52b50",
       "expected": {
@@ -1908,7 +1920,7 @@
       "judged": 10,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "2eb9bc304ab5966be6eeacec898d8264b278d301832f3e8a57df32dbd31644eb",
       "expected": {
@@ -2017,7 +2029,9 @@
       "judged": 10,
       "off_direction": 1,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {
+        "off_direction": 1
+      },
       "status": "ok",
       "input_digest": "c6f6417da611b39a18f6d7cee06400e2b63f4866970cafe6174e501a2b4f60dd",
       "expected": {
@@ -2126,7 +2140,9 @@
       "judged": 10,
       "off_direction": 1,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {
+        "off_direction": 1
+      },
       "status": "ok",
       "input_digest": "db1a9cd78dc269f15a8c68ae4750df5f38bb8da3ad020b7bbb697c47ee8762a0",
       "expected": {
@@ -2229,7 +2245,7 @@
       "judged": 9,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "479caa32e73c32a8f8580d41f670b0e458b0e9625eeab06d76aaac9148a16c79",
       "expected": {
@@ -2338,7 +2354,9 @@
       "judged": 10,
       "off_direction": 2,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {
+        "off_direction": 2
+      },
       "status": "ok",
       "input_digest": "d600190480bd17cd8746e36258d0959e6ec22d34554715157fc478291d229c44",
       "expected": {
@@ -2447,7 +2465,7 @@
       "judged": 10,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "1b32e2ad52b30358be03cd2e6e8e6098374c94dc6c389da61f9b888c7a571f24",
       "expected": {
@@ -2562,7 +2580,7 @@
       "judged": 11,
       "off_direction": 0,
       "unsupported": 0,
-      "failed_checks": [],
+      "failed_checks": {},
       "status": "ok",
       "input_digest": "8fac100a1ef804881231524feb5f3b15b11cd426e12432e1a1503dd6812f44e1",
       "expected": {
@@ -2613,7 +2631,7 @@
     "unsupported": 1,
     "primary_errors": 1,
     "primary_denominator": 229,
-    "secondary_errors": 0,
+    "secondary_errors": 20,
     "secondary_denominator": 229,
     "groups": 8
   },

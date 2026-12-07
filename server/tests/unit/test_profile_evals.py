@@ -51,6 +51,25 @@ def test_resume_scores_grounding_source_recall_and_displayed_role_attribution():
     assert score["failed_checks"] == ["missed_fields", "misattributed_responsibilities"]
 
 
+def test_resume_reserves_exact_role_matches_before_fallback_matching():
+    role = {"title": "Instrument Repairer", "company": "Foxtail Labs"}
+    repaired, verified = "Rebuilt signal meters.", "Verified pressure gauges."
+    dated = {**role, "period": "2024"}
+    case = {"input": {"text": f"Foxtail Labs\nInstrument Repairer\n{repaired}\n2024\n{verified}"},
+            "expected": {"work_history": [
+                {**role, "responsibilities": [repaired]}, {**dated, "responsibilities": [verified]},
+            ]}}
+    raw = {"work_history": [
+        {**dated, "responsibilities": [{"source": verified}]},
+        {**role, "responsibilities": [{"source": repaired}]},
+    ]}
+
+    with observed_output(raw):
+        score = resume_extraction.score(case, resume_extraction.run(case))
+
+    assert score["failed_checks"] == []
+
+
 @pytest.mark.parametrize("judge", [False, True])
 def test_suggestions_cli_scores_and_replays_the_default_panel(tmp_path, monkeypatch, judge):
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
@@ -79,14 +98,15 @@ def test_suggestions_cli_scores_and_replays_the_default_panel(tmp_path, monkeypa
     example = next(row for row in baseline["items"] if row["id"] == "museum-access-a")
     assert example["duplicates"] == example["copied_titles"] == 1
     assert example["off_direction"] == example["unsupported"] == (1 if judge else None)
-    assert example["failed_checks"] == (["unsupported_suggestion"] if judge else [])
+    assert example["failed_checks"] == ({"unsupported_suggestion": 1, "off_direction": 1} if judge else {})
+    quality = baseline["quality"]
+    assert quality["secondary_errors"] == quality["duplicates"] + quality["copied_titles"] + (quality["off_direction"] or 0)
     assert baseline["cost"]["usd_per_item"] == 0.001
     assert baseline["cost"]["estimated_spend_usd"] == (0.072 if judge else 0.024)
     assert baseline["latency"]["item"]["p95_ms"] == 200
     if judge:
         assert baseline["latency"]["by_step"]["eval_judge"]["p95_ms"] == 800
     else:
-        quality = baseline["quality"]
         assert quality["judgment_status"] == "unavailable"
         assert scorecard.impact_verdict(quality, quality, {}, case_count=24) == "inconclusive"
 
@@ -100,9 +120,10 @@ def test_suggestions_cli_scores_and_replays_the_default_panel(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize(("quote", "source_name", "fact_id", "found", "priority", "failed"), [
-    ("We use RTK GNSS on the coast", "RTK GNSS", "field", 1, 0, []),
-    ("Applicants must know RTK GNSS", "RTK GNSS", "other", 1, 1, ["unsupported_claim"]),
-    ("QGIS is preferred.", "QGIS", "field", 0, 0, ["unsupported_claim", "invalid_skill_evidence"]),
+    ("We use RTK GNSS on the coast", "RTK GNSS", "field", 1, 0, {"missing_priority_evidence": 1}),
+    ("Applicants must know RTK GNSS", "RTK GNSS", "other", 1, 1, {"unsupported_claim": 1}),
+    ("QGIS is preferred.", "QGIS", "field", 0, 0,
+     {"unsupported_claim": 1, "invalid_skill_evidence": 1, "missing_skill": 1}),
 ])
 def test_skill_analysis_scores_quote_priority_and_fact_support(quote, source_name, fact_id, found, priority, failed):
     job = {"id": "survey", "title": "Field Survey Technician",
@@ -125,6 +146,24 @@ def test_skill_analysis_scores_quote_priority_and_fact_support(quote, source_nam
     assert score["failed_checks"] == failed
 
 
+def test_skill_analysis_scores_missed_and_incorrect_fits_and_unexpected_skills():
+    expected = {
+        "name": "RTK GNSS", "priority": "required", "evidence": "Applicants must know RTK GNSS",
+        "fit": "documented", "fact_ids": ["field"],
+    }
+    case = {"expected": {"survey": [expected, {**expected, "name": "QGIS"}]}}
+    findings = {"survey": [
+        {"name": "RTK GNSS", "quote": expected["evidence"], "fit": "missing", "fact_ids": []},
+        {"name": "Communication", "quote": "communicate schedule changes", "fit": "missing", "fact_ids": []},
+    ]}
+    score = skill_analysis.score(case, (findings, [{"id": "survey"}]))
+    summary = skill_analysis.summary([{**case, **score}])
+
+    assert score["failed_checks"] == {"missing_skill": 1, "incorrect_fit": 1, "unexpected_skill": 1}
+    assert summary["primary_errors"] == 0
+    assert summary["secondary_errors"] == 3
+
+
 def test_skill_analysis_reports_incomplete_batches_from_the_production_validator():
     case = {"input": {"postings": [{"id": "press", "title": "Print Operator", "description": "Preferred: prepress."}],
                       "facts": {}, "missing": []}, "expected": {"press": []}}
@@ -133,4 +172,4 @@ def test_skill_analysis_reports_incomplete_batches_from_the_production_validator
         score = skill_analysis.score(case, skill_analysis.run(case))
 
     assert score["batch"] == {"expected": 1, "returned": 0, "accepted": 0, "returned_all": False}
-    assert score["failed_checks"] == ["incomplete_batch"]
+    assert score["failed_checks"] == {"incomplete_batch": 1}

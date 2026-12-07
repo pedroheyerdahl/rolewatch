@@ -231,6 +231,14 @@ def review_digest(header, rows, workspace):
     })
 
 
+def failed_check_counts(row):
+    checks = row.get("failed_checks") or ()
+    if isinstance(checks, dict):
+        # Screening stores evidence or outcome values. Profile checks store error counts.
+        return Counter({name: value if type(value) is int else 1 for name, value in checks.items()})
+    return Counter(checks)
+
+
 def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, review_workspace=None):
     comparison = report["comparison"]
     summary = comparison["summary"]
@@ -261,8 +269,8 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, revi
     retained_pairs = [(before, after) for before, after in pairs if all(
         row.get("current") in VISIBLE_OUTCOMES for row in (before, after)
     )]
-    challenge_failure = any(after.get("split") == "challenge" and after.get("failed_checks")
-                            and not before.get("failed_checks") for before, after in pairs)
+    challenge_failure = any(after.get("split") == "challenge" and failed_check_counts(after) - failed_check_counts(before)
+                            for before, after in pairs)
     thresholds = header["thresholds"]
 
     def measures(arm, retained, quality):

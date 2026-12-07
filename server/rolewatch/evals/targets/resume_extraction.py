@@ -64,18 +64,21 @@ def grounding_and_sources(text, raw):
     return counts, sources
 
 
-def matched_rows(expected, actual, anchor):
-    remaining = actual.copy()
-    for reference in expected:
-        values = {field: text_key(value) for field, value in reference.items()
-                  if field != "responsibilities" and value}
-        candidates = [item for item in remaining if text_key(item[anchor]) == values[anchor]]
-        found = max(candidates, key=lambda item: sum(text_key(item[field]) == value
-                                                    for field, value in values.items()), default={})
-        if found:
-            remaining.remove(found)
+def matched_rows(section, expected, actual):
+    anchor = RECORDS[section]
+    expected_values = [{field: text_key(value) for field, value in reference.items()
+                        if field != "responsibilities" and value} for reference in expected]
+    remaining = {item["id"]: item for item in actual}
+    exact_matches = [remaining.pop(resume.resume_record_id(section, values), None) for values in expected_values]
+    for reference, values, found in zip(expected, expected_values, exact_matches, strict=True):
+        if found is None:
+            candidates = (item for item in remaining.values() if text_key(item[anchor]) == values[anchor])
+            found = max(candidates, key=lambda item: sum(text_key(item[field]) == value
+                                                        for field, value in values.items()), default={})
+            if found:
+                del remaining[found["id"]]
         yield reference, values, found
-    for item in remaining:
+    for item in remaining.values():
         yield {}, {}, item
 
 
@@ -89,9 +92,9 @@ def score(case, output):
         for duty in role.get("responsibilities", []):
             ownership[text_key(duty)].add(index)
     wrong_role = 0
-    for section, anchor in RECORDS.items():
+    for section in RECORDS:
         expected_rows = expected.get(section, [])
-        for index, (reference, values, found) in enumerate(matched_rows(expected_rows, actual[section], anchor)):
+        for index, (reference, values, found) in enumerate(matched_rows(section, expected_rows, actual[section])):
             recall[section]["expected"] += len(values)
             recall[section]["found"] += sum(text_key(found.get(field, "")) == value
                                             for field, value in values.items())
