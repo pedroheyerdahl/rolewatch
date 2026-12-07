@@ -305,7 +305,7 @@ textarea {
 .public-info main section {
   margin-top: 32px;
 }
-.public-info main a {
+.public-info main a:not(.button-link) {
   color: var(--accent);
   text-underline-offset: 0.2em;
   overflow-wrap: anywhere;
@@ -336,6 +336,16 @@ textarea {
 .guide-article .guide-meta {
   color: var(--muted);
   font-size: var(--text-control);
+}
+.guide-signup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-block: 16px;
+}
+.guide-signup small {
+  color: var(--muted);
 }
 .guide-body :is(h2, h3) {
   margin-top: 32px;

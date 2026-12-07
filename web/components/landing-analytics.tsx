@@ -2,7 +2,7 @@
 
 import Script from 'next/script';
 import { useEffect } from 'react';
-import { signupCompletedCookie } from '../lib/public-site';
+import { brazilRemoteJobsGuidePath, signupCompletedCookie } from '../lib/public-site';
 
 type LandingClick = 'invite-cta-clicked' | 'signup-cta-clicked';
 const campaignKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
@@ -101,7 +101,7 @@ export function LandingAnalytics({ websiteId }: { websiteId?: string }) {
           if (type !== 'event') return null;
 
           const url = new URL(payload.url, location.origin);
-          const landing = url.pathname === '/';
+          const landing = url.pathname === '/' || url.pathname === ${JSON.stringify(brazilRemoteJobsGuidePath)};
           const inviteRequest = url.pathname === '/sign-in' &&
             payload.name === 'invite-request-submitted';
           if (!landing && !inviteRequest) return null;

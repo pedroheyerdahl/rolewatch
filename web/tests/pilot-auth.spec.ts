@@ -473,49 +473,75 @@ async function landingEvents(page: Page) {
 test.describe('open signup', () => {
   test.use({ baseURL: process.env.ROLEWATCH_TEST_OPEN_SIGNUP_URL ?? '' });
 
-  test('verifies a new account and records the landing conversion once', async ({ page }) => {
-    const events = await landingEvents(page);
-    const conversions: unknown[] = [];
-    const gateway = 'https://gateway.umami.is/api/send';
-    await page.route('https://cloud.umami.is/script.js', (route) => route.abort());
-    await page.route(gateway, (route) => {
-      if (route.request().method() === 'POST')
-        conversions.push(route.request().postDataJSON().payload);
-      return route.fulfill({
-        headers: {
-          'access-control-allow-origin': '*',
-          'access-control-allow-headers': 'content-type',
-        },
-        body: '{}',
+  for (const entry of [
+    { path: '/', campaign: 'utm_source=community&utm_campaign=launch', label: 'Find my matches' },
+    {
+      path: guidePaths['pt-BR'],
+      campaign:
+        'utm_source=google_ads_br&utm_medium=cpc&utm_campaign=br_remote_search&utm_content=guide_ad&utm_term=vagas+remotas',
+      label: 'Buscar vagas com o Rolewatch',
+    },
+  ]) {
+    test(`records a completed signup once from ${entry.path}`, async ({ page }) => {
+      const events = await landingEvents(page);
+      const conversions: unknown[] = [];
+      const gateway = 'https://gateway.umami.is/api/send';
+      await page.route('https://cloud.umami.is/script.js', (route) => route.abort());
+      await page.route(gateway, (route) => {
+        if (route.request().method() === 'POST')
+          conversions.push(route.request().postDataJSON().payload);
+        return route.fulfill({
+          headers: {
+            'access-control-allow-origin': '*',
+            'access-control-allow-headers': 'content-type',
+          },
+          body: '{}',
+        });
       });
+
+      await page.goto(`${entry.path}?${entry.campaign}&unrelated=ignored`);
+      const signupLinks = page.getByRole('link', { name: entry.label, exact: true });
+      await expect(signupLinks).toHaveCount(2);
+      await expect(signupLinks.first()).toBeInViewport();
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const { umamiFilterLanding } = window as Window & {
+              umamiFilterLanding?: (
+                type: string,
+                payload: { url: string },
+              ) => { url: string } | null;
+            };
+            return umamiFilterLanding?.('event', { url: location.href })?.url;
+          }),
+        )
+        .toBe(new URL(`${entry.path}?${entry.campaign}`, page.url()).href);
+      await signupLinks.first().click();
+      await expect(page).toHaveURL('/sign-in?mode=register');
+      await expect(page.getByRole('link', { name: 'Request an invite' })).toHaveCount(0);
+      expect(await events()).toEqual(['signup-cta-clicked']);
+
+      await fillSignupDetails(page, `open-signup-${Date.now()}@example.test`);
+      await submitSignupPasswords(page);
+      await page.getByLabel('Verification code').fill('123456');
+      await page.getByRole('button', { name: 'Verify email' }).click();
+      await expect(page).toHaveURL('/inbox');
+      await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+
+      await expect
+        .poll(() => conversions)
+        .toMatchObject([
+          {
+            name: 'signup-completed',
+            url: `/inbox?${entry.campaign}`,
+          },
+        ]);
+      await expect(page.locator('script[data-website-id]')).toHaveCount(0);
+      await page.reload();
+      await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
+      expect(conversions).toHaveLength(1);
     });
-
-    await page.goto('/?utm_source=community&utm_campaign=launch&unrelated=ignored');
-    await page.getByRole('link', { name: 'Find my matches' }).first().click();
-    await expect(page).toHaveURL('/sign-in?mode=register');
-    await expect(page.getByRole('link', { name: 'Request an invite' })).toHaveCount(0);
-    expect(await events()).toEqual(['signup-cta-clicked']);
-
-    await fillSignupDetails(page, `open-signup-${Date.now()}@example.test`);
-    await submitSignupPasswords(page);
-    await page.getByLabel('Verification code').fill('123456');
-    await page.getByRole('button', { name: 'Verify email' }).click();
-    await expect(page).toHaveURL('/inbox');
-    await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
-
-    await expect
-      .poll(() => conversions)
-      .toMatchObject([
-        {
-          name: 'signup-completed',
-          url: '/inbox?utm_source=community&utm_campaign=launch',
-        },
-      ]);
-    await expect(page.locator('script[data-website-id]')).toHaveCount(0);
-    await page.reload();
-    await expect(page.getByRole('heading', { name: 'Job inbox' })).toBeVisible();
-    expect(conversions).toHaveLength(1);
-  });
+  }
 });
 
 test('an invited email user corrects a rejected password and verifies before signing in', async ({
