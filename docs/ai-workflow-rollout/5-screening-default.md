@@ -21,12 +21,12 @@ Decide with fresh evidence whether Jev early exclusion becomes the default scree
 
 ## Run
 
-Run both arms on the full traffic sample from `server/`. Identical requests reuse the same cached reply. Score quality on the tagged employer-balanced subset and economics on every comparable traffic event. Before unsealing the sample, record the agreed gain and p95 ceilings from the impact gate. For this screening decision, propose at least one fewer false drop per 100 quality cases, 10% lower all-in cost per traffic event, or 10% lower overall p95. Propose a ceiling of 110% of Luna p95 for each of overall and retained-posting latency. The owner confirms these thresholds before the run.
+Run both arms on the full traffic sample from `server/`. Pass the sample's workspace UUID to both arms. Set `--out` under `data/evals/` and keep any written cache, recording, or Markdown report there as well. Identical requests reuse the same cached reply. Score quality on the tagged employer-balanced subset and economics on every comparable traffic event. Before unsealing the sample, record the agreed gain and p95 ceilings from the impact gate. For this screening decision, propose at least one fewer false drop per 100 quality cases, 10% lower all-in cost per traffic event, or 10% lower overall p95. Propose a ceiling of 110% of Luna p95 for each of overall and retained-posting latency. The owner confirms these thresholds before the run.
 
 1. **Luna arm.**
 
    ```sh
-   python -m rolewatch.evals screening --dataset ../data/evals/screening-sample \
+   python -m rolewatch.evals screening --dataset ../data/evals/screening-sample --workspace <uuid> \
      --cache ../data/evals/cache/screening-sample --max-usd 4 --out ../data/evals/5-luna.json
    ```
 
@@ -34,12 +34,13 @@ Run both arms on the full traffic sample from `server/`. Identical requests reus
 
    ```sh
    ROLEWATCH_SCREENING_ENGINE=jev python -m rolewatch.evals screening \
-     --dataset ../data/evals/screening-sample --cache ../data/evals/cache/screening-sample \
+     --dataset ../data/evals/screening-sample --workspace <uuid> --cache ../data/evals/cache/screening-sample \
      --baseline ../data/evals/5-luna.json --max-usd 2 --out ../data/evals/5-jev.json
    ```
 
 3. **Review file.** Write `data/evals/5-review.csv` from the quality subset. Include every visibility disagreement, a seeded tenth of visibility agreements, and every change to Recommended eligibility or a profile question. Mark why each row was selected. Adjudicate visibility, whether the evidence warrants Recommended, and whether a question would resolve a missing requirement. Use the saved posting, brief, and profile.
-4. **Adjudication.** The owner fills in the review file. Rerun the scoring with those verdicts.
+4. **Adjudication.** The owner fills in the review file. Rerun with the same cache and pass the verdicts via `--promotion-evidence`.
+   - Copy `header.review_digest` from each arm's reviewed report into `baseline_review_digest` and `candidate_review_digest`. Set `adjudicated_quality.case_count` to the number of comparable quality-subset cases. The gate refuses evidence from a different pair of reports or denominator.
    - Count new and fixed visibility errors among visibility disagreements, with every comparable quality-subset case as the denominator. Separately count newly lost warranted recommendations and questions, including when both arms kept the opening. The reviewed rows are enriched with disagreements and are never the denominator.
    - The reviewed agreements estimate the errors both arms share. Weight the random agreement audit by its actual sampling fraction. Exclude feature-only review additions from that estimate unless randomly selected.
    - Every disagreement must have a verdict. An unreviewed disagreement makes the result inconclusive.
@@ -93,4 +94,4 @@ Publish both cohort sizes, the quality and feature verdicts, the challenge resul
 ## Stop and report if
 
 - The arms disagree on more than 40 cases. Report the pattern before asking for adjudication.
-- More than a tenth of the sample is `budget_exhausted` or failed. The run is inconclusive.
+- More than a tenth of the sample is `budget_exhausted` or failed. The run is inconclusive. A budget stop or provider outage also rules out promotion below this threshold. The completed pairs remain available for diagnosis.

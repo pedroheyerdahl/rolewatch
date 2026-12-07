@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, nullcontext, redirect_stdout
 from contextvars import copy_context
 from decimal import Decimal, InvalidOperation
 from functools import partial
@@ -17,10 +17,10 @@ from uuid import UUID
 
 from .. import ai_steps, config
 from ..paid_usage import provider_observer, replay_provider_calls
-from ..store import digest
+from ..store import bind_workspace, digest
 from ..telemetry import failure_reason
 from . import scorecard
-from .recordings import CaseCalls, CaseStopped, Recorder
+from .recordings import CaseCalls, CaseStopped, Recorder, private_path, write_atomic
 
 PRICING_DATE = "2026-12-06"
 WORKERS = 4
@@ -83,18 +83,30 @@ def evaluate_case(target, case, item_id, repeat, baseline, recorder):
     input_digest = digest(case["input"])
     pair = {"input_digest": input_digest, "expected": case["expected"],
             "group": case["group"], "split": case["split"]}
-    if "label" in case:
-        pair["label"] = case["label"]
+    for field in ("label", "quality"):
+        if field in case:
+            pair[field] = case[field]
     started = perf_counter()
     error = None
     item = dict(case.get("report_fields", {}))
     status = None
-    if baseline is not None and (issue := scorecard.pairing_issue(baseline.get(item_id), pair)):
+    if baseline is not None and (issue := scorecard.pairing_issue(
+        baseline.get(item_id), pair, require_completed=not case.get("traffic")
+    )):
         status, error = "not_run", issue
+    elif case.get("replayable") is False:
+        status = "input_unavailable"
     else:
         token = provider_observer.set(partial(recorder.observe, calls))
         try:
-            item.update(target.score(case, target.run(case)))
+            workspace = case.get("workspace")
+            if case.get("traffic"):
+                # The saved workspace identifies the sample. Recorder owns the evaluation budget.
+                scope = bind_workspace(None)
+            else:
+                scope = bind_workspace(workspace) if workspace is not None else nullcontext()
+            with scope:
+                item.update(target.score(case, target.run(case)))
         except CaseStopped:
             pass
         except Exception as exc:
@@ -165,11 +177,30 @@ def run(args, target, baseline, evidence):
     with ExitStack() as stack:
         stack.enter_context(redirect_stdout(sys.stderr))
         if args.mode == "replay":
-            if args.target == "screening" and args.dataset is None and "providers" not in recorded:
+            if (args.target == "screening" and not (args.dataset and args.dataset.is_file())
+                    and "providers" not in recorded):
                 raise ValueError("History replay needs recorded provider settings. Supply the original report with --baseline.")
             stack.enter_context(replay_provider_calls(None, providers=recorded.get("providers", ("openai", "jev"))))
         cases = list(target.cases(args))
         scorecard.index_cases(cases)
+        traffic_sample = bool(cases and cases[0].get("traffic"))
+        if traffic_sample:
+            if args.mode != "replay" and args.max_usd is None:
+                raise ValueError("Pass --max-usd for paid runs on a frozen sample.")
+            if args.out is None:
+                raise ValueError("A private sample report requires --out under data/evals/.")
+            args.out = private_path(args.out)
+            if args.markdown:
+                args.markdown = private_path(args.markdown)
+            inputs = {(args.dataset / "sample.json").resolve()}
+            if args.baseline and args.baseline != "-":
+                inputs.add(Path(args.baseline).resolve())
+            if args.promotion_evidence:
+                inputs.add(args.promotion_evidence.resolve())
+            if args.out in inputs or args.markdown in inputs or args.out == args.markdown:
+                raise ValueError("Each report output must differ from the input files and other outputs.")
+            if args.mode in ("record", "cache"):
+                args.directory = private_path(args.directory)
         panel = cases[0].get("panel") if cases else None
         route = cases[0].get("route") if cases else None
         if baseline is not None and panel and panel != args.baseline_report.get("panel"):
@@ -187,7 +218,7 @@ def run(args, target, baseline, evidence):
         models = {step: sorted({ai_steps._value(ref) for ref in ai_steps.STEPS[step] if ref.endswith("MODEL")})
                   for step in steps}
         recorder = Recorder(args.mode, args.directory, max_usd=args.max_usd, max_calls=args.max_calls,
-                            shared_replies=shared_replies)
+                            shared_replies=shared_replies, private=traffic_sample and args.mode in ("record", "cache"))
         if args.mode == "record":
             recorder.save(args.directory / RECORDING_METADATA,
                           {"route": route, "providers": sorted(providers), "overrides": overrides, "shared_replies": False})
@@ -209,7 +240,9 @@ def run(args, target, baseline, evidence):
         "repeat": args.repeat, "shared_replies": shared_replies, "thresholds": thresholds,
         "assembly": "current_brief" if args.current_brief else "frozen_brief",
     }
-    return scorecard.build_report(header, panel, rows, recorder, target.summary, args.baseline_report, baseline, evidence)
+    review_workspace = cases[0]["workspace"] if traffic_sample else None
+    return scorecard.build_report(header, panel, rows, recorder, target.summary, args.baseline_report, baseline,
+                                  evidence, review_workspace=review_workspace)
 
 
 def main(argv=None):
@@ -243,7 +276,7 @@ def main(argv=None):
         parser.error(f"Unknown target {args.target!r}.")
     args.mode = next((mode for mode in ("record", "replay", "cache") if getattr(args, mode) is not None), "live")
     args.directory = getattr(args, args.mode) if args.mode != "live" else None
-    if args.max_calls is None and args.dataset and args.target == "screening":
+    if args.max_calls is None and args.dataset and args.dataset.is_file() and args.target == "screening":
         args.max_calls = 120
     try:
         args.baseline_report = read_json(args.baseline) if args.baseline is not None else None
@@ -252,19 +285,17 @@ def main(argv=None):
         report = run(args, target, baseline, evidence)
         rendered = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
         if args.out:
-            args.out.parent.mkdir(parents=True, exist_ok=True)
-            args.out.write_text(rendered, encoding="utf-8")
+            write_atomic(args.out, lambda file: file.write(rendered))
         else:
             print(rendered, end="")
         if args.markdown:
-            args.markdown.write_text(scorecard.markdown(report), encoding="utf-8")
+            markdown = scorecard.markdown(report)
+            write_atomic(args.markdown, lambda file: file.write(markdown))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    if report["coverage"]["completed"] != report["coverage"]["total"]:
-        return 2
-    if args.mode == "replay" and baseline is not None and report["comparison"]["changed_cases"]:
-        return 2
-    if baseline is not None and report["comparison"]["summary"]["unavailable"]:
+    if scorecard.insufficient_coverage(report) or (
+        args.mode == "replay" and report.get("comparison", {}).get("changed_cases")
+    ):
         return 2
     return 0
 

@@ -4,6 +4,8 @@ from decimal import Decimal
 from math import ceil, isfinite
 from statistics import median
 
+from ..store import digest
+
 
 SCREENING_THRESHOLDS = {
     "primary_gain_per_100": 1, "cost_gain_fraction": 0.10, "p95_gain_fraction": 0.10,
@@ -30,21 +32,21 @@ def index_cases(items):
     return indexed
 
 
-def pairing_issue(before, after):
+def pairing_issue(before, after, *, require_completed=True):
     if before is None:
         return "baseline_missing"
     if after is None:
         return "candidate_missing"
-    if not completed(before):
-        return "baseline_unavailable"
     if not before.get("input_digest") or not after.get("input_digest"):
         return "input_unverified"
     if before["input_digest"] != after["input_digest"]:
         return "input_changed"
     for field, issue in (("label", "label_changed"), ("expected", "expectation_changed"),
-                         ("split", "split_changed"), ("group", "group_changed")):
+                         ("split", "split_changed"), ("group", "group_changed"), ("quality", "quality_membership_changed")):
         if field in before and before.get(field) != after.get(field):
             return issue
+    if require_completed and not completed(before):
+        return "baseline_unavailable"
     return None
 
 
@@ -203,9 +205,40 @@ def quality_summary(summarize, rows):
     return quality
 
 
-def impact_gate(saved, report, baseline, candidate, evidence, summarize):
+def insufficient_coverage(report):
+    coverage = report["coverage"]
+    comparison = report.get("comparison", {}).get("summary")
+    header = report["header"]
+    if not header.get("review_digest") or header.get("mode") == "replay":
+        return coverage["completed"] < coverage["total"] or bool(comparison and comparison["unavailable"])
+    if comparison is None:
+        return (coverage["total"] - coverage["completed"]) * 10 > coverage["total"]
+    statuses = comparison["by_status"]
+    failed = statuses.get("baseline_unavailable", 0) + statuses.get("candidate_unavailable", 0)
+    # Refuse missing or mismatched case identities regardless of the failure allowance.
+    return comparison["unavailable"] != failed or failed * 10 > comparison["case_count"]
+
+
+def review_digest(header, rows, workspace):
+    # Cached replies reproduce the evidence even when elapsed time and billed spend change.
+    return digest({
+        "workspace": str(workspace),
+        "settings": {key: header.get(key) for key in
+                     ("target", "dataset_digest", "route", "policy", "models", "overrides", "step_digests", "providers")},
+        "items": [{key: row.get(key) for key in
+                   ("id", "quality", "status", "current", "result", "screening_features", "screening_issues", "error", "path",
+                    "cost_usd", "latency_ms")} for row in rows],
+    })
+
+
+def impact_gate(saved, report, baseline, candidate, evidence, summarize, *, review_workspace=None):
     comparison = report["comparison"]
-    if not comparison["summary"]["comparable"] or comparison["summary"]["unavailable"]:
+    summary = comparison["summary"]
+    if not summary["comparable"] or (summary["unavailable"] and (
+        insufficient_coverage(report)
+        or any(not completed(row) and row.get("status") != "input_unavailable"
+               for arm in (baseline, candidate) for row in arm.values())
+    )):
         return {"verdict": "inconclusive", "component_verdict": "inconclusive"}
     header = report["header"]
     previous_header = saved.get("header", {})
@@ -222,7 +255,8 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
     if neutral and evidence is None:
         return {"verdict": "neutral", "component_verdict": "neutral"}
 
-    pairs = [(baseline[key], candidate[key]) for key in candidate]
+    pairs = [(baseline[key], item) for key, item in candidate.items()
+             if completed(baseline[key]) and completed(item)]
     retained_pairs = [(before, after) for before, after in pairs if all(
         row.get("current") in VISIBLE_OUTCOMES for row in (before, after)
     )]
@@ -238,9 +272,14 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
     baseline_quality = comparison["summary"].get("baseline") or summarize(list(baseline.values()))
     before = measures(saved, [pair[0] for pair in retained_pairs], baseline_quality)
     after = measures(report, [pair[1] for pair in retained_pairs], report["quality"])
-    component = "neutral" if neutral else impact_verdict(
-        before, after, thresholds, case_count=len(pairs), new_challenge_failure=challenge_failure,
-    )
+    has_reference = all("primary_errors" in item and "secondary_errors" in item for item in (before, after))
+    component = "inconclusive"
+    if neutral:
+        component = "neutral"
+    elif has_reference:
+        component = impact_verdict(
+            before, after, thresholds, case_count=len(pairs), new_challenge_failure=challenge_failure,
+        )
     verdict = component
     if header["target"] == "screening":
         verdict = "inconclusive"
@@ -250,6 +289,15 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
             quality_fields = {"case_count", "primary_before", "primary_after", "secondary_before", "secondary_after"}
             if (isinstance(quality, dict) and all(type(quality.get(field)) is int and quality[field] >= 0
                                                 for field in quality_fields)):
+                if review_workspace is not None:
+                    before_digest = review_digest(previous_header, baseline.values(), review_workspace)
+                    digests = {"baseline_review_digest": before_digest,
+                               "candidate_review_digest": header.get("review_digest")}
+                    if (previous_header.get("review_digest") != before_digest
+                            or any(evidence.get(key) != value for key, value in digests.items())
+                            or quality["case_count"] != summary["candidate"]["quality_completed"]):
+                        return {"verdict": "inconclusive", "component_verdict": component,
+                                "reason": "promotion_evidence_mismatch"}
                 verdict = impact_verdict(
                     {"primary_errors": quality["primary_before"], "secondary_errors": quality["secondary_before"]},
                     {"primary_errors": quality["primary_after"], "secondary_errors": quality["secondary_after"]},
@@ -257,15 +305,17 @@ def impact_gate(saved, report, baseline, candidate, evidence, summarize):
                     new_challenge_failure=challenge_failure or bool(evidence.get("new_challenge_failures")),
                     promotion=evidence,
                 )
-                if verdict != "inconclusive" and exceeds_quality_allowance(before, after, len(pairs)):
+                if verdict != "inconclusive" and has_reference and exceeds_quality_allowance(before, after, len(pairs)):
                     verdict = "reject"
     return {"verdict": verdict, "component_verdict": component}
 
 
-def build_report(header, panel, rows, recorder, summary, saved, baseline, evidence):
+def build_report(header, panel, rows, recorder, summary, saved, baseline, evidence, *, review_workspace=None):
     costs, latency, observed_models = measurements(rows, recorder)
     header["models"].update(observed_models)
     header["providers"] = sorted(set(header["providers"]) | costs["by_provider"].keys())
+    if review_workspace is not None:
+        header["review_digest"] = review_digest(header, rows, review_workspace)
     by_status = Counter(row["status"] for row in rows)
     completed_count = sum(completed(row) for row in rows)
     outcomes = Counter(row["current"] for row in rows if "current" in row)
@@ -288,7 +338,8 @@ def build_report(header, panel, rows, recorder, summary, saved, baseline, eviden
         report["comparison"] = comparison
         report["coverage"].update(comparable=comparison["summary"]["comparable"],
                                   pairing_statuses=comparison["summary"]["by_status"])
-        report["gate"] = impact_gate(saved, report, baseline, candidate, evidence, summarize)
+        report["gate"] = impact_gate(saved, report, baseline, candidate, evidence, summarize,
+                                     review_workspace=review_workspace)
         if evidence is not None:
             report["gate"]["promotion_evidence"] = evidence
     return report
@@ -305,6 +356,13 @@ def markdown(report):
     def elapsed(value):
         return f"{value:,.0f}" if value is not None else "—"
 
+    if "quality_cases" in quality:
+        quality_line = (f"Quality subset {quality['quality_completed']}/{quality['quality_cases']} completed "
+                        f"across {quality['quality_employers']} employers · missing inputs {quality['missing_inputs']}")
+    else:
+        quality_line = (f"Primary errors {quality['primary_errors']}/{quality.get('primary_denominator', coverage['comparable'])} · "
+                        f"secondary errors {quality['secondary_errors']}/{quality.get('secondary_denominator', coverage['comparable'])}")
+
     lines = [
         f"## Evaluation for {header['target']}", "",
         f"Revision `{header['revision']}` · {header['mode']} · {header['route']} · "
@@ -315,8 +373,7 @@ def markdown(report):
         "", f"Attempted {coverage['attempted']}/{coverage['total']} · "
         f"completed {coverage['completed']} · comparable {coverage['comparable']}",
         "", f"Coverage statuses `{coverage['by_status']}`",
-        "", f"Primary errors {quality['primary_errors']}/{quality.get('primary_denominator', coverage['comparable'])} · "
-        f"secondary errors {quality['secondary_errors']}/{quality.get('secondary_denominator', coverage['comparable'])}",
+        "", quality_line,
         f"Independent groups {quality['groups']}",
         "", f"Production cost {amount(cost['usd'])} · {amount(cost['usd_per_item'])} per item · "
         f"{amount(cost['usd_per_1000_items'])} per 1,000 items",

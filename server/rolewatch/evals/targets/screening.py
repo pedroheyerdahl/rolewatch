@@ -1,7 +1,10 @@
 """Evaluate the screening graph on synthetic cases or saved decisions."""
+import argparse
 import json
 import re
-from contextlib import nullcontext
+from datetime import datetime
+from pathlib import Path
+from uuid import UUID
 
 from psycopg import sql
 
@@ -10,6 +13,7 @@ from ...config import exa_configured, screening_engine
 from ...queues import CANONICAL_JOB
 from ...store import APPLIED_STATUSES, POLICY, bind_workspace, db, digest, profile_data, replay_workspace_id
 from ..scorecard import VISIBLE_OUTCOMES
+from ..screening_sample import sample_rows, write_sample
 
 OUTCOMES = (*VISIBLE_OUTCOMES, "excluded")
 DECISION_FIELDS = {"outcome", "reason", "evidence", "uncertainties", "central_duty", "location_scope", "work_location",
@@ -50,8 +54,9 @@ ORDER BY d.id
 """
 
 
-def decision_evidence(decision):
-    return None if decision is None else {key: value for key, value in decision.items() if key in DECISION_FIELDS}
+def decision_evidence(decision, *, include_profile_question=False):
+    fields = DECISION_FIELDS | {"profile_question"} if include_profile_question else DECISION_FIELDS
+    return None if decision is None else {key: value for key, value in decision.items() if key in fields}
 
 
 def _restore_archived_pay(graph_input, *, saved_profile):
@@ -63,7 +68,7 @@ def _restore_archived_pay(graph_input, *, saved_profile):
         criteria.get("salary_minimum") or criteria.get("salary_target")
     ):
         profile = {**profile, "criteria": {**criteria, "pay_currency": "USD"}}
-    return {"posting": posting, "profile": profile}
+    return {**graph_input, "posting": posting, "profile": profile}
 
 
 def replay_summary(rows):
@@ -114,7 +119,8 @@ def fixture_panel(path):
                 or not all(isinstance(group, list) and group and all(isinstance(text, str) and text.strip() for text in group)
                            for group in evidence)):
             raise ValueError(f"Case {case_id} needs nonempty evidence groups for an exclusion, with at least one excerpt per group.")
-        posting = {"company": "Example employer", **posting, "key": case_id, "url": f"https://example.test/jobs/{case_id}"}
+        posting = {"company": "Example employer", "url": f"https://example.test/jobs/{case_id}",
+                   **posting, "key": case_id}
         rows.append({"version": case_id, "label": "consider" if expected["outcome"] == "visible" else "skip",
                      "expected": expected, "stratum": None, "input": {"posting": posting, "profile": profile},
                      "group": case.get("group"), "split": case.get("split")})
@@ -146,6 +152,12 @@ RESEARCH_STEPS = ("eligibility_research", "eligibility_followup")
 JEV_STEPS = ("early_exclusion", "early_exclusion_location_confirmation")
 
 
+def build(args):
+    workspace = replay_workspace_id(args.workspace)
+    with bind_workspace(workspace), db(read_snapshot=True) as conn:
+        write_sample(args.build, conn, workspace, args)
+
+
 def cases(args):
     if args.baseline_report is not None and not args.dataset:
         if not any(item.get("input_digest") and item.get("current") in OUTCOMES
@@ -154,7 +166,18 @@ def cases(args):
     recorded_route = getattr(args, "recorded_route", None)
     route = screening_engine(default="luna" if recorded_route in (None, "screening") else recorded_route)
     workspace = None
-    if args.dataset:
+    sample = bool(args.dataset and args.dataset.is_dir())
+    if sample:
+        if args.current_brief:
+            raise ValueError("The frozen sample uses its saved profiles.")
+        saved_workspace, rows = sample_rows(args.dataset)
+        workspace = UUID(saved_workspace)
+        if args.workspace is None and args.mode != "replay":
+            raise ValueError("Pass --workspace for paid runs on a frozen sample.")
+        if args.workspace is not None and args.workspace != workspace:
+            raise ValueError("--workspace does not match the frozen sample.")
+        panel, profile = None, None
+    elif args.dataset:
         if args.current_brief or args.workspace is not None:
             raise ValueError("The fixture panel uses its own profiles. Omit --workspace and --current-brief.")
         panel, rows = fixture_panel(args.dataset)
@@ -177,12 +200,13 @@ def cases(args):
     compiled = graph.build_graph(allow_research=allow_research)
     for row in rows:
         envelope = row["input"]
-        posting = envelope["posting"]
-        yield {**row, "id": row["version"], "input": {
-                   "posting": posting, "profile": profile if profile is not None else envelope["profile"],
-               }, "profile_is_historical": profile is None,
-               "group": row.get("group") or posting.get("company") or row["version"],
-               "split": row.get("split") or ("development" if panel else "history"),
+        group = row.get("group")
+        if not sample:
+            posting = envelope["posting"]
+            envelope = {"posting": posting, "profile": profile if profile is not None else envelope["profile"]}
+            group = group or posting.get("company") or row["version"]
+        yield {**row, "id": row["version"], "input": envelope, "profile_is_historical": profile is None,
+               "group": group, "split": row.get("split") or ("development" if panel else "history"),
                "expected": row.get("expected"), "panel": panel, "steps": steps, "providers": providers,
                "compiled": compiled, "workspace": workspace, "policy": POLICY, "route": route,
                "report_fields": report_fields(row)}
@@ -190,18 +214,20 @@ def cases(args):
 
 def run(case):
     envelope = _restore_archived_pay(case["input"], saved_profile=case.get("profile_is_historical", True))
-    workspace = case.get("workspace")
-    with bind_workspace(workspace) if workspace is not None else nullcontext():
-        return case["compiled"].invoke({"input": envelope, "screening_route": case.get("route") or screening_engine()})
+    return case["compiled"].invoke({"input": envelope, "screening_route": case.get("route") or screening_engine()})
 
 
 def report_fields(case):
-    return {"version": case["version"], "label": case["label"], "original_queue": case["stratum"],
-            "original_result": decision_evidence(case.get("original_result")), "current": "unavailable"}
+    traffic = case.get("traffic", False)
+    original = decision_evidence(case.get("original_result"), include_profile_question=traffic)
+    fields = {"version": case["version"], "original_result": original, "current": "unavailable"}
+    if traffic:
+        return {**fields, "traffic": True, "replayable": case["replayable"]}
+    return {**fields, "label": case["label"], "original_queue": case["stratum"]}
 
 
 def score(case, output):
-    decision = decision_evidence(output.get("result"))
+    decision = decision_evidence(output.get("result"), include_profile_question=case.get("traffic", False))
     status = "ok"
     item = {"result": decision}
     if issues := output.get("screening_issues"):
@@ -223,6 +249,11 @@ def score(case, output):
 
 
 def summary(rows):
+    if rows and rows[0].get("traffic"):
+        quality = [row for row in rows if row["quality"]]
+        return {"quality_cases": len(quality), "quality_employers": len({row["group"] for row in quality}),
+                "quality_completed": sum(row["current"] != "unavailable" for row in quality),
+                "missing_inputs": sum(not row["replayable"] for row in rows)}
     if not rows or rows[0].get("expected") is None:
         quality = replay_summary(rows)
         return {**quality, "primary_errors": quality["current_screened_out"],
@@ -246,3 +277,25 @@ def summary(rows):
                                         for value in row["expected"].values()),
                          "preserved": sum(value == "unknown" and (row.get("result") or {}).get(field) == "unknown"
                                           for row in rows for field, value in row["expected"].items())}}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Build a private screening traffic sample.")
+    parser.add_argument("--build", type=Path, required=True, metavar="DIR")
+    parser.add_argument("--workspace", type=UUID)
+    parser.add_argument("--size", type=int, default=300)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--window-end", type=datetime.fromisoformat)
+    parser.add_argument("--reviewed", type=Path, help="Earlier reviewed screening cases to exclude by opening family.")
+    args = parser.parse_args(argv)
+    if args.size < 1:
+        parser.error("--size must be positive.")
+    try:
+        build(args)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

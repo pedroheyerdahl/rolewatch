@@ -383,7 +383,6 @@ This table lists the decisions above that `main` does not implement yet. A row i
 | Decision | Section | State on `main` | Work item |
 |---|---|---|---|
 | Each step can change engine through its own setting | 4 | Posting screening has an engine setting. Other generative steps accept OpenAI models only. | Each experiment for its step |
-| Fresh screening sample and challenge set | 7.4 | Not built | [3b](ai-workflow-rollout/3b-screening-sample.md) |
 | Title triage target, batch cap, usage recorded | 5.1 | One uncapped call per board, usage discarded | [3c](ai-workflow-rollout/3c-title-triage.md) |
 | Planner targets, empty step on a bad reply | 5.2 | A refusal can fail the run | [3d](ai-workflow-rollout/3d-discovery.md) |
 | Page reader and preferred-employer targets, specific error handling | 5.3, 5.4 | The reader catches every exception | [3e](ai-workflow-rollout/3e-verification.md) |

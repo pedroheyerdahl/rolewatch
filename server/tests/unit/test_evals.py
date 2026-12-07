@@ -1,14 +1,15 @@
 import json
 from io import StringIO
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from rolewatch import graph, paid_usage
-from rolewatch.evals import __main__ as cli, scorecard
+from rolewatch import graph, paid_usage, store
+from rolewatch.evals import __main__ as cli, recordings, scorecard
 from rolewatch.evals.recordings import BudgetExhausted, CaseCalls, Recorder
 from rolewatch.evals.targets import screening
 from rolewatch.evals.targets.screening import replay_summary
@@ -86,6 +87,7 @@ def test_comparison_counts_only_pairs_with_two_results():
     ({"input_digest": "different"}, "input_changed"),
     ({"input_digest": None}, "input_unverified"),
     ({"label": "skip"}, "label_changed"),
+    ({"quality": True}, "quality_membership_changed"),
 ])
 def test_comparison_requires_matching_inputs_and_label(changes, status):
     row = {"version": "v1", "label": "consider", "original_queue": "inbox", "current": "strong",
@@ -393,6 +395,23 @@ def test_shared_cache_reuses_a_live_reply_without_dispatching_again(tmp_path):
     assert live.attempts == 1 and cached.attempts == cached.spent == 0
 
 
+@pytest.mark.parametrize("mode", ["cache", "record"])
+def test_private_recording_rejects_a_symlinked_step_directory(tmp_path, monkeypatch, mode):
+    private = tmp_path / "data" / "evals"
+    directory = private / "replies"
+    directory.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (directory / "step").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", private)
+
+    recorder = Recorder(mode, directory, private=True)
+    with pytest.raises(ValueError, match="under the repository's data/evals/"):
+        recorder.observe(CaseCalls("case"), "openai", "step", {"model": "fixture"}, 0.1,
+                         lambda: pytest.fail("Dispatched with an unsafe destination"))
+    assert not list(outside.iterdir())
+
+
 def test_unknown_override_lists_allowed_parameters_without_keys(monkeypatch, capsys):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     panel = Path(__file__).parents[1] / "fixtures/screening_eval.json"
@@ -536,3 +555,138 @@ def test_history_replay_keeps_recorded_provider_gates_when_exa_reply_is_missing(
     assert cli.main([*args, "--replay", str(directory)]) == 2
     assert json.loads(report.read_text())["coverage"]["by_status"] == {"needs_recording": 1}
     assert dispatched == [True]
+
+
+@pytest.mark.parametrize(("status", "unavailable", "mode", "private_sample", "insufficient"), [
+    ("baseline_unavailable", 1, "cache", True, False),
+    ("candidate_unavailable", 2, "cache", True, True),
+    ("input_changed", 1, "cache", True, True),
+    ("baseline_unavailable", 1, "replay", True, True),
+    ("baseline_unavailable", 1, "cache", False, True),
+])
+def test_only_private_traffic_runs_allow_execution_failures_up_to_ten_percent(
+        status, unavailable, mode, private_sample, insufficient):
+    header = {"split": ["traffic"], "mode": mode}
+    if private_sample:
+        header["review_digest"] = "frozen sample"
+    report = {"header": header,
+              "coverage": {"total": 10, "completed": 10},
+              "comparison": {"summary": {
+                  "case_count": 10, "unavailable": unavailable, "by_status": {status: unavailable},
+              }}}
+    assert scorecard.insufficient_coverage(report) is insufficient
+
+
+@pytest.mark.parametrize(("failure", "verdict"), [
+    (None, "pass"),
+    ("timeout", "inconclusive"),
+    ("budget_exhausted", "inconclusive"),
+])
+def test_frozen_sample_runs_both_arms_but_provider_failures_block_promotion(tmp_path, monkeypatch, failure, verdict):
+    private = tmp_path / "data/evals"
+    sample = private / "sample"
+    sample.mkdir(parents=True)
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", private)
+    envelope = {"posting": {"description": DUTY}, "profile": DEMO_PROFILE, "review_fingerprint": "saved"}
+    cases = [{"id": str(n), "employer": "example", "result": None, "input": envelope,
+              "traffic": True, "quality": n == 1, "replayable": True, "user_decision": {"action": "skip"}}
+             for n in range(20)]
+    cases[0].update(traffic=False, label="skip", stratum="inbox")
+    cases[-1].update(input=None, replayable=False)
+    workspace = "00000000-0000-0000-0000-000000000001"
+    (sample / "sample.json").write_text(json.dumps({
+        "version": "screening-sample-v1", "workspace": workspace, "cases": cases,
+    }))
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    question = {"experience": "Operating Flink", "quote": DUTY, "fact_id": "flink"}
+    baseline, candidate, markdown, evidence = (private / name for name in (
+        "baseline.json", "candidate.json", "candidate.md", "evidence.json",
+    ))
+    evidence_fields = {
+        "adjudicated_quality": dict(case_count=1, primary_before=0, primary_after=0, secondary_before=0, secondary_after=0),
+        "feature_review_complete": True, "challenge_complete": True,
+        "lost_warranted_questions": [], "lost_supported_recommendations": [],
+        "traffic_cost_before": 1, "traffic_cost_after": 0.8, "live_p95_before": 100, "live_p95_after": 95,
+        "live_retained_p95_before": 100, "live_retained_p95_after": 95,
+    }
+    candidate_note = "Test verdict."
+
+    def run(case):
+        assert case["input"] == envelope
+        assert paid_usage.current_workspace_id() is None
+        result = graph.result("needs_review", candidate_note)
+        if not baseline.exists():
+            if case["id"] == "0" and failure == "timeout":
+                raise TimeoutError("Synthetic outage.")
+            if case["id"] == "0" and failure == "budget_exhausted":
+                return observed_reply(lambda *a, **kw: pytest.fail("Dispatched above the budget"))(
+                    None, "", {}, step="screening_assessment")
+            if case["quality"]:
+                result["profile_question"] = question
+        return {"result": result}
+
+    monkeypatch.setattr(screening, "run", run)
+    args = ["screening", "--dataset", str(sample), "--max-usd", "0"]
+    if failure is None:
+        for invalid in ([], ["--workspace", "00000000-0000-0000-0000-000000000002"]):
+            with pytest.raises(SystemExit, match="2"):
+                cli.main([*args, *invalid, "--out", str(baseline)])
+            assert not baseline.exists()
+    args += ["--workspace", workspace]
+    if failure is None:
+        shared = tmp_path / "shared"
+        dataset_file = sample / "sample.json"
+        frozen_sample = dataset_file.read_bytes()
+        for unsafe in ([], ["--out", str(shared / "report.json")],
+                       ["--out", str(dataset_file)],
+                       ["--out", str(candidate), "--markdown", str(shared / "report.md")],
+                       ["--out", str(candidate), "--cache", str(shared / "cache")]):
+            with pytest.raises(SystemExit, match="2"):
+                cli.main([*args, *unsafe])
+            assert not candidate.exists() and not shared.exists()
+        assert dataset_file.read_bytes() == frozen_sample
+        with pytest.raises(SystemExit, match="2"):
+            cli.main(["screening", "--dataset", str(sample), "--workspace", workspace, "--out", str(baseline)])
+        assert not baseline.exists()
+    with store.bind_workspace(UUID(workspace)):
+        assert cli.main([*args, "--out", str(baseline)]) == 0
+    if failure is None:
+        original_report = baseline.read_bytes()
+        with pytest.raises(SystemExit, match="2"):
+            cli.main([*args, "--baseline", str(baseline), "--out", str(baseline)])
+        assert baseline.read_bytes() == original_report
+    compare = [*args, "--baseline", str(baseline), "--out", str(candidate), "--markdown", str(markdown)]
+    assert cli.main(compare) == 0
+    before = json.loads(baseline.read_text())
+    reviewed = json.loads(candidate.read_text())
+    evidence_fields.update(baseline_review_digest=before["header"].get("review_digest"),
+                           candidate_review_digest=reviewed["header"].get("review_digest"))
+    evidence.write_text(json.dumps(evidence_fields))
+    with_evidence = [*compare, "--promotion-evidence", str(evidence)]
+    assert cli.main(with_evidence) == 0
+    after = json.loads(candidate.read_text())
+    if failure is None:
+        before["items"][1]["screening_features"]["recommended"] = True
+        baseline.write_text(json.dumps(before))
+        assert cli.main(with_evidence) == 0
+        assert json.loads(candidate.read_text())["gate"]["reason"] == "promotion_evidence_mismatch"
+        baseline.write_bytes(original_report)
+        candidate_note = "Changed after review."
+        assert cli.main(with_evidence) == 0
+        changed_report = json.loads(candidate.read_text())
+        assert changed_report["gate"]["verdict"] == "inconclusive"
+        assert changed_report["gate"]["reason"] == "promotion_evidence_mismatch"
+    assert after["header"]["budget"]["max_calls"] is None
+    assert after["coverage"]["completed"] == 19
+    assert after["comparison"]["summary"]["comparable"] == (19 if failure is None else 18)
+    assert after["items"][-1]["status"] == "input_unavailable"
+    assert after["gate"]["verdict"] == verdict
+    if failure is not None:
+        assert before["items"][0]["status"] == ("error" if failure == "timeout" else failure)
+    assert before["items"][1]["result"]["profile_question"] == question
+    changed = [row for row in after["comparison"]["changed_cases"] if row["changed_fields"]]
+    assert [(row["version"], row["changed_fields"]) for row in changed] == [("1", ["result", "screening_features"])]
+    assert after["items"][1]["quality"]
+    assert all(row["traffic"] and row["expected"] is None and "label" not in row for row in after["items"])
+    assert "Quality subset 1/1 completed" in markdown.read_text()
+    assert all(path.stat().st_mode & 0o777 == 0o600 for path in (baseline, candidate, markdown))

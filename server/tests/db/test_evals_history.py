@@ -73,7 +73,7 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
 
     monkeypatch.setenv("OPENAI_API_KEY", "stub")
     monkeypatch.setattr(graph, "evaluate", evaluate)
-    monkeypatch.setattr(screening, "db", lambda: nullcontext(conn))
+    monkeypatch.setattr(screening, "db", lambda **kwargs: nullcontext(conn))
     monkeypatch.setattr("sys.argv", ["evals", "screening"])
     Context().run(cli.main)
     baseline = capsys.readouterr()
@@ -101,3 +101,124 @@ def test_replay_uses_the_screened_posting_after_a_board_refresh(conn, monkeypatc
     assert failed["elapsed_ms"] >= 0
     skipped, = [row for row in candidate["items"] if row["version"] != item["version"]]
     assert skipped["status"] == "not_run"
+
+
+def test_build_freezes_traffic_and_caps_only_replayable_quality_cases(conn, monkeypatch, tmp_path, capsys):
+    import json
+    from contextlib import nullcontext
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    import pytest
+    from psycopg.types.json import Jsonb
+    from rolewatch import screening_runs, store
+    from rolewatch.evals import recordings
+    from rolewatch.evals.targets import screening
+
+    window_end = datetime(2025, 3, 1, tzinfo=timezone.utc)
+    old, first, later, rescreen, cancelled = [uuid4() for _ in range(5)]
+    conn.execute("""INSERT INTO runs(id,kind,created_at,state)
+                 VALUES (%s,'search','2025-01-01','partial'),(%s,'search','2025-02-01','complete'),
+                        (%s,'live','2025-02-02','complete'),(%s,'rescreen','2025-02-02','complete'),
+                        (%s,'search','2025-01-01','running')""",
+                 (old, first, later, rescreen, cancelled))
+
+    def event(job, version, run, *, employer="Busy", description=None, retired=False, failed=False, queued=False, url=None):
+        posting = {"key": f"web:{job}", "url": url or f"https://example.test/{job}",
+                   "application_url": "https://example.com/apply", "title": "Engineer",
+                   "company": employer, "description": description or job}
+        envelope = {"posting": posting, "profile": {"facts": []}, "policy": "historical"}
+        conn.execute("""INSERT INTO jobs(id,title,company,url,current_version,posting)
+                        VALUES (%s,'Engineer',%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                     (job, employer, posting["url"], version, Jsonb(posting)))
+        state = "queued" if queued else "error" if failed else "superseded" if retired else "complete"
+        result = {"outcome": "excluded"}
+        if not retired:
+            result["model_calls"] = 0
+        result = None if failed or queued else Jsonb(result)
+        conn.execute("""INSERT INTO assessments(version,job_id,run_id,state,input,result,attempts)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                     (version, job, run, state, None if retired else Jsonb(envelope), result, int(not queued)))
+        return envelope
+
+    shared_description = "Shared job description"
+    inputs = {f"busy-{i}": event(f"busy-{i}", f"busy-{i}", first) for i in range(8)}
+    event("busy-0", "busy-repeat", later)
+    event("old", "old-first", old)
+    event("old", "outside-window-repeat", first)
+    event("rescreen-only", "rescreen-only", rescreen)
+    event("retired", "retired", first, retired=True)
+    event("shared-a", "shared-a", first, employer="A", description=shared_description)
+    event("shared-b", "shared-b", first, employer="B", description=shared_description)
+    event("failed", "failed", first, employer="Failed", failed=True)
+    event("failed", "successful-retry", later, employer="Failed")
+    retried = event("requeued", "requeued", old, failed=True)
+    store.record_run_posting(conn, old, "requeued", "new")
+    assert store.queue_assessment(conn, "requeued", "requeued", later, retried)
+    store.record_run_posting(conn, later, "requeued", "updated")
+    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded"}'
+                    WHERE version='requeued'""")
+    unclaimed = event("first-after-cancel", "first-after-cancel", cancelled, employer="Cancelled", queued=True)
+    store.record_run_posting(conn, cancelled, "first-after-cancel", "new")
+    screening_runs.cancel_run(conn, cancelled)
+    assert store.queue_assessment(conn, "first-after-cancel", "first-after-cancel", later, unclaimed)
+    store.record_run_posting(conn, later, "first-after-cancel", "updated")
+    conn.execute("""UPDATE assessments SET state='complete',result='{"outcome":"excluded","model_calls":0}'
+                    WHERE version='first-after-cancel'""")
+    store.record_run_posting(conn, first, "shared-a", "new")
+    reviewed = event("reviewed", "reviewed", first, url="https://example.com/jobs?gh_jid=101")
+    event("unreviewed", "unreviewed", first, url="https://example.com/jobs?gh_jid=102")
+    reviewed_file = tmp_path / "reviewed.json"
+    reviewed_file.write_text(json.dumps([{"version": "reviewed", "input": reviewed}]))
+    store.record_status(conn, "busy-0", "Decided not to apply")
+    conn.execute("UPDATE application_events SET recorded_at='2025-02-03' WHERE job_id='busy-0'")
+    conn.execute("""INSERT INTO decision_feedback(job_id,version,action,source,reason,evidence,created_at)
+                    VALUES ('busy-0','busy-0','skip','user','schedule','[]','2025-02-03')""")
+
+    monkeypatch.setattr(screening, "replay_workspace_id", lambda workspace: workspace or store.current_workspace_id())
+    monkeypatch.setattr(screening, "db", lambda **kwargs: nullcontext(conn))
+    private = tmp_path / "data/evals"
+    private.mkdir(parents=True)
+    monkeypatch.setattr(recordings, "PRIVATE_EVALS", private)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    linked = private / "linked"
+    linked.symlink_to(shared, target_is_directory=True)
+    for blocked_path in (shared, linked):
+        with pytest.raises(SystemExit, match="2"):
+            screening.main(["--build", str(blocked_path), "--reviewed", str(reviewed_file)])
+        assert "data/evals/" in capsys.readouterr().err
+        assert not (shared / "sample.json").exists()
+    missing_archive_output = private / "missing-archive"
+    with pytest.raises(SystemExit) as exc:
+        screening.main(["--build", str(missing_archive_output)])
+    assert exc.value.code == 2
+    assert "locked_cases.json" in capsys.readouterr().err
+    assert not missing_archive_output.exists()
+    outputs = [private / "one", private / "two"]
+    for output in outputs:
+        assert screening.main(["--build", str(output), "--size", "20", "--seed", "1",
+                         "--window-end", window_end.isoformat(), "--reviewed", str(reviewed_file)]) == 0
+    files = [output / "sample.json" for output in outputs]
+    assert files[0].read_bytes() == files[1].read_bytes()
+    assert json.JSONDecoder().raw_decode(capsys.readouterr().out)[0]["quality"]["cases"] == 6
+    with pytest.raises(SystemExit, match="2"):
+        screening.main(["--build", str(outputs[0]), "--size", "1", "--seed", "1",
+                        "--window-end", window_end.isoformat(), "--reviewed", str(reviewed_file)])
+    assert "already exists" in capsys.readouterr().err
+    assert files[0].read_bytes() == files[1].read_bytes()
+    data = json.loads(files[0].read_text())
+    traffic = {case["id"]: case for case in data["cases"]}
+    assert set(traffic) == inputs.keys() | {"retired", "shared-a", "shared-b", "failed", "unreviewed", "first-after-cancel"}
+    assert sum(c["quality"] for c in traffic.values() if c["employer"] == "busy") == 3
+    assert traffic["busy-0"]["input"] == inputs["busy-0"]
+    assert traffic["busy-0"]["user_decision"]["reason"] == "schedule"
+    assert traffic["retired"]["input"] is None and not traffic["retired"]["quality"]
+    assert data["counts"]["traffic"]["missing_inputs"] == 1
+    assert data["counts"]["reviewed_families"]["cases"] == 1
+    assert data["counts"]["rechecks"]["cases"] == 4
+    assert data["counts"]["earlier_queue"]["cases"] == 1
+    assert traffic["first-after-cancel"]["quality"]
+    assert data["counts"]["traffic"]["by_outcome"]["failed"] == 1
+    assert data["counts"]["traffic"]["by_route"] == {"unknown": 2, "no_model_call": len(traffic) - 2}
+    assert traffic["failed"]["result"] is None and traffic["failed"]["replayable"]
