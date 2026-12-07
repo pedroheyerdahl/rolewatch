@@ -55,6 +55,12 @@ def disposable_database():
     with psycopg.connect(admin_url, autocommit=True) as admin:
         if (address := admin.info.hostaddr) and not ip_address(address).is_loopback:
             raise ValueError("Discovery run requires a dedicated local PostgreSQL server.")
+        # Baseline migration can grant a cluster-wide role even in a temporary database.
+        if admin.execute("""SELECT 1 FROM pg_roles
+            WHERE rolname='rolewatch_workspace' AND NOT pg_has_role(session_user, oid, 'SET')
+        """).fetchone():
+            raise ValueError("Discovery run cannot grant access to an existing workspace role. "
+                             "Use a dedicated local PostgreSQL server.")
         admin.execute(sql.SQL("CREATE DATABASE {}").format(name))
         try:
             url = make_conninfo(admin_url, dbname=database_name, options="-c jit=off")

@@ -92,11 +92,20 @@ def test_exhausting_planner_steps_with_no_valid_reply_records_failure_on_resume(
     assert saved[-1]["error"] == "Discovery planner never returned a valid reply."
 
 
-def test_terminal_planner_reply_survives_interruption_before_the_done_step(monkeypatch):
+@pytest.mark.parametrize("at_deadline", [False, True], ids=["no-actions", "late-actions"])
+def test_terminal_planner_reply_survives_interruption_before_the_done_step(monkeypatch, at_deadline):
     monkeypatch.setattr(discovery, "DISCOVERY_MAX_STEPS", 3)
-    _, _, saved = run_with_planner_replies(monkeypatch, [
-        ModelRefusalError(), DiscoveryStep(queries=[], inspect=[]),
-    ])
+    queries = []
+    with monkeypatch.context() as run:
+        if at_deadline:
+            deadline = discovery.DISCOVERY_MAX_SECONDS
+            clock = iter((0, 0, deadline - 1, deadline))
+            run.setattr(discovery, "monotonic", lambda: next(clock, deadline))
+            queries = [DiscoveryQuery(scope="web", query="Remote data engineering Brazil")]
+        _, searches, saved = run_with_planner_replies(run, [
+            ModelRefusalError(), DiscoveryStep(queries=queries, inspect=[]),
+        ])
+    assert searches == []
     previous = [{"payload": step["payload"], "error": step.get("error")}
                 for step in saved if step["step_id"] != "agent:done"]
 

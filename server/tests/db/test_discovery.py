@@ -296,10 +296,14 @@ def test_discovery_does_not_start_searches_after_the_planning_deadline(search_st
     clock = iter((0, deadline - 1, deadline))
     monkeypatch.setattr(discovery, "monotonic", lambda: next(clock, deadline))
 
-    worker.process_run(start_search(client, conn))
+    run = start_search(client, conn)
+    worker.process_run(run)
 
     assert len(calls["steps"]) == 1
     assert calls["searches"] == []
+    terminal = conn.execute("SELECT payload FROM run_steps WHERE run_id=%s AND step_id='agent:step:00'",
+                            (run["id"],)).fetchone()
+    assert terminal["payload"] == {"planner_stopped": True}
 
 
 @pytest.mark.parametrize("provider_stops", [False, True], ids=["budget-exhausted", "provider-stops"])

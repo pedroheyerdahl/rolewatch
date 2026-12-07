@@ -1,9 +1,14 @@
 import json
 import os
 from threading import Event
+from uuid import uuid4
 
+import psycopg
+import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
 
 from rolewatch import discovery, discovery_leads, exa_client, graph, paid_usage, screening_runs, source_http, store, worker
 from rolewatch.evals.__main__ import main
@@ -75,6 +80,24 @@ def test_discovery_run_evaluates_a_brief_in_its_own_database(tmp_path, monkeypat
     assert second["cost"]["live_calls"] == 0
     assert len(exa_calls) == 1
     assert second["items"][0]["openings"] == first["items"][0]["openings"]
+
+
+def test_discovery_eval_cannot_grant_an_existing_workspace_role(workspace_database, monkeypatch):
+    admin_url = os.environ["ROLEWATCH_TEST_DB_URL"]
+    username = f"rolewatch_eval_test_{uuid4().hex}"
+    login = sql.Identifier(username)
+    password = uuid4().hex
+    with psycopg.connect(admin_url, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE ROLE {} LOGIN CREATEDB PASSWORD {}").format(login, sql.Literal(password)))
+        try:
+            monkeypatch.setenv("ROLEWATCH_EVAL_DB_URL", make_conninfo(admin_url, user=username, password=password))
+            monkeypatch.setattr(store, "migrate", lambda **_: pytest.fail("Evaluator attempted to provision the database"))
+
+            with pytest.raises(ValueError, match="existing workspace role"):
+                with discovery_run.disposable_database():
+                    pytest.fail("Evaluator opened a database")
+        finally:
+            admin.execute(sql.SQL("DROP ROLE {}").format(login))
 
 
 def test_screen_openings_waits_for_a_scheduled_retry(workspace_database, monkeypatch, profile):

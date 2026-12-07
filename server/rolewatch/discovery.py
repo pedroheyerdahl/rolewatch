@@ -533,6 +533,10 @@ def run_search_agent(run_id):
             bad_replies += 1
             continue
         if monotonic() >= deadline and (step.queries or step.inspect or step.resolve_jobgether):
+            payload["planner_stopped"] = True
+            with db() as conn:
+                check_run_cancelled(conn, run_id, lock=True)
+                screening_runs.save_run_step(conn, run_id, **progress)
             break
         urls, lookup_ids = [], []
         if not use_feedback:
